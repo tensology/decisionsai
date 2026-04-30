@@ -88,6 +88,25 @@ with sync_playwright() as p:
 - Use descriptive selectors: `text=`, `role=`, CSS selectors, or IDs
 - Add appropriate waits: `page.wait_for_selector()` or `page.wait_for_timeout()`
 
+## Integration with Other Skills
+
+Webapp testing is tactical. For comprehensive quality assurance:
+
+1. **Systematic QA:** Run `qa-tester` for structured multi-tier testing:
+   - QUICK mode for sanity checks after small changes (~5 min)
+   - STANDARD mode for pre-ship validation (~15 min)
+   - EXHAUSTIVE mode for new features (~30+ min)
+
+2. **Pre-flight review:** Before testing, run `pre-flight-review` to catch
+   architecture and security issues that manual testing would miss.
+
+3. **Log findings:** After testing, log discovered patterns to `learnings-keeper`:
+   - UI quirks (e.g., "button selector changes on every deploy")
+   - Test patterns that worked (e.g., "always wait for networkidle before inspecting")
+
+4. **Safety guard:** When testing involves production URLs or authenticated sessions,
+   activate `safety-guard` to prevent accidental destructive actions.
+
 ## Reference Files
 
 - **examples/** - Examples showing common patterns:

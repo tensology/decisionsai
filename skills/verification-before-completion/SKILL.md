@@ -13,6 +13,31 @@ Claiming work is complete without verification is dishonesty, not efficiency.
 
 **Violating the letter of this rule is violating the spirit of this rule.**
 
+## Integration with Other Skills
+
+Verification is stronger when it's systematic:
+
+1. **QA-driven verification:** For features with user-facing behavior, use `qa-tester`
+   to verify correctness instead of ad-hoc manual checks. The structured test tiers
+   (QUICK/STANDARD/EXHAUSTIVE) ensure nothing is missed.
+
+2. **Pre-flight gate:** Before claiming completion, run `pre-flight-review` to:
+   - Verify architecture decisions were implemented correctly
+   - Confirm security posture matches the plan
+   - Detect any scope drift during implementation
+
+3. **Retro logging:** After verification, log findings to `session-retro`:
+   - What verification caught that manual testing would have missed
+   - Patterns in verification failures (e.g., "auth tests fail when running in CI")
+   - Feed into `learnings-keeper` for compounding quality
+
+4. **Safety during verification:** When verification involves running tests that
+   modify data or state, consider `safety-guard` to prevent side effects.
+
+5. **Evidence chain:** Every verification should produce evidence that feeds into
+   the ship-readiness report. This creates an audit trail from plan → implementation
+   → verification → ship.
+
 ## The Iron Law
 
 ```

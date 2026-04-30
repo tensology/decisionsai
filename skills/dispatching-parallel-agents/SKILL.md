@@ -13,6 +13,27 @@ When you have multiple unrelated failures (different test files, different subsy
 
 **Core principle:** Dispatch one agent per independent problem domain. Let them work concurrently.
 
+## Integration with Other Skills
+
+Parallel agents work best with shared knowledge:
+
+1. **Learnings sharing:** Each dispatched agent should search `learnings-keeper`
+   for relevant project knowledge before starting work. This prevents each agent
+   from rediscovering the same pitfalls.
+
+2. **Safety per agent:** For agents working in sensitive areas, specify safety mode
+   in their instructions: "Activate safety-guard: FREEZE to src/auth/."
+
+3. **Pre-flight per task:** For complex dispatched tasks, instruct the agent to
+   run `pre-flight-review` before executing: "Before implementing, run pre-flight
+   to validate the approach."
+
+4. **Aggregate retro:** After all parallel agents complete, run `session-retro` to
+   synthesize learnings across all dispatched work.
+
+5. **Coordinate with QA:** Dispatch a `qa-tester` agent in parallel with implementation
+   agents — QA finds bugs while features are still being built.
+
 ## When to Use
 
 ```dot

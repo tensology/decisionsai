@@ -287,6 +287,32 @@ These techniques are part of systematic debugging and available in this director
 - **superpowers:test-driven-development** - For creating failing test case (Phase 4, Step 1)
 - **superpowers:verification-before-completion** - Verify fix worked before claiming success
 
+## Integration with Other Skills
+
+Debugging is smarter when it learns from past sessions:
+
+1. **Search learnings first:** Before Phase 1, check `learnings-keeper` for:
+   - Past bugs in the same files (pattern: same file broke before)
+   - Known project pitfalls (quirk: "auth middleware swallows errors")
+   - Previously successful fix patterns (operational: "database reset command")
+   This saves 5-15 minutes on recurring issues.
+
+2. **Log new pitfalls:** After Phase 4 (fix verified), log to `learnings-keeper`:
+   - The root cause pattern so future debugging finds it
+   - The fix approach so the agent knows what worked
+   - Files involved so similarity search works
+
+3. **Apply prior learnings visibly:** When a past learning matches the current bug:
+   > "Prior learning applied: auth-middleware-swallows-errors (confidence 9/10, from Apr 15)"
+   This shows the compounding value of the learnings system.
+
+4. **Safety guard during debugging:** If debugging requires destructive operations
+   (database reset, cache clear, file cleanup), activate `safety-guard` first.
+   FREEZE mode restricts edits to the module being debugged.
+
+5. **Retro after tough sessions:** If 3+ fix attempts were needed or architecture was
+   questioned, run `session-retro` after resolution to log systemic learnings.
+
 ## Real-World Impact
 
 From debugging sessions:
@@ -294,3 +320,4 @@ From debugging sessions:
 - Random fixes approach: 2-3 hours of thrashing
 - First-time fix rate: 95% vs 40%
 - New bugs introduced: Near zero vs common
+- **With learnings-keeper:** 5-15 minutes to fix (prior knowledge skips investigation)

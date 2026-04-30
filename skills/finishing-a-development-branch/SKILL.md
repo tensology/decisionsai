@@ -13,6 +13,34 @@ Guide completion of development work by presenting clear options and handling ch
 
 **Announce at start:** "I'm using the finishing-a-development-branch skill to complete this work."
 
+## Integration with Other Skills
+
+Before finishing a branch, ensure quality gates are met:
+
+1. **Pre-flight review:** Run `pre-flight-review` before finishing to catch:
+   - Architecture issues introduced in the branch
+   - Security vulnerabilities in new code
+   - Scope drift (files changed outside the stated intent)
+
+2. **QA pass:** Run `qa-tester` (STANDARD mode) on the feature before declaring
+   it ready. The ship-readiness verdict determines next steps:
+   - SHIP: proceed with merge/PR
+   - CONDITIONAL: present issues to user, let them decide
+   - BLOCKED: fix P0/P1 issues before finishing
+
+3. **Safety guard:** If merging to main/master or deploying:
+   - Activate `safety-guard` (GUARD mode)
+   - CAREFUL warns before destructive git operations (force-push, reset)
+   - FREEZE restricts edits to the current branch scope
+
+4. **Session retro:** After finishing, run `session-retro` to:
+   - Log patterns discovered during development
+   - Record decisions made during the branch lifecycle
+   - Feed learnings into `learnings-keeper` for future branches
+
+5. **Documentation check:** After merging, verify docs are updated. If the project
+   uses auto-documentation, trigger doc refresh.
+
 ## The Process
 
 ### Step 1: Verify Tests

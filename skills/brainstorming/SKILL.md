@@ -144,6 +144,29 @@ Wait for the user's response. If they request changes, make them and re-run the 
 - **Incremental validation** - Present design, get approval before moving on
 - **Be flexible** - Go back and clarify when something doesn't make sense
 
+## Integration with Other Skills
+
+After brainstorming completes and before implementation begins:
+
+1. **Scope challenge:** Run `ceo-scope-review` to ensure the design is at the right ambition level.
+   - Expansion mode if the design feels too safe
+   - Reduction mode if it feels bloated
+   - Selective expansion to cherry-pick high-leverage additions
+
+2. **Pre-flight check:** Run `pre-flight-review` before execution to catch:
+   - Architecture issues (data flow, error handling, edge cases)
+   - Security concerns (injection vectors, auth gaps, data exposure)
+   - Design consistency (AI slop detection, responsive breakpoints)
+
+3. **Learnings integration:** After design is approved, log:
+   - User's design preferences (from choices made during brainstorming)
+   - Project-specific patterns discovered
+   - Any assumptions challenged and overturned
+   This feeds into `learnings-keeper` so future brainstorming sessions are faster.
+
+4. **Safety awareness:** If the design involves destructive operations (data migration,
+   deployment, file manipulation), suggest activating `safety-guard` before execution.
+
 ## Visual Companion
 
 A browser-based companion for showing mockups, diagrams, and visual options during brainstorming. Available as a tool — not a mode. Accepting the companion means it's available for questions that benefit from visual treatment; it does NOT mean every question goes through the browser.
