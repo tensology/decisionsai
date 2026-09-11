@@ -105,6 +105,17 @@ class FastActionDetector:
         
         # Action patterns - ordered by specificity (most specific first)
         self.action_patterns = [
+            # === DECISIONSAI INTERNAL SURFACES ===
+            # Resolve known product pages before generic window/screenshot tools.
+            (re.compile(
+                r'^\s*(?:can\s+you\s+|could\s+you\s+|would\s+you\s+|please\s+)?'
+                r'(?:open|show|launch|go\s+to)\s+(?:the\s+)?(?:decisions\s*ai\s+)?'
+                r'(chat|development|incoming|automations?|terminals?|reports?)'
+                r'(?:\s+(?:web\s*ui|window|page|section))?'
+                r'(?:\s+in\s+(?:brave|chrome|safari|firefox|the\s+browser))?\s*[.?!]?\s*$',
+                re.IGNORECASE),
+             ActionType.OPEN_WINDOW, "open_page", {"page": "__INTERNAL_PAGE_MATCH__"}, False, "done"),
+
             # === DEVELOPER / CODEX / CURSOR CONTEXT QUESTIONS ===
             (re.compile(r'\b(can|do|could)\s+you\b.*\b(see|know|tell|answer|access)\b.*\b(working|work|doing|inside|in)\b.*\b(codex|codecs|cursor)\b', re.IGNORECASE),
              ActionType.DEVELOPER_CONTEXT, "developer_context", {"user_request": "__ORIGINAL_TEXT__", "format": "summary"}, False, "developer_context"),
@@ -589,7 +600,11 @@ class FastActionDetector:
             # === CHAT MANAGEMENT ===
             (re.compile(r'\b(clear|reset|wipe)\b.*\b(chat|history|conversation)\b', re.IGNORECASE), 
              ActionType.CLEAR_CHAT, "clear_chat", {"confirm": True}, False, "done"),
-            (re.compile(r'\b(new|start|begin)\b.*\b(chat|conversation)\b', re.IGNORECASE), 
+            (re.compile(
+                r'^\s*(?:can\s+you\s+|could\s+you\s+|would\s+you\s+|please\s+)?'
+                r'(?:(?:start|begin)\s+(?:a\s+)?(?:new|fresh)|(?:new|fresh))\s+'
+                r'(?:chat|conversation)(?:\s+please)?\s*[.?!]?\s*$',
+                re.IGNORECASE),
              ActionType.NEW_CHAT, "new_chat", {}, False, "done"),
             (re.compile(r'^(start\s+)?over\.?$', re.IGNORECASE), 
              ActionType.NEW_CHAT, "new_chat", {}, False, "done"),
@@ -1229,6 +1244,13 @@ class FastActionDetector:
                             elif match.group(1) and (match.group(1) or "").lower() not in ("local", "jira", "trello"):
                                 name = match.group(1)
                         final_args[key] = (name or "").strip().rstrip("?.!,;:").strip()
+                    elif value == "__INTERNAL_PAGE_MATCH__":
+                        page = (match.group(1) or "").strip().lower()
+                        final_args[key] = {
+                            "automation": "automations",
+                            "terminal": "terminals",
+                            "report": "reports",
+                        }.get(page, page)
                 
                 logger.info(f"FastActionDetector: MATCHED '{text}' -> {action_type.value} (tool: {tool_name}, copy_first: {needs_copy})")
                 
