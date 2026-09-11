@@ -16,6 +16,7 @@ REFERENCE_SKILLS = (
     "decisions-frontier-prep",
     "decisions-harness-audit",
     "decisions-harness-optimize",
+    "decisions-headroom",
     "codebase-design",
     "domain-modeling",
     "architecture-deepening-review",
