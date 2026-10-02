@@ -1,0 +1,2 @@
+LIVE_REF=/Users/paul/development/WORK/CRYSTALLOGIC/www.merrypak.co.za
+NOTE=the owner called this Meripack; folder is Merrypak / www.merrypak.co.za
