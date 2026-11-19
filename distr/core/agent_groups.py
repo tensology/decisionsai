@@ -42,6 +42,17 @@ class GroupError(ValueError):
 # Roster
 # ---------------------------------------------------------------------------
 
+def _owner(default: str) -> str:
+    from distr.core.agent.owner_identity import owner_label
+
+    return owner_label(default)
+
+
+def _owner_who() -> str:
+    name = _owner("")
+    return f"{name} (the user)" if name else "the user"
+
+
 def _prefs(session) -> dict[int, ChatAgentPrefs]:
     return {p.agent_id: p for p in session.query(ChatAgentPrefs).all()}
 
@@ -415,7 +426,7 @@ def _memory_block(agent_id: int) -> str:
 
         shared = load_context_snippets_for_llm()
         if shared.get("user"):
-            parts.append("Shared notes about the owner:\n" + shared["user"][:2000])
+            parts.append(f"Shared notes about {_owner('the user')}:\n" + shared["user"][:2000])
         if shared.get("memory"):
             parts.append("Shared memory:\n" + shared["memory"][:2500])
         private = agent_memory_snippet(agent_id)
@@ -441,7 +452,7 @@ def system_prompt(agent: ChatAgent, members: list[ChatAgent], *, orchestrator: O
         role = (member.role or "").strip().replace("\n", " ")[:160]
         roster.append(f"- {member.name}{tag}" + (f": {role}" if role else ""))
     where = ("a direct conversation with another AI agent" if kind == "agents"
-             else "a group chat with the owner (the user) and other AI agents")
+             else f"a group chat with {_owner_who()} and other AI agents")
     lines = [f"You are {agent.name}, in {where}.",
              f"Your role: {agent.role.strip()}" if (agent.role or "").strip() else "Your role: general assistant.",
              "Members:", *roster,
@@ -450,7 +461,7 @@ def system_prompt(agent: ChatAgent, members: list[ChatAgent], *, orchestrator: O
              "To ask another member something, @mention them by name with a specific request. "
              "Only mention someone when you actually need them; never mention yourself."]
     if agent.id == orchestrator:
-        lines.append("You are the orchestrator: answer the owner first, then delegate parts of the work to the "
+        lines.append(f"You are the orchestrator: answer {_owner('the user')} first, then delegate parts of the work to the "
                      "best-suited members by @mentioning them, and pull their answers together.")
     memory = _memory_block(agent.id)
     if memory:
@@ -467,7 +478,7 @@ def transcript_for(agent: ChatAgent, chat_id: int, names: dict[int, str]) -> lis
         for row in rows:
             speaker = _speaker(row)
             if row.input:
-                out.append({"role": "user", "content": f"[the owner] {row.input}"})
+                out.append({"role": "user", "content": f"[{_owner('User')}] {row.input}"})
             if row.response and not speaker.get("error"):
                 if speaker.get("agent_id") == agent.id:
                     out.append({"role": "assistant", "content": row.response})
