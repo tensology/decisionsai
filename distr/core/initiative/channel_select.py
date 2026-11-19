@@ -1,6 +1,6 @@
 """Same-channel rule for "Be my assistant" suggestions and replies (12 Nov 2026).
 
-the owner's rule (live call, 12 Nov 2026 15:16 and 15:19 SAST) replaces the earlier
+The owner's rule (live call, 12 Nov 2026 15:16 and 15:19 SAST) replaces the earlier
 "intelligent channel selection" design, which scored Telegram / app / spoken activity,
 picked the "best" place and asked "Where do you want suggestions like this?" when unsure:
 

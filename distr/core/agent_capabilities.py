@@ -127,7 +127,7 @@ def request_confirmation(title: str, message: str, *, tool: str = "chat_agent", 
                          args: Optional[dict] = None, details: Optional[dict] = None,
                          chat_id: Optional[int] = None, timeout_s: Optional[float] = None,
                          danger: bool = True, **_legacy) -> bool:
-    """Ask the owner with an Approve/Deny card in the Chat thread and wait for his click.
+    """Ask the owner with an Approve/Deny card in the Chat thread and wait for their click.
 
     Fails CLOSED (see distr.core.chat_approvals): no thread, app unreachable,
     any error, a deny or no answer within 15 minutes all return False. The old

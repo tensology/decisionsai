@@ -1,6 +1,6 @@
 """Inbound Telegram messages from chats that are not the owner's paired private chat.
 
-the owner's own channel is his paired private Telegram chat (and WhatsApp for himself). A group is
+The owner's own channel is their paired private Telegram chat (and WhatsApp for themselves). A group is
 never his channel, even when he writes in it. This module decides what an inbound message from
 any other chat may do, and it fails closed:
 
@@ -137,7 +137,7 @@ def _assistant_on() -> tuple[bool, dict[str, Any]]:
 
 
 def _heads_up(decision: InboundDecision, text: str, settings: dict[str, Any]) -> str:
-    """Tell the owner once, in the app. Same-channel rule: there is no incoming message from him to answer."""
+    """Tell the owner once, in the app. Same-channel rule: there is no incoming message from them to answer."""
     from datetime import datetime
 
     from distr.core.initiative import channel_select
@@ -167,7 +167,7 @@ def handle_group_inbound(inner: dict[str, Any], *, paired_user_id: Any, index: O
         return decision
     text = str((inner or {}).get("text") or (inner or {}).get("caption") or "").strip()
     if not text or decision.from_owner:
-        return decision  # the owner's own words in a group need no heads-up, and are never commands
+        return decision  # The owner's own words in a group need no heads-up, and are never commands
     on, settings = _assistant_on()
     if not on:
         return decision

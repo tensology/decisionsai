@@ -2610,7 +2610,11 @@ def resolve_proposal_review(review_key: str, *, submitted_only: bool = False) ->
         )
         for chat_id, project_id, params, owner_project_id in candidates:
             from .followups import handoff_receipts
-            receipt = next((row for row in handoff_receipts(_chat_params(params))
+            # A submitted-source lookup must match a recorded handoff, not the reply
+            # pack that handoff_receipts synthesizes for history (bc8a3ffc let a newer
+            # reply context unlock the source view of a thread it was never submitted to).
+            receipts = handoff_receipts(_chat_params(params), include_reply_context=not submitted_only)
+            receipt = next((row for row in receipts
                             if _review_key_for_handoff(str(row.get('key'))) == review_key), None)
             handoff_key = receipt.get("key") if isinstance(receipt, dict) else None
             if not isinstance(handoff_key, str) or _review_key_for_handoff(handoff_key) != review_key:
