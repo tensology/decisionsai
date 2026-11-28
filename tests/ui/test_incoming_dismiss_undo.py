@@ -103,6 +103,34 @@ def _mock(page, rows):
     return state
 
 
+@pytest.mark.parametrize('width', [390, 768])
+def test_expired_incoming_can_launch_but_expired_initiative_cannot(page, fixture_base, tmp_path, width):
+    ordinary = {**_proposal(1), 'is_expired': True}
+    stale_initiative = {**_proposal(2), 'is_expired': True, 'approval_ticket_id': 336}
+    pending_initiative = {**_proposal(3), 'approval_managed': True}
+    _install_api(page, [])
+    _mock(page, [ordinary, stale_initiative, pending_initiative])
+    page.route('**/incoming/proposals/thread', lambda route:
+               route.fulfill(status=409, json={'success': False, 'error': 'Synthetic launch capture'}))
+    page.set_viewport_size({'width': width, 'height': 850})
+    page.goto(f'{fixture_base}/development/incoming/')
+
+    def card(proposal):
+        return page.locator(f'article[data-incoming-proposal-open="{proposal["id"]}"]')
+
+    expect(card(ordinary).get_by_text('Expired', exact=True)).to_be_visible()
+    expect(card(ordinary)).to_have_attribute('draggable', 'true')
+    launch = card(ordinary).get_by_role('button', name='Create Thread', exact=True)
+    expect(launch).to_be_enabled()
+    expect(card(stale_initiative).get_by_role('button', name='Expired', exact=True)).to_be_disabled()
+    expect(card(stale_initiative)).to_have_attribute('draggable', 'false')
+    expect(card(pending_initiative).get_by_role('button', name='Approve in Decisions')).to_be_disabled()
+    page.screenshot(path=tmp_path / f'expiry-{width}.png', animations='disabled')
+    with page.expect_request('**/incoming/proposals/thread') as request:
+        launch.click()
+    assert request.value.post_data_json['proposal']['id'] == ordinary['id']
+
+
 @pytest.mark.parametrize('width', [390, 768, 1280, 1440])
 @pytest.mark.parametrize(('case', 'message'), [
     ('changed', 'A proposal or its evidence changed. Refresh Incoming before merging.'),
