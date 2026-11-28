@@ -459,23 +459,25 @@ def test_openai_compat_pre_execution_acknowledgment_is_not_working_on_it(monkeyp
     assert "Working on it." not in spoken[0]
 
 
-# 8. Incoming: stale / approval-managed rows cannot be started or merged ------------------------------------
+# 8. Incoming expiry is informational; Initiative uses its approval key --------------------------------------
 
-def test_incoming_start_guard_blocks_expired_and_approval_managed(store, transports):
+@pytest.mark.parametrize("verb", ["start", "merge"])
+def test_incoming_guard_allows_expired_regular_rows_but_blocks_initiative_rows(store, transports, verb):
     from distr.core.incoming.proposals import require_startable
+    from distr.core.initiative.approval_notice import expire_stale_approvals
     from distr.core.initiative import pi_write_proposals as pw
 
     ids = _seed(store)
-    pw.file_write_proposal(ids.project, "Synthetic Shop", "Change the banking line", _sync=True)
+    ticket = pw.file_write_proposal(ids.project, "Synthetic Shop", "Change the banking line", _sync=True)["ticket_id"]
 
     with pytest.raises(ValueError, match="Approve it in Decisions"):
-        require_startable({"id": "tensology:9001"}, verb="start")
+        require_startable({"id": "tensology:9001"}, verb=verb)
 
     old = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
-    with pytest.raises(ValueError, match="expired"):
-        require_startable({"id": "tensology:4242", "message_ids": ["m1"],
-                           "evidence": [{"id": "m1", "sent_at": old}]}, verb="merge")
-
-    # A fresh, unrelated proposal is still startable.
-    require_startable({"id": "tensology:4243", "message_ids": ["m2"],
-                       "evidence": [{"id": "m2", "sent_at": datetime.now(timezone.utc).isoformat()}]}, verb="start")
+    expire_stale_approvals(now=time.time() + 3 * 24 * 3600)
+    assert pw.get(ticket)["status"] == "expired"
+    with pytest.raises(ValueError, match="Approve it in Decisions"):
+        require_startable({"id": "tensology:9001", "is_expired": True}, verb=verb)
+    for proposal_id in ("tensology:4242", "local:whatsapp:ordinary"):
+        require_startable({"id": proposal_id, "message_ids": ["m1"],
+                           "evidence": [{"id": "m1", "sent_at": old}]}, verb=verb)

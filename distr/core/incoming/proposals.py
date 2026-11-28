@@ -177,14 +177,11 @@ def _decisions_approval_ticket(tensology_id: Any) -> int | None:
 
 
 def require_startable(proposal: dict[str, Any], *, verb: str) -> None:
-    """Refuse to start or merge an expired proposal, or an approval-managed Decisions code-change request.
+    """Keep Decisions code-change requests on their Initiative approval path.
 
-    The one approval key (``pi-write-dispatch-<ticket>``) is the only dispatcher for those; Incoming buttons
-    must not become a second one."""
-    from distr.core.incoming.expiry import proposal_expiry
-
-    if proposal_expiry(proposal).get("is_expired"):
-        raise ValueError(f"This proposal has expired; Incoming will not {verb} it. Refresh Incoming.")
+    Incoming expiry is informational. Initiative enforces staleness at the approval key,
+    which is the only dispatcher for its code-change requests.
+    """
     ticket = proposal.get("approval_ticket_id") or _decisions_approval_ticket(_tensology_id(proposal.get("id")))
     if ticket is not None:
         raise ValueError(

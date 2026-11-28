@@ -1338,12 +1338,14 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
             button.setObjectName('developmentProposalStart')
             button.setAccessibleName(f"Create thread for {proposal.get('title') or 'proposal'}")
             button.setEnabled(bool(linked_project) and not self._proposal_busy
-                              and not expired and not approval_managed)
-            if expired:
+                              and not approval_managed)
+            if approval_managed and expired:
                 button.setText('Expired')
+                button.setAccessibleName(f"Expired proposal: {proposal.get('title') or 'proposal'}")
                 button.setToolTip('This proposal expired. It is kept for the record only.')
             elif approval_managed:
                 button.setText('Approve in Decisions')
+                button.setAccessibleName(f"Approve in Decisions: {proposal.get('title') or 'proposal'}")
                 button.setToolTip('This is a Decisions code change. Approve it in Decisions; Incoming cannot start it.')
             elif not linked_project:
                 button.setToolTip('Assign this proposal to a project in Incoming before starting work.')
