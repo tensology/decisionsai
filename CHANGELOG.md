@@ -87,20 +87,48 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 ### Added
 
-- Packaged the portable Apple Silicon app as a DMG and added optional speech model downloads after installation.
+- Packaged the portable Apple Silicon app as a DMG.
 - Added local speech engine and voice selection during setup, alongside cloud provider setup.
 - Added update checks and installation from Settings for Git installations.
 - Added standalone Pi CLI access in Development and made the sidebar easier to collapse.
+- The Apple Silicon DMG bundles Python and native dependencies, so the app can run without a separate Python installation. Settings and downloads are stored in macOS Application Support.
+- Added optional Vosk and Whisper speech downloads and a separate avatar media pack. Model downloads report progress and are checked before activation.
+- Added a background update check to the bundled macOS app. A newer stable release opens the download page for manual installation.
+- Added a notification sound picker and shared workflow threads.
+- Added an Incoming proposal view with separate Details, Tasks, Files, and Source tabs.
+- Added drag-to-merge for Incoming proposals that belong to the same project.
+- Added cron time windows, notification rules, and read-only execution for scheduled Automations.
+- Added email Quick Reply in Incoming and read-only Gmail search for scheduled workflows.
+- Added scheduled publishing of a single media item to WhatsApp Status and distinct reporting for dry runs.
+- Added managed workflow classes and a ticket router that records why it picked a workflow.
 
 ### Changed
 
 - Made push-to-talk interruptions more reliable and kept queued speech from building up behind newer work.
 - Updated workflow reports to distinguish completed from stopped runs and display token counts reported by the coding tool.
+- Cached profile pictures for linked WhatsApp conversations locally for 24 hours.
+- Cached the Incoming proposals list so refreshes can update it without clearing the visible view.
+- Adjusted Actions, Snippets, and Settings layouts for smaller screens.
+- Refreshed managed workflow contracts in place at startup so existing workflows pick up phase changes.
 
 ### Fixed
 
 - Fixed custom voice personality lookup and kept the configured voice when opening chat settings.
 - Fixed new workflow runs using retired links and marking steps complete when the result was inconclusive.
+- Fixed macOS tray crashes triggered by starting or stopping push-to-talk and dictation. Tray updates now run on the next event-loop tick.
+- Fixed the Whisper startup crash loop caused by an incorrect native library path in `pywhispercpp`.
+- Fixed live chat losing early tokens, including dictated replies. The first token can create the reply bubble, and events use the conversation ID the browser subscribes to.
+- Fixed live chat updates stopping after a WebSocket reconnect. The browser resubscribes without a page refresh.
+- Fixed chat tokens appearing only after the browser tab became active. Incoming tokens no longer depend on an animation frame to render.
+- Fixed Fish Audio replies playing too fast when synthesis and playback both applied the selected speed.
+- Fixed read-aloud losing sentences or queuing several reads of the About page. Stop also works without an active chat.
+- Fixed stale WhatsApp conversations after restart. Reconnecting fetches missed messages, and Incoming matches linked WhatsApp conversation IDs more reliably.
+- Fixed slow device detection blocking the voice agent. Probes now cache results, back off after failures, and refresh the default device when it changes.
+- Fixed email replies using a thread ID as the recipient address.
+- Fixed nested tool schemas rejected by strict providers such as Gemini.
+- Bound the memory lookup timeout so a slow local memory service cannot stall every chat turn.
+- Fixed Initiative repeatedly proposing work that could not progress.
+- Preserved the routed workflow when updating its Development thread failed.
 
 ## [2.9.4] - 2026-10-22
 
@@ -110,41 +138,78 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added an Automations calendar and scheduling controls.
 - Added tools for finding, selecting, and opening existing Development threads.
 - Added full message and thread views for connected inboxes.
+- Added a Development hot-corner drawer for opening project work from the desktop.
+- Added a completion protocol that records required checks and evidence for Development work.
+- Added support for tool requests from GPT-5.6 Luna.
+- Added UI template packs and qualification checks to the Development harness.
 
 ### Changed
 
 - Brought Incoming, Planning, Workflows, and Terminals into one Development workspace and improved how they hand work off.
 - Improved routing to Pi, Claude Code, Codex, and Cursor with manual and automatic tool selection.
 - Expanded workflow run and learning record review.
+- Expanded workflow coordination, execution contracts, model policy, and planning workspace controls.
+- Consolidated UI guidance around the UI/UX System skill and updated the frontend skill router.
+- Added per-project model catalogue probing and included completion evidence in Development reporting.
+
+### Fixed
+
+- Fixed macOS dictation insertion losing focus. The transcript is inserted into the app that had focus when dictation started.
+- Fixed multi-step requests that read Gmail and then create or update Calendar events.
+- Fixed Google connection checks and voice fallback when the selected route was unavailable.
+- Fixed project startup corrections being routed without enough project context.
+- Fixed confirmation prompts blocking ordinary document creation. Overwriting an existing file still requires confirmation.
+- Fixed focus regressions in the desktop overlay and animation updates for relay-connected avatars.
 
 ## [2.9.3] - 2026-10-07
+
+### Added
+
+- Added editing and saving existing Jira and Trello tickets from Development.
 
 ### Changed
 
 - Improved dictation into the active app, media commands, and Oracle visibility during voice and desktop actions.
 - Expanded design, accessibility, frontend, animation, and product-quality skills. Kept them available to Codex and Cursor through setup and recorded the skills and model used in Development.
 - Licensed DecisionsAI under MIT. The hosted site and relay use separate service and privacy terms.
+- Grouped the Planning sitemap by page access.
+- Hardened runtime cleanup and moved unused bundled material out of the main repository tree.
+- Expanded project scanning to resolve Django URL patterns, views, and templates, and refresh cached sitemaps when source changes.
 
 ### Fixed
 
 - Fixed project, ticket, and thread links being lost between intake and coding-tool handoff.
 - Fixed duplicate changes when an interrupted or retried turn invoked a connected tool again.
 - Fixed Google Calendar edits losing the original event or time zone. Calendar changes retain an audit record.
+- Added recovery for transient failures during provider streaming.
+- Fixed Telegram chat turns using a different provider route than the associated chat.
+- Fixed Fish Audio fallback and voice identity handling when the requested voice was unavailable.
+- Aligned runtime schema handling and relay endpoints after the service migration.
+- Fixed large or multiline dictation inserts being sent as individual keystrokes. They are pasted as a block without sending an extra Enter.
 
 ## [2.9.2] - 2026-10-02
 
 ### Added
 
-- Added a product memory pack to new installs and enabled local project memory by default. The app can still start if optional memory tools need setup.
+- Enabled local project memory by default. The app can start while optional memory tools still need setup.
 - Added Telegram review for WhatsApp requests before ticket creation and approval for replies drafted after QA.
+- Included a local seed library for page layouts, planning conventions, and domain examples. First launch loads it in the background.
+- Added an execution cost ledger that can link provider usage and local resource estimates to a deliverable and roll totals up in Reports.
 
 ### Changed
 
 - Improved echo cancellation and start, stop, and interruption handling in continuous voice mode.
 - Expanded Hayley animations for listening, dictation, recording, actions, thinking, file drops, snippets, and speech. Added transparent previews in the Skins editor.
-- Listed new and changed files from coding-tool runs in Development, including files created during the run.
 - Recorded feedback on individual skills and let DecisionsAI propose a change for review.
 - Improved intake, relay reliability, workflow dispatch, and connected-service settings.
+- Moved continuous conversation echo handling to an acoustic echo canceller while keeping push-to-talk independent.
+- Preloaded shortcut-triggered Hayley animations. Speaking follows audible text-to-speech and does not reopen a hidden avatar.
+- Enabled human checkpoints by default for workflow runs and preserved explicit checkpoint settings on save.
+
+### Fixed
+
+- Fixed Development reporting no changes when a coding tool created files that were untracked at the start of a run.
+- Fixed WhatsApp relay reconnects trying to open a socket before authentication succeeded. Authentication failures now use reconnect backoff.
 
 ### Security
 
@@ -155,16 +220,22 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 ### Added
 
 - Added Fish Audio as a spoken-reply provider alongside ElevenLabs in Voice Setup and chat.
-- Streamed Fish Audio replies so speech could start before the full recording was ready. Kept downloadable voice samples in Settings.
+- Added a change manifest to Development for reviewing files edited in a turn and undoing isolated changes.
+- Added project plan builds that create linked tickets with parent relationships and dependencies. Rebuilding an unchanged plan reuses its tickets.
+- Added read-only Plan mode for direct Development sessions and workspace creation for projects without a linked folder.
 
 ### Changed
 
 - Loaded available voices directly from the provider library and labelled licensed voice packs. Custom voices could still be created through the studio.
 - Moved Fish Audio and ElevenLabs voice lookups to the background so Settings and chat stayed responsive.
+- Planning builds validate referenced wireframes and reject stale or conflicting edits before writing tickets.
+- Switched Fish Audio replies to PCM over the provider WebSocket using `s2.1-pro-free`. Settings voice samples remain available as WAV files.
 
 ### Fixed
 
-- Fixed the personality editor for saved voices and let setup use voice IDs already available through the connected providers.
+- Updated setup to accept existing voice library IDs from connected providers.
+- Fixed interrupted Development executions being shown as active after restart.
+- Fixed the voice personality editor opening for library-only rows. Editing is available for locally saved voices.
 
 ## [2.9.0] - 2026-09-11
 
@@ -172,16 +243,31 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Created a project-based Development workspace with Planning, Incoming, Boards, Workflows, Terminals, Reports, and threads that keep their history.
 - Added more ways to select and route coding tools and models. Included Impeccable, ECC, and an expanded skill library.
-- Added OpenAI Realtime speech-to-speech alongside separate speech recognition and synthesis. Updated ElevenLabs streaming and kept a compatibility option for playback.
-- Added Jira intake, improved Telegram delivery, and linked incoming WhatsApp requests to project work.
+- Added OpenAI Realtime speech-to-speech alongside separate speech recognition and synthesis.
+- Linked incoming WhatsApp requests to tracked project work.
 - Added Monk Mode to limit distractions and made it stop blocking when the app closes.
+- Added clipboard-to-audio export across speech providers with chunking for long passages.
+- Added OpenAI models `gpt-transcribe` and `gpt-live-transcribe` and AssemblyAI’s `universal-3-5-pro` to the speech settings.
+- Added Jira intake that routes issues into the Development workspace with their project context.
 
 ### Changed
 
 - Kept a request’s project, ticket, files, and review evidence together as it moved between tools. Updated the tray and context menus to open the right workspace.
-- Improved echo handling, interruptions, and playback in continuous mode. Kept push-to-talk as a separate mode.
+- Improved echo cancellation and double-talk detection in continuous mode. Push-to-talk remains separate.
 - Shared project context across Initiative, messaging, scheduled jobs, and workflows, and reduced unnecessary background and storage activity.
 - Moved community support and updates from IRC to Discord.
+- Updated ElevenLabs to SDK 2.65.0, with v3 and conversational model support, direct PCM streaming, and a compatibility playback path.
+- Made Timeline the default workflow view. Ring rendering loads on demand, and preset discovery runs after the browser becomes idle.
+- Moved storage maintenance off the web UI thread. Cleanup preserves ticket evidence and referenced media while compacting old progress events.
+
+### Fixed
+
+- Bound SQLite write-ahead log growth with automatic checkpoints and a shutdown checkpoint after database connections close.
+- Fixed the first push-to-talk capture missing audio.
+- Fixed audio preference recovery overriding an explicit hands-free setting.
+- Fixed Telegram delivery and routing for screen and mail requests.
+- Fixed overlapping playback on interruption. Continuous mode now clears queued player audio before the next turn.
+- Fixed hands-free Oracle glow and audio routing when voice state changes.
 
 ## [2.8.5] - 2026-07-17
 
@@ -191,6 +277,8 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added follow-up messages that can steer an active run, with a separate **Stop** control.
 - Added a default Development workflow for coding tickets, with planning, execution, review, retries, and reporting.
 - Made ticket progress visible from **Backlog** through **In Progress**, **QA**, and **Complete**. Added desktop and mobile checks for steering, reconnection, and run recovery.
+- Added provider and spending checks before dispatching workflow steps, plus readiness-aware timeouts for local models that need to start.
+- Added correction and re-review steps to the built-in Development workflow with a bounded retry loop and final reporting.
 
 ### Changed
 
@@ -199,6 +287,14 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Limited Initiative to relevant suggestions. Used light, temporary context about the active app for suggestions and kept deeper screen inspection on demand.
 - Reused existing workflows where they fit. Kept model and provider choices visible, with **Auto** or a pinned choice for each difficulty level.
 - Kept Telegram messages, media, approvals, and run controls attached to the same work as on desktop.
+- Archived superseded workflow presets while preserving run history, ticket links, evidence, and project defaults.
+- Preserved generated execution settings when importing workflow definitions.
+- Limited passive desktop context to the active app and expired it after a day. Screenshots remain available on demand.
+- Kept a model pinned by workflow difficulty and added a visible explanation when a paid route cannot run and a free route is available.
+
+### Removed
+
+- Removed the obsolete Spotify workflow harness.
 
 ### Fixed
 
@@ -214,6 +310,9 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added time limits for stuck steps and launched the next step when the current one was complete.
 - Added setup for Codex, Cursor, Claude Code, and Pi, plus support for finding and resuming existing coding sessions from chat.
 - Added an IRC page for community chat inside DecisionsAI.
+- Added streaming spoken replies and a Stop control to Remote.
+- Added calendar blocks for scheduled work and persisted schedule edits.
+- Included automation presets for timesheet export, end-of-day wrap-up, and weekly board review.
 
 ### Changed
 
@@ -221,6 +320,18 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Combined model choices for chat, coding, vision, images, desktop control, workflows, and boards on one page.
 - Improved screen-aware clicking, typing, waiting, and voice replies after tool use. Routed replies to Telegram or the Remote app.
 - Made Snippets, Agent, and Dictate easier to reach in Remote. Linked WhatsApp numbers to ticket boards and simplified ticket links.
+- Displayed automation runs as chat activity so they can be distinguished from messages typed by the user.
+- Improved workflow ticket dragging, including drops onto external boards.
+- Optional model slots inherit the conversation model when left empty.
+
+### Removed
+
+- Removed the unused Sub-agent model slot.
+
+### Fixed
+
+- Fixed Remote clicks failing to use the selected pointer location.
+- Fixed the Oracle file-drop glow staying active after the file drop completed.
 
 ## [2.7.17] - 2026-06-05
 
@@ -230,6 +341,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added project and session reporting from Cursor and Codex, including chats started outside a workflow.
 - Opened a live agent thread when sending a ticket and kept it linked to the correct project and conversation.
 - Kept browser screenshots, console output, and network evidence with the workflow, automation, project, or coding session that started the run.
+- Added daily triage and a morning brief that draws on connected project sources.
 
 ### Changed
 
@@ -237,10 +349,13 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Routed desktop and Telegram replies through the same rules, reducing idle notices and making provider errors easier to understand.
 - Improved board loading, ticket controls, and the switch between Messages and Boards. Hid internal workflows from the regular workflow list.
 - Separated conversation history from longer-lived preferences and cleaned up orphaned coding sessions.
+- Kept requests for Telegram Remote links intact while the desktop agent bridge starts.
 
 ### Fixed
 
 - Held incoming Telegram messages until the agent was ready, deferred rate-limited replies, and removed duplicate automation reports.
+- Fixed workflow planning stopping when the selected model is unavailable by adding a fallback route.
+- Fixed unreliable startup of dictation capture.
 
 ## [2.7.16] - 2026-05-30
 
@@ -251,11 +366,13 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Saved what a failed step expected, what it observed, and what to change so a retry could use that evidence.
 - Added workflow rules based on recurring feedback and attached relevant skills and rules to tickets before handoff.
 - Added regression coverage for handoffs, learning, approvals, validation, retries, and reconnects.
+- Added a completion command for Cursor and VS Code to return an IDE run’s result to the originating workflow.
 
 ### Changed
 
 - Included project and workflow details in coding handoffs. Kept work waiting for a result and added a way for the editor to report completion.
 - Made Telegram reconnects quieter. Improved saving of existing service keys and cloud model settings.
+- Preserved cloud model names and existing credentials when saving provider settings.
 
 ### Fixed
 
@@ -267,6 +384,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Restored the dedicated Snippets page, including optional shortcuts and pasting at the cursor from Remote.
 - Added the first DecisionsAI worker plugin for Codex. It provides project, ticket, workflow, and Initiative context and a route for reporting progress back.
+- Added numbered snippets and a shortcut to the shared snippet list in Remote.
 
 ### Changed
 
@@ -275,6 +393,10 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Improved the project CLI setup and selection for Pi, Cursor, Claude Code, and Codex.
 - Tightened how Initiative scans for work, asks for approval, and hands tickets to workflows. Added clearer results and feedback when a step finishes.
 - Improved Telegram and WhatsApp relay connections, storage, media cleanup, and WebSocket authentication.
+
+### Fixed
+
+- Fixed streamed speech breaking on slashes, punctuation, and long sentence boundaries.
 
 ## [2.7.14] - 2026-05-10
 
@@ -291,10 +413,12 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Limited repository-local ticket files to development mode and kept project and workflow context with generated tickets.
 - Made shortcut changes take effect immediately. On macOS, the defaults are `Option + Command` to talk and `Control + Command` to dictate.
 - Expanded tests for workflow activity, ticket creation, shortcuts, dictation, clipboard tools, and desktop control.
+- Centralised shortcut definitions and validation across Preferences and the live Oracle listener.
 
 ### Fixed
 
 - Fixed hold-to-dictate so it types what you say. Synced shortcut settings with how the Oracle handles pressed and released keys.
+- Fixed modifier-only dictation shortcuts dispatching transcripts as commands. Dictated text now goes directly to text entry.
 
 ## [2.7.13] - 2026-05-05
 
@@ -306,10 +430,12 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Improved workflow continuation and resuming so longer runs were less likely to repeat a step or stall.
 - Improved Initiative status and recovery, WhatsApp media paths, and tool selection.
+- Preserved more context when resuming longer workflows and logged Oracle state transitions for troubleshooting.
 
 ### Fixed
 
 - Fixed an Oracle state that could get stuck on Thinking after another press of push-to-talk during a reply.
+- Reset the Oracle to Idle when a stopped or cancelled turn leaves it stuck in Thinking.
 
 ## [2.7.12] - 2026-05-03
 
@@ -317,12 +443,18 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Added live browser updates for app events. Improved desktop helper compatibility checks and reconnects.
 - Added tests for live events, workflow behaviour, file safety, and media paths.
+- Added a browser skill editor with create, edit, and delete controls.
 
 ### Changed
 
 - Improved workflow resuming, step safety, and context limits. Moved export, duplicate, download, and delete controls into the workflow’s right-click menu.
 - Strengthened file confirmations, Initiative status checks, WhatsApp media resolution, and model-to-tool routing.
 - Improved voice playback timing and fixed issues in Boards, Chat, and Settings.
+- Moved web events to server-sent updates at `/api/events/stream` and added desktop helper protocol version checks with reconnect backoff.
+
+### Fixed
+
+- Fixed voice commands to bring an open app to the foreground being routed as a generic request.
 
 ## [2.7.11] - 2026-04-27
 
@@ -337,6 +469,8 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Preferred the board-triggered run if a schedule tried to start the same workflow at the same time.
 - Asked for a name when saving an action recording. Added configurable shortcuts for recording, opening app pages, and cycling Oracle skins.
 - Improved quitting after confirmation and smoothed text-to-speech playback when events happen close together.
+- Improved Oracle WebM playback sharpness on high-DPI displays.
+- Added confirmation prompts to workflow step stop and delete controls.
 
 ### Fixed
 
@@ -351,13 +485,20 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 ### Changed
 
-- Put run, reset, and delete in the workflow header and removed the old Draft, Active, and Paused controls.
 - Combined shared workflow instructions and variables under **Agent Context**.
 - Moved Schedule to the end of the tab row and grouped export, download, and duplicate with the selected workflow.
 - Moved **Add Steps from AI** below the step list and made idle and cancelled steps easier to read.
 - Aligned the main navigation with the page content.
 
+### Removed
+
+- Removed the Draft, Active, and Paused status controls from the workflow header. Run, Reset, and Delete became the primary actions.
+
 ## [2.7.9] - 2026-04-22
+
+### Added
+
+- Added image previews for outbound WhatsApp media and duration labels for audio messages.
 
 ### Changed
 
@@ -367,6 +508,10 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Improved photo and video sizing. Showed attachments as links when there was no preview.
 - Cleaned up unreferenced relay media and split the WhatsApp message interface into smaller modules.
 
+### Fixed
+
+- Fixed the ticket board staying hidden after a tab switch and modal overlays appearing during board startup.
+
 ## [2.7.8] - 2026-04-17
 
 ### Added
@@ -375,11 +520,19 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added terminal startup from chat using saved project commands, including shell aliases.
 - Added live coding-tool activity and Pi model switching in the CLI tab.
 - Added spoken Pi completion summaries and delivery to the originating Telegram chat.
+- Stored WhatsApp messages locally and streamed incoming messages to the Boards view.
+- Added Masko AI skin generation and refreshed skin cards when the selection changes.
 
 ### Changed
 
 - Kept Projects and Boards linked both ways. Included attachment links when copying a ticket.
 - Updated the project details view and included tool calls and failures in the terminal overview.
+- Grouped Pi model choices by provider in the project CLI and restarted the CLI with the newly selected model.
+
+### Fixed
+
+- Fixed spoken replies going silent after tool execution across the agent process boundary.
+- Fixed the WhatsApp Messages tab being hidden when a connected account had no loaded messages yet.
 
 ## [2.7.7] - 2026-04-16
 
@@ -388,24 +541,32 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added the Pi coding agent to Chat and included it in setup.
 - Added terminal output to the assistant’s context for diagnosing build and test failures.
 - Added six Step Runner presets for common work, including file operations, app launching, HTTP checks, Python tasks, and browser automation.
+- Added an interactive project terminal with a read-aloud overview of recent commands and startup output.
 
 ### Changed
 
-- Changed the default chat and coding choices to cloud models for that release.
+- Set the release defaults to `minimax-m2.5:cloud` for chat and `glm-5.1:cloud` for coding on new installations.
+- Renamed Kanban to Ticket Boards in the interface and moved it next to Chat.
+
+### Fixed
+
+- Fixed the Oracle’s listening indicator failing to activate or stay visible in hands-free mode.
 
 ## [2.7.6] - 2026-04-14
 
 ### Added
 
 - Added intent-based tool selection with safety checks for smaller models.
-- Added Coqui voice cloning.
 - Added scheduled Initiative checks with four modes. Added an option to start DecisionsAI when you log in.
+- Added window controls for minimising, maximising, closing, and moving windows between displays.
+- Added local Coqui XTTS v2 voice cloning.
 
 ### Changed
 
 - Expanded the desktop helper with screen analysis, Python execution, dragging, scrolling, and waiting for elements.
 - Reworked workflow execution to handle background tools, continuation, and timeouts more reliably.
 - Grouped chat, coding, vision, images, desktop control, workflow, and board model choices in Settings.
+- Named four Initiative modes: `observe`, `assist`, `operate`, and `own`. Each scheduled cycle applies its mode’s action policy.
 
 ### Removed
 
@@ -419,17 +580,21 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 ### Added
 
-- Added a new chat setup screen for choosing a provider, model, voice, and Oracle skin. Loaded choices in the background.
 - Added live skin previews, looping and forward-and-back animations, and a resize setting for the Oracle.
 - Added a guided KiloCode setup for free cloud models.
 - Added Remote dictation, agent input, window switching, and more keyboard commands.
 - Added voice commands for opening app pages and specific settings.
+- Added an initial setup form and a matching New Chat dialog. Each loads provider, model, voice, and skin choices in the background.
 
 ### Changed
 
 - Combined Step Runner and Workflows. Existing sessions moved across on startup.
-- Shortened prompts for local Ollama models and showed models that support tool use.
 - Improved speech recognition and fast-action routing. Bundled website styling locally for offline use and applied workflow schema updates on startup.
+- Removed duplicate tool descriptions from the Ollama prompt and limited the model picker to models with tool support.
+
+### Fixed
+
+- Fixed speech recognition startup when Whisper cannot load by falling back to Vosk.
 
 ## [2.6.9] - 2026-03-31
 
@@ -437,6 +602,8 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Added Google Gemini and Gemma model selection and made API key, quota, and rate-limit errors visible in chat.
 - Added board archiving and restoration, and bulk ticket creation from a voice request.
+- Added a project CLI tab for sending instructions and reviewing the execution log.
+- Added Kiro CLI as a coding tool for project work.
 
 ### Changed
 
@@ -450,6 +617,10 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 ### Fixed
 
 - Fixed restarting and exiting from background tasks. Added **Restart** to the Oracle menu.
+- Fixed Jira and Trello boards disappearing or returning HTTP 401 by loading credentials through the settings store.
+- Fixed Anthropic chats losing history and empty follow-ups after tool use.
+- Fixed Windows app launching for programs available as Start Menu shortcuts.
+- Fixed Windows foreground-window activation when launching or switching apps.
 
 ## [2.6.8] - 2026-03-27
 
@@ -457,10 +628,12 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Required Python 3.12 at installation to match supported native packages.
 - Pinned compatible dependencies for Windows and improved how installation retries handle the package cache.
+- Pinned Pydantic and its native core so Windows installs can use binary wheels without a Rust toolchain.
 
 ### Fixed
 
 - Fixed conflicting Windows speech-engine libraries that stopped Kokoro from loading.
+- Validated the ONNX Runtime native extension before launch and reported a clear installer error if the DLL could not load.
 
 ### Security
 
@@ -472,6 +645,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Added a disconnect button for Google and checkmarks for connected services.
 - Supported bulk ticket creation by voice, consolidated configuration, and showed the version at startup.
+- Added automatic Ollama and Visual C++ Redistributable installation on Windows when required.
 
 ### Changed
 
@@ -485,6 +659,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 ### Fixed
 
 - Fixed mouse-centre commands, blank push-to-talk transcripts, and an idle timeout that stopped the agent.
+- Fixed Google OAuth setup showing a stale connection state and failing to continue after uploading the OAuth configuration.
 
 ## [2.6.6] - 2026-03-25
 
@@ -496,6 +671,12 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added background removal for avatar videos, configurable glow effects, and animated Oracle backgrounds.
 - Added support for static or animated skins with configurable desktop menu names.
 - Added a file format for installing custom skins and automatically moved existing Oracle settings into the new system.
+- Added automatic discovery of custom skins through `skin.json`, with configurable shape, border, shadow, scale, and per-event effects.
+- Added per-event glow styles for breathing, push-to-talk, dictation, and successful file drops.
+
+### Changed
+
+- Migrated existing Oracle background preferences into the new skin system on first launch.
 
 ### Fixed
 
@@ -508,27 +689,34 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added saved actions as Step Runner steps and improved run controls and pass/fail routing.
 - Added a Playwright tool that can open a browser, capture screenshots, and report console errors and failed requests.
 - Added a phone-friendly Telegram remote for viewing displays, dragging the pointer, and moving files between devices.
+- Sent full-page screenshots, browser console output, and failed requests together to the vision model for browser diagnostics.
 
 ### Changed
 
 - Reorganised the codebase and removed unused code.
-- Made Chats, Actions, Step Runner, and Snippets available from the remote interface. Added token checks and rate limits.
+- Made Chats, Actions, Step Runner, and Snippets available from the remote interface.
 
 ### Fixed
 
 - Fixed startup issues when loading a persona, improved custom voice settings, and reduced repeated database work.
 
+### Security
+
+- Protected Remote sessions with signed links and rate limits.
+
 ## [2.5.0] - 2026-03-21
 
 ### Added
 
-- Added a local REST API with interactive documentation for creating chats, sending messages, starting saved actions, and running Step Runner from scripts.
+- Added a local REST API for creating chats, sending messages, starting saved actions, and running Step Runner from scripts.
+- Published interactive API documentation at `/docs/` for the local service on port `8765`.
 
 ### Changed
 
 - Switched chat models and voices without restarting the agent. Kept conversation history when switching chats.
 - Updated the default local chat, coding, and vision models and the Kokoro voice for new installs.
 - Used the vision model selected in Settings without silently substituting another.
+- Set fresh-install defaults to `qwen3:8b` for chat, `qwen2.5-coder:7b` for coding, `qwen3-vl:2b` for vision, and Kokoro Heart for speech.
 
 ### Fixed
 
@@ -539,6 +727,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 ### Added
 
 - Added a custom-voice setup wizard for recording or uploading reference audio. Custom voices are managed in Settings or Chat and supported in conversations, previews, and Telegram.
+- Accepted WAV, MP3, M4A, and WebM reference clips in the custom voice wizard. Custom voices could also be used in saved audio.
 
 ### Changed
 
@@ -546,6 +735,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Rebuilt screen understanding so the agent could read errors, find and click controls, identify the active app, navigate menus, or fill in a form.
 - Combined text recognition, image matching, and vision models for screen tasks. Smoothed pointer movement to targets.
 - Improved echo cancellation and interruption handling in hands-free mode.
+- Gated hands-free input based on speech and speaker-echo levels to reduce accidental interruption.
 
 ### Fixed
 
@@ -557,6 +747,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Added custom voices through ElevenLabs and Qwen3-TTS, with automatic reference transcription and support in previews and live replies.
 - Added batch and PowerShell launchers for Windows with automated setup.
+- Used Whisper to transcribe custom voice references automatically and added custom-voice deletion from the picker.
 
 ### Changed
 
@@ -567,6 +758,10 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 ### Removed
 
 - Removed Replicate from the provider list.
+
+### Fixed
+
+- Moved Qwen3-TTS inference to CPU on Apple Silicon to avoid a crash in the Metal backend.
 
 ## [2.3.0] - 2026-03-18
 
@@ -580,6 +775,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Gave the agent the current step and goal, timed out stuck steps, and caught up on missed runs at startup.
 - Improved chat switching and push-to-talk timing.
+- Marked Step Runner steps as failed after five minutes without completion and continued the run.
 
 ### Fixed
 
@@ -645,6 +841,10 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Moved hands-free AssemblyAI transcription to its v3 streaming API.
 - Reloaded the agent when changing a speech or language model and showed the active recognition model in transcription output.
 
+### Fixed
+
+- Fixed AssemblyAI hands-free transcription failing when it requested a deprecated streaming model.
+
 ## [2.1.5] - 2026-01-03
 
 ### Added
@@ -656,6 +856,10 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Compressed Telegram screenshots and vision images to reduce transfer size.
 - Reduced routine connection notices and kept brief reconnects from generating repeated Telegram notifications.
 - Improved message queuing and idle WebSocket handling. Fixed shutdown errors and added a stop method for action playback.
+
+### Fixed
+
+- Fixed broken-pipe and connection-refused errors during shutdown.
 
 ## [2.1.4] - 2025-12-27
 
@@ -672,10 +876,12 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Connected Google Calendar, Docs, Drive, Sheets, and Gmail.
 - Added tools for calendar events, documents, shared files, and Gmail search, drafts, replies, and sending.
+- Added Gmail filters for sent, drafts, starred, important, unread, trash, and spam messages.
 
 ### Changed
 
 - Routed Google requests to the connected account and showed the outcome of connection tests.
+- Authorised Google Workspace through OAuth 2.0 and added connection checks with feedback about missing APIs.
 
 ### Fixed
 
@@ -707,6 +913,10 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Improved model selection in Chat and made provider connection errors clearer.
 
 ## [2.0.0] - 2025-11-25
+
+### Added
+
+- Added speaker diarization to audio transcription.
 
 ### Changed
 
@@ -783,6 +993,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 - Rebuilt real-time voice around Pipecat to reduce memory use and response delays.
 - Supported Vosk recognition, Kokoro and ElevenLabs voices, and Ollama and OpenAI models.
+- Moved voice processing to Pipecat’s frame-based pipeline.
 
 ## [0.9.0] - 2025-04-20
 
