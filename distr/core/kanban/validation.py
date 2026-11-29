@@ -92,14 +92,31 @@ def _require(condition, message):
         raise ValueError(message)
 
 
+def _check_source_turn(directory, packet):
+    source = packet["source"]
+    verbatim = _artifact(directory, source.get("quote")).read_bytes()
+    transcript = _artifact(directory, source.get("transcript")).read_bytes()
+    turn = _read_json(_artifact(directory, source.get("turn_record")))
+    if turn.get("type") == "response_item":
+        payload = turn["payload"]
+        metadata = payload["internal_chat_message_metadata_passthrough"]
+        parts = payload["content"]
+        _require(payload.get("type") == "message" and all(part.get("type") == "input_text" for part in parts),
+                 "The source is not a text message.")
+        role, turn_id = payload.get("role"), metadata.get("turn_id")
+        text = "\n".join(part["text"] for part in parts)
+    else:
+        role, turn_id, text = turn.get("role"), turn.get("turn_id"), turn.get("input")
+        _require(type(turn.get("chat_id")) is int and turn["chat_id"] > 0 and turn["chat_id"] == source.get("chat_id"),
+                 "The native source turn does not belong to the named conversation.")
+    _require(role == "user" and (type(turn_id) is int or _words(turn_id)) and str(turn_id) == str(source.get("turn_id"))
+             and _words(text) and text.encode() == transcript and bool(verbatim) and verbatim in transcript,
+             "The request quote and source turn could not be matched.")
+
+
 def _g1(directory, packet):
     contract = packet["contract"]
     source = packet["source"]
-    quote = _artifact(directory, source.get("quote"))
-    transcript = _artifact(directory, source.get("transcript"))
-    verbatim = quote.read_bytes()
-    _require(_words(source.get("turn_id")) and bool(verbatim) and verbatim in transcript.read_bytes(),
-             "The request quote and source turn could not be matched.")
     _require(all(_words(contract.get(key)) for key in ("scope", "constraints")),
              "The scope and constraints are required.")
     criteria = contract.get("criteria")
@@ -267,6 +284,12 @@ def inspect_ticket_validation(ticket_id, *, board_id=None, project_id=None):
                  "P0 requires an advancing timer, a linked session and single dispatch.")
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return result
+    try:
+        _check_source_turn(directory, packet)
+    except (EvidenceMissing, OSError, KeyError, TypeError, AttributeError):
+        return {**result, "reason": "The original user turn record or quote is unavailable."}
+    except ValueError as exc:
+        return {**result, "state": "failed", "reason": str(exc)}
     for gate, check in zip((*CORE_GATES, "G5"), (_g1, _g2, _g3, _g4, _g5), strict=True):
         try:
             check(directory, packet)
