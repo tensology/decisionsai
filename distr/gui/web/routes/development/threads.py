@@ -10,11 +10,35 @@ from pathlib import Path
 import logging
 
 logger = logging.getLogger(__name__)
-from .models import StudioCheckpointDecisionRequest, StudioRoutingAssessmentRequest, StudioSkillCaptureRequest, StudioSteeringRequest, StudioTaskCreateRequest, StudioThreadArchiveRequest, StudioThreadForkRequest, StudioThreadMessageRequest, StudioThreadUpdateRequest
+from .models import OperatorControlRequest, StudioCheckpointDecisionRequest, StudioRoutingAssessmentRequest, StudioSkillCaptureRequest, StudioSteeringRequest, StudioTaskCreateRequest, StudioThreadArchiveRequest, StudioThreadForkRequest, StudioThreadMessageRequest, StudioThreadUpdateRequest
 from distr.gui.web.security import require_internal_token_dependency
 
 
 def register_routes(router, templates):
+    @router.get("/workflows/studio/tasks/{chat_id}/lifecycle",
+                dependencies=[Depends(require_internal_token_dependency)])
+    async def thread_lifecycle_status(chat_id: int):
+        from distr.core.workflow.thread_lifecycle import thread_status
+
+        try:
+            return await asyncio.to_thread(thread_status, chat_id)
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    @router.post("/workflows/studio/tasks/{chat_id}/lifecycle",
+                 dependencies=[Depends(require_internal_token_dependency)])
+    async def thread_lifecycle_action(chat_id: int, data: OperatorControlRequest):
+        from distr.core.workflow.thread_lifecycle import set_thread_state
+
+        if data.action in {"idle", "cancelled"} and not data.confirmed:
+            return JSONResponse({"detail": "Confirm the exact thread and action first."}, status_code=409)
+        try:
+            return await asyncio.to_thread(
+                set_thread_state, chat_id, data.action, actor="local operator", reason=data.reason,
+            )
+        except (ValueError, LookupError) as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404 if isinstance(exc, LookupError) else 409)
+
     @router.post("/workflows/studio/tasks/{chat_id}/attachments/{attachment_id}/transcript")
     async def studio_thread_attachment_transcript(chat_id: int, attachment_id: str):
         from fastapi import HTTPException
