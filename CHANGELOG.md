@@ -93,7 +93,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added standalone Pi CLI access in Development and made the sidebar easier to collapse.
 - The Apple Silicon DMG bundles Python and native dependencies, so the app can run without a separate Python installation. Settings and downloads are stored in macOS Application Support.
 - Added optional Vosk and Whisper speech downloads and a separate avatar media pack. Model downloads report progress and are checked before activation.
-- Added a background update check to the bundled macOS app. A newer stable release opens the download page for manual installation.
+- Added a background update check to the bundled macOS app. When a newer stable release is available, the app offers a link to the download page for manual installation.
 - Added a notification sound picker and shared workflow threads.
 - Added an Incoming proposal view with separate Details, Tasks, Files, and Source tabs.
 - Added drag-to-merge for Incoming proposals that belong to the same project.
@@ -773,7 +773,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 ### Changed
 
-- Gave the agent the current step and goal, timed out stuck steps, and caught up on missed runs at startup.
+- Gave the agent the current step and goal, and ran missed scheduled work at startup.
 - Improved chat switching and push-to-talk timing.
 - Marked Step Runner steps as failed after five minutes without completion and continued the run.
 
@@ -991,7 +991,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 ### Changed
 
-- Rebuilt real-time voice around Pipecat to reduce memory use and response delays.
+- Reduced memory use and response delays in real-time voice sessions.
 - Supported Vosk recognition, Kokoro and ElevenLabs voices, and Ollama and OpenAI models.
 - Moved voice processing to Pipecat’s frame-based pipeline.
 
