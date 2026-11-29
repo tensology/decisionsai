@@ -189,6 +189,15 @@ def _g3(directory, packet):
         _artifact(directory, landed.get("reconciliation"))
 
 
+def _claims_inputs(directory, packet):
+    inputs = packet["report"]["inputs"]
+    files = {key: _artifact(directory, inputs[key]) for key in ("claims", "ancestry", "run")}
+    receipt = inputs.get("deploy")
+    if receipt is None and packet["contract"]["land_on"]:
+        raise EvidenceMissing("The deployment claim needs a recorded environment read.")
+    return {**files, "deploy": _artifact(directory, receipt) if receipt is not None else None}
+
+
 def _g4(directory, packet):
     report = packet["report"]
     contract = packet["contract"]
@@ -196,9 +205,9 @@ def _g4(directory, packet):
     _artifact(directory, report.get("artifact"))
     claims = _receipt(directory, report.get("claims_check"), "claims")
     inputs = report["inputs"]
-    files = {key: _artifact(directory, inputs[key]) for key in ("claims", "ancestry", "deploy", "run")}
+    files = _claims_inputs(directory, packet)
     report_claims = _read_json(files["claims"])
-    _require(claims.get("input_sha256") == {key: inputs[key]["sha256"] for key in files} and
+    _require(claims.get("input_sha256") == {key: inputs[key]["sha256"] if file else None for key, file in files.items()} and
              (contract["read_only"] or inputs["ancestry"] == packet["landed"]["ancestry"]),
              "The claims check belongs to different evidence.")
     items = report_claims["items"]
@@ -210,7 +219,7 @@ def _g4(directory, packet):
              "The report must resolve every criterion and match the completed run outcome.")
     if any(item["live"] for item in items):
         _require(not contract["read_only"] and any(
-            inputs["deploy"] == packet["landed"]["environment_reads"][env] for env in contract["land_on"]
+            inputs.get("deploy") == packet["landed"]["environment_reads"][env] for env in contract["land_on"]
         ), "The live claim does not use one of this ticket's verified environment reads.")
 
 

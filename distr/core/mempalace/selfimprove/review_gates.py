@@ -96,8 +96,8 @@ def _g3(directory, packet, replay):
 def _g4(directory, packet, replay):
     report = packet["report"]
     validation._artifact(directory, report["artifact"])
-    paths = [validation._artifact(directory, report["inputs"][item])
-             for item in ("claims", "ancestry", "deploy", "run")]
+    files = validation._claims_inputs(directory, packet)
+    paths = [files[item] or "-" for item in ("claims", "ancestry", "deploy", "run")]
     result = _script("enforce_5_claims.py", paths, 30)
     if result == "pass":
         validation._g4(directory, packet)
