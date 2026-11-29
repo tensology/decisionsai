@@ -100,6 +100,71 @@ def accept(turn, gate=None):
     return record_ticket_acceptance(335, board_id=2, project_id=7, source_chat_id=73, turn=turn, gate=gate)
 
 
+def test_daily_review_replays_gates_and_counts_false_pass_once(evidence, repository, tmp_path, monkeypatch):
+    from distr.core.mempalace.selfimprove import review_gates
+
+    directory, packet, persist, receipt = evidence
+    checkout, base, fix, _ = repository
+    packet.update(base_commit=base, head_commit=fix)
+    packet["proof"]["before_reproduction"]["commit"] = base
+    packet["proof"]["after_reproduction"]["commit"] = fix
+    packet["proof"]["captures"][0]["commit"] = fix
+    packet["proof"]["revert_check"] = receipt(
+        "revert_test", base_commit=base, fix_commit=fix, suite_total=1, suite_passed=True,
+        relevant_test_files=["test_example.py"], named_failed_when_reverted=["test_example.py::test_fix"],
+    )
+    packet["landed"]["ancestry"] = receipt("ancestry", fix_commit=fix, main_head=fix, is_ancestor=True)
+    packet["report"]["inputs"]["ancestry"] = packet["landed"]["ancestry"]
+    packet["contract"]["land_on"] = []
+    packet["checker"]["provider"] = "openai"
+    # Attach a hash-valid stop receipt. Replaying the real claims script must
+    # reject the historical Completed report despite the saved passing verdict.
+    raw = b'{"run_status":"cancelled"}'
+    (directory / "run.json").write_bytes(raw)
+    packet["report"]["inputs"]["run"]["sha256"] = hashlib.sha256(raw).hexdigest()
+    persist()
+
+    local_config = tmp_path / "self-improve"
+    local_config.mkdir()
+    config = local_config / "review-replays.json"
+    config.write_text(json.dumps({"335": {
+        "repo": str(checkout), "tests": {
+            "command": f"{sys.executable} -m pytest -q {{tests}}", "named": ["test_example.py::test_fix"],
+        },
+    }}))
+    config.chmod(0o600)
+    real_script = review_gates._script
+    checks = []
+
+    def script(name, arguments, timeout):
+        checks.append((name, arguments))
+        return real_script(name, arguments, timeout)
+
+    monkeypatch.setattr(review_gates, "_script", script)
+    def lane_event(ticket, lane):
+        return {"fields": {"ticket_id": ticket, "to_lane": lane}, "ref": "db:kanban_ticket_lane_history:7"}
+
+    lane = lane_event(335, "QA")
+    results = review_gates.review([lane, lane_event(335, "Complete"), lane_event(10, "Backlog")], local_config)
+    assert [(row["gate"], row["result"]) for row in results] == [("G2", "pass"), ("G3", "pass"), ("G4", "fail")]
+    assert [name for name, _ in checks] == [
+        "enforce_3_revert_test.py", "enforce_1_ancestry.py", "enforce_5_claims.py",
+    ]
+    assert checks[0][1][1:3] == [base, fix]
+    assert review_gates.findings(results)[0]["title"] == "Ticket #335 G4 false pass (openai)"
+    state = {}
+    assert review_gates.record_counts(state, "2026-01-01", results) == {"openai": 1}
+    assert review_gates.record_counts(state, "2026-01-01", results) == {"openai": 1}
+
+    checks.clear()
+    config.chmod(0o644)
+    results = review_gates.review([lane], local_config)
+    assert [(row["gate"], row["result"]) for row in results] == [
+        ("G2", "blocked"), ("G3", "blocked"), ("G4", "fail"),
+    ]
+    assert [name for name, _ in checks] == ["enforce_5_claims.py"]
+
+
 def test_green_packet_needs_one_scoped_owner_acceptance(evidence):
     assert inspect_ticket_validation(335)["state"] == "ready_for_qa"
     require_validation_lane(335, "QA")
