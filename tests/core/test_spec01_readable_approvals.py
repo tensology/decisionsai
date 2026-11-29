@@ -421,6 +421,45 @@ def test_two_initiative_card_approvals_dispatch_only_once(tmp_path, monkeypatch)
     assert calls == [entry.execute_payload]
 
 
+@pytest.mark.parametrize(("decision", "receipt_first"), [("approve", True), ("decline", False)])
+def test_voice_decision_settles_the_same_telegram_card(
+    isolated_store, tmp_path, monkeypatch, decision, receipt_first,
+):
+    from types import SimpleNamespace
+
+    from distr.core.initiative import approval_notice, draft_execute, draft_queue, outcome_flow
+
+    path = str(tmp_path / "voice-drafts.json")
+    monkeypatch.setattr(draft_queue, "_DEFAULT_DRAFT_PATH", path)
+    monkeypatch.setattr(approval_notice, "_closed_ticket_ids", lambda: set())
+    monkeypatch.setattr(outcome_flow, "_telegram_manager", lambda: SimpleNamespace(telegram_user_id=123))
+    edits, executions = [], []
+    monkeypatch.setattr(outcome_flow, "edit_telegram", lambda body, **kw: edits.append((body, kw)) or True)
+    monkeypatch.setattr(draft_execute, "run_execute_payload", executions.append)
+    now = datetime.now(tz=timezone.utc)
+    payload = {"kind": "initiative_action", "action": {"action_type": "workflow_start", "payload": {"ticket_ids": [335]}}}
+    assert draft_queue.DraftQueue().add(draft_queue.DraftEntry(
+        id="voice-draft", action_type="workflow_start", description="Start fixture work", draft="",
+        reason="approval", created_at=now.isoformat(), expires_at=(now + timedelta(hours=1)).isoformat(),
+        execute_payload=payload,
+    ))
+    receipt = outcome_flow.track_draft_card("voice-draft", 123, "Start fixture work")
+    assert [item["ticket_id"] for item in approval_notice.pending_approvals() if item["kind"] == "draft"] == [335]
+    outcome_flow.record_card_message(receipt, 44, 456)
+    assert not edits
+    if receipt_first:
+        outcome_flow.record_card_message(receipt, 91, 123)
+    result = approval_notice.decide_pending(f"{decision} 335", surface="remote")
+    assert result["ok"]
+    assert executions == ([payload] if decision == "approve" else [])
+    outcome_flow.record_card_message(receipt, 91, 123)
+    assert edits == [
+        (f"{'Approved' if decision == 'approve' else 'Declined'}. Start fixture work",
+         {"message_id": 91, "chat_id": 123}),
+    ]
+    assert not approval_notice.decide_pending(f"{decision} 335", surface="remote")["ok"]
+
+
 def test_two_proposals_decided_concurrently_dispatch_once_each(store, transports):
     from distr.core.initiative import pi_write_proposals as pw
 

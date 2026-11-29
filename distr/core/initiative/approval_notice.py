@@ -303,6 +303,21 @@ def pending_approvals(*, now: float | None = None) -> list[dict[str, Any]]:
                           "interaction": row, "at": float(row.get("created_at") or 0)})
     except Exception:
         logger.debug("pending workflow checkpoints unavailable", exc_info=True)
+    try:
+        from distr.core.initiative.draft_queue import DraftQueue
+
+        for entry in DraftQueue().get_all():
+            payload = entry.execute_payload or {}
+            if payload.get("kind") != "initiative_action" or draft_stale_reason(entry):
+                continue
+            tickets = _draft_ticket_ids(entry)
+            if len(tickets) == 1:
+                items.append({
+                    "kind": "draft", "ref": entry.id, "ticket_id": tickets[0],
+                    "title": entry.description, "at": datetime.fromisoformat(entry.created_at).timestamp(),
+                })
+    except Exception:
+        logger.debug("pending Initiative drafts unavailable", exc_info=True)
     items.sort(key=lambda i: i["at"], reverse=True)
     return items
 
@@ -443,6 +458,9 @@ def _approve_all_line(number: int, item: dict[str, Any]) -> str:
         tid = item.get("ticket_id")
         return f"{number}. {ticket_label(tid, item.get('title'))} - to start it, say 'approve {tid}'."
     if item.get("kind") == "draft":
+        tid = item.get("ticket_id")
+        if tid:
+            return f"{number}. {ticket_label(tid, item.get('title'))} - to start it, say 'approve {tid}'."
         ref = str(item.get("ref") or "")
         return f"{number}. {item.get('title') or ref} - to approve it, say 'approve {ref[:8]}'."
     ref = str(item.get("ref") or "")
@@ -504,14 +522,24 @@ def decide_pending(decision: str, *, ticket_id: Any = None, surface: str = "remo
     item = pool[0]
     logger.info("approval %s from %s: %s %s", decision, surface, item["kind"], item["ref"])
     if item["kind"] == "draft":
-        if decide_draft is None:
-            return {"ok": False, "text": "That pending item is managed in Telegram; open it there."}
         try:
-            ok = bool(decide_draft(item))
+            if decide_draft is not None:
+                ok = bool(decide_draft(item))
+            else:
+                from distr.core.initiative.draft_execute import approve_draft_in_queue
+                from distr.core.initiative.draft_queue import DraftQueue
+
+                queue = DraftQueue()
+                draft = queue.get_by_id(item["ref"])
+                if draft is None or _draft_ticket_ids(draft) != [item["ticket_id"]]:
+                    return {"ok": False, "text": "That approval is no longer waiting for the named ticket."}
+                ok = approve_draft_in_queue(queue, draft.id) if decision == "approve" else queue.reject(draft.id)
         except Exception:
             logger.warning("draft approval failed for %s", item.get("ref"), exc_info=True)
             ok = False
-        return {"ok": ok, "text": ("Approved: " if ok else "I could not approve that item: ") + str(item.get("title") or "")}
+        verb = "Approved" if decision == "approve" else "Declined"
+        text = f"{verb}. {item.get('title') or ''}" if ok else "I could not settle that approval."
+        return {"ok": ok, "text": text}
     if item["kind"] == "proposal":
         from distr.core.initiative import pi_write_proposals as pw
 
