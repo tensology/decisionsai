@@ -114,6 +114,52 @@ def _check_source_turn(directory, packet):
              "The request quote and source turn could not be matched.")
 
 
+def _launch_time(value):
+    if not _stamp(value):
+        raise EvidenceMissing("Launch evidence needs timezone-aware timestamps.")
+    return datetime.fromisoformat(value)
+
+
+def _check_launch(directory, packet):
+    launch = packet["launch"]
+    _artifact(directory, launch.get("lane_history"))
+    receipt = _read_json(_artifact(directory, launch.get("runtime")))
+    ticket_id = packet["ticket_id"]
+    _require(receipt.get("ticket_id") == ticket_id, "Launch evidence belongs to another ticket.")
+    sessions = receipt["sessions"]
+    session_id = launch.get("session_id")
+    _require(type(session_id) is int and session_id > 0, "P0 requires a linked session.")
+    matching = [row for row in sessions if row["id"] == session_id]
+    _require(len(matching) == 1, "The linked execution session could not be identified uniquely.")
+    session = matching[0]
+    _require(all(session.get(key) == packet.get(key) for key in ("ticket_id", "board_id", "project_id")),
+             "The linked session belongs to another ticket, board or project.")
+    turn_id, thread_id = session.get("turn_id"), session.get("chat_id")
+    _require(all(type(value) is int and value > 0 for value in (turn_id, thread_id)),
+             "The linked session has no Development thread or user turn.")
+    same_turn = [row for row in sessions if row["chat_id"] == thread_id and row["turn_id"] == turn_id]
+    _require(launch.get("single_dispatch") is True and len(same_turn) == 1,
+             "The Development turn did not have exactly one execution session.")
+    sample = receipt["observed_start"]
+    seconds = sample["timer_seconds"]
+    delta = launch.get("timer_delta_seconds")
+    _require(sample["session_id"] == session_id and sample["thread_id"] == thread_id
+             and sample["lane"] == "In Progress" and isinstance(seconds, list) and len(seconds) == 2
+             and all(type(sec) is int and sec >= 0 for sec in seconds) and type(delta) is int
+             and delta > 0 and seconds[1] - seconds[0] == delta,
+             "The observed timer did not advance for the linked session in In Progress.")
+    start = _launch_time(session["started_at"])
+    end = _launch_time(session["completed_at"])
+    transitions = [_launch_time(row["created_at"]) for row in receipt["lane_changes"]
+                   if row["to_lane"] == "In Progress"]
+    during = [stamp for stamp in transitions if start <= stamp < end]
+    _require(len(during) == 1, "The move to In Progress did not occur once during the linked session.")
+    _require(any(row["chat_id"] == thread_id and type(row["seconds"]) is int and row["seconds"] >= delta
+                 and _launch_time(row["started_at"]) <= during[0] < _launch_time(row["ended_at"])
+                 for row in receipt["timer_entries"]),
+             "The thread timer was not running when the ticket moved to In Progress.")
+
+
 def _g1(directory, packet):
     contract = packet["contract"]
     source = packet["source"]
@@ -276,18 +322,18 @@ def inspect_ticket_validation(ticket_id, *, board_id=None, project_id=None):
                  "The evidence packet belongs to a different ticket, board or project.")
         result["packet_sha256"] = hashlib.sha256(raw).hexdigest()
         result["run_status"] = packet.get("run_status")
-        launch = packet["launch"]
-        _artifact(directory, launch.get("lane_history"))
-        _require(type(launch.get("session_id")) is int and launch["session_id"] > 0 and
-                 type(launch.get("timer_delta_seconds")) is int and launch["timer_delta_seconds"] > 0 and
-                 launch.get("single_dispatch") is True,
-                 "P0 requires an advancing timer, a linked session and single dispatch.")
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return result
     try:
         _check_source_turn(directory, packet)
     except (EvidenceMissing, OSError, KeyError, TypeError, AttributeError):
         return {**result, "reason": "The original user turn record or quote is unavailable."}
+    except ValueError as exc:
+        return {**result, "state": "failed", "reason": str(exc)}
+    try:
+        _check_launch(directory, packet)
+    except (EvidenceMissing, OSError, KeyError, TypeError, AttributeError):
+        return {**result, "reason": "The session, lane or timer launch evidence is unavailable."}
     except ValueError as exc:
         return {**result, "state": "failed", "reason": str(exc)}
     for gate, check in zip((*CORE_GATES, "G5"), (_g1, _g2, _g3, _g4, _g5), strict=True):
