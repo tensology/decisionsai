@@ -6,6 +6,7 @@ import logging
 import os
 import tempfile
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -102,6 +103,13 @@ class DraftQueue:
 
     def reject(self, entry_id: str) -> bool:
         """Remove a draft and remember the rejection so it does not come back."""
+        entry = self.get_by_id(entry_id)
+        if entry and (entry.execute_payload or {}).get("kind") == "initiative_action":
+            with self.initiative_decision():
+                return self._reject_pending(entry_id)
+        return self._reject_pending(entry_id)
+
+    def _reject_pending(self, entry_id: str) -> bool:
         with self._lock:
             for i, entry in enumerate(self._entries):
                 if entry.id == entry_id:
@@ -218,6 +226,26 @@ class DraftQueue:
                 if e.id == entry_id:
                     return e
             return None
+
+    @contextmanager
+    def initiative_decision(self):
+        """Serialize Initiative decisions and refresh this queue from durable state."""
+        lock_path = os.path.realpath(self._path) + ".initiative-decision.lock"
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        with os.fdopen(fd, "a") as lock:
+            if os.name == "nt":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            with self._lock:
+                self._load()
+            yield
 
     def expire_old(self) -> int:
         now = datetime.now(tz=timezone.utc)
