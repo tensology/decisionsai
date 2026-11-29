@@ -50,3 +50,26 @@ def test_same_app_concurrent_consumers_authorize_one_execution(store, monkeypatc
             assert sum(response.json()['ok'] for response in outcomes) == 1
         finally:
             release.set()
+
+
+def test_identical_scoped_request_reuses_grant_and_never_posts_a_second_card(store, monkeypatch):
+    monkeypatch.setattr(routes, '_require_token', lambda request: None)
+    monkeypatch.setattr(routes, '_resolve_turn', lambda chat, turn: (chat, turn))
+    posted = []
+    monkeypatch.setattr(routes, '_post_card', lambda row: posted.append(row.request_id) or 'card')
+    app = FastAPI()
+    app.include_router(routes.router)
+    with TestClient(app, base_url='http://127.0.0.1:8765') as client:
+        path = '/api/dev-approvals/request'
+        payload = {'tool': 'calendar', 'action': 'delete', 'args_hash': dev_approvals.args_hash({'event_id': 'fixture'}),
+                   'chat_id': 4, 'turn_id': 5}
+        rid = client.post(path, json=payload).json()['request_id']
+        assert client.post(path, json=payload).json()['request_id'] == rid
+        assert client.post(f'/api/dev-approvals/{rid}/approve', json={}, headers=CLICK).status_code == 200
+        assert client.post(path, json=payload).json()['status'] == 'approved'
+        token = client.get(f'/api/dev-approvals/{rid}').json()['approval_id']
+        assert client.post('/api/dev-approvals/consume', json={**payload, 'approval_id': token}).json()['ok']
+        assert client.post(path, json=payload).json()['status'] == 'consumed'
+        assert posted == [rid]
+        fresh = client.post(path, json={**payload, 'turn_id': 6}).json()
+        assert fresh['request_id'] != rid and fresh['status'] == 'pending'

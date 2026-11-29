@@ -206,6 +206,13 @@ def move_ticket_to_delivery_lane(
             f"Automation may not move a ticket from {current_name or 'an unknown lane'} "
             f"to {target_name}; expected Backlog → In Progress → QA"
         )
+    from distr.core.kanban.validation import ValidationBlocked, require_validation_lane
+
+    try:
+        require_validation_lane(ticket.id, target_name, previous_lane=current_name,
+                                board_id=current_lane.board_id, project_id=ticket.linked_project_id)
+    except ValidationBlocked:
+        return False
     max_position = (
         session.query(func.max(KanbanTicket.position))
         .filter(KanbanTicket.lane_id == int(target.id))

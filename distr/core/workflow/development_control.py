@@ -122,8 +122,9 @@ def command_scope_status(command: DevelopmentCommand, root: Chat) -> str:
     if not isinstance(metadata, dict):
         return "unknown"
     saved = metadata.get("queued_scope", metadata.get("app_view_scope") if command.source == "app_view" else None)
-    if (not isinstance(saved, list) or len(saved) != 5 or type(saved[0]) is not int
+    if (not isinstance(saved, list) or len(saved) not in {5, 7} or type(saved[0]) is not int
             or any(type(saved[index]) is not str for index in (1, 2, 4))
+            or any(type(value) is not str or not value for value in saved[5:])
             or (saved[3] is not None and type(saved[3]) is not int)):
         return "unknown"
     return "current" if saved == list(_queue_scope(root)) else "earlier"
@@ -141,6 +142,7 @@ def _ordered_pending_commands(db, root: Chat, *, include_held: bool = False):
         else_="$.queued_scope",
     )
     scope_types = ("integer", "text", "text", "null" if scope[3] is None else "integer", "text")
+    scope_types += ("text",) * len(scope[5:])
     matches = [func.json_array_length(metadata, saved_scope) == len(scope)]
     for index, (value, kind) in enumerate(zip(scope, scope_types)):
         path = saved_scope + f"[{index}]"
@@ -232,7 +234,7 @@ def enqueue_command(
     metadata: dict[str, Any] | None = None,
     idempotent: bool = False,
     expected_project_id: int | None = None,
-    expected_scope: tuple[int, str, str, int | None, str] | None = None,
+    expected_scope: tuple | None = None,
     expected_thread_identity: str | None = None,
 ) -> dict[str, Any]:
     instruction = redact_text(content, limit=64000 if command_type == 'followup' else 12000, preserve_paths=True)
