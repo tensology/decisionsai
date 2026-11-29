@@ -688,6 +688,7 @@ class TelegramSenderMixin:
 
                 token = str(msg.get('client_message_id') or '')
                 from distr.core.workflow import telegram_reply_receipts as closing
+                from distr.core.workflow.run_control import STOP_NOTICE_RECEIPT_PREFIX, record_stop_notice_receipt
 
                 if token.startswith(closing.PREFIX):
                     from distr.core.incoming.telegram_updates import _recipient_id
@@ -721,7 +722,8 @@ class TelegramSenderMixin:
                 # Job status messages (initiative.job_progress) are edited in place; the token
                 # only correlates the Telegram message_id.
                 status_line = token.startswith('job-status:')
-                workflow_checkpoint = bool(token) and not durable_proposal and not confirm_card and not status_line
+                stop_notice = token.startswith(STOP_NOTICE_RECEIPT_PREFIX)
+                workflow_checkpoint = bool(token) and not (durable_proposal or confirm_card or status_line or stop_notice)
                 outbound = msg
                 queued_destination = {key: msg[key] for key in ('chat_id', 'app_user_id') if key in msg}
                 try:
@@ -729,6 +731,8 @@ class TelegramSenderMixin:
                         if durable_proposal:
                             from distr.core.incoming.telegram_updates import mark_delivery_recipient_changed
                             mark_delivery_recipient_changed(token, queue_id=queue_id)
+                        if stop_notice:
+                            record_stop_notice_receipt(token, failure="Telegram owner changed before send")
                         if checkpoint_dedup_key:
                             self._recent_messages.pop(checkpoint_dedup_key, None)
                         logger.warning('Telegram recipient changed before transport; blocked queued payload for the previous owner.')
@@ -765,7 +769,7 @@ class TelegramSenderMixin:
                     break
                 try:
                     sent = self._send_websocket_message(outbound)
-                    if (durable_proposal or workflow_checkpoint) and type(sent) is not bool:
+                    if (durable_proposal or workflow_checkpoint or stop_notice) and type(sent) is not bool:
                         raise OSError('Telegram WebSocket did not return a definite write result.')
                 except Exception as exc:
                     # Transport may have accepted the payload before raising.
@@ -773,6 +777,8 @@ class TelegramSenderMixin:
                     if durable_proposal:
                         from distr.core.incoming.telegram_updates import accept_relay_receipt
                         accept_relay_receipt(token, error=str(exc) or 'Telegram transport outcome was not confirmed.')
+                    elif stop_notice:
+                        record_stop_notice_receipt(token, failure="Telegram transport did not confirm the write")
                     elif workflow_checkpoint:
                         from distr.core.integrations.telegram.receipt_writes import (
                             checkpoint_delivery_error_message,

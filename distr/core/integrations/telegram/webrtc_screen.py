@@ -264,6 +264,9 @@ def parse_input(raw) -> Optional[dict]:
         out["screen_number"] = int(msg.get("screen_number") or 1)
     except (TypeError, ValueError):
         out["screen_number"] = 1
+    sequence = msg.get("pointer_sequence")
+    if type(sequence) is int and 0 < sequence <= 2**53 - 1:
+        out["pointer_sequence"] = sequence
     return out
 
 
@@ -283,6 +286,26 @@ def parse_viewport(raw) -> Optional[dict]:
     if width <= 0 or height <= 0:
         return None
     return {"x": x, "y": y, "width": width, "height": height}
+
+
+def parse_pointer_sync(raw) -> Optional[str]:
+    """Return the correlation ID of a one-off cursor read."""
+    try:
+        msg = json.loads(raw) if isinstance(raw, (str, bytes)) else None
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(msg, dict) or msg.get("command") != "sync_pointer":
+        return None
+    sync_id = msg.get("sync_id")
+    return sync_id if isinstance(sync_id, str) and 0 < len(sync_id) <= 64 else None
+
+
+def is_pointer_follow_request(raw) -> bool:
+    try:
+        msg = json.loads(raw) if isinstance(raw, (str, bytes)) else None
+    except (TypeError, ValueError):
+        return False
+    return isinstance(msg, dict) and msg.get("command") == "follow_desktop_pointer"
 
 
 def parse_cursor_overlay(raw) -> Optional[bool]:
@@ -555,7 +578,7 @@ def _safe_grab(grabber: ScreenGrabber):
         return None
 
 
-def _make_track(grabber: ScreenGrabber, executor: ThreadPoolExecutor, fps: int = FPS):
+def _make_track(grabber: ScreenGrabber, executor: ThreadPoolExecutor, fps: int = FPS, on_frame=None):
     import av
     from aiortc import MediaStreamTrack
 
@@ -589,6 +612,8 @@ def _make_track(grabber: ScreenGrabber, executor: ThreadPoolExecutor, fps: int =
             frame.pts = int((time.monotonic() - self._start) * VIDEO_CLOCK_RATE)
             frame.time_base = Fraction(1, VIDEO_CLOCK_RATE)
             self.frames += 1
+            if on_frame is not None:
+                on_frame()
             return frame
 
     return ScreenVideoTrack()
@@ -601,6 +626,7 @@ class InputPump:
         self._handler = handler
         self._queue: "queue.Queue[Optional[dict]]" = queue.Queue()
         self._button_down = None
+        self.pointer_sequence = 0
         self._thread = threading.Thread(target=self._run, name="webrtc-input", daemon=True)
         self._thread.start()
 
@@ -643,6 +669,10 @@ class InputPump:
             self._handler(msg)
         except Exception as exc:
             logger.warning("WebRTC input %s failed: %s", msg.get("command"), exc)
+        finally:
+            # Advance after the input handler finishes, so a reported sequence
+            # never describes a position sampled before that input was applied.
+            self.pointer_sequence = max(self.pointer_sequence, msg.get("pointer_sequence", 0))
 
 
 class WebRTCScreenServer:
@@ -733,13 +763,32 @@ class WebRTCScreenServer:
         config = RTCConfiguration(iceServers=_rtc_ice_servers(ice_servers if ice_servers is not None else self._ice_servers))
         pc = RTCPeerConnection(configuration=config)
         pump = InputPump(self._input_handler)
-        track = _make_track(grabber, self._executor, self._fps)
+        pointer_channel = None
+        last_pointer_report = None
+
+        def report_pointer():
+            nonlocal last_pointer_report
+            if pointer_channel is None or pointer_channel.readyState != "open" or pointer_channel.bufferedAmount > 4096:
+                return
+            sequence = pump.pointer_sequence
+            pointer = getattr(grabber, "pointer_position", lambda: None)()
+            if sequence != pump.pointer_sequence:
+                return  # input completed during the sample; use the next frame
+            state = (sequence, pointer)
+            if state != last_pointer_report:
+                pointer_channel.send(json.dumps({
+                    "type": "desktop_pointer", "pointer_sequence": sequence, "pointer": pointer,
+                }))
+                last_pointer_report = state
+
+        track = _make_track(grabber, self._executor, self._fps, on_frame=report_pointer)
         self._session = (session_id, pc, pump, track)
 
         @pc.on("datachannel")
         def on_datachannel(channel):
             @channel.on("message")
             def on_message(raw):
+                nonlocal pointer_channel, last_pointer_report
                 view = parse_viewport(raw)
                 if view is not None:
                     setter = getattr(grabber, "set_view", None)
@@ -755,6 +804,17 @@ class WebRTCScreenServer:
                 msg = parse_input(raw)
                 if msg:
                     pump.put(msg)
+                    return
+                if channel.label != "input" or channel.readyState != "open":
+                    return
+                if is_pointer_follow_request(raw):
+                    pointer_channel = channel
+                    last_pointer_report = None
+                    return
+                sync_id = parse_pointer_sync(raw)
+                if sync_id is not None:
+                    pointer = getattr(grabber, "pointer_position", lambda: None)()
+                    channel.send(json.dumps({"type": "pointer_synced", "sync_id": sync_id, "pointer": pointer}))
 
             @channel.on("close")
             def on_close():

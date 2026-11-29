@@ -79,6 +79,7 @@ class TelegramMessagesMixin:
         # button. Never send its bearer-like approval token into an LLM prompt.
         if str(inner_data.get("callback_data") or "").startswith("tns:"):
             return
+        paired_owner = getattr(self, "telegram_user_id", None)
         is_callback = bool(inner_data.get('callback_data'))
         if is_callback:
             # Relay callback queries use the same deterministic interaction
@@ -314,6 +315,15 @@ class TelegramMessagesMixin:
         is_group_message = self.current_chat_type in {"group", "supergroup", "channel"} or (
             isinstance(chat_id, (int, str)) and str(chat_id).startswith("-")
         )
+        callback = str(inner_data.get("callback_data") or "")
+        if callback.startswith("initiative-draft:"):
+            from distr.core.incoming.telegram_updates import _recipient_id
+
+            owner = _recipient_id(paired_owner)
+            sender = _recipient_id((inner_data.get("from") or {}).get("id"))
+            if is_private_message and owner and owner == sender == _recipient_id(chat_id):
+                self._handle_initiative_draft_button(callback)
+            return
         if msg_id and is_private_message:
             # Acknowledge receipt as soon as the local app accepts the message.
             # This covers text, voice notes, and media messages that may return
@@ -892,6 +902,22 @@ class TelegramMessagesMixin:
                 "[Telegram] 📥 Buffered message (%d in batch): '%s' (chat_id: %s)",
                 len(self._telegram_batch_buffer), text[:50], chat_id,
             )
+
+    def _handle_initiative_draft_button(self, callback: str) -> None:
+        from distr.core.initiative.draft_queue import DraftQueue
+
+        match = re.fullmatch(
+            r"initiative-draft:(approve|reject):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", callback
+        )
+        if not match:
+            return
+        decision, draft_id = match.groups()
+        queue_obj = DraftQueue()
+        queue_obj.expire_old()
+        if queue_obj.get_by_id(draft_id) is None:
+            self.send_to_telegram("That approval is no longer pending.")
+            return
+        self._apply_initiative_draft_decision(queue_obj, draft_id, decision)
 
     def _handle_initiative_draft_command(self, text_lower: str) -> bool:
         """Approve/reject/read Initiative drafts from Telegram private chat."""

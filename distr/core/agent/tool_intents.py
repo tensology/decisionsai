@@ -431,6 +431,8 @@ def forced_tool_names_for_text(text: str) -> list[str]:
         return []
 
     forced: list[str] = []
+    if re.match(r"^(?:(?:please|confirm) )?(?:stall|pause|resume|cancel|kill|clear|activate) (?:that |the |development )*(?:run|thread)\b", raw, re.IGNORECASE):
+        forced.append("development_control")
     ticket_intent_kind = ""
     if classify_ticket_intent:
         try:

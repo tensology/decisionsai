@@ -147,10 +147,16 @@ export function createBoards({ context, actions, el }) {
             layout === 'list'
                 ? `<span class="kanban-list-time" title="Time logged" aria-label="Time logged ${formatKanbanDuration(ticket.time_spent)}">${formatKanbanDuration(ticket.time_spent)}</span>`
                 : '';
+        const runStatus = ticket.workflow_interrupted ? 'interrupted' : String(ticket.workflow_status || '').toLowerCase();
+        const incomplete = ['paused', 'cancelled', 'failed', 'interrupted'].includes(runStatus);
         const statusHtml = kanbanTicketStatusHtml(ticket);
+        const runLabel = incomplete ? actions.escapeHtml(actions.statusLabel(runStatus)) : '';
+        const incompleteHtml = incomplete
+            ? `<span class="kanban-run-incomplete" role="status" title="${runLabel}" aria-label="Incomplete run: ${runLabel}">Incomplete</span>`
+            : '';
         return `<article class="development-kanban-card${layout === 'list' ? ' list-row' : ''}" draggable="true" tabindex="0" role="button" data-kanban-ticket="${actions.escapeHtml(key)}" data-ticket-id="${actions.escapeHtml(id)}" aria-label="Open ${actions.escapeHtml(title)}">
             <div class="development-kanban-card-head"><span class="development-kanban-card-badges">${statusHtml}${showSource ? `<span class="kanban-source">${actions.escapeHtml(actions.providerName(source))}</span>` : ''}${complexityLabel ? `<span class="kanban-complexity">${actions.escapeHtml(String(complexityLabel).replaceAll('_', ' '))}</span>` : ''}${priority ? `<span class="kanban-priority ${actions.escapeHtml(String(priority).toLowerCase())}">${actions.escapeHtml(priority)}</span>` : ''}${listTime}</span><button type="button" class="development-kanban-ticket-menu" data-kanban-menu aria-label="Ticket actions" title="Ticket actions">•••</button></div>
-            <div class="development-kanban-card-copy"><span class="development-kanban-card-title"><strong title="${actions.escapeHtml(title)}">${actions.escapeHtml(title)}</strong></span>${layout === 'list' ? listDescription : description ? `<p>${actions.escapeHtml(description)}</p>` : ''}${layout === 'list' ? '' : kanbanTicketMetaHtml(ticket)}</div>
+            <div class="development-kanban-card-copy"><span class="development-kanban-card-title"><strong title="${actions.escapeHtml(title)}">${actions.escapeHtml(title)}</strong>${incompleteHtml}</span>${layout === 'list' ? listDescription : description ? `<p>${actions.escapeHtml(description)}</p>` : ''}${layout === 'list' ? '' : kanbanTicketMetaHtml(ticket)}</div>
             <footer>${ticket.source_chat_id ? '<span class="kanban-thread-link">Thread linked</span>' : '<span></span>'}<span>${Array.isArray(ticket.files) && ticket.files.length ? `${ticket.files.length} file${ticket.files.length === 1 ? '' : 's'}` : ''}</span></footer>
         </article>`;
     }

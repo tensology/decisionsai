@@ -202,7 +202,6 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
         
         # Dictation state
         self.is_dictating = False
-        self._hands_free_before_dictation = False  # Track hands-free state before dictation
         
         # Delay timer for PTT interrupt - prevents accidental interrupts from quick clicks/double-clicks
         self.ptt_delay_timer = QTimer()
@@ -1047,10 +1046,6 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
         refresh_glow = getattr(self, "_refresh_visible_glow", None)
         if callable(refresh_glow):
             refresh_glow()
-        if clear_pending_restore:
-            if getattr(self, '_hands_free_before_dictation', False):
-                logging.info("[ORACLE] Clearing pending hands-free restore after explicit manual disable")
-            self._hands_free_before_dictation = False
         try:
             if notify_agent:
                 signal_manager.hands_free_command_requested.emit(False, clear_pending_restore)
@@ -2873,10 +2868,6 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
         self.is_dictating = True
         self._update_dictation_menu_state()
         
-        self._hands_free_before_dictation = self.is_hands_free
-        if self.is_hands_free:
-            self.disable_hands_free(persist=False)
-        
         # Skin system handles the visual (yellow glow for oracle, working.webm for avatars)
         self._event_dispatcher.fire_hook("dictation", trigger="oracle:dictation_started")
 
@@ -2904,11 +2895,6 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
             logging.warning("[ORACLE] stale ptt_active after dictation stopped — deactivating")
             self._event_dispatcher.revert_hook("ptt_active", trigger="oracle:dictation_stopped_stale_ptt")
 
-        # Restore hands-free mode if it was enabled before dictation
-        if self._hands_free_before_dictation and self.is_listening:
-            self.enable_hands_free()
-        
-        self._hands_free_before_dictation = False
         self._reconcile_interaction_visual_state("dictation_stopped")
 
     def on_dictation_processing_started(self):

@@ -412,6 +412,13 @@ def draft_stale_reason(entry: Any) -> str:
         return "each ticket needs its own approval"
     payload = getattr(entry, "execute_payload", None)
     if isinstance(payload, dict) and payload.get("kind") == "initiative_action":
+        action = payload.get("action") or {}
+        params = action.get("payload") or {} if isinstance(action, dict) else {}
+        if (getattr(entry, "action_type", None) == "ticket_lane_move" and isinstance(params, dict)
+                and params.get("source") == "initiative_work_scan"
+                and str(params.get("target_lane") or params.get("lane") or "").strip().lower()
+                in {"in progress", "current", "doing", "active", "wip"}):
+            return "the old board scan only moved the card and did not start work"
         try:
             created = datetime.fromisoformat(entry.created_at)
             if created.tzinfo is None:

@@ -542,48 +542,18 @@ class ModeControlTool(BaseTool):
     def _run(self, action: str = "", text: str = "", **kwargs) -> str:
         """Execute mode control action."""
         try:
-            # The model sometimes omits action/text and only forwards the user's
-            # message; fall back to it so "swap to push to talk" still works.
-            if not action and not text:
-                text = str(kwargs.get("last_user_message") or "")
-            # Extract action from text if not provided
-            if not action and text:
-                import re as _re
+            from distr.core.agent.input_mode import requested_input_mode
 
-                text_lower = text.lower()
-                ptt_words = ("push to talk", "push-to-talk", "ptt")
-                cont_words = ("continuous", "hands free", "hands-free")
-
-                def _mode_of(token: str) -> str:
-                    return "ptt" if token in ("ptt", "push to talk", "push-to-talk") else "continuous"
-
-                # Prefer the TARGET of a "switch ... to <mode>" phrase so both
-                # directions work: "from continuous to push to talk" -> ptt,
-                # "from push to talk back to continuous" -> continuous.
-                target = None
-                match = _re.search(
-                    r"\b(?:to|into|back\s+to)\s+(?:the\s+)?"
-                    r"(push[\s-]?to[\s-]?talk|ptt|continuous|hands[\s-]?free)(?:\s+mode)?",
-                    text_lower,
-                )
-                if match:
-                    target = _mode_of(match.group(1))
-                else:
-                    # Otherwise the last mode named wins ("swap over from
-                    # continuous mode to push to talk").
-                    positions = [(text_lower.rfind(w), "ptt") for w in ptt_words if text_lower.rfind(w) >= 0]
-                    positions += [(text_lower.rfind(w), "continuous") for w in cont_words if text_lower.rfind(w) >= 0]
-                    if positions:
-                        target = max(positions)[1]
-
-                if target is not None:
-                    action = target
-                elif any(word in text_lower for word in ["change", "switch", "toggle"]):
-                    action = "toggle"
-            
+            user_message = kwargs.get("last_user_message")
+            if user_message is not None:
+                # The current user's request is authoritative even if the model
+                # supplies a conflicting action or paraphrases a bug report.
+                action = requested_input_mode(str(user_message))
+            elif not action:
+                action = requested_input_mode(text)
             if not action:
-                return "Error: Please specify action: 'toggle', 'ptt', or 'continuous'"
-            
+                return "Error: Changing mode requires a direct user request."
+
             # Get current mode from settings to determine toggle direction
             if action == "toggle":
                 from distr.core.utils import load_settings_from_db
@@ -620,7 +590,7 @@ class ModeControlTool(BaseTool):
             return f"Error changing mode: {str(e)}"
     
     async def _arun(self, action: str = "", text: str = "", **kwargs) -> str:
-        return self._run(action=action, text=text)
+        return self._run(action=action, text=text, **kwargs)
 
 
 class ShortcutTool(BaseTool):

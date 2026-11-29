@@ -191,6 +191,10 @@ def gate(tool: str, action: str, args: dict[str, Any], approval_id: Optional[str
         return {'managed_outcome': {**outcome, 'approval_request_id': rid}}
     if st.get("status") == "approved" and st.get("approval_id") and consume(st["approval_id"], tool, action, args, context=context):
         return None
+    if st.get("status") == "consumed":
+        return {"ok": False, "tool": tool, "artifacts": [], "needs_approval": False, "request_id": rid,
+                "approval_status": "consumed",
+                "summary": "The exact approval was already used. Read the original action result before any retry."}
     if st.get("status") in ("denied", "expired"):
         return {"ok": False, "tool": tool, "summary": f"The user {st['status']} this {tool} {action}. Do not retry it.",
                 "artifacts": [], "needs_approval": False, "request_id": rid, "approval_status": st["status"]}

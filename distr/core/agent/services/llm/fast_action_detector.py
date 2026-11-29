@@ -17,6 +17,8 @@ from typing import Optional, Dict, Any
 from dataclasses import dataclass
 from enum import Enum
 
+from distr.core.agent.input_mode import requested_input_mode
+
 logger = logging.getLogger(__name__)
 
 
@@ -739,21 +741,6 @@ class FastActionDetector:
             (re.compile(r'\b(change\s+previous|previous|go\s+back)\s+(oracle|globe)\b', re.IGNORECASE), 
              ActionType.CHANGE_ORACLE, "oracle_globe", {"text": "__ORIGINAL_TEXT__"}, False, "done"),
             
-            # === MODE CONTROL (PTT/Continuous) ===
-            # "change mode", "switch mode", "toggle mode" - toggle between PTT and continuous
-            (re.compile(r'\b(change|switch|toggle)\s+mode\.?$', re.IGNORECASE), 
-             ActionType.CHANGE_MODE, "mode_control", {"text": "__ORIGINAL_TEXT__"}, False, "done"),
-            # "PTT mode", "push to talk mode", "enable PTT", "switch to PTT"
-            (re.compile(r'\b(ptt|push\s+to\s+talk|push-to-talk)\s+mode\.?$', re.IGNORECASE), 
-             ActionType.CHANGE_MODE, "mode_control", {"text": "__ORIGINAL_TEXT__"}, False, "done"),
-            (re.compile(r'\b(enable|switch\s+to)\s+ptt\.?$', re.IGNORECASE), 
-             ActionType.CHANGE_MODE, "mode_control", {"text": "__ORIGINAL_TEXT__"}, False, "done"),
-            # "continuous mode", "hands free mode", "hands-free mode", "enable continuous", "switch to continuous"
-            (re.compile(r'\b(continuous|hands\s+free|hands-free)\s+mode\.?$', re.IGNORECASE), 
-             ActionType.CHANGE_MODE, "mode_control", {"text": "__ORIGINAL_TEXT__"}, False, "done"),
-            (re.compile(r'\b(enable|switch\s+to)\s+continuous\.?$', re.IGNORECASE), 
-             ActionType.CHANGE_MODE, "mode_control", {"text": "__ORIGINAL_TEXT__"}, False, "done"),
-            
             # === MOUSE ACTIONS (must come BEFORE mouse movement to avoid false matches) ===
             # "click", "click mouse", "left click"
             (re.compile(r'^(left\s+)?click(\s+mouse)?\.?$', re.IGNORECASE), 
@@ -1100,6 +1087,17 @@ class FastActionDetector:
         text_lower = text.lower()
         
         logger.debug(f"FastActionDetector: Analyzing '{text}'")
+
+        if requested_input_mode(text):
+            return DetectedAction(
+                action_type=ActionType.CHANGE_MODE,
+                tool_name="mode_control",
+                tool_args={"text": text},
+                needs_copy_first=False,
+                response_type="done",
+                confidence=0.98,
+                original_text=text,
+            )
 
         if self.PROJECT_LIFECYCLE_PATTERN.search(text):
             return DetectedAction(

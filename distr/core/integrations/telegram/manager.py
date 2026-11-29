@@ -1314,6 +1314,17 @@ class TelegramWebSocketManager(
             data = json.loads(message)
             msg_type = data.get("type")
             from distr.core.workflow import telegram_reply_receipts as closing
+            from distr.core.workflow.run_control import STOP_NOTICE_RECEIPT_PREFIX, record_stop_notice_receipt
+
+            client_message_id = str(data.get("client_message_id") or "").strip()
+            if msg_type in {"message_sent", "error"} and client_message_id.startswith(STOP_NOTICE_RECEIPT_PREFIX):
+                if msg_type == "message_sent":
+                    record_stop_notice_receipt(
+                        client_message_id, chat_id=data.get("chat_id"), message_id=data.get("telegram_message_id"),
+                    )
+                else:
+                    record_stop_notice_receipt(client_message_id, failure="Telegram relay reported a delivery failure")
+                return
 
             # Log ALL incoming messages for debugging
             # logger.info(f"[Telegram WebSocket] 📥 Received message type: {msg_type}") # Reduced noise
@@ -1323,7 +1334,6 @@ class TelegramWebSocketManager(
                 logger.info(
                     f"[Telegram WebSocket] 📥 Server confirmed message sent: {data}"
                 )
-                client_message_id = str(data.get("client_message_id") or "").strip()
                 if client_message_id.startswith("oc-card:"):
                     try:
                         from distr.core.initiative.outcome_flow import record_card_message
@@ -1372,7 +1382,6 @@ class TelegramWebSocketManager(
                             logger.warning("Could not persist Telegram workflow delivery acknowledgment", exc_info=True)
             elif msg_type == "error":
                 logger.error(f"[Telegram WebSocket] ❌ Server returned ERROR: {data}")
-                client_message_id = str(data.get("client_message_id") or "").strip()
                 if client_message_id:
                     if client_message_id.startswith(closing.PREFIX):
                         closing.accept_receipt(client_message_id, uncertain=True)
@@ -1579,10 +1588,13 @@ class TelegramWebSocketManager(
         if self.socket and self.is_connected():
             import threading
             from distr.core.workflow.telegram_reply_receipts import PREFIX as CLOSING_RECEIPT_PREFIX
+            from distr.core.workflow.run_control import STOP_NOTICE_RECEIPT_PREFIX
 
             payload = json.dumps(message)
             correlation = str(message.get('client_message_id') or '')
-            durable_delivery = correlation.startswith(('proposal-update:', TELEGRAM_CHECKPOINT_RECEIPT_PREFIX, CLOSING_RECEIPT_PREFIX))
+            durable_delivery = correlation.startswith((
+                'proposal-update:', TELEGRAM_CHECKPOINT_RECEIPT_PREFIX, CLOSING_RECEIPT_PREFIX, STOP_NOTICE_RECEIPT_PREFIX,
+            ))
 
             if threading.current_thread() is threading.main_thread():
                 written = self.socket.sendTextMessage(payload)

@@ -137,6 +137,40 @@ def test_failed_dictation_flush_does_not_type_next_agent_capture(monkeypatch, fa
     assert harness._voice_capture_pending is False
 
 
+@pytest.mark.parametrize("listening", [True, False])
+@pytest.mark.parametrize(
+    "terminal_frame, typed",
+    [
+        (_FakeTranscriptionFrame("dictated text"), ["dictated text"]),
+        (_FakeTranscriptionFrame(""), []),
+        (_FakeErrorFrame("transcription failed"), []),
+    ],
+)
+def test_dictation_restores_continuous_mode_after_transcript(monkeypatch, listening, terminal_frame, typed):
+    import distr.core.agent.libs as libs
+
+    monkeypatch.setattr(libs, "TranscriptionFrame", _FakeTranscriptionFrame)
+    monkeypatch.setattr(libs, "ErrorFrame", _FakeErrorFrame)
+
+    harness = _Harness()
+    harness._is_dictating = False
+    harness._is_hands_free = True
+    harness._start_dictation(worker_controls_audio=True)
+    assert not harness._is_hands_free
+    harness._finish_dictation_after_pending_transcript()
+    harness.set_listening(listening)
+    assert not harness._is_hands_free
+
+    asyncio.run(harness.process_frame(terminal_frame, None))
+
+    assert harness.typed == typed
+    assert harness._is_hands_free
+    assert harness._is_listening is listening
+    assert [
+        data for event, data in harness.event_queue.items if event == "hands_free_mode_changed"
+    ] == [{"enabled": False, "dictation": True}, {"enabled": True, "dictation": True}]
+
+
 def test_transcript_without_active_voice_capture_is_rejected(monkeypatch):
     import distr.core.agent.libs as libs
 

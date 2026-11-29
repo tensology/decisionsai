@@ -19,7 +19,7 @@ import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 _ROUTE_BLOCK = re.compile(r"\{[^{}]+\}", re.DOTALL)
 _USESTATE_OBJ = re.compile(r"useState\(\s*\{([^}]+)\}", re.DOTALL)
@@ -1623,12 +1623,13 @@ def build_flows(
         fr_by_url[row["url"]] = f"FR-{index:03d}"
 
     head_chunks = list(chunks)
+    route_urls = [row["url"] for row in routes]
 
     def _chunks_for(tier: str | None, limit_layouts: int) -> list[str]:
         out = list(head_chunks)
         used = 0
         for row in routes[:55]:
-            captured = (layouts.get(_normalize_route(row["url"])) or {}) if tier is not None and used < limit_layouts else {}
+            captured = (captured_for(layouts, row["url"], route_urls) or {}) if tier is not None and used < limit_layouts else {}
             lines = None
             if captured:
                 choices = [t for t in sorted(captured, key=int, reverse=True) if int(t) <= int(tier)]
@@ -2078,6 +2079,21 @@ def _normalize_route(raw: str) -> str:
     if text != "/":
         text = text.rstrip("/") or "/"
     return text
+
+
+def captured_for(captured: dict[str, Any], route: str, routes: Iterable[str] = ()) -> Any:
+    """What was captured for ``route``: the exact path, else a concrete capture of a ``:param`` route
+    (``/charters/12`` for ``/charters/:id``) that is not itself a declared route (``/charters/new``)."""
+    norm = _normalize_route(route)
+    if norm in captured:
+        return captured[norm]
+    if ":" not in norm:
+        return None
+    declared = {_normalize_route(other) for other in routes}
+    for concrete in sorted(captured):
+        if ":" not in concrete and concrete not in declared and _route_matches(norm, concrete):
+            return captured[concrete]
+    return None
 
 
 def _route_matches(pattern: str, concrete: str) -> bool:
@@ -3006,7 +3022,7 @@ def _apply_captured_cues(root: Path, context: dict[str, Any]) -> int:
     applied = 0
     for row in context.get("routes") or []:
         url = str(row.get("url") or "")
-        cue = captured.get(_normalize_route(url)) if url else None
+        cue = captured_for(captured, url, (r.get("url") or "" for r in context.get("routes") or [])) if url else None
         if not cue:
             continue
         existing = template_cues.get(url)

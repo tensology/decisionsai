@@ -750,17 +750,19 @@ class OllamaResponseMixin:
                     tool_calls.extend(msg["tool_calls"])
 
             # ── Agentic tool loop: keep going while the LLM returns tool calls ──
-            MAX_TOOL_ROUNDS = 10
-            round_num = 0
-            from distr.core.agent.loop_guard import ReadLoopGuard, observe_tool_calls, stop_instruction
+            from distr.core.agent.loop_guard import ReadLoopGuard, observe_tool_calls, record_round_limit, stop_instruction
+            from distr.core.workflow.run_limits import run_limits_for_chat
+
+            max_tool_rounds = (await asyncio.to_thread(run_limits_for_chat, current_chat_id)).tool_rounds if tool_calls else 0
+            round_num = 1  # The caller already executed the initial batch.
 
             read_guard = ReadLoopGuard.for_chat()
             tools_withheld = False
 
-            while tool_calls and round_num < MAX_TOOL_ROUNDS and not self._cancelled:
+            while tool_calls and round_num < max_tool_rounds and not self._cancelled:
                 round_num += 1
                 logger.info("Ollama inline followup tool round %d/%d — %d tool call(s)",
-                            round_num, MAX_TOOL_ROUNDS, len(tool_calls))
+                            round_num, max_tool_rounds, len(tool_calls))
 
                 # Execute tool calls
                 self._intercept_tool_calls(tool_calls, last_user_msg)
@@ -829,12 +831,10 @@ class OllamaResponseMixin:
                     break
 
             # Log if we hit the limit
-            if round_num >= MAX_TOOL_ROUNDS and tool_calls:
-                logger.warning("Ollama inline followup hit MAX_TOOL_ROUNDS (%d)", MAX_TOOL_ROUNDS)
-                from distr.core.agent.loop_guard import round_cap_notice
-
+            if round_num >= max_tool_rounds and tool_calls and not self._cancelled:
+                logger.warning("Ollama inline followup hit MAX_TOOL_ROUNDS (%d)", max_tool_rounds)
                 pending = [str((tc.get("function") or {}).get("name") or "") for tc in tool_calls]
-                notice = round_cap_notice(MAX_TOOL_ROUNDS, pending)
+                notice = await asyncio.to_thread(record_round_limit, current_chat_id, max_tool_rounds, pending)
                 self._round_cap_notice = notice
                 full_response = (full_response.rstrip() + "\n\n" + notice).strip()
 

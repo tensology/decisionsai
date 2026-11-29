@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import time
 from typing import Any, Optional
@@ -27,12 +28,15 @@ class DevelopmentControlInput(BaseModel):
         default="list_threads",
         description=(
             "Action: list_threads, get_thread, create_thread, send_instruction, fork_thread, "
-            "archive_thread, delete_thread, list_workflows, list_automations, "
+            "archive_thread, delete_thread, thread_state, set_thread_state, run_status, run_control, list_workflows, list_automations, "
             "get_automation, create_automation, update_automation, pause_automation, resume_automation, "
             "run_automation, delete_automation, import_automations, check_incoming, or list_reports."
         ),
     )
     thread_id: Optional[int] = None
+    workflow_id: Optional[int] = None
+    run_id: Optional[int] = None
+    operation: str = ""
     project_id: Optional[int] = None
     title: str = ""
     instruction: str = ""
@@ -61,6 +65,8 @@ class DevelopmentControlTool(BaseTool):
         "For scheduled or recurring agent tasks, use this tool to create, inspect, edit, pause, resume, run, or delete the automation. "
         "Automation deletion is completed from the three-dot UI or the automation-owned thread after verified later-turn user confirmation. "
         "Use kanban_ticket for boards/tickets and terminal_overview for project terminals. "
+        "For thread and workflow run controls, first inspect the exact target. Use thread_state or run_status. "
+        "To clear or cancel, request explicit confirmation naming the action and target ID. "
         "Never use Chat load/send endpoints for a Development thread. "
         "Create a Development thread only for an instruction that changes or produces project work. "
         "To continue an EXISTING Development thread (e.g. 'put this in the Decisions thread'), call "
@@ -109,6 +115,40 @@ class DevelopmentControlTool(BaseTool):
             and expected_target == target
             and expected_delete_ticket == bool(delete_linked_ticket)
         )
+
+    def _operator_action(self, action, thread_id, workflow_id, run_id, operation, user_text):
+        from distr.core.workflow import run_control, thread_lifecycle
+
+        if action in {"thread_state", "set_thread_state"}:
+            target = self._require_thread_id(thread_id)
+            if action == "thread_state":
+                return thread_lifecycle.thread_status(target)
+            noun = "thread"
+            verbs = {"active": "activate", "idle": "clear", "cancelled": "(?:cancel|kill)"}
+        else:
+            if not workflow_id or not run_id or min(workflow_id, run_id) < 1:
+                raise ValueError("A workflow ID and exact run ID are required.")
+            target = run_id
+            if action == "run_status":
+                return run_control.status(workflow_id, run_id)
+            noun = "run"
+            verbs = {"pause": "(?:pause|stall)", "resume": "resume", "cancel": "cancel"}
+        verb = verbs.get(operation)
+        if not verb:
+            raise ValueError("Choose an explicit control action.")
+        confirmed = operation in {"idle", "cancelled", "cancel"}
+        prefix = "confirm " if confirmed else "(?:please )?"
+        pattern = rf"{prefix}{verb} (?:development )?{noun} #?{target}(?: because (?P<reason>.+?))?[.!]?"
+        match = re.fullmatch(pattern, str(user_text or "").strip(), flags=re.IGNORECASE)
+        if not match:
+            example = {"idle": "clear", "cancelled": "cancel", "pause": "stall", "active": "activate"}.get(operation, operation)
+            return {"confirmation_required": confirmed, "message": (
+                f"Say '{'Confirm ' if confirmed else ''}{example} {noun} {target} because <reason>' to proceed."
+            )}
+        reason = match.group("reason") or f"Operator requested {operation}."
+        if noun == "thread":
+            return thread_lifecycle.set_thread_state(target, operation, actor="operator via agent", reason=reason)
+        return run_control.apply_run_action(workflow_id, target, operation, actor="operator via agent", reason=reason)
 
     def _list_threads(self, limit: int) -> dict[str, Any]:
         from distr.core.db import Chat, get_session
@@ -219,6 +259,11 @@ class DevelopmentControlTool(BaseTool):
         action = str(action or "list_threads").strip().lower()
         limit = max(1, min(int(limit), 200))
         try:
+            if action in {"thread_state", "set_thread_state", "run_status", "run_control"}:
+                return self._json(self._operator_action(
+                    action, thread_id, kwargs.get("workflow_id"), kwargs.get("run_id"),
+                    kwargs.get("operation", ""), kwargs.get("last_user_message", ""),
+                ))
             if action == "list_threads":
                 return self._json(self._list_threads(limit))
             if action == "get_thread":

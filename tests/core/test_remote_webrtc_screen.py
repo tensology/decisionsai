@@ -149,7 +149,13 @@ def test_loopback_streams_video_and_delivers_input(monkeypatch):
 
     monkeypatch.setattr(webrtc_screen, "screen_capture_allowed", lambda: True)
     inputs = []
-    server = webrtc_screen.WebRTCScreenServer(inputs.append, grabber_factory=_SyntheticGrabber, stun_urls=[])
+    pointer = {"x": 30, "y": 50}
+
+    class Grabber(_SyntheticGrabber):
+        def pointer_position(self):
+            return dict(pointer) if pointer else None
+
+    server = webrtc_screen.WebRTCScreenServer(inputs.append, grabber_factory=Grabber, stun_urls=[])
     geometry = {"x": 0, "y": 0, "width": 1920, "height": 1080}
 
     async def run():
@@ -157,7 +163,12 @@ def test_loopback_streams_video_and_delivers_input(monkeypatch):
         pc.addTransceiver("video", direction="recvonly")
         channel = pc.createDataChannel("input")
         frames = []
+        messages = asyncio.Queue()
         got_track = asyncio.Event()
+
+        @channel.on("message")
+        def on_message(raw):
+            messages.put_nowait(json.loads(raw))
 
         @pc.on("track")
         def on_track(track):
@@ -175,11 +186,39 @@ def test_loopback_streams_video_and_delivers_input(monkeypatch):
         loop = asyncio.get_running_loop()
         answer = await loop.run_in_executor(None, server.answer, pc.localDescription.sdp, "offer", geometry, "sess-1")
         assert (answer["width"], answer["height"]) == (1920, 1080)
+        assert answer["pointer"] == {"x": 30, "y": 50}
         await pc.setRemoteDescription(RTCSessionDescription(answer["sdp"], "answer"))
         deadline = time.monotonic() + 15
         while (len(frames) < 10 or channel.readyState != "open") and time.monotonic() < deadline:
             await asyncio.sleep(0.1)
-        channel.send(json.dumps({"command": "mouse_move", "x": 10, "y": 20, "screen_number": 1}))
+        pointer.update(x=960, y=540)
+        assert messages.empty()  # no continuous cursor broadcasts
+        channel.send(json.dumps({"command": "sync_pointer", "sync_id": "voice_1_100"}))
+        assert await asyncio.wait_for(messages.get(), timeout=2) == {
+            "type": "pointer_synced", "sync_id": "voice_1_100", "pointer": {"x": 960, "y": 540},
+        }
+        pointer.clear()
+        channel.send(json.dumps({"command": "sync_pointer", "sync_id": "voice_2_100"}))
+        assert await asyncio.wait_for(messages.get(), timeout=2) == {
+            "type": "pointer_synced", "sync_id": "voice_2_100", "pointer": None,
+        }
+        channel.send(json.dumps({"command": "follow_desktop_pointer"}))
+        assert await asyncio.wait_for(messages.get(), timeout=2) == {
+            "type": "desktop_pointer", "pointer_sequence": 0, "pointer": None,
+        }
+        pointer.update(x=960, y=540)
+        assert await asyncio.wait_for(messages.get(), timeout=2) == {
+            "type": "desktop_pointer", "pointer_sequence": 0, "pointer": {"x": 960, "y": 540},
+        }
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(messages.get(), timeout=0.2)
+
+        channel.send(json.dumps({
+            "command": "mouse_move", "x": 10, "y": 20, "screen_number": 1, "pointer_sequence": 1,
+        }))
+        assert await asyncio.wait_for(messages.get(), timeout=2) == {
+            "type": "desktop_pointer", "pointer_sequence": 1, "pointer": {"x": 960, "y": 540},
+        }
         channel.send(json.dumps({"command": "type_text", "text": "ignored"}))
         await asyncio.sleep(0.5)
         # A close for another session id must not end this one.
@@ -192,7 +231,9 @@ def test_loopback_streams_video_and_delivers_input(monkeypatch):
     frames = asyncio.run(run())
     assert len(frames) >= 10
     assert (frames[-1].width, frames[-1].height) == (1920, 1080)
-    assert inputs == [{"command": "mouse_move", "button": "left", "x": 10, "y": 20, "screen_number": 1}]
+    assert inputs == [{
+        "command": "mouse_move", "button": "left", "x": 10, "y": 20, "screen_number": 1, "pointer_sequence": 1,
+    }]
     deadline = time.monotonic() + 5
     while server.active_track is not None and time.monotonic() < deadline:
         time.sleep(0.1)

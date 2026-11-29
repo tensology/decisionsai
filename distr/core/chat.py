@@ -416,6 +416,9 @@ def cleanup_chat_dependencies(
             session.delete(row)
         counts["tickets"] = len(owned_tickets)
     else:
+        session.query(KanbanTicket).filter(KanbanTicket.source_chat_id == target_id).update(
+            {KanbanTicket.source_chat_id: None}, synchronize_session="fetch",
+        )
         counts["tickets"] = 0
 
     if delete_owned_workflows and owned_workflow_ids:

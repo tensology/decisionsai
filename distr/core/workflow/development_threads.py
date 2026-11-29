@@ -869,6 +869,7 @@ def mark_development_thread(
     board_ticket_lane: str | None = None,
     require_current_local_ticket: bool = False,
     expected_workflow_project: tuple[int, int | None] | None = None,
+    worktree_path: str | None = None,
     _session_provider=None,
 ) -> None:
     session_provider = _session_provider or get_session
@@ -879,6 +880,20 @@ def mark_development_thread(
                 if expected_workflow_project is not None else db.get(Chat, int(chat_id)))
         if root is None:
             raise ValueError(f"Development thread #{chat_id} was not found.")
+        existing_worktree = development_thread_metadata(root).get("worktree")
+        if existing_worktree is not None and workflow_id is not None:
+            raise DevelopmentThreadConflict("A thread bound to a Git worktree cannot run a workflow.")
+        worktree = None
+        if worktree_path is not None:
+            from distr.core.db.projects import Project
+            from distr.core.workflow.development_worktree import validate_development_worktree
+
+            project = db.get(Project, int(root.project_id)) if root.project_id else None
+            if not require_current_local_ticket or workflow_id is not None or project is None:
+                raise DevelopmentThreadConflict("A separate worktree requires a direct Development thread linked to a local ticket.")
+            worktree = validate_development_worktree(project.folder_location, worktree_path)
+            if existing_worktree is not None and worktree != existing_worktree:
+                raise DevelopmentThreadConflict("The thread is already bound to a different Git worktree.")
         if expected_workflow_project is not None:
             expected_workflow_id, expected_project_id = expected_workflow_project
             if (root.parent_id is not None or root.project_id != expected_project_id
@@ -929,6 +944,10 @@ def mark_development_thread(
             board_ticket_title=board_ticket_title,
             board_ticket_lane=board_ticket_lane,
         )
+        if worktree is not None:
+            params = _chat_params(root.params)
+            params["development"]["worktree"] = worktree
+            root.params = json.dumps(params)
         db.commit()
     # A ticket linked to this thread shows the thread's files in its Files tab.
     if ticket_id is not None:
@@ -945,12 +964,16 @@ def development_thread_receipt_identity(root: Chat) -> str | None:
 
 def development_scope_identity(project_id, metadata: dict, *, chat_id: int) -> tuple:
     """The immutable work scope captured by a direct dispatch claim."""
-    return (
+    scope = (
         int(project_id) if project_id is not None else -int(chat_id),
         _clean(metadata.get('board_key')), _provider(metadata.get('board_provider')),
         int(metadata['ticket_id']) if metadata.get('ticket_id') is not None else None,
         _clean(metadata.get('board_ticket_key')),
     )
+    worktree = metadata.get("worktree")
+    if isinstance(worktree, dict):
+        scope += (worktree.get("path"), worktree.get("git_dir"))
+    return scope
 
 
 def _scope_execution_active(db, root, metadata: dict) -> bool:
@@ -985,8 +1008,11 @@ def _scope_execution_active(db, root, metadata: dict) -> bool:
 
 
 def _require_idle_scope_change(db, root, metadata, requested_scope) -> None:
-    if (requested_scope != development_scope_identity(root.project_id, metadata, chat_id=root.id)
-            and _scope_execution_active(db, root, metadata)):
+    if requested_scope == development_scope_identity(root.project_id, metadata, chat_id=root.id):
+        return
+    if metadata.get("worktree") is not None:
+        raise DevelopmentThreadConflict("A thread bound to a Git worktree cannot change its project, board or ticket.")
+    if _scope_execution_active(db, root, metadata):
         raise DevelopmentThreadConflict(
             "Stop or finish the active Development work before changing its project, board or ticket."
         )
@@ -1068,6 +1094,7 @@ def rebind_development_thread(
         requested_scope = development_scope_identity(project_id, {
             'board_key':board_key, 'board_provider':board_provider, 'ticket_id':next_ticket_id,
             'board_ticket_key':board_ticket_key or (str(next_ticket_id) if next_ticket_id is not None else None),
+            'worktree': metadata.get('worktree'),
         }, chat_id=root.id)
         _require_idle_scope_change(db, root, metadata, requested_scope)
         if title is not None:

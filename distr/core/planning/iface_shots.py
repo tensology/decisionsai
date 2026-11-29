@@ -638,8 +638,33 @@ def _browser_env() -> dict[str, str]:
     return {key: value for key, value in os.environ.items() if not key.startswith("DYLD_")}
 
 
-def _grab(url: str, dest: Path, allowed_hosts: set[str]) -> dict:
-    """Capture one page with headless Firefox. Returns the page's rendered-DOM cue ({} if unreadable)."""
+def capture_session_path(project_id: int) -> Path:
+    """A signed-in browser state (Playwright storage state) for a project's local pages, if one was saved.
+
+    Kept outside the project folder so a session never lands in its repository."""
+    return Path.home() / ".decisions" / "capture-sessions" / f"project-{int(project_id)}.json"
+
+
+_LOGIN_FORM = "input[type=password]"
+
+
+def _same_page(page, url: str) -> bool:
+    """The page stayed where it was asked to go and is not a login form standing in for it."""
+    wanted = (urlparse(url).path or "/").rstrip("/") or "/"
+    landed = (urlparse(page.url).path or "/").rstrip("/") or "/"
+    if landed != wanted:
+        return False
+    try:
+        return not page.locator(_LOGIN_FORM).count() or any(word in wanted for word in ("login", "register", "password", "sign"))
+    except Exception:
+        return True
+
+
+def _grab(url: str, dest: Path, allowed_hosts: set[str], storage_state: str | None = None) -> dict:
+    """Capture one page with headless Firefox. Returns the page's rendered-DOM cue ({} if unreadable).
+
+    ``storage_state`` signs the page in (local synthetic sessions only), so pages behind a login are
+    captured as themselves instead of as the login page."""
     from playwright.sync_api import sync_playwright
 
     if not _clean_url(url, allowed_hosts):
@@ -651,17 +676,24 @@ def _grab(url: str, dest: Path, allowed_hosts: set[str]) -> dict:
         with sync_playwright() as playwright:
             browser = playwright.firefox.launch(headless=True, env=_browser_env())
             try:
-                context = browser.new_context(
-                    viewport=dict(_SHOT_VIEWPORT),
-                    device_scale_factor=_SHOT_SCALE,
-                    user_agent=_SHOT_UA,
-                    locale="en-ZA",
-                )
-                context.add_init_script(_SHOT_STEALTH)
-                page = _prepare_shot_page(context, allowed_hosts)
-                deadline = time.monotonic() + (_SHOT_PAGE_MS / 1000)
-                response = _open_shot_url(page, url, allowed_hosts, deadline)
-                _wait_for_shot(page, deadline)
+                # Signed out first: a public page is captured as a visitor sees it. Only when the page
+                # sends a visitor elsewhere (a login) is it reopened with the saved session.
+                for state in (None, storage_state) if storage_state else (None,):
+                    context = browser.new_context(
+                        viewport=dict(_SHOT_VIEWPORT),
+                        device_scale_factor=_SHOT_SCALE,
+                        user_agent=_SHOT_UA,
+                        locale="en-ZA",
+                        **({"storage_state": state} if state else {}),
+                    )
+                    context.add_init_script(_SHOT_STEALTH)
+                    page = _prepare_shot_page(context, allowed_hosts)
+                    deadline = time.monotonic() + (_SHOT_PAGE_MS / 1000)
+                    response = _open_shot_url(page, url, allowed_hosts, deadline)
+                    _wait_for_shot(page, deadline)
+                    if state or not storage_state or _same_page(page, url):
+                        break
+                    context.close()
                 # Viewport PNG at device_scale_factor 2 (2880x1800). Not a full-page shot, to keep size reasonable.
                 page.screenshot(path=str(dest), type="png")
                 try:
@@ -808,8 +840,10 @@ def capture_interface_shot(workspace_id: int, *, screen_id: str, route: str, lan
     allowed = set(_LOCAL_HOSTS)
     if targets.get("production_url"):
         allowed.add(_host(targets["production_url"]))
+    session = capture_session_path(project.id)
+    local = _host(plan["url"]) in _LOCAL_HOSTS
     try:
-        cue = _grab(plan["url"], dest, allowed)
+        cue = _grab(plan["url"], dest, allowed, str(session) if local and session.is_file() else None)
     except Exception as exc:
         logger.info("Interface shot skipped: %s", exc)
         if saved is not None:

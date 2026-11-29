@@ -1,10 +1,73 @@
 from distr.core.human_engagement import (
     build_remote_reply_context_preamble,
+    desktop_conversation_reference,
     mark_workflow_engagement_answered,
     record_remote_reply_context,
     reset_remote_reply_context,
     remote_user_reply_text,
+    surface_conversation_reference,
 )
+
+
+def test_clarification_uses_its_own_surface_and_the_matching_earlier_message():
+    reset_remote_reply_context()
+    for channel, destination, words in (
+        ("telegram", "123", "By synthetic site I meant the local app using dummy records."),
+        ("telegram", "123", "Approval pending on an unrelated ticket."),
+        ("remote", "123", "Remote app clarification."),
+        ("telegram", "456", "Synthetic site in somebody else's conversation."),
+    ):
+        record_remote_reply_context(platform="telegram", channel=channel, thread_id=destination, outbound_text=words)
+    question = "What does it mean by synthetic site?"
+    telegram = build_remote_reply_context_preamble(question, platform="telegram", thread_id="123")
+    assert telegram.endswith(question)
+    assert "local app using dummy records" in telegram
+    assert "Remote app clarification" not in telegram and "somebody else's conversation" not in telegram
+    remote = surface_conversation_reference(question, platform="remote", thread_id="123")
+    assert "Remote app clarification" in remote and "local app using dummy records" not in remote
+    assert build_remote_reply_context_preamble("Write a test.", platform="telegram", thread_id="123") == "Write a test."
+
+
+def test_telegram_ticket_reply_does_not_inherit_pending_remote_app_ticket():
+    reset_remote_reply_context()
+    record_remote_reply_context(
+        platform="slack", thread_id="123", ticket_id=448,
+        outbound_text="Slack ticket is waiting", metadata={"requires_response": True},
+    )
+    record_remote_reply_context(
+        platform="telegram", channel="remote", thread_id="123", ticket_id=447,
+        outbound_text="Remote app ticket is waiting", metadata={"requires_response": True},
+    )
+    reply = "Proceed with the change"
+    assert build_remote_reply_context_preamble(reply, platform="telegram", thread_id="123") == reply
+
+    record_remote_reply_context(
+        platform="telegram", thread_id="123", ticket_id=449, outbound_text="Telegram ticket is waiting",
+    )
+    routed = build_remote_reply_context_preamble(reply, platform="telegram", thread_id="123")
+    assert "Ticket ID: 449" in routed
+    assert "Ticket ID: 447" not in routed and "Ticket ID: 448" not in routed
+    assert remote_user_reply_text(routed) == reply
+
+
+def test_desktop_reference_loads_only_the_named_paired_conversation(monkeypatch):
+    reset_remote_reply_context()
+    monkeypatch.setattr("distr.core.incoming.telegram_updates._configured_recipient", lambda: 123)
+    for channel, owner, message in (
+        ("telegram", "123", "Telegram explanation"),
+        ("remote", "123", "Remote app explanation"),
+        ("telegram", "456", "Different recipient explanation"),
+    ):
+        record_remote_reply_context(platform="telegram", channel=channel, thread_id=owner, outbound_text=message)
+    for surface, visible, excluded in (
+        ("Telegram", "Telegram explanation", "Remote app explanation"),
+        ("the remote app", "Remote app explanation", "Telegram explanation"),
+    ):
+        question = f"What did you mean in {surface}?"
+        routed = desktop_conversation_reference(question)
+        assert remote_user_reply_text(routed) == question
+        assert visible in routed
+        assert excluded not in routed and "Different recipient explanation" not in routed
 
 
 def test_remote_reply_context_prepends_ticket_workflow_context():
