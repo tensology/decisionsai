@@ -42,7 +42,13 @@ def evidence(tmp_path, monkeypatch):
         "ticket_id": 335, "board_id": 2, "project_id": 7, "branch": "fix-example",
         "base_commit": BASE, "head_commit": FIX, "run_status": "completed",
         "launch": {"lane_history": artifact("lane.json"), "session_id": 6, "timer_delta_seconds": 8, "single_dispatch": True},
-        "source": {"turn_id": "15", "quote": artifact("quote", "Fix the widget."), "transcript": artifact("turn", "Fix the widget.")},
+        "source": {
+            "turn_id": "15", "chat_id": 42, "quote": artifact("quote", "Fix the widget."),
+            "transcript": artifact("turn", "Fix the widget."),
+            "turn_record": artifact("turn-record.json", {
+                "turn_id": 15, "chat_id": 42, "role": "user", "input": "Fix the widget.",
+            }),
+        },
         "contract": {
             "scope": "widget", "constraints": "local fixture", "defect": True, "visual": True, "high_risk": False,
             "read_only": False, "environments": ["dev"], "land_on": ["dev"], "fidelity_threshold": .75,
@@ -98,6 +104,24 @@ def owner_turn(words, chat_id=73):
 
 def accept(turn, gate=None):
     return record_ticket_acceptance(335, board_id=2, project_id=7, source_chat_id=73, turn=turn, gate=gate)
+
+
+@pytest.mark.parametrize(("field", "value"), [("turn_id", 16), ("chat_id", 43), ("role", "assistant")])
+def test_p0_rejects_matching_words_from_a_different_source_turn(evidence, field, value):
+    root, packet, persist, _ = evidence
+    reference = packet["source"]["turn_record"]
+    source = root / reference["file"]
+    record = json.loads(source.read_bytes())
+    record[field] = value
+    contents = json.dumps(record).encode()
+    source.write_bytes(contents)
+    reference["sha256"] = hashlib.sha256(contents).hexdigest()
+    persist()
+
+    verdict = inspect_ticket_validation(335)
+    assert verdict["state"] == "failed"
+    assert verdict["stopped_at"] == "P0"
+    assert verdict["gates"]["G1"] == "pending"
 
 
 def test_no_deploy_ticket_can_reach_qa_without_a_live_receipt(evidence):
