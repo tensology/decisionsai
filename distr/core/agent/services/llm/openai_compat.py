@@ -496,10 +496,11 @@ class OpenAICompatibleLLMService(BaseLLMService):
                         self.SERVICE_NAME, _time.time() - _t3, len(full_content), len(tool_calls))
 
             # ── Agentic tool loop: keep calling LLM while it returns tool_calls ──
-            MAX_TOOL_ROUNDS = 10
             round_num = 0
             from distr.core.agent.loop_guard import ReadLoopGuard
+            from distr.core.workflow.run_limits import run_limits_for_chat
 
+            max_tool_rounds = (await asyncio.to_thread(run_limits_for_chat, current_chat_id)).tool_rounds if tool_calls else 0
             read_guard = ReadLoopGuard.for_chat()
 
             # If the LLM jumped straight to tool calls with no acknowledgment text,
@@ -528,10 +529,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
                 await wait_before_tool_side_effects(self, full_content.strip())
 
-            while tool_calls and round_num < MAX_TOOL_ROUNDS:
+            while tool_calls and round_num < max_tool_rounds:
                 round_num += 1
                 logger.info("%s: Tool round %d/%d — executing %d tool call(s)",
-                            self.SERVICE_NAME, round_num, MAX_TOOL_ROUNDS, len(tool_calls))
+                            self.SERVICE_NAME, round_num, max_tool_rounds, len(tool_calls))
 
                 # Save the assistant message with tool_calls
                 tool_calls = self._sanitize_tool_calls(tool_calls)
@@ -577,7 +578,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     if not full_content.strip():
                         self._speak_acknowledgment(last_user_msg, tool_calls)
                     dispatched = await self._dispatch_chain_to_background(
-                        full_content, tools_list, current_chat_id
+                        full_content, tools_list, current_chat_id, max_tool_rounds=max_tool_rounds,
                     )
                     if dispatched:
                         # Main generation is done — background chain takes over
@@ -603,6 +604,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 except Exception:
                     logger.debug("Could not mark chat synthesis", exc_info=True)
                 follow_up_content, follow_up_tool_calls = await self._process_follow_up(tools_list=tools_list)
+                if my_generation != self._response_generation or self._cancelled:
+                    return
                 if not follow_up_tool_calls:
                     await self._auto_send_file_to_telegram()
 
@@ -624,10 +627,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     break
 
             # Log if we hit the limit
-            if round_num >= MAX_TOOL_ROUNDS and tool_calls:
+            if round_num >= max_tool_rounds and tool_calls:
                 logger.warning("%s: Hit MAX_TOOL_ROUNDS (%d) — stopping tool loop with %d pending tool calls",
-                               self.SERVICE_NAME, MAX_TOOL_ROUNDS, len(tool_calls))
-                OpenAICompatibleLLMService._notify_round_cap(self, MAX_TOOL_ROUNDS, tool_calls)
+                               self.SERVICE_NAME, max_tool_rounds, len(tool_calls))
+                OpenAICompatibleLLMService._notify_round_cap(self, max_tool_rounds, tool_calls, chat_id=current_chat_id)
 
             # ── Final handling (no more tool calls) ──
             if not tool_calls:
@@ -1328,12 +1331,12 @@ class OpenAICompatibleLLMService(BaseLLMService):
             return None
         return tools_list
 
-    def _notify_round_cap(self, rounds: int, tool_calls) -> None:
+    def _notify_round_cap(self, rounds: int, tool_calls, *, chat_id=None) -> None:
         """Tell the user the tool-round cap was hit instead of only logging it."""
-        from distr.core.agent.loop_guard import round_cap_notice
+        from distr.core.agent.loop_guard import record_round_limit
 
         pending = [str((call.get("function") or {}).get("name") or "") for call in tool_calls or []]
-        notice = round_cap_notice(rounds, pending)
+        notice = record_round_limit(chat_id, rounds, pending)
         self._round_cap_notice = notice
         # A Telegram request otherwise gets no reply at all: the finally-block only sends
         # model text, and the cap fires when the model produced none.
@@ -1344,7 +1347,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
             logger.debug("Could not save round-cap notice", exc_info=True)
         if getattr(self, "event_queue", None) is not None:
             try:
-                self.event_queue.put(("tool_round_cap_reached", {"rounds": rounds, "pending": pending, "message": notice}), block=False)
+                self.event_queue.put(("tool_round_cap_reached", {"rounds": rounds, "pending": pending, "message": notice,
+                                                               "outcome": "INCOMPLETE", "run_status": "round_limit"}), block=False)
             except Exception:
                 logger.debug("Could not emit round-cap event", exc_info=True)
 
@@ -1670,7 +1674,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
     async def _dispatch_chain_to_background(self, initial_content: str,
                                              tools_list: list,
-                                             chat_id: int = None) -> bool:
+                                             chat_id: int = None, *, max_tool_rounds: int | None = None) -> bool:
         """Dispatch the remaining tool chain to a background task.
 
         Takes a snapshot of current messages so the background chain works
@@ -1694,6 +1698,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
             tools_list=tools_list,
             chat_id=chat_id,
             event_queue=self.event_queue,
+            max_tool_rounds=max_tool_rounds,
         )
         self._background_chain = runner
 

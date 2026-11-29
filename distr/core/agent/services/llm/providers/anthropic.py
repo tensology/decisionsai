@@ -173,9 +173,11 @@ class AnthropicLLMService(BaseLLMService):
                     break
             anthropic_tools = self._get_anthropic_tools(last_user_msg)
 
-            # --- Multi-step generation loop (up to 10 rounds) ---
-            MAX_ROUNDS = 10
-            for round_num in range(MAX_ROUNDS):
+            from distr.core.agent.loop_guard import record_round_limit
+            from distr.core.workflow.run_limits import run_limits_for_chat
+
+            max_tool_rounds = (await asyncio.to_thread(run_limits_for_chat, chat_id)).tool_rounds
+            for round_num in range(max_tool_rounds + 1):
                 if self._cancelled:
                     break
 
@@ -237,11 +239,22 @@ class AnthropicLLMService(BaseLLMService):
                     elif event.type == "content_block_stop":
                         current_tool_use = None
 
+                if self._cancelled:
+                    break
                 full_content += round_text
 
                 # No tool calls — we have our final response
                 if not tool_use_blocks:
                     final_text = full_content
+                    break
+
+                if round_num >= max_tool_rounds:
+                    final_text = await asyncio.to_thread(record_round_limit, chat_id, max_tool_rounds,
+                                                        [tool["name"] for tool in tool_use_blocks])
+                    if self.event_queue:
+                        self.event_queue.put(("chat_stream_token", {"token": final_text}), block=False)
+                    if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
+                        await self.push_frame(TextFrame(text=final_text), self._pipeline_direction)
                     break
 
                 # --- Execute tool calls ---

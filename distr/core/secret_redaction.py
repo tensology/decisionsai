@@ -52,3 +52,33 @@ def redact_secrets(text: str) -> str:
     return _SECRET_ASSIGNMENT.sub(lambda m: m.group(1) + "[redacted]", value)
 
 
+_STOP_SECRET_FIELD = re.compile(r"(?i)key|token|secret|password|auth|sig|cookie|dsn|connection_string")
+_STOP_QUERY = re.compile(r"([?&])([^=&#\s]+)=([^&#\s\"']*)")
+_STOP_INLINE_SECRET = re.compile(
+    r"""(?ix)(["']?\b[\w.-]*(?:key|token|secret|password|auth|sig|dsn|connection_string)[\w.-]*["']?\s*[:=]\s*)"""
+    r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&#,;]+)"""
+)
+_STOP_AUTH_VALUE = re.compile(r"(?i)\bbearer\s+[^\s,;\"']+|\b(?:set-)?cookie\s*[:=][^\r\n]*")
+_STOP_CONNECTION = re.compile(r"(?i)\b(?:postgres(?:ql)?|mysql|mssql|mongodb(?:\+srv)?|redis(?:s)?)(?:\+[\w.-]+)?://[^\s\"'<>]+")
+
+
+def redact_stop_report(value):
+    """Apply the stop report's field rule at the source, before storage or delivery."""
+    if isinstance(value, dict):
+        return {
+            key: "[REDACTED]" if _STOP_SECRET_FIELD.search(str(key)) or key in {"args", "arguments"}
+            else redact_stop_report(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [redact_stop_report(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    value = _STOP_CONNECTION.sub("[REDACTED]", value)
+    value = _STOP_AUTH_VALUE.sub("[REDACTED]", value)
+    value = _STOP_QUERY.sub(
+        lambda match: f"{match[1]}{match[2]}=[REDACTED]" if _STOP_SECRET_FIELD.search(match[2]) else match[0],
+        value,
+    )
+    value = _STOP_INLINE_SECRET.sub(lambda match: f"{match[1]}[REDACTED]", value)
+    return redact_secrets(value).replace("[redacted]", "[REDACTED]")
