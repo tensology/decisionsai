@@ -530,14 +530,20 @@ def append_workflow_step_to_packet(
     updated["status"] = run_status or updated.get("status") or "running"
     updated["summary"] = f"{len(change_summary)} step result(s) recorded in this run."
     updated["audit"] = dict(updated.get("audit") or {})
-    if run_status in ("completed", "success"):
+    audit = updated["audit"]
+    existing_verdict = audit.get("final_verdict")
+    awaiting_steps = audit.get("rationale") == "Run started; awaiting step outcomes."
+    if run_status in ("completed", "success") and (
+        not existing_verdict or (existing_verdict == "cannot_determine" and awaiting_steps)
+    ):
         updated["audit"]["final_verdict"] = "pass"
         updated["audit"]["rationale"] = "Workflow completed successfully."
     elif run_status in ("failed", "cancelled"):
         updated["audit"]["final_verdict"] = "needs_changes"
         updated["audit"]["rationale"] = f"Workflow ended with status: {run_status}."
-    else:
-        updated["audit"]["final_verdict"] = updated["audit"].get("final_verdict", "cannot_determine")
+    elif not existing_verdict:
+        audit["final_verdict"] = "cannot_determine"
+        audit["rationale"] = "Run started; awaiting step outcomes."
     return updated
 
 

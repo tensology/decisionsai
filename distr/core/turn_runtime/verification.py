@@ -12,6 +12,7 @@ _CHECK = re.compile(
     r"|(?:[^\s;|&]*/)?test_[^\s;|&]+\.py))"
     r"|node\s+[^\s;|&]*(?:check|test|smoke)[^\s;|&]*|(?:ruff\s+check|mypy|pyright|tsc)\b)"
 )
+_VERIFIER_SCRIPT = re.compile(r"(?:^|/)(?:verify|check)[_-][^/]+\.(?:py|m?js)$")
 
 
 def check_keys(command: str) -> list[str]:
@@ -47,7 +48,12 @@ def check_keys(command: str) -> list[str]:
             candidate = [args[0], 'manage.py', *args[2:]]
         else:
             candidate = args
-        if not _CHECK.match(' '.join(candidate)):
+        is_verifier = (
+            len(args) > 1
+            and re.fullmatch(r"(?:python[\d.]*|node)", args[0])
+            and _VERIFIER_SCRIPT.search(args[1])
+        )
+        if not is_verifier and not _CHECK.match(' '.join(candidate)):
             continue
         # Redirection and output filters do not identify a different check.
         end = next((i for i, arg in enumerate(args) if any(c in arg for c in '<>')), len(args))
@@ -73,6 +79,7 @@ class VerificationReceipts:
         text = instruction.split('\n\nRetained proposal conversation evidence', 1)[0].lower()
         self.required = [name for name, pattern in (
             ('tests', r'\b(?:tests?|pytest|regressions?)\b'),
+            ('acceptance', r'\b(?:check|confirm|verify)\b[^.\n]*\bacceptance criteri(?:on|a)\b'),
             ('build', r'\b(?:production build|build check|run\b[^.\n]*\bbuild)\b'), ('lint', r'\blint\b'),
             ('typecheck', r'\b(?:typecheck|typescript checks?|type checks?)\b'),
             ('browser', r'\b(?:browser|playwright|e2e)\b'),
@@ -82,6 +89,7 @@ class VerificationReceipts:
     def categories(key: str) -> set[str]:
         return {name for name, pattern in (
             ('tests', r'pytest|(?:\btest|:test)|smoke|playwright'),
+            ('acceptance', r'(?:\s|/)(?:verify|check)[_-][^\s/]+\.(?:py|m?js)\b|\b(?:test|pytest|playwright)\b'),
             ('build', r'build'), ('lint', r'lint|ruff'),
             ('typecheck', r'typecheck|tsc|mypy|pyright'),
             ('browser', r'smoke|playwright|e2e|browser'),
