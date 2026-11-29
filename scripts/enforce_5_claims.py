@@ -45,7 +45,8 @@ def check(args):
         read_json, (args.report, args.ancestry, args.deploy, args.run)
     )
     status = run.get("run_status")
-    if status not in {"completed", "timeout", "interrupted", "crashed", "stale", "round_limit", "wedged_tool", "run_cap"}:
+    if status not in {"completed", "timeout", "paused", "cancelled", "interrupted", "crashed", "stale",
+                      "round_limit", "wedged_tool", "run_cap"}:
         raise ValueError
     if report.get("status") not in {"complete", "INCOMPLETE"} or not isinstance(report.get("items"), list):
         raise ValueError
@@ -58,9 +59,10 @@ def check(args):
     for position, item in enumerate(report["items"], 1):
         if not isinstance(item, dict) or not isinstance(item.get("id"), (str, int)) or isinstance(item["id"], bool):
             raise ValueError
-        if item["id"] == "" or item["id"] in seen:
+        item_id = str(item["id"])
+        if not item_id.strip() or item_id in seen:
             raise ValueError
-        seen.add(item["id"])
+        seen.add(item_id)
         state = item.get("state")
         live = item.get("live")
         if state not in {"done", "not-done", "skipped"} or type(live) is not bool:
@@ -77,7 +79,7 @@ def check(args):
         # A report author can place protected data in an arbitrary identifier.
         # Return the position to identify the offending item without echoing it.
         contradictions.extend({"id": position, "rule": rule} for rule in violations)
-    code = 1 if contradictions else 0 if status == "completed" else 2
+    code = 1 if contradictions else 0 if status == "completed" and report["status"] == "complete" else 2
     return code, {"contradictions": contradictions, "run_status": status,
                   "input_sha256": {"claims": report_hash, "ancestry": ancestry_hash,
                                    "deploy": deploy_hash, "run": run_hash}}
