@@ -116,6 +116,27 @@ def test_revert_proof_preserves_named_evidence_when_the_suite_is_red(repository)
     assert _repo_state(checkout) == before
 
 
+def test_revert_proof_does_not_run_python_support_modules_directly(repository):
+    checkout, base, _, _ = repository
+    origin = checkout.parent / "origin"
+    tests = origin / "tests"
+    tests.mkdir()
+    (tests / "urls.py").write_text("from example import VALUE\nraise AssertionError('URL fixture loaded directly')\n")
+    (tests / "tests.py").write_text("from example import VALUE\n\ndef test_current():\n    assert VALUE\n")
+    git(origin, "add", "tests")
+    git(origin, "commit", "-qm", "add Django-style tests and a support module")
+    git(checkout, "fetch", "origin")
+    fix = git(checkout, "rev-parse", "origin/main")
+
+    result = run_script(3, (
+        checkout, base, fix, "--test-cmd", f"{sys.executable} -m pytest -q {{tests}}",
+        "--named-test", "tests/tests.py::test_current",
+    ), 0)
+
+    assert result["relevant_test_files"] == ["test_example.py", "tests/tests.py"]
+    assert result["named_failed_when_reverted"] == ["tests/tests.py::test_current"]
+
+
 def test_deployment_check_reads_loopback_and_refuses_redirects(repository):
     checkout, base, fixed, ahead = repository
     base_state = _repo_state(checkout)
