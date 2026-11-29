@@ -58,6 +58,47 @@ def test_note_sync_on_web_persisted_skip_path_and_is_idempotent():
     assert all(m["content"] != "I'm here, Paul." for m in llm._messages)  # only spoken rows are synced
 
 
+def test_remote_input_keeps_its_source_label_when_persisted():
+    llm = _llm([])
+    llm._is_telegram_request = True
+    llm._external_surface = "remote"
+    stored = []
+    llm.chat_manager.add_user_message = lambda chat_id, text, **kw: stored.append(kw["source_platform"]) or 999
+    with patch.object(chat_mod.ChatService, "get_chat_history", return_value=[]), \
+         patch("distr.core.chat_manager.bind_active_chat_turn"), \
+         patch("distr.core.agent.services.llm.core_mixin.signal_manager"):
+        llm._ensure_user_message_persisted("Original Remote message")
+    assert stored == ["remote"]
+
+
+def test_explicit_surface_question_adds_context_without_changing_request():
+    from distr.core.agent.services.llm.oracle_context import strip_rag_block
+
+    llm = _llm([])
+    calls = []
+
+    def recent(chat_id, surface):
+        calls.append((chat_id, surface))
+        return [{"request": "What did you build?", "reply": "A synthetic site for the local test."}]
+
+    llm.chat_manager.recent_surface_exchanges = recent
+    for request, surface in (
+        ("What did you mean by synthetic site on Telegram?", "telegram"),
+        ("What did you tell me in the Remote app?", "remote"),
+    ):
+        grounded = llm._ground_surface_conversation(request, request)
+        assert calls[-1] == (1652, surface)
+        assert "A synthetic site for the local test." in grounded
+        assert strip_rag_block(grounded) == request
+    ordinary = "Send this to Telegram"
+    assert llm._ground_surface_conversation(ordinary, ordinary) == ordinary
+    approval = "Confirm clear thread 31 because of what you said on Telegram"
+    assert llm._ground_surface_conversation(approval, approval) == approval
+    ambiguous = "What did you say on Telegram and in the Remote app?"
+    assert llm._ground_surface_conversation(ambiguous, ambiguous) == ambiguous
+    assert len(calls) == 2
+
+
 # ---------- duplicate submit guard ----------
 
 def _db():

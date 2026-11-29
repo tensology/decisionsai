@@ -40,6 +40,24 @@ def strip_rag_block(content: Any) -> Any:
     return content
 
 
+def history_surface(text: str) -> str | None:
+    """Identify the single surface a question about past conversation refers to."""
+    if not re.match(
+        r"\s*(?:please\s+)?(?:(?:can|could|would) you\s+)?"
+        r"(?:what|why|how|which|explain|recall|summari[sz]e|remind|tell me)\b",
+        text, re.I,
+    ):
+        return None
+    surfaces = set()
+    for match in re.finditer(
+        r"\b(?:(?:in|on|from|via)\s+(?:the\s+)?(?P<source>telegram|remote app)"
+        r"|(?P<feed>telegram|remote app)\s+(?:chat|thread|feed|message|reply|update|conversation)s?)\b",
+        text, re.I,
+    ):
+        surfaces.add("telegram" if (match["source"] or match["feed"]).lower() == "telegram" else "remote")
+    return surfaces.pop() if len(surfaces) == 1 else None
+
+
 def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9][a-z0-9_'-]{2,}", (text or "").lower()) if w not in _STOP}
 
