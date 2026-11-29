@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.tensology.decisions-selfimprove-review</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PYTHON__</string>
+    <string>-m</string>
+    <string>distr.core.mempalace.selfimprove</string>
+    <string>review</string>
+    <string>--scheduled</string>
+  </array>
+  <key>WorkingDirectory</key><string>__REPO__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONPATH</key><string>__REPO__</string>
+    <key>PATH</key><string>__PATH__</string>
+  </dict>
+  <!-- launchd uses the host time zone. The runner checks the 06:00 SAST window. -->
+  <key>StartInterval</key><integer>300</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>LowPriorityIO</key><true/>
+  <key>StandardOutPath</key><string>__LOGDIR__/selfimprove-review.log</string>
+  <key>StandardErrorPath</key><string>__LOGDIR__/selfimprove-review.err.log</string>
+</dict>
+</plist>
