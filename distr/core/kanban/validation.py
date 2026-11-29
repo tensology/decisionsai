@@ -210,12 +210,18 @@ def _g2(directory, packet):
                  fixed["environment_kind"] == baseline["environment_kind"] and baseline["command"] == fixed["command"] and
                  baseline["result"] == "fail" and fixed["result"] == "pass",
                  "The same reproduction must fail on the base and pass on the fix in dev or staging.")
-    tests = _receipt(directory, proof.get("revert_check"), "revert_test")
-    _require(tests.get("base_commit") == packet["base_commit"] and tests.get("fix_commit") == packet["head_commit"] and
-             type(tests.get("suite_total")) is int and tests["suite_total"] > 0 and
-             tests.get("suite_passed") is True and len(tests.get("relevant_test_files", [])) == tests["suite_total"] and
-             bool(tests.get("named_failed_when_reverted")),
-             "The relevant suite and named revert failure must match the ticket's commits.")
+    tests = _receipt(directory, proof.get("revert_check"), "revert_test", require_pass=False)
+    _require(tests.get("base_commit") == packet["base_commit"] and tests.get("fix_commit") == packet["head_commit"],
+             "The revert check belongs to different commits.")
+    relevant = tests.get("relevant_test_files")
+    _require(isinstance(relevant, list) and bool(relevant) and all(map(_words, relevant))
+             and type(tests.get("suite_total")) is int and len(relevant) == tests["suite_total"],
+             "The revert check does not identify the relevant test suite.")
+    _require(tests.get("suite_passed") is True, "The relevant test suite failed on the candidate commit.")
+    witnesses = tests.get("named_failed_when_reverted")
+    _require(isinstance(witnesses, list) and bool(witnesses) and all(map(_words, witnesses)),
+             "No named test was shown to pass on the candidate and fail on revert.")
+    _require(tests.get("result") == "pass", "The revert check result conflicts with its evidence.")
     if contract["visual"]:
         captures = proof.get("captures")
         if not captures:
@@ -238,9 +244,11 @@ def _g3(directory, packet):
     if contract["read_only"]:
         return
     landed = packet["landed"]
-    repo = _receipt(directory, landed.get("ancestry"), "ancestry")
-    _require(repo.get("fix_commit") == packet["head_commit"] and repo.get("is_ancestor") is True and
-             _commit(repo.get("main_head")), "The fix is not proved as an ancestor of origin/main.")
+    repo = _receipt(directory, landed.get("ancestry"), "ancestry", require_pass=False)
+    _require(repo.get("fix_commit") == packet["head_commit"] and _commit(repo.get("main_head")),
+             "The ancestry check does not identify the candidate and remote main commits.")
+    _require(repo.get("is_ancestor") is True, "The candidate is outside origin/main ancestry.")
+    _require(repo.get("result") == "pass", "The ancestry result conflicts with its evidence.")
     for env in contract["land_on"]:
         read = _receipt(directory, landed.get("environment_reads", {}).get(env), "live_deploy")
         _require(read.get("env") == env and read.get("main_head") == repo["main_head"] and read.get("match") is True and
@@ -339,7 +347,10 @@ def inspect_ticket_validation(ticket_id, *, board_id=None, project_id=None):
     for gate, check in zip((*CORE_GATES, "G5"), (_g1, _g2, _g3, _g4, _g5), strict=True):
         try:
             check(directory, packet)
-        except (EvidenceMissing, OSError, KeyError, TypeError, AttributeError):
+        except EvidenceMissing as exc:
+            gates[gate] = "blocked"
+            return {**result, "stopped_at": gate, "reason": str(exc)}
+        except (OSError, KeyError, TypeError, AttributeError):
             gates[gate] = "blocked"
             return {**result, "stopped_at": gate, "reason": "Required independent evidence is missing or unreachable."}
         except ValueError as exc:
