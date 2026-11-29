@@ -1,4 +1,5 @@
 """Step narration: one editable Telegram message per job, remote status line when live."""
+import json
 import queue
 from types import SimpleNamespace
 
@@ -38,7 +39,9 @@ def _ack(sinks, key, mid=77):
     assert jp.record_message(job.token, mid, 5551)
 
 
-def test_first_step_sends_one_message_and_later_steps_edit_it(sinks):
+def test_first_step_sends_one_message_and_later_steps_edit_it(sinks, monkeypatch, tmp_path):
+    monkeypatch.setenv("DECISIONS_DB_DIR", str(tmp_path))
+    monkeypatch.setenv("DECISIONS_JOB_PROGRESS_LOG", "1")
     assert jp.report("t:1", "picked_up", "Dana's EFT mail", title="Dana EFT")
     assert len(sinks.sent) == 1 and sinks.sent[0][1].startswith("job-status:")
     assert "Dana EFT - working" in sinks.sent[0][0]
@@ -50,6 +53,10 @@ def test_first_step_sends_one_message_and_later_steps_edit_it(sinks):
     text, mid, chat = sinks.edited[0]
     assert (mid, chat) == (77, 5551)
     assert "Created proposal" in text and "Picked up" in text
+    logs = [json.loads(line) for line in jp.delivery_log_path().read_text().splitlines()]
+    assert [entry["operation"] for entry in logs] == ["send", "edit"]
+    assert logs[0]["run"] == logs[1]["run"]
+    assert logs[0]["payload_digest"] != logs[1]["payload_digest"]
 
 
 def test_updates_inside_the_interval_are_coalesced_not_sent(sinks):
