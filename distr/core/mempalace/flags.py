@@ -2,6 +2,7 @@
 
 Default ON. Disable via settings key ``mempalace_memory_backend: false`` or env
 ``DECISIONS_MEMPALACE_MEMORY_BACKEND=0|false|off|no``.
+Test mode defaults OFF unless the environment explicitly opts in.
 
 When OFF, all legacy memory surfaces keep their existing read/write paths.
 When ON, wiring hooks prefer MemPalace (dual-write legacy for rollback).
@@ -52,10 +53,12 @@ def env_flag_override() -> bool | None:
 
 
 def is_mempalace_memory_backend_enabled(settings: dict[str, Any] | None = None) -> bool:
-    """Resolve mempalace_memory_backend (env wins over settings; default True)."""
+    """Resolve the environment override, test default and stored setting."""
     env = env_flag_override()
     if env is not None:
         return env
+    if os.environ.get("DECISIONS_TEST_MODE") == "1":
+        return False
     if settings is None:
         try:
             from distr.core.settings import load_settings_from_db

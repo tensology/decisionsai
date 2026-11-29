@@ -9,6 +9,7 @@ import pytest
 
 
 def test_mempalace_flag_default_on(monkeypatch):
+    monkeypatch.delenv("DECISIONS_TEST_MODE", raising=False)
     monkeypatch.delenv("DECISIONS_MEMPALACE_MEMORY_BACKEND", raising=False)
     from distr.core.mempalace.flags import DEFAULT_ENABLED, is_mempalace_memory_backend_enabled
 
@@ -33,10 +34,19 @@ def test_mempalace_flag_env_override_on(monkeypatch):
 
 
 def test_mempalace_flag_settings_on(monkeypatch):
+    monkeypatch.delenv("DECISIONS_TEST_MODE", raising=False)
     monkeypatch.delenv("DECISIONS_MEMPALACE_MEMORY_BACKEND", raising=False)
     from distr.core.mempalace.flags import is_mempalace_memory_backend_enabled
 
     assert is_mempalace_memory_backend_enabled({"mempalace_memory_backend": True}) is True
+
+
+def test_test_mode_ignores_an_enabled_setting_without_an_explicit_opt_in(monkeypatch):
+    monkeypatch.setenv("DECISIONS_TEST_MODE", "1")
+    monkeypatch.delenv("DECISIONS_MEMPALACE_MEMORY_BACKEND", raising=False)
+    from distr.core.mempalace.flags import is_mempalace_memory_backend_enabled
+
+    assert is_mempalace_memory_backend_enabled({"mempalace_memory_backend": True}) is False
 
 
 def test_settings_default_mempalace_true():
