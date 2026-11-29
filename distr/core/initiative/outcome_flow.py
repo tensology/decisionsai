@@ -357,6 +357,7 @@ def _kb(*rows: list[tuple[str, str]]) -> dict[str, Any]:
 
 
 OC_CARD_PREFIX = "oc-card:"
+DRAFT_CARD_KIND = "initiative_approval_card"
 REWORK_PROMPT = "What should I change?"
 CANCELLED_REPLACED_TEXT = "Cancelled — replaced by newer card"
 SUPERSEDED_TEXT = CANCELLED_REPLACED_TEXT
@@ -384,6 +385,8 @@ def record_card_message(key: str, message_id: Any, chat_id: Any = None) -> None:
     flow = get_flow(key)
     if not flow:
         return
+    if flow.get("kind") == DRAFT_CARD_KIND and _as_telegram_id(chat_id) != flow.get("telegram_chat_id"):
+        return
     ids = [int(x) for x in (flow.get("telegram_message_ids") or []) if _as_telegram_id(x)]
     if mid not in ids:
         ids.append(mid)
@@ -391,7 +394,48 @@ def record_card_message(key: str, message_id: Any, chat_id: Any = None) -> None:
     cid = chat_id if chat_id is not None else flow.get("telegram_chat_id")
     if cid is not None:
         fields["telegram_chat_id"] = cid
-    save_flow(key, **fields)
+    saved = save_flow(key, **fields)
+    if saved and saved.get("kind") == DRAFT_CARD_KIND:
+        _render_draft_decision(saved)
+
+
+def track_draft_card(draft_id: str, recipient: Any, label: str) -> str | None:
+    """Correlate the relay receipt with the exact Initiative draft and recipient."""
+    owner = _as_telegram_id(recipient)
+    if owner is None:
+        return None
+    key = f"initiative-draft:{draft_id}"
+    try:
+        save_flow(key, kind=DRAFT_CARD_KIND, telegram_chat_id=owner, draft_label=humanize(label, max_len=250))
+    except OSError:
+        logger.warning("Could not retain the Initiative card correlation", exc_info=True)
+        return None
+    return OC_CARD_PREFIX + key
+
+
+def settle_draft_card(draft_id: str, *, approved: bool) -> None:
+    try:
+        key = f"initiative-draft:{draft_id}"
+        flow = get_flow(key)
+        if flow and flow.get("kind") == DRAFT_CARD_KIND:
+            decision = "Approved" if approved else "Declined"
+            saved = save_flow(key, draft_decision=decision)
+            if saved:
+                _render_draft_decision(saved)
+    except Exception:
+        logger.warning("Could not update the Initiative approval card", exc_info=True)
+
+
+def _render_draft_decision(flow: dict[str, Any]) -> None:
+    decision = flow.get("draft_decision")
+    if not decision or not flow.get("telegram_message_ids"):
+        return
+    manager = _telegram_manager()
+    owner = _as_telegram_id(getattr(manager, "telegram_user_id", None))
+    if owner != flow.get("telegram_chat_id"):
+        return
+    label = flow.get("draft_label")
+    _edit_flow_cards(flow["key"], flow, text=f"{decision}. {label}" if label else f"{decision}.")
 
 
 def edit_telegram(text: str, *, message_id: Any, chat_id: Any = None,

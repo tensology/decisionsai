@@ -39,7 +39,12 @@ def approve_draft_in_queue(queue: DraftQueue, draft_id: str) -> bool:
     payload = getattr(entry, "execute_payload", None)
     if isinstance(payload, dict) and payload.get("kind") == "initiative_action":
         with queue.initiative_decision():
-            return _approve_pending_draft(queue, draft_id)
+            approved = _approve_pending_draft(queue, draft_id)
+        if approved:
+            from distr.core.initiative.outcome_flow import settle_draft_card
+
+            settle_draft_card(draft_id, approved=True)
+        return approved
     return _approve_pending_draft(queue, draft_id)
 
 

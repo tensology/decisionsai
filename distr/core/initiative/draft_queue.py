@@ -106,7 +106,12 @@ class DraftQueue:
         entry = self.get_by_id(entry_id)
         if entry and (entry.execute_payload or {}).get("kind") == "initiative_action":
             with self.initiative_decision():
-                return self._reject_pending(entry_id)
+                rejected = self._reject_pending(entry_id)
+            if rejected:
+                from distr.core.initiative.outcome_flow import settle_draft_card
+
+                settle_draft_card(entry_id, approved=False)
+            return rejected
         return self._reject_pending(entry_id)
 
     def _reject_pending(self, entry_id: str) -> bool:

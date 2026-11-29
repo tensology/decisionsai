@@ -912,6 +912,9 @@ class TelegramMessagesMixin:
         if not match:
             return
         decision, draft_id = match.groups()
+        from distr.core.initiative.outcome_flow import record_card_message
+
+        record_card_message(f"initiative-draft:{draft_id}", message_id, chat_id)
         queue_obj = DraftQueue()
         queue_obj.expire_old()
         if queue_obj.get_by_id(draft_id) is None:
@@ -991,6 +994,11 @@ class TelegramMessagesMixin:
     def _apply_initiative_draft_decision(self, queue_obj, draft_id: str, decision: str, *, card=None) -> bool:
         def notify(text, *, settled=False):
             if settled and card and card[1] and hasattr(self, "edit_telegram_message"):
+                from distr.core.initiative.outcome_flow import get_flow
+
+                flow = get_flow(f"initiative-draft:{draft_id}") or {}
+                if str(card[1]) in (flow.get("edited_cards") or {}):
+                    return
                 if self.edit_telegram_message(text, chat_id=card[0], message_id=card[1],
                                               reply_markup={"inline_keyboard": []}):
                     return
