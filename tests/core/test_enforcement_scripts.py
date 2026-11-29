@@ -171,6 +171,11 @@ def test_claims_reject_false_completion_and_stop_honestly(tmp_path):
     assert run_script(5, (report, ancestry, deploy, stopped), 1)["contradictions"]
     incomplete = put("partial", {"status": "INCOMPLETE", "items": [{"id": "test", "state": "not-done", "live": False}]})
     assert run_script(5, (incomplete, ancestry, deploy, stopped), 2)["result"] == "incomplete"
+    assert run_script(5, (incomplete, ancestry, deploy, complete), 2)["result"] == "incomplete"
+    for state in ("paused", "cancelled", "crashed"):
+        ended = put("ended", {"run_status": state})
+        assert run_script(5, (report, ancestry, deploy, ended), 1)["contradictions"]
+        assert run_script(5, (incomplete, ancestry, deploy, ended), 2)["run_status"] == state
     assert run_script(5, (incomplete, ancestry, tmp_path / "missing", stopped), 2)["result"] == "blocked"
     invalid_deploy = put("invalid-deploy", {**receipt, "check": "live_deploy", "match": False, "deployed_commit": head})
     assert run_script(5, (report, ancestry, invalid_deploy, complete), 2)["result"] == "blocked"

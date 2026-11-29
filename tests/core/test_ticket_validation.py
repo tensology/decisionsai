@@ -1,5 +1,10 @@
 import hashlib
 import json
+import subprocess
+import sys
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +15,7 @@ from distr.core.kanban.validation import (
     record_ticket_acceptance,
     require_validation_lane,
 )
+from tests.core.test_enforcement_scripts import repository, run_script
 
 BASE = "a" * 40
 FIX = "b" * 40
@@ -144,8 +150,34 @@ def test_missing_evidence_and_same_provider_never_pass(evidence):
     assert result["state"] == "failed" and result["stopped_at"] == "G5"
 
 
+@pytest.mark.parametrize("case", ["incomplete", "not-done", "unrelated-deploy"])
+def test_g4_rejects_incomplete_reports_and_unrelated_deploy_receipts(evidence, case):
+    root, packet, persist, receipt = evidence
+    report = packet["report"]
+    inputs = report["inputs"]
+    if case == "unrelated-deploy":
+        foreign = {"check": "live_deploy", "result": "pass", "timestamp_utc": NOW, "env": "other",
+                   "main_head": MAIN, "match": True, "deployed_commit": MAIN, "read_at_utc": NOW}
+        contents = json.dumps(foreign).encode()
+        (root / "other-deploy.json").write_bytes(contents)
+        inputs["deploy"] = {"file": "other-deploy.json", "sha256": hashlib.sha256(contents).hexdigest()}
+    else:
+        contents = json.dumps({"status": "INCOMPLETE" if case == "incomplete" else "complete",
+                               "items": [{"id": "1", "state": "not-done", "live": False}]}).encode()
+        (root / inputs["claims"]["file"]).write_bytes(contents)
+        inputs["claims"]["sha256"] = hashlib.sha256(contents).hexdigest()
+    report["claims_check"] = receipt("claims", run_status="completed", contradictions=[],
+                                     input_sha256={key: ref["sha256"] for key, ref in inputs.items()})
+    persist()
+    result = inspect_ticket_validation(335)
+    assert result["stopped_at"] == "G4"
+    assert result["gates"]["G4"] == "fail"
+    with pytest.raises(ValidationBlocked):
+        require_validation_lane(335, "QA")
+
+
 def test_incomplete_and_read_only_gating(evidence):
-    _, packet, persist, _ = evidence
+    root, packet, persist, receipt = evidence
     packet["run_status"] = "interrupted"
     persist()
     assert inspect_ticket_validation(335)["stopped_at"] == "G4"
@@ -156,8 +188,70 @@ def test_incomplete_and_read_only_gating(evidence):
     packet.pop("landed")
     packet.pop("proof")
     packet["run_status"] = "completed"
+    report = packet["report"]
+    inputs = report["inputs"]
+    contents = json.dumps({"status": "complete", "items": [{"id": "1", "state": "done", "live": False}]}).encode()
+    (root / inputs["claims"]["file"]).write_bytes(contents)
+    inputs["claims"]["sha256"] = hashlib.sha256(contents).hexdigest()
+    report["claims_check"] = receipt("claims", run_status="completed", contradictions=[],
+                                     input_sha256={key: ref["sha256"] for key, ref in inputs.items()})
     persist()
     assert inspect_ticket_validation(335)["state"] == "ready_for_qa"
+
+
+def test_real_enforcement_receipts_drive_qa_before_owner_acceptance(evidence, repository):
+    root, packet, persist, receipt = evidence
+    checkout, base, fixed, _ = repository
+    packet.update(base_commit=base, head_commit=fixed)
+    packet["contract"]["visual"] = False
+    packet["checker"]["commit"] = fixed
+    quote = root / packet["source"]["quote"]["file"]
+    transcript = root / packet["source"]["transcript"]["file"]
+    literals = root / "literals.txt"
+    literals.write_text("Fix the widget.\n")
+    for option, commit in (("before", base), ("after", fixed)):
+        artifact = packet["proof"][option + "_reproduction"]
+        artifact["commit"] = commit
+        probe = subprocess.run(["git", "-C", str(checkout), "show", f"{commit}:example.py"],
+                               check=True, capture_output=True)
+        assert probe.stdout == (b"VALUE = False\n" if option == "before" else b"VALUE = True\n")
+        (root / artifact["output"]["file"]).write_bytes(probe.stdout)
+        artifact["output"]["sha256"] = hashlib.sha256(probe.stdout).hexdigest()
+        artifact["command"] = "git show <commit>:example.py"
+    cases = (
+        (1, (checkout, fixed), packet["landed"], "ancestry"),
+        (2, (literals, quote, "--transcript", transcript), packet["contract"], "literal_check"),
+        (3, (checkout, base, fixed, "--test-cmd", f"{sys.executable} -m pytest -p no:cacheprovider -q {{tests}}",
+             "--named-test", "test_example.py::test_fix"), packet["proof"], "revert_check"),
+    )
+    for number, args, owner, key in cases:
+        result = run_script(number, args, 0)
+        owner[key] = receipt(**result)
+    server_root = root / "http"
+    server_root.mkdir()
+    (server_root / "version").write_text(json.dumps({"commit": fixed}))
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=server_root)) as server:
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            read = run_script(4, (checkout, "dev", "--url", f"http://127.0.0.1:{server.server_port}/version"), 0)
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+    landed = packet["landed"]
+    landed["environment_reads"]["dev"] = receipt(**read)
+    report = packet["report"]
+    inputs = report["inputs"]
+    inputs.update(ancestry=landed["ancestry"], deploy=landed["environment_reads"]["dev"])
+    claims = run_script(5, tuple(root / inputs[key]["file"] for key in ("claims", "ancestry", "deploy", "run")), 0)
+    report["claims_check"] = receipt(**claims)
+    persist()
+    require_validation_lane(335, "QA", previous_lane="In Progress")
+    with pytest.raises(ValidationBlocked):
+        require_validation_lane(335, "Complete", previous_lane="QA")
+    (root / inputs["claims"]["file"]).write_text('{"status":"INCOMPLETE"}')
+    with pytest.raises(ValidationBlocked):
+        require_validation_lane(335, "QA", previous_lane="In Progress")
 
 
 def test_board_rejects_unproved_close_and_records_override_once(evidence, monkeypatch):
