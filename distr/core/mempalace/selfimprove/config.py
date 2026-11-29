@@ -15,6 +15,11 @@ LAYA_ENV_KEY = "DECISIONS_FRUSTRATION_LAYA"          # 0 = regex-only
 REDACT_ENV_KEY = "DECISIONS_FRUSTRATION_REDACT"      # redaction is on unless explicitly 0
 REVIEWER_ENV_KEY = "DECISIONS_SELFIMPROVE_REVIEWER"  # force codex|claude|decisions|none
 
+# Debug-mode self-review (daily ~06:00 SAST + "review yourself"). Off switch and model.
+REVIEW_ENV_KEY = "DECISIONS_SELFIMPROVE_REVIEW"        # 0 = never run the debug review
+REVIEW_MODEL_ENV_KEY = "DECISIONS_SELFIMPROVE_REVIEW_MODEL"
+DEFAULT_REVIEW_MODEL = "deepseek/deepseek-v4.1-flash"
+
 # Projects / skills whose lessons must never be auto-proposed (P1 / live money).
 EXCLUDE_PATTERNS = [
     r"\bP1\b", r"live[-_ ]?money", r"\btrading\b", r"currency[-_]trader", r"auctionnow",
@@ -66,6 +71,34 @@ def ensure_dirs() -> None:
     for d in (root(), proposals_dir()):
         d.mkdir(parents=True, exist_ok=True)
         os.chmod(d, 0o700)
+
+
+def review_enabled() -> bool:
+    """The debug self-review runs only in developer/debug mode (``DEBUG=True``).
+
+    Every entry point - the CLI, the 06:00 schedule and the ``review yourself``
+    tool - goes through here, so there is one hard gate.
+    """
+    if _off(os.environ.get(REVIEW_ENV_KEY, "1")):
+        return False
+    try:
+        from distr.core.agent.ticket_intent import is_debug_enabled
+
+        return bool(is_debug_enabled())
+    except Exception:
+        return False
+
+
+def review_state_file() -> Path:
+    return root() / "review-state.json"
+
+
+def review_proposals_file() -> Path:
+    return root() / "review-proposals.json"
+
+
+def review_model() -> str:
+    return (os.environ.get(REVIEW_MODEL_ENV_KEY) or DEFAULT_REVIEW_MODEL).strip()
 
 
 # ── Laya (optional local classifier) ──────────────────────────────────────────
