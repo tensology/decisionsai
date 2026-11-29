@@ -259,13 +259,63 @@ def test_shared_cli_pane_process_is_ambiguous():
     assert tracking.thread_for_cli_pane(7, "pty-1", _load_tabs=lambda _p: tabs) is None
 
 
-def test_harness_tracks_start_before_the_turn_and_finish_only_for_delivered_work():
+@pytest.mark.parametrize("worker_event, scope", [
+    ("turn_start", "linked"),
+    ("turn.started", "linked"),
+    ("native_worker_started", "linked"),
+    ("native_worker_started", "audit"),
+    ("turn_start", "different_board"),
+])
+def test_direct_worker_starts_timer_before_moving_ticket(db, monkeypatch, worker_event, scope):
+    from distr.core.kanban import project_execution
+    from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
+
+    session, provider, _published = db
+    board, lanes = _board(session)
+    chat, ticket = _thread(session, lanes["Backlog"])
+    monkeypatch.setattr(project_execution, "get_session", provider)
+    monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
+
+    session_id = project_execution.create_execution_session(
+        project_id=board.default_project_id, ticket_id=ticket.id, route_type="project_cli", route_backend="pi",
+        origin="development", input_packet={
+            "chat_id": chat.id, "board_id": board.id + (scope == "different_board"), "turn_id": 29,
+            "read_only_expected": scope == "audit",
+        },
+    )
+    assert _lane_of(session, ticket) == "Backlog"
+    assert session.query(DevelopmentWorkItem).filter_by(chat_id=chat.id).one().time_paused
+    assert project_execution.append_execution_event(session_id, "executor_start", status="running")
+    assert _lane_of(session, ticket) == "Backlog"
+    assert session.query(DevelopmentWorkItem).filter_by(chat_id=chat.id).one().time_paused
+
+    assert project_execution.append_execution_event(session_id, worker_event, status="running")
+    assert _lane_of(session, ticket) == ("In Progress" if scope == "linked" else "Backlog")
+    timer = session.query(DevelopmentWorkItem).filter_by(chat_id=chat.id).one()
+    if scope == "different_board":
+        assert timer.time_paused
+        return
+    assert not timer.time_paused
+    if scope == "linked":
+        move = session.query(KanbanTicketLaneHistory).filter_by(ticket_id=ticket.id).one()
+        assert session.get(ProjectExecutionSession, session_id).started_at <= move.created_at
+        assert timer.time_started_at <= move.created_at
+    timer.time_paused = True
+    session.commit()
+
+    assert project_execution.append_execution_event(session_id, worker_event, status="running")
+    session.expire_all()
+    assert timer.time_paused
+    assert session.query(ProjectExecutionEvent).filter_by(
+        session_id=session_id, event_type="development_worker_started",
+    ).count() == 1
+
+
+def test_harness_finishes_lanes_only_for_delivered_work():
     from distr.core.workflow import development_harness
 
     source = inspect.getsource(development_harness._run_execution)
-    start = source.index("track_work_started(chat_id)")
-    assert start < source.index("result = await execute_turn(")
-    assert "if not audit_only:" in source[start - 200:start]
+    assert "track_work_started(chat_id)" not in source
     assert (
         'if status == "completed" and success and not waiting and not audit_only and git_change_count:'
         in source
