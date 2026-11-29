@@ -38,10 +38,25 @@ def evidence(tmp_path, monkeypatch):
     def receipt(check, **fields):
         return artifact(check + ".json", {"check": check, "result": "pass", "timestamp_utc": NOW, **fields})
 
+    runtime = {
+        "ticket_id": 335,
+        "sessions": [{
+            "id": 6, "ticket_id": 335, "board_id": 2, "project_id": 7, "chat_id": 42, "turn_id": 15,
+            "started_at": NOW, "completed_at": "2026-01-01T00:00:12+00:00",
+        }],
+        "observed_start": {"session_id": 6, "thread_id": 42, "lane": "In Progress", "timer_seconds": [1, 9]},
+        "lane_changes": [{"to_lane": "In Progress", "created_at": "2026-01-01T00:00:01+00:00"}],
+        "timer_entries": [{
+            "chat_id": 42, "seconds": 12, "started_at": NOW, "ended_at": "2026-01-01T00:00:12+00:00",
+        }],
+    }
     packet = {
         "ticket_id": 335, "board_id": 2, "project_id": 7, "branch": "fix-example",
         "base_commit": BASE, "head_commit": FIX, "run_status": "completed",
-        "launch": {"lane_history": artifact("lane.json"), "session_id": 6, "timer_delta_seconds": 8, "single_dispatch": True},
+        "launch": {
+            "lane_history": artifact("lane.json"), "runtime": artifact("runtime.json", runtime),
+            "session_id": 6, "timer_delta_seconds": 8, "single_dispatch": True,
+        },
         "source": {
             "turn_id": "15", "chat_id": 42, "quote": artifact("quote", "Fix the widget."),
             "transcript": artifact("turn", "Fix the widget."),
@@ -122,6 +137,39 @@ def test_p0_rejects_matching_words_from_a_different_source_turn(evidence, field,
     assert verdict["state"] == "failed"
     assert verdict["stopped_at"] == "P0"
     assert verdict["gates"]["G1"] == "pending"
+
+
+@pytest.mark.parametrize("problem, reason", [
+    ("duplicate", "exactly one execution session"),
+    ("late_session", "move to In Progress did not occur"),
+    ("late_timer", "timer was not running"),
+    ("wrong_scope", "linked session belongs to another"),
+    ("wrong_thread", "observed timer did not advance"),
+])
+def test_p0_stops_before_g1_when_launch_evidence_disagrees(evidence, problem, reason):
+    root, packet, persist, _ = evidence
+    reference = packet["launch"]["runtime"]
+    source = root / reference["file"]
+    receipt = json.loads(source.read_bytes())
+    if problem == "duplicate":
+        receipt["sessions"].append({**receipt["sessions"][0], "id": 7})
+    elif problem == "late_session":
+        receipt["sessions"][0]["started_at"] = "2026-01-01T00:00:02+00:00"
+    elif problem == "late_timer":
+        receipt["timer_entries"][0]["started_at"] = "2026-01-01T00:00:02+00:00"
+    elif problem == "wrong_scope":
+        receipt["sessions"][0]["project_id"] = 8
+    else:
+        receipt["observed_start"]["thread_id"] = 43
+    raw = json.dumps(receipt).encode()
+    source.write_bytes(raw)
+    reference["sha256"] = hashlib.sha256(raw).hexdigest()
+    persist()
+    result = inspect_ticket_validation(335)
+    assert result["state"] == "failed"
+    assert result["stopped_at"] == "P0"
+    assert result["gates"]["G1"] == "pending"
+    assert reason in result["reason"]
 
 
 def test_no_deploy_ticket_can_reach_qa_without_a_live_receipt(evidence):
@@ -394,6 +442,10 @@ def test_board_rejects_unproved_close_and_records_override_once(evidence, monkey
         db.flush()
         ticket_id, board_id, turn_id, qa_id, complete_id = ticket.id, board.id, turn.id, lanes[2].id, lanes[3].id
     packet.update(ticket_id=ticket_id, board_id=board_id)
+    runtime = json.loads((fixture_dir / packet["launch"]["runtime"]["file"]).read_bytes())
+    runtime["ticket_id"] = ticket_id
+    runtime["sessions"][0].update(ticket_id=ticket_id, board_id=board_id)
+    packet["launch"]["runtime"] = receipt("runtime", **runtime)
     packet["landed"]["ancestry"] = receipt("ancestry", result="fail", fix_commit=FIX, main_head=MAIN, is_ancestor=False)
     persist()
     if ticket_id != 335:
