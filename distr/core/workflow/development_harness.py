@@ -2817,7 +2817,7 @@ async def _run_execution(
                     "(no test or build tooling ran, and the browser check is off or unused)."
                 ),
             }
-        if success and not waiting and change_expected and verification['status'] not in {'passed', 'skipped'}:
+        if success and not waiting and (change_expected or audit_only) and verification['status'] not in {'passed', 'skipped'}:
             status = 'blocked'
             success = False
             error = 'Required verification has not passed. Inspect the recorded checks and rerun them.'

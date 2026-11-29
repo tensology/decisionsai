@@ -1,0 +1,215 @@
+import hashlib
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from distr.core.kanban.validation import (
+    ValidationBlocked,
+    inspect_ticket_validation,
+    record_ticket_acceptance,
+    require_validation_lane,
+)
+
+BASE = "a" * 40
+FIX = "b" * 40
+MAIN = "c" * 40
+NOW = "2026-01-01T00:00:00+00:00"
+
+
+@pytest.fixture
+def evidence(tmp_path, monkeypatch):
+    monkeypatch.setenv("DECISIONS_EVIDENCE_DIR", str(tmp_path))
+    root = tmp_path / "335"
+    root.mkdir()
+
+    def artifact(name, body="recorded result"):
+        path = root / name
+        contents = json.dumps(body).encode() if isinstance(body, dict) else body.encode()
+        path.write_bytes(contents)
+        return {"file": name, "sha256": hashlib.sha256(contents).hexdigest()}
+
+    def receipt(check, **fields):
+        return artifact(check + ".json", {"check": check, "result": "pass", "timestamp_utc": NOW, **fields})
+
+    packet = {
+        "ticket_id": 335, "board_id": 2, "project_id": 7, "branch": "fix-example",
+        "base_commit": BASE, "head_commit": FIX, "run_status": "completed",
+        "launch": {"lane_history": artifact("lane.json"), "session_id": 6, "timer_delta_seconds": 8, "single_dispatch": True},
+        "source": {"turn_id": "15", "quote": artifact("quote", "Fix the widget."), "transcript": artifact("turn", "Fix the widget.")},
+        "contract": {
+            "scope": "widget", "constraints": "local fixture", "defect": True, "visual": True, "high_risk": False,
+            "read_only": False, "environments": ["dev"], "land_on": ["dev"], "fidelity_threshold": .75,
+            "criteria": {"1": {"observable": "widget appears", "command": "verify widget"}},
+        },
+        "proof": {
+            "diff": artifact("diff"), "status_before": artifact("status-before"), "status_after": artifact("status-after"),
+            "unrelated_edits_preserved": True, "scope_matches": True, "backups": [],
+            "before_reproduction": {"commit": BASE, "environment": "dev", "environment_kind": "dev", "command": "verify widget",
+                                    "captured_at_utc": NOW, "result": "fail", "output": artifact("before")},
+            "after_reproduction": {"commit": FIX, "environment": "dev", "environment_kind": "dev", "command": "verify widget",
+                                   "captured_at_utc": NOW, "result": "pass", "output": artifact("after")},
+            "revert_check": receipt("revert_test", base_commit=BASE, fix_commit=FIX, suite_total=1, suite_passed=True,
+                                    relevant_test_files=["widget_test.py"], named_failed_when_reverted=["widget_test.py::test_widget"]),
+            "captures": [{"image": artifact("image"), "commit": FIX, "captured_at_utc": NOW,
+                          "width": 768, "height": 1024, "comparison": "dev", "reviewed": True, "scorer": "render_score.py", "score": .8}],
+        },
+        "landed": {
+            "ancestry": receipt("ancestry", fix_commit=FIX, main_head=MAIN, is_ancestor=True),
+            "environment_reads": {"dev": receipt("live_deploy", env="dev", main_head=MAIN, match=True,
+                                               deployed_commit=MAIN, read_at_utc=NOW)},
+        },
+        "worker": {"session_id": "6", "provider": "worker"},
+        "checker": {"kind": "model", "provider": "checker", "session_id": "check-73", "verdict": artifact("verdict"),
+                    "commit": FIX, "fresh_session": True, "worker_transcript_read": False, "mechanical_checks_rerun": True,
+                    "clean_worktree": True, "citations": dict.fromkeys(("G1", "G2", "G3", "G4"), "quoted checker output")},
+    }
+    packet["contract"]["literal_check"] = receipt(
+        "literals", quote_sha256=packet["source"]["quote"]["sha256"],
+        transcript_sha256=packet["source"]["transcript"]["sha256"], quote_in_transcript=True,
+    )
+    inputs = {
+        "claims": artifact("report-claims.json", {"status": "complete", "items": [{"id": "1", "state": "done", "live": True}]}),
+        "ancestry": packet["landed"]["ancestry"], "deploy": packet["landed"]["environment_reads"]["dev"],
+        "run": artifact("run.json", {"run_status": "completed"}),
+    }
+    packet["report"] = {
+        "artifact": artifact("report"), "inputs": inputs,
+        "claims_check": receipt("claims", run_status="completed", contradictions=[],
+                                input_sha256={key: ref["sha256"] for key, ref in inputs.items()}),
+    }
+
+    def persist():
+        (root / "validation.json").write_text(json.dumps(packet), encoding="utf8")
+
+    persist()
+    return root, packet, persist, receipt
+
+
+def owner_turn(words, chat_id=73):
+    return SimpleNamespace(id=74, parent_id=chat_id, input=words, is_hidden=False)
+
+
+def accept(turn, gate=None):
+    return record_ticket_acceptance(335, board_id=2, project_id=7, source_chat_id=73, turn=turn, gate=gate)
+
+
+def test_green_packet_needs_one_scoped_owner_acceptance(evidence):
+    assert inspect_ticket_validation(335)["state"] == "ready_for_qa"
+    require_validation_lane(335, "QA")
+    with pytest.raises(ValidationBlocked):
+        require_validation_lane(335, "Complete", previous_lane="QA")
+    with pytest.raises(ValidationBlocked):
+        accept(owner_turn("Accept ticket #335", chat_id=80))
+    turn = owner_turn("Accept ticket #335")
+    first = accept(turn)
+    retry = accept(turn)
+    assert first == retry and first["gates"]["G6"] == "pass"
+    require_validation_lane(335, "Complete", previous_lane="QA")
+    with pytest.raises(ValidationBlocked):
+        require_validation_lane(335, "Complete", previous_lane="Backlog")
+
+
+def test_g3_cannot_be_inferred_from_tests_and_override_preserves_failure(evidence):
+    root, packet, persist, receipt = evidence
+    packet["landed"]["ancestry"] = receipt("ancestry", result="fail", fix_commit=FIX, main_head=MAIN, is_ancestor=False)
+    persist()
+    result = inspect_ticket_validation(335)
+    assert result["gates"] == {"G1": "pass", "G2": "pass", "G3": "fail", "G4": "pending", "G5": "pending", "G6": "pending"}
+    for gate in (None, "G2"):
+        with pytest.raises(ValidationBlocked):
+            accept(owner_turn("Accept ticket #335" if gate is None else "Accept ticket #335 with G2 failed"), gate)
+    with pytest.raises(ValidationBlocked):
+        require_validation_lane(335, "QA")
+    result = accept(owner_turn("Accept ticket #335 with G3 failed"), "G3")
+    assert result["label"] == "Complete, accepted with G3 failed"
+    assert result["gates"]["G3"] == "fail" and result["gates"]["G6"] == "accepted_with_failure"
+    assert (root / f"validation-acceptance-{result['packet_sha256']}.json").is_file()
+    require_validation_lane(335, "Complete", previous_lane="In Progress")
+    packet["worker"]["session_id"] = "new work"
+    persist()
+    with pytest.raises(ValidationBlocked):
+        require_validation_lane(335, "Complete", previous_lane="In Progress")
+
+
+def test_missing_evidence_and_same_provider_never_pass(evidence):
+    root, packet, persist, _ = evidence
+    (root / "verdict").unlink()
+    result = inspect_ticket_validation(335)
+    assert result["state"] == "blocked" and result["stopped_at"] == "G5"
+    (root / "verdict").write_text("recorded result", encoding="utf8")
+    packet["checker"]["provider"] = "worker"
+    persist()
+    result = inspect_ticket_validation(335)
+    assert result["state"] == "failed" and result["stopped_at"] == "G5"
+
+
+def test_incomplete_and_read_only_gating(evidence):
+    _, packet, persist, _ = evidence
+    packet["run_status"] = "interrupted"
+    persist()
+    assert inspect_ticket_validation(335)["stopped_at"] == "G4"
+    with pytest.raises(ValidationBlocked):
+        accept(owner_turn("Accept ticket #335 with G4 failed"), "G4")
+    packet["contract"]["read_only"] = True
+    packet["contract"]["land_on"] = []
+    packet.pop("landed")
+    packet.pop("proof")
+    packet["run_status"] = "completed"
+    persist()
+    assert inspect_ticket_validation(335)["state"] == "ready_for_qa"
+
+
+def test_board_rejects_unproved_close_and_records_override_once(evidence, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from distr.core.db import Chat, get_session
+    from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+    from distr.gui.web.routes import dev_approvals
+    from distr.gui.web.routes.kanban import create_routes
+
+    fixture_dir, packet, persist, receipt = evidence
+    with get_session() as db:
+        board = KanbanBoard(name="Validation fixture")
+        root = Chat(title="Validation fixture")
+        db.add_all([board, root])
+        db.flush()
+        lanes = [KanbanLane(board_id=board.id, name=name, position=index)
+                 for index, name in enumerate(("Backlog", "In Progress", "QA", "Complete"))]
+        db.add_all(lanes)
+        db.flush()
+        ticket = KanbanTicket(lane_id=lanes[1].id, title="Validation fixture", position=0, source_chat_id=root.id)
+        db.add(ticket)
+        db.flush()
+        turn = Chat(parent_id=root.id, input=f"Accept ticket #{ticket.id} with G3 failed")
+        db.add(turn)
+        db.flush()
+        ticket_id, board_id, turn_id, qa_id, complete_id = ticket.id, board.id, turn.id, lanes[2].id, lanes[3].id
+    packet.update(ticket_id=ticket_id, board_id=board_id)
+    packet["landed"]["ancestry"] = receipt("ancestry", result="fail", fix_commit=FIX, main_head=MAIN, is_ancestor=False)
+    persist()
+    if ticket_id != 335:
+        fixture_dir.rename(fixture_dir.with_name(str(ticket_id)))
+
+    monkeypatch.setattr(dev_approvals, "_require_token", lambda request: None)
+    app = FastAPI()
+    app.include_router(create_routes(), prefix="/api")
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+        base = f"/api/tickets/tickets/{ticket_id}"
+        click = {"origin": "http://127.0.0.1:8765", "sec-fetch-site": "same-origin",
+                 "sec-fetch-mode": "cors", dev_approvals.USER_ACTION_HEADER: "click", "X-Decisions-Actor": "user"}
+        assert client.put(base + "/move", json={"lane_id": qa_id, "position": 0}).status_code == 409
+        assert client.put(base + "/move", json={"lane_id": complete_id, "position": 0}, headers=click).status_code == 409
+        assert client.post(base + "/validation/accept", json={"turn_id": turn_id, "gate": "G3"}).status_code == 403
+        for _ in range(2):
+            response = client.post(base + "/validation/accept", json={"turn_id": turn_id, "gate": "G3"}, headers=click)
+            assert response.status_code == 200, response.text
+            assert response.json()["label"] == "Complete, accepted with G3 failed"
+        validation = client.get(base + "/validation").json()["validation"]
+        assert validation["gates"]["G3"] == "fail"
+        assert "acceptance" not in validation
+        history = client.get(base + "/lane-history").json()["entries"]
+        complete_moves = [row for row in history if row["to_lane"] == "Complete"]
+        assert len(complete_moves) == 1
+        assert complete_moves[0]["reason"] == "Complete, accepted with G3 failed"

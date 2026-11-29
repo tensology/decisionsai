@@ -220,6 +220,13 @@ def _advance(
                 break
         if target is None or int(target.id) == int(current.id):
             return None
+        from distr.core.kanban.validation import ValidationBlocked, require_validation_lane
+
+        try:
+            require_validation_lane(ticket.id, target.name, previous_lane=current.name, board_id=board.id,
+                                    project_id=ticket.linked_project_id or board.default_project_id)
+        except ValidationBlocked:
+            return None
 
         max_position = (
             db.query(func.max(KanbanTicket.position))
