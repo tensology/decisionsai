@@ -100,6 +100,30 @@ def accept(turn, gate=None):
     return record_ticket_acceptance(335, board_id=2, project_id=7, source_chat_id=73, turn=turn, gate=gate)
 
 
+def test_no_deploy_ticket_can_reach_qa_without_a_live_receipt(evidence):
+    root, packet, persist, _ = evidence
+    packet["contract"]["land_on"] = []
+    packet["landed"]["environment_reads"] = {}
+    report = packet["report"]
+    inputs = report["inputs"]
+    inputs.pop("deploy")
+    payload = {"status": "complete", "items": [{"id": "1", "state": "done", "live": False}]}
+    claims_file = root / inputs["claims"]["file"]
+    claims_file.write_text(json.dumps(payload))
+    inputs["claims"]["sha256"] = hashlib.sha256(claims_file.read_bytes()).hexdigest()
+    claims_result = run_script(5, (
+        claims_file, root / inputs["ancestry"]["file"], "-", root / inputs["run"]["file"],
+    ), 0)
+    receipt_file = root / report["claims_check"]["file"]
+    receipt_file.write_text(json.dumps(claims_result))
+    report["claims_check"]["sha256"] = hashlib.sha256(receipt_file.read_bytes()).hexdigest()
+    persist()
+
+    verdict = inspect_ticket_validation(335)
+    assert verdict["gates"]["G3"] == verdict["gates"]["G4"] == "pass"
+    assert verdict["state"] == "ready_for_qa"
+
+
 def test_daily_review_replays_gates_and_counts_false_pass_once(evidence, repository, tmp_path, monkeypatch):
     from distr.core.mempalace.selfimprove import review_gates
 
