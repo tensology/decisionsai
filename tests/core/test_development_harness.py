@@ -87,7 +87,10 @@ def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch
     monkeypatch.setattr('distr.core.kanban.project_execution.ensure_project_execution_tables', lambda: None)
     with get_session() as db:
         row = ProjectExecutionSession(project_id=1, route_type='cli', route_backend='fixture', status='completed',
-                                      output_packet=json.dumps({'original': 'retained'}))
+                                      output_packet=json.dumps({
+                                          'original': 'retained', 'status': 'completed',
+                                          'success': True, 'summary': 'Completed.',
+                                      }))
         db.add(row); db.commit(); session_id = row.id
     root = tmp_path / 'project'
     subprocess.run(['git', 'init', '-b', 'main', str(root)], check=True, capture_output=True)
@@ -127,6 +130,9 @@ def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch
         assert row.status == expected
         packet = json.loads(row.output_packet)
         assert packet['original'] == 'retained'
+        assert packet['status'] == row.status
+        assert packet['success'] is (expected == 'completed')
+        assert packet['summary'] == result['summary']
         assert packet['completion_review']['verification'] == result['outcome']['verification']
 
 

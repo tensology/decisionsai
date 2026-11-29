@@ -103,28 +103,22 @@ class WorkflowAgentBridge:
     @staticmethod
     def _generate_report(run_result: dict) -> str:
         """Generate a human-readable summary from *run_result*."""
-        success = run_result.get("success", False)
+        packet = run_result.get("result_packet") or {}
+        packet = packet if isinstance(packet, dict) else {}
+        audit = packet.get("audit") or {}
+        verdict = str(audit.get("final_verdict") or "").strip().lower()
+        success = run_result.get("success", False) and verdict in {"", "pass"}
         cancelled = run_result.get("cancelled", False)
 
         steps_summary = run_result.get("steps_summary", [])
 
-        all_steps_ok = bool(steps_summary) and all(
-            str(s.get("status") or "").strip().lower() in ("completed", "passed")
-            for s in steps_summary
-        )
-        saw_green = any(
-            re.search(r"(?i)\bgreen\b|\bvalidation passed\b", str(s.get("result") or ""))
-            for s in steps_summary
-        )
-
         if cancelled:
             status_line = "I stopped that run."
-        elif success or (all_steps_ok and saw_green):
+        elif success:
             status_line = "Done."
         else:
             status_line = "I couldn't finish this one."
 
-        packet = run_result.get("result_packet") or {}
         if success and not cancelled and isinstance(packet, dict) and packet.get("human_summary"):
             # This is the worker's public answer, not its execution transcript.
             # Keep the substantive result instead of replacing it with step status.
@@ -159,6 +153,8 @@ class WorkflowAgentBridge:
                     step_lines.append(f"{title} didn't clear.")
 
         if not step_lines:
+            if cancelled:
+                return f"{status_line}\nNo steps were recorded."
             from distr.core.orchestrator_user_text import humanize_orchestrator_update
 
             return humanize_orchestrator_update(f"{status_line}\nNo steps were recorded.")

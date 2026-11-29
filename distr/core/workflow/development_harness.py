@@ -2817,7 +2817,8 @@ async def _run_execution(
                     "(no test or build tooling ran, and the browser check is off or unused)."
                 ),
             }
-        if (success and not waiting and (change_expected or audit_only or verification['required'])
+        if (success and not waiting
+                and (change_expected or audit_only or verification['required'] or verification['checks'])
                 and verification['status'] not in {'passed', 'skipped'}):
             status = 'blocked'
             success = False
@@ -2915,7 +2916,13 @@ async def _run_execution(
         if not waiting and result.execution_session_id:
             from distr.core.kanban.project_execution import complete_execution_session
             complete_execution_session(result.execution_session_id, success=success, status=status,
-                error=error, output_packet={'completion_review': outcome}, merge_output_packet=True)
+                error=error, output_packet={
+                    'completion_review': outcome,
+                    'status': status,
+                    'success': success,
+                    'summary': response,
+                    'error': error,
+                }, merge_output_packet=True)
         if tool_event_id:
             finish_tool(
                 tool_event_id,

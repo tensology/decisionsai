@@ -317,16 +317,6 @@ def _finalize_result_packet_for_terminal_run(
     risk = dict(risk_profile or {})
     risk_level = risk.get("level", "low")
 
-    updated["status"] = status_label
-    if status_label in {"failed", "cancelled"}:
-        # A prior successful step is not the final outcome of a failed/stopped run.
-        updated.pop("human_summary", None)
-    updated["summary"] = (
-        str(updated.get("human_summary") or "").strip()
-        if status_label == "completed" and updated.get("human_summary")
-        else f"Workflow run {run_id} finished with status: {status_label}."
-    )
-
     artifacts = dict(updated.get("artifacts") or {})
     logs = list(artifacts.get("logs") or [])
     run_log = f"workflow_run:{run_id}"
@@ -336,6 +326,26 @@ def _finalize_result_packet_for_terminal_run(
     updated["artifacts"] = artifacts
 
     audit = dict(updated.get("audit") or {})
+    verdict = str(audit.get("final_verdict") or "").strip().lower()
+    awaiting_steps = audit.get("rationale") == "Run started; awaiting step outcomes."
+    if status_label == "completed":
+        if not verdict or (verdict == "cannot_determine" and awaiting_steps):
+            verdict = "pass"
+        elif verdict != "pass":
+            status_label = "failed"
+    if status_label in {"failed", "cancelled"} and (
+        verdict in {"", "pass"} or (verdict == "cannot_determine" and awaiting_steps)
+    ):
+        verdict = "needs_changes"
+        audit["rationale"] = "The workflow stopped before successful verification."
+    if status_label != "completed":
+        updated.pop("human_summary", None)
+    updated["status"] = status_label
+    updated["summary"] = (
+        str(updated.get("human_summary") or "").strip()
+        or f"Workflow run {run_id} finished with status: {status_label}."
+    )
+
     audits_run = list(audit.get("audits_run") or [])
     if not audits_run:
         audits_run = build_audit_gates(
@@ -344,15 +354,8 @@ def _finalize_result_packet_for_terminal_run(
             tests_passed=(status_label == "completed"),
         )
     audit["audits_run"] = audits_run
-    if status_label == "completed" and audit.get("final_verdict") in (None, "", "cannot_determine"):
-        audit["final_verdict"] = "pass"
-    elif status_label in ("failed", "cancelled") and audit.get("final_verdict") in (None, "", "cannot_determine"):
-        audit["final_verdict"] = "needs_changes"
-    elif status_label == "failed" and str(audit.get("final_verdict") or "").strip().lower() == "pass":
-        # A failed run (e.g. gates did not pass) must not carry a "pass" verdict
-        # left behind by a later report step.
-        audit["final_verdict"] = "needs_changes"
-        audit["rationale"] = "Run did not complete: a required gate did not pass."
+    if verdict:
+        audit["final_verdict"] = verdict
     audit.setdefault("rationale", "Workflow terminal status mapped to canonical result packet.")
     updated["audit"] = audit
     return updated
@@ -4418,6 +4421,7 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                 status=status,
                 risk_profile=risk_profile,
             )
+            status = updated_packet["status"]
             if run_data.get("terminal_warning"):
                 updated_packet["summary"] = str(run_data["terminal_warning"])
             run_data["result_packet"] = updated_packet
@@ -4502,7 +4506,8 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
         return True
 
     # Publish the committed outcome before optional artifact and audit work.
-    summary = run_data.get("terminal_warning") if approval_definition_changed else None
+    summary = (run_data.get("result_packet") or {}).get("summary")
+    summary = summary or (run_data.get("terminal_warning") if approval_definition_changed else None)
     summary = summary or f"Workflow run finished with status: {status}."
     record_workflow_chat_event(run_id, "completed", status=status, summary=summary)
 

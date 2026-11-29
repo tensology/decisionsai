@@ -195,6 +195,47 @@ def test_complete_run_persists_terminal_packet_ticket_note_and_audit_entry():
         assert terminal.final_verdict == "pass"
 
 
+def test_explicitly_unverified_run_cannot_publish_a_completed_summary():
+    from distr.core.db.kanban import KanbanLane, KanbanTicket
+    from distr.core.db.workflow import AutoWorkflowRun
+    from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+    from distr.core.workflow.dispatcher import complete_run
+
+    factory = _make_factory()
+    ids = _seed_terminal_run(factory)
+
+    def get_session():
+        return _session_ctx(factory)
+
+    with get_session() as session:
+        move_ticket_to_delivery_lane(session, ids["ticket_id"], "In Progress")
+        run = session.get(AutoWorkflowRun, ids["run_id"])
+        run_data = json.loads(run.run_data)
+        packet = run_data["result_packet"]
+        packet["human_summary"] = "Completed."
+        packet["audit"].update(final_verdict="cannot_determine", rationale="The PostgreSQL driver failed.")
+        run.run_data = json.dumps(run_data)
+        session.commit()
+
+    with patch("distr.core.workflow.dispatcher.get_session", get_session), patch(
+        "distr.core.workflow.dispatcher.increment_workflow_updated"
+    ), patch("distr.core.workflow.dispatcher.record_workflow_chat_event") as event, patch(
+        "distr.gui.web.kanban_events.increment_kanban_updated"
+    ), patch("distr.core.workflow_engine.agent_bridge.WorkflowAgentBridge"):
+        assert complete_run(ids["run_id"], "completed") is True
+
+    with get_session() as session:
+        run = session.get(AutoWorkflowRun, ids["run_id"])
+        packet = json.loads(run.run_data)["result_packet"]
+        ticket = session.get(KanbanTicket, ids["ticket_id"])
+        assert run.status == ticket.workflow_status == packet["status"] == "failed"
+        assert session.get(KanbanLane, ticket.lane_id).name == "In Progress"
+        assert packet["audit"]["final_verdict"] == "cannot_determine"
+        assert packet["audit"]["rationale"] == "The PostgreSQL driver failed."
+        assert "human_summary" not in packet
+        assert event.call_args.kwargs == {"status": "failed", "summary": packet["summary"]}
+
+
 def test_terminal_ticket_lifecycle_survives_audit_telemetry_failure():
     """Audit persistence is observability, never a lifecycle dependency."""
     from distr.core.db.kanban import KanbanLane, KanbanTicket
