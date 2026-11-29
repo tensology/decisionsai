@@ -6,6 +6,7 @@ import contextlib
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
 from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -193,6 +194,105 @@ def test_complete_run_persists_terminal_packet_ticket_note_and_audit_entry():
         assert terminal.run_id == ids["run_id"]
         assert terminal.status == "completed"
         assert terminal.final_verdict == "pass"
+
+
+def test_explicitly_unverified_run_cannot_publish_a_completed_summary():
+    from distr.core.db.kanban import KanbanLane, KanbanTicket
+    from distr.core.db.workflow import AutoWorkflowRun
+    from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+    from distr.core.workflow.dispatcher import complete_run
+
+    factory = _make_factory()
+    ids = _seed_terminal_run(factory)
+
+    def get_session():
+        return _session_ctx(factory)
+
+    with get_session() as session:
+        move_ticket_to_delivery_lane(session, ids["ticket_id"], "In Progress")
+        run = session.get(AutoWorkflowRun, ids["run_id"])
+        run_data = json.loads(run.run_data)
+        packet = run_data["result_packet"]
+        packet["human_summary"] = "Completed."
+        packet["audit"].update(final_verdict="cannot_determine", rationale="The PostgreSQL driver failed.")
+        run.run_data = json.dumps(run_data)
+        session.commit()
+
+    with patch("distr.core.workflow.dispatcher.get_session", get_session), patch(
+        "distr.core.workflow.dispatcher.increment_workflow_updated"
+    ), patch("distr.core.workflow.dispatcher.record_workflow_chat_event") as event, patch(
+        "distr.gui.web.kanban_events.increment_kanban_updated"
+    ), patch("distr.core.workflow_engine.agent_bridge.WorkflowAgentBridge"):
+        assert complete_run(ids["run_id"], "completed") is True
+
+    with get_session() as session:
+        run = session.get(AutoWorkflowRun, ids["run_id"])
+        packet = json.loads(run.run_data)["result_packet"]
+        ticket = session.get(KanbanTicket, ids["ticket_id"])
+        assert run.status == ticket.workflow_status == packet["status"] == "failed"
+        assert session.get(KanbanLane, ticket.lane_id).name == "In Progress"
+        assert packet["audit"]["final_verdict"] == "cannot_determine"
+        assert packet["audit"]["rationale"] == "The PostgreSQL driver failed."
+        assert "human_summary" not in packet
+        assert event.call_args.kwargs == {"status": "failed", "summary": packet["summary"]}
+
+
+@pytest.mark.parametrize("original_lane", ["In Progress", "QA"])
+def test_independent_gate_stops_completed_workflow_publication(monkeypatch, original_lane):
+    from distr.core.db.kanban import KanbanLane, KanbanTicket
+    from distr.core.db.workflow import AutoWorkflowRun, AutoWorkflowStep
+    from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+    from distr.core.workflow.dispatcher import complete_run
+    from distr.core.workflow_engine.agent_bridge import WorkflowAgentBridge
+
+    factory = _make_factory()
+    ids = _seed_terminal_run(factory)
+
+    def get_session():
+        return _session_ctx(factory)
+
+    with get_session() as session:
+        move_ticket_to_delivery_lane(session, ids["ticket_id"], "In Progress")
+        if original_lane == "QA":
+            move_ticket_to_delivery_lane(session, ids["ticket_id"], "QA")
+        contingency = AutoWorkflowStep(
+            workflow_id=ids["workflow_id"], name="Review again", position=1,
+            action_type="agent_instruction", instruction="Recheck the result.", status="pending",
+        )
+        session.add(contingency)
+        session.flush()
+        contingency_id = contingency.id
+        session.commit()
+
+    gate = MagicMock(return_value={
+        "state": "failed", "stopped_at": "G2", "reason": "The independent test failed.",
+    })
+    monkeypatch.setattr("distr.core.kanban.validation.inspect_ticket_validation", gate)
+    monkeypatch.setattr("distr.core.workflow.dispatcher.get_session", get_session)
+    monkeypatch.setattr("distr.core.workflow.dispatcher.increment_workflow_updated", MagicMock())
+    event = MagicMock()
+    monkeypatch.setattr("distr.core.workflow.dispatcher.record_workflow_chat_event", event)
+    monkeypatch.setattr("distr.gui.web.kanban_events.increment_kanban_updated", MagicMock())
+    bridge = MagicMock()
+    monkeypatch.setattr("distr.core.workflow_engine.agent_bridge.WorkflowAgentBridge", bridge)
+
+    assert complete_run(ids["run_id"], "completed")
+
+    with get_session() as session:
+        run = session.get(AutoWorkflowRun, ids["run_id"])
+        ticket = session.get(KanbanTicket, ids["ticket_id"])
+        run_data = json.loads(run.run_data)
+        packet = run_data["result_packet"]
+        assert run.status == ticket.workflow_status == packet["status"] == "failed"
+        assert packet["audit"]["final_verdict"] == "needs_changes"
+        assert "G2: The independent test failed." in packet["summary"]
+        assert event.call_args.kwargs == {"status": "failed", "summary": packet["summary"]}
+        delivered = bridge.return_value.on_workflow_completed.call_args.args[1]
+        assert delivered["terminal_warning"] == packet["summary"]
+        assert packet["summary"] in WorkflowAgentBridge._generate_report(delivered)
+        assert session.get(KanbanLane, ticket.lane_id).name == original_lane
+        assert session.get(AutoWorkflowStep, contingency_id).status == "pending"
+        assert "queue_handoff_pending" not in run_data
 
 
 def test_terminal_ticket_lifecycle_survives_audit_telemetry_failure():

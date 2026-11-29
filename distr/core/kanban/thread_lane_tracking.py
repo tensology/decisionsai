@@ -111,6 +111,40 @@ def _skip_reason(ticket, item, board, root) -> str | None:
     return None
 
 
+def _tracking_scope(db, chat_id: int):
+    from distr.core.db.kanban import KanbanBoard, KanbanLane
+
+    root = _root_chat(db, chat_id)
+    if root is None:
+        return None, None, None, None, None
+    ticket, item = _linked_ticket(db, int(root.id))
+    lane = db.get(KanbanLane, int(ticket.lane_id)) if ticket is not None and ticket.lane_id else None
+    board = db.get(KanbanBoard, int(lane.board_id)) if lane is not None else None
+    return root, ticket, item, lane, board
+
+
+def completion_gate_blocker(chat_id: int) -> str | None:
+    """Read the independent gate for the same scoped ticket as lane tracking."""
+    from distr.core.db import get_session
+    from distr.core.kanban.validation import ValidationBlocked, require_validation_lane
+
+    try:
+        with get_session() as db:
+            root, ticket, item, lane, board = _tracking_scope(db, chat_id)
+            if _skip_reason(ticket, item, board, root):
+                return None
+            require_validation_lane(
+                ticket.id, "QA", previous_lane=lane.name, board_id=board.id,
+                project_id=ticket.linked_project_id or board.default_project_id,
+            )
+    except ValidationBlocked as exc:
+        return str(exc)
+    except Exception:
+        logger.debug("Thread %s independent gate check failed", chat_id, exc_info=True)
+        return "The independent gate could not be checked."
+    return None
+
+
 def _hand_moved_since(db, ticket_id: int, since: datetime) -> bool:
     from distr.core.db.kanban import KanbanTicketLaneHistory
 
@@ -168,7 +202,7 @@ def _advance(
 ) -> str | None:
     from sqlalchemy import func
 
-    from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+    from distr.core.db.kanban import KanbanLane, KanbanTicket
     from distr.core.db.time import utc_now_naive
     from distr.core.kanban.lane_history import record_lane_change
 
@@ -177,12 +211,7 @@ def _advance(
 
     now = now or utc_now_naive()
     with session_provider() as db:
-        root = _root_chat(db, int(chat_id))
-        if root is None:
-            return None
-        ticket, item = _linked_ticket(db, int(root.id))
-        current = db.get(KanbanLane, int(ticket.lane_id)) if ticket is not None and ticket.lane_id else None
-        board = db.get(KanbanBoard, int(current.board_id)) if current is not None else None
+        root, ticket, item, current, board = _tracking_scope(db, int(chat_id))
         reason = _skip_reason(ticket, item, board, root)
         if reason:
             logger.debug("Thread %s lane tracking skipped: %s", chat_id, reason)

@@ -279,6 +279,7 @@ class IntegrationMessageBus:
         telegram_chat_id: int | None = None,
         speak: bool | None = None,
         input_type: str | None = None,
+        telegram_source: dict[str, Any] | None = None,
         allow_queue: bool = True,
     ) -> bool:
         """Locked mapping update + delegate to Qt/agent sink (outside lock)."""
@@ -290,6 +291,11 @@ class IntegrationMessageBus:
             thread_id=thread_id,
         )
         metadata = self._telegram_metadata(speak, input_type)
+        if telegram_source and thread_id and telegram_source.get("thread_id") == thread_id:
+            metadata["telegram_source"] = {
+                **telegram_source,
+                "message_ids": list(telegram_source.get("message_ids") or []),
+            }
         queued = False
         with self._route_lock:
             chat_number = int(telegram_chat_id) if telegram_chat_id is not None else None

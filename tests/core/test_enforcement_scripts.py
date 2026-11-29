@@ -116,6 +116,27 @@ def test_revert_proof_preserves_named_evidence_when_the_suite_is_red(repository)
     assert _repo_state(checkout) == before
 
 
+def test_revert_proof_does_not_run_python_support_modules_directly(repository):
+    checkout, base, _, _ = repository
+    origin = checkout.parent / "origin"
+    tests = origin / "tests"
+    tests.mkdir()
+    (tests / "urls.py").write_text("from example import VALUE\nraise AssertionError('URL fixture loaded directly')\n")
+    (tests / "tests.py").write_text("from example import VALUE\n\ndef test_current():\n    assert VALUE\n")
+    git(origin, "add", "tests")
+    git(origin, "commit", "-qm", "add Django-style tests and a support module")
+    git(checkout, "fetch", "origin")
+    fix = git(checkout, "rev-parse", "origin/main")
+
+    result = run_script(3, (
+        checkout, base, fix, "--test-cmd", f"{sys.executable} -m pytest -q {{tests}}",
+        "--named-test", "tests/tests.py::test_current",
+    ), 0)
+
+    assert result["relevant_test_files"] == ["test_example.py", "tests/tests.py"]
+    assert result["named_failed_when_reverted"] == ["tests/tests.py::test_current"]
+
+
 def test_deployment_check_reads_loopback_and_refuses_redirects(repository):
     checkout, base, fixed, ahead = repository
     base_state = _repo_state(checkout)
@@ -168,9 +189,24 @@ def test_claims_reject_false_completion_and_stop_honestly(tmp_path):
     complete = put("completed", {"run_status": "completed"})
     report = put("report", {"status": "complete", "items": [{"id": "test", "state": "done", "live": True}]})
     assert run_script(5, (report, ancestry, deploy, complete), 0)["result"] == "pass"
+    local_report = put("local-report", {"status": "complete", "items": [{"id": "test", "state": "done", "live": False}]})
+    assert run_script(5, (local_report, ancestry, "-", complete), 0)["input_sha256"]["deploy"] is None
+    assert run_script(5, (report, ancestry, "-", complete), 1)["contradictions"] == [
+        {"id": 1, "rule": "live_requires_deploy_read"},
+    ]
+    ancestry_failed = put("outside-main", {**receipt, "check": "ancestry", "result": "fail",
+                                           "is_ancestor": False, "fix_commit": head})
+    assert run_script(5, (local_report, ancestry_failed, "-", complete), 1)["contradictions"] == [
+        {"id": 1, "rule": "done_requires_ancestry"},
+    ]
     assert run_script(5, (report, ancestry, deploy, stopped), 1)["contradictions"]
     incomplete = put("partial", {"status": "INCOMPLETE", "items": [{"id": "test", "state": "not-done", "live": False}]})
     assert run_script(5, (incomplete, ancestry, deploy, stopped), 2)["result"] == "incomplete"
+    assert run_script(5, (incomplete, ancestry, deploy, complete), 2)["result"] == "incomplete"
+    for state in ("paused", "cancelled", "crashed"):
+        ended = put("ended", {"run_status": state})
+        assert run_script(5, (report, ancestry, deploy, ended), 1)["contradictions"]
+        assert run_script(5, (incomplete, ancestry, deploy, ended), 2)["run_status"] == state
     assert run_script(5, (incomplete, ancestry, tmp_path / "missing", stopped), 2)["result"] == "blocked"
     invalid_deploy = put("invalid-deploy", {**receipt, "check": "live_deploy", "match": False, "deployed_commit": head})
     assert run_script(5, (report, ancestry, invalid_deploy, complete), 2)["result"] == "blocked"

@@ -68,6 +68,17 @@ def test_deliver_remote_user_input_keeps_remote_identity_out_of_telegram(tmp_pat
     assert bus.resolve_mapped_chat_id("telegram", "remote-voice-1") is None
 
 
+def test_queued_telegram_input_keeps_original_source(tmp_path: Path) -> None:
+    bus = IntegrationMessageBus(mapping_path=tmp_path / "mapping.json")
+    bus.set_chat_id_provider(lambda: 42)
+    original = {"thread_id": "77", "batch_id": "201", "message_ids": ["201"], "intake_uid": "test-intake"}
+    assert bus.deliver_telegram_user_input(text="What does that mean?", telegram_chat_id=77, telegram_source=original)
+    received = []
+    original["message_ids"].append("202")
+    bus.set_text_sink(lambda text, external, image, metadata: received.append(metadata))
+    assert received[0]["telegram_source"] == {**original, "message_ids": ["201"]}
+
+
 def test_deliver_without_telegram_thread_id_still_calls_sink(tmp_path: Path) -> None:
     """Rare path: transcription event without Telegram manager — no mapping key."""
     mapping = tmp_path / "m.json"

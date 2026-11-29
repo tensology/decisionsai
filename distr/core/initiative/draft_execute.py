@@ -35,6 +35,20 @@ def approve_draft_in_queue(queue: DraftQueue, draft_id: str) -> bool:
 
     Used by InitiativeService, Web UI, and voice approve paths so behaviour stays consistent.
     """
+    entry = queue.get_by_id(draft_id)
+    payload = getattr(entry, "execute_payload", None)
+    if isinstance(payload, dict) and payload.get("kind") == "initiative_action":
+        with queue.initiative_decision():
+            approved = _approve_pending_draft(queue, draft_id)
+        if approved:
+            from distr.core.initiative.outcome_flow import settle_draft_card
+
+            settle_draft_card(draft_id, approved=True)
+        return approved
+    return _approve_pending_draft(queue, draft_id)
+
+
+def _approve_pending_draft(queue: DraftQueue, draft_id: str) -> bool:
     queue.expire_old()
     entry = queue.get_by_id(draft_id)
     if entry is None:

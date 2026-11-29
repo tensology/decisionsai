@@ -318,6 +318,19 @@ class DevelopmentTimeEntry(Base):
     created_at = Column(DateTime, default=utc_now_naive, nullable=False)
 
 
+class DevelopmentCalendarSegment(Base):
+    """Outbox beside the raw ledger. Delivered rows are retained as receipts."""
+
+    __tablename__ = "development_calendar_segments"
+
+    entry_id = Column(Integer, ForeignKey("development_time_entries.id", ondelete="CASCADE"), primary_key=True)
+    ticket_id = Column(Integer, nullable=False)
+    project_id = Column(Integer, nullable=False)
+    batch_key = Column(String, nullable=True, index=True)
+    batch_body = Column(Text, nullable=True)
+    remote_id = Column(Integer, nullable=True, index=True)
+
+
 class PlanWorkspace(Base):
     """One durable planning workspace for a Development board."""
 

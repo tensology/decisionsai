@@ -99,6 +99,7 @@ from distr.core.chat_manager import ChatManagerCore
 from distr.core.chat_qt_adapter import ChatManagerQt
 from distr.core.integrations.telegram import TelegramWebSocketManager
 from distr.core.db import get_session, Chat, Action
+from distr.core.log_retention import is_review_log, rotate_oversize_file
 from distr.core.paths import DB_DIR, CORE_DIR
 from distr.core.runtime_lifecycle import append_runtime_event, clear_exit_intent, read_exit_intent, write_exit_intent
 
@@ -169,11 +170,13 @@ class DeviceCheckWorker(QRunnable):
 logger = logging.getLogger(__name__)
 
 def clear_log_files():
-    """Clear all log files at startup to start fresh"""
+    """Clear startup diagnostics while retaining the inputs used by self-review."""
     # Clear logs from main db/logs directory
     log_dir = os.path.join(DB_DIR, 'logs')
     if os.path.exists(log_dir):
         for filename in os.listdir(log_dir):
+            if is_review_log(filename):
+                continue
             file_path = os.path.join(log_dir, filename)
             if os.path.isfile(file_path):
                 try:
@@ -181,6 +184,7 @@ def clear_log_files():
                 except Exception:
                     # Silently fail if we can't remove a log file
                     pass
+        rotate_oversize_file(os.path.join(log_dir, "decisions.log"))
     
     # Also clear logs from playground/db/logs directory if it exists
     playground_log_dir = os.path.join(CORE_DIR, 'playground', 'db', 'logs')
@@ -696,6 +700,13 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         scheduler_interval_ms = apply_workflow_scheduler_timer_interval(self.workflow_scheduler_timer)
         self.workflow_scheduler_timer.start(scheduler_interval_ms)
         logger.info("Started Workflow scheduler (interval: %d ms)", scheduler_interval_ms)
+
+        from distr.core.reports.ticket_calendar import POLL_INTERVAL_MS, queue_ticket_calendar_sync
+
+        self.ticket_calendar_timer = QTimer(self)
+        self.ticket_calendar_timer.timeout.connect(queue_ticket_calendar_sync)
+        self.ticket_calendar_timer.start(POLL_INTERVAL_MS)
+        self.aboutToQuit.connect(self.ticket_calendar_timer.stop)
 
         # Workflow orchestration: run steps in sequence, wait for completion, retry on failure
         self._workflow_orchestrations: dict[int, dict] = {}
