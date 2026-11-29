@@ -2,11 +2,11 @@
 
 ## What is DecisionsAI?
 
-DecisionsAI is a free, open-source assistant that runs on your computer. Ask it to read a document, type what you say, or show you what’s on your screen. You can speak to it through the floating Oracle, type in Agents, or reach it from your phone through Telegram.
+DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, and project work. Talk to the floating Oracle, dictate into another app, or use Agents to chat with a local model or a provider you connect.
 
-Open **Planning** when you need to work out what to build. Map the pages, sketch an interface, and turn the plan into tickets. In **Development**, keep those tickets on a board and follow the work in one place, from the first instruction to the files changed, the checks run, and the result. **Workflows** run a repeatable set of steps, and **Automations** handle jobs you want to schedule.
+**Planning** turns ideas into page maps, interface sketches, and tickets. **Development** gives those tickets a board and a thread where you can follow the work, review changed files, and see which checks ran. **Workflows** tie repeatable steps together, and **Automations** run scheduled jobs.
 
-Link **Telegram** to see and control your computer from your phone, talk to your agent, or check how work is going. Bring in requests from connected services such as **WhatsApp** and **Mailshot** for review. Use **Snippets** to paste text you reuse and **Actions** to replay things you do often. You can use local models or connect a provider you already use.
+**Telegram** gives you access to your agent and the Remote app from your phone. DecisionsAI also connects to **Gmail** and other Google services, and can bring **WhatsApp** requests into Incoming for review. **Snippets** store text you reuse, and **Actions** replay recorded desktop tasks.
 
 ### Get started
 
@@ -30,62 +30,54 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 
 ## [2.9.6] - 2026-11-24
 
-### Planning and page design
+### Added
 
-- Added a page designer with undo, redo, and delete. Open a page from the map, edit its layout, and preview it on desktop and phone.
-- Added a library for reusable widgets, layouts, and templates. Save the plan in the project’s planning folder and use the shared template to keep pages consistent.
-- Map pages and the links between them from an existing project. The scanner recognises more server-rendered pages and React routes, skips generated bundles, and reuses results when the source is unchanged.
-- Show page thumbnails on the map, keep the positions you set, and bring the database diagram and project files together in Data.
-- Build editable page stencils from the rendered layout, including columns, spacing, and sidebars. See what a page inherits from the shared template and how its controls connect to the app.
-- Render a trial page for comparison without writing into the project. Agents can preview a build ticket and explain what a page still needs.
+- Added a visual page designer to Planning with undo, redo, page deletion, and desktop and mobile previews.
+- Added reusable widgets, layouts, and shared templates. Planning saves the design in the project’s planning folder.
+- Added editable page stencils generated from rendered layouts, including columns, spacing, sidebars, inherited components, and links from controls to application logic.
+- Added trial rendering for page designs and agent previews for build tickets. Trial renders write outside the project.
+- Added support for creating multiple tickets from one conversation while preserving each ticket’s board and Development thread links.
+- Added resume controls for interrupted workflows in Development review. Resumed runs preserve tool activity, changed files, and notices in the original thread.
+- Added ticket-specific approval for code changes requested in chat, with approval cards on desktop, in Telegram, and in Remote. Investigation permissions distinguish between local edits and read-only production access.
+- Added inbox triage that preserves original messages and attachments, identifies a project for review, and drafts a fix plan and reply. Supported fixes can be tested on a copy and verified after approval. Reply drafts accept typed or spoken feedback.
+- Added per-chat agent, model, voice, and Oracle skin settings. Chat groups can use their own assigned agent.
+- Added continuous voice conversations with echo cancellation and support for interrupting spoken replies on supported setups.
+- Added more Hayley animations and a Llama skin with headphones.
+- Added Remote touch gestures for pointer movement, click, double-click, and drag, plus two-finger right-click and scrolling and pinch-to-zoom.
+- Added numbered monitor selection and a stitched **All screens** view in Remote.
+- Added streaming text-to-speech in Remote. Playback starts as audio arrives, with live PCM audio and an Ogg fallback.
 
-### Development, tickets, and workflows
+### Changed
 
-- Create more than one ticket from a conversation. Keep each ticket attached to the right board and Development thread as work moves.
-- Create a linked thread when a ticket moves to **In Progress**. Run approved coding work in the background on that thread and start its timer when work begins.
-- Move review-ready work to **QA**, send it back to **In Progress** if review finds a problem, and pause the timer while it waits. A person marks the work **Complete**. DecisionsAI flags tickets that have been sitting too long.
-- Let a blocked worker check information already available for the project and retry once before asking you. Keep the run open if a backup model takes over.
-- Run read-only investigations and keep production read-only while allowing local edits when the request calls for them.
-- Resume interrupted workflows from Development review. Keep tool activity, file changes, and notices in the thread so you can see where work stopped.
-- See projects, boards, workflows, and running work in the Development sidebar. Mark items as read and open the relevant ticket from Planning.
-- Use the correct Jira project and board names in ticket links. Boards refresh after the agent edits a ticket, including changes that leave it in the same column.
+- Expanded Planning’s page scanner to recognise more server-rendered pages and React routes, skip generated bundles, and reuse scan results for unchanged source.
+- Updated the Planning map to show page thumbnails and preserve node positions. The Data tab brings the database diagram and project files together.
+- Linked Development threads and timers to ticket status. Moving a ticket to **In Progress** opens its thread and starts the timer. **QA** pauses the timer, and a reviewer can return the ticket to **In Progress** or mark it **Complete**. Overdue tickets are flagged.
+- Improved workflow recovery so a blocked worker checks available project context and retries once before escalating. Runs stay open when the configured fallback model takes over.
+- Expanded the Development sidebar with projects, boards, workflows, active work, and read controls. Planning links directly to the associated ticket.
+- Updated job progress in place in Telegram and added a status line to the Remote app.
+- Switched the Remote Computer view to WebRTC screen streaming by default. The redesigned layout gives the desktop feed more room and hides the keyboard controls until needed.
+- Updated Remote’s slide-to-cancel control to align with the held voice button. Added Boards and Incoming counts and made the voice button follow the open thread’s agent.
+- Updated the read-aloud player to stay open, handle longer sentences, and read clipboard contents or selected text on request.
+- Blocked project tools from reading credential files and added credential redaction to tool and chat output.
+- Updated vision requests to use the configured model and report missing image support. Web search results include titles and source links.
 
-### Incoming and approvals
+### Fixed
 
-- Keep the source messages and attachments with an Incoming request. Review them in source context and confirm the project when there is more than one possible match.
-- Review the exact ticket and the work it authorises when a chat asks to run code-changing work. DecisionsAI can show the approval on your desktop, in Telegram, or in the Remote app you’re using.
-- Keep approval decisions in sync between Telegram and Incoming. Start an approved ticket once, keep declined suggestions dismissed, and clear stale or already-settled Initiative suggestions.
-- On the desktop, keep regular Incoming proposals available to launch or combine after their expiry label appears. Stale Initiative actions still require a fresh approval.
-- Flag issues from a connected Mailshot inbox, investigate them read-only, and draft a fix plan and a reply for review. Supported fixes can be tried on a copy.
-- Check the current record before an approved live fix and verify the result afterwards. Rework a draft reply by typing or speaking your feedback.
-- Show progress in one Telegram message that updates as the job moves, or in the Remote app’s status line. Queue new Telegram messages and button presses during a short desktop disconnect.
-- Ignore duplicate Telegram button presses and keep a remote reply attached to its original request after a brief reconnect.
-
-### Voice, Agents, and Remote
-
-- Give each chat its own agent, model, voice, and Oracle skin. Let a chat group use the agent you selected and show that agent’s skin when you open the chat.
-- Use continuous conversation with echo cancellation on supported setups. Interrupt spoken replies and carry on speaking without losing your place.
-- Keep the read-aloud player open, handle longer sentences, and stop superseded replies from playing again. Read the clipboard or selected text aloud when asked.
-- Add more Hayley animations and the headphone-wearing Llama, and improve how Hayley’s animations play in Safari.
-- Stream the Computer view over WebRTC by default. Reconnect after a brief drop and keep the controls visible.
-- Move the pointer with one finger, tap to click, double-tap to double-click, use two fingers to right-click or scroll, and pinch to zoom.
-- Start with the keyboard hidden. Show it when you need it, choose a numbered monitor, or use **All screens** to join your screens into one view. Switch to App view to check your work.
-- Start hearing spoken replies while the audio is still being generated. Play the reply on the page that asked for it and keep slide-to-cancel lined up with the held voice button.
-- See work in motion and counts for Boards and Incoming. The voice button follows the agent for the thread you have open.
-
-### Reliability and privacy
-
-- Block access to credential files through project tools and redact recognised credentials from tool and chat output.
-- Use the selected vision model and explain when it cannot see images. Keep web search results readable with titles and source links.
-- Apply saved provider settings to background model calls. Prompt for setup when no working option is available.
+- Fixed Jira links that used the wrong project or board name and boards that failed to refresh after ticket edits within the same column.
+- Synced approval decisions across Incoming and Telegram and prevented duplicate ticket launches. Declined and resolved Initiative suggestions stay dismissed.
+- Fixed the desktop expiry check so regular Incoming proposals remain available to launch or combine. Expired Initiative actions still require fresh approval.
+- Queued Telegram messages and button presses during short desktop disconnects and prevented repeated button presses from running the same action twice.
+- Improved Remote reconnection so screen controls stay visible and replies stay linked to the original request. Spoken replies play only on the page that requested them.
+- Prevented superseded read-aloud replies from replaying and fixed Hayley animation playback in Safari.
+- Fixed background model calls that ignored saved provider settings. Setup prompts appear when no working option is configured.
 
 ## [2.9.5] - 2026-11-07
 
 ### Installation and voice
 
 - Packaged the portable Apple Silicon app as a DMG and added optional speech model downloads after installation.
-- Choose a local speech engine and voice during setup, or start with a cloud provider you already use.
-- Added an update check in Settings for Git installations. Install an update and restart into the new version.
+- Added local speech engine and voice selection during setup, alongside cloud provider setup.
+- Added update checks and installation from Settings for Git installations.
 - Fixed custom voice personality lookup and kept the configured voice when opening chat settings.
 - Made push-to-talk interruptions more reliable and kept queued speech from building up behind newer work.
 
@@ -93,7 +85,7 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 
 - Added standalone Pi CLI access in Development and made the sidebar easier to collapse.
 - Kept retired workflow links out of new runs and avoided marking a step done when its result was unclear.
-- Made workflow reports say when work finished or stopped. Use actual token counts when a coding tool reports them.
+- Updated workflow reports to distinguish completed from stopped runs and display token counts reported by the coding tool.
 
 ## [2.9.4] - 2026-10-22
 
@@ -101,9 +93,9 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 - Brought Incoming, Planning, Workflows, and Terminals into one Development workspace and improved how they hand work off.
 - Added an Automations calendar and scheduling controls.
 - Added tools for finding, selecting, and opening existing Development threads.
-- Improved how work reaches Pi, Claude Code, Codex, and Cursor. Choose the tool yourself or let Development select one.
-- Added more ways to review workflow runs, learning records, and work delivered through the Tensology integration.
-- Improved incoming messages and made it possible to read complete Mailshot messages and threads.
+- Improved routing to Pi, Claude Code, Codex, and Cursor with manual and automatic tool selection.
+- Expanded workflow run and learning record review.
+- Added full message and thread views for connected inboxes.
 
 ## [2.9.3] - 2026-10-07
 
@@ -160,12 +152,12 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 
 ## [2.8.0] - 2026-06-14
 
-- Added an Automations calendar and ready-made jobs for daily planning, inbox checks, WhatsApp intake, and reports. Create, edit, schedule, or run a job and read its history.
+- Added an Automations calendar and job controls for editing, scheduling, manual runs, and run history. Included presets for daily planning, inbox checks, WhatsApp intake, and reports.
 - Added live time tracking with board export and ran scheduled jobs in the background while chat remained usable.
-- Built workflows from named step lists called Loops. Import, edit, and export the steps, give them tools and skills, and steer a run while it waits on a coding tool.
-- Matched a ticket’s difficulty to the tool and model chosen in Settings. Send a ticket to chat to discuss it before starting a workflow.
+- Added import, editing, and export for workflow step lists called Loops, with per-step tools and skills and support for steering a run while it waits on a coding tool.
+- Routed tickets to the tool and model configured for their difficulty. Added the option to discuss a ticket in chat before starting a workflow.
 - Added time limits for stuck steps and launched the next step when the current one was complete.
-- Connected Codex, Cursor, Claude Code, and Pi during setup. Find and continue existing coding sessions from chat.
+- Added setup for Codex, Cursor, Claude Code, and Pi, plus support for finding and resuming existing coding sessions from chat.
 - Combined model choices for chat, coding, vision, images, desktop control, workflows, and boards on one page.
 - Improved screen-aware clicking, typing, waiting, and voice replies after tool use. Routed replies to Telegram or the Remote app.
 - Made Snippets, Agent, and Dictate easier to reach in Remote. Linked WhatsApp numbers to ticket boards and simplified ticket links.
@@ -174,7 +166,7 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 ## [2.7.17] - 2026-06-05
 
 - Added an Automations page to create, edit, schedule, and run saved jobs and review their history.
-- Let Cursor and Codex report the project and session back to DecisionsAI, including chats that began outside a workflow.
+- Added project and session reporting from Cursor and Codex, including chats started outside a workflow.
 - Opened a live agent thread when sending a ticket and kept it linked to the correct project and conversation.
 - Kept browser screenshots, console output, and network evidence with the workflow, automation, project, or coding session that started the run.
 - Improved setup and repair for Codex, Cursor, and Claude Code. Added ECC skills and reduced duplicate skill entries.
@@ -189,14 +181,14 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 - Kept a record of the work sent to Codex, Cursor, or VS Code and the progress, blockers, evidence, and result that came back.
 - Included project and workflow details in coding handoffs. Kept work waiting for a result and added a way for the editor to report completion.
 - Saved what a failed step expected, what it observed, and what to change so a retry could use that evidence.
-- Let repeated workflow feedback become a visible rule for later runs. Attached relevant skills and rules to tickets before handing them off.
+- Added workflow rules based on recurring feedback and attached relevant skills and rules to tickets before handoff.
 - Avoided turning the same WhatsApp messages into tickets twice, and explained when there were no new messages to process.
 - Made Telegram reconnects quieter. Improved saving of existing service keys and cloud model settings.
 - Added regression coverage for handoffs, learning, approvals, validation, retries, and reconnects.
 
 ## [2.7.15] - 2026-05-13
 
-- Restored a dedicated Snippets page. Create a snippet with an optional shortcut and paste it from the Remote app where your cursor is.
+- Restored the dedicated Snippets page, including optional shortcuts and pasting at the cursor from Remote.
 - Added the first DecisionsAI worker plugin for Codex. It provides project, ticket, workflow, and Initiative context and a route for reporting progress back.
 - Improved Remote dictation, agent requests, screenshots, and reconnects. Added access to Skills and Workflows.
 - Improved how ElevenLabs and other voice providers handle punctuation, long replies, and sentence breaks. Dictation can use the previous reply when you say “type that out.”
@@ -234,12 +226,12 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 ## [2.7.11] - 2026-04-27
 
 - Fixed duplicate workflow steps and waiting steps that failed to continue. Added project details to active run summaries.
-- Made Agent Context a list of separate entries you can add, edit, or remove.
+- Split Agent Context into individually editable entries.
 - Added drag-to-reorder for workflow steps, clearer run and wait states, and a list of which boards use the workflow.
 - Preferred the board-triggered run if a schedule tried to start the same workflow at the same time.
 - Asked for a name when saving an action recording. Added configurable shortcuts for recording, opening app pages, and cycling Oracle skins.
 - Improved quitting after confirmation and smoothed text-to-speech playback when events happen close together.
-- Let Cursor and VS Code add workflow work to an existing ticket and report its status back.
+- Added support for linking Cursor and VS Code workflow runs to existing tickets and reporting their status.
 
 ## [2.7.10] - 2026-04-26
 
@@ -247,8 +239,8 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 - Combined shared workflow instructions and variables under **Agent Context**.
 - Moved Schedule to the end of the tab row and grouped export, download, and duplicate with the selected workflow.
 - Moved **Add Steps from AI** below the step list and made idle and cancelled steps easier to read.
-- Let you clear the results recorded for an individual step.
-- Let a board check-in target one board or all enabled boards. Clarified the response when nothing ran.
+- Added a reset control for individual step results.
+- Added single-board and all-board check-in scopes and clarified the result when no check-in ran.
 - Aligned the main navigation with the page content.
 
 ## [2.7.9] - 2026-04-22
@@ -262,9 +254,9 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 ## [2.7.8] - 2026-04-17
 
 - Turned a WhatsApp conversation into a Backlog ticket in one click and marked the messages included.
-- Let the agent start a project’s terminals from a chat using its saved startup commands. Supported shell aliases in those commands.
-- Showed coding-tool activity as it happened and let you switch the Pi model from the CLI tab.
-- Had Pi read its completion summary aloud or send it back to the Telegram chat that started the work.
+- Added terminal startup from chat using saved project commands, including shell aliases.
+- Added live coding-tool activity and Pi model switching in the CLI tab.
+- Added spoken Pi completion summaries and delivery to the originating Telegram chat.
 - Kept Projects and Boards linked both ways. Included attachment links when copying a ticket.
 - Updated the project details view and included tool calls and failures in the terminal overview.
 
@@ -272,14 +264,14 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 
 - Changed the default chat and coding choices to cloud models for that release.
 - Added the Pi coding agent to Chat and included it in setup.
-- Let the assistant read the terminal overview to help diagnose build errors and failed tests.
+- Added terminal output to the assistant’s context for diagnosing build and test failures.
 - Added six Step Runner presets for common work, including file operations, app launching, HTTP checks, Python tasks, and browser automation.
 
 ## [2.7.6] - 2026-04-14
 
 - Expanded the desktop helper with screen analysis, Python execution, dragging, scrolling, and waiting for elements.
 - Reworked workflow execution to handle background tools, continuation, and timeouts more reliably.
-- Let smaller models use tools through intent detection with safety checks.
+- Added intent-based tool selection with safety checks for smaller models.
 - Grouped chat, coding, vision, images, desktop control, workflow, and board model choices in Settings.
 - Added Coqui voice cloning and fixed silent replies and incorrect voice selection.
 - Added scheduled Initiative checks with four modes. Added an option to start DecisionsAI when you log in.
@@ -293,7 +285,7 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 - Added a guided KiloCode setup for free cloud models.
 - Added Remote dictation, agent input, window switching, and more keyboard commands.
 - Shortened prompts for local Ollama models and showed models that support tool use.
-- Let you open app pages and specific settings by voice.
+- Added voice commands for opening app pages and specific settings.
 - Improved speech recognition and fast-action routing. Bundled website styling locally for offline use and applied workflow schema updates on startup.
 
 ## [2.6.9] - 2026-03-31
@@ -301,7 +293,7 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 - Added Google Gemini and Gemma model selection and made API key, quota, and rate-limit errors visible in chat.
 - Sent project tickets to the configured coding tool, kept a live record of its activity, and sent completed work through QA.
 - Linked boards to projects and added scheduled check-ins, lane routing, and support for local, Trello, and Jira boards.
-- Let you archive or restore boards and create multiple tickets from one voice request.
+- Added board archiving and restoration, and bulk ticket creation from a voice request.
 - Matched Telegram replies to text or voice input and remembered your text-only preference.
 - Sent actual tool results back to Telegram and cleared old screenshot flags between replies.
 - Improved Windows shortcuts, uninstall, startup behaviour, and single-instance handling.
@@ -327,17 +319,17 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 ## [2.6.6] - 2026-03-25
 
 - Added a Skins gallery with live previews, round Oracle designs, and transparent avatars.
-- Let skins use different animations for listening, thinking, working, and needing attention.
+- Added separate skin animations for listening, thinking, working, and attention states.
 - Added regular loops and forward-and-back playback for video and GIF animations.
 - Added background removal for avatar videos, configurable glow effects, and animated Oracle backgrounds.
-- Let skins use still images or animations and change the name shown in the desktop menu.
+- Added support for static or animated skins with configurable desktop menu names.
 - Added a file format for installing custom skins and automatically moved existing Oracle settings into the new system.
 - Fixed push-to-talk getting stuck after a drag, glow effects persisting after release, and animation flicker.
 
 ## [2.6.0] - 2026-03-23
 
 - Reorganised the codebase and removed unused code.
-- Let Step Runner use saved actions as steps. Improved start, pause, skip, cancel, and pass or fail routing.
+- Added saved actions as Step Runner steps and improved run controls and pass/fail routing.
 - Added a Playwright tool that can open a browser, capture screenshots, and report console errors and failed requests.
 - Added a phone-friendly Telegram remote for viewing displays, dragging the pointer, and moving files between devices.
 - Made Chats, Actions, Step Runner, and Snippets available from the remote interface. Added token checks and rate limits.
@@ -353,7 +345,7 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 
 ## [2.4.0] - 2026-03-20
 
-- Added a wizard to record or upload reference audio for a custom voice. Manage voices from Settings or Chat and use them in conversations, previews, or Telegram.
+- Added a custom-voice setup wizard for recording or uploading reference audio. Custom voices are managed in Settings or Chat and supported in conversations, previews, and Telegram.
 - Supported local Kokoro voice cloning and ElevenLabs cloning.
 - Rebuilt screen understanding so the agent could read errors, find and click controls, identify the active app, navigate menus, or fill in a form.
 - Combined text recognition, image matching, and vision models for screen tasks. Smoothed pointer movement to targets.
@@ -369,7 +361,7 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 
 ## [2.3.0] - 2026-03-18
 
-- Showed actual running, completed, and failed states in Step Runner. Let you cancel a run or skip a stuck step.
+- Added running, completed, and failed states to Step Runner, with controls to cancel a run or skip a stuck step.
 - Gave the agent the current step and goal, timed out stuck steps, and caught up on missed runs at startup.
 - Added Qwen3-TTS as a local voice option.
 - Improved chat switching and push-to-talk timing. Showed the real reply from a one-step run and stopped treating failed runs as completed.
@@ -395,7 +387,7 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 
 ## [2.1.7] - 2026-01-19
 
-- Let you open and start a project by voice in Cursor or VS Code. Matched project names when speech recognition got them slightly wrong.
+- Added voice commands for opening projects in Cursor or VS Code, with fuzzy matching for transcribed project names.
 - Detected duplicate app instances and prevented them competing for resources.
 - Improved the project layout, context items, and file associations.
 - Improved board drag-and-drop, status changes, and audio device switching with fallback.
@@ -418,7 +410,7 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 
 - Connected the Telegram bot for voice and text commands. Added a browser-based remote when you sent `remote` or `remote control`.
 - Added confirmations and safety checks for file operations.
-- Let you type a spoken phrase or clipboard contents directly without an AI model step.
+- Added direct insertion of dictated text and clipboard contents without a model call.
 - Added FLAC and other audio conversions, Cursor ticket creation, and clearer command routing.
 
 ## [2.1.2] - 2025-12-21
@@ -456,7 +448,7 @@ Link **Telegram** to see and control your computer from your phone, talk to your
 
 - Added AssemblyAI streaming transcription with speaker identification and OpenAI Whisper as an alternative.
 - Added ElevenLabs and OpenAI voices.
-- Let you switch model providers during a session and kept chats between restarts.
+- Added in-session provider switching and chat persistence across restarts.
 
 ## [1.3.0] - 2025-08-15
 
