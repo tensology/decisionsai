@@ -424,8 +424,6 @@ def test_relay_error_marks_workflow_notice_failed_without_erasing_board_evidence
 
 
 def test_direct_ticket_moves_only_after_worker_activity_and_advancing_timer(operator_app, monkeypatch):
-    from datetime import timedelta
-
     from distr.core.kanban import project_execution
     from distr.core.kanban.lane_history import list_lane_history
 
@@ -444,24 +442,20 @@ def test_direct_ticket_moves_only_after_worker_activity_and_advancing_timer(oper
         item.local_ticket_id = ticket_id
         worker = ProjectExecutionSession(
             project_id=1, ticket_id=ticket_id, origin="development", status="queued",
-            input_packet=json.dumps({"chat_id": chat_id, "turn_id": turn_id}),
+            input_packet=json.dumps({"chat_id": chat_id, "turn_id": turn_id, "board_id": backlog.board_id}),
         )
         db.add(worker)
         db.flush()
         worker_id = worker.id
-    project_execution.append_execution_event(worker_id, "tool_execution_start", status="running")
-    with session() as db:
-        assert db.get(KanbanTicket, ticket_id).lane.name == "Backlog"
-        item = db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one()
-        item.time_paused = False
-        item.time_started_at = utc_now_naive() - timedelta(seconds=2)
     project_execution.append_execution_event(worker_id, "executor_start", status="running")
     with session() as db:
         assert db.get(KanbanTicket, ticket_id).lane.name == "Backlog"
+        assert db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one().time_paused
     project_execution.append_execution_event(worker_id, "turn_start", status="running")
     project_execution.append_execution_event(worker_id, "message_start", status="running")
     with session() as db:
         assert db.get(KanbanTicket, ticket_id).lane.name == "In Progress"
+        assert not db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one().time_paused
         history = list_lane_history(db, ticket_id)
         assert len(history) == 1
         assert "worker started and its timer is running" in history[0]["reason"]
@@ -474,12 +468,13 @@ def test_read_only_worker_promotes_while_running_and_accepts_only_runtime_log_gr
 
     from distr.core.kanban import project_execution
     from distr.core.kanban.lane_history import list_lane_history
+    from distr.core.planning import prerequisites
     from distr.core.project_cli_backends import registry
     from distr.core.project_cli_backends.base import BackendTaskResult
     from distr.core.workflow import development_control
 
     _, _, session, (chat_id, turn_id, ticket_id, _, run_id, _) = operator_app
-    for module in (project_execution, development_control):
+    for module in (project_execution, development_control, prerequisites):
         monkeypatch.setattr(module, "get_session", session)
     monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
     monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", lambda **kwargs: None)

@@ -59,6 +59,7 @@ def _create_native_execution_session(request: TurnRequest) -> int | None:
                 "board_id": request.scope.board_id,
                 "project_folder": request.scope.project_folder,
                 "autonomy_level": request.autonomy_level,
+                "work_mode": request.metadata.get("work_mode"),
                 "required_capabilities": list(request.required_capabilities),
                 "recovery_version": 1,
             },
@@ -351,10 +352,14 @@ async def execute_turn(
                 try:
                     from distr.core.kanban.project_execution import append_execution_event
 
+                    started = (
+                        selected == "native" and event.kind == TurnEventKind.STATUS
+                        and event.status == TurnStatus.THINKING
+                    )
                     append_execution_event(
                         execution_session_id,
-                        event.kind.value,
-                        status=event.status.value,
+                        "native_worker_started" if started else event.kind.value,
+                        status="running" if started else event.status.value,
                         message=event.summary,
                         payload={
                             "runtime_id": event.runtime_id,
@@ -362,7 +367,7 @@ async def execute_turn(
                             "artifacts": list(event.artifacts),
                             "details": event.details,
                         },
-                        update_session_status=False,
+                        update_session_status=started,
                     )
                 except Exception:
                     logger.debug("Could not persist native execution event", exc_info=True)

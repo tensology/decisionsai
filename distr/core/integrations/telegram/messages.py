@@ -322,7 +322,7 @@ class TelegramMessagesMixin:
             owner = _recipient_id(paired_owner)
             sender = _recipient_id((inner_data.get("from") or {}).get("id"))
             if is_private_message and owner and owner == sender == _recipient_id(chat_id):
-                self._handle_initiative_draft_button(callback)
+                self._handle_initiative_draft_button(callback, chat_id, inner_data.get("telegram_message_id"))
             return
         if msg_id and is_private_message:
             # Acknowledge receipt as soon as the local app accepts the message.
@@ -903,7 +903,7 @@ class TelegramMessagesMixin:
                 len(self._telegram_batch_buffer), text[:50], chat_id,
             )
 
-    def _handle_initiative_draft_button(self, callback: str) -> None:
+    def _handle_initiative_draft_button(self, callback: str, chat_id, message_id) -> None:
         from distr.core.initiative.draft_queue import DraftQueue
 
         match = re.fullmatch(
@@ -912,12 +912,15 @@ class TelegramMessagesMixin:
         if not match:
             return
         decision, draft_id = match.groups()
+        from distr.core.initiative.outcome_flow import record_card_message
+
+        record_card_message(f"initiative-draft:{draft_id}", message_id, chat_id)
         queue_obj = DraftQueue()
         queue_obj.expire_old()
         if queue_obj.get_by_id(draft_id) is None:
             self.send_to_telegram("That approval is no longer pending.")
             return
-        self._apply_initiative_draft_decision(queue_obj, draft_id, decision)
+        self._apply_initiative_draft_decision(queue_obj, draft_id, decision, card=(chat_id, message_id))
 
     def _handle_initiative_draft_command(self, text_lower: str) -> bool:
         """Approve/reject/read Initiative drafts from Telegram private chat."""
@@ -988,7 +991,19 @@ class TelegramMessagesMixin:
             return True
         return False
 
-    def _apply_initiative_draft_decision(self, queue_obj, draft_id: str, decision: str) -> bool:
+    def _apply_initiative_draft_decision(self, queue_obj, draft_id: str, decision: str, *, card=None) -> bool:
+        def notify(text, *, settled=False):
+            if settled and card and card[1] and hasattr(self, "edit_telegram_message"):
+                from distr.core.initiative.outcome_flow import get_flow
+
+                flow = get_flow(f"initiative-draft:{draft_id}") or {}
+                if str(card[1]) in (flow.get("edited_cards") or {}):
+                    return
+                if self.edit_telegram_message(text, chat_id=card[0], message_id=card[1],
+                                              reply_markup={"inline_keyboard": []}):
+                    return
+            self.send_to_telegram(text)
+
         if decision == "approve":
             # A Telegram acceptance must not run an action whose ticket has since closed.
             entry = queue_obj.get_by_id(draft_id) if hasattr(queue_obj, "get_by_id") else None
@@ -1000,19 +1015,20 @@ class TelegramMessagesMixin:
                 reason = ""
             if reason:
                 removed = queue_obj.remove(draft_id) if hasattr(queue_obj, "remove") else False
-                self.send_to_telegram(
+                notify(
                     f"That Initiative action is stale ({reason}), so I did not run it."
-                    + (" Removed it from the queue." if removed else ""))
+                    + (" Removed it from the queue." if removed else ""), settled=True)
                 return True
             from distr.core.initiative.draft_execute import approve_draft_in_queue
 
             def _runner() -> None:
                 try:
                     ok = approve_draft_in_queue(queue_obj, draft_id)
-                    self.send_to_telegram(
-                        "Approved. I’m executing that Initiative action now."
+                    notify(
+                        "Approved. The Initiative action was accepted."
                         if ok else
-                        "I could not execute that Initiative action. It is still pending if execution failed."
+                        "I could not execute that Initiative action. It is still pending if execution failed.",
+                        settled=ok,
                     )
                 except Exception as exc:
                     logger.error(
@@ -1027,10 +1043,10 @@ class TelegramMessagesMixin:
 
             thread = threading.Thread(target=_runner, daemon=True)
             thread.start()
-            self.send_to_telegram("Queued that Initiative action and started execution in the background.")
             return True
         removed = queue_obj.reject(draft_id) if hasattr(queue_obj, "reject") else queue_obj.remove(draft_id)
-        self.send_to_telegram("Rejected and removed from the Initiative queue." if removed else "That pending action was not found.")
+        notify("Declined and removed from the Initiative queue." if removed else "That pending action was not found.",
+               settled=removed)
         return True
 
     def _handle_orchestrator_triage_reply(self, queue_obj, entries, text_lower: str) -> bool:
@@ -1302,6 +1318,12 @@ class TelegramMessagesMixin:
         if not combined and not has_media:
             return
         source_message_id = _canonical_batch_source_message_id(source_message_ids)
+        telegram_thread_id = getattr(self, "_telegram_batch_thread_id", None)
+        telegram_source = {
+            "thread_id": str(telegram_thread_id or ""),
+            "batch_id": source_message_id,
+            "message_ids": list(dict.fromkeys(source_message_ids)),
+        }
         media_warning = ""
         if missing_files:
             names = ", ".join(dict.fromkeys(missing_files))
@@ -1415,6 +1437,7 @@ class TelegramMessagesMixin:
             # these fields only after the response event is persisted.
             self._pending_work_intake_uid = intake.intake_uid
             self._pending_work_intake_thread_id = intake.source_thread_id
+            telegram_source["intake_uid"] = intake.intake_uid
         except Exception:
             logger.exception("[Telegram] Request routing failed; falling back to conversational agent")
 
@@ -1444,9 +1467,10 @@ class TelegramMessagesMixin:
             accepted = get_integration_message_bus().deliver_telegram_user_input(
                 text=f"{handoff_text}\n{context}" if context else handoff_text,
                 image_path=image_paths[0] if image_paths else None,
-                telegram_chat_id=getattr(self, "_telegram_batch_thread_id", None),
+                telegram_chat_id=telegram_thread_id,
                 speak=None,
                 input_type=input_type,
+                telegram_source=telegram_source,
             )
             if accepted is False:
                 self._pending_work_intake_uid = None

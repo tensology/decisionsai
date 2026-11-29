@@ -51,9 +51,12 @@ def config() -> tuple[str, list[str]]:
     return provider, models
 
 
-def complete(prompt: str, *, timeout: int = 240) -> tuple[str, str]:
+def complete(prompt: str, *, timeout: int = 240, provider: str | None = None,
+             models: list[str] | None = None) -> tuple[str, str]:
     """Return (model_used, text). Tries each configured model; raises RuntimeError if none answers."""
-    provider, models = config()
+    configured_provider, configured_models = config()
+    provider = (provider or configured_provider).strip().lower()
+    models = list(models or configured_models)
     if provider not in _ENDPOINTS:
         raise RuntimeError(f"unsupported provider {provider}")
     key = _api_key(provider)
@@ -79,3 +82,14 @@ def complete(prompt: str, *, timeout: int = 240) -> tuple[str, str]:
         except Exception as exc:  # network, timeout, bad JSON
             errors.append(f"{model}: {type(exc).__name__}")
     raise RuntimeError("; ".join(errors))
+
+
+def complete_review(prompt: str, *, timeout: int = 240) -> tuple[str, str]:
+    """One hosted completion for the debug self-review, using DeepSeek V4.1 Flash.
+
+    The caller is responsible for sending only redacted, size-bounded evidence.
+    """
+    from distr.core.mempalace.selfimprove import config as sic
+
+    provider = (os.environ.get(PROVIDER_ENV) or DEFAULT_PROVIDER).strip().lower()
+    return complete(prompt, timeout=timeout, provider=provider, models=[sic.review_model()])
