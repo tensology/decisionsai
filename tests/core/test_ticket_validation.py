@@ -172,6 +172,39 @@ def test_p0_stops_before_g1_when_launch_evidence_disagrees(evidence, problem, re
     assert reason in result["reason"]
 
 
+@pytest.mark.parametrize("changes, reason", [
+    ({"fix_commit": MAIN}, "The revert check belongs to different commits."),
+    ({"suite_passed": False}, "The relevant test suite failed on the candidate commit."),
+    ({"named_failed_when_reverted": []}, "No named test was shown to pass on the candidate and fail on revert."),
+    ({}, "The revert check result conflicts with its evidence."),
+])
+def test_revert_failure_reports_the_specific_reason(evidence, changes, reason):
+    _, packet, persist, receipt = evidence
+    fields = {
+        "result": "fail", "base_commit": BASE, "fix_commit": FIX, "suite_total": 1,
+        "suite_passed": True, "relevant_test_files": ["widget_test.py"],
+        "named_failed_when_reverted": ["widget_test.py::test_widget"], **changes,
+    }
+    packet["proof"]["revert_check"] = receipt("revert_test", **fields)
+    persist()
+    verdict = inspect_ticket_validation(335)
+    assert verdict["state"] == "failed"
+    assert verdict["stopped_at"] == "G2"
+    assert verdict["reason"] == reason
+
+
+def test_ancestry_failure_reports_that_the_candidate_is_outside_main(evidence):
+    _, packet, persist, receipt = evidence
+    packet["landed"]["ancestry"] = receipt(
+        "ancestry", result="fail", fix_commit=FIX, main_head=MAIN, is_ancestor=False,
+    )
+    persist()
+    verdict = inspect_ticket_validation(335)
+    assert verdict["state"] == "failed"
+    assert verdict["stopped_at"] == "G3"
+    assert verdict["reason"] == "The candidate is outside origin/main ancestry."
+
+
 def test_no_deploy_ticket_can_reach_qa_without_a_live_receipt(evidence):
     root, packet, persist, _ = evidence
     packet["contract"]["land_on"] = []
