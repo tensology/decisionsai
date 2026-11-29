@@ -1115,6 +1115,36 @@ def test_flushed_ticket_request_preserves_durable_telegram_source_identity(monke
     assert manager.sent == ["Ticket created"]
 
 
+def test_conversational_batch_handoff_keeps_source_identity(monkeypatch):
+    manager = DummyTelegramMessages()
+    manager.telegram_user_id = manager._telegram_batch_thread_id = 12345
+    manager._telegram_batch_buffer = [
+        ("What does that mean?", False, None, "text", 201),
+        ("The last response.", False, None, "text", 202),
+    ]
+    captured = {}
+
+    def ingest(intake):
+        captured["intake_uid"] = intake.intake_uid
+        return SimpleNamespace(handled=False)
+
+    def handoff(**kwargs):
+        captured["handoff"] = kwargs
+        return True
+
+    monkeypatch.setattr("distr.core.work_intake.get_work_intake_service", lambda: SimpleNamespace(ingest=ingest))
+    monkeypatch.setattr("distr.core.integrations.bus.get_integration_message_bus",
+                        lambda: SimpleNamespace(deliver_telegram_user_input=handoff))
+    manager._flush_telegram_batch()
+
+    assert captured["handoff"]["telegram_source"] == {
+        "thread_id": "12345",
+        "batch_id": _canonical_batch_source_message_id([201, 202]),
+        "message_ids": ["201", "202"],
+        "intake_uid": captured["intake_uid"],
+    }
+
+
 def _qt_telegram_messages():
     from PyQt6.QtCore import QCoreApplication, QObject
 
