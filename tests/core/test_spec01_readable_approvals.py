@@ -386,6 +386,41 @@ def test_canonical_draft_approval_cannot_run_batched_closed_or_old_lane_moves(tm
     assert queue.get_by_id("old-lane-move") is None
 
 
+def test_two_initiative_card_approvals_dispatch_only_once(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from distr.core.initiative import approval_notice, draft_execute
+    from distr.core.initiative.draft_queue import DraftEntry, DraftQueue
+
+    path = str(tmp_path / "drafts.json")
+    queue = DraftQueue(path)
+    now = datetime.now(tz=timezone.utc)
+    entry = DraftEntry(
+        id="fixture-card", action_type="workflow_start", description="Start fixture workflow", draft="",
+        reason="approval", created_at=now.isoformat(), expires_at=(now + timedelta(hours=2)).isoformat(),
+        execute_payload={"kind": "initiative_action", "action": {"action_type": "workflow_start"}},
+    )
+    assert queue.add(entry)
+    second_queue = DraftQueue(path)
+    executing, finish = Event(), Event()
+    calls = []
+
+    def execute(payload):
+        calls.append(payload)
+        executing.set()
+        assert finish.wait(3)
+
+    monkeypatch.setattr(approval_notice, "draft_stale_reason", lambda _: "")
+    monkeypatch.setattr(draft_execute, "run_execute_payload", execute)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(draft_execute.approve_draft_in_queue, queue, entry.id)
+        assert executing.wait(3)
+        second = pool.submit(draft_execute.approve_draft_in_queue, second_queue, entry.id)
+        finish.set()
+        assert first.result(3) is True and second.result(3) is False
+    assert calls == [entry.execute_payload]
+
+
 def test_two_proposals_decided_concurrently_dispatch_once_each(store, transports):
     from distr.core.initiative import pi_write_proposals as pw
 

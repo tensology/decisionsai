@@ -474,7 +474,7 @@ def _ticket_row(ticket: Any, lane_name: str, board: Any) -> dict[str, Any]:
 # is in flight, or the ticket already reached a terminal state. Re-proposing a
 # cancelled/completed ticket every cycle starves the rest of the work scan.
 _NON_RUNNABLE_WORKFLOW_STATUSES = frozenset({
-    "running", "waiting", "blocked",
+    "running", "waiting", "blocked", "queued", "paused", "interrupted", "initializing",
     "cancelled", "canceled", "completed", "complete", "done", "succeeded", "success",
 })
 _SMOKE_FIXTURE_MARKER = "[dai-smoke-loop-fixture]"
@@ -504,37 +504,21 @@ def _add_board_proposals(scan: dict[str, Any], board: dict[str, Any]) -> None:
     current_name = (board.get("source_lane") or "In Progress").strip()
     current = lane_by_name.get(current_name.lower()) or lane_by_name.get("current")
 
-    if backlog and backlog.get("tickets"):
-        candidates = (backlog.get("tickets") or [])[:3]
-        scan["proposals"].append({
-            "action_type": "ticket_lane_move",
-            "description": (
-                f"{board['name']} has {_count_phrase(len(backlog.get('tickets') or []), 'backlog item')} "
-                f"that should move into {current_name}."
-            ),
-            "payload": {
-                "board_id": board["id"],
-                "ticket_ids": [t["id"] for t in candidates],
-                "target_lane": current_name,
-                "source": "initiative_work_scan",
-                "confidence": 0.72,
-                "risk_level": "medium",
-            },
-        })
-
-    runnable = []
-    source_lane = current or backlog
-    for ticket in (source_lane or {}).get("tickets", []):
+    # Propose real dispatches directly. A lane change cannot stand in for starting a worker.
+    tickets = [
+        *((current or {}).get("tickets") or []),
+        *((backlog or {}).get("tickets") or []),
+    ]
+    for ticket in tickets:
         status = (ticket.get("workflow_status") or "").lower()
         if status in _NON_RUNNABLE_WORKFLOW_STATUSES:
             continue
         if ticket.get("send_to_cli") and ticket.get("linked_project_id"):
-            runnable.append(("project_cli_task", ticket))
+            action_type = "project_cli_task"
         elif ticket.get("linked_workflow_id"):
-            runnable.append(("workflow_start", ticket))
-
-    if runnable:
-        action_type, ticket = runnable[0]
+            action_type = "workflow_start"
+        else:
+            continue
         scan["proposals"].append({
             "action_type": action_type,
             "description": f"Ticket #{ticket['id']} on {board['name']} looks ready to execute: {ticket['title']}",
@@ -548,6 +532,7 @@ def _add_board_proposals(scan: dict[str, Any], board: dict[str, Any]) -> None:
                 "risk_level": "medium",
             },
         })
+        break
 
 
 def _scan_whatsapp(scan: dict[str, Any]) -> None:
