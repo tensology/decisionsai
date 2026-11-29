@@ -172,12 +172,14 @@ def move_ticket_to_delivery_lane(
     lane_name: str,
     *,
     reason: str = "delivery_lane_move",
+    raise_on_validation_failure: bool = False,
 ) -> bool:
     """Move a local ticket through the canonical human-visible lifecycle.
 
     DecisionsAI owns Backlog -> In Progress -> QA.  Complete is deliberately
     excluded: a human must accept QA and make that final move themselves.
-    Returns whether the ticket actually changed lanes.
+    Returns whether the ticket actually changed lanes. Set
+    raise_on_validation_failure when publishing the workflow verdict.
     """
     target_name = require_automation_lane(lane_name)
     if target_name not in {"In Progress", "QA"}:
@@ -194,7 +196,8 @@ def move_ticket_to_delivery_lane(
         legacy_source_names=("Scoped work", "To Do", "Current", "Queue", "Queued"),
     )
     target = lanes[target_name]
-    if int(ticket.lane_id) == int(target.id):
+    already_there = int(ticket.lane_id) == int(target.id)
+    if already_there and not raise_on_validation_failure:
         return False
     current_name = str(current_lane.name or "").strip()
     allowed_transitions = {
@@ -203,17 +206,25 @@ def move_ticket_to_delivery_lane(
         # A rejected QA result may be sent back through the workflow for rework.
         ("QA", "In Progress"),
     }
-    if (current_name, target_name) not in allowed_transitions:
+    if not already_there and (current_name, target_name) not in allowed_transitions:
         raise ValueError(
             f"Automation may not move a ticket from {current_name or 'an unknown lane'} "
             f"to {target_name}; expected Backlog → In Progress → QA"
         )
     from distr.core.kanban.validation import ValidationBlocked, require_validation_lane
 
+    project_id = ticket.linked_project_id
+    if project_id is None and target_name == "QA":
+        board = session.get(KanbanBoard, int(current_lane.board_id))
+        project_id = board.default_project_id if board else None
     try:
         require_validation_lane(ticket.id, target_name, previous_lane=current_name,
-                                board_id=current_lane.board_id, project_id=ticket.linked_project_id)
+                                board_id=current_lane.board_id, project_id=project_id)
     except ValidationBlocked:
+        if raise_on_validation_failure:
+            raise
+        return False
+    if already_there:
         return False
     max_position = (
         session.query(func.max(KanbanTicket.position))

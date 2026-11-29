@@ -1271,6 +1271,7 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
     previous_packets: List[str] = []
     approval_definition_changed = False
     ticket_lifecycle_committed = False
+    terminal_warning = ""
     try:
         with get_session() as db:
             run_rec = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).first()
@@ -1286,6 +1287,7 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
                     run_data = {}
                 if isinstance(run_data, dict):
                     approval_definition_changed = run_data.get("approval_definition_changed") is True
+                    terminal_warning = str(run_data.get("terminal_warning") or "").strip()
                     ticket_lifecycle_committed = (
                         "queue_handoff_pending" in run_data or run_data.get("queue_handoff_finished") is True
                     )
@@ -1345,6 +1347,8 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
         result_packet=result_packet,
     )
     run_result["session_id"] = workflow_id
+    if terminal_warning:
+        run_result["terminal_warning"] = terminal_warning
     if reply_outcome is not None:
         run_result['reply_delivery'] = reply_outcome
     try:
@@ -4426,27 +4430,6 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                 updated_packet["summary"] = str(run_data["terminal_warning"])
             run_data["result_packet"] = updated_packet
             run.run_data = json.dumps(run_data)
-        if status == "completed":
-            other_active_run = (
-                db.query(AutoWorkflowRun.id)
-                .filter(
-                    AutoWorkflowRun.workflow_id == run.workflow_id,
-                    AutoWorkflowRun.id != run.id,
-                    AutoWorkflowRun.status.in_(["running", "waiting"]),
-                )
-                .first()
-            )
-            if other_active_run is None:
-                # Branches that were not needed must not remain visually pending
-                # after a successful run (for example, a correction step after a
-                # clean independent review).
-                db.query(AutoWorkflowStep).filter(
-                    AutoWorkflowStep.workflow_id == run.workflow_id,
-                    AutoWorkflowStep.status.in_(["pending", "queued"]),
-                ).update(
-                    {AutoWorkflowStep.status: "skipped"},
-                    synchronize_session=False,
-                )
         # Publish terminal run state and its human-visible ticket lifecycle in
         # one transaction.  Previously the run became ``completed`` first and
         # the ticket moved to QA later in ``_finalize_terminal_run``. Pollers
@@ -4459,10 +4442,9 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                 KanbanTicket.id == int(ticket_id)
             ).first()
             if ticket:
-                ticket.workflow_status = status
                 if status == "completed":
                     from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
-                    from distr.core.workflow.reply_delivery import terminal_reply_scope
+                    from distr.core.kanban.validation import ValidationBlocked
 
                     current_lane = db.query(KanbanLane).filter(
                         KanbanLane.id == int(ticket.lane_id)
@@ -4472,7 +4454,26 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                     ).strip()
                     if current_lane_name not in {"In Progress", "QA"}:
                         move_ticket_to_delivery_lane(db, int(ticket_id), "In Progress")
-                    move_ticket_to_delivery_lane(db, int(ticket_id), "QA")
+                    try:
+                        move_ticket_to_delivery_lane(
+                            db, int(ticket_id), "QA", raise_on_validation_failure=True,
+                        )
+                    except ValidationBlocked as exc:
+                        status = "failed"
+                        warning = f"Independent verification stopped this run at {exc}"
+                        run_data["terminal_warning"] = warning
+                        updated_packet = _finalize_result_packet_for_terminal_run(
+                            run_data.get("result_packet") or {},
+                            run_id=run_id,
+                            status=status,
+                            risk_profile=risk_profile,
+                        )
+                        updated_packet["summary"] = warning
+                        run_data["result_packet"] = updated_packet
+                ticket.workflow_status = status
+                if status == "completed":
+                    from distr.core.workflow.reply_delivery import terminal_reply_scope
+
                     if isinstance(ticket, KanbanTicket):
                         run_data["terminal_reply_scope"] = terminal_reply_scope(db, ticket)
                     if (isinstance(ticket, KanbanTicket) and run.workflow is not None
@@ -4482,6 +4483,25 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                         if scope is not None and (board_id is None or board_id == scope["board_id"]):
                             run_data["queue_handoff_pending"] = scope
                             run.run_data = json.dumps(run_data)
+        if status == "completed":
+            other_active_run = (
+                db.query(AutoWorkflowRun.id)
+                .filter(
+                    AutoWorkflowRun.workflow_id == run.workflow_id,
+                    AutoWorkflowRun.id != run.id,
+                    AutoWorkflowRun.status.in_(["running", "waiting"]),
+                )
+                .first()
+            )
+            if other_active_run is None:
+                # A successful run may leave its conditional branches unused.
+                db.query(AutoWorkflowStep).filter(
+                    AutoWorkflowStep.workflow_id == run.workflow_id,
+                    AutoWorkflowStep.status.in_(["pending", "queued"]),
+                ).update(
+                    {AutoWorkflowStep.status: "skipped"},
+                    synchronize_session=False,
+                )
         run.status = status
         run.completed_at = None if auto_retry else utc_now_naive()
         if isinstance(run, AutoWorkflowRun) and status in {"completed", "failed", "cancelled"}:

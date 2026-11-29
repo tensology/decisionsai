@@ -119,7 +119,13 @@ class WorkflowAgentBridge:
         else:
             status_line = "I couldn't finish this one."
 
-        if success and not cancelled and isinstance(packet, dict) and packet.get("human_summary"):
+        if not (success or cancelled) and run_result.get("terminal_warning"):
+            from distr.core.chat_turns import redact_text
+
+            warning = redact_text(run_result["terminal_warning"], limit=1000, preserve_paths=True)
+            return f"{status_line}\n{warning}"
+
+        if success and not cancelled and packet.get("human_summary"):
             # This is the worker's public answer, not its execution transcript.
             # Keep the substantive result instead of replacing it with step status.
             from distr.core.chat_turns import redact_text
