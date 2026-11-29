@@ -51,3 +51,31 @@ def test_explicit_action_still_wins():
     tool = ModeControlTool(event_queue=queue)
     tool._run(action="ptt", text="switch to continuous")
     assert queue.events[-1][1] is False
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "Um, and then all of a sudden it actually just goes back to being continuous mode",
+        "Push to talk mode instead of hands-on mode. Go check the conversational history",
+        "Please don't switch to continuous mode",
+        "Why does it switch to PTT mode?",
+    ],
+)
+def test_mode_mentions_do_not_switch_even_if_model_supplies_an_action(report):
+    from distr.core.agent.services.llm.fast_action_detector import detect_fast_action
+
+    queue = _Queue()
+    tool = ModeControlTool(event_queue=queue)
+    tool._run(action="ptt", text="switch to PTT", last_user_message=report)
+
+    assert not queue.events
+    assert detect_fast_action(report).tool_name != "mode_control"
+
+
+def test_user_target_beats_conflicting_model_action():
+    queue = _Queue()
+    tool = ModeControlTool(event_queue=queue)
+    tool._run(action="ptt", last_user_message="Please keep it in continuous mode")
+
+    assert queue.events == [("hands_free_mode_changed", True)]

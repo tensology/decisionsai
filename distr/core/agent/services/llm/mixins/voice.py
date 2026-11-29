@@ -290,7 +290,7 @@ class VoiceDictationMixin:
             self.set_hands_free(False)
             if self.event_queue:
                 try:
-                    self.event_queue.put(('hands_free_mode_changed', {'enabled': False}), block=False)
+                    self.event_queue.put(('hands_free_mode_changed', {'enabled': False, 'dictation': True}), block=False)
                 except Exception as e:
                     logger.debug("Error emitting hands_free_mode_changed: %s", e)
 
@@ -368,12 +368,12 @@ class VoiceDictationMixin:
             except Exception as e:
                 logger.debug("Error emitting set_dictating: %s", e)
 
-        if self._hands_free_before_dictation and self._is_listening:
+        if self._hands_free_before_dictation:
             logger.info("Dictation: Restoring hands-free mode after dictation")
             self.set_hands_free(True)
             if self.event_queue:
                 try:
-                    self.event_queue.put(('hands_free_mode_changed', {'enabled': True}), block=False)
+                    self.event_queue.put(('hands_free_mode_changed', {'enabled': True, 'dictation': True}), block=False)
                 except Exception as e:
                     logger.debug("Error emitting hands_free_mode_changed: %s", e)
 

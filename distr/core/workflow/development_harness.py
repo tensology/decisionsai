@@ -1622,10 +1622,19 @@ def _direct_job_can_start(chat_id, job_id, expected_scope, board_id):
         root = db.get(Chat, chat_id)
         if root is None or root.parent_id is not None:
             return False
-        execution = development_thread_metadata(root).get("execution") or {}
+        metadata = development_thread_metadata(root)
+        execution = metadata.get("execution") or {}
         if execution.get("job_id") != job_id or execution.get("status") not in ACTIVE_EXECUTION_STATUSES:
             return False
         _require_direct_dispatch_scope(db, root, expected_scope, board_id)
+        if metadata.get("worktree") is not None:
+            from distr.core.workflow.development_worktree import resolve_development_worktree
+
+            project = db.get(Project, root.project_id)
+            try:
+                resolve_development_worktree(project.folder_location if project else None, metadata["worktree"])
+            except ValueError as exc:
+                raise DevelopmentScopeChanged(str(exc)) from exc
         return True
 
 
@@ -1645,6 +1654,13 @@ def _project_and_scope(chat_id: int) -> tuple[Any, dict[str, Any], int | None, i
         title = root.title or "Development"
         if project is not None:
             configured_folder = str(project.folder_location or "").strip()
+            if metadata.get("worktree") is not None:
+                from distr.core.workflow.development_worktree import resolve_development_worktree
+
+                try:
+                    configured_folder = resolve_development_worktree(configured_folder, metadata["worktree"])
+                except ValueError as exc:
+                    raise DevelopmentScopeChanged("The thread's Git worktree is unavailable or changed.") from exc
             folder = Path(configured_folder).expanduser() if configured_folder else _organized_work_folder(project.name or title)
             if configured_folder and not folder.is_dir():
                 raise ValueError("The linked project folder is unavailable.")
@@ -2817,7 +2833,8 @@ async def _run_execution(
                     "(no test or build tooling ran, and the browser check is off or unused)."
                 ),
             }
-        if success and not waiting and change_expected and verification['status'] not in {'passed', 'skipped'}:
+        if (success and not waiting and (change_expected or audit_only or verification['required'])
+                and verification['status'] not in {'passed', 'skipped'}):
             status = 'blocked'
             success = False
             error = 'Required verification has not passed. Inspect the recorded checks and rerun them.'
@@ -3357,6 +3374,11 @@ def dispatch_development_prompt(
         skill_recommendation = ""
     selected_route = _route(project, metadata, assessment, board_id=board_id)
     backend, model, adapter_options, complexity = selected_route
+    if metadata.get("worktree") is not None:
+        from distr.core.project_cli_backends.ide_handoff import is_ide_backend
+
+        if is_ide_backend(backend):
+            raise DevelopmentExecutionBusy("A separate Git worktree requires a direct CLI backend.")
     folder = str(project.folder_location or "")
     git_status_before = previous.get("git_status_before") if recovery else _git_status_snapshot(folder)
     git_untracked_before = previous.get("git_untracked_before") if recovery else _git_untracked_fingerprints(folder, git_status_before)

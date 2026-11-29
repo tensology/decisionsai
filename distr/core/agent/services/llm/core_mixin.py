@@ -2474,16 +2474,18 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
                     logger.warning("Could not verify chat provider: %s", e)
 
         from distr.core.agent.services.llm.bulk_instruction import should_bypass_fast_action_detection
+        from distr.core.human_engagement import desktop_conversation_reference, remote_user_reply_text
 
+        original_text = remote_user_reply_text(text) if text.startswith("[Conversation reference]\n") else text
         self._bypass_fast_actions_for_turn = bool(
-            skip_user_persist or should_bypass_fast_action_detection(text)
+            skip_user_persist or original_text != text or should_bypass_fast_action_detection(text)
         )
-        self._ensure_user_message_persisted(text, skip=skip_user_persist)
+        self._ensure_user_message_persisted(original_text, skip=skip_user_persist)
         if not skip_user_persist and not getattr(self, "_is_automation_turn", False):
             try:
                 from distr.core.agent.memory_capture import capture as _capture_memory
 
-                _capture_memory(text, chat_id=requested_chat_id or getattr(self, "current_chat_id", None))
+                _capture_memory(original_text, chat_id=requested_chat_id or getattr(self, "current_chat_id", None))
             except Exception:
                 logger.debug("Memory capture skipped", exc_info=True)
 
@@ -2496,7 +2498,7 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
         from distr.core.agent.services.llm.bulk_instruction import augment_bulk_instruction
 
         user_message_content = augment_bulk_instruction(
-            text,
+            desktop_conversation_reference(text) if not is_telegram and not external_surface else text,
             source="telegram" if is_telegram else "chat",
         )
         if isinstance(user_message_content, str):
@@ -2994,13 +2996,15 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
             # Normal LLM generation
             self._ensure_user_message_persisted(text)
             # Inject clipboard content if the user is asking about it
-            user_content = text
+            from distr.core.human_engagement import desktop_conversation_reference
+
+            user_content = desktop_conversation_reference(text)
             try:
                 from distr.core.agent.services.llm.tool_routing import should_inject_clipboard, get_clipboard_content_fast
                 if should_inject_clipboard(text):
                     clipboard = get_clipboard_content_fast()
                     if clipboard and clipboard.strip():
-                        user_content = f"{text}\n\n[Clipboard content:\n{clipboard.strip()[:4000]}]"
+                        user_content = f"{user_content}\n\n[Clipboard content:\n{clipboard.strip()[:4000]}]"
             except Exception:
                 pass
             self._messages.append({"role": "user", "content": user_content})

@@ -1,7 +1,8 @@
 """Workflow execution HTTP boundary. Existing URLs remain compatible."""
-from fastapi import BackgroundTasks, Request
+from fastapi import BackgroundTasks, Depends, Request
 from fastapi.responses import JSONResponse
 from distr.gui.web.pagination import clamp_limit
+from distr.gui.web.security import require_internal_token_dependency
 from typing import Optional
 import json
 import time
@@ -9,11 +10,35 @@ import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
-from .models import CodexBridgeEventRequest, UiFeedbackRequest, WorkflowTicketGroupRunRequest
+from .models import OperatorControlRequest, CodexBridgeEventRequest, UiFeedbackRequest, WorkflowTicketGroupRunRequest
 from ._workflow_support import _is_audit_workflow, _needs_input_context_and_spoken, _workflow_error_payload, _workflow_feedback_message
 
 
 def register_routes(router, templates):
+    @router.get("/workflows/{workflow_id}/runs/{run_id}/control",
+                dependencies=[Depends(require_internal_token_dependency)])
+    async def operator_run_status(workflow_id: int, run_id: int):
+        from distr.core.workflow.run_control import status
+
+        try:
+            return await asyncio.to_thread(status, workflow_id, run_id)
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    @router.post("/workflows/{workflow_id}/runs/{run_id}/control",
+                 dependencies=[Depends(require_internal_token_dependency)])
+    async def operator_run_action(workflow_id: int, run_id: int, data: OperatorControlRequest):
+        from distr.core.workflow.run_control import apply_run_action
+
+        if data.action == "cancel" and not data.confirmed:
+            return JSONResponse({"detail": "Confirm the exact run cancellation first."}, status_code=409)
+        try:
+            return await asyncio.to_thread(
+                apply_run_action, workflow_id, run_id, data.action, actor="local operator", reason=data.reason,
+            )
+        except (ValueError, LookupError) as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404 if isinstance(exc, LookupError) else 409)
+
     @router.get("/workflows/orchestrator-setup")
     async def get_orchestrator_setup():
         """Return Orchestrator readiness and Complexity routing for workflow onboarding."""

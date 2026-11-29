@@ -617,9 +617,10 @@ def _cancel_linked_execution_sessions(
     return [int(execution.id) for execution in sessions]
 
 
-def _reconcile_terminal_execution_sessions(db: Any) -> List[int]:
+def _reconcile_terminal_execution_sessions(db: Any, *, standalone_reports: list | None = None) -> List[int]:
     """Cancel active provider rows whose owning workflow is terminal or missing."""
     from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
+    from distr.core.kanban.project_execution import record_standalone_interruption
 
     terminal_run_statuses = {"completed", "failed", "cancelled"}
     completed_at = utc_now_naive()
@@ -645,6 +646,10 @@ def _reconcile_terminal_execution_sessions(db: Any) -> List[int]:
             if terminal_owner
             else "Standalone provider session was interrupted by app restart."
         )
+        if standalone_worker:
+            report = record_standalone_interruption(db, execution, reason, completed_at)
+            if report and standalone_reports is not None:
+                standalone_reports.append(report)
         execution.status = "interrupted" if native_interruption else "cancelled"
         execution.error = reason
         execution.updated_at = completed_at
@@ -678,6 +683,11 @@ def _cleanup_orphaned_runs_on_startup() -> None:
     Provider rows whose owner is terminal or missing must never remain visible
     as queued/running/waiting forever.
     """
+    from distr.core.workflow.run_control import publish_incomplete, record_incomplete
+    from distr.core.kanban.project_execution import publish_direct_stop
+
+    reports = []
+    standalone_reports = []
     with get_session() as db:
         orphans = (
             db.query(AutoWorkflowRun)
@@ -806,7 +816,9 @@ def _cleanup_orphaned_runs_on_startup() -> None:
                     }),
                 ))
                 recovered_execution_ids.append(int(execution.id))
-        reconciled_ids = _reconcile_terminal_execution_sessions(db)
+        reconciled_ids = _reconcile_terminal_execution_sessions(db, standalone_reports=standalone_reports)
+        for run in orphans:
+            reports.append(record_incomplete(db, run, "interrupted", "The app restarted before the run finished."))
         db.commit()
         all_execution_ids = sorted(set(execution_ids + recovered_execution_ids + reconciled_ids))
         if orphan_ids or recoverable_ids or all_execution_ids:
@@ -819,6 +831,11 @@ def _cleanup_orphaned_runs_on_startup() -> None:
                 recoverable_ids,
                 all_execution_ids,
             )
+
+    for report in reports:
+        publish_incomplete(report)
+    for report in standalone_reports:
+        publish_direct_stop(report)
 
 
 def _saved_queued_ide_report(db, run, data):
@@ -1424,6 +1441,7 @@ def _publish_saved_workflow_turn(run_id: int, resume_queue: bool = False) -> Non
 
 
 def _recover_terminal_receipt(run_id: int, workflow_id: int, status: str, resume_queue: bool) -> None:
+    _finalize_operator_control(run_id, status)
     # The local approval endpoint may still be starting. Retry only a review
     # without a durable request, never a claimed or unconfirmed delivery.
     for delay in (0, 0.25, 1):
@@ -1440,8 +1458,18 @@ def _recover_terminal_receipt(run_id: int, workflow_id: int, status: str, resume
         _complete_ticket_queue_handoff(run_id, workflow_id)
 
 
+def _finalize_operator_control(run_id: int, status: str) -> None:
+    try:
+        from distr.core.workflow.run_control import finalize_run_control
+
+        finalize_run_control(run_id, status)
+    except Exception:
+        logger.exception("Could not save workflow stop report for run %s", run_id)
+
+
 def _finalize_terminal_run(run_id: int, workflow_id: int, status: str) -> None:
     """Clean up resources and notify the bridge when a run reaches terminal status."""
+    _finalize_operator_control(run_id, status)
     _cleanup_run(run_id)
     run_result, chat_id, turn_id, approval_definition_changed, ticket_lifecycle_committed = (
         _record_terminal_receipt(run_id, workflow_id, status)
@@ -3102,7 +3130,7 @@ def execute_step(step_id: int, isolated: bool = False) -> Dict[str, Any]:
 
 
 def cancel_run(run_id: int, *, workflow_id: Optional[int] = None, expected_checkpoint: dict | None = None,
-               expected_chat_id: int | None = None) -> bool:
+               expected_chat_id: int | None = None, control_audit: dict | None = None) -> bool:
     """Cancel an active workflow run, optionally bound to its workflow."""
     active_execution_info = None
     with get_session() as db:
@@ -3127,6 +3155,8 @@ def cancel_run(run_id: int, *, workflow_id: Optional[int] = None, expected_check
                 if data.get('waiting_kind') == 'restart_recovery' and restart_owner_block_reason(db, run, data):
                     return False
                 data["terminal_receipt_pending"] = "cancelled"
+                if control_audit is not None:
+                    data.setdefault("operator_audit", []).append(control_audit)
                 run.run_data = json.dumps(data)
         run.status = "cancelled"
         run.completed_at = utc_now_naive()
@@ -4671,6 +4701,11 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
 
     def run_in_workflow(self, step_id: int, run_id: int) -> Dict[str, Any]:
         """Execute step within a workflow run, then hand off to StepRouter."""
+        from distr.core.workflow.run_control import hold_before_step
+
+        paused = hold_before_step(run_id, step_id)
+        if paused is not None:
+            return paused
         from distr.core.planning.prerequisites import PlanPrerequisiteError, require_plan_prerequisites
         approved_step = None
         definition_changed = False

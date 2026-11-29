@@ -646,6 +646,16 @@ def _apply_mode_vad_params(session):
 
 def _cmd_set_hands_free(session, params):
     enabled = params.get('enabled', False)
+    llm = getattr(session, 'llm_service', None)
+    if params.get('dictation'):
+        # The worker may already have finished dictation or started another one
+        # by the time the temporary mode event returns from the GUI process.
+        if llm is None or llm._is_hands_free != enabled:
+            return
+    elif llm is not None and getattr(llm, '_is_dictating', False) is True:
+        llm._hands_free_before_dictation = enabled
+        return
+
     clear_pending_restore = bool(params.get('clear_pending_restore', False))
     old_value = session.is_hands_free
     session.is_hands_free = enabled
@@ -977,6 +987,10 @@ def _discard_chat_voice_capture(session, previous_chat_id):
         llm._voice_capture_pending = False
         llm._last_ptt_transcription_text = None
         llm._stop_dictation()
+        # Carry a restored mode into a replacement LLM before the event can
+        # round-trip through the GUI and reach the new service.
+        if getattr(llm, '_is_hands_free', False) is True and not session.is_hands_free:
+            _cmd_set_hands_free(session, {"enabled": True, "dictation": True})
         if previous_chat_id and (was_capturing or had_pending_transcript):
             llm._notify_transcription_progress(previous_chat_id, "", done=True, discard_live_preview=True)
     tts = getattr(session, 'tts_service', None)
@@ -1301,6 +1315,7 @@ def _cmd_interrupt_tts(session, params):
 
     # Drop any queued direct read-alouds (e.g. About "Read about" pressed many
     # times): they otherwise keep speaking after the user hit stop.
+    session._direct_tts_stop_generation = getattr(session, '_direct_tts_stop_generation', 0) + 1
     direct_queue = getattr(session, '_direct_tts_queue', None)
     if direct_queue is not None:
         try:
@@ -1423,8 +1438,18 @@ async def _direct_tts_worker(session, queue):
     """Play direct-speech requests serially in arrival order."""
     while True:
         speak_request = await queue.get()
+        stop_generation = getattr(session, '_direct_tts_stop_generation', 0)
         try:
-            await speak_request()
+            while stop_generation == getattr(session, '_direct_tts_stop_generation', 0):
+                llm = getattr(session, 'llm_service', None)
+                if not (
+                    getattr(session, 'is_dictating', False)
+                    or getattr(llm, '_is_dictating', False)
+                    or getattr(llm, '_dictation_release_pending', False)
+                ):
+                    await speak_request()
+                    break
+                await asyncio.sleep(0.05)
         finally:
             queue.task_done()
 
