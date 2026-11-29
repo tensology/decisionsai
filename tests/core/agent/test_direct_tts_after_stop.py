@@ -117,3 +117,35 @@ def test_reset_helper_reports_previous_state(monkeypatch):
     before = ch._reset_stop_state_for_direct_tts(session, "t1")
     assert before == {"tts_cancelled": True, "transport_state": "PLAYING", "force_silence": True, "pipeline_cut": True}
     assert (tts._cancelled, out._force_silence, out._pipeline_cut) == (False, False, False)
+
+
+def test_direct_speech_waits_through_dictation_capture_and_transcription():
+    from distr.core.agent.command_handler import _direct_tts_worker
+
+    async def exercise():
+        spoken = []
+        queue = asyncio.Queue()
+        llm = SimpleNamespace(_is_dictating=True, _dictation_release_pending=False)
+        session = SimpleNamespace(is_dictating=True, llm_service=llm)
+
+        async def speak():
+            spoken.append("Incoming notification")
+
+        await queue.put(speak)
+        worker = asyncio.create_task(_direct_tts_worker(session, queue))
+        try:
+            await asyncio.sleep(0)
+            assert not spoken
+            session.is_dictating = False
+            llm._dictation_release_pending = True
+            await asyncio.sleep(0.08)
+            assert not spoken
+            llm._is_dictating = False
+            llm._dictation_release_pending = False
+            await asyncio.wait_for(queue.join(), timeout=1)
+            assert spoken == ["Incoming notification"]
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+    asyncio.run(exercise())

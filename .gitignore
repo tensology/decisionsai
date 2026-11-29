@@ -94,6 +94,11 @@ distr/core/agent/models/
 playground/
 scripts/*
 !scripts/
+!scripts/enforce_1_ancestry.py
+!scripts/enforce_2_literals.py
+!scripts/enforce_3_revert_test.py
+!scripts/enforce_4_live_deploy.py
+!scripts/enforce_5_claims.py
 !scripts/harness_live_proof.py
 !scripts/benchmark_complex_models.py
 !scripts/benchmark_glimmer_ui.py

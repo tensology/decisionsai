@@ -237,6 +237,25 @@ def test_read_only_workspace_snapshot_ignores_only_configured_runtime_db(tmp_pat
     assert delta["modified"] == ["db/schema.sql"]
 
 
+def test_read_only_workspace_snapshot_ignores_git_ignored_runtime_logs_only(tmp_path):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("logs/\n", encoding="utf-8")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    runtime_log = logs / "django.log"
+    tracked_log = logs / "example.log"
+    runtime_log.write_text("before", encoding="utf-8")
+    tracked_log.write_text("before", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-f", "logs/example.log"], check=True)
+    before = _workspace_state_snapshot(str(tmp_path))
+    runtime_log.write_text("runtime output grew", encoding="utf-8")
+    tracked_log.write_text("tracked fixture changed", encoding="utf-8")
+
+    assert _workspace_state_delta(before, _workspace_state_snapshot(str(tmp_path)))["modified"] == ["logs/example.log"]
+
+
 def test_read_only_workspace_snapshot_ignores_decisions_memory_but_not_product_code(tmp_path):
     decisions_memory = tmp_path / ".decisions" / "memory"
     decisions_memory.mkdir(parents=True)

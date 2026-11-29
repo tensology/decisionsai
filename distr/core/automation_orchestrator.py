@@ -347,18 +347,6 @@ def ensure_automation_thread(automation: dict[str, Any]) -> int:
             if root is not None:
                 root.title = title
                 root.project_id = int(project_id) if project_id is not None else None
-                config = automation.get("action_config") if isinstance(automation.get("action_config"), dict) else {}
-                provider = str(config.get("model_provider") or config.get("provider") or "").strip().lower()
-                model = str(config.get("model") or config.get("model_name") or "").strip()
-                if str(config.get("cli_route_mode") or "").strip().lower() == "inherit":
-                    provider, model = "", ""  # automodel: "Inherit global" drops legacy imported pins
-                root.provider = provider or None
-                root.model_name = model or None
-                root.route_mode = (
-                    "manual"
-                    if provider and model and not bool(config.get("adaptive_model_routing", False))
-                    else "auto"
-                )
                 session.commit()
         mark_development_thread(
             chat_id,
@@ -372,16 +360,24 @@ def ensure_automation_thread(automation: dict[str, Any]) -> int:
     with get_session() as session:
         root = session.get(Chat, int(chat_id))
         config = automation.get("action_config") if isinstance(automation.get("action_config"), dict) else {}
-        provider = str(config.get("model_provider") or config.get("provider") or "").strip().lower()
-        model = str(config.get("model") or config.get("model_name") or "").strip()
-        if str(config.get("cli_route_mode") or "").strip().lower() == "inherit":
-            provider, model = "", ""  # automodel: "Inherit global" drops legacy imported pins
+        from distr.core.automation.model_route import resolve_automation_route
+        from distr.core.settings import load_settings_from_db
+
+        route, route_source = resolve_automation_route(config, load_settings_from_db())
+        inherited = str(config.get("cli_route_mode") or "").strip().lower() == "inherit"
+        provider = str(
+            route.get("model_provider") or ("" if inherited else config.get("model_provider") or config.get("provider")) or ""
+        ).strip().lower()
+        model = str(
+            route.get("model") or ("" if inherited else config.get("model") or config.get("model_name")) or ""
+        ).strip()
         if root is not None:
             root.provider = provider or None
-            root.model_name = model or None
+            root.model_name = model if model and model != "auto" else None
             root.route_mode = (
                 "manual"
-                if provider and model and not bool(config.get("adaptive_model_routing", False))
+                if provider and root.model_name and route_source != "automation_global_default"
+                and not bool(config.get("adaptive_model_routing", False))
                 else "auto"
             )
             params = _chat_params(root.params)

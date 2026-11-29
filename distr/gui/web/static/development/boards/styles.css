@@ -192,3 +192,16 @@ button.kanban-run-status:focus-visible { box-shadow: 0 0 0 1px var(--studio-acce
 @media (prefers-reduced-motion: reduce) {
     .development-kanban-list-description.marquee .development-kanban-list-description-track { animation: none !important; }
 }
+
+.kanban-run-incomplete {
+    display: inline-block;
+    margin-inline-start: 4px;
+    padding: 3px 6px;
+    border: 0;
+    border-radius: 4px;
+    background: var(--studio-raised-2);
+    flex-shrink: 0;
+    color: var(--studio-text);
+    font-size: 11px;
+    font-weight: 600;
+}

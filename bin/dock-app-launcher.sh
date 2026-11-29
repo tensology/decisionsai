@@ -7,8 +7,14 @@ set -u
 # (x86_64). That arch preference is inherited down the process tree, so Pi's
 # /bin/sh children run git/xcrun as x86_64 and fail with "unable to load
 # libxcrun ... need 'x86_64'". Re-exec natively once before anything else.
-if [ "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null)" = "1" ] && [ -z "${DECISIONS_ARM64_REEXEC:-}" ]; then
-    export DECISIONS_ARM64_REEXEC=1
+if [ "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null)" = "1" ]; then
+    if [ "${DECISIONS_ARM64_REEXEC_PID:-}" = "$$" ]; then
+        echo "DecisionsAI could not relaunch as arm64." >&2
+        exit 1
+    fi
+    # An app restart may inherit the previous launcher's environment. A marker
+    # belongs only to the current process, whose PID survives exec.
+    export DECISIONS_ARM64_REEXEC_PID=$$
     exec /usr/bin/arch -arm64 /bin/bash "$0" "$@"
 fi
 

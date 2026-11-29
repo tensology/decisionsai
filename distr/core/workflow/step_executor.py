@@ -1940,6 +1940,7 @@ class StepExecutorMixin:
                     HarnessStatus,
                     dispatch_harness,
                 )
+                from distr.core.project_cli_backends.registry import OneShotCliBackend, PiBackend, get_backend
                 from distr.core.project_cli_backends.timing import resolve_worker_timing
 
                 configured_timeout = int(config.get("timeout_seconds", 900) or 900)
@@ -1953,7 +1954,12 @@ class StepExecutorMixin:
                     # outer guard uses the conservative cold/unknown ceiling.
                     model_loaded=None,
                 )
-                timeout_seconds = timing.timeout_seconds + 30
+                progress_managed = (
+                    isinstance(get_backend(context.backend_id), (PiBackend, OneShotCliBackend))
+                    and bool(context.ticket_id or context.origin in {"development", "workflow"})
+                    and (context.adapter_options or {}).get("bounded_automation") != "email_action_items"
+                )
+                timeout_seconds = None if progress_managed else timing.timeout_seconds + 30
                 if run_id is not None and "_approved_workflow_revision" in step_data:
                     from distr.core.workflow.dispatcher import _recheck_approved_step_dispatch
 
@@ -1993,12 +1999,8 @@ class StepExecutorMixin:
             def _threaded_run_task():
                 def _thread_runner():
                     return asyncio.run(_run_task())
-                timeout_seconds = int(config.get("timeout_seconds", 900) or 900)
-                max_attempts = 1  # configured harness only; no failover retry
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    return pool.submit(_thread_runner).result(
-                        timeout=(timeout_seconds * max_attempts) + 30
-                    )
+                    return pool.submit(_thread_runner).result()
 
             # asyncio.run() cannot be called from within a running event loop
             # (e.g. FastAPI/tests). Detect that case before constructing the

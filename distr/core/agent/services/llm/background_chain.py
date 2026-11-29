@@ -35,10 +35,8 @@ logger = logging.getLogger(__name__)
 class BackgroundChainRunner:
     """Runs a multi-step tool chain in the background, isolated from the main conversation."""
 
-    MAX_ROUNDS = 10
-
     def __init__(self, service, messages_snapshot: list, tools_list: list,
-                 chat_id: Optional[int] = None, event_queue=None):
+                 chat_id: Optional[int] = None, event_queue=None, *, max_tool_rounds: int | None = None):
         """
         Args:
             service: The LLM service instance (for tool access, API calls, etc.)
@@ -55,6 +53,7 @@ class BackgroundChainRunner:
         self.task: Optional[asyncio.Task] = None
         self.cancelled = False
         self._round_num = 0
+        self.max_tool_rounds = max_tool_rounds
 
     async def run(self, initial_content: str, initial_tool_results: list):
         """Execute the chain starting from round 2 (round 1 already ran inline).
@@ -64,18 +63,25 @@ class BackgroundChainRunner:
             initial_tool_results: List of tool result messages from round 1
         """
         self._round_num = 1  # Round 1 was inline
+        from distr.core.agent.loop_guard import record_round_limit
+        from distr.core.chat_turns import resolve_active_chat_turn_row_id
+        from distr.core.workflow.run_limits import run_limits_for_chat
+
+        cap = self.max_tool_rounds
+        if cap is None:
+            cap = (await asyncio.to_thread(run_limits_for_chat, self.chat_id)).tool_rounds
+        turn_id = await asyncio.to_thread(resolve_active_chat_turn_row_id, self.chat_id) if self.chat_id else None
 
         # Tool results from round 1 are already in self.messages
         full_content = initial_content or ""
 
         logger.info("BackgroundChain: Starting (round 1 was inline, resuming from round 2)")
 
-        while self._round_num < self.MAX_ROUNDS and not self.cancelled:
-            self._round_num += 1
-            logger.info("BackgroundChain: Round %d/%d", self._round_num, self.MAX_ROUNDS)
-
+        while not self.cancelled:
             # Feed tool results back to LLM
             follow_up_content, follow_up_tool_calls = await self._process_follow_up()
+            if self.cancelled:
+                return
 
             full_content = follow_up_content or ""
 
@@ -88,6 +94,16 @@ class BackgroundChainRunner:
             if not follow_up_tool_calls and not full_content:
                 await self._announce_result("Done")
                 return
+
+            if self._round_num >= cap:
+                names = [str((call.get("function") or {}).get("name") or "") for call in follow_up_tool_calls]
+                notice = await asyncio.to_thread(record_round_limit, self.chat_id if turn_id else None,
+                                                 cap, names, turn_id=turn_id)
+                await self._announce_result(notice)
+                return
+
+            self._round_num += 1
+            logger.info("BackgroundChain: Round %d/%d", self._round_num, cap)
 
             # Execute the next round of tool calls
             self.messages.append({
@@ -105,14 +121,6 @@ class BackgroundChainRunner:
             # tool results are already appended in _execute_tools
             full_content = ""
             # Loop continues...
-
-        # Hit MAX_ROUNDS or cancelled
-        if self._round_num >= self.MAX_ROUNDS:
-            logger.warning("BackgroundChain: Hit MAX_ROUNDS (%d)", self.MAX_ROUNDS)
-            await self._announce_result(
-                "I paused this work after reaching the tool-round safety limit. "
-                "The completed tool results are saved, but the request is not finished; tell me to continue and I will resume from them."
-            )
 
     async def _process_follow_up(self):
         """Make a follow-up LLM call with tool results. Returns (content, tool_calls)."""

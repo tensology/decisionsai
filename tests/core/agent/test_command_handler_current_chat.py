@@ -260,6 +260,35 @@ def test_explicit_hands_free_disable_clears_worker_dictation_restore():
     session.tts_service.set_hands_free.assert_called_once_with(False)
 
 
+def test_explicit_mode_changes_during_dictation_update_the_restore_preference():
+    llm_service = MagicMock()
+    llm_service._is_dictating = True
+    llm_service._is_hands_free = False
+    session = SimpleNamespace(
+        is_hands_free=False, llm_service=llm_service, stt_service=MagicMock(), logger=MagicMock(),
+    )
+
+    command_handler._cmd_set_hands_free(session, {"enabled": True})
+    assert llm_service._hands_free_before_dictation is True
+    command_handler._cmd_set_hands_free(session, {"enabled": False, "clear_pending_restore": True})
+    assert llm_service._hands_free_before_dictation is False
+    session.stt_service.set_hands_free.assert_not_called()
+
+
+def test_stale_dictation_mode_event_does_not_change_worker_capture():
+    session = SimpleNamespace(
+        is_hands_free=True,
+        llm_service=SimpleNamespace(_is_hands_free=True),
+        stt_service=MagicMock(),
+        logger=MagicMock(),
+    )
+
+    command_handler._cmd_set_hands_free(session, {"enabled": False, "dictation": True})
+
+    assert session.is_hands_free is True
+    session.stt_service.set_hands_free.assert_not_called()
+
+
 def test_process_text_input_hot_swaps_requested_chat_before_appending(monkeypatch):
     monkeypatch.setattr(command_handler, "_chat_id_exists_for_input", lambda chat_id: True)
     hot_swap = MagicMock()

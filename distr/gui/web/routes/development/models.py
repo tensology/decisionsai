@@ -1,6 +1,12 @@
 """Request contracts retained by the Development HTTP API."""
 from pydantic import BaseModel, Field
 from typing import Optional, List
+class OperatorControlRequest(BaseModel):
+    action: str
+    reason: str = Field(min_length=1, max_length=500)
+    confirmed: bool = False
+
+
 class WorkflowCreateRequest(BaseModel):
     name: str = "Untitled Workflow"
     description: str = ""
@@ -151,6 +157,7 @@ class StudioTaskCreateRequest(BaseModel):
     skill_ids: Optional[List[str]] = None
     use_playwright: bool = False
     skip_human_checkpoints: bool = False
+    worktree_path: Optional[str] = Field(default=None, max_length=4096)
 
 
 class StudioRoutingAssessmentRequest(BaseModel):
@@ -178,7 +185,7 @@ class StudioCommandRequest(BaseModel):
     source_ref: str = ""
     command_type: str = "instruction"
     metadata: Optional[dict] = None
-    expected_scope: tuple[int, str, str, int | None, str] | None = None
+    expected_scope: tuple[int, str, str, int | None, str] | tuple[int, str, str, int | None, str, str, str] | None = None
 
 
 class StudioCommandUpdateRequest(BaseModel):
@@ -193,7 +200,7 @@ class StudioFollowupRequest(BaseModel):
     content: str = Field(min_length=1, max_length=48000)
     submission_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     expected_project_id: Optional[int] = Field(gt=0)
-    expected_scope: tuple[int, str, str, int | None, str] | None = None
+    expected_scope: tuple[int, str, str, int | None, str] | tuple[int, str, str, int | None, str, str, str] | None = None
     expected_thread_identity: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 

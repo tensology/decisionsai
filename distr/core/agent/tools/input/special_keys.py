@@ -295,13 +295,17 @@ class SpecialKeyTool(BaseTool):
             elif after_press_text.startswith("page down"):
                 after_press = "pagedown"
             else:
-                after_press = after_press_text.split()[0]
+                after_press = next(iter(after_press_text.split()), "")
+                if len(after_press) > 1:
+                    after_press = after_press.rstrip(".,!?;:")
             if resolve_key(after_press):
                 return after_press
         
         # "hit <key>" pattern
         if "hit " in text_lower:
-            after_hit = text_lower.split("hit ", 1)[1].strip().split()[0]
+            after_hit = next(iter(text_lower.split("hit ", 1)[1].split()), "")
+            if len(after_hit) > 1:
+                after_hit = after_hit.rstrip(".,!?;:")
             if resolve_key(after_hit):
                 return after_hit
         

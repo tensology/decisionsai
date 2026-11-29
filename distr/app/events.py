@@ -290,7 +290,14 @@ class EventHandlerMixin:
             enabled = bool(data.get('enabled', False))
             self._send_command_to_agent('set_dictating', {'enabled': enabled})
         elif event == 'hands_free_mode_changed':
-            signal_manager.hands_free_mode_changed.emit(data.get('enabled', False))
+            enabled = bool(data.get('enabled', False))
+            if data.get('dictation'):
+                self._send_command_to_agent('set_hands_free', {'enabled': enabled, 'dictation': True})
+            elif getattr(self, 'oracle_window', None):
+                if enabled:
+                    self.oracle_window.enable_hands_free()
+                else:
+                    self.oracle_window.disable_hands_free(clear_pending_restore=True)
 
     # ------------------------------------------------------------------
     # TTS / player

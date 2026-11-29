@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _READ_NAMES = {
     "read", "read_file", "grep", "ls", "find", "glob", "search", "cat", "view", "list_dir",
@@ -117,9 +120,27 @@ def round_cap_notice(rounds: int, pending_tools: list[str] | None = None) -> str
     pending = ", ".join(sorted({t for t in (pending_tools or []) if t}))[:200]
     tail = f" It still wanted to run: {pending}." if pending else ""
     return (
-        f"I hit my limit of {rounds} tool rounds for one message before finishing.{tail} "
+        f"I hit my limit of {rounds} tool rounds for one message before finishing. Status: INCOMPLETE.{tail} "
         "What I did so far is above. Say \"continue\" and I'll pick up from there."
     )
+
+
+def record_round_limit(chat_id, rounds, pending_tools, *, turn_id=None):
+    """Persist the terminal state before the provider sends its user-facing notice."""
+    notice = round_cap_notice(rounds, pending_tools)
+    if chat_id:
+        try:
+            from distr.core.chat_turns import create_event
+
+            create_event(
+                int(chat_id), "turn_failed", turn_id=turn_id, status="failed",
+                title="Tool round limit reached", summary=notice,
+                metadata={"outcome": "INCOMPLETE", "run_status": "round_limit",
+                          "round_count": {"used": rounds, "max": rounds}},
+            )
+        except Exception:
+            logger.exception("Could not persist the round limit for chat %s", chat_id)
+    return notice
 
 
 def observe_tool_calls(guard: ReadLoopGuard, tool_calls: list[Any] | None) -> str:

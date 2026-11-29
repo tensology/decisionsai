@@ -45,7 +45,7 @@ def test_throwaway_and_e2e_boards_do_not_get_backlog_proposals():
     assert scan["proposals"] == []
 
 
-def test_board_proposals_use_spoken_clean_plural_wording():
+def test_board_without_runnable_tickets_creates_no_lane_only_proposal():
     scan = {"proposals": []}
     _add_board_proposals(
         scan,
@@ -63,9 +63,7 @@ def test_board_proposals_use_spoken_clean_plural_wording():
         },
     )
 
-    description = scan["proposals"][0]["description"]
-    assert description == "Player1Sport has 5 backlog items that should move into Current."
-    assert "item(s)" not in description
+    assert scan["proposals"] == []
 
 
 def test_advanced_work_connectors_scan_slack_clickup_and_monday(monkeypatch):

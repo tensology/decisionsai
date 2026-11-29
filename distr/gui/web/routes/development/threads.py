@@ -1,5 +1,5 @@
 """Threads HTTP boundary. Existing URLs remain compatible."""
-from fastapi import Body, Depends, File, Form, Query, UploadFile
+from fastapi import Body, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from typing import Optional
 import os
@@ -10,11 +10,35 @@ from pathlib import Path
 import logging
 
 logger = logging.getLogger(__name__)
-from .models import StudioCheckpointDecisionRequest, StudioRoutingAssessmentRequest, StudioSkillCaptureRequest, StudioSteeringRequest, StudioTaskCreateRequest, StudioThreadArchiveRequest, StudioThreadForkRequest, StudioThreadMessageRequest, StudioThreadUpdateRequest
-from distr.gui.web.security import require_internal_token_dependency
+from .models import OperatorControlRequest, StudioCheckpointDecisionRequest, StudioRoutingAssessmentRequest, StudioSkillCaptureRequest, StudioSteeringRequest, StudioTaskCreateRequest, StudioThreadArchiveRequest, StudioThreadForkRequest, StudioThreadMessageRequest, StudioThreadUpdateRequest
+from distr.gui.web.security import require_internal_token_dependency, require_internal_token_request
 
 
 def register_routes(router, templates):
+    @router.get("/workflows/studio/tasks/{chat_id}/lifecycle",
+                dependencies=[Depends(require_internal_token_dependency)])
+    async def thread_lifecycle_status(chat_id: int):
+        from distr.core.workflow.thread_lifecycle import thread_status
+
+        try:
+            return await asyncio.to_thread(thread_status, chat_id)
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    @router.post("/workflows/studio/tasks/{chat_id}/lifecycle",
+                 dependencies=[Depends(require_internal_token_dependency)])
+    async def thread_lifecycle_action(chat_id: int, data: OperatorControlRequest):
+        from distr.core.workflow.thread_lifecycle import set_thread_state
+
+        if data.action in {"idle", "cancelled"} and not data.confirmed:
+            return JSONResponse({"detail": "Confirm the exact thread and action first."}, status_code=409)
+        try:
+            return await asyncio.to_thread(
+                set_thread_state, chat_id, data.action, actor="local operator", reason=data.reason,
+            )
+        except (ValueError, LookupError) as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404 if isinstance(exc, LookupError) else 409)
+
     @router.post("/workflows/studio/tasks/{chat_id}/attachments/{attachment_id}/transcript")
     async def studio_thread_attachment_transcript(chat_id: int, attachment_id: str):
         from fastapi import HTTPException
@@ -160,8 +184,10 @@ def register_routes(router, templates):
 
 
     @router.post("/workflows/studio/tasks")
-    async def workflow_studio_create_task(data: StudioTaskCreateRequest):
+    async def workflow_studio_create_task(data: StudioTaskCreateRequest, request: Request):
         """Create one durable Development thread and dispatch its IDE agent."""
+        if data.worktree_path is not None:
+            require_internal_token_request(request)
         prompt = str(data.prompt or "").strip()
         if not prompt:
             return JSONResponse({"detail": "A task prompt is required."}, status_code=422)
@@ -172,6 +198,9 @@ def register_routes(router, templates):
         )
 
         local_ticket = data.ticket_id is not None and str(data.board_key or "").startswith("decisions:")
+        if data.worktree_path is not None and (not local_ticket or data.workflow_id is not None):
+            return JSONResponse({"detail": "A separate worktree requires a direct Development thread linked to a local ticket."},
+                                status_code=422)
         autonomy_level = normalize_autonomy_level(data.autonomy_level) or str(data.autonomy_level or "").strip().lower()
         execution_profile = str(data.execution_profile or "code").strip().lower()
         if route_mode not in {"auto", "manual"}:
@@ -185,6 +214,7 @@ def register_routes(router, templates):
             return JSONResponse({"detail": "Unknown execution profile"}, status_code=422)
         chat_id = None
         linked_local_ticket = False
+        execution = None
         try:
             from distr.core.skills.catalog import filter_known_skill_ids
             from distr.core.chat import ChatService
@@ -236,6 +266,11 @@ def register_routes(router, templates):
                     if selected_project is not None:
                         project_folder = getattr(selected_project, "folder_location", None)
                         project_hint = str(getattr(selected_project, "name", "") or "")
+            if data.worktree_path is not None:
+                from distr.core.workflow.development_worktree import validate_development_worktree
+
+                worktree = await asyncio.to_thread(validate_development_worktree, project_folder, data.worktree_path)
+                project_folder = worktree["path"]
             allocation = await asyncio.to_thread(
                 allocate_development_request,
                 prompt,
@@ -243,10 +278,11 @@ def register_routes(router, templates):
                 project_hint=project_hint,
                 project_id=data.project_id,
                 project_folder=project_folder,
-                resolve_workflow=data.workflow_id is None,
+                resolve_workflow=data.workflow_id is None and data.worktree_path is None,
             )
             selected_workflow_id = data.workflow_id
-            if selected_workflow_id is None and allocation.get("mode") == "workflow" and allocation.get("workflow_id"):
+            if (selected_workflow_id is None and data.worktree_path is None
+                    and allocation.get("mode") == "workflow" and allocation.get("workflow_id")):
                 selected_workflow_id = int(allocation["workflow_id"])
             visible_reason = str(allocation.get("visible_reason") or "").strip()
             from distr.core.workflow.studio_board import StudioBoardRequired, resolve_studio_work_board
@@ -320,6 +356,7 @@ def register_routes(router, templates):
                 board_ticket_title=data.board_ticket_title,
                 board_ticket_lane=data.board_ticket_lane,
                 require_current_local_ticket=local_ticket,
+                **({"worktree_path": project_folder} if data.worktree_path is not None else {}),
             )
             linked_local_ticket = local_ticket
             if ticket_id is None and str(data.board_key or "").startswith("decisions:"):
@@ -372,7 +409,6 @@ def register_routes(router, templates):
                     ticket.source_chat_id = int(chat_id)
                     db.commit()
 
-            execution = None
             should_start = autonomy_level != "approval"
             if should_start:
                 if selected_workflow_id is not None:
@@ -440,7 +476,10 @@ def register_routes(router, templates):
                     try:
                         from distr.core.workflow.development_control import delete_thread
 
-                        await asyncio.to_thread(delete_thread, int(chat_id))
+                        await asyncio.to_thread(
+                            delete_thread, int(chat_id),
+                            **({"delete_linked_ticket": False} if data.worktree_path is not None else {}),
+                        )
                     except Exception:
                         logger.warning("Could not remove rejected studio thread %s", chat_id, exc_info=True)
                     return JSONResponse(
@@ -458,7 +497,7 @@ def register_routes(router, templates):
                     with get_session() as db:
                         selected_project = db.get(Project, int(data.project_id))
                         track_time = bool(selected_project is None or selected_project.start_time_tracker)
-                if track_time:
+                if track_time and data.worktree_path is None:
                     await asyncio.to_thread(resume_thread_time, int(chat_id))
 
             with get_session() as db:
@@ -520,6 +559,14 @@ def register_routes(router, templates):
             if isinstance(e, DevelopmentScopeChanged) and linked_local_ticket:
                 return JSONResponse({"detail": str(e), "chat_id": chat_id, "task": None}, status_code=409)
             logger.error("Studio task creation failed: %s", e, exc_info=True)
+            if data.worktree_path is not None and linked_local_ticket and execution is None:
+                try:
+                    from distr.core.workflow.development_control import delete_thread
+
+                    await asyncio.to_thread(delete_thread, int(chat_id), delete_linked_ticket=False)
+                    chat_id = None
+                except Exception:
+                    logger.warning("Could not remove rejected worktree thread %s", chat_id, exc_info=True)
             if chat_id is not None:
                 # Never leave a half-created thread behind: the UI would
                 # otherwise navigate to (or list) a thread with no run.
@@ -694,7 +741,7 @@ def register_routes(router, templates):
                 with get_session() as db:
                     selected_project = db.get(Project, int(project_id))
                     track_time = bool(selected_project is None or selected_project.start_time_tracker)
-            if track_time:
+            if track_time and metadata.get("worktree") is None:
                 await asyncio.to_thread(resume_thread_time, int(chat_id))
             from distr.gui.web.workflow_events import increment_workflow_updated
 

@@ -97,13 +97,15 @@ def run_execute_payload(payload: dict[str, Any]) -> None:
         if not isinstance(action, dict):
             raise ValueError("initiative_action payload missing action dict")
         settings = load_settings_from_db()
-        execute_initiative_action(
+        result = execute_initiative_action(
             action_type=str(action.get("action_type") or "none"),
             description=str(action.get("description") or ""),
             payload=action.get("payload") if isinstance(action.get("payload"), dict) else {},
             draft=str(action.get("draft") or ""),
             settings=settings,
         )
+        if isinstance(result, dict) and result.get("success") is False:
+            raise ValueError(str(result.get("message") or "The approved action did not start."))
         return
     if kind == "automation_preset_install":
         preset_id = str(payload.get("preset_id") or "").strip()

@@ -12,6 +12,30 @@ def test_result_describing_reconnect_is_not_a_connection_notice():
     assert len(sender.websocket_attempts) == 1
 
 
+@pytest.mark.parametrize("owner_changed", [False, True])
+def test_stop_notice_transports_its_receipt_without_checkpoint_controls(monkeypatch, owner_changed):
+    from unittest.mock import Mock
+
+    from distr.core.workflow import run_control
+
+    sender = DummyTelegramSender()
+    receipt = "run-stop:run:7:" + "2" * 32
+    failure = Mock()
+    monkeypatch.setattr(run_control, "record_stop_notice_receipt", failure)
+    assert sender.send_to_telegram("Run #7 INCOMPLETE (cancelled).", interaction_token=receipt,
+                                   expected_chat_id=str(sender.telegram_user_id))
+    if owner_changed:
+        sender.telegram_user_id = 67890
+    sender._process_message_queue()
+    if owner_changed:
+        assert not sender.websocket_attempts
+        failure.assert_called_once_with(receipt, failure="Telegram owner changed before send")
+    else:
+        assert len(sender.websocket_attempts) == 1
+        assert sender.websocket_attempts[0]["client_message_id"] == receipt
+        failure.assert_not_called()
+
+
 def test_proposal_result_preserves_exact_body_instead_of_status_sanitization():
     sender = DummyTelegramSender()
     text = 'Completed. Settings saved; service is online. Evidence: https://example.com/result'

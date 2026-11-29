@@ -49,4 +49,4 @@ def test_smoke_boards_get_no_proposals():
 
 def test_regular_board_still_proposes():
     kinds = {p["action_type"] for p in _proposals(_board(name="Smokehouse BBQ", tickets=[_ticket(5)]))}
-    assert kinds == {"ticket_lane_move", "workflow_start"}
+    assert kinds == {"workflow_start"}

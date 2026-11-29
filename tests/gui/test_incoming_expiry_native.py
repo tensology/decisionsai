@@ -1,7 +1,6 @@
 """Native ribbon rendering keeps the existing proposal action available."""
 import os
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -39,7 +38,7 @@ def test_native_expiry_is_an_overlay_with_an_enabled_action(monkeypatch, tmp_pat
     buttons[0].click()
     assert started == ['native-expired']
     assert panel._proposals[0]['status'] == 'candidate'
-    output = Path('/tmp/decisions-incoming-expiry-native.png')
+    output = tmp_path / 'decisions-incoming-expiry-native.png'
     assert panel.grab().save(str(output))
     panel.close()
     panel.deleteLater()

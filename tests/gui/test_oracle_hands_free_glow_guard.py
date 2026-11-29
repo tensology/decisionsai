@@ -13,7 +13,6 @@ def test_manual_disable_clears_pending_hands_free_restore():
     disable_block = source.split("def disable_hands_free", 1)[1].split("def save_hands_free_state", 1)[0]
     toggle_block = source.split("def toggle_hands_free", 1)[1].split("def start_hold_to_talk", 1)[0]
     assert "clear_pending_restore: bool = False" in disable_block
-    assert "self._hands_free_before_dictation = False" in disable_block
     assert "self.disable_hands_free(clear_pending_restore=True)" in toggle_block
     assert "hands_free_command_requested.emit(False, clear_pending_restore)" in disable_block
     assert 'force_idle("hands_free_disable_safety")' in disable_block
@@ -29,12 +28,33 @@ def test_manual_disable_uses_one_hands_free_agent_command():
     assert "_send_command_to_agent" not in disable_block
 
 
-def test_dictation_suspend_does_not_persist_hands_free_off():
-    source = Path("distr/gui/oracle/window.py").read_text(encoding="utf-8")
-    start_block = source.split("def on_dictation_started", 1)[1].split(
-        "def _on_hands_free_mode_changed", 1
-    )[0]
-    assert "self.disable_hands_free(persist=False)" in start_block
+def test_dictation_mode_events_change_worker_capture_without_changing_oracle_preference():
+    from unittest.mock import Mock
+    from distr.app.events import EventHandlerMixin
+
+    app = Mock()
+    for enabled in (False, True):
+        EventHandlerMixin._evt_stt_dictation(
+            app, "hands_free_mode_changed", {"enabled": enabled, "dictation": True}
+        )
+
+    assert app.oracle_window.mock_calls == []
+    assert [call.args for call in app._send_command_to_agent.call_args_list] == [
+        ("set_hands_free", {"enabled": False, "dictation": True}),
+        ("set_hands_free", {"enabled": True, "dictation": True}),
+    ]
+
+
+def test_user_mode_events_apply_and_persist_through_the_oracle():
+    from unittest.mock import Mock
+    from distr.app.events import EventHandlerMixin
+
+    app = Mock()
+    EventHandlerMixin._evt_stt_dictation(app, "hands_free_mode_changed", {"enabled": True})
+    EventHandlerMixin._evt_stt_dictation(app, "hands_free_mode_changed", {"enabled": False})
+
+    app.oracle_window.enable_hands_free.assert_called_once_with()
+    app.oracle_window.disable_hands_free.assert_called_once_with(clear_pending_restore=True)
 
 
 def test_oracle_defaults_to_ptt_and_menu_shows_explicit_state():

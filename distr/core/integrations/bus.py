@@ -352,6 +352,9 @@ class IntegrationMessageBus:
         the agent to suppress desktop playback. The metadata carries the real
         surface and request identity across that legacy boundary.
         """
+        from distr.core.human_engagement import paired_surface_conversation_reference
+
+        text = paired_surface_conversation_reference(text, platform="remote")
         metadata: dict[str, Any] = {
             "speak": speak,
             "surface": "remote",

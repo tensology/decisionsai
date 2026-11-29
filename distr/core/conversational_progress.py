@@ -203,7 +203,7 @@ def verification_can_be_skipped(verification: Mapping[str, Any] | None) -> bool:
     """True when no applicable check ran, so the turn should not stay blocked."""
     report = dict(verification or {})
     status = str(report.get("status") or "").lower()
-    return status in {"not_run", "skipped"}
+    return status in {"not_run", "skipped"} and not (report.get("required") or report.get("missing"))
 
 
 def conversational_development_reply(

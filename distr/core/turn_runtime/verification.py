@@ -8,7 +8,8 @@ from pathlib import PurePath
 
 _CHECK = re.compile(
     r"\b(?:pytest\b|(?:npm|pnpm|yarn)\s+(?:test\b|run\s+(?:test|check|smoke|lint|typecheck|build)[\w:.-]*)"
-    r"|(?:python[\d.]*\s+(?:-m\s+pytest|manage\.py\s+(?:test|check|makemigrations)))"
+    r"|(?:python[\d.]*\s+(?:-m\s+(?:pytest|unittest)|manage\.py\s+(?:test|check|makemigrations)"
+    r"|(?:[^\s;|&]*/)?test_[^\s;|&]+\.py))"
     r"|node\s+[^\s;|&]*(?:check|test|smoke)[^\s;|&]*|(?:ruff\s+check|mypy|pyright|tsc)\b)"
 )
 
