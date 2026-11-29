@@ -312,6 +312,38 @@ def test_certified_bad_pin_without_usable_fallback_keeps_the_configured_model(
     mock_free_route.assert_not_called()
 
 
+def test_readiness_probe_exception_keeps_configured_model(monkeypatch):
+    from distr.core.orchestrator_routing import resolve_execution_route
+
+    route = {
+        "backend": "pi",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "model_provider": "openrouter",
+        "complexity": "medium",
+    }
+    monkeypatch.setattr("distr.core.kanban.ticket_policy.resolve_ticket_cli_route", lambda *a, **k: route)
+    monkeypatch.setattr(
+        "distr.core.project_cli_backends.get_backend",
+        MagicMock(side_effect=RuntimeError("backend probe timed out")),
+    )
+    monkeypatch.setattr("distr.core.qualification.ProviderCertificationStore.blocking_unavailable", lambda *a: None)
+    monkeypatch.setattr(
+        "distr.core.qualification.ProviderCertificationStore.get",
+        MagicMock(side_effect=_certification_for(set(), "unavailable")),
+    )
+
+    decision = resolve_execution_route(
+        project=_project(), ticket=_ticket(), board=None, emit_event=False,
+        allow_orchestrator_override=False,
+    )
+
+    assert (decision.backend_id, decision.model_provider, decision.model) == (
+        "pi", "openrouter", "deepseek/deepseek-v4.1-flash",
+    )
+    assert decision.source == "policy"
+    assert "backend readiness check failed" in decision.rationale
+
+
 @patch("distr.core.orchestrator.emit_event")
 @patch("distr.core.orchestrator_routing._call_orchestrator_llm", return_value=None)
 @patch("distr.core.project_cli_backends.get_backend")
