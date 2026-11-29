@@ -2829,6 +2829,15 @@ async def _run_execution(
             success = False
             error = 'Audit-only scope was violated: project files changed. Review the changes before proceeding.'
             response = error + '\n\nAgent report:\n' + response
+        if status == "completed" and not audit_only and (change_expected or git_change_count):
+            from distr.core.kanban.thread_lane_tracking import completion_gate_blocker
+
+            gate_blocker = completion_gate_blocker(chat_id)
+            if gate_blocker:
+                status = "blocked"
+                success = False
+                error = f"Independent verification blocked completion. {gate_blocker}"
+                response = error
         # 2026-11-12 agent-conversational: Paul sees "<pct>% done." then conversational
         # prose, never the raw harness banner. The technical error stays in `error`.
         from distr.core.conversational_progress import conversational_development_reply

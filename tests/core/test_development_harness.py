@@ -74,17 +74,27 @@ def test_explicit_audit_and_fix_remains_authorized_implementation():
     assert harness._prompt_expects_project_change('Audit and fix the implementation', autonomy_level='full')
 
 
-@pytest.mark.parametrize('codes,expected,expect_tests', [
-    ([], 'completed', False), ([], 'blocked', True),
-    ([1], 'blocked', False), ([1, 0], 'completed', False), ([0], 'completed', False),
+@pytest.mark.parametrize('codes,expected,expect_tests,gate_blocker', [
+    ([], 'completed', False, None), ([], 'blocked', True, None),
+    ([1], 'blocked', False, None), ([1, 0], 'completed', False, None),
+    ([0], 'completed', False, None), ([0], 'blocked', True, 'G2: The independent test failed.'),
 ])
 @pytest.mark.parametrize('audit', [False, True])
-def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch, codes, expected, expect_tests, audit):
+def test_completion_requires_actual_passing_check_receipts(
+    tmp_path, monkeypatch, codes, expected, expect_tests, gate_blocker, audit,
+):
     from distr.core.turn_runtime import TurnResult, TurnEvent, TurnEventKind, TurnStatus
     get_session, chat_id, _ = _database(tmp_path, monkeypatch)
     from distr.core.db.kanban import ProjectExecutionSession
     monkeypatch.setattr('distr.core.kanban.project_execution.get_session', get_session)
+    monkeypatch.setattr('distr.core.db.get_session', get_session)
     monkeypatch.setattr('distr.core.kanban.project_execution.ensure_project_execution_tables', lambda: None)
+    if gate_blocker:
+        monkeypatch.setattr(
+            'distr.core.kanban.thread_lane_tracking.completion_gate_blocker', lambda _chat_id: gate_blocker,
+        )
+        if audit:
+            expected = 'completed'
     with get_session() as db:
         row = ProjectExecutionSession(project_id=1, route_type='cli', route_backend='fixture', status='completed',
                                       output_packet=json.dumps({
@@ -113,12 +123,18 @@ def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch
         prompt += ' Run the tests.'
     result = harness.dispatch_development_prompt(chat_id, prompt, dispatch_async=False)
     assert result['status'] == expected, result.get('error')
-    assert result['outcome']['verification']['status'] == ('passed' if expected == 'completed' and codes else 'skipped' if expected == 'completed' else 'failed' if codes else 'not_run')
+    assert result['outcome']['verification']['status'] == (
+        'passed' if codes and (expected == 'completed' or gate_blocker)
+        else 'skipped' if expected == 'completed' else 'failed' if codes else 'not_run'
+    )
     if expected == 'completed' and not codes:
         assert result['summary'].startswith('100% done.')
         assert 'Checks were skipped' in result['summary']
         assert "I can't call it done yet" not in result['summary']
-    if expected == 'blocked':
+    if expected == 'blocked' and gate_blocker:
+        assert gate_blocker in result['summary']
+        assert 'Everything passed' not in result['summary']
+    elif expected == 'blocked':
         assert not result['summary'].startswith('100% done.')
         if codes:
             assert "failed when it ran" in result['summary']

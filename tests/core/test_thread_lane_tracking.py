@@ -108,6 +108,25 @@ def test_start_then_finish_moves_forward_and_records_history(db):
     assert [p[2] for p in published] == ["In Progress", "QA"]
 
 
+def test_completion_gate_reads_linked_ticket_without_moving_its_lane(db, monkeypatch):
+    session, provider, published = db
+    board, lanes = _board(session)
+    chat, ticket = _thread(session, lanes["QA"])
+
+    def check(ticket_id, lane, *, previous_lane, board_id, project_id):
+        from distr.core.kanban.validation import ValidationBlocked
+        assert (ticket_id, lane, previous_lane, board_id, project_id) == (
+            ticket.id, "QA", "QA", board.id, board.default_project_id,
+        )
+        raise ValidationBlocked("G2: The independent test failed.")
+
+    monkeypatch.setattr("distr.core.db.get_session", provider)
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", check)
+    assert tracking.completion_gate_blocker(chat.id) == "G2: The independent test failed."
+    assert _lane_of(session, ticket) == "QA"
+    assert published == []
+
+
 def test_child_chat_and_source_chat_link_resolve_the_ticket(db):
     session, provider, _ = db
     _b, lanes = _board(session, lanes=("To Do", "In Progress", "QA", "Done"))
