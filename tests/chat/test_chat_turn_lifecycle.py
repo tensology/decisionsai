@@ -196,6 +196,31 @@ def test_identical_telegram_requests_keep_separate_turn_provenance(monkeypatch, 
             assert params["telegram_source"]["intake_uid"] == "fixture-" + message_id
 
 
+def test_saved_surface_exchanges_are_scoped_to_the_current_conversation(monkeypatch):
+    _, factory = _factory()
+    root_id, _ = _chat(factory)
+    other_root_id, _ = _chat(factory)
+    monkeypatch.setattr(chat_manager_module, "get_session", factory)
+    with factory() as session:
+        def add(chat_id, surface, reply, **kwargs):
+            session.add(Chat(parent_id=chat_id, input="A question", response=reply,
+                             params=json.dumps({"source_platform": surface}), **kwargs))
+
+        add(root_id, "telegram", "Telegram answer")
+        add(root_id, "remote", "Remote answer")
+        add(root_id, "telegram", "Hidden answer", is_hidden=True)
+        add(other_root_id, "telegram", "Unrelated answer")
+        session.commit()
+
+    manager = ChatManagerCore()
+    assert manager.recent_surface_exchanges(root_id, "telegram") == [
+        {"request": "A question", "reply": "Telegram answer"},
+    ]
+    assert manager.recent_surface_exchanges(root_id, "remote") == [
+        {"request": "A question", "reply": "Remote answer"},
+    ]
+
+
 def test_redaction_and_bounded_metadata(monkeypatch):
     _, factory = _factory()
     root_id, turn_id = _chat(factory)

@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from collections import OrderedDict
 from typing import List, Optional, Callable, Any
 
-from sqlalchemy import text
+from sqlalchemy import case, func, or_, text
 
 from distr.core.db import get_session, Chat, Settings
 from distr.core.agent.constants import (
@@ -666,6 +666,35 @@ class ChatManagerCore:
         messages = [{"role": "system", "content": self.agent_prompt + ("\n\n" + identity if identity else "")}] + thread_messages
         self.chat_histories[chat_id] = messages
         return messages
+
+    def recent_surface_exchanges(self, chat_id: int, surface: str) -> list[dict[str, str]]:
+        """Return recent completed turns from one surface in the selected conversation."""
+        if surface not in {"telegram", "remote"}:
+            return []
+        from distr.core.chat_turns import redact_text
+
+        session = get_session()
+        try:
+            root_id = _thread_root_id(session, chat_id)
+            params = case((func.json_valid(Chat.params), Chat.params), else_="{}")
+            turns = (
+                session.query(Chat.input, Chat.response, Chat.params)
+                .filter(or_(Chat.id == root_id, Chat.parent_id == root_id),
+                        func.json_extract(params, "$.source_platform") == surface,
+                        Chat.is_hidden.is_not(True), Chat.input != "", Chat.response != "")
+                .order_by(Chat.id.desc()).limit(3).all()
+            )
+            if surface == "telegram":
+                threads = {(_load_chat_params(row.params).get("telegram_source") or {}).get("thread_id")
+                           for row in turns}
+                if len(threads - {None}) > 1:
+                    return []
+            return [
+                {"request": redact_text(row.input, limit=450), "reply": redact_text(row.response, limit=650)}
+                for row in reversed(turns)
+            ]
+        finally:
+            session.close()
 
     def _merge_spoken_rows(self, root_id: int) -> None:
         """Add Read-response spoken rows saved by another process (the web server)
