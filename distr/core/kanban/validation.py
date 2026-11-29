@@ -92,14 +92,77 @@ def _require(condition, message):
         raise ValueError(message)
 
 
+def _check_source_turn(directory, packet):
+    source = packet["source"]
+    verbatim = _artifact(directory, source.get("quote")).read_bytes()
+    transcript = _artifact(directory, source.get("transcript")).read_bytes()
+    turn = _read_json(_artifact(directory, source.get("turn_record")))
+    if turn.get("type") == "response_item":
+        payload = turn["payload"]
+        metadata = payload["internal_chat_message_metadata_passthrough"]
+        parts = payload["content"]
+        _require(payload.get("type") == "message" and all(part.get("type") == "input_text" for part in parts),
+                 "The source is not a text message.")
+        role, turn_id = payload.get("role"), metadata.get("turn_id")
+        text = "\n".join(part["text"] for part in parts)
+    else:
+        role, turn_id, text = turn.get("role"), turn.get("turn_id"), turn.get("input")
+        _require(type(turn.get("chat_id")) is int and turn["chat_id"] > 0 and turn["chat_id"] == source.get("chat_id"),
+                 "The native source turn does not belong to the named conversation.")
+    _require(role == "user" and (type(turn_id) is int or _words(turn_id)) and str(turn_id) == str(source.get("turn_id"))
+             and _words(text) and text.encode() == transcript and bool(verbatim) and verbatim in transcript,
+             "The request quote and source turn could not be matched.")
+
+
+def _launch_time(value):
+    if not _stamp(value):
+        raise EvidenceMissing("Launch evidence needs timezone-aware timestamps.")
+    return datetime.fromisoformat(value)
+
+
+def _check_launch(directory, packet):
+    launch = packet["launch"]
+    _artifact(directory, launch.get("lane_history"))
+    receipt = _read_json(_artifact(directory, launch.get("runtime")))
+    ticket_id = packet["ticket_id"]
+    _require(receipt.get("ticket_id") == ticket_id, "Launch evidence belongs to another ticket.")
+    sessions = receipt["sessions"]
+    session_id = launch.get("session_id")
+    _require(type(session_id) is int and session_id > 0, "P0 requires a linked session.")
+    matching = [row for row in sessions if row["id"] == session_id]
+    _require(len(matching) == 1, "The linked execution session could not be identified uniquely.")
+    session = matching[0]
+    _require(all(session.get(key) == packet.get(key) for key in ("ticket_id", "board_id", "project_id")),
+             "The linked session belongs to another ticket, board or project.")
+    turn_id, thread_id = session.get("turn_id"), session.get("chat_id")
+    _require(all(type(value) is int and value > 0 for value in (turn_id, thread_id)),
+             "The linked session has no Development thread or user turn.")
+    same_turn = [row for row in sessions if row["chat_id"] == thread_id and row["turn_id"] == turn_id]
+    _require(launch.get("single_dispatch") is True and len(same_turn) == 1,
+             "The Development turn did not have exactly one execution session.")
+    sample = receipt["observed_start"]
+    seconds = sample["timer_seconds"]
+    delta = launch.get("timer_delta_seconds")
+    _require(sample["session_id"] == session_id and sample["thread_id"] == thread_id
+             and sample["lane"] == "In Progress" and isinstance(seconds, list) and len(seconds) == 2
+             and all(type(sec) is int and sec >= 0 for sec in seconds) and type(delta) is int
+             and delta > 0 and seconds[1] - seconds[0] == delta,
+             "The observed timer did not advance for the linked session in In Progress.")
+    start = _launch_time(session["started_at"])
+    end = _launch_time(session["completed_at"])
+    transitions = [_launch_time(row["created_at"]) for row in receipt["lane_changes"]
+                   if row["to_lane"] == "In Progress"]
+    during = [stamp for stamp in transitions if start <= stamp < end]
+    _require(len(during) == 1, "The move to In Progress did not occur once during the linked session.")
+    _require(any(row["chat_id"] == thread_id and type(row["seconds"]) is int and row["seconds"] >= delta
+                 and _launch_time(row["started_at"]) <= during[0] < _launch_time(row["ended_at"])
+                 for row in receipt["timer_entries"]),
+             "The thread timer was not running when the ticket moved to In Progress.")
+
+
 def _g1(directory, packet):
     contract = packet["contract"]
     source = packet["source"]
-    quote = _artifact(directory, source.get("quote"))
-    transcript = _artifact(directory, source.get("transcript"))
-    verbatim = quote.read_bytes()
-    _require(_words(source.get("turn_id")) and bool(verbatim) and verbatim in transcript.read_bytes(),
-             "The request quote and source turn could not be matched.")
     _require(all(_words(contract.get(key)) for key in ("scope", "constraints")),
              "The scope and constraints are required.")
     criteria = contract.get("criteria")
@@ -147,12 +210,18 @@ def _g2(directory, packet):
                  fixed["environment_kind"] == baseline["environment_kind"] and baseline["command"] == fixed["command"] and
                  baseline["result"] == "fail" and fixed["result"] == "pass",
                  "The same reproduction must fail on the base and pass on the fix in dev or staging.")
-    tests = _receipt(directory, proof.get("revert_check"), "revert_test")
-    _require(tests.get("base_commit") == packet["base_commit"] and tests.get("fix_commit") == packet["head_commit"] and
-             type(tests.get("suite_total")) is int and tests["suite_total"] > 0 and
-             tests.get("suite_passed") is True and len(tests.get("relevant_test_files", [])) == tests["suite_total"] and
-             bool(tests.get("named_failed_when_reverted")),
-             "The relevant suite and named revert failure must match the ticket's commits.")
+    tests = _receipt(directory, proof.get("revert_check"), "revert_test", require_pass=False)
+    _require(tests.get("base_commit") == packet["base_commit"] and tests.get("fix_commit") == packet["head_commit"],
+             "The revert check belongs to different commits.")
+    relevant = tests.get("relevant_test_files")
+    _require(isinstance(relevant, list) and bool(relevant) and all(map(_words, relevant))
+             and type(tests.get("suite_total")) is int and len(relevant) == tests["suite_total"],
+             "The revert check does not identify the relevant test suite.")
+    _require(tests.get("suite_passed") is True, "The relevant test suite failed on the candidate commit.")
+    witnesses = tests.get("named_failed_when_reverted")
+    _require(isinstance(witnesses, list) and bool(witnesses) and all(map(_words, witnesses)),
+             "No named test was shown to pass on the candidate and fail on revert.")
+    _require(tests.get("result") == "pass", "The revert check result conflicts with its evidence.")
     if contract["visual"]:
         captures = proof.get("captures")
         if not captures:
@@ -175,9 +244,11 @@ def _g3(directory, packet):
     if contract["read_only"]:
         return
     landed = packet["landed"]
-    repo = _receipt(directory, landed.get("ancestry"), "ancestry")
-    _require(repo.get("fix_commit") == packet["head_commit"] and repo.get("is_ancestor") is True and
-             _commit(repo.get("main_head")), "The fix is not proved as an ancestor of origin/main.")
+    repo = _receipt(directory, landed.get("ancestry"), "ancestry", require_pass=False)
+    _require(repo.get("fix_commit") == packet["head_commit"] and _commit(repo.get("main_head")),
+             "The ancestry check does not identify the candidate and remote main commits.")
+    _require(repo.get("is_ancestor") is True, "The candidate is outside origin/main ancestry.")
+    _require(repo.get("result") == "pass", "The ancestry result conflicts with its evidence.")
     for env in contract["land_on"]:
         read = _receipt(directory, landed.get("environment_reads", {}).get(env), "live_deploy")
         _require(read.get("env") == env and read.get("main_head") == repo["main_head"] and read.get("match") is True and
@@ -189,6 +260,15 @@ def _g3(directory, packet):
         _artifact(directory, landed.get("reconciliation"))
 
 
+def _claims_inputs(directory, packet):
+    inputs = packet["report"]["inputs"]
+    files = {key: _artifact(directory, inputs[key]) for key in ("claims", "ancestry", "run")}
+    receipt = inputs.get("deploy")
+    if receipt is None and packet["contract"]["land_on"]:
+        raise EvidenceMissing("The deployment claim needs a recorded environment read.")
+    return {**files, "deploy": _artifact(directory, receipt) if receipt is not None else None}
+
+
 def _g4(directory, packet):
     report = packet["report"]
     contract = packet["contract"]
@@ -196,9 +276,9 @@ def _g4(directory, packet):
     _artifact(directory, report.get("artifact"))
     claims = _receipt(directory, report.get("claims_check"), "claims")
     inputs = report["inputs"]
-    files = {key: _artifact(directory, inputs[key]) for key in ("claims", "ancestry", "deploy", "run")}
+    files = _claims_inputs(directory, packet)
     report_claims = _read_json(files["claims"])
-    _require(claims.get("input_sha256") == {key: inputs[key]["sha256"] for key in files} and
+    _require(claims.get("input_sha256") == {key: inputs[key]["sha256"] if file else None for key, file in files.items()} and
              (contract["read_only"] or inputs["ancestry"] == packet["landed"]["ancestry"]),
              "The claims check belongs to different evidence.")
     items = report_claims["items"]
@@ -210,7 +290,7 @@ def _g4(directory, packet):
              "The report must resolve every criterion and match the completed run outcome.")
     if any(item["live"] for item in items):
         _require(not contract["read_only"] and any(
-            inputs["deploy"] == packet["landed"]["environment_reads"][env] for env in contract["land_on"]
+            inputs.get("deploy") == packet["landed"]["environment_reads"][env] for env in contract["land_on"]
         ), "The live claim does not use one of this ticket's verified environment reads.")
 
 
@@ -250,18 +330,27 @@ def inspect_ticket_validation(ticket_id, *, board_id=None, project_id=None):
                  "The evidence packet belongs to a different ticket, board or project.")
         result["packet_sha256"] = hashlib.sha256(raw).hexdigest()
         result["run_status"] = packet.get("run_status")
-        launch = packet["launch"]
-        _artifact(directory, launch.get("lane_history"))
-        _require(type(launch.get("session_id")) is int and launch["session_id"] > 0 and
-                 type(launch.get("timer_delta_seconds")) is int and launch["timer_delta_seconds"] > 0 and
-                 launch.get("single_dispatch") is True,
-                 "P0 requires an advancing timer, a linked session and single dispatch.")
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return result
+    try:
+        _check_source_turn(directory, packet)
+    except (EvidenceMissing, OSError, KeyError, TypeError, AttributeError):
+        return {**result, "reason": "The original user turn record or quote is unavailable."}
+    except ValueError as exc:
+        return {**result, "state": "failed", "reason": str(exc)}
+    try:
+        _check_launch(directory, packet)
+    except (EvidenceMissing, OSError, KeyError, TypeError, AttributeError):
+        return {**result, "reason": "The session, lane or timer launch evidence is unavailable."}
+    except ValueError as exc:
+        return {**result, "state": "failed", "reason": str(exc)}
     for gate, check in zip((*CORE_GATES, "G5"), (_g1, _g2, _g3, _g4, _g5), strict=True):
         try:
             check(directory, packet)
-        except (EvidenceMissing, OSError, KeyError, TypeError, AttributeError):
+        except EvidenceMissing as exc:
+            gates[gate] = "blocked"
+            return {**result, "stopped_at": gate, "reason": str(exc)}
+        except (OSError, KeyError, TypeError, AttributeError):
             gates[gate] = "blocked"
             return {**result, "stopped_at": gate, "reason": "Required independent evidence is missing or unreachable."}
         except ValueError as exc:

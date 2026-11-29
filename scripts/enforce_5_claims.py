@@ -41,9 +41,10 @@ def check_gate_receipt(receipt, check_name, result_field, commit_fields):
 
 
 def check(args):
-    (report, report_hash), (ancestry, ancestry_hash), (deploy, deploy_hash), (run, run_hash) = map(
-        read_json, (args.report, args.ancestry, args.deploy, args.run)
+    (report, report_hash), (ancestry, ancestry_hash), (run, run_hash) = map(
+        read_json, (args.report, args.ancestry, args.run)
     )
+    deploy, deploy_hash = (None, None) if args.deploy == "-" else read_json(args.deploy)
     status = run.get("run_status")
     if status not in {"completed", "timeout", "paused", "cancelled", "interrupted", "crashed", "stale",
                       "round_limit", "wedged_tool", "run_cap"}:
@@ -51,7 +52,8 @@ def check(args):
     if report.get("status") not in {"complete", "INCOMPLETE"} or not isinstance(report.get("items"), list):
         raise ValueError
     check_gate_receipt(ancestry, "ancestry", "is_ancestor", ("fix_commit", "main_head"))
-    check_gate_receipt(deploy, "live_deploy", "match", ("deployed_commit", "main_head"))
+    if deploy is not None:
+        check_gate_receipt(deploy, "live_deploy", "match", ("deployed_commit", "main_head"))
     contradictions = []
     if status != "completed" and report["status"] != "INCOMPLETE":
         contradictions.append({"id": None, "rule": "stopped_run_reported_complete"})
@@ -70,7 +72,7 @@ def check(args):
         violations = []
         if state == "done" and ancestry["result"] != "pass":
             violations.append("done_requires_ancestry")
-        if live and deploy["result"] != "pass":
+        if live and (deploy is None or deploy["result"] != "pass"):
             violations.append("live_requires_deploy_read")
         if state == "skipped" and not (isinstance(item.get("reason"), str) and item["reason"].strip()):
             violations.append("skipped_requires_reason")
@@ -87,8 +89,10 @@ def check(args):
 
 def main():
     parser = Parser(description=__doc__, epilog="Contradiction IDs are 1-based item positions.")
-    for arg in ("report", "ancestry", "deploy", "run"):
-        parser.add_argument(arg)
+    parser.add_argument("report")
+    parser.add_argument("ancestry")
+    parser.add_argument("deploy", help="deployment receipt, or '-' when no deployment applies")
+    parser.add_argument("run")
     try:
         code, fields = check(parser.parse_args())
     except (OSError, ValueError, TypeError):

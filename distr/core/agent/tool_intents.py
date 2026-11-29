@@ -35,6 +35,16 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "self_review",
+        (
+            r"\breview\s+(?:yourself|your\s+own\s+(?:work|performance|behaviour|behavior))\b",
+            r"\bself[\s-]?review\b",
+            r"\breview\s+(?:the\s+)?(?:last|previous|yesterday'?s)\s+(?:day|session|work|logs?|activity)\b",
+            r"\bhow\s+can\s+you\s+(?:improve|do\s+better|add\s+value|be\s+better)\b",
+            r"\bwhat\s+mistakes?\s+did\s+you\s+make\b",
+        ),
+    ),
+    (
         "initiative_attention",
         (
             r"\b(ignore|stop\s+worrying\s+about|don'?t\s+worry\s+about|set\s+aside|forget\s+about|park)\b.{0,40}\b(client|customer|project|sender|contact)\b",

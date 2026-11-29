@@ -2459,6 +2459,8 @@ class InitiativeService:
             logger.info("InitiativeService: approval already asked on %s; not asking again: %s",
                         prior_ask.get("first"), action.description)
         if allow_telegram and uid and uid > 0 and prior_ask is None:
+            from distr.core.initiative.outcome_flow import track_draft_card
+
             msg = _initiative_approval_text(
                 action,
                 entry,
@@ -2475,6 +2477,7 @@ class InitiativeService:
                 requires_response=True,
                 priority="high",
                 initiative_context=action_context,
+                interaction_token=track_draft_card(entry.id, uid, action.description),
                 reply_markup={"inline_keyboard": [[
                     {"text": "Approve", "callback_data": f"initiative-draft:approve:{entry.id}"},
                     {"text": "Decline", "callback_data": f"initiative-draft:reject:{entry.id}"},
@@ -2575,6 +2578,7 @@ class InitiativeService:
         voice_body: str | None = None,
         initiative_context: dict[str, Any] | None = None,
         reply_markup: dict[str, Any] | None = None,
+        interaction_token: str | None = None,
     ) -> None:
         text = _initiative_update_text(text)
         if not text:
@@ -2686,12 +2690,12 @@ class InitiativeService:
 
                 signal_manager.speak_text_directly.emit(outbound_text)
                 logger.info("InitiativeService: sent desktop notification (%s): %s", decision.route_reason, outbound_text[:100])
-                self._telegram_record_copy(text, requires_response, allow_telegram, reply_markup)
+                self._telegram_record_copy(text, requires_response, allow_telegram, reply_markup, interaction_token)
                 return
             if decision.channel == "remote":
                 if self._send_remote_notification(outbound_text, context=base_event_data):
                     logger.info("InitiativeService: sent remote notification (%s): %s", decision.route_reason, outbound_text[:100])
-                    self._telegram_record_copy(text, requires_response, allow_telegram, reply_markup)
+                    self._telegram_record_copy(text, requires_response, allow_telegram, reply_markup, interaction_token)
                     return
                 if not allow_telegram:
                     return
@@ -2705,6 +2709,8 @@ class InitiativeService:
                         }
                         if reply_markup:
                             payload["reply_markup"] = reply_markup
+                        if interaction_token:
+                            payload["interaction_token"] = interaction_token
                         event_queue.put(("send_to_telegram", payload), block=False)
                         logger.info(
                             "InitiativeService: queued Telegram notification (%s): %s",
@@ -2750,24 +2756,27 @@ class InitiativeService:
                         logger.debug("InitiativeService: fallback remote context record failed", exc_info=True)
 
                 if self.telegram_manager is not None:
-                    if reply_markup:
-                        self.telegram_manager.send_to_telegram(text=outbound_text, reply_markup=reply_markup)
-                    else:
-                        self.telegram_manager.send_to_telegram(text=outbound_text)
+                    self._send_telegram_notification(outbound_text, reply_markup, interaction_token)
                     logger.info("InitiativeService: sent Telegram notification (%s): %s", decision.route_reason, outbound_text[:100])
         except Exception as e:
             logger.warning("InitiativeService: notification send failed: %s", e)
 
-    def _telegram_record_copy(self, text: str, requires_response: bool, allow_telegram: bool, reply_markup=None) -> None:
+    def _send_telegram_notification(self, text, reply_markup, interaction_token):
+        options = {}
+        if reply_markup:
+            options["reply_markup"] = reply_markup
+        if interaction_token:
+            options["interaction_token"] = interaction_token
+        return self.telegram_manager.send_to_telegram(text=text, **options)
+
+    def _telegram_record_copy(self, text: str, requires_response: bool, allow_telegram: bool,
+                              reply_markup=None, interaction_token=None) -> None:
         """An ask spoken on the remote app or desktop still goes to Telegram as text, so the card / record exists
         there and can be answered by tapping."""
         if not (requires_response and allow_telegram and self.telegram_manager is not None):
             return
         try:
-            if reply_markup:
-                self.telegram_manager.send_to_telegram(text=text, reply_markup=reply_markup)
-            else:
-                self.telegram_manager.send_to_telegram(text=text)
+            self._send_telegram_notification(text, reply_markup, interaction_token)
         except Exception:
             logger.debug("InitiativeService: Telegram record copy failed", exc_info=True)
 

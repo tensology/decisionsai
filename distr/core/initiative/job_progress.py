@@ -30,12 +30,16 @@ Sources, all optional and independent:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import re
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable
 
 logger = logging.getLogger("distr.core.initiative.job_progress")
@@ -303,6 +307,34 @@ def _gc(now: float) -> None:
         _turns.pop(tk, None)
 
 
+def delivery_log_path() -> Path:
+    """Append-only record of what job_progress delivered (the debug self-review reads it)."""
+    base = Path(os.environ.get("DECISIONS_DB_DIR") or os.path.expanduser("~/.decisions"))
+    return base / "logs" / "job_progress.jsonl"
+
+
+def _log_delivery(key: str, token: str, route: str, operation: str, state: str, text: str) -> None:
+    """One JSONL line per delivered status. Never raises; disabled with DECISIONS_JOB_PROGRESS_LOG=0."""
+    if (os.environ.get("DECISIONS_JOB_PROGRESS_LOG") or "1").strip().lower() in {"0", "false", "no", "off"}:
+        return
+    try:
+        path = delivery_log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            record = {
+                "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "run": hashlib.sha256(f"{key}\0{token}".encode()).hexdigest(),
+                "route": route,
+                "operation": operation,
+                "state": state,
+                "kind": "delivery",
+                "payload_digest": hashlib.sha256(text.encode()).hexdigest(),
+            }
+            fh.write(json.dumps(record) + "\n")
+    except Exception:
+        logger.debug("job_progress delivery log failed", exc_info=True)
+
+
 def report(job: str, kind: str, text: str = "", *, title: str | None = None, parent: str | None = None) -> bool:
     """Record one step of ``job`` and queue it for Paul. Returns True when a line was added.
 
@@ -413,6 +445,7 @@ def flush(key: str) -> str | None:
         remote_live = _remote_active()
         if remote_live and _remote_push(payload):
             logger.info("job_progress: delivered job=%s route=remote state=%s lines=%d", key, state, n_lines)
+            _log_delivery(key, token, "remote", "update", state, text)
             return "remote"
         if remote_live:
             logger.info("job_progress: remote push failed job=%s; falling back to Telegram", key)
@@ -446,6 +479,7 @@ def flush(key: str) -> str | None:
                     j3.failures = 0
             logger.info("job_progress: delivered job=%s route=telegram %s state=%s lines=%d", key,
                         f"edit message_id={message_id}" if message_id else "new message", state, n_lines)
+            _log_delivery(key, token, "telegram", "edit" if message_id else "send", state, text)
             return "telegram"
         with _LOCK:
             j4 = _jobs.get(key)

@@ -317,16 +317,6 @@ def _finalize_result_packet_for_terminal_run(
     risk = dict(risk_profile or {})
     risk_level = risk.get("level", "low")
 
-    updated["status"] = status_label
-    if status_label in {"failed", "cancelled"}:
-        # A prior successful step is not the final outcome of a failed/stopped run.
-        updated.pop("human_summary", None)
-    updated["summary"] = (
-        str(updated.get("human_summary") or "").strip()
-        if status_label == "completed" and updated.get("human_summary")
-        else f"Workflow run {run_id} finished with status: {status_label}."
-    )
-
     artifacts = dict(updated.get("artifacts") or {})
     logs = list(artifacts.get("logs") or [])
     run_log = f"workflow_run:{run_id}"
@@ -336,6 +326,26 @@ def _finalize_result_packet_for_terminal_run(
     updated["artifacts"] = artifacts
 
     audit = dict(updated.get("audit") or {})
+    verdict = str(audit.get("final_verdict") or "").strip().lower()
+    awaiting_steps = audit.get("rationale") == "Run started; awaiting step outcomes."
+    if status_label == "completed":
+        if not verdict or (verdict == "cannot_determine" and awaiting_steps):
+            verdict = "pass"
+        elif verdict != "pass":
+            status_label = "failed"
+    if status_label in {"failed", "cancelled"} and (
+        verdict in {"", "pass"} or (verdict == "cannot_determine" and awaiting_steps)
+    ):
+        verdict = "needs_changes"
+        audit["rationale"] = "The workflow stopped before successful verification."
+    if status_label != "completed":
+        updated.pop("human_summary", None)
+    updated["status"] = status_label
+    updated["summary"] = (
+        str(updated.get("human_summary") or "").strip()
+        or f"Workflow run {run_id} finished with status: {status_label}."
+    )
+
     audits_run = list(audit.get("audits_run") or [])
     if not audits_run:
         audits_run = build_audit_gates(
@@ -344,15 +354,8 @@ def _finalize_result_packet_for_terminal_run(
             tests_passed=(status_label == "completed"),
         )
     audit["audits_run"] = audits_run
-    if status_label == "completed" and audit.get("final_verdict") in (None, "", "cannot_determine"):
-        audit["final_verdict"] = "pass"
-    elif status_label in ("failed", "cancelled") and audit.get("final_verdict") in (None, "", "cannot_determine"):
-        audit["final_verdict"] = "needs_changes"
-    elif status_label == "failed" and str(audit.get("final_verdict") or "").strip().lower() == "pass":
-        # A failed run (e.g. gates did not pass) must not carry a "pass" verdict
-        # left behind by a later report step.
-        audit["final_verdict"] = "needs_changes"
-        audit["rationale"] = "Run did not complete: a required gate did not pass."
+    if verdict:
+        audit["final_verdict"] = verdict
     audit.setdefault("rationale", "Workflow terminal status mapped to canonical result packet.")
     updated["audit"] = audit
     return updated
@@ -1268,6 +1271,7 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
     previous_packets: List[str] = []
     approval_definition_changed = False
     ticket_lifecycle_committed = False
+    terminal_warning = ""
     try:
         with get_session() as db:
             run_rec = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).first()
@@ -1283,6 +1287,7 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
                     run_data = {}
                 if isinstance(run_data, dict):
                     approval_definition_changed = run_data.get("approval_definition_changed") is True
+                    terminal_warning = str(run_data.get("terminal_warning") or "").strip()
                     ticket_lifecycle_committed = (
                         "queue_handoff_pending" in run_data or run_data.get("queue_handoff_finished") is True
                     )
@@ -1342,6 +1347,8 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
         result_packet=result_packet,
     )
     run_result["session_id"] = workflow_id
+    if terminal_warning:
+        run_result["terminal_warning"] = terminal_warning
     if reply_outcome is not None:
         run_result['reply_delivery'] = reply_outcome
     try:
@@ -4418,31 +4425,11 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                 status=status,
                 risk_profile=risk_profile,
             )
+            status = updated_packet["status"]
             if run_data.get("terminal_warning"):
                 updated_packet["summary"] = str(run_data["terminal_warning"])
             run_data["result_packet"] = updated_packet
             run.run_data = json.dumps(run_data)
-        if status == "completed":
-            other_active_run = (
-                db.query(AutoWorkflowRun.id)
-                .filter(
-                    AutoWorkflowRun.workflow_id == run.workflow_id,
-                    AutoWorkflowRun.id != run.id,
-                    AutoWorkflowRun.status.in_(["running", "waiting"]),
-                )
-                .first()
-            )
-            if other_active_run is None:
-                # Branches that were not needed must not remain visually pending
-                # after a successful run (for example, a correction step after a
-                # clean independent review).
-                db.query(AutoWorkflowStep).filter(
-                    AutoWorkflowStep.workflow_id == run.workflow_id,
-                    AutoWorkflowStep.status.in_(["pending", "queued"]),
-                ).update(
-                    {AutoWorkflowStep.status: "skipped"},
-                    synchronize_session=False,
-                )
         # Publish terminal run state and its human-visible ticket lifecycle in
         # one transaction.  Previously the run became ``completed`` first and
         # the ticket moved to QA later in ``_finalize_terminal_run``. Pollers
@@ -4455,10 +4442,9 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                 KanbanTicket.id == int(ticket_id)
             ).first()
             if ticket:
-                ticket.workflow_status = status
                 if status == "completed":
                     from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
-                    from distr.core.workflow.reply_delivery import terminal_reply_scope
+                    from distr.core.kanban.validation import ValidationBlocked
 
                     current_lane = db.query(KanbanLane).filter(
                         KanbanLane.id == int(ticket.lane_id)
@@ -4468,7 +4454,26 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                     ).strip()
                     if current_lane_name not in {"In Progress", "QA"}:
                         move_ticket_to_delivery_lane(db, int(ticket_id), "In Progress")
-                    move_ticket_to_delivery_lane(db, int(ticket_id), "QA")
+                    try:
+                        move_ticket_to_delivery_lane(
+                            db, int(ticket_id), "QA", raise_on_validation_failure=True,
+                        )
+                    except ValidationBlocked as exc:
+                        status = "failed"
+                        warning = f"Independent verification stopped this run at {exc}"
+                        run_data["terminal_warning"] = warning
+                        updated_packet = _finalize_result_packet_for_terminal_run(
+                            run_data.get("result_packet") or {},
+                            run_id=run_id,
+                            status=status,
+                            risk_profile=risk_profile,
+                        )
+                        updated_packet["summary"] = warning
+                        run_data["result_packet"] = updated_packet
+                ticket.workflow_status = status
+                if status == "completed":
+                    from distr.core.workflow.reply_delivery import terminal_reply_scope
+
                     if isinstance(ticket, KanbanTicket):
                         run_data["terminal_reply_scope"] = terminal_reply_scope(db, ticket)
                     if (isinstance(ticket, KanbanTicket) and run.workflow is not None
@@ -4478,6 +4483,25 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                         if scope is not None and (board_id is None or board_id == scope["board_id"]):
                             run_data["queue_handoff_pending"] = scope
                             run.run_data = json.dumps(run_data)
+        if status == "completed":
+            other_active_run = (
+                db.query(AutoWorkflowRun.id)
+                .filter(
+                    AutoWorkflowRun.workflow_id == run.workflow_id,
+                    AutoWorkflowRun.id != run.id,
+                    AutoWorkflowRun.status.in_(["running", "waiting"]),
+                )
+                .first()
+            )
+            if other_active_run is None:
+                # A successful run may leave its conditional branches unused.
+                db.query(AutoWorkflowStep).filter(
+                    AutoWorkflowStep.workflow_id == run.workflow_id,
+                    AutoWorkflowStep.status.in_(["pending", "queued"]),
+                ).update(
+                    {AutoWorkflowStep.status: "skipped"},
+                    synchronize_session=False,
+                )
         run.status = status
         run.completed_at = None if auto_retry else utc_now_naive()
         if isinstance(run, AutoWorkflowRun) and status in {"completed", "failed", "cancelled"}:
@@ -4502,7 +4526,8 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
         return True
 
     # Publish the committed outcome before optional artifact and audit work.
-    summary = run_data.get("terminal_warning") if approval_definition_changed else None
+    summary = (run_data.get("result_packet") or {}).get("summary")
+    summary = summary or (run_data.get("terminal_warning") if approval_definition_changed else None)
     summary = summary or f"Workflow run finished with status: {status}."
     record_workflow_chat_event(run_id, "completed", status=status, summary=summary)
 

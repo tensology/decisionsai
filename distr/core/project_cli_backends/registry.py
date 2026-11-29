@@ -3812,6 +3812,7 @@ async def run_project_task(
             "instruction": instruction,
             "git_status_before": git_status_before,
             "read_only_expected": read_only_expected,
+            "work_mode": task.adapter_options.get("work_mode"),
             "runtime_snapshot": runtime_snapshot,
         },
     )

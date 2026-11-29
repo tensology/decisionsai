@@ -82,5 +82,3 @@ def redact_stop_report(value):
     )
     value = _STOP_INLINE_SECRET.sub(lambda match: f"{match[1]}[REDACTED]", value)
     return redact_secrets(value).replace("[redacted]", "[REDACTED]")
-
-

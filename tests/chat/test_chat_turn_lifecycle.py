@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -152,6 +153,72 @@ def test_assistant_persistence_stays_bound_to_originating_turn(monkeypatch):
         assert session.get(Chat, first_turn_id).response == "First turn answer"
         assert session.get(Chat, second_turn_id).response == ""
         assert str(second_turn_id) in str(session.get(Chat, root_id).params)
+
+
+def test_identical_telegram_requests_keep_separate_turn_provenance(monkeypatch, tmp_path):
+    from distr.core.integrations.bus import IntegrationMessageBus
+
+    _, factory = _factory()
+    root_id, _ = _chat(factory)
+    monkeypatch.setattr(chat_manager_module, "get_session", factory)
+    monkeypatch.setattr(chat_manager_module, "record_chat_audit_event", lambda **kwargs: None)
+    monkeypatch.setattr(chat_turns, "get_session", lambda: _ctx(factory))
+    monkeypatch.setattr(chat_turns, "_broadcast", lambda payload: None)
+    manager = ChatManagerCore()
+    manager.chat_histories[root_id] = []
+    manager.emit = lambda *args, **kwargs: None
+    bus = IntegrationMessageBus(mapping_path=tmp_path / "mapping.json")
+    monkeypatch.setattr(bus, "_with_recent_reply_context", lambda text, *args, **kwargs: text)
+    bus.set_chat_id_provider(lambda: root_id)
+    saved = []
+
+    def persist(text, is_telegram, image, metadata):
+        assert is_telegram and metadata["chat_id"] == root_id
+        token = chat_manager_module.activate_work_intake_context("", telegram_source=metadata["telegram_source"])
+        try:
+            saved.append(manager.add_user_message(root_id, text, source_platform="telegram"))
+        finally:
+            chat_manager_module.reset_work_intake_context(token)
+
+    bus.set_text_sink(persist)
+    for message_id in ("201", "201", "202"):
+        assert bus.deliver_telegram_user_input(
+            text="What does that mean?", telegram_chat_id=77, telegram_source={
+                "thread_id": "77", "batch_id": message_id, "message_ids": [message_id],
+                "intake_uid": "fixture-" + message_id,
+            },
+        )
+    assert len(saved) == 3 and saved[0] == saved[1] and saved[1] != saved[2]
+    with factory() as session:
+        for turn_id, message_id in ((saved[0], "201"), (saved[2], "202")):
+            params = json.loads(session.get(Chat, turn_id).params)
+            assert params["telegram_source"]["message_ids"] == [message_id]
+            assert params["telegram_source"]["intake_uid"] == "fixture-" + message_id
+
+
+def test_saved_surface_exchanges_are_scoped_to_the_current_conversation(monkeypatch):
+    _, factory = _factory()
+    root_id, _ = _chat(factory)
+    other_root_id, _ = _chat(factory)
+    monkeypatch.setattr(chat_manager_module, "get_session", factory)
+    with factory() as session:
+        def add(chat_id, surface, reply, **kwargs):
+            session.add(Chat(parent_id=chat_id, input="A question", response=reply,
+                             params=json.dumps({"source_platform": surface}), **kwargs))
+
+        add(root_id, "telegram", "Telegram answer")
+        add(root_id, "remote", "Remote answer")
+        add(root_id, "telegram", "Hidden answer", is_hidden=True)
+        add(other_root_id, "telegram", "Unrelated answer")
+        session.commit()
+
+    manager = ChatManagerCore()
+    assert manager.recent_surface_exchanges(root_id, "telegram") == [
+        {"request": "A question", "reply": "Telegram answer"},
+    ]
+    assert manager.recent_surface_exchanges(root_id, "remote") == [
+        {"request": "A question", "reply": "Remote answer"},
+    ]
 
 
 def test_redaction_and_bounded_metadata(monkeypatch):

@@ -409,6 +409,9 @@ class SignalBridgeMixin:
                     params['telegram_input_type'] = str(speak.get('input_type'))
                 if speak.get('surface'):
                     params['external_surface'] = str(speak.get('surface'))
+                telegram_source = speak.get("telegram_source")
+                if is_telegram and speak.get("surface") == "telegram" and isinstance(telegram_source, dict):
+                    params["telegram_source"] = telegram_source
                 if speak.get('request_id'):
                     params['external_request_id'] = str(speak.get('request_id'))
                 if speak.get('chat_id') is not None:

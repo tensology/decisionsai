@@ -117,3 +117,24 @@ def test_failed_and_cancelled_runs_do_not_promote_an_earlier_success():
         assert status in packet["summary"]
         report = WorkflowAgentBridge._generate_report({"success": False, "cancelled": status == "cancelled", "result_packet": packet})
         assert not report.startswith("Done.")
+
+
+def test_terminal_report_cannot_promote_unverified_verdict_or_green_prose():
+    from distr.core.kanban.result_packet import append_workflow_step_to_packet
+
+    for verdict in ("needs_changes", "cannot_determine"):
+        packet = append_workflow_step_to_packet(
+            {"audit": {"final_verdict": verdict}},
+            step_name="Summary",
+            step_status="passed",
+            step_result="Validation passed.",
+            run_status="completed",
+        )
+        packet["human_summary"] = "Completed."
+        assert packet["audit"]["final_verdict"] == verdict
+        report = WorkflowAgentBridge._generate_report({
+            "success": True,
+            "result_packet": packet,
+            "steps_summary": [{"status": "passed", "result": "Validation passed."}],
+        })
+        assert report.startswith("I couldn't finish this one.")

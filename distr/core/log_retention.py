@@ -5,11 +5,32 @@ from __future__ import annotations
 from pathlib import Path
 
 
+LOG_BACKUPS = 3
+_BACKUP_SUFFIXES = {str(index) for index in range(1, LOG_BACKUPS + 1)}
+ROTATED_REVIEW_LOGS = frozenset({"decisions.log", "telegram_websocket_detailed.log"})
+REVIEW_LOGS = ROTATED_REVIEW_LOGS | {
+    "initiative_outcome_audit.jsonl", "runtime_lifecycle.jsonl",
+    "job_progress.jsonl", "selfimprove-approvals.jsonl",
+}
+
+
+def is_review_log(filename: str) -> bool:
+    base, _, suffix = filename.rpartition(".")
+    return filename in REVIEW_LOGS or (
+        base in ROTATED_REVIEW_LOGS and suffix in _BACKUP_SUFFIXES
+    )
+
+
+def log_generations(path: Path) -> tuple[Path, ...]:
+    """Return retained log paths in oldest-to-newest order."""
+    return tuple(path.with_name(f"{path.name}.{index}") for index in range(LOG_BACKUPS, 0, -1)) + (path,)
+
+
 def rotate_oversize_file(
     path: str | Path,
     *,
     max_bytes: int = 10 * 1024 * 1024,
-    backups: int = 3,
+    backups: int = LOG_BACKUPS,
 ) -> bool:
     """Rotate ``path`` when it exceeds ``max_bytes``.
 

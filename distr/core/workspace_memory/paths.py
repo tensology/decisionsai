@@ -8,7 +8,12 @@ from typing import Literal
 
 EntityType = Literal["org", "boards", "projects", "workflows", "runs", "tickets"]
 
-WORKSPACES_ROOT = Path(os.path.expanduser("~")) / ".decisions" / "workspaces"
+if os.environ.get("DECISIONS_TEST_MODE") == "1":
+    from distr.core.paths import DB_DIR
+
+    WORKSPACES_ROOT = Path(DB_DIR).expanduser().resolve() / "workspaces"
+else:
+    WORKSPACES_ROOT = Path.home() / ".decisions" / "workspaces"
 ORG_SLUG = "decisionsai"
 
 PROJECTION_DIRNAME = ".decisions"

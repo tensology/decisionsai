@@ -52,6 +52,27 @@ def test_grouped_checks_and_virtualenv_commands_have_distinct_receipts():
     assert check_keys('set -e\nnpm test\nnpm run build') == ['npm test', 'npm run build']
 
 
+def test_project_test_script_records_a_real_failure_and_recovery():
+    receipts = VerificationReceipts('Run the export tests')
+    command = '/home/user/.virtualenvs/project/bin/python logs/test_export.py'
+    observe(receipts, command, 1)
+    assert receipts.report()['status'] == 'failed'
+    observe(receipts, command, 0)
+    assert receipts.report()['status'] == 'passed'
+    assert check_keys('python logs/export.py') == []
+
+
+def test_explicit_acceptance_check_requires_the_verifier_to_exit_successfully():
+    tracker = VerificationReceipts("Generate the PDF and check the acceptance criterion literally.")
+    assert tracker.report()["missing"] == ["acceptance"]
+    command = "/venv/bin/python /local/verify-candidate.py /tmp/output"
+    assert check_keys(command) == ["python /local/verify-candidate.py /tmp/output"]
+    observe(tracker, command, 1)
+    assert tracker.report()["status"] == "failed"
+    observe(tracker, command, 0)
+    assert tracker.report()["status"] == "passed"
+
+
 def test_proposal_checks_find_django_scripts_below_the_project_root():
     receipts = VerificationReceipts('Run the tests')
     base = 'cd /project && rtk proxy $HOME/.virtualenvs/project/bin/python backend/webapp/manage.py test'

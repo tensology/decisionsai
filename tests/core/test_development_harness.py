@@ -74,16 +74,33 @@ def test_explicit_audit_and_fix_remains_authorized_implementation():
     assert harness._prompt_expects_project_change('Audit and fix the implementation', autonomy_level='full')
 
 
-@pytest.mark.parametrize('codes,expected', [([], 'completed'), ([1], 'blocked'), ([1, 0], 'completed'), ([0], 'completed')])
-def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch, codes, expected):
+@pytest.mark.parametrize('codes,expected,expect_tests,gate_blocker', [
+    ([], 'completed', False, None), ([], 'blocked', True, None),
+    ([1], 'blocked', False, None), ([1, 0], 'completed', False, None),
+    ([0], 'completed', False, None), ([0], 'blocked', True, 'G2: The independent test failed.'),
+])
+@pytest.mark.parametrize('audit', [False, True])
+def test_completion_requires_actual_passing_check_receipts(
+    tmp_path, monkeypatch, codes, expected, expect_tests, gate_blocker, audit,
+):
     from distr.core.turn_runtime import TurnResult, TurnEvent, TurnEventKind, TurnStatus
     get_session, chat_id, _ = _database(tmp_path, monkeypatch)
     from distr.core.db.kanban import ProjectExecutionSession
     monkeypatch.setattr('distr.core.kanban.project_execution.get_session', get_session)
+    monkeypatch.setattr('distr.core.db.get_session', get_session)
     monkeypatch.setattr('distr.core.kanban.project_execution.ensure_project_execution_tables', lambda: None)
+    if gate_blocker:
+        monkeypatch.setattr(
+            'distr.core.kanban.thread_lane_tracking.completion_gate_blocker', lambda _chat_id: gate_blocker,
+        )
+        if audit:
+            expected = 'completed'
     with get_session() as db:
         row = ProjectExecutionSession(project_id=1, route_type='cli', route_backend='fixture', status='completed',
-                                      output_packet=json.dumps({'original': 'retained'}))
+                                      output_packet=json.dumps({
+                                          'original': 'retained', 'status': 'completed',
+                                          'success': True, 'summary': 'Completed.',
+                                      }))
         db.add(row); db.commit(); session_id = row.id
     root = tmp_path / 'project'
     subprocess.run(['git', 'init', '-b', 'main', str(root)], check=True, capture_output=True)
@@ -92,7 +109,8 @@ def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch
     subprocess.run(['git', '-C', str(root), '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
                     'commit', '-m', 'baseline'], check=True, capture_output=True)
     async def execute(request, *, on_event, **kwargs):
-        path.write_text('implemented\n')
+        if not audit:
+            path.write_text('implemented\n')
         for index, code in enumerate(codes):
             on_event(TurnEvent(kind=TurnEventKind.TOOL_COMPLETED, status=TurnStatus.UPDATING, summary='Check finished', runtime_id='cli_harness',
                 tool_name='bash', details={'command': 'npm run test', 'exit_code': code, 'call_id': str(index)}))
@@ -100,22 +118,37 @@ def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch
                           execution_session_id=session_id, output='Implemented and verified. Everything passed.')
     monkeypatch.setattr('distr.core.turn_runtime.execute_turn', execute)
     monkeypatch.setattr('distr.core.project_cli_backends.catalog_probe.probe_cli_backend', lambda *a, **k: {'status': {'ready': True}})
-    result = harness.dispatch_development_prompt(chat_id, 'Fix the implementation and verify it', dispatch_async=False)
+    prompt = 'Audit only. Verify it and report the result.' if audit else 'Fix the implementation and verify it'
+    if expect_tests:
+        prompt += ' Run the tests.'
+    result = harness.dispatch_development_prompt(chat_id, prompt, dispatch_async=False)
     assert result['status'] == expected, result.get('error')
-    assert result['outcome']['verification']['status'] == ('passed' if expected == 'completed' and codes else 'skipped' if expected == 'completed' else 'failed' if codes else 'not_run')
+    assert result['outcome']['verification']['status'] == (
+        'passed' if codes and (expected == 'completed' or gate_blocker)
+        else 'skipped' if expected == 'completed' else 'failed' if codes else 'not_run'
+    )
     if expected == 'completed' and not codes:
         assert result['summary'].startswith('100% done.')
         assert 'Checks were skipped' in result['summary']
         assert "I can't call it done yet" not in result['summary']
-    if expected == 'blocked':
-        assert result['summary'].startswith('75% done.')
-        assert "failed when it ran" in result['summary']
+    if expected == 'blocked' and gate_blocker:
+        assert gate_blocker in result['summary']
+        assert 'Everything passed' not in result['summary']
+    elif expected == 'blocked':
+        assert not result['summary'].startswith('100% done.')
+        if codes:
+            assert "failed when it ran" in result['summary']
+        else:
+            assert result['outcome']['verification']['missing'] == ['tests']
         assert "which I haven't confirmed myself yet" in result['summary']
     with get_session() as db:
         row = db.get(ProjectExecutionSession, session_id)
         assert row.status == expected
         packet = json.loads(row.output_packet)
         assert packet['original'] == 'retained'
+        assert packet['status'] == row.status
+        assert packet['success'] is (expected == 'completed')
+        assert packet['summary'] == result['summary']
         assert packet['completion_review']['verification'] == result['outcome']['verification']
 
 

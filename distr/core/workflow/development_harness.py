@@ -2445,6 +2445,7 @@ async def _run_execution(
     audit_only = _audit_only_request(prompt) or development_execution_state(chat_id).get('work_mode') == 'audit'
     metadata = {**metadata, 'work_mode': 'audit' if audit_only else 'implementation'}
     runtime_metadata['work_mode'] = 'audit' if audit_only else 'implementation'
+    adapter_options['work_mode'] = runtime_metadata['work_mode']
     expected_scope = development_scope_identity(project.id, metadata, chat_id=chat_id)
     runtime_started = False
     scope_changed = False
@@ -2767,18 +2768,6 @@ async def _run_execution(
             return
         runtime_started = True
         lane_tracking_started_at = utc_now_naive()
-        if not audit_only:
-            from distr.core.kanban.thread_lane_tracking import track_work_started
-
-            track_work_started(chat_id)
-            # Start the thread timer for a real run so the board reflects effort
-            # without the user having to press Play. The run-finish paths pause it.
-            try:
-                from distr.core.workflow.development_control import resume_thread_time
-
-                resume_thread_time(chat_id)
-            except Exception:
-                logger.debug("Could not auto-start thread timer for chat %s", chat_id, exc_info=True)
         result = await execute_turn(
             request,
             on_event=on_event,
@@ -2833,7 +2822,8 @@ async def _run_execution(
                     "(no test or build tooling ran, and the browser check is off or unused)."
                 ),
             }
-        if (success and not waiting and (change_expected or audit_only or verification['required'])
+        if (success and not waiting
+                and (change_expected or audit_only or verification['required'] or verification['checks'])
                 and verification['status'] not in {'passed', 'skipped'}):
             status = 'blocked'
             success = False
@@ -2844,6 +2834,15 @@ async def _run_execution(
             success = False
             error = 'Audit-only scope was violated: project files changed. Review the changes before proceeding.'
             response = error + '\n\nAgent report:\n' + response
+        if status == "completed" and not audit_only and (change_expected or git_change_count):
+            from distr.core.kanban.thread_lane_tracking import completion_gate_blocker
+
+            gate_blocker = completion_gate_blocker(chat_id)
+            if gate_blocker:
+                status = "blocked"
+                success = False
+                error = f"Independent verification blocked completion. {gate_blocker}"
+                response = error
         # 2026-11-12 agent-conversational: Paul sees "<pct>% done." then conversational
         # prose, never the raw harness banner. The technical error stays in `error`.
         from distr.core.conversational_progress import conversational_development_reply
@@ -2931,7 +2930,13 @@ async def _run_execution(
         if not waiting and result.execution_session_id:
             from distr.core.kanban.project_execution import complete_execution_session
             complete_execution_session(result.execution_session_id, success=success, status=status,
-                error=error, output_packet={'completion_review': outcome}, merge_output_packet=True)
+                error=error, output_packet={
+                    'completion_review': outcome,
+                    'status': status,
+                    'success': success,
+                    'summary': response,
+                    'error': error,
+                }, merge_output_packet=True)
         if tool_event_id:
             finish_tool(
                 tool_event_id,

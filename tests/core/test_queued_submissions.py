@@ -924,3 +924,26 @@ def test_steer_never_cancels_a_replacement_worker_during_preparation(development
     assert cancelled == ([101] if phase == "after_stop" else [])
     assert control.list_commands_for_id(item["id"])["status"] == "queued"
     assert not finalized.is_set()
+
+
+def test_bound_worktree_followups_retain_both_git_paths(development_db, monkeypatch):
+    from distr.core.db import Chat
+    from distr.gui.web.routes.development.models import StudioFollowupRequest
+
+    chat_id = development_db["chat_id"]
+    original_scope = control._queue_scope
+    monkeypatch.setattr(control, "_queue_scope", lambda root: (*original_scope(root), "/worktree", "/repo/.git/worktrees/task"))
+    with development_db["session"]() as db:
+        scope = control._queue_scope(db.get(Chat, chat_id))
+    request = StudioFollowupRequest(content="Implement remaining checks.", submission_id="a" * 32,
+                                    expected_project_id=development_db["project_id"], expected_scope=list(scope))
+    item = control.enqueue_command(chat_id, request.content, command_type="followup", expected_scope=request.expected_scope)
+    with development_db["session"]() as db:
+        root = db.get(Chat, chat_id)
+        command = db.get(DevelopmentCommand, item["id"])
+        assert control.command_scope_status(command, root) == "current"
+        assert [row.id for row in control._ordered_pending_commands(db, root)] == [item["id"]]
+    monkeypatch.setattr(control, "_queue_scope", lambda root: (*scope[:-1], "/repo/.git/worktrees/replaced"))
+    with development_db["session"]() as db:
+        assert control.command_scope_status(db.get(DevelopmentCommand, item["id"]), db.get(Chat, chat_id)) == "earlier"
+        assert control._ordered_pending_commands(db, db.get(Chat, chat_id)).first() is None

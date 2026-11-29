@@ -658,18 +658,25 @@ def _close_running_segment(db, item: DevelopmentWorkItem, now: datetime, source:
         return prior
     started = item.time_started_at
     segment = max(0, int((now - started).total_seconds()))
-    total = prior + segment
-    db.add(
-        DevelopmentTimeEntry(
-            work_item_id=int(item.id),
-            chat_id=int(item.chat_id),
-            started_at=started,
-            ended_at=now,
-            seconds=segment,
-            source=str(source or "play"),
-        )
+    if not segment:
+        return prior
+    entry = DevelopmentTimeEntry(
+        work_item_id=int(item.id),
+        chat_id=int(item.chat_id),
+        started_at=started,
+        ended_at=now,
+        seconds=segment,
+        source=str(source or "play"),
     )
-    return total
+    db.add(entry)
+    if item.local_ticket_id and item.project_id and segment <= MAX_TICKET_TIME_SYNC_SECONDS:
+        from distr.core.db.workflow import DevelopmentCalendarSegment
+
+        db.flush([entry])
+        db.add(DevelopmentCalendarSegment(
+            entry_id=entry.id, ticket_id=item.local_ticket_id, project_id=item.project_id,
+        ))
+    return prior + segment
 
 
 def _sync_ticket_time(db, item: DevelopmentWorkItem, seconds: int) -> None:
@@ -677,6 +684,7 @@ def _sync_ticket_time(db, item: DevelopmentWorkItem, seconds: int) -> None:
         return
     from distr.core.db.kanban import KanbanTicket
     from distr.core.kanban.ticket_time_tracking import format_time_tracking_seconds
+    from distr.core.reports.ticket_calendar import MIN_BLOCK_SECONDS
 
     ticket = db.get(KanbanTicket, int(item.local_ticket_id))
     if ticket is None:
@@ -685,7 +693,10 @@ def _sync_ticket_time(db, item: DevelopmentWorkItem, seconds: int) -> None:
     if clean > MAX_TICKET_TIME_SYNC_SECONDS:
         # Keep existing ticket string rather than writing multi-day ghosts.
         return
-    ticket.time_spent = format_time_tracking_seconds(clean) if clean else ""
+    if clean >= MIN_BLOCK_SECONDS:
+        ticket.time_spent = format_time_tracking_seconds(clean)
+    elif not clean:
+        ticket.time_spent = ""
 
 
 def thread_time_state(chat_id: int, *, auto_pause_after_seconds: int = 2) -> dict[str, Any]:
@@ -1011,28 +1022,32 @@ def clear_stale_execution_status(chat_id: int, *, _session_provider=None) -> boo
         return True
 
 
+def start_thread_time(db, item: DevelopmentWorkItem, now) -> dict[str, Any]:
+    from distr.core.workflow.thread_time_bounds import stale_segment_end
+
+    # Close time from a previous run where it went idle before starting work again.
+    stale_end = stale_segment_end(db, item, now)
+    if stale_end is not None:
+        item.time_accumulated_seconds = _close_running_segment(db, item, stale_end, "auto_pause")
+        item.time_started_at = None
+        item.time_paused = True
+    if item.time_paused or not item.time_started_at:
+        item.time_started_at = now
+    item.time_paused = False
+    item.time_last_activity_at = now
+    payload = _thread_time_payload(item, now)
+    _sync_ticket_time(db, item, payload["seconds"])
+    return payload
+
+
 def resume_thread_time(chat_id: int, *, _session_provider=None) -> dict[str, Any]:
     now = utc_now_naive()
     with (_session_provider or get_session)() as db:
         item = db.query(DevelopmentWorkItem).filter_by(chat_id=int(chat_id)).first()
         if item is None:
             raise LookupError("Development thread not found.")
-        from distr.core.workflow.thread_time_bounds import stale_segment_end
-
-        # A new run on a timer nobody paused starts its own segment; the old one
-        # closes where its own work went idle instead of stretching to this run.
-        stale_end = stale_segment_end(db, item, now)
-        if stale_end is not None:
-            item.time_accumulated_seconds = _close_running_segment(db, item, stale_end, "auto_pause")
-            item.time_started_at = None
-            item.time_paused = True
-        if item.time_paused or not item.time_started_at:
-            item.time_started_at = now
-        item.time_paused = False
-        item.time_last_activity_at = now
-        payload = _thread_time_payload(item, now)
+        payload = start_thread_time(db, item, now)
         payload["entries"] = _list_time_entries_for_item(db, int(chat_id))
-        _sync_ticket_time(db, item, payload["seconds"])
         db.commit()
         return payload
 

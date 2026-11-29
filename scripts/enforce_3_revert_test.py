@@ -33,12 +33,21 @@ def is_test(path):
     ) or any(part in {"test", "tests", "__tests__"} for part in parts[:-1])
 
 
+def is_test_entry_point(path):
+    name = PurePosixPath(path).name
+    if name.endswith(".py"):
+        # Django and pytest discover test modules by name. Support code such
+        # as URL fixtures remains part of the checkout but is not run directly.
+        return name.startswith("test") or name.endswith("_test.py")
+    return is_test(path)
+
+
 def suite_for(root, touched, pattern):
     if pattern and "{module}" not in pattern:
         raise ValueError
     test_files = [
         path for path in git(root, "ls-files", "-z").split("\0")
-        if path and is_test(path) and (root / path).is_file()
+        if path and is_test_entry_point(path) and (root / path).is_file()
     ]
     patterns = []
     for item in touched:

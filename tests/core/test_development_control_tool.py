@@ -47,6 +47,26 @@ def test_development_delete_requires_explicit_confirmation():
     assert response["thread_id"] == created["thread_id"]
 
 
+def test_development_control_requires_exact_owner_words_before_clearing_thread(monkeypatch):
+    calls = []
+
+    def set_thread_state(thread_id, state, *, actor, reason):
+        calls.append((thread_id, state, actor, reason))
+        return {"thread_id": thread_id, "state": state}
+
+    monkeypatch.setattr("distr.core.workflow.thread_lifecycle.set_thread_state", set_thread_state)
+    tool = DevelopmentControlTool()
+    args = {"action": "set_thread_state", "thread_id": 31, "operation": "idle"}
+
+    for text in ("Clear that thread", "Clear thread 31", "Confirm clear thread 32"):
+        assert json.loads(tool._run(**args, confirm=True, last_user_message=text))["confirmation_required"]
+    assert not calls
+
+    result = json.loads(tool._run(**args, last_user_message="Confirm clear thread 31 because the run ended."))
+    assert result == {"thread_id": 31, "state": "idle"}
+    assert calls == [(31, "idle", "operator via agent", "the run ended")]
+
+
 def test_development_control_exposes_incoming_automations_and_workflows(monkeypatch):
     monkeypatch.setattr(
         "distr.core.incoming.service.list_development_incoming",

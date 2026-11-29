@@ -52,6 +52,13 @@ def test_completed_turn_with_no_applicable_checks_is_done():
     assert "The home page heading now reads Hello." in reply
 
 
+def test_required_checks_cannot_be_skipped_when_no_tool_ran():
+    assert cp.verification_can_be_skipped({"status": "not_run", "checks": []})
+    assert not cp.verification_can_be_skipped(
+        {"status": "not_run", "required": ["tests"], "missing": ["tests"], "checks": []}
+    )
+
+
 def test_blocked_turn_cannot_claim_100_even_if_the_agent_did():
     raw = BANNER + "100% done. Everything passed."
     reply = cp.conversational_development_reply(
