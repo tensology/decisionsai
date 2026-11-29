@@ -32,9 +32,9 @@ from distr.core.chat import (
 
 logger = logging.getLogger(__name__)
 
-_active_work_intake_uid: ContextVar[str] = ContextVar(
-    "active_work_intake_uid",
-    default="",
+_active_work_intake: ContextVar[tuple[str, dict | None]] = ContextVar(
+    "active_work_intake",
+    default=("", None),
 )
 _active_chat_turn: ContextVar[tuple[int, int] | None] = ContextVar(
     "active_chat_turn",
@@ -61,17 +61,17 @@ def task_owns_chat_turn(task, chat_id: int, turn_id: int) -> bool:
     return task.get_context().get(_active_chat_turn) == (chat_id, turn_id)
 
 
-def activate_work_intake_context(intake_uid: str) -> Token:
+def activate_work_intake_context(intake_uid: str, *, telegram_source: dict | None = None) -> Token:
     """Bind one async response task to its exact durable intake."""
-    return _active_work_intake_uid.set(str(intake_uid or "").strip())
+    return _active_work_intake.set((str(intake_uid or "").strip(), telegram_source))
 
 
 def reset_work_intake_context(token: Token) -> None:
-    _active_work_intake_uid.reset(token)
+    _active_work_intake.reset(token)
 
 
 def current_work_intake_uid() -> str:
-    return _active_work_intake_uid.get()
+    return _active_work_intake.get()[0]
 
 
 def _load_chat_params(raw: Optional[str]) -> dict[str, Any]:
@@ -535,7 +535,7 @@ class ChatManagerCore:
     # ---- chat CRUD ----
 
     def create_chat(
-        self, title, input_text="", is_new=False, provider=None, model_name=None
+        self, title, input_text="", is_new=False, provider=None, model_name=None, *, starting_metadata=None
     ) -> int:
         session = get_session()
         try:
@@ -608,6 +608,7 @@ class ChatManagerCore:
             tts_voice=voice_model,
             title=title or "New conversation",
             starting_question=(input_text or "").strip() or None,
+            starting_metadata=starting_metadata,
         )
 
         self.emit("chat_created", chat_id)
@@ -724,6 +725,12 @@ class ChatManagerCore:
         self, chat_id: int, message: str, *, source_platform: Optional[str] = None
     ) -> Optional[int]:
         cleaned_text = self.clean_text(message)
+        metadata: dict[str, Any] = {}
+        if source_platform:
+            metadata["source_platform"] = source_platform
+        telegram_source = _active_work_intake.get()[1] if source_platform == "telegram" else None
+        if telegram_source:
+            metadata["telegram_source"] = telegram_source
         session = get_session()
         chat = None
         try:
@@ -733,7 +740,7 @@ class ChatManagerCore:
 
         if not chat:
             new_chat_id = self.create_chat(
-                title=cleaned_text.split("\n")[0][:50], input_text=cleaned_text
+                title=cleaned_text.split("\n")[0][:50], input_text=cleaned_text, starting_metadata=metadata,
             )
             new_title = self.generate_title(cleaned_text, chat_id=new_chat_id)
             self.update_chat_title(new_chat_id, new_title)
@@ -757,18 +764,23 @@ class ChatManagerCore:
 
             # Dedup check
             tail_query = text("""
-                WITH RECURSIVE chat_tree(id, parent_id, input, response, created_date) AS (
-                    SELECT id, parent_id, input, response, created_date FROM chats WHERE id = :root_id
+                WITH RECURSIVE chat_tree(id, parent_id, input, response, created_date, params) AS (
+                    SELECT id, parent_id, input, response, created_date, params FROM chats WHERE id = :root_id
                     UNION ALL
-                    SELECT c.id, c.parent_id, c.input, c.response, c.created_date
+                    SELECT c.id, c.parent_id, c.input, c.response, c.created_date, c.params
                     FROM chats c JOIN chat_tree ct ON c.parent_id = ct.id
                 )
-                SELECT id, input, response FROM chat_tree ORDER BY created_date DESC LIMIT 1
+                SELECT id, input, response, params FROM chat_tree ORDER BY created_date DESC LIMIT 1
             """)
             tail_row = session.execute(tail_query, {"root_id": root_id}).fetchone()
             if tail_row:
-                _, tail_input, tail_response = tail_row
-                if (tail_input or "").strip() == cleaned_text and not (
+                _, tail_input, tail_response, tail_params = tail_row
+                previous_source = _load_chat_params(tail_params).get("telegram_source")
+                same_source = previous_source is None and telegram_source is None
+                if isinstance(previous_source, dict) and telegram_source and telegram_source.get("batch_id"):
+                    same_source = all(previous_source.get(key) == telegram_source.get(key)
+                                      for key in ("thread_id", "batch_id"))
+                if same_source and (tail_input or "").strip() == cleaned_text and not (
                     tail_response or ""
                 ).strip():
                     logger.info("ChatManagerCore: skipping duplicate user message")
@@ -807,15 +819,8 @@ class ChatManagerCore:
             if not root.input and not root.parent_id and not has_children:
                 root.input = cleaned_text
                 root.modified_date = datetime.now(timezone.utc)
-                if source_platform:
-                    try:
-                        p = json.loads(root.params or "{}")
-                        if not isinstance(p, dict):
-                            p = {}
-                        p["source_platform"] = source_platform
-                        root.params = json.dumps(p)
-                    except (json.JSONDecodeError, TypeError):
-                        root.params = json.dumps({"source_platform": source_platform})
+                if metadata:
+                    root.params = json.dumps({**_load_chat_params(root.params), **metadata})
                 _set_active_turn_chat_row_id(root, int(root.id))
                 session.commit()
                 try:
@@ -833,15 +838,12 @@ class ChatManagerCore:
                 )
                 persisted_row_id = int(root.id)
             else:
-                params_obj: dict[str, Any] = {}
-                if source_platform:
-                    params_obj["source_platform"] = source_platform
                 new_chat = Chat(
                     parent_id=root_id,
                     title=cleaned_text.split("\n")[0][:50],
                     input=cleaned_text,
                     response="",
-                    params=json.dumps(params_obj),
+                    params=json.dumps(metadata),
                     created_date=datetime.now(timezone.utc),
                     modified_date=datetime.now(timezone.utc),
                 )
