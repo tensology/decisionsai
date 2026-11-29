@@ -110,6 +110,12 @@ class WorkflowOrchestrationMixin:
                     event_queue=getattr(self, "agent_event_queue", None),
                 )
             try:
+                from distr.core.workflow.thread_lifecycle import sweep_thread_states
+
+                sweep_thread_states()
+            except Exception:
+                logger.exception("Thread lifecycle sweep failed")
+            try:
                 from distr.core.workflow.development_control import sweep_idle_thread_timers
 
                 swept = sweep_idle_thread_timers()

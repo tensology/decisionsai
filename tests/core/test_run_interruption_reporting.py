@@ -1,11 +1,13 @@
 import contextlib
 import json
 import secrets
+
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+
 from distr.core.db import Base, Chat, ChatTurnEvent
 from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionEvent, ProjectExecutionSession
 from distr.core.db.time import utc_now_naive
@@ -68,6 +70,176 @@ def operator_app(tmp_path, monkeypatch):
     with TestClient(app) as client:
         yield client, {INTERNAL_AUTH_HEADER: token}, session, ids
     engine.dispose()
+
+
+def test_pause_resume_and_finish_clear_active(operator_app, monkeypatch):
+    client, headers, session, (chat_id, turn_id, ticket_id, workflow_id, run_id, step_id) = operator_app
+    route = f"/workflows/{workflow_id}/runs/{run_id}/control"
+    thread = f"/workflows/studio/tasks/{chat_id}/lifecycle"
+    notices = []
+    monkeypatch.setattr(run_control, "publish_incomplete", lambda report: notices.append(report))
+    assert client.post(thread, headers=headers, json={"action": "active", "reason": "Started the scratch run"}).json()["state"] == "active"
+    assert client.post(route, headers=headers, json={"action": "pause", "reason": "Read the checkpoint"}).json()["status"] == "pause_requested"
+    assert client.get(route, headers=headers).json()["status"] == "running"
+    with session() as db:
+        db.add(AutoWorkflowStepResult(step_id=step_id, run_id=run_id, status="passed"))
+        for sequence, name, meta in [
+            (1, "File edit", {"tool_name": "apply_patch", "files": ["scratch.txt"]}),
+            (2, "Test command", {"tool_name": "run_command", "command": "pytest", "exit_code": 0}),
+        ]:
+            db.add(ChatTurnEvent(chat_id=chat_id, turn_id=turn_id, sequence=sequence,
+                                event_id=f"scratch-{sequence}", event_type="tool_completed",
+                                status="completed", title=name, summary="", detail="", metadata_json=json.dumps(meta)))
+    paused = dispatcher.StepDispatcher().run_in_workflow(step_id, run_id)
+    assert paused["status"] == "paused"
+    report = paused["report"]
+    assert report["outcome"] == "INCOMPLETE"
+    assert report["checkpoint_step_id"] == step_id
+    assert report["last_file"] == "scratch.txt"
+    assert report["last_tool"] == {"name": "run_command", "status": "completed"}
+    assert report["last_test"] == {"status": "completed", "exit_code": 0}
+    assert report["elapsed_seconds"] >= 0
+    assert notices == [report]
+    with session() as db:
+        assert db.get(KanbanTicket, ticket_id).workflow_status == "paused"
+
+    calls = []
+
+    def complete_scratch_work(resumed_run_id, resumed_step_id):
+        calls.append((resumed_run_id, resumed_step_id))
+        with session() as db:
+            run = db.get(AutoWorkflowRun, resumed_run_id)
+            run.status = "completed"
+            run.completed_at = utc_now_naive()
+        thread_lifecycle.sweep_thread_states()
+
+    monkeypatch.setattr(dispatcher, "_dispatch_workflow_step", complete_scratch_work)
+    result = client.post(route, headers=headers, json={"action": "resume", "reason": "Checkpoint reviewed"}).json()
+    assert calls == [(run_id, step_id)]
+    assert result["status"] == "completed"
+    assert [entry["action"] for entry in result["audit"]] == ["pause_requested", "paused", "resumed"]
+    assert client.get(thread, headers=headers).json()["state"] == "idle"
+
+
+def test_clear_requires_confirmation_and_preserves_failed_turn(operator_app):
+    client, headers, session, (chat_id, turn_id, _, _, run_id, _) = operator_app
+    route = f"/workflows/studio/tasks/{chat_id}/lifecycle"
+    with session() as db:
+        db.get(AutoWorkflowRun, run_id).status = "failed"
+        root = db.get(Chat, chat_id)
+        root.params = json.dumps({
+            "active_turn_chat_row_id": turn_id,
+            "development": {"execution": {"status": "running", "turn_id": turn_id}},
+        })
+        db.add(ChatTurnEvent(chat_id=chat_id, turn_id=turn_id, sequence=1, event_id="failed",
+                            event_type="turn_failed", status="failed", title="Request failed",
+                            summary="", detail="", metadata_json="{}"))
+    request = {"action": "idle", "reason": "Clear confirmed stale flag"}
+    assert client.post(route, headers=headers, json=request).status_code == 409
+    assert client.post(route, json={**request, "confirmed": True}).status_code == 401
+    result = client.post(route, headers=headers, json={**request, "confirmed": True}).json()
+    assert result["state"] == "idle"
+    assert result["audit_entry"]["actor"] == "local operator"
+    assert result["audit_entry"]["reason"] == request["reason"]
+    with session() as db:
+        params = json.loads(db.get(Chat, chat_id).params)
+        assert "active_turn_chat_row_id" not in params
+        assert params["development"]["execution"]["status"] == "failed"
+        assert db.query(ChatTurnEvent).filter_by(event_type="turn_failed").count() == 1
+
+
+def test_cancel_and_crash_save_incomplete_reports(operator_app, monkeypatch):
+    client, headers, session, (_, _, ticket_id, workflow_id, run_id, _) = operator_app
+    route = f"/workflows/{workflow_id}/runs/{run_id}/control"
+    delivered = []
+    monkeypatch.setattr(run_control, "publish_incomplete", lambda report: delivered.append(report))
+    monkeypatch.setattr(dispatcher, "record_workflow_chat_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(dispatcher, "_finalize_terminal_run", lambda rid, wid, state: run_control.finalize_run_control(rid, state))
+    assert client.post(route, headers=headers, json={"action": "cancel", "reason": "Stop"}).status_code == 409
+    dispatcher._cleanup_orphaned_runs_on_startup()
+    interrupted = client.get(route, headers=headers).json()
+    assert interrupted["status"] == "waiting"
+    assert interrupted["report"]["outcome"] == "INCOMPLETE"
+    assert interrupted["report"]["state"] == "interrupted"
+    assert delivered == [interrupted["report"]]
+    cancelled = client.post(route, headers=headers, json={
+        "action": "cancel", "reason": "Close interrupted scratch run", "confirmed": True,
+    }).json()
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["report"]["outcome"] == "INCOMPLETE"
+    assert cancelled["report"]["reason"] == "Close interrupted scratch run"
+    assert cancelled["audit"][-1]["actor"] == "local operator"
+    assert delivered[-1] == cancelled["report"]
+    with session() as db:
+        assert db.get(KanbanTicket, ticket_id).workflow_status == "cancelled"
+
+
+def test_resume_dispatches_the_saved_command(operator_app, monkeypatch, tmp_path):
+    client, headers, session, (_, _, _, workflow_id, run_id, step_id) = operator_app
+    route = f"/workflows/{workflow_id}/runs/{run_id}/control"
+    log = tmp_path / "scratch-output.txt"
+    from distr.core.workflow import post_execution, router, step_executor
+
+    for module in (post_execution, router, step_executor):
+        monkeypatch.setattr(module, "get_session", session)
+    monkeypatch.setattr(run_control, "publish_incomplete", lambda report: None)
+    with session() as db:
+        step = db.get(AutoWorkflowStep, step_id)
+        step.action_type = "run_command"
+        step.config = json.dumps({"command": f"echo resumed > '{log}'"})
+    assert client.post(route, headers=headers, json={"action": "pause", "reason": "Checkpoint before the scratch command"}).status_code == 200
+    assert dispatcher.StepDispatcher().run_in_workflow(step_id, run_id)["status"] == "paused"
+    assert not log.exists()
+    result = client.post(route, headers=headers, json={"action": "resume", "reason": "Run the saved scratch command"})
+    assert result.status_code == 200
+    assert log.read_text().strip() == "resumed"
+    assert result.json()["status"] == "completed"
+
+
+def test_lane_move_records_the_operator_reason(operator_app, monkeypatch):
+    client, _, session, (_, _, ticket_id, _, _, _) = operator_app
+    from distr.core.kanban.lane_history import list_lane_history
+    from distr.gui.web.routes import kanban
+
+    monkeypatch.setattr(kanban, "get_session", session)
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.apply_ticket_lane_time", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.ticket_chat_notify.notify_source_chat_ticket_moved", lambda *args, **kwargs: None)
+    monkeypatch.setattr("distr.core.workspace_memory.lifecycle.hook_ensure_workspace", lambda *args, **kwargs: None)
+    client.app.include_router(kanban.create_routes())
+    with session() as db:
+        ticket = db.get(KanbanTicket, ticket_id)
+        lane = KanbanLane(board_id=ticket.lane.board_id, name="QA", position=1)
+        db.add(lane)
+        db.flush()
+        lane_id = lane.id
+    response = client.put(f"/tickets/tickets/{ticket_id}/move", json={
+        "lane_id": lane_id, "position": 0, "reason": "Scratch run verified",
+    })
+    assert response.status_code == 200
+    with session() as db:
+        entry = list_lane_history(db, ticket_id)[0]
+        assert (entry["from_lane"], entry["to_lane"], entry["reason"]) == ("In Progress", "QA", "Scratch run verified")
+
+
+def test_stop_report_uses_configured_owner_and_board(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    sender, board, feed = Mock(), Mock(), Mock()
+    monkeypatch.setattr("distr.core.kanban.ticket_workflow_engagement._telegram_manager_from_app",
+                        lambda: SimpleNamespace(telegram_user_id=123, send_to_telegram=sender))
+    monkeypatch.setattr("distr.core.kanban.realtime.publish_kanban_changed", board)
+    monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", feed)
+    monkeypatch.setattr("distr.core.notification_routing.choose_notification_route", lambda **kwargs: None)
+    report = dict(run_id=1, ticket_id=2, board_id=3, workflow_id=4, state="cancelled", reason="Operator stop",
+                  checkpoint_step_id=5, elapsed_seconds=15, last_tool=None, last_file=None, last_test=None)
+    run_control.publish_incomplete(report)
+    assert "Run #1 on ticket #2 INCOMPLETE (cancelled)" in sender.call_args.kwargs["text"]
+    assert sender.call_args.kwargs["expected_chat_id"] == "123"
+    board.assert_called_once_with(ticket_id=2, event="workflow_run_incomplete")
+    assert feed.call_args.kwargs["payload"] == {**report, "delivery": {
+        "channel": "telegram", "state": "queued", "failures": ["no active presence route"],
+    }}
 
 
 @pytest.mark.parametrize("state", ["stale", "wedged_tool", "run_cap"])
@@ -293,3 +465,74 @@ def test_direct_ticket_moves_only_after_worker_activity_and_advancing_timer(oper
         history = list_lane_history(db, ticket_id)
         assert len(history) == 1
         assert "worker started and its timer is running" in history[0]["reason"]
+
+
+def test_read_only_worker_promotes_while_running_and_accepts_only_runtime_log_growth(operator_app, tmp_path, monkeypatch):
+    import asyncio
+    import subprocess
+    from types import SimpleNamespace
+
+    from distr.core.kanban import project_execution
+    from distr.core.kanban.lane_history import list_lane_history
+    from distr.core.project_cli_backends import registry
+    from distr.core.project_cli_backends.base import BackendTaskResult
+    from distr.core.workflow import development_control
+
+    _, _, session, (chat_id, turn_id, ticket_id, _, run_id, _) = operator_app
+    for module in (project_execution, development_control):
+        monkeypatch.setattr(module, "get_session", session)
+    monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
+    monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", lambda **kwargs: None)
+    monkeypatch.setattr("distr.core.orchestrator.record_backend_handoff", lambda **kwargs: None)
+    monkeypatch.setattr("distr.core.project_cli_backends.live_sessions.any_live_session_running", lambda *args, **kwargs: False)
+
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    (checkout / ".gitignore").write_text("logs/\n")
+    (checkout / "logs").mkdir()
+    runtime_log = checkout / "logs" / "django.log"
+    runtime_log.write_text("before\n")
+    with session() as db:
+        db.get(AutoWorkflowRun, run_id).status = "completed"
+        ticket = db.get(KanbanTicket, ticket_id)
+        board_id = ticket.lane.board_id
+        backlog = KanbanLane(board_id=board_id, name="Backlog", position=2)
+        db.add(backlog)
+        db.flush()
+        ticket.lane_id = backlog.id
+        item = db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one()
+        item.project_id = 1
+        item.local_ticket_id = ticket_id
+
+    class FixtureBackend:
+        name = "Fixture Pi"
+
+        def setup_status(self):
+            return SimpleNamespace(ready=True)
+
+        async def send_task(self, task, on_event):
+            with session() as db:
+                assert db.get(KanbanTicket, ticket_id).lane.name == "Backlog"
+            on_event({"type": "turn_start"})
+            runtime_log.write_text("before\nfixture test activity\n")
+            with session() as db:
+                assert db.get(KanbanTicket, ticket_id).lane.name == "In Progress"
+                assert not db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one().time_paused
+            return BackendTaskResult(True, "pi", "pi", output="The read-only fixture check passed.")
+
+    monkeypatch.setattr(registry, "get_backend", lambda *args: FixtureBackend())
+    project = SimpleNamespace(id=1, name="Scratch project", folder_location=str(checkout))
+    result = asyncio.run(registry.run_project_task(
+        project, "Check the fixture without editing the checkout.",
+        chat_id=chat_id, turn_id=turn_id, ticket_id=ticket_id, board_id_override=board_id,
+        origin="development", backend_id_override="pi", model_override="fixture-model",
+        adapter_options={"read_only_expected": True, "provider_preflight_override": True},
+    ))
+    assert result.success, result.error
+    with session() as db:
+        worker = db.get(ProjectExecutionSession, result.execution_session_id)
+        assert worker.status == "completed"
+        assert json.loads(worker.output_packet)["workspace_state_delta"]["changed"] is False
+        assert db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one().time_paused
+        assert [entry["to_lane"] for entry in list_lane_history(db, ticket_id)] == ["In Progress"]
