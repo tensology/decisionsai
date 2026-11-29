@@ -208,6 +208,7 @@ def _get_tool_definitions(
         ("ManageModelPolicyTool", {}),
         ("OrchestratorQualificationTool", {}),
         ("DeveloperContextTool", {}),
+        ("SelfReviewTool", {}),
         ("EcosystemScanTool", {}),
         ("BoardNotesTool", {}),
         ("CodexThreadContextTool", {}),
@@ -590,6 +591,7 @@ TOOL_REGISTRY = {
     "WorkOpsTool": ("system.work_ops_tool", "WorkOpsTool"),
     "InitiativeAttentionTool": ("system.initiative_attention_tool", "InitiativeAttentionTool"),
     "ClientMailProposalTool": ("system.client_mail_proposal", "ClientMailProposalTool"),
+    "SelfReviewTool":         ("system.self_review", "SelfReviewTool"),
     "MemorySearchTool":        ("system.memory_tools", "MemorySearchTool"),
     "MemoryReadTool":          ("system.memory_tools", "MemoryReadTool"),
     "MemoryAddTool":           ("system.memory_tools", "MemoryAddTool"),
@@ -766,6 +768,11 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "ClientMailProposalTool": (
         "Check whether an email or client ticket is already a proposal, or turn it into one: finds the mail read only, "
         "investigates, files one curated proposal in Incoming and Telegram, and waits for approval. Never sends to a client."
+    ),
+    "SelfReviewTool": (
+        "Review yourself when the user says 'review yourself' or asks how you can improve: reads the previous day's "
+        "logs, sessions, lane changes, timers, proposals and deliveries, detects recurring mistakes, writes a dated "
+        "report with ranked value ideas, and files the top findings as advice proposals. Debug mode only; never edits code."
     ),
     "InitiativeAttentionTool": (
         "Durably ignore or un-ignore a client or project, set a focus, or link an email address/account to a project; "

@@ -44,6 +44,7 @@ PINNED_VERSION = "3.11.0"
 HUB_LABEL = "com.tensology.mempalace-hub"
 CAPTURE_LABEL = "com.tensology.decisions-selfimprove-capture"
 NIGHTLY_LABEL = "com.tensology.decisions-selfimprove-nightly"
+REVIEW_LABEL = "com.tensology.decisions-selfimprove-review"
 DEFAULT_HUB_PORT = 8766  # 8765 is Decisions' own local server
 
 HERE = Path(__file__).resolve().parent
@@ -300,6 +301,9 @@ def install_selfimprove(plan: Plan, *, launchctl: bool, skip_laya: bool) -> None
     values = {"PYTHON": sys.executable, "REPO": str(REPO_ROOT), "PATH": _path_env(), "LOGDIR": str(log_dir())}
     _install_agent(plan, CAPTURE_LABEL, _render(f"{CAPTURE_LABEL}.plist.template", values), launchctl=launchctl)
     _install_agent(plan, NIGHTLY_LABEL, _render(f"{NIGHTLY_LABEL}.plist.template", values), launchctl=launchctl)
+    # Debug-only daily self-review (06:00 SAST). The job gates itself on DEBUG=True, so the
+    # agent can be installed unconditionally and simply exits outside debug mode.
+    _install_agent(plan, REVIEW_LABEL, _render(f"{REVIEW_LABEL}.plist.template", values), launchctl=launchctl)
 
 
 # ── commands ──────────────────────────────────────────────────────────────────
@@ -320,7 +324,7 @@ def install(args: argparse.Namespace) -> dict[str, Any]:
     if "capture" in only:
         if capture_enabled():
             install_selfimprove(plan, launchctl=launchctl, skip_laya=args.skip_laya)
-            state["selfimprove"] = {"labels": [CAPTURE_LABEL, NIGHTLY_LABEL]}
+            state["selfimprove"] = {"labels": [CAPTURE_LABEL, NIGHTLY_LABEL, REVIEW_LABEL]}
         else:
             plan.log("frustration capture disabled (DECISIONS_FRUSTRATION_CAPTURE=0 or settings)")
     if "harnesses" in only:
@@ -345,7 +349,7 @@ def uninstall(args: argparse.Namespace) -> dict[str, Any]:
     plan = Plan(args.dry_run)
     launchctl = not args.no_launchctl
     state = _load_state()
-    for label in (NIGHTLY_LABEL, CAPTURE_LABEL, HUB_LABEL):
+    for label in (REVIEW_LABEL, NIGHTLY_LABEL, CAPTURE_LABEL, HUB_LABEL):
         _remove_agent(plan, label, launchctl=launchctl)
     if not args.keep_harnesses:
         from distr.core.mempalace import harnesses
@@ -372,7 +376,7 @@ def status() -> dict[str, Any]:
                 "loaded": agent_loaded(HUB_LABEL), "discovered": _hub.hub_is_up(str(palace)),
                 "journal_pending": _hub.journal_pending(str(palace))},
         "capture": {"enabled": capture_enabled(), "capture_loaded": agent_loaded(CAPTURE_LABEL),
-                    "nightly_loaded": agent_loaded(NIGHTLY_LABEL)},
+                    "nightly_loaded": agent_loaded(NIGHTLY_LABEL), "review_loaded": agent_loaded(REVIEW_LABEL)},
         "harness_wiring_enabled": harness_wiring_enabled(),
         "state": _load_state(),
     }
