@@ -475,17 +475,16 @@ def resolve_execution_route(
     try:
         if not get_backend(backend_id).setup_status().ready:
             fallback = resolve_ticket_cli_route(project, level, board=None)
-            backend_id = normalize_backend_id(fallback.get("backend") or "pi")
+            fallback_backend = normalize_backend_id(fallback.get("backend") or "pi")
+            fallback_provider = _resolved_model_provider(fallback_backend, fallback)
+            backend_id = fallback_backend
             model = str(fallback.get("model") or "").strip()
-            model_provider = _resolved_model_provider(backend_id, fallback)
+            model_provider = fallback_provider
             rationale = f"{rationale} (fallback: chosen backend unavailable)"
             source_hint = "fallback"
     except Exception:
-        backend_id = "pi"
-        model = ""
-        model_provider = ""
-        source_hint = "fallback"
-        rationale = f"{rationale} (fallback: backend check failed)"
+        logger.debug("Could not determine worker backend readiness", exc_info=True)
+        rationale = f"{rationale} (backend readiness check failed; kept configured route)"
 
     # CLI availability does not prove that a pinned model is usable. A real
     # failed project execution certifies that exact provider/model route as
