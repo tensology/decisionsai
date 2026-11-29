@@ -178,7 +178,7 @@ class StudioCommandRequest(BaseModel):
     source_ref: str = ""
     command_type: str = "instruction"
     metadata: Optional[dict] = None
-    expected_scope: tuple[int, str, str, int | None, str] | None = None
+    expected_scope: tuple[int, str, str, int | None, str] | tuple[int, str, str, int | None, str, str, str] | None = None
 
 
 class StudioCommandUpdateRequest(BaseModel):
@@ -193,7 +193,7 @@ class StudioFollowupRequest(BaseModel):
     content: str = Field(min_length=1, max_length=48000)
     submission_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     expected_project_id: Optional[int] = Field(gt=0)
-    expected_scope: tuple[int, str, str, int | None, str] | None = None
+    expected_scope: tuple[int, str, str, int | None, str] | tuple[int, str, str, int | None, str, str, str] | None = None
     expected_thread_identity: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 

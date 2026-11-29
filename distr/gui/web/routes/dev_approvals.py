@@ -275,21 +275,23 @@ async def create_request(request: Request):
             row.details_json = json.dumps(body['details'], default=str)
             if len(row.details_json) > 100000:
                 raise HTTPException(status_code=413, detail='Closing reply review is too large.')
+        else:
+            row.details_json = row.details_json[:20000]
+        if details is not None or (row.chat_id is not None and row.turn_id is not None):
             session.connection().exec_driver_sql('BEGIN IMMEDIATE')
-            _validate_managed_request(session, row, details)
+            if details is not None:
+                _validate_managed_request(session, row, details)
             existing = session.query(DevApprovalRequest).filter(
                 DevApprovalRequest.tool == row.tool, DevApprovalRequest.action == row.action,
                 DevApprovalRequest.args_hash == row.args_hash, DevApprovalRequest.chat_id == row.chat_id,
                 DevApprovalRequest.turn_id == row.turn_id).order_by(DevApprovalRequest.id).first()
             if existing is not None:
                 _expire(session, existing)
-                if existing.status == 'pending' and not existing.event_id:
+                if details is not None and existing.status == 'pending' and not existing.event_id:
                     session.commit()  # Release the claim before the Chat event write.
                     existing.event_id = _post_card(existing)
                     session.commit()
                 return JSONResponse(_view(existing), headers=_NO_STORE)
-        else:
-            row.details_json = row.details_json[:20000]
         session.add(row)
         session.commit()
         row.event_id = _post_card(row)

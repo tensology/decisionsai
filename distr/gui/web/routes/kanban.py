@@ -38,6 +38,9 @@ from distr.core.kanban.ticket_policy import (
     resolve_ticket_complexity,
 )
 from distr.core.kanban.lifecycle import ensure_delivery_lanes, ensure_project_boards
+from distr.core.kanban.validation import (
+    ValidationBlocked, inspect_ticket_validation, record_ticket_acceptance, require_validation_lane,
+)
 from distr.core.db import get_session
 from distr.core.db.orm_compat import orm_get_by_id
 from distr.core.db import WhatsAppMessage
@@ -1838,6 +1841,7 @@ class TicketUpdate(BaseModel):
 class TicketMove(BaseModel):
     lane_id: int
     position: int
+    reason: str = ""
 
 
 class WorkflowTicketReorder(BaseModel):
@@ -4607,6 +4611,13 @@ def create_routes():
                     )
                 old_name = lane_name(s, t.lane_id)
                 if int(t.lane_id or 0) != int(payload.lane_id):
+                    old_lane = s.get(KanbanLane, t.lane_id)
+                    try:
+                        require_validation_lane(t.id, new_lane.name, previous_lane=old_name,
+                                                board_id=old_lane.board_id if old_lane else None,
+                                                project_id=t.linked_project_id)
+                    except ValidationBlocked as exc:
+                        raise HTTPException(409, str(exc)) from exc
                     record_lane_change(
                         s, int(t.id),
                         from_lane=old_name, to_lane=new_lane.name,
@@ -4659,6 +4670,65 @@ def create_routes():
                 logger.debug("update_ticket: chat notify failed", exc_info=True)
         return result
 
+    @router.get("/tickets/tickets/{ticket_id}/validation")
+    async def get_ticket_validation(ticket_id: int):
+        with get_session() as s:
+            ticket = s.get(KanbanTicket, ticket_id)
+            if ticket is None:
+                raise HTTPException(404, "Ticket not found")
+            lane = s.get(KanbanLane, ticket.lane_id)
+            board = s.get(KanbanBoard, lane.board_id) if lane else None
+            result = inspect_ticket_validation(ticket_id, board_id=board.id if board else None,
+                                               project_id=ticket.linked_project_id or (board.default_project_id if board else None))
+        if result:
+            result.pop("acceptance", None)
+        return JSONResponse({"ticket_id": ticket_id, "validation": result})
+
+    @router.post("/tickets/tickets/{ticket_id}/validation/accept")
+    async def accept_ticket_validation(ticket_id: int, request: Request):
+        from distr.core.db import Chat
+        from distr.core.kanban.lane_history import is_complete_lane_name, request_is_human_board_ui
+        from distr.gui.web.routes.dev_approvals import _require_user_click
+
+        _require_user_click(request)
+        if not request_is_human_board_ui(request):
+            raise HTTPException(403, "Acceptance must come from the ticket board.")
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            raise HTTPException(422, "A linked owner turn is required.") from exc
+        if not isinstance(body, dict) or type(body.get("turn_id")) is not int or (
+            body.get("gate") is not None and body["gate"] not in ("G1", "G2", "G3", "G4", "G5")
+        ):
+            raise HTTPException(422, "A linked owner turn and, for an override, one gate are required.")
+        with get_session() as s:
+            ticket = s.get(KanbanTicket, ticket_id)
+            if ticket is None:
+                raise HTTPException(404, "Ticket not found")
+            lane = s.get(KanbanLane, ticket.lane_id)
+            board = s.get(KanbanBoard, lane.board_id) if lane else None
+            if not board or str(lane.name or "").strip().lower() in {"backlog", "to do", "todo", "queued"}:
+                raise HTTPException(409, "A Backlog ticket cannot be accepted.")
+            complete_lane = next((item for item in s.query(KanbanLane).filter_by(board_id=board.id).all()
+                                  if is_complete_lane_name(item.name)), None)
+            if complete_lane is None:
+                raise HTTPException(409, "This board has no Complete lane.")
+            if body.get("gate") is None and not (is_complete_lane_name(lane.name) or str(lane.name).strip().lower()
+                                                   in {"qa", "qa / assess", "qa/assess", "review", "testing"}):
+                raise HTTPException(409, "The independently verified ticket must enter QA before acceptance.")
+            turn = s.get(Chat, body["turn_id"])
+            try:
+                result = record_ticket_acceptance(ticket_id, board_id=board.id,
+                                                  project_id=ticket.linked_project_id or board.default_project_id,
+                                                  source_chat_id=ticket.source_chat_id, turn=turn, gate=body.get("gate"))
+            except ValidationBlocked as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if ticket.lane_id == complete_lane.id:
+                return JSONResponse({"success": True, "label": result["label"]})
+            lane_id = complete_lane.id
+        await move_ticket(ticket_id, TicketMove(lane_id=lane_id, position=0, reason=result["label"]), request)
+        return JSONResponse({"success": True, "label": result["label"]})
+
     @router.put("/tickets/tickets/{ticket_id}/move")
     async def move_ticket(ticket_id: int, payload: TicketMove, request: Request):
         notify_ctx = None
@@ -4690,6 +4760,11 @@ def create_routes():
                     "Only you can move a ticket to Complete. Drag the card into Complete on the board.",
                 )
             if old_lane_id != payload.lane_id:
+                try:
+                    require_validation_lane(t.id, new_lane_name, previous_lane=old_lane_name,
+                                            board_id=source_board_id, project_id=t.linked_project_id)
+                except ValidationBlocked as exc:
+                    raise HTTPException(409, str(exc)) from exc
                 notify_ctx = {
                     "board_name": board_name,
                     "from_lane_name": old_lane_name or None,
@@ -4699,7 +4774,7 @@ def create_routes():
                     s, int(t.id),
                     from_lane=old_lane_name or None, to_lane=new_lane_name,
                     actor="user" if request_is_human_board_ui(request) else "system",
-                    reason="board_move" if request_is_human_board_ui(request) else "http_move",
+                    reason=payload.reason.strip() or ("board_move" if request_is_human_board_ui(request) else "http_move"),
                     source="http_move", publish_change=False,
                 )
             t.lane_id = payload.lane_id
