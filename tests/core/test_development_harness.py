@@ -74,9 +74,12 @@ def test_explicit_audit_and_fix_remains_authorized_implementation():
     assert harness._prompt_expects_project_change('Audit and fix the implementation', autonomy_level='full')
 
 
-@pytest.mark.parametrize('codes,expected', [([], 'completed'), ([1], 'blocked'), ([1, 0], 'completed'), ([0], 'completed')])
+@pytest.mark.parametrize('codes,expected,expect_tests', [
+    ([], 'completed', False), ([], 'blocked', True),
+    ([1], 'blocked', False), ([1, 0], 'completed', False), ([0], 'completed', False),
+])
 @pytest.mark.parametrize('audit', [False, True])
-def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch, codes, expected, audit):
+def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch, codes, expected, expect_tests, audit):
     from distr.core.turn_runtime import TurnResult, TurnEvent, TurnEventKind, TurnStatus
     get_session, chat_id, _ = _database(tmp_path, monkeypatch)
     from distr.core.db.kanban import ProjectExecutionSession
@@ -103,6 +106,8 @@ def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch
     monkeypatch.setattr('distr.core.turn_runtime.execute_turn', execute)
     monkeypatch.setattr('distr.core.project_cli_backends.catalog_probe.probe_cli_backend', lambda *a, **k: {'status': {'ready': True}})
     prompt = 'Audit only. Verify it and report the result.' if audit else 'Fix the implementation and verify it'
+    if expect_tests:
+        prompt += ' Run the tests.'
     result = harness.dispatch_development_prompt(chat_id, prompt, dispatch_async=False)
     assert result['status'] == expected, result.get('error')
     assert result['outcome']['verification']['status'] == ('passed' if expected == 'completed' and codes else 'skipped' if expected == 'completed' else 'failed' if codes else 'not_run')
@@ -112,7 +117,10 @@ def test_completion_requires_actual_passing_check_receipts(tmp_path, monkeypatch
         assert "I can't call it done yet" not in result['summary']
     if expected == 'blocked':
         assert not result['summary'].startswith('100% done.')
-        assert "failed when it ran" in result['summary']
+        if codes:
+            assert "failed when it ran" in result['summary']
+        else:
+            assert result['outcome']['verification']['missing'] == ['tests']
         assert "which I haven't confirmed myself yet" in result['summary']
     with get_session() as db:
         row = db.get(ProjectExecutionSession, session_id)
