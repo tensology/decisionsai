@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -11,6 +12,16 @@ from distr.core.db.workflow import DevelopmentCalendarSegment, DevelopmentTimeEn
 from distr.core.reports import ticket_calendar
 from distr.core.tensology_client import TensologyApiError
 from distr.core.workflow import development_control
+
+
+def test_pending_time_stays_separate_by_ticket_project_and_sast_day():
+    start = datetime(2026, 11, 29, 21, 30)
+    rows = [
+        (SimpleNamespace(ticket_id=ticket_id, project_id=project_id, batch_key=None),
+         SimpleNamespace(started_at=start + timedelta(minutes=offset), seconds=480))
+        for ticket_id, project_id, offset in ((1, 2, 0), (1, 3, 0), (2, 2, 0), (1, 2, 30))
+    ]
+    assert ticket_calendar._pending_batches(rows) == ({}, [])
 
 
 def test_ticket_timer_batches_fifteen_real_minutes_and_retries_without_duplicate(tmp_path, monkeypatch):
@@ -38,7 +49,7 @@ def test_ticket_timer_batches_fifteen_real_minutes_and_retries_without_duplicate
         lane = KanbanLane(board_id=board.id, name="In Progress")
         db.add(lane)
         db.flush()
-        ticket = KanbanTicket(lane_id=lane.id, title="Check mobile quote layout")
+        ticket = KanbanTicket(lane_id=lane.id, title="Check mobile quote layout", time_spent="2s")
         db.add(ticket)
         db.flush()
         item = DevelopmentWorkItem(

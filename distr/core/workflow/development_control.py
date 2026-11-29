@@ -693,10 +693,7 @@ def _sync_ticket_time(db, item: DevelopmentWorkItem, seconds: int) -> None:
     if clean > MAX_TICKET_TIME_SYNC_SECONDS:
         # Keep existing ticket string rather than writing multi-day ghosts.
         return
-    if clean >= MIN_BLOCK_SECONDS:
-        ticket.time_spent = format_time_tracking_seconds(clean)
-    elif not clean:
-        ticket.time_spent = ""
+    ticket.time_spent = format_time_tracking_seconds(clean) if clean >= MIN_BLOCK_SECONDS else ""
 
 
 def thread_time_state(chat_id: int, *, auto_pause_after_seconds: int = 2) -> dict[str, Any]:
