@@ -142,7 +142,8 @@ def create_execution_session(
             increment_workflow_updated()
         except Exception:
             pass
-        _start_thread_timer(int(row.id))
+        if origin != "development" or run_id:
+            _start_thread_timer(int(row.id))
         return int(row.id)
 
 
@@ -179,8 +180,11 @@ def append_execution_event(
             message=safe_message,
             payload=_json_dumps(safe_payload),
         ))
-        if status == "running" and event_type in {"turn_start", "message_start", "tool_execution_start", "item.started"}:
-            _mark_started_development_ticket(session, row)
+        if status == "running" and event_type in {
+            "native_worker_started", "agent_start", "turn_start", "turn.started",
+            "message_start", "tool_execution_start", "item.started",
+        }:
+            _record_development_worker_start(session, row)
         session.commit()
         try:
             from distr.core.orchestration_events import emit_orchestration_event
@@ -209,12 +213,13 @@ def append_execution_event(
     return True
 
 
-def _mark_started_development_ticket(session, row):
-    """Promote a direct ticket once its attached worker and timer are running."""
-    if row.origin != "development" or row.run_id or not row.ticket_id or row.completed_at:
+def _record_development_worker_start(session, row):
+    """Start timing and publish In Progress from a confirmed worker event."""
+    if row.origin != "development" or row.run_id or row.completed_at or row.status != "running":
         return
-    ticket = session.get(KanbanTicket, row.ticket_id)
-    if ticket is None or not ticket.lane or ticket.lane.name != "Backlog":
+    if session.query(ProjectExecutionEvent.id).filter_by(
+        session_id=row.id, event_type="development_worker_started",
+    ).first():
         return
     packet = _loads(row.input_packet)
     chat_id = packet.get("chat_id") if isinstance(packet, dict) else None
@@ -222,17 +227,29 @@ def _mark_started_development_ticket(session, row):
         return
     from distr.core.db.workflow import DevelopmentWorkItem
     from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+    from distr.core.workflow.development_control import start_thread_time
 
     timer = session.query(DevelopmentWorkItem).filter_by(
-        chat_id=chat_id, local_ticket_id=row.ticket_id, project_id=row.project_id, time_paused=False,
+        chat_id=chat_id, local_ticket_id=row.ticket_id, project_id=row.project_id,
     ).first()
-    if timer is None or timer.time_started_at is None or timer.time_started_at > utc_now_naive():
+    if timer is None:
         return
-    latest_id = (
-        session.query(ProjectExecutionSession.id).filter_by(ticket_id=row.ticket_id)
-        .order_by(ProjectExecutionSession.id.desc()).limit(1).scalar()
-    )
-    if latest_id == row.id:
+    ticket = session.get(KanbanTicket, row.ticket_id) if row.ticket_id else None
+    if row.ticket_id and (ticket is None or ticket.lane is None or ticket.lane.board_id != packet.get("board_id")):
+        return
+    if ticket is not None:
+        latest_id = session.query(ProjectExecutionSession.id).filter_by(ticket_id=row.ticket_id).order_by(
+            ProjectExecutionSession.id.desc(),
+        ).limit(1).scalar()
+        if latest_id != row.id:
+            return
+    start_thread_time(session, timer, utc_now_naive())
+    session.add(ProjectExecutionEvent(
+        session_id=row.id, event_type="development_worker_started", status="running",
+        message="The Development worker and thread timer are running.",
+    ))
+    if (ticket is not None and ticket.lane and ticket.lane.name == "Backlog"
+            and not packet.get("read_only_expected") and packet.get("autonomy_level") != "plan"):
         move_ticket_to_delivery_lane(
             session, row.ticket_id, "In Progress",
             reason="The linked Development worker started and its timer is running.",
