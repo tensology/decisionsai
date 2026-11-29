@@ -13,7 +13,7 @@ const leaves = 'field input textarea select dropdown option checkbox radio toggl
 const types = new Set([...containers, ...leaves]);
 const common = 'id label width height gap padding bind binding requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top left fill line radius shadow lines tw fs lh bold ta tone approx clip rep show at768'.split(' ');
 const attributes = {
-    screen: 'device uses route layer method layout vw ph bg note', template: 'uses', slot: 'name', content: 'name',
+    screen: 'device uses route layer method layout vw ph bg note breakpoint', template: 'uses', slot: 'name', content: 'name',
     grid: 'columns', row: '', sidebar: '', header: '', hero: '', footer: '', section: '', input: 'type name value placeholder required min max step',
     field: 'type name value placeholder required min max step', textarea: 'name value placeholder required rows',
     select: 'name value placeholder required options', dropdown: 'name value placeholder required options',
@@ -569,7 +569,7 @@ const PREVIEW_ROUTE_HASH = 'sha256-Rw4JOvKRX8OTjSnFYUTAK7NOPRcP3lf/c3nafkfNne8='
 // positions and repeat counts, and text and images are grey blocks. The browser lays it out
 // with real flex/grid, so it matches the page it was read from. Colours and typography are not
 // here; the base template owns them.
-//   at768="key:value;..." overrides a node at phone width (key:- unsets it);
+//   at768="key:value;..." overrides a node at the screen breakpoint (key:- unsets it);
 //   show=desktop|mobile|auth|guest records when a node is visible.
 // Every value is checked against a strict grammar before it reaches CSS.
 const LAYOUT_ATTRS = 'w h grow span maxw minh ratio mar pad flow columns tracks gap rgap cgap wrap justify align self pos top left fill line radius shadow lines tw fs lh bold ta tone approx clip rep show at768'.split(' ');
@@ -643,6 +643,9 @@ function validateLayout(node, diagnostics) {
     }
     if (node.type === 'screen') {
         if (node.attrs.layout !== undefined && node.attrs.layout !== 'v2') diagnostic(diagnostics, node, 'INVALID_LAYOUT', 'layout must be v2.');
+        if (node.attrs.breakpoint !== undefined && (node.attrs.layout !== 'v2' || !/^\d{3,4}$/.test(node.attrs.breakpoint) || Number(node.attrs.breakpoint) < 240 || Number(node.attrs.breakpoint) > 4000)) {
+            diagnostic(diagnostics, node, 'INVALID_LAYOUT', 'breakpoint must be 240 to 4000 on a layout=v2 screen.');
+        }
         if (node.attrs.vw !== undefined && !(/^\d{3,4}$/.test(node.attrs.vw) && Number(node.attrs.vw) >= 240 && Number(node.attrs.vw) <= 4000)) diagnostic(diagnostics, node, 'INVALID_LAYOUT', 'vw must be 240 to 4000.');
         if (node.attrs.ph !== undefined && !(/^\d{3,5}$/.test(node.attrs.ph) && Number(node.attrs.ph) >= 100 && Number(node.attrs.ph) <= 60000)) diagnostic(diagnostics, node, 'INVALID_LAYOUT', 'ph must be 100 to 60000.');
         if (node.attrs.note !== undefined && (node.attrs.note.length > 160 || /[\u0000-\u001f\u007f]/.test(node.attrs.note))) diagnostic(diagnostics, node, 'INVALID_LAYOUT', 'note must be plain text of at most 160 characters.');
@@ -751,6 +754,11 @@ const LAYOUT_LEAVES = new Set(['text', 'heading', 'link', 'button', 'input', 'te
 const LAYOUT_NODE_LIMIT = 4000;
 
 function layoutRender(page, { responsive, prefix }) {
+    const breakpoint = numeric(page, 'breakpoint', LAYOUT_BREAKPOINT);
+    const compact = `@media(max-width:${breakpoint}px)`;
+    const wide = page.attrs.breakpoint === undefined
+        ? `@media(min-width:${breakpoint + 1}px)`
+        : `@media(width>${breakpoint}px)`;
     const rules = [];
     let counter = 0, emitted = 0;
     const cls = n => `${prefix}${n}`;
@@ -778,15 +786,15 @@ function layoutRender(page, { responsive, prefix }) {
             for (const key of new Set([...Object.keys(decls), ...Object.keys(next)])) {
                 if (decls[key] !== next[key]) delta[key] = next[key] ?? LAYOUT_RESET[key] ?? 'initial';
             }
-            if (Object.keys(delta).length) css += `@media(max-width:${LAYOUT_BREAKPOINT}px){.${name}{${declText(delta)}}}`;
+            if (Object.keys(delta).length) css += `${compact}{.${name}{${declText(delta)}}}`;
             if (leaf && (merged.lines !== base.lines || merged.tw !== base.tw)) {
                 // Text bars are drawn from lines/tw, so redraw them for phone width too.
                 const phone = leafInner(node, merged, here);
-                css += `@media(max-width:${LAYOUT_BREAKPOINT}px){.${name}{${phone.style}}.${name}>i{${phone.inner.match(/style="([^"]*)"/)?.[1] || ''}}}`;
+                css += `${compact}{.${name}{${phone.style}}.${name}>i{${phone.inner.match(/style="([^"]*)"/)?.[1] || ''}}}`;
             }
         }
-        if (responsive && show === 'desktop') css += `@media(max-width:${LAYOUT_BREAKPOINT}px){.${name}{display:none!important}}`;
-        if (responsive && show === 'mobile') css += `@media(min-width:${LAYOUT_BREAKPOINT + 1}px){.${name}{display:none!important}}`;
+        if (responsive && show === 'desktop') css += `${compact}{.${name}{display:none!important}}`;
+        if (responsive && show === 'mobile') css += `${wide}{.${name}{display:none!important}}`;
         rules.push(css);
         const kids = leaf ? '' : node.children.map(child => walk(child, flow, false, here)).join('');
         const copies = Math.max(1, Number(base.rep || 1));
