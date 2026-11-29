@@ -61,7 +61,7 @@ _LANE_ALIASES = {
     "inprogress": "In Progress",
     "doing": "In Progress",
     "wip": "In Progress",
-    "current": "Current",
+    "current": "In Progress",
     "backlog": "Backlog",
     "todo": "Backlog",
     "to-do": "Backlog",
@@ -300,6 +300,7 @@ class KanbanTicketInput(BaseModel):
     target_board_name: str = Field(default="", description="Destination board name for move_ticket when moving a ticket across boards")
     target_board_id: int = Field(default=0, description="Destination board ID for move_ticket when moving a ticket across boards")
     lane_name: str = Field(default="", description="Lane to move a ticket into (fuzzy matched: QA, In Progress, Backlog, Current). For move_ticket this is required in the SAME call as ticket_id. Do not send lane_name in a follow-up call on its own.")
+    move_reason: str = Field(default="", max_length=120, description="Reason for moving a ticket, recorded in lane history.")
     title: str = Field(default="", description="Ticket title")
     description: str = Field(default="", description="Ticket description")
     tickets: List[TicketDraftInput] = Field(default_factory=list, description="For create_ticket_batch: 1-25 complete ticket drafts, created atomically in the supplied order")
@@ -1640,6 +1641,7 @@ class KanbanTicketTool(BaseTool):
                     board_name=board_name,
                     board_id=board_id or None,
                     text=text,
+                    reason=kwargs.get("move_reason", ""),
                 )
             elif action == "delete_ticket":
                 return self._action_delete_ticket(ticket_id or self._last_ticket_id)
@@ -2996,6 +2998,7 @@ class KanbanTicketTool(BaseTool):
         board_name: str = "",
         board_id: Optional[int] = None,
         text: str = "",
+        reason: str = "",
     ) -> str:
         ticket_id, lane_name = parse_move_ticket_instruction(text, ticket_id, lane_name)
         if ticket_id:
@@ -3122,7 +3125,7 @@ class KanbanTicketTool(BaseTool):
                 record_lane_change(
                     s, int(t.id),
                     from_lane=old_lane_name if old_lane else None, to_lane=new_lane.name,
-                    actor="tool", reason="tool_move", source="kanban_ticket_tool", publish_change=False,
+                    actor="tool", reason=(reason or "").strip() or "tool_move", source="kanban_ticket_tool", publish_change=False,
                 )
             t.lane_id = new_lane.id
             t.position = max_pos + 1

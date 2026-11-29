@@ -1,6 +1,12 @@
 """Request contracts retained by the Development HTTP API."""
 from pydantic import BaseModel, Field
 from typing import Optional, List
+class OperatorControlRequest(BaseModel):
+    action: str
+    reason: str = Field(min_length=1, max_length=500)
+    confirmed: bool = False
+
+
 class WorkflowCreateRequest(BaseModel):
     name: str = "Untitled Workflow"
     description: str = ""
