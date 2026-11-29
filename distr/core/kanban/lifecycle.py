@@ -170,6 +170,8 @@ def move_ticket_to_delivery_lane(
     session: Any,
     ticket_id: int,
     lane_name: str,
+    *,
+    reason: str = "delivery_lane_move",
 ) -> bool:
     """Move a local ticket through the canonical human-visible lifecycle.
 
@@ -228,7 +230,7 @@ def move_ticket_to_delivery_lane(
         from_lane=current_name or None,
         to_lane=target_name,
         actor="automation",
-        reason="delivery_lane_move",
+        reason=reason,
         source="lifecycle",
     )
     if ticket.source_chat_id:

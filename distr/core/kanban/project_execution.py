@@ -13,8 +13,9 @@ import logging
 from typing import Any
 
 from distr.core.db import Base, engine, get_session
-from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
+from distr.core.db.kanban import KanbanTicket, ProjectExecutionEvent, ProjectExecutionSession
 from distr.core.db.time import utc_now_naive
+from distr.core.secret_redaction import redact_stop_report
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +179,8 @@ def append_execution_event(
             message=safe_message,
             payload=_json_dumps(safe_payload),
         ))
+        if status == "running" and event_type in {"turn_start", "message_start", "tool_execution_start", "item.started"}:
+            _mark_started_development_ticket(session, row)
         session.commit()
         try:
             from distr.core.orchestration_events import emit_orchestration_event
@@ -204,6 +207,36 @@ def append_execution_event(
         except Exception:
             pass
     return True
+
+
+def _mark_started_development_ticket(session, row):
+    """Promote a direct ticket once its attached worker and timer are running."""
+    if row.origin != "development" or row.run_id or not row.ticket_id or row.completed_at:
+        return
+    ticket = session.get(KanbanTicket, row.ticket_id)
+    if ticket is None or not ticket.lane or ticket.lane.name != "Backlog":
+        return
+    packet = _loads(row.input_packet)
+    chat_id = packet.get("chat_id") if isinstance(packet, dict) else None
+    if type(chat_id) is not int:
+        return
+    from distr.core.db.workflow import DevelopmentWorkItem
+    from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+
+    timer = session.query(DevelopmentWorkItem).filter_by(
+        chat_id=chat_id, local_ticket_id=row.ticket_id, project_id=row.project_id, time_paused=False,
+    ).first()
+    if timer is None or timer.time_started_at is None or timer.time_started_at > utc_now_naive():
+        return
+    latest_id = (
+        session.query(ProjectExecutionSession.id).filter_by(ticket_id=row.ticket_id)
+        .order_by(ProjectExecutionSession.id.desc()).limit(1).scalar()
+    )
+    if latest_id == row.id:
+        move_ticket_to_delivery_lane(
+            session, row.ticket_id, "In Progress",
+            reason="The linked Development worker started and its timer is running.",
+        )
 
 
 
@@ -294,10 +327,19 @@ def complete_execution_session(
         row = _execution_session_for_write(session, session_id)
         if not row:
             return
+        original = _loads(row.output_packet)
+        original = original if isinstance(original, dict) else {}
+        if row.completed_at and row.status == clean_status and original.get("incomplete_report"):
+            return
         row.status = clean_status
         if merge_output_packet:
-            original = json.loads(row.output_packet or '{}')
-            safe_output_packet = {**(original if isinstance(original, dict) else {}), **safe_output_packet}
+            safe_output_packet = {**original, **safe_output_packet}
+        report = None
+        if clean_status == "failed":
+            report = _record_direct_stop(session, row, safe_output_packet, "failed", safe_error, now)
+            if report:
+                safe_error = redact_stop_report(safe_error)
+                safe_output_packet["diagnostics"] = redact_stop_report(safe_output_packet.get("diagnostics") or {})
         row.output_packet = _json_dumps(safe_output_packet)
         pending_review = safe_output_packet.get("proactive_result_pending_review") is True
         row.error = safe_error
@@ -352,6 +394,7 @@ def complete_execution_session(
 
     _settle_thread_timer(int(session_id), now)
     _record_ticket_outcome(int(session_id))
+    publish_direct_stop(report)
     if clean_status == "completed" and not pending_review:
         persist_execution_feedback(row, safe_output_packet)
 
@@ -384,14 +427,21 @@ def cancel_execution_session(session_id: int | None, *, reason: str = "Stopped b
         return
     ensure_project_execution_tables()
     safe_reason = str(_redact_persisted_execution_value(reason or "Stopped by the user."))
+    now = utc_now_naive()
     with get_session() as session:
         row = _execution_session_for_write(session, session_id)
         if not row:
             return
+        packet = _loads(row.output_packet)
+        packet = packet if isinstance(packet, dict) else {}
+        report = _record_direct_stop(session, row, packet, "cancelled", safe_reason, now)
+        if report:
+            safe_reason = report["reason"]
+            row.output_packet = _json_dumps(packet)
         row.status = "cancelled"
         row.error = safe_reason
-        row.completed_at = utc_now_naive()
-        row.updated_at = utc_now_naive()
+        row.completed_at = now
+        row.updated_at = now
         session.add(ProjectExecutionEvent(
             session_id=row.id,
             event_type="session_cancelled",
@@ -400,13 +450,67 @@ def cancel_execution_session(session_id: int | None, *, reason: str = "Stopped b
             payload=_json_dumps({}),
         ))
         session.commit()
-    _settle_thread_timer(int(session_id), utc_now_naive())
+    _settle_thread_timer(int(session_id), now)
     try:
         from distr.gui.web.workflow_events import increment_workflow_updated
 
         increment_workflow_updated()
     except Exception:
         pass
+    publish_direct_stop(report)
+
+
+def _record_direct_stop(db, row, output, state, reason, stopped_at):
+    """Persist the direct worker's evidence and mark its ticket before attempting delivery."""
+    diagnostics = output.get("diagnostics")
+    watchdog = diagnostics.get("incomplete_report") if isinstance(diagnostics, dict) else None
+    watchdog = watchdog if isinstance(watchdog, dict) else {}
+    if row.run_id or row.completed_at or (row.origin != "development" and not watchdog):
+        return None
+    if output.get("fallback_model") or output.get("fallback_backend"):
+        return None
+    inputs = _loads(row.input_packet)
+    inputs = inputs if isinstance(inputs, dict) else {}
+    from distr.core.workflow.thread_lifecycle import turn_evidence
+
+    evidence = turn_evidence(db, inputs.get("chat_id"), inputs.get("turn_id"))
+    evidence.update({key: watchdog.get(key) or value for key, value in evidence.items()})
+    report = redact_stop_report({
+        **evidence, "outcome": "INCOMPLETE", "state": watchdog.get("run_status") or state,
+        "reason": reason or "The worker stopped before completion.", "execution_session_id": row.id,
+        "ticket_id": row.ticket_id, "chat_id": inputs.get("chat_id"),
+        "stopped_at": stopped_at.isoformat(), "round_count": watchdog.get("round_count"),
+        "elapsed_seconds": watchdog.get("elapsed_seconds") if watchdog else (
+            max(0, round((stopped_at - row.started_at).total_seconds())) if row.started_at else None
+        ),
+    })
+    output["incomplete_report"] = report
+    if row.ticket_id:
+        latest_id = (
+            db.query(ProjectExecutionSession.id).filter_by(ticket_id=row.ticket_id)
+            .order_by(ProjectExecutionSession.id.desc()).limit(1).scalar()
+        )
+        ticket = db.get(KanbanTicket, row.ticket_id) if latest_id == row.id else None
+        if ticket is not None:
+            report["board_id"] = ticket.lane.board_id if ticket.lane else None
+            ticket.workflow_status = state
+    return report
+
+
+def publish_direct_stop(report):
+    if report:
+        from distr.core.workflow.run_control import publish_incomplete
+
+        publish_incomplete(report)
+
+
+def record_standalone_interruption(db, row, reason, stopped_at):
+    packet = _loads(row.output_packet)
+    packet = packet if isinstance(packet, dict) else {}
+    report = _record_direct_stop(db, row, packet, "interrupted", reason, stopped_at)
+    if report:
+        row.output_packet = _json_dumps(packet)
+    return report
 
 
 # After this many runs in a row fail for the same reason, stop retrying and
@@ -446,7 +550,7 @@ def _record_ticket_outcome(session_id: int) -> None:
                 return
             reason = ""
             if row.status == "completed":
-                if str(ticket.workflow_status or "") in {"failed", "blocked"}:
+                if str(ticket.workflow_status or "") in {"failed", "blocked", "cancelled", "interrupted"}:
                     ticket.workflow_status = "completed"
                 if _run_changed_files(output):
                     _advance_to_qa(session, row, ticket)

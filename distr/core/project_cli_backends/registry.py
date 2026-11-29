@@ -459,7 +459,25 @@ async def abort_backend_process(
     return stopped
 
 
+def _kill_owned_worker_group(process) -> bool:
+    import signal
+
+    pid = getattr(process, "pid", None)
+    if os.name != "posix" or not isinstance(pid, int) or pid <= 1 or process.returncode is not None:
+        return False
+    try:
+        if os.getpgid(pid) != pid:
+            return False
+        os.killpg(pid, signal.SIGKILL)
+        return True
+    except ProcessLookupError:
+        return False
+
+
 async def _abort_oneshot_process(process: asyncio.subprocess.Process) -> bool:
+    if _kill_owned_worker_group(process):
+        await asyncio.wait_for(process.wait(), timeout=5)
+        return True
     try:
         process.terminate()
     except ProcessLookupError:
@@ -495,6 +513,8 @@ def terminate_backend_process(
         process = _ONE_SHOT_PROCESSES.pop(key, None)
     if not process:
         return False
+    if _kill_owned_worker_group(process):
+        return True
     try:
         process.terminate()
     except ProcessLookupError:
@@ -1501,7 +1521,20 @@ def _workspace_state_snapshot(folder: str) -> dict[str, tuple[int, int]]:
                     continue
                 snapshot[os.path.relpath(path, root)] = (int(stat.st_size), int(stat.st_mtime_ns))
     except OSError:
-        return snapshot
+        pass
+    runtime_logs = [path for path in snapshot if path.startswith(f"logs{os.sep}") and path.endswith(".log")]
+    if runtime_logs:
+        try:
+            ignored = subprocess.run(
+                ["git", "check-ignore", "-z", "--stdin"], cwd=root,
+                input=b"\0".join(os.fsencode(path) for path in runtime_logs) + b"\0",
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3, check=False,
+            )
+            if ignored.returncode == 0:
+                for path in ignored.stdout.split(b"\0"):
+                    snapshot.pop(os.fsdecode(path), None)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     return snapshot
 
 
@@ -1522,6 +1555,37 @@ def _workspace_state_delta(
         "total_changed": len(added) + len(modified) + len(deleted),
         "truncated": len(added) + len(modified) + len(deleted) > limit,
     }
+
+
+async def _cli_progress_watch(task, started_at):
+    if not (task.ticket_id or task.origin in {"development", "workflow"}):
+        return None
+    if task.adapter_options.get("bounded_automation") == "email_action_items":
+        return None
+    from distr.core.project_cli_backends.progress_watch import ProgressWatch
+    from distr.core.workflow.run_limits import run_limits_for_scope
+
+    limits = await asyncio.to_thread(run_limits_for_scope, chat_id=task.chat_id,
+                                     ticket_id=task.ticket_id, run_id=task.run_id)
+    snapshot = await asyncio.to_thread(_workspace_state_snapshot, task.folder)
+    return ProgressWatch(limits, started_at, snapshot)
+
+
+async def _check_cli_progress(watch, task, process, on_event):
+    if watch is None or process.returncode is not None:
+        return None
+    now = time.monotonic()
+    if now >= watch.next_snapshot_at or watch.stop(now):
+        watch.observe_files(await asyncio.to_thread(_workspace_state_snapshot, task.folder), now)
+        watch.next_snapshot_at = now + 5
+    report = watch.stop(now)
+    if report:
+        await _abort_oneshot_process(process)
+        report.update(ticket_id=task.ticket_id, run_id=task.run_id, chat_id=task.chat_id,
+                      execution_session_id=task.execution_session_id)
+        _emit(on_event, {"type": "backend_run_incomplete",
+                         "summary": f"Run INCOMPLETE ({report['run_status']}).", **report})
+    return report
 
 
 def _completion_contract_error(
@@ -1667,14 +1731,17 @@ class PiBackend(ProjectCliBackend):
         )
 
         started_at = time.monotonic()
+        watch = await _cli_progress_watch(task, started_at)
+        stop_report = None
+        safety_seconds = watch.limits.hard_seconds if watch else timing.timeout_seconds
         _emit(on_event, {
             "type": "backend_started",
             "backend": self.id,
             "model": task.model or "auto",
-            "timeout_seconds": timing.timeout_seconds,
+            "timeout_seconds": safety_seconds,
             "model_loaded": timing.model_loaded,
             "timing_rationale": timing.rationale,
-            "message": f"Pi worker started; safety ceiling {timing.timeout_seconds}s ({timing.rationale})",
+            "message": f"Pi worker started; safety ceiling {safety_seconds}s",
         })
         output_capture = _BoundedCliOutput(head_limit=4_000, tail_limit=40_000)
         assistant_deltas = _BoundedCliOutput(head_limit=8_000, tail_limit=120_000)
@@ -1753,21 +1820,25 @@ class PiBackend(ProjectCliBackend):
             assert process.stdout is not None
             while True:
                 elapsed = time.monotonic() - started_at
-                if (bounded_automation or checkpointable) and elapsed >= tool_phase_limit:
+                stop_report = await _check_cli_progress(watch, task, process, on_event)
+                if stop_report:
+                    break
+                if watch is None and (bounded_automation or checkpointable) and elapsed >= tool_phase_limit:
                     tool_phase_expired = True
                     process.terminate()
                     break
-                if elapsed >= timing.timeout_seconds:
+                if watch is None and elapsed >= timing.timeout_seconds:
                     timed_out = True
                     process.terminate()
                     break
                 try:
-                    raw = await asyncio.wait_for(process.stdout.readline(), timeout=10.0)
+                    wait_for_output = watch.read_timeout(time.monotonic()) if watch else 10.0
+                    raw = await asyncio.wait_for(process.stdout.readline(), timeout=wait_for_output)
                 except asyncio.TimeoutError:
                     raw = b""
                     if process.returncode is not None:
                         break
-                    idle_seconds = round(time.monotonic() - last_progress_at, 1)
+                    idle_seconds = round(time.monotonic() - (watch.last_progress_at if watch else last_progress_at), 1)
                     logger.info(
                         "Pi workflow heartbeat audit_id=%s elapsed=%.1fs idle=%.1fs model=%s",
                         task.audit_id, elapsed, idle_seconds, task.model or "auto",
@@ -1783,7 +1854,7 @@ class PiBackend(ProjectCliBackend):
                         "seconds_since_progress": idle_seconds,
                         "progress_events": progress_events,
                         "progress_state": progress_state,
-                        "timeout_seconds": timing.timeout_seconds,
+                        "timeout_seconds": safety_seconds,
                         "model_loaded": timing.model_loaded,
                         "timing_rationale": timing.rationale,
                         "message": (
@@ -1824,6 +1895,8 @@ class PiBackend(ProjectCliBackend):
                 progress_events += 1
                 last_progress_at = time.monotonic()
                 if isinstance(event, dict):
+                    if watch:
+                        watch.observe(event, time.monotonic())
                     event_type = str(event.get("type") or "")
                     if event_type == "tool_execution_start" and max_inspection_tool_calls:
                         inspection_tool_calls += 1
@@ -1943,6 +2016,12 @@ class PiBackend(ProjectCliBackend):
             or final_assistant
             or assistant_deltas.render()
         ).strip()
+        if stop_report:
+            return BackendTaskResult(
+                False, self.id, "pi_cli",
+                error=f"Run INCOMPLETE ({stop_report['run_status']}).", session_id=task.audit_id,
+                diagnostics={"incomplete_report": stop_report},
+            )
         returncode = process.returncode if process is not None else 1
         report_error = (
             _pi_workflow_report_error(
@@ -2194,6 +2273,9 @@ class OneShotCliBackend(ProjectCliBackend):
             "command": cmd[:-1] + ["<instruction>"],
             "cwd": task.folder,
         })
+        started_at = time.monotonic()
+        watch = await _cli_progress_watch(task, started_at)
+        stop_report = None
         try:
             env = self._task_subprocess_env(task)
             task.verify_launch_scope()
@@ -2205,6 +2287,7 @@ class OneShotCliBackend(ProjectCliBackend):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 env=env,
+                start_new_session=True,
             )
             _register_oneshot_process(
                 task.project_id,
@@ -2224,7 +2307,7 @@ class OneShotCliBackend(ProjectCliBackend):
 
         output_buffer = _BoundedCliOutput()
         protocol_buffer = ""
-        started_at = time.monotonic()
+        watch_protocol_buffer = ""
         last_heartbeat_at = started_at
         try:
             safety_ceiling = max(
@@ -2251,18 +2334,22 @@ class OneShotCliBackend(ProjectCliBackend):
         try:
             assert process.stdout is not None
             while True:
+                stop_report = await _check_cli_progress(watch, task, process, on_event)
+                if stop_report:
+                    rc = process.returncode
+                    break
                 remaining = safety_ceiling - (time.monotonic() - started_at)
-                if remaining <= 0:
+                if watch is None and remaining <= 0:
                     timed_out = True
                     process.terminate()
                     break
                 try:
                     chunk = await asyncio.wait_for(
                         process.stdout.read(4096),
-                        timeout=min(10.0, max(0.1, remaining)),
+                        timeout=watch.read_timeout(time.monotonic()) if watch else min(10.0, max(0.1, remaining)),
                     )
                 except asyncio.TimeoutError:
-                    if time.monotonic() - started_at >= safety_ceiling:
+                    if watch is None and time.monotonic() - started_at >= safety_ceiling:
                         timed_out = True
                         process.terminate()
                         break
@@ -2273,6 +2360,12 @@ class OneShotCliBackend(ProjectCliBackend):
                 text = chunk.decode("utf-8", errors="replace")
                 output_buffer.append(text)
                 if self.structured_jsonl:
+                    if watch:
+                        raw_events, watch_protocol_buffer = OneShotCliBackend._protocol_events(
+                            self, text, watch_protocol_buffer,
+                        )
+                        for raw_event in raw_events:
+                            watch.observe(raw_event, time.monotonic())
                     protocol_events, protocol_buffer = self._protocol_events(
                         text,
                         protocol_buffer,
@@ -2318,6 +2411,15 @@ class OneShotCliBackend(ProjectCliBackend):
             )
 
         output = output_buffer.render().strip()
+        if stop_report:
+            usage = self._usage_from_output(output)
+            tokens_in, tokens_out = BackendTaskResult.usage_token_totals(usage)
+            return BackendTaskResult(
+                False, self.id, self.id,
+                error=f"Run INCOMPLETE ({stop_report['run_status']}).", session_id=task.audit_id,
+                diagnostics={"incomplete_report": stop_report},
+                tokens_in=tokens_in, tokens_out=tokens_out, usage=usage,
+            )
         if self.structured_jsonl and protocol_buffer:
             protocol_events, _ = self._protocol_events("", protocol_buffer, flush=True)
             for protocol_event in protocol_events:
@@ -4024,7 +4126,7 @@ async def run_project_task(
         saved = append_execution_event(
             execution_session_id,
             str((event or {}).get("type") or "event"),
-            status="running",
+            status="failed" if safe_event.get("type") == "backend_run_incomplete" else "running",
             message=message,
             payload=compact_event,
         )
