@@ -79,6 +79,7 @@ class TelegramMessagesMixin:
         # button. Never send its bearer-like approval token into an LLM prompt.
         if str(inner_data.get("callback_data") or "").startswith("tns:"):
             return
+        paired_owner = getattr(self, "telegram_user_id", None)
         is_callback = bool(inner_data.get('callback_data'))
         if is_callback:
             # Relay callback queries use the same deterministic interaction
@@ -314,6 +315,15 @@ class TelegramMessagesMixin:
         is_group_message = self.current_chat_type in {"group", "supergroup", "channel"} or (
             isinstance(chat_id, (int, str)) and str(chat_id).startswith("-")
         )
+        callback = str(inner_data.get("callback_data") or "")
+        if callback.startswith("initiative-draft:"):
+            from distr.core.incoming.telegram_updates import _recipient_id
+
+            owner = _recipient_id(paired_owner)
+            sender = _recipient_id((inner_data.get("from") or {}).get("id"))
+            if is_private_message and owner and owner == sender == _recipient_id(chat_id):
+                self._handle_initiative_draft_button(callback, chat_id, inner_data.get("telegram_message_id"))
+            return
         if msg_id and is_private_message:
             # Acknowledge receipt as soon as the local app accepts the message.
             # This covers text, voice notes, and media messages that may return
@@ -893,6 +903,22 @@ class TelegramMessagesMixin:
                 len(self._telegram_batch_buffer), text[:50], chat_id,
             )
 
+    def _handle_initiative_draft_button(self, callback: str, chat_id, message_id) -> None:
+        from distr.core.initiative.draft_queue import DraftQueue
+
+        match = re.fullmatch(
+            r"initiative-draft:(approve|reject):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", callback
+        )
+        if not match:
+            return
+        decision, draft_id = match.groups()
+        queue_obj = DraftQueue()
+        queue_obj.expire_old()
+        if queue_obj.get_by_id(draft_id) is None:
+            self.send_to_telegram("That approval is no longer pending.")
+            return
+        self._apply_initiative_draft_decision(queue_obj, draft_id, decision, card=(chat_id, message_id))
+
     def _handle_initiative_draft_command(self, text_lower: str) -> bool:
         """Approve/reject/read Initiative drafts from Telegram private chat."""
         try:
@@ -962,7 +988,14 @@ class TelegramMessagesMixin:
             return True
         return False
 
-    def _apply_initiative_draft_decision(self, queue_obj, draft_id: str, decision: str) -> bool:
+    def _apply_initiative_draft_decision(self, queue_obj, draft_id: str, decision: str, *, card=None) -> bool:
+        def notify(text, *, settled=False):
+            if settled and card and card[1] and hasattr(self, "edit_telegram_message"):
+                if self.edit_telegram_message(text, chat_id=card[0], message_id=card[1],
+                                              reply_markup={"inline_keyboard": []}):
+                    return
+            self.send_to_telegram(text)
+
         if decision == "approve":
             # A Telegram acceptance must not run an action whose ticket has since closed.
             entry = queue_obj.get_by_id(draft_id) if hasattr(queue_obj, "get_by_id") else None
@@ -974,19 +1007,20 @@ class TelegramMessagesMixin:
                 reason = ""
             if reason:
                 removed = queue_obj.remove(draft_id) if hasattr(queue_obj, "remove") else False
-                self.send_to_telegram(
+                notify(
                     f"That Initiative action is stale ({reason}), so I did not run it."
-                    + (" Removed it from the queue." if removed else ""))
+                    + (" Removed it from the queue." if removed else ""), settled=True)
                 return True
             from distr.core.initiative.draft_execute import approve_draft_in_queue
 
             def _runner() -> None:
                 try:
                     ok = approve_draft_in_queue(queue_obj, draft_id)
-                    self.send_to_telegram(
-                        "Approved. I’m executing that Initiative action now."
+                    notify(
+                        "Approved. The Initiative action was accepted."
                         if ok else
-                        "I could not execute that Initiative action. It is still pending if execution failed."
+                        "I could not execute that Initiative action. It is still pending if execution failed.",
+                        settled=ok,
                     )
                 except Exception as exc:
                     logger.error(
@@ -1001,10 +1035,10 @@ class TelegramMessagesMixin:
 
             thread = threading.Thread(target=_runner, daemon=True)
             thread.start()
-            self.send_to_telegram("Queued that Initiative action and started execution in the background.")
             return True
         removed = queue_obj.reject(draft_id) if hasattr(queue_obj, "reject") else queue_obj.remove(draft_id)
-        self.send_to_telegram("Rejected and removed from the Initiative queue." if removed else "That pending action was not found.")
+        notify("Declined and removed from the Initiative queue." if removed else "That pending action was not found.",
+               settled=removed)
         return True
 
     def _handle_orchestrator_triage_reply(self, queue_obj, entries, text_lower: str) -> bool:

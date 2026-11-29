@@ -197,6 +197,33 @@ def run_jira_intake_from_initiative(
     }
 
 
+def _ticket_has_running_session_and_timer(session, ticket):
+    from sqlalchemy import case, func
+
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.time import utc_now_naive
+    from distr.core.db.workflow import DevelopmentWorkItem
+
+    project_id = ticket.linked_project_id or ticket.lane.board.default_project_id
+    if not project_id:
+        return False
+    packet = ProjectExecutionSession.input_packet
+    valid_packet = case((func.json_valid(packet), packet), else_="{}")
+    now = utc_now_naive()
+    return session.query(ProjectExecutionSession.id).join(
+        DevelopmentWorkItem, DevelopmentWorkItem.chat_id == func.json_extract(valid_packet, "$.chat_id")
+    ).filter(
+        ProjectExecutionSession.ticket_id == ticket.id,
+        ProjectExecutionSession.project_id == project_id,
+        ProjectExecutionSession.status == "running",
+        ProjectExecutionSession.completed_at.is_(None),
+        DevelopmentWorkItem.local_ticket_id == ticket.id,
+        DevelopmentWorkItem.project_id == project_id,
+        DevelopmentWorkItem.time_paused.is_(False),
+        DevelopmentWorkItem.time_started_at < now,
+    ).first() is not None
+
+
 def move_tickets(payload: dict[str, Any]) -> dict[str, Any]:
     from distr.core.db import get_session
     from distr.core.db.kanban import KanbanLane, KanbanTicket
@@ -212,10 +239,14 @@ def move_tickets(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("ticket lane move requires board_id, target_lane, and ticket_ids")
 
     moved: list[int] = []
+    blocked: list[int] = []
     with get_session() as session:
         for ticket_id in ticket_ids:
             ticket = session.query(KanbanTicket).filter(KanbanTicket.id == ticket_id).first()
-            if not ticket:
+            if not ticket or not ticket.lane or ticket.lane.board_id != board_id:
+                continue
+            if target_lane_name == "In Progress" and not _ticket_has_running_session_and_timer(session, ticket):
+                blocked.append(ticket.id)
                 continue
             changed = move_ticket_to_delivery_lane(session, ticket.id, target_lane_name)
             if not changed:
@@ -250,7 +281,13 @@ def move_tickets(payload: dict[str, Any]) -> dict[str, Any]:
             )
         except Exception:
             pass
-    return {"success": True, "message": _moved_tickets_message(len(moved), target_lane_name), "ticket_ids": moved}
+    message = _moved_tickets_message(len(moved), target_lane_name)
+    if blocked:
+        blocked_message = "Still queued for a live session and advancing timer: " + ", ".join(
+            f"#{ticket_id}" for ticket_id in blocked
+        )
+        message = f"{message}. {blocked_message}" if moved else blocked_message
+    return {"success": not blocked, "message": message, "ticket_ids": moved, "blocked_ticket_ids": blocked}
 
 
 def start_ticket_workflows(payload: dict[str, Any]) -> dict[str, Any]:

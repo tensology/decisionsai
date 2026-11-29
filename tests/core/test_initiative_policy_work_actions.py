@@ -81,6 +81,78 @@ def test_initiative_cannot_complete_a_ticket_for_the_human():
         move_tickets({"board_id": 1, "ticket_ids": [1], "target_lane": "Complete"})
 
 
+def test_lane_only_initiative_move_requires_the_exact_live_session_and_timer(monkeypatch):
+    import json
+    from datetime import timedelta
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from distr.core.db import Base, Chat
+    from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionSession
+    from distr.core.db.projects import Project
+    from distr.core.db.time import utc_now_naive
+    from distr.core.db.workflow import DevelopmentWorkItem
+    from distr.core.initiative.action_handlers import move_tickets
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr("distr.core.db.Session", factory)
+
+    with factory.begin() as db:
+        project = Project(name="Scratch project")
+        db.add(project)
+        db.flush()
+        board = KanbanBoard(name="Scratch board", default_project_id=project.id)
+        thread, unrelated_thread = Chat(project_id=project.id), Chat(project_id=project.id)
+        db.add_all([board, thread, unrelated_thread])
+        db.flush()
+        backlog = KanbanLane(board_id=board.id, name="Backlog", position=0)
+        db.add_all([backlog, KanbanLane(board_id=board.id, name="In Progress", position=1)])
+        db.flush()
+        ticket = KanbanTicket(lane_id=backlog.id, title="Scratch ticket")
+        db.add(ticket)
+        db.flush()
+        timer = DevelopmentWorkItem(
+            chat_id=thread.id, project_id=project.id, local_ticket_id=ticket.id, identity_key="scratch",
+            time_started_at=utc_now_naive() - timedelta(seconds=5), time_paused=True,
+        )
+        worker = ProjectExecutionSession(
+            project_id=project.id, ticket_id=ticket.id, status="queued",
+            input_packet=json.dumps({"chat_id": unrelated_thread.id}),
+        )
+        db.add_all([timer, worker])
+        db.flush()
+        timer_id, worker_id = timer.id, worker.id
+
+    payload = {"board_id": board.id, "ticket_ids": [ticket.id], "target_lane": "Current"}
+
+    def assert_queued():
+        result = move_tickets(payload)
+        assert result["success"] is False
+        assert result["blocked_ticket_ids"] == [ticket.id]
+        assert "live session and advancing timer" in result["message"]
+        with factory() as db:
+            assert db.get(KanbanTicket, ticket.id).lane.name == "Backlog"
+
+    assert_queued()
+    with factory.begin() as db:
+        db.get(ProjectExecutionSession, worker_id).status = "running"
+        db.get(DevelopmentWorkItem, timer_id).time_paused = False
+    assert_queued()
+    with factory.begin() as db:
+        db.get(ProjectExecutionSession, worker_id).input_packet = json.dumps({"chat_id": thread.id})
+        db.get(DevelopmentWorkItem, timer_id).time_paused = True
+    assert_queued()
+    with factory.begin() as db:
+        db.get(DevelopmentWorkItem, timer_id).time_paused = False
+    assert move_tickets(payload)["ticket_ids"] == [ticket.id]
+    with factory() as db:
+        assert db.get(KanbanTicket, ticket.id).lane.name == "In Progress"
+    engine.dispose()
+
+
 def test_telegram_continue_phrase_approves_pending_draft():
     assert match_draft_decision("yes continue") == "approve"
     assert match_draft_decision("go ahead and continue") == "approve"
@@ -156,10 +228,7 @@ def test_work_scan_returns_top_candidate_when_everything_is_duplicate():
     }
 
 
-def test_board_proposal_targets_a_real_delivery_lane():
-    """Regression: proposals used the legacy lane name 'Current', which
-    move_ticket_to_delivery_lane rejects ("Automation may only move tickets to
-    In Progress or QA"), so backlog promotions silently failed."""
+def test_board_proposes_real_dispatch_without_first_promoting_backlog():
     from distr.core.initiative.work_scanner import _add_board_proposals
 
     scan = {"proposals": []}
@@ -168,44 +237,34 @@ def test_board_proposal_targets_a_real_delivery_lane():
         "name": "Plan My Charter",
         "source_lane": "",
         "lanes": [
-            {"name": "Backlog", "tickets": [{"id": 330, "title": "Reorder dates"}]},
+            {"name": "Backlog", "tickets": [
+                {"id": 329, "title": "Unscheduled task"},
+                {"id": 330, "title": "Reorder dates", "linked_project_id": 12, "linked_workflow_id": 11},
+            ]},
             {"name": "In Progress", "tickets": []},
         ],
     }
     _add_board_proposals(scan, board)
 
-    moves = [p for p in scan["proposals"] if p["action_type"] == "ticket_lane_move"]
-    assert moves, "expected a backlog promotion proposal"
-    assert moves[0]["payload"]["target_lane"] == "In Progress"
+    assert [p["action_type"] for p in scan["proposals"]] == ["workflow_start"]
+    assert scan["proposals"][0]["payload"]["ticket_ids"] == [330]
 
 
-def test_move_tickets_rejects_legacy_current_lane(monkeypatch):
-    import contextlib
-
+def test_move_ticket_maps_legacy_current_lane_to_in_progress():
+    """Queued proposals still say target_lane 'Current'; the move must land in
+    In Progress instead of failing 'Automation may only move tickets to In
+    Progress or QA'."""
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
     from distr.core.db import Base
     from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+    from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane, require_automation_lane
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
-    Session = sessionmaker(bind=engine)
-
-    @contextlib.contextmanager
-    def _sess():
-        db = Session()
-        try:
-            yield db
-            db.commit()
-        finally:
-            db.close()
-
-    import distr.core.db as dbmod
-
-    monkeypatch.setattr(dbmod, "get_session", _sess)
-
-    with _sess() as db:
+    db = sessionmaker(bind=engine)()
+    try:
         board = KanbanBoard(name="B", source="database")
         db.add(board)
         db.flush()
@@ -216,11 +275,42 @@ def test_move_tickets_rejects_legacy_current_lane(monkeypatch):
         ticket = KanbanTicket(lane_id=lane.id, title="x")
         db.add(ticket)
         db.flush()
-        board_id, ticket_id = int(board.id), int(ticket.id)
 
-    from distr.core.initiative.action_handlers import move_tickets
+        target = require_automation_lane("Current")
+        assert move_ticket_to_delivery_lane(db, ticket.id, target) is True
+        db.flush()
+        moved_lane = db.query(KanbanLane).filter_by(id=ticket.lane_id).first()
+        assert moved_lane.name == "In Progress"
+    finally:
+        db.close()
 
+
+def test_automation_lane_accepts_legacy_current_name():
+    """Regression: queued proposals still carry target_lane 'Current'; it must
+    resolve to In Progress instead of failing the In Progress/QA guard."""
     import pytest
+    from distr.core.kanban.lifecycle import require_automation_lane
 
-    with pytest.raises(ValueError, match="In Progress or QA"):
-        move_tickets({"board_id": board_id, "ticket_ids": [ticket_id], "target_lane": "Current"})
+    assert require_automation_lane("Current") == "In Progress"
+    assert require_automation_lane("QA / Assess") == "QA"
+    assert require_automation_lane("In Progress") == "In Progress"
+    with pytest.raises(ValueError):
+        require_automation_lane("Done")
+
+
+def test_board_scan_default_source_lane_is_canonical():
+    from distr.core.initiative.work_scanner import _add_board_proposals
+
+    scan = {"proposals": []}
+    board = {
+        "id": 14,
+        "name": "Plan My Charter",
+        "source_lane": "In Progress",
+        "lanes": [
+            {"name": "Backlog", "tickets": [{"id": 330, "title": "Reorder dates", "linked_workflow_id": 7}]},
+            {"name": "In Progress", "tickets": [{"id": 331, "title": "Check forms", "linked_workflow_id": 8}]},
+        ],
+    }
+    _add_board_proposals(scan, board)
+    assert [p["action_type"] for p in scan["proposals"]] == ["workflow_start"]
+    assert scan["proposals"][0]["payload"]["ticket_ids"] == [331]

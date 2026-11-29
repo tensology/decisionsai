@@ -39,7 +39,6 @@ def test_initiative_approval_telegram_is_conversational_and_has_no_payload(tmp_p
             "board_id": 1,
             "ticket_ids": [7, 12],
             "target_lane": "Current",
-            "source": "initiative_work_scan",
             "confidence": 0.72,
             "risk_level": "medium",
         },
@@ -54,10 +53,15 @@ def test_initiative_approval_telegram_is_conversational_and_has_no_payload(tmp_p
 
     calls = svc.telegram_manager.send_to_telegram.call_args_list
     assert len(calls) == 2
-    for ticket_id, call in zip((7, 12), calls):
+    for ticket_id, call, draft in zip((7, 12), calls, svc._draft_queue.get_all()):
         sent = call.kwargs["text"]
         assert f"I want to move ticket {ticket_id}" in sent
         assert "Approve or Decline" in sent
+        controls = call.kwargs["reply_markup"]["inline_keyboard"][0]
+        assert controls == [
+            {"text": "Approve", "callback_data": f"initiative-draft:approve:{draft.id}"},
+            {"text": "Decline", "callback_data": f"initiative-draft:reject:{draft.id}"},
+        ]
         for marker in ("Payload:", "Draft:", "[Initiative]", "[APPROVE]"):
             assert marker not in sent
 
@@ -109,6 +113,7 @@ def test_approval_notifications_use_event_queue_and_include_context(tmp_path, mo
     assert "Move ticket 7" in data["engagement_goal_hint"]
     assert queue.items[1][0][1]["ticket_id"] == 12
     assert data["requires_response"] is True
+    assert [button["text"] for button in data["reply_markup"]["inline_keyboard"][0]] == ["Approve", "Decline"]
     assert "input_type" in data
     svc.telegram_manager.send_to_telegram.assert_not_called()
 

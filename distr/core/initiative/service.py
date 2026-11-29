@@ -2475,6 +2475,10 @@ class InitiativeService:
                 requires_response=True,
                 priority="high",
                 initiative_context=action_context,
+                reply_markup={"inline_keyboard": [[
+                    {"text": "Approve", "callback_data": f"initiative-draft:approve:{entry.id}"},
+                    {"text": "Decline", "callback_data": f"initiative-draft:reject:{entry.id}"},
+                ]]},
             )
 
         # Also log to chat — board nags for Development threads / test projects
@@ -2570,6 +2574,7 @@ class InitiativeService:
         allow_voice: bool | None = None,
         voice_body: str | None = None,
         initiative_context: dict[str, Any] | None = None,
+        reply_markup: dict[str, Any] | None = None,
     ) -> None:
         text = _initiative_update_text(text)
         if not text:
@@ -2681,12 +2686,12 @@ class InitiativeService:
 
                 signal_manager.speak_text_directly.emit(outbound_text)
                 logger.info("InitiativeService: sent desktop notification (%s): %s", decision.route_reason, outbound_text[:100])
-                self._telegram_record_copy(text, requires_response, allow_telegram)
+                self._telegram_record_copy(text, requires_response, allow_telegram, reply_markup)
                 return
             if decision.channel == "remote":
                 if self._send_remote_notification(outbound_text, context=base_event_data):
                     logger.info("InitiativeService: sent remote notification (%s): %s", decision.route_reason, outbound_text[:100])
-                    self._telegram_record_copy(text, requires_response, allow_telegram)
+                    self._telegram_record_copy(text, requires_response, allow_telegram, reply_markup)
                     return
                 if not allow_telegram:
                     return
@@ -2698,6 +2703,8 @@ class InitiativeService:
                             "is_done": False,
                             **base_event_data,
                         }
+                        if reply_markup:
+                            payload["reply_markup"] = reply_markup
                         event_queue.put(("send_to_telegram", payload), block=False)
                         logger.info(
                             "InitiativeService: queued Telegram notification (%s): %s",
@@ -2743,18 +2750,24 @@ class InitiativeService:
                         logger.debug("InitiativeService: fallback remote context record failed", exc_info=True)
 
                 if self.telegram_manager is not None:
-                    self.telegram_manager.send_to_telegram(text=outbound_text)
+                    if reply_markup:
+                        self.telegram_manager.send_to_telegram(text=outbound_text, reply_markup=reply_markup)
+                    else:
+                        self.telegram_manager.send_to_telegram(text=outbound_text)
                     logger.info("InitiativeService: sent Telegram notification (%s): %s", decision.route_reason, outbound_text[:100])
         except Exception as e:
             logger.warning("InitiativeService: notification send failed: %s", e)
 
-    def _telegram_record_copy(self, text: str, requires_response: bool, allow_telegram: bool) -> None:
+    def _telegram_record_copy(self, text: str, requires_response: bool, allow_telegram: bool, reply_markup=None) -> None:
         """An ask spoken on the remote app or desktop still goes to Telegram as text, so the card / record exists
         there and can be answered by tapping."""
         if not (requires_response and allow_telegram and self.telegram_manager is not None):
             return
         try:
-            self.telegram_manager.send_to_telegram(text=text)
+            if reply_markup:
+                self.telegram_manager.send_to_telegram(text=text, reply_markup=reply_markup)
+            else:
+                self.telegram_manager.send_to_telegram(text=text)
         except Exception:
             logger.debug("InitiativeService: Telegram record copy failed", exc_info=True)
 

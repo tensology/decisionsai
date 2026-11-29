@@ -813,7 +813,7 @@ class DummyTelegramMessages(TelegramMessagesMixin):
     def _get_chat_id(self):
         return self.chat_id
 
-    def send_to_telegram(self, text):
+    def send_to_telegram(self, text, *, reply_markup=None, interaction_token=None):
         self.sent.append(text)
         return True
 
@@ -876,6 +876,33 @@ def test_relay_callback_is_recorded_as_telegram_callback(monkeypatch):
     assert seen["value"] == "wf:opaque:approve"
     assert seen["source"] == "telegram_callback"
     assert manager.sent == ["accepted"]
+
+
+def test_initiative_draft_buttons_only_route_from_the_paired_private_sender(monkeypatch):
+    manager = DummyTelegramMessages()
+    manager.telegram_user_id = 12345
+    applied = []
+    monkeypatch.setattr(manager, "_handle_initiative_draft_button", lambda *args: applied.append(args))
+    callback = "initiative-draft:approve:11111111-2222-3333-4444-555555555555"
+    for index, (chat_id, sender) in enumerate(((12345, 67890), (12345, 12345))):
+        manager._handle_telegram_message({"data": {
+            "message_id": f"initiative-callback-{index}", "chat_id": chat_id, "chat": {"type": "private"},
+            "from": {"id": sender}, "callback_data": callback, "telegram_message_id": 91,
+        }})
+    assert applied == [(callback, 12345, 91)]
+
+
+def test_declining_a_draft_clears_buttons_on_the_original_card(monkeypatch):
+    manager = DummyTelegramMessages()
+    edits = []
+    monkeypatch.setattr(manager, "edit_telegram_message",
+                        lambda text, **details: edits.append((text, details)) or True, raising=False)
+    queue = SimpleNamespace(reject=lambda draft_id: draft_id == "fixture-draft")
+    assert manager._apply_initiative_draft_decision(queue, "fixture-draft", "reject", card=(12345, 91))
+    assert edits == [("Declined and removed from the Initiative queue.", {
+        "chat_id": 12345, "message_id": 91, "reply_markup": {"inline_keyboard": []},
+    })]
+    assert not manager.sent
 
 
 def test_remote_command_bypasses_pending_workflow_and_intake_handlers(monkeypatch):
