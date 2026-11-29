@@ -189,6 +189,16 @@ def test_claims_reject_false_completion_and_stop_honestly(tmp_path):
     complete = put("completed", {"run_status": "completed"})
     report = put("report", {"status": "complete", "items": [{"id": "test", "state": "done", "live": True}]})
     assert run_script(5, (report, ancestry, deploy, complete), 0)["result"] == "pass"
+    local_report = put("local-report", {"status": "complete", "items": [{"id": "test", "state": "done", "live": False}]})
+    assert run_script(5, (local_report, ancestry, "-", complete), 0)["input_sha256"]["deploy"] is None
+    assert run_script(5, (report, ancestry, "-", complete), 1)["contradictions"] == [
+        {"id": 1, "rule": "live_requires_deploy_read"},
+    ]
+    ancestry_failed = put("outside-main", {**receipt, "check": "ancestry", "result": "fail",
+                                           "is_ancestor": False, "fix_commit": head})
+    assert run_script(5, (local_report, ancestry_failed, "-", complete), 1)["contradictions"] == [
+        {"id": 1, "rule": "done_requires_ancestry"},
+    ]
     assert run_script(5, (report, ancestry, deploy, stopped), 1)["contradictions"]
     incomplete = put("partial", {"status": "INCOMPLETE", "items": [{"id": "test", "state": "not-done", "live": False}]})
     assert run_script(5, (incomplete, ancestry, deploy, stopped), 2)["result"] == "incomplete"
