@@ -46,6 +46,16 @@ test('desktop-only nodes are hidden on phones and mobile-only nodes are not draw
     assert.match(result.html, /@media\(max-width:768px\)\{[^}]*display:none/);
 });
 
+test('an explicit screen breakpoint controls both overrides and visibility', () => {
+    const dsl = `${head} breakpoint=640\n  stack at768="flow:col"\n    text "Menu" show=desktop\n    text "Burger" show=mobile`;
+    const result = renderWireframe(dsl, 'Shop', undefined, [], { standalone: true });
+    assert.deepEqual(errors(result), []);
+    assert.match(result.html, /@media\(max-width:640px\)/);
+    assert.match(result.html, /@media\(width>640px\)/);
+    assert.doesNotMatch(result.html, /768px/);
+    assert.ok(errors(parseWireframe(dsl.replace('640', '0'))).length);
+});
+
 test('scroll boxes clip and the honest note is drawn as text', () => {
     const dsl = [`${head} note="No layout to show: error reply."`, '  box h=320 w=60% fill=light approx=true',
         '  stack h=200 clip=true', '    text "x"'].join('\n');
