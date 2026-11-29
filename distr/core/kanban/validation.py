@@ -191,6 +191,7 @@ def _g3(directory, packet):
 
 def _g4(directory, packet):
     report = packet["report"]
+    contract = packet["contract"]
     _require(packet.get("run_status") == "completed", "The run is incomplete.")
     _artifact(directory, report.get("artifact"))
     claims = _receipt(directory, report.get("claims_check"), "claims")
@@ -198,11 +199,19 @@ def _g4(directory, packet):
     files = {key: _artifact(directory, inputs[key]) for key in ("claims", "ancestry", "deploy", "run")}
     report_claims = _read_json(files["claims"])
     _require(claims.get("input_sha256") == {key: inputs[key]["sha256"] for key in files} and
-             (packet["contract"]["read_only"] or inputs["ancestry"] == packet["landed"]["ancestry"]),
+             (contract["read_only"] or inputs["ancestry"] == packet["landed"]["ancestry"]),
              "The claims check belongs to different evidence.")
-    _require(claims.get("run_status") == "completed" and claims.get("contradictions") == [] and
-             {str(item["id"]) for item in report_claims["items"]} == set(packet["contract"]["criteria"]),
-             "Report claims must cover every criterion and match the run outcome.")
+    items = report_claims["items"]
+    criteria = contract["criteria"]
+    _require(report_claims.get("status") == "complete" and claims.get("run_status") == "completed" and
+             claims.get("contradictions") == [] and len(items) == len(criteria) and
+             {str(item["id"]) for item in items} == set(criteria) and
+             all(item["state"] in {"done", "skipped"} for item in items),
+             "The report must resolve every criterion and match the completed run outcome.")
+    if any(item["live"] for item in items):
+        _require(not contract["read_only"] and any(
+            inputs["deploy"] == packet["landed"]["environment_reads"][env] for env in contract["land_on"]
+        ), "The live claim does not use one of this ticket's verified environment reads.")
 
 
 def _g5(directory, packet):
