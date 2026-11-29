@@ -836,6 +836,7 @@ def _cmd_process_text_input(session, params):
     work_intake_uid = str(
         params.get("work_intake_uid") or ""
     ).strip() if isinstance(params, dict) else ""
+    telegram_source = params.get("telegram_source") if isinstance(params, dict) and external_surface == "telegram" else None
     session.logger.debug(f"process_text_input: speak param={speaker_val}, parsed={speaker_override}, current _speaker_enabled={getattr(session.llm_service, '_speaker_enabled', None) if hasattr(session, 'llm_service') and session.llm_service else 'N/A'}")
 
     # Save current speaker state so we can restore it after a speak=False request.
@@ -868,10 +869,10 @@ def _cmd_process_text_input(session, params):
 
             async def _run_and_restore():
                 intake_context_token = None
-                if work_intake_uid:
+                if work_intake_uid or telegram_source:
                     from distr.core.chat_manager import activate_work_intake_context
 
-                    intake_context_token = activate_work_intake_context(work_intake_uid)
+                    intake_context_token = activate_work_intake_context(work_intake_uid, telegram_source=telegram_source)
                 automation_run_id = (
                     int(params.get('automation_run_id'))
                     if isinstance(params, dict) and params.get('automation_run_id') is not None

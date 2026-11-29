@@ -1276,6 +1276,12 @@ class TelegramMessagesMixin:
         if not combined and not has_media:
             return
         source_message_id = _canonical_batch_source_message_id(source_message_ids)
+        telegram_thread_id = getattr(self, "_telegram_batch_thread_id", None)
+        telegram_source = {
+            "thread_id": str(telegram_thread_id or ""),
+            "batch_id": source_message_id,
+            "message_ids": list(dict.fromkeys(source_message_ids)),
+        }
         media_warning = ""
         if missing_files:
             names = ", ".join(dict.fromkeys(missing_files))
@@ -1389,6 +1395,7 @@ class TelegramMessagesMixin:
             # these fields only after the response event is persisted.
             self._pending_work_intake_uid = intake.intake_uid
             self._pending_work_intake_thread_id = intake.source_thread_id
+            telegram_source["intake_uid"] = intake.intake_uid
         except Exception:
             logger.exception("[Telegram] Request routing failed; falling back to conversational agent")
 
@@ -1418,9 +1425,10 @@ class TelegramMessagesMixin:
             accepted = get_integration_message_bus().deliver_telegram_user_input(
                 text=f"{handoff_text}\n{context}" if context else handoff_text,
                 image_path=image_paths[0] if image_paths else None,
-                telegram_chat_id=getattr(self, "_telegram_batch_thread_id", None),
+                telegram_chat_id=telegram_thread_id,
                 speak=None,
                 input_type=input_type,
+                telegram_source=telegram_source,
             )
             if accepted is False:
                 self._pending_work_intake_uid = None
