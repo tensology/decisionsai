@@ -5,8 +5,10 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -14,6 +16,67 @@ from distr.core.project_cli_backends import registry
 from distr.core.project_cli_backends.base import ProjectTask
 from distr.core.project_cli_backends.progress_watch import ProgressWatch
 from distr.core.workflow.run_limits import RunLimits
+
+
+@pytest.mark.parametrize("project_id", [None, 7])
+def test_chat_progress_watch_resolves_the_project_model(monkeypatch, tmp_path, project_id):
+    from distr.core.db.projects import Project
+
+    db = Mock()
+    db.query.return_value.filter_by.return_value.first.return_value = (
+        SimpleNamespace(project_id=project_id) if project_id else None
+    )
+    db.get.return_value = SimpleNamespace(folder_location=str(tmp_path))
+    monkeypatch.setattr("distr.core.db.get_session", lambda: nullcontext(db))
+    (tmp_path / "tracked.txt").write_text("work", encoding="utf-8")
+
+    watch = ProgressWatch.for_chat(RunLimits(300, 40, 1800), 42)
+
+    if project_id:
+        db.get.assert_called_once_with(Project, project_id)
+        assert watch.folder == str(tmp_path)
+        assert "tracked.txt" in watch.snapshot
+    else:
+        db.get.assert_not_called()
+        assert watch.folder is None
+        assert watch.snapshot == {}
+
+
+def test_openrouter_reaches_provider_for_an_existing_chat(monkeypatch):
+    from distr.core.agent.services.llm.providers.openrouter import OpenRouterLLMService
+
+    db = Mock()
+    db.query.return_value.filter_by.return_value.first.return_value = None
+    limits = RunLimits(300, 40, 1800)
+    monkeypatch.setattr("distr.core.db.get_session", lambda: nullcontext(db))
+    monkeypatch.setattr("distr.core.workflow.run_limits.run_limits_for_chat", lambda _: limits)
+    provider_stream = Mock()
+    service = SimpleNamespace(
+        SERVICE_NAME="OpenRouterLLMService",
+        _response_generation=1,
+        _speaker_enabled=False,
+        event_queue=None,
+        _messages=[{"role": "user", "content": "Hello"}],
+        _propagate_telegram_flags=Mock(),
+        _refresh_system_prompt_for_generation=AsyncMock(),
+        _check_fast_actions=Mock(return_value=None),
+        _push_pipeline_frame=AsyncMock(),
+        _resolve_stream_chat_id=lambda: 42,
+        _prepare_api_messages=lambda: [{"role": "user", "content": "Hello"}],
+        _tools_list_for_message=lambda _: [],
+        _iter_stream_with_retry=provider_stream,
+        _consume_stream=AsyncMock(return_value=("Hello back", [])),
+        _save_assistant_message=Mock(),
+        _handle_generation_error=AsyncMock(),
+        _emit_telegram_response=Mock(),
+        _cleanup_generation=lambda *args: False,
+    )
+
+    asyncio.run(OpenRouterLLMService._generate_response(service))
+
+    provider_stream.assert_called_once_with(service._messages, [])
+    service._save_assistant_message.assert_called_once_with("Hello back")
+    service._handle_generation_error.assert_not_called()
 
 
 def test_liveness_and_identical_tool_calls_do_not_reset_progress():

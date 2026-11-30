@@ -19,6 +19,7 @@ from distr.core.db import get_session
 from distr.core.db.projects import Project
 from distr.core.db.workflow import PlanFileWrite, PlanItem, PlanItemRevision, PlanWorkspace
 from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+from distr.core.planning.interface_conventions import INTERFACE_TYPES, REVIEWED_STENCIL
 
 
 ITEM_TYPES = {
@@ -26,6 +27,7 @@ ITEM_TYPES = {
     "prd": ("Product requirements", "markdown", "# Product requirements\n\n## Outcome\n\n## Users\n\n## Requirements\n\n- FR-001: \n\n## Open questions\n\n"),
     "frac": ("Functional requirements", "markdown", "# Functional requirements and acceptance criteria\n\nCompletion source of truth: global `completion-protocol` skill. Interface source of truth: global `ui-ux-principles` skill > `UX Principles` and `UI Principles`.\n\nInventory every affected surface before implementation. Every requirement needs Given / When / Then criteria, evidence, negative-space checks, and an end-to-end journey where applicable. The feature is incomplete until the coverage ledger and completion manifest pass.\n\n## FR-001\n\nRequirement.\n\n- AC-001.1: Given ..., when ..., then ...\n"),
     "wireframe": ("Wireframes", "wire", "screen \"New screen\" device=desktop\n  stack\n    heading \"Primary screen\"\n    text \"Describe the user journey and states.\"\n    button \"Continue\" variant=primary\n"),
+    REVIEWED_STENCIL: ("Reviewed stencil", "wire", "screen \"Reviewed page\" device=desktop\n  stack\n    heading \"Reviewed page\"\n"),
     "erd": ("Entity relationship diagram", "mermaid", "erDiagram\n    PROJECT ||--o{ ITEM : contains\n    ITEM ||--o{ REVISION : versions\n"),
     "diagram": ("System diagram", "mermaid", "flowchart LR\n    User --> DecisionsAI\n    DecisionsAI --> Project\n"),
     "decision": ("Decision", "markdown", "# Decision\n\n## Context\n\n## Decision\n\n## Consequences\n\n"),
@@ -43,7 +45,7 @@ SCAFFOLD = ("brief", "prd", "frac", "architecture", "flows", "file_structure")
 # revisions stay stored untouched (exported before retirement).
 RETIRED_ITEM_TYPES = ("handover", "skills")
 # Stored in Decisions only; never projected into the project folder (proposed repo copy needs approval).
-DB_ONLY_ITEM_TYPES = ("requirements_pack",)
+DB_ONLY_ITEM_TYPES = ("requirements_pack", REVIEWED_STENCIL)
 
 ITEM_META = {
     "brief": ("The outcome, users, and boundaries", "Outcome card"),
@@ -55,6 +57,7 @@ ITEM_META = {
     "handover": ("What is ready, unresolved, and next", "Handover checklist"),
     "file_structure": ("What files and folders own the work", "Bounded file tree"),
     "wireframe": ("A screen layout and its interaction states", "SVG storyboard"),
+    REVIEWED_STENCIL: ("An editable stencil with saved review evidence", "Page stencil"),
     "erd": ("The project data relationships", "Rendered ERD"),
     "diagram": ("A system or process relationship", "Rendered diagram"),
     "decision": ("A decision and its consequences", "Decision card"),
@@ -817,6 +820,7 @@ def validate_board_plan_read(workspace_id: int, board_id: int | None, project_id
 
 def get_workspace(workspace_id: int, include_data_model: bool = False) -> dict[str, Any] | None:
     from distr.core.planning.provenance import ORIGIN_LABELS, origin_of
+    from distr.core.planning.stencil_base import read_stencil_base
 
     with get_session() as db:
         row = db.get(PlanWorkspace, int(workspace_id))
@@ -846,6 +850,7 @@ def get_workspace(workspace_id: int, include_data_model: bool = False) -> dict[s
             project = db.get(Project, int(payload["project_id"]))
             folder = str(project.folder_location or "") if project is not None else ""
     payload["project_folder"] = folder
+    payload["stencil_base"] = read_stencil_base(payload.get("project_id"))
     try:
         from distr.core.planning import iface_shots
         shots = iface_shots._shot_records(folder, payload.get("root_path") or "")
@@ -945,6 +950,12 @@ def create_item(*, workspace_id: int, item_type: str, title: str = "", content: 
     if clean_type in RETIRED_ITEM_TYPES:
         raise ValueError("Handover and Skills documents are no longer part of Plan.")
     default_title, default_format, default_content = ITEM_TYPES.get(clean_type, ("Document", "markdown", "# Document\n\n"))
+    if clean_type == REVIEWED_STENCIL:
+        from distr.core.planning.validation import validate_wireframe
+
+        if content_format != "wire" or not content.strip():
+            raise ValueError("A reviewed stencil needs wireframe source.")
+        validate_wireframe(content)
     if outline_scope is not None:
         from distr.core.planning.validation import project_image_ids, validate_flow_sidecar, validate_wireframe
 
@@ -1062,7 +1073,7 @@ def update_item(item_id: int, *, title: str | None = None, content: str | None =
         workspace = db.get(PlanWorkspace, item.workspace_id)
         if outline_scope is not None:
             _require_board_plan_scope(db, workspace, *outline_scope, lock=True)
-            if item.item_type not in ("wireframe", "flows") or item.content_format != "wire":
+            if item.item_type not in INTERFACE_TYPES or item.content_format != "wire":
                 raise ValueError("This artifact is not an editable page outline.")
             if expected_revision is None or content is None:
                 raise ValueError("Saving an outline requires its current revision and source.")
@@ -1157,7 +1168,7 @@ def apply_agent_edits(workspace_id: int, *, edits: list[dict], expected_revision
             if item and edit.get("expected_revision", actual[str(item.id)]) != actual[str(item.id)]:
                 raise ValueError("The artifact revision is stale.")
             carry_warnings: list[str] = []
-            if item and fmt in ("wire", "mermaid") and item.item_type in ("wireframe", "flows"):
+            if item and fmt in ("wire", "mermaid") and item.item_type in INTERFACE_TYPES:
                 # The model must keep "#|" descriptions and the sidecar line; anything it dropped is
                 # re-attached from the current version (deterministic) and reported, never silently lost.
                 from distr.core.planning.interface_conventions import carry_annotations

@@ -27,6 +27,7 @@ def launch(tmp_path, monkeypatch):
     monkeypatch.setenv("DECISIONS_EVIDENCE_DIR", str(tmp_path / "evidence"))
     monkeypatch.setattr(project_execution, "get_session", provider)
     monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
+    monkeypatch.setattr(project_execution, "publish_direct_stop", lambda report: None)
     monkeypatch.setattr(project_execution, "_start_thread_timer", lambda *args: None)
     monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", lambda **kwargs: None)
     monkeypatch.setattr("distr.core.orchestrator.resolve_board_id_for_ticket", lambda *args: None)

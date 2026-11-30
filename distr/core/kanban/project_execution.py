@@ -73,6 +73,7 @@ def create_execution_session(
     complexity: str = "",
     origin: str = "",
     input_packet: dict[str, Any] | None = None,
+    local_verification: bool = False,
 ) -> int:
     ensure_project_execution_tables()
     safe_input_packet = _redact_persisted_execution_value(input_packet or {})
@@ -96,6 +97,15 @@ def create_execution_session(
             error = require_single_execution(session, ticket, int(project_id))
             if error:
                 raise ValueError(error)
+        if local_verification:
+            if route_type != "local_browser_verification" or origin != "development" or not ticket_id or run_id:
+                raise ValueError("Local verification requires a standalone Development ticket.")
+            if session.query(ProjectExecutionSession.id).filter(
+                ProjectExecutionSession.ticket_id == ticket_id,
+                ProjectExecutionSession.status.in_(("initializing", "queued", "running", "waiting", "paused")),
+                ProjectExecutionSession.completed_at.is_(None),
+            ).first():
+                raise ValueError("This ticket already has an active execution.")
         row = ProjectExecutionSession(
             ticket_id=ticket_id,
             project_id=int(project_id),
@@ -114,7 +124,7 @@ def create_execution_session(
         )
         session.add(row)
         session.flush()
-        if ticket_id and project:
+        if ticket_id and project and not local_verification:
             from .canonical_launch import capture_canonical_launch
 
             ticket = session.get(KanbanTicket, int(ticket_id))
@@ -170,7 +180,8 @@ def create_execution_session(
             increment_workflow_updated()
         except Exception:
             pass
-        if origin != "development" or run_id:
+        waits_for_worker = route_type == "native_turn" and "canonical_launch" in safe_input_packet
+        if (origin != "development" or run_id) and not (waits_for_worker or local_verification):
             _start_thread_timer(int(row.id))
         return int(row.id)
 
@@ -246,14 +257,19 @@ def append_execution_event(
 
 def _record_development_worker_start(session, row):
     """Start timing and publish In Progress from a confirmed worker event."""
-    if row.origin != "development" or row.run_id or row.completed_at or row.status != "running":
+    if row.origin != "development" or row.completed_at or row.status != "running":
+        return
+    packet = _loads(row.input_packet)
+    if not isinstance(packet, dict):
+        return
+    canonical_workflow = row.run_id and row.route_type == "native_turn" and packet.get("canonical_launch")
+    if row.run_id and not canonical_workflow:
         return
     if session.query(ProjectExecutionEvent.id).filter_by(
         session_id=row.id, event_type="development_worker_started",
     ).first():
         return
-    packet = _loads(row.input_packet)
-    chat_id = packet.get("chat_id") if isinstance(packet, dict) else None
+    chat_id = packet.get("chat_id")
     if type(chat_id) is not int:
         return
     from distr.core.db.workflow import DevelopmentWorkItem
@@ -279,12 +295,15 @@ def _record_development_worker_start(session, row):
         session_id=row.id, event_type="development_worker_started", status="running",
         message="The Development worker and thread timer are running.",
     ))
-    if (ticket is not None and ticket.lane and ticket.lane.name == "Backlog"
+    start_lanes = {"Backlog", "QA"} if canonical_workflow else {"Backlog"}
+    if (ticket is not None and ticket.lane and ticket.lane.name in start_lanes
             and packet.get("work_mode") != "audit" and packet.get("autonomy_level") != "plan"):
         move_ticket_to_delivery_lane(
             session, row.ticket_id, "In Progress",
             reason="The linked Development worker started and its timer is running.",
         )
+        if canonical_workflow:
+            ticket.workflow_status = "running"
 
 
 
@@ -734,7 +753,19 @@ def _settle_thread_timer(session_id: int, finished_at) -> None:
     try:
         from distr.core.workflow.development_control import settle_finished_thread_time
 
-        settle_finished_thread_time(int(chat_id), finished_at=finished_at)
+        # The workflow can still be checking its result after this worker stops.
+        # Only ignore that parent if this session started the canonical timer.
+        finished_worker_run_id = None
+        with get_session() as session:
+            row = session.get(ProjectExecutionSession, session_id)
+            if row and row.run_id and row.route_type == "native_turn" and row.completed_at:
+                inputs = _loads(row.input_packet)
+                if isinstance(inputs, dict) and inputs.get("canonical_launch") and session.query(
+                    ProjectExecutionEvent.id,
+                ).filter_by(session_id=row.id, event_type="development_worker_started").first():
+                    finished_worker_run_id = row.run_id
+        settle_finished_thread_time(int(chat_id), finished_at=finished_at,
+                                    finished_worker_run_id=finished_worker_run_id)
     except Exception:
         pass
 

@@ -558,9 +558,13 @@ class AgentLifecycleMixin:
             logger.info(f"start_agent_session: effective_chat_id={effective_chat_id}")
 
             self._prepare_agent_ipc_for_start()
+            agent_settings = dict(self.settings)
+            if getattr(self, "oracle_window", None) is not None:
+                agent_settings["hands_free_mode"] = self.oracle_window.is_hands_free
+                agent_settings["last_listening_state"] = self.oracle_window.is_listening
             self.agent_process = self.mp_context.Process(
                 target=run_agent_session,
-                args=(self.settings, self.selected_input_device, self.selected_output_device,
+                args=(agent_settings, self.selected_input_device, self.selected_output_device,
                       self.agent_command_queue, self.agent_event_queue,
                       self.confirmation_results_dict, skip_welcome,
                       self.screen_info_cache, effective_chat_id),

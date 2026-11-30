@@ -1,5 +1,5 @@
-import { renderWireframe } from './wireframe.js?v=20261125-artboard-continuity';
-import { addWidget, designPage, editWidgetLabel, editWidgetLayout, insertionLayout, moveWidget, removeWidget, WIDGETS } from './page-designer-source.js?v=20261125-artboard-continuity';
+import { renderWireframe } from './wireframe.js?v=20261130-stencil-comparisons';
+import { addWidget, designPage, editWidgetLabel, editWidgetLayout, insertionLayout, moveWidget, removeWidget, WIDGETS } from './page-designer-source.js?v=20261130-project-stencil-base';
 import { openSourceDrawer } from './canvas-chrome.js?v=20261125-artboard-continuity';
 
 const PALETTE = { row: 'Row', stack: 'Stack', heading: 'Heading', text: 'Text', button: 'Button', input: 'Field' };
@@ -29,7 +29,13 @@ export function bindArtboardWidth(group, board, state) {
     apply();
 }
 
-export async function standalonePageHTML(source, title, page, assets) {
+export function setLayoutArtboard(board, page) {
+    const desktopWidth = page?.attrs.layout === 'v2' ? Number(page.attrs.vw || 1440) : 0;
+    board.classList.toggle('plan-layout-artboard', desktopWidth > 0);
+    if (desktopWidth > 0) board.style.setProperty('--layout-desktop-width', `${desktopWidth}px`);
+}
+
+export async function standalonePageHTML(source, title, page, assets, stencilBase) {
     const referenced = new Set();
     function collect(node) {
         if (node.type === 'image' && node.attrs.asset) referenced.add(node.attrs.asset);
@@ -49,14 +55,14 @@ export async function standalonePageHTML(source, title, page, assets) {
             reader.readAsDataURL(new Blob([blob], { type: asset.mime_type }));
         });
     }));
-    const result = renderWireframe(source, title, page.id, embedded, { standalone: true });
+    const result = renderWireframe(source, title, page.id, embedded, { standalone: true, stencilBase });
     if (result.diagnostics.some(entry => entry.severity === 'error')) {
         throw new Error('Fix the page outline before exporting it.');
     }
     return result.html;
 }
 
-export function mountPageDesigner(surface, { item, pageIndex, draft, assets, artboard, onDraft, onSave, onDiscard }) {
+export function mountPageDesigner(surface, { item, pageIndex, draft, assets, artboard, stencilBase, onDraft, onSave, onDiscard }) {
     const source = () => draft.source;
     let selection = draft.line;
     let model;
@@ -200,8 +206,9 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
     function render() {
         const restoreLayerFocus = layers.contains(document.activeElement);
         model = designPage(source(), pageIndex);
-        inheritance.hidden = !model.template;
-        templateName.textContent = model.template?.label || '';
+        inheritance.hidden = !model.template && !stencilBase;
+        templateName.textContent = model.template?.label || stencilBase?.name || '';
+        editTemplate.hidden = !model.template;
         if (!model.layers.has(selection)) selection = model.root?.line ?? 0;
         layers.replaceChildren(...Array.from(model.layers, ([line, { node, depth }]) => {
             const option = document.createElement('button');
@@ -220,12 +227,14 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
             option.append(glyph, name);
             return option;
         }));
-        root.querySelector('.plan-design-artboard-name').textContent = labelOf(model.layers.values().next().value?.node || { attrs: {} }) || item.title;
+        const screen = model.layers.values().next().value?.node;
+        root.querySelector('.plan-design-artboard-name').textContent = labelOf(screen || { attrs: {} }) || item.title;
+        setLayoutArtboard(frame.parentElement, screen);
         sync();
         if (restoreLayerFocus) layers.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
         // WebKit needs scripting enabled for the host's artboard event handlers.
         // This renderer emits validated markup with script-src 'none' in Design.
-        frame.srcdoc = renderWireframe(source(), item.title, model.id, assets).html;
+        frame.srcdoc = renderWireframe(source(), item.title, model.id, assets, { stencilBase }).html;
     }
 
     editTemplate.onclick = () => {

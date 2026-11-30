@@ -119,3 +119,9 @@ console.log(JSON.stringify({error: result.isError || false, code: result.structu
     assert receipt['code'] == code and receipt['error'] == bool(code)
     assert receipt['pipefail'] is True
     assert 'should-not-run' not in receipt['output']
+
+
+def test_codex_shell_wrapper_preserves_project_pytest_receipt():
+    command = '/bin/zsh -lc "rtk proxy /Users/example/.virtualenvs/project/bin/python -m pytest -q tests/test_a.py"'
+    assert check_keys(command) == ["python -m pytest -q tests/test_a.py"]
+    assert check_keys('/bin/zsh -lc "echo pytest"') == []

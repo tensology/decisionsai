@@ -15,10 +15,21 @@ _CHECK = re.compile(
 _VERIFIER_SCRIPT = re.compile(r"(?:^|/)(?:verify|check)[_-][^/]+\.(?:py|m?js)$")
 
 
+def _executed_shell_body(command: str) -> str:
+    """Unwrap the shell invocation emitted by the Codex command tool."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return command
+    if len(argv) == 3 and PurePath(argv[0]).name in {"sh", "bash", "zsh"} and argv[1] in {"-c", "-lc"}:
+        return argv[2]
+    return command
+
+
 def check_keys(command: str) -> list[str]:
     # Inspect executed argv, not quoted text in echo/grep/cat or a model report.
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|<>\n')
+        lexer = shlex.shlex(_executed_shell_body(command), posix=True, punctuation_chars=';&|<>\n')
         lexer.whitespace = ' \t\r'
         lexer.whitespace_split = True
         tokens = list(lexer)
@@ -142,7 +153,7 @@ class VerificationReceipts:
             self.commands[call_id] = command
         if event.kind.value != 'tool_completed':
             return
-        command = command or self.commands.get(call_id, '')
+        command = _executed_shell_body(command or self.commands.get(call_id, ''))
         keys = check_keys(command)
         if not keys:
             return

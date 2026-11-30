@@ -4351,7 +4351,10 @@ async def run_project_task(
             )
             if ticket_id is not None:
                 with get_session() as db:
-                    error = ticket_execution_precondition_error(db, ticket_id, claim=True, dispatch_owner=dispatch_owner)
+                    error = ticket_execution_precondition_error(
+                        db, ticket_id, claim=True, dispatch_owner=dispatch_owner,
+                        chat_id=chat_id, turn_id=turn_id,
+                    )
                     error = error or continuation_error(db)
                     error = error or execution_freshness_error(ticket_id)
                     if error:

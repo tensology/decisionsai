@@ -14,12 +14,20 @@ from distr.core.secret_redaction import redact_stop_report
 from .validation import _artifact, ticket_evidence_dir
 
 
+_CONTRACT_FLAGS = ("defect", "visual", "high_risk", "read_only")
+
+
 def _json(value):
     try:
         value = json.loads(value or "{}") if isinstance(value, str) else value
         return value if isinstance(value, dict) else {}
     except ValueError:
         return {}
+
+
+def has_canonical_contract(ticket):
+    contract = _json(getattr(ticket, "context_notes", None)).get("contract")
+    return isinstance(contract, dict) and all(flag in contract for flag in _CONTRACT_FLAGS)
 
 
 def _write(directory, name, value):
@@ -130,16 +138,15 @@ def capture_canonical_launch(db, row, ticket, project):
         if _json(previous.input_packet).get("canonical_launch"):
             prior = (previous, read_canonical_launch(db, previous.id))
             break
-    flags = ("defect", "visual", "high_risk", "read_only")
     # Legacy read-only routing hints are not canonical contract opt-ins.
-    if not prior and (not isinstance(contract, dict) or not all(flag in contract for flag in flags)):
+    if not prior and not has_canonical_contract(ticket):
         return None
     if ticket.linked_project_id is not None and ticket.linked_project_id != row.project_id:
         raise ValueError("Canonical launch ticket belongs to another project.")
     if prior and not isinstance(contract, dict):
         contract = prior[1]["contract"]
     contract = dict(contract)
-    for flag in flags:
+    for flag in _CONTRACT_FLAGS:
         if type(contract.get(flag)) is not bool:
             raise ValueError("Canonical launch requires explicit contract applicability flags.")
     if prior:

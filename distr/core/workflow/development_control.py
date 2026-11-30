@@ -39,6 +39,7 @@ class FollowupThreadIdentityConflict(DevelopmentThreadConflict):
 
 # Reject syncing absurd thread totals into tickets (e.g. cancelled workflow ghosts).
 MAX_TICKET_TIME_SYNC_SECONDS = 12 * 60 * 60
+MIN_TICKET_DISPLAY_SECONDS = 15 * 60
 DEVELOPMENT_TIMER_MENU = {
     "heading": "Timer",
     "items": (
@@ -666,22 +667,32 @@ def _close_running_segment(db, item: DevelopmentWorkItem, now: datetime, source:
     segment = max(0, int((now - started).total_seconds()))
     if not segment:
         return prior
-    entry = DevelopmentTimeEntry(
-        work_item_id=int(item.id),
-        chat_id=int(item.chat_id),
-        started_at=started,
-        ended_at=now,
-        seconds=segment,
-        source=str(source or "play"),
-    )
-    db.add(entry)
-    if item.local_ticket_id and item.project_id and segment <= MAX_TICKET_TIME_SYNC_SECONDS:
+    calendar_eligible = bool(item.local_ticket_id and item.project_id and segment <= MAX_TICKET_TIME_SYNC_SECONDS)
+    if calendar_eligible:
         from distr.core.db.workflow import DevelopmentCalendarSegment
+        from distr.core.reports.month import split_by_sast_day
 
-        db.flush([entry])
-        db.add(DevelopmentCalendarSegment(
-            entry_id=entry.id, ticket_id=item.local_ticket_id, project_id=item.project_id,
-        ))
+        intervals = [(part_start, part_end) for _, part_start, part_end in split_by_sast_day(started, now)]
+    else:
+        intervals = [(started, now)]
+    for part_start, part_end in intervals:
+        seconds = int((part_end - started).total_seconds()) - int((part_start - started).total_seconds())
+        if not seconds:
+            continue
+        entry = DevelopmentTimeEntry(
+            work_item_id=int(item.id),
+            chat_id=int(item.chat_id),
+            started_at=part_start,
+            ended_at=part_end,
+            seconds=seconds,
+            source=str(source or "play"),
+        )
+        db.add(entry)
+        if calendar_eligible:
+            db.flush([entry])
+            db.add(DevelopmentCalendarSegment(
+                entry_id=entry.id, ticket_id=item.local_ticket_id, project_id=item.project_id,
+            ))
     return prior + segment
 
 
@@ -690,7 +701,6 @@ def _sync_ticket_time(db, item: DevelopmentWorkItem, seconds: int) -> None:
         return
     from distr.core.db.kanban import KanbanTicket
     from distr.core.kanban.ticket_time_tracking import format_time_tracking_seconds
-    from distr.core.reports.ticket_calendar import MIN_BLOCK_SECONDS
 
     ticket = db.get(KanbanTicket, int(item.local_ticket_id))
     if ticket is None:
@@ -699,7 +709,7 @@ def _sync_ticket_time(db, item: DevelopmentWorkItem, seconds: int) -> None:
     if clean > MAX_TICKET_TIME_SYNC_SECONDS:
         # Keep existing ticket string rather than writing multi-day ghosts.
         return
-    value = format_time_tracking_seconds(clean) if clean >= MIN_BLOCK_SECONDS else ""
+    value = format_time_tracking_seconds(clean) if clean >= MIN_TICKET_DISPLAY_SECONDS else ""
     if ticket.time_spent != value:
         if not db.is_modified(ticket, include_collections=False):
             from sqlalchemy.orm.attributes import flag_modified
@@ -844,16 +854,16 @@ def _dispatched_turn_finished(run_data: dict, chat_id: int) -> bool:
     return str(execution.get("status") or "").lower() not in {*LIVE_RUN_STATUSES, "waiting"}
 
 
-def _thread_has_live_run(db, chat_id: int, now: datetime) -> bool:
+def _thread_has_live_run(db, chat_id: int, now: datetime, *, finished_worker_run_id: int | None = None) -> bool:
     """True when a workflow or automation run still holds this thread open."""
     from distr.core.db.workflow import AutoWorkflowRun
 
-    live_workflow = (
-        db.query(AutoWorkflowRun.id)
-        .filter(AutoWorkflowRun.chat_id == int(chat_id), AutoWorkflowRun.status.in_(LIVE_RUN_STATUSES))
-        .first()
+    workflows = db.query(AutoWorkflowRun.id).filter(
+        AutoWorkflowRun.chat_id == int(chat_id), AutoWorkflowRun.status.in_(LIVE_RUN_STATUSES),
     )
-    if live_workflow is not None:
+    if finished_worker_run_id is not None:
+        workflows = workflows.filter(AutoWorkflowRun.id != finished_worker_run_id)
+    if workflows.first() is not None:
         return True
     from distr.core.db.automation import AutomationRun
 
@@ -898,7 +908,7 @@ def _thread_has_live_run(db, chat_id: int, now: datetime) -> bool:
     return False
 
 
-def _execution_active_or_unknown(chat_id: int) -> bool:
+def _execution_active_or_unknown(chat_id: int, *, finished_worker_run_id: int | None = None) -> bool:
     """True while the agent is working; a run waiting on Paul's review is not work."""
     from distr.core.workflow import development_harness
 
@@ -909,10 +919,12 @@ def _execution_active_or_unknown(chat_id: int) -> bool:
         # When the state cannot be read, leave the timer alone.
         return True
     try:
-        status = str(development_harness.development_execution_state(int(chat_id)).get("status") or "").lower()
+        state = development_harness.development_execution_state(int(chat_id))
     except Exception:
         return True
-    return status != "waiting"
+    if finished_worker_run_id is not None and state.get("direct") is False and state.get("id") == finished_worker_run_id:
+        return False
+    return str(state.get("status") or "").lower() != "waiting"
 
 
 def settle_finished_thread_time(
@@ -920,6 +932,7 @@ def settle_finished_thread_time(
     *,
     finished_at: datetime | None = None,
     _session_provider=None,
+    finished_worker_run_id: int | None = None,
 ) -> bool:
     """Pause a thread timer because the run that started it has finished.
 
@@ -927,7 +940,7 @@ def settle_finished_thread_time(
     now). Leaves the timer running when another run or a live agent execution
     still holds the thread. Returns True when a running segment was closed.
     """
-    agent_active = _execution_active_or_unknown(int(chat_id))
+    agent_active = _execution_active_or_unknown(int(chat_id), finished_worker_run_id=finished_worker_run_id)
     if agent_active:
         return False
     now = utc_now_naive()
@@ -935,7 +948,7 @@ def settle_finished_thread_time(
         item = db.query(DevelopmentWorkItem).filter_by(chat_id=int(chat_id)).first()
         if item is None or item.time_paused or not item.time_started_at:
             return False
-        if _thread_has_live_run(db, int(chat_id), now):
+        if _thread_has_live_run(db, int(chat_id), now, finished_worker_run_id=finished_worker_run_id):
             return False
         end = min(max(finished_at or now, item.time_started_at), now)
         item.time_accumulated_seconds = _close_running_segment(db, item, end, "auto_pause")

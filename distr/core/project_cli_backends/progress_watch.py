@@ -69,7 +69,8 @@ class ProgressWatch:
     def for_chat(cls, limits, chat_id):
         watch = cls(limits, time.monotonic(), {})
         if chat_id:
-            from distr.core.db import Project, get_session
+            from distr.core.db import get_session
+            from distr.core.db.projects import Project
             from distr.core.db.workflow import DevelopmentWorkItem
             from distr.core.project_cli_backends.registry import _workspace_state_snapshot
 

@@ -409,6 +409,69 @@ def test_common_boundary_claim_has_one_ticket_key(execution_store):
         assert json.loads(db.get(KanbanTicket, tid).context_notes)["dispatch"]["key"] == f"pi-write-dispatch-{tid}"
 
 
+@pytest.mark.parametrize("terminal_status", ["failed", "completed"])
+def test_explicit_retry_transfers_only_the_latest_eligible_direct_claim(execution_store, terminal_status):
+    from distr.core.db import Chat
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.time import utc_now_naive
+    from distr.core.work_intake.service import authorize_direct_ticket_retry
+
+    session, tid = execution_store
+    with session() as db:
+        root = Chat(title="Synthetic retry thread", project_id=9)
+        db.add(root)
+        db.flush()
+        chat_id = root.id
+        worker = ProjectExecutionSession(
+            ticket_id=tid, project_id=9, route_backend="pi", route_type="cli",
+            status="running", origin="development", input_packet=json.dumps({"chat_id": chat_id}),
+        )
+        db.add(worker)
+        db.flush()
+        owner = f"session:{worker.id}"
+        worker_id = worker.id
+    with session() as db:
+        assert ticket_execution_precondition_error(db, tid, claim=True, dispatch_owner=owner) is None
+    with session() as db, pytest.raises(ValueError, match="latest failed"):
+        authorize_direct_ticket_retry(db, tid, chat_id, 9)
+    with session() as db:
+        worker = db.get(ProjectExecutionSession, worker_id)
+        worker.status = terminal_status
+        worker.completed_at = utc_now_naive()
+        db.get(KanbanTicket, tid).workflow_status = terminal_status
+        if terminal_status == "completed":
+            worker.output_packet = json.dumps({"completion_review": {"verification": {"status": "passed"}}})
+    if terminal_status == "completed":
+        with session() as db, pytest.raises(ValueError, match="missing the new QA contract"):
+            authorize_direct_ticket_retry(db, tid, chat_id, 9)
+        with session() as db:
+            ticket = db.get(KanbanTicket, tid)
+            notes = json.loads(ticket.context_notes)
+            notes["contract"] = {"defect": True, "visual": False, "high_risk": True, "read_only": False}
+            ticket.context_notes = json.dumps(notes)
+    with session() as db, pytest.raises(ValueError, match="latest failed"):
+        authorize_direct_ticket_retry(db, tid, 99, 9)
+    with session() as db:
+        assert "closed" in ticket_execution_precondition_error(db, tid, dispatch_owner="session:99")
+    with session() as db:
+        assert authorize_direct_ticket_retry(db, tid, chat_id, 9) == owner
+        turn = Chat(parent_id=chat_id, input=f"Retry ticket #{tid}", params=json.dumps(
+            {"development_turn": {"retry_dispatch_owner": owner}}))
+        db.add(turn)
+        db.flush()
+        turn_id = turn.id
+    with session() as db:
+        assert "closed" in ticket_execution_precondition_error(db, tid, dispatch_owner="session:99")
+    with session() as db:
+        assert ticket_execution_precondition_error(db, tid, chat_id=chat_id, turn_id=turn_id) is None
+    with session() as db:
+        assert ticket_execution_precondition_error(db, tid, chat_id=chat_id, turn_id=turn_id,
+                                                   claim=True, dispatch_owner="session:99") is None
+    with session() as db:
+        assert "already been dispatched" in ticket_execution_precondition_error(
+            db, tid, chat_id=chat_id, turn_id=turn_id, dispatch_owner="session:100")
+
+
 @pytest.mark.parametrize("lane_name", ["Complete", "Deprecated", "Cancelled", "Archived"])
 def test_common_boundary_rejects_closed_ticket(execution_store, lane_name):
     session, tid = execution_store

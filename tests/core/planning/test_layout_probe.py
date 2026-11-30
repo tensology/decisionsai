@@ -10,6 +10,12 @@ import pytest
 from distr.core.planning import layout_probe as lp
 
 
+def test_grid_tracks_omit_trailing_collapsed_auto_fit_tracks():
+    assert lp._track_spec([275, 275, 275, 275, 0, 0], 1184, 28) == "columns:4"
+    assert lp._track_spec([275, 0, 275], 600, 25) == "275,0,275"
+    assert lp._track_spec([0, 0], 100, 0) == "0,0"
+
+
 def _rec(k, p, tag, box, **extra):
     base = {"k": k, "p": p, "t": tag, "d": extra.pop("d", "block"), "r": box}
     base.update(extra)

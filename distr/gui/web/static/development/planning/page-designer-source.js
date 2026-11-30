@@ -1,4 +1,4 @@
-import { parseWireframe } from './wireframe.js?v=20261125-artboard-continuity';
+import { parseWireframe } from './wireframe.js?v=20261130-project-stencil-base';
 
 export const WIDGETS = {
     row: 'row',

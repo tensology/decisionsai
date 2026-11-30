@@ -746,10 +746,7 @@ class OllamaResponseMixin:
                     if cleaned:
                         full_response += cleaned
                         if not self._cancelled:
-                            try:
-                                signal_manager.chat_stream_token.emit(cleaned)
-                            except (RuntimeError, Exception):
-                                pass
+                            self._emit_ollama_stream_token(cleaned)
                             if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
                                 await self.push_frame(TextFrame(text=cleaned))
                 # Collect any tool calls from the follow-up
@@ -827,10 +824,7 @@ class OllamaResponseMixin:
                         if cleaned_next:
                             full_response += cleaned_next
                             if not self._cancelled:
-                                try:
-                                    signal_manager.chat_stream_token.emit(cleaned_next)
-                                except (RuntimeError, Exception):
-                                    pass
+                                self._emit_ollama_stream_token(cleaned_next)
                                 if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
                                     await self.push_frame(TextFrame(text=cleaned_next))
                     if chunk_next.get("message", {}).get("tool_calls"):
@@ -968,6 +962,12 @@ class OllamaResponseMixin:
                 return brief
         return None
 
+    def _emit_ollama_stream_token(self, token):
+        if self.event_queue:
+            self.event_queue.put(("chat_stream_token", {"token": token}), block=False)
+        else:
+            signal_manager.chat_stream_token.emit(token)
+
     def _save_and_signal(self, chat_id, text):
         if self.chat_manager and chat_id:
             try:
@@ -975,17 +975,13 @@ class OllamaResponseMixin:
                 signal_manager.chat_message_added.emit(
                     chat_id, "assistant", text, chat_row_id
                 )
-                signal_manager.chat_stream_finished.emit(chat_id)
+                self._emit_chat_stream_finished(text)
             except (RuntimeError, Exception) as e:
                 logger.warning("LLM: Could not save/signal: %s", e)
 
     def _emit_typing_finished(self, chat_id):
         if chat_id:
-            try:
-                signal_manager.typing_indicator_changed.emit(False)
-                signal_manager.chat_stream_finished.emit(chat_id)
-            except RuntimeError:
-                pass
+            self._emit_chat_stream_finished()
 
     # ------------------------------------------------------------------
     # 7. Handle tool-result follow-up (web_search, execute_code, etc.)

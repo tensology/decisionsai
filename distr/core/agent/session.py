@@ -188,7 +188,7 @@ class AgentSession:
         self.output_device = output_device
         
         # State management
-        self.is_listening = True  # Default to listening enabled
+        self.is_listening = bool(self.settings.get('last_listening_state', True))
         # Default to False (push-to-talk mode) if not set
         # Explicitly check for False to avoid any truthy value issues
         hands_free_setting = settings.get('hands_free_mode', False)
@@ -2103,6 +2103,10 @@ class AgentSession:
         if pipeline_ready_event is not None:
             @self.task.event_handler("on_pipeline_started")
             async def _mark_pipeline_ready(_task, _frame):
+                from .command_handler import _audio_input_should_be_active, _sync_audio_input_power
+
+                if _audio_input_should_be_active(self):
+                    _sync_audio_input_power(self, "pipeline_ready")
                 pipeline_ready_event.set()
                 self._emit_agent_ready()
         

@@ -6,6 +6,7 @@ Each handler receives the AgentSession instance and the params dict.
 """
 
 import asyncio
+import inspect
 import logging
 import os
 import time
@@ -592,7 +593,10 @@ def _set_audio_input_active(session, active: bool, reason: str, *, force: bool =
         target_loop = getattr(session, '_main_loop', None)
 
     session.logger.debug("Audio input power sync: active=%s reason=%s", active, reason)
-    if target_loop and target_loop.is_running():
+    if inspect.iscoroutinefunction(method):
+        if target_loop and target_loop.is_running():
+            asyncio.run_coroutine_threadsafe(method(), target_loop)
+    elif target_loop and target_loop.is_running():
         target_loop.call_soon_threadsafe(method)
     else:
         method()

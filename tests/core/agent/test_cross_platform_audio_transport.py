@@ -235,6 +235,29 @@ def test_macos_vpio_output_protocol_and_instant_flush(tmp_path):
     asyncio.run(scenario())
 
 
+def test_macos_vpio_reapplies_continuous_mode_when_the_helper_starts(monkeypatch):
+    sent = []
+    helper = SimpleNamespace(
+        stdin=SimpleNamespace(write=sent.append), stderr=None, returncode=None, pid=198,
+    )
+
+    async def start_helper(*args, **kwargs):
+        return helper
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start_helper)
+    transport = MacOsVpioAudioTransport(vad_enabled=False, helper_binary="test-vpio")
+    transport.set_voice_processing(True)
+    assert sent == []
+
+    async def scenario():
+        await transport._ensure_helper_started()
+        await transport._stderr_task
+
+    asyncio.run(scenario())
+
+    assert struct.pack("<BI", 0x05, 1) + b"\x01" in sent
+
+
 def test_custom_transports_configure_vad_sample_rate():
     """Regression: custom FrameProcessor transports must set the VAD sample rate.
 

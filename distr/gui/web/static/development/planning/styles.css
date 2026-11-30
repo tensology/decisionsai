@@ -125,8 +125,44 @@
 .plan-artifact-picker select { width: 100%; min-width: 0; height: 30px; border: 1px solid var(--studio-line); border-radius: 5px; padding: 0 2.5rem 0 8px; background-color: var(--studio-raised); color: var(--studio-text); font-size: 12px; }
 .plan-artifact-revision { padding: 8px 16px 0; color: var(--studio-muted); font-size: 11px; }
 .plan-preview-toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px 0; }
-.plan-preview-toolbar select, .plan-preview-toolbar button { min-width: 0; max-width: 100%; min-height: 30px; padding: 4px 8px; border: 1px solid var(--studio-line); border-radius: 5px; background: var(--studio-raised); color: var(--studio-text); font-size: 12px; }
+.plan-preview-toolbar :is(select, button), .plan-stencil-comparison :is(select, button) { min-width: 0; max-width: 100%; min-height: 30px; padding: 4px 8px; border: 1px solid var(--studio-line); border-radius: 5px; background: var(--studio-raised); color: var(--studio-text); font-size: 12px; }
 .plan-preview-toolbar button[aria-pressed="true"] { border-color: var(--studio-accent); }
+.plan-stencil-comparison {
+    box-sizing: border-box;
+    width: min(1400px, calc(100% - 24px));
+    max-width: none;
+    max-height: calc(100% - 24px);
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--studio-line);
+    border-radius: 10px;
+    background: var(--studio-bg);
+    color: var(--studio-text);
+}
+.plan-stencil-comparison[open] { display: flex; flex-direction: column; }
+.plan-stencil-comparison::backdrop { background: rgb(6 11 21 / 72%); }
+.plan-stencil-comparison header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 16px;
+    padding: 12px 16px 0;
+    background: var(--studio-raised);
+}
+.plan-stencil-comparison h2 { margin: 0; font-size: 16px; }
+.plan-stencil-comparison p { margin: 4px 0; font-size: 12px; }
+.plan-stencil-comparison-controls, .plan-stencil-comparison-labels {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    font-size: 12px;
+}
+.plan-stencil-comparison-controls a { color: inherit; text-decoration: underline; }
+.plan-stencil-comparison-labels { border-top: 1px solid var(--studio-line); padding: 7px 0; gap: 0; }
+.plan-stencil-comparison-labels span { flex: 1; text-align: center; font-weight: 600; }
+.plan-stencil-comparison-image { min-height: 0; overflow: auto; overscroll-behavior: contain; text-align: center; }
+.plan-stencil-comparison-image img:not([hidden]) { display: block; width: 100%; height: auto; }
 .plan-preview { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 16px; }
 .plan-document { max-width: 75ch; margin: 0 auto; font-size: 13px; line-height: 1.65; }
 .plan-document.message-markdown { white-space: normal; }
@@ -1524,6 +1560,14 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     background: #fff; box-shadow: 0 0 0 1px #343d5029, 0 6px 16px #27324a18;
 }
 .plan-artboard-scroll[data-width="phone"] > iframe { width: 390px; }
+.plan-layout-artboard { container-type: inline-size; }
+.plan-artboard-scroll.plan-layout-artboard > iframe {
+    --layout-artboard-width: var(--layout-desktop-width);
+    width: var(--layout-artboard-width);
+    /* Scale the artboard itself so its document keeps the intended responsive breakpoint. */
+    zoom: min(1, calc(100cqi / var(--layout-artboard-width)));
+}
+.plan-artboard-scroll.plan-layout-artboard[data-width="phone"] > iframe { --layout-artboard-width: 390px; }
 .plan-preview-draft { align-self: center; color: var(--studio-muted); font-size: 12px; }
 .plan-design-palette {
     flex-wrap: nowrap; max-width: 100%; padding: 4px; gap: 2px; border: 1px solid #4d5564; border-radius: 9px;

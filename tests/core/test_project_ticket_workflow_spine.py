@@ -6,6 +6,7 @@ import contextlib
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -130,7 +131,8 @@ def _seed_project_ticket_workflow(factory):
         session.close()
 
 
-def test_project_ticket_workflow_context_is_captured_and_rendered_in_step_prompt():
+@pytest.mark.parametrize("canonical", [False, True])
+def test_project_ticket_workflow_context_is_captured_and_rendered_in_step_prompt(canonical):
     """The developer spine must survive launch metadata and reach WorkflowAgent prompts."""
     from distr.core.workflow.dispatcher import StepDispatcher, _active_runs, _runs_lock, start_workflow_run
     # Import before replacing the DB provider. Otherwise a first lazy import
@@ -143,6 +145,16 @@ def test_project_ticket_workflow_context_is_captured_and_rendered_in_step_prompt
 
     def get_session():
         return _session_ctx(factory)
+
+    from distr.core.db.kanban import KanbanLane, KanbanTicket, KanbanTicketLaneHistory
+
+    if canonical:
+        with get_session() as session:
+            session.get(KanbanLane, ids["lane_id"]).name = "Backlog"
+            ticket = session.get(KanbanTicket, ids["ticket_id"])
+            ticket.context_notes = json.dumps({
+                "contract": {"defect": True, "visual": False, "high_risk": False, "read_only": False},
+            })
 
     no_op = MagicMock()
     patches = [
@@ -197,6 +209,13 @@ def test_project_ticket_workflow_context_is_captured_and_rendered_in_step_prompt
         assert developer_context["active_board"]["default_workflow_id"] == ids["workflow_id"]
         assert developer_context["active_tickets"][0]["title"] == "Fix workflow validation"
         assert developer_context["active_tickets"][0]["linked_project_id"] == ids["project_id"]
+        with get_session() as session:
+            ticket = session.get(KanbanTicket, ids["ticket_id"])
+            lane = session.get(KanbanLane, ticket.lane_id)
+            moves = session.query(KanbanTicketLaneHistory).filter_by(ticket_id=ticket.id).count()
+            assert (lane.name, ticket.workflow_status, moves) == (
+                ("Backlog", "queued", 0) if canonical else ("In Progress", "running", 1)
+            )
 
         prompt = StepDispatcher()._build_agent_prompt(
             {

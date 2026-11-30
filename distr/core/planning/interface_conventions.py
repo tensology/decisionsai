@@ -13,7 +13,8 @@ import json
 import re
 from typing import Any, Iterable
 
-INTERFACE_TYPES = ("wireframe", "flows")
+REVIEWED_STENCIL = "reviewed_stencil"
+INTERFACE_TYPES = ("wireframe", "flows", REVIEWED_STENCIL)
 SIDECAR_PREFIX = {"wire": "# decisions-flow:", "mermaid": "%% decisions-flow:"}
 _DESC = re.compile(r"^(\s*)#\|(?: ?)(.*)$")
 _SCREEN = re.compile(r"^(\s*)screen\b(.*)$")

@@ -642,6 +642,7 @@ class MacOsVpioAudioTransport:
         self._proc: Optional[asyncio.subprocess.Process] = None
         self._start_lock = asyncio.Lock()
         self._closing = False
+        self._voice_processing = False
         self._buffered_ms = 0.0
         self._last_stats_at = 0.0
         self._input = MacOsVpioInputTransport(self)
@@ -686,6 +687,7 @@ class MacOsVpioAudioTransport:
             self._output_device_name or "System Default",
         )
         self._send_volume_sync(self._output._volume)
+        self.set_voice_processing(self._voice_processing)
 
     async def _drain_stderr(self, proc):
         stream = proc.stderr

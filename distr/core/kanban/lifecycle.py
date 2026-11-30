@@ -226,6 +226,10 @@ def move_ticket_to_delivery_lane(
         return False
     if already_there:
         return False
+    return _record_delivery_lane_move(session, ticket, target, current_name, reason)
+
+
+def _record_delivery_lane_move(session, ticket, target, current_name, reason):
     max_position = (
         session.query(func.max(KanbanTicket.position))
         .filter(KanbanTicket.lane_id == int(target.id))
@@ -237,9 +241,9 @@ def move_ticket_to_delivery_lane(
 
     record_lane_change(
         session,
-        int(ticket_id),
+        int(ticket.id),
         from_lane=current_name or None,
-        to_lane=target_name,
+        to_lane=target.name,
         actor="automation",
         reason=reason,
         source="lifecycle",
@@ -247,7 +251,7 @@ def move_ticket_to_delivery_lane(
     if ticket.source_chat_id:
         from distr.core.kanban.ticket_chat_notify import queue_source_chat_ticket_notice
 
-        queue_source_chat_ticket_notice(session, int(ticket_id), from_lane=current_name, to_lane=target_name)
+        queue_source_chat_ticket_notice(session, int(ticket.id), from_lane=current_name, to_lane=target.name)
     return True
 
 
