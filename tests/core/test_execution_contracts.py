@@ -153,6 +153,8 @@ class _FakeAsyncStream:
 
 
 class _FakeAsyncProcess:
+    pid = 999999
+
     def __init__(self, lines, first_line_delay=0.0):
         self.returncode = None
         self.stdout = _FakeAsyncStream(self, lines, first_line_delay)
@@ -661,7 +663,7 @@ def test_auto_step_policy_honors_free_local_preference_before_paid_high_risk_esc
     assert implementation.get("fallback_chain") == []
 
 
-def test_auto_step_policy_uses_independent_hy3_review_after_codex():
+def test_auto_step_policy_uses_default_deepseek_review_after_codex():
     resolved = apply_auto_step_role_policy(
         {"backend": "codex", "model": "auto", "complexity": "high"},
         workflow=type("Workflow", (), {"run_settings": '{"auto_route_models": true}'})(),
@@ -672,8 +674,8 @@ def test_auto_step_policy_uses_independent_hy3_review_after_codex():
     )
 
     assert resolved["backend"] == "pi"
-    assert resolved["model"] == "tencent/hy3-preview"
-    assert resolved["model_provider"] == "openrouter"
+    assert resolved["model"] == "deepseek-v4.1-flash:cloud"
+    assert resolved["model_provider"] == "ollama"
 
 
 def test_auto_step_policy_does_nothing_when_auto_detection_is_off(monkeypatch):
@@ -1186,6 +1188,8 @@ def test_pi_tracked_mutation_uses_terminal_one_shot_instead_of_fire_and_forget_r
     monkeypatch,
     tmp_path,
 ):
+    monkeypatch.setattr("distr.core.project_cli_backends.registry._confirm_ticket_execution_started",
+                        lambda task, process: True)
     monkeypatch.setattr("distr.core.pi_rpc.PiRpcSession.find_pi", lambda: "/usr/bin/pi")
 
     async def rpc_must_not_be_used(*_args, **_kwargs):
@@ -1221,6 +1225,8 @@ def test_pi_tracked_mutation_uses_terminal_one_shot_instead_of_fire_and_forget_r
 
 
 def test_pi_tracked_mutation_finalizes_empty_tool_turn_in_same_session(monkeypatch, tmp_path):
+    monkeypatch.setattr("distr.core.project_cli_backends.registry._confirm_ticket_execution_started",
+                        lambda task, process: True)
     monkeypatch.setattr("distr.core.pi_rpc.PiRpcSession.find_pi", lambda: "/usr/bin/pi")
     initial = _FakeAsyncProcess([json.dumps({"type": "agent_end", "messages": []})])
     final_report = (

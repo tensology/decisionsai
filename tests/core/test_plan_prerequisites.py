@@ -15,8 +15,10 @@ from tests.core.test_plan_build import store, task
 
 
 @pytest.fixture
-def graph(store, monkeypatch):
+def graph(store, monkeypatch, tmp_path):
     monkeypatch.setattr(gate, 'get_session', store)
+    monkeypatch.setattr('distr.core.db.get_session', store)
+    monkeypatch.setenv('DECISIONS_DB_DIR', str(tmp_path))
     result=build.build_tasks(1,tasks=[task('foundation'),task('dependent',depends_on=['foundation'])],expected_revisions={'1':1})
     ids={row['key']:row['id'] for row in result['tasks']}
     with store() as db:
@@ -25,6 +27,11 @@ def graph(store, monkeypatch):
         db.add(AutoWorkflow(id=10,name='Explicit workflow'))
         db.add(AutoWorkflowStep(id=10,workflow_id=10,name='Implementation',position=0,action_type='run_command',code='Never run',status='queued'))
         db.add(Chat(id=42,project_id=1,autonomy_level='full',params='{}'))
+        quote = 'Implement the approved wireframe tasks.'
+        db.add(Chat(id=43,parent_id=42,input=quote))
+        from distr.core.work_intake.service import record_ticket_request
+        for ticket_id in ids.values():
+            record_ticket_request(db.get(KanbanTicket, ticket_id), quote, 43)
         db.commit()
     return store, ids
 
@@ -235,7 +242,10 @@ def test_public_cli_derives_generated_owner_and_rejects_conflicting_explicit_sco
     from distr.core.project_cli_backends import registry
     store,ids=graph
     with store() as db:
-        db.add(KanbanTicket(id=700,lane_id=1,title='Normal task',source_provider='manual'))
+        from distr.core.work_intake.service import record_ticket_request
+        ordinary = KanbanTicket(id=700,lane_id=1,title='Normal task',source_provider='manual')
+        record_ticket_request(ordinary, db.get(Chat,43).input, 43)
+        db.add(ordinary)
         db.add(DevelopmentWorkItem(chat_id=42,local_ticket_id=ids['dependent'],project_id=1,identity_key='ticket:local:dependent'))
         db.commit()
     backend=Mock(side_effect=AssertionError('No provider'))

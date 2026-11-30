@@ -30,6 +30,7 @@ def sinks(monkeypatch):
                         lambda text, mid, chat: (s.edited.append((text, mid, chat)), s.telegram_ok)[1])
     monkeypatch.setattr(jp, "_ticket_title", lambda _i: "Acme Print EFT banking details")
     monkeypatch.setattr(jp, "_step_name", lambda _i: "Update EFT documents")
+    monkeypatch.setattr("distr.core.telegram_run_record.has_run_notice", lambda keys: False)
     yield s
     jp.reset_for_tests()
 
@@ -44,19 +45,13 @@ def test_first_step_sends_one_message_and_later_steps_edit_it(sinks, monkeypatch
     monkeypatch.setenv("DECISIONS_JOB_PROGRESS_LOG", "1")
     assert jp.report("t:1", "picked_up", "Dana's EFT mail", title="Dana EFT")
     assert len(sinks.sent) == 1 and sinks.sent[0][1].startswith("job-status:")
-    assert "Dana EFT - working" in sinks.sent[0][0]
-    assert "Picked up: Dana's EFT mail" in sinks.sent[0][0]
+    assert sinks.sent[0][0] == "Dana EFT is still working."
     _ack(sinks, "t:1")
     sinks.clock += jp.MIN_EDIT_INTERVAL_S + 0.1
     jp.report("t:1", "proposal", "problem, cause, fix plan")
-    assert len(sinks.sent) == 1 and len(sinks.edited) == 1
-    text, mid, chat = sinks.edited[0]
-    assert (mid, chat) == (77, 5551)
-    assert "Created proposal" in text and "Picked up" in text
+    assert len(sinks.sent) == 1 and sinks.edited == []
     logs = [json.loads(line) for line in jp.delivery_log_path().read_text().splitlines()]
-    assert [entry["operation"] for entry in logs] == ["send", "edit"]
-    assert logs[0]["run"] == logs[1]["run"]
-    assert logs[0]["payload_digest"] != logs[1]["payload_digest"]
+    assert [entry["operation"] for entry in logs] == ["send"]
 
 
 def test_updates_inside_the_interval_are_coalesced_not_sent(sinks):
@@ -69,8 +64,9 @@ def test_updates_inside_the_interval_are_coalesced_not_sent(sinks):
     assert sinks.edited == [] and job.dirty and job.timer is not None
     job.timer.cancel()
     sinks.clock += jp.MIN_EDIT_INTERVAL_S
-    assert jp.flush("t:2") == "telegram"
-    assert len(sinks.edited) == 1 and "one" in sinks.edited[0][0] and "two" in sinks.edited[0][0]
+    assert jp.flush("t:2") is None
+    assert sinks.edited == []
+    assert jp.remote_payload(job)["lines"][-1]["text"] == "two"
 
 
 def test_blocked_waiting_and_done_go_out_quickly(sinks):
@@ -79,7 +75,7 @@ def test_blocked_waiting_and_done_go_out_quickly(sinks):
     sinks.clock += jp.URGENT_EDIT_INTERVAL_S + 0.1
     jp.report("t:3", "waiting", "your approval of the fix plan")
     assert len(sinks.edited) == 1
-    assert "waiting for you" in sinks.edited[0][0] and "Waiting for you: your approval" in sinks.edited[0][0]
+    assert "approval" in sinks.edited[0][0].lower()
 
 
 def test_identical_steps_collapse_and_identical_milestones_dedupe(sinks):
@@ -89,7 +85,8 @@ def test_identical_steps_collapse_and_identical_milestones_dedupe(sinks):
     assert jp.get_job("t:4").lines[-1].count == 2 and len(jp.get_job("t:4").lines) == 1
     assert jp.report("t:4", "thread", "#9") is True
     assert jp.report("t:4", "thread", "#9") is False
-    assert "x2" in jp.render(jp.get_job("t:4"))
+    assert "x2" not in jp.render(jp.get_job("t:4"))
+    assert "x2" in jp.remote_payload(jp.get_job("t:4"))["lines"][0]["text"]
 
 
 def test_live_remote_session_gets_status_event_and_telegram_stays_quiet(sinks):
@@ -108,7 +105,7 @@ def test_failed_remote_push_falls_back_to_telegram(sinks):
     assert len(sinks.pushed) == 1 and len(sinks.sent) == 1
 
 
-def test_no_message_id_yet_waits_then_sends_again_after_timeout(sinks):
+def test_no_message_id_yet_never_sends_a_duplicate_after_timeout(sinks):
     jp.report("t:7", "picked_up", "a")
     sinks.clock += jp.MIN_EDIT_INTERVAL_S + 1
     jp.report("t:7", "step", "b")
@@ -118,14 +115,14 @@ def test_no_message_id_yet_waits_then_sends_again_after_timeout(sinks):
         job.timer.cancel()
     sinks.clock += jp.ACK_WAIT_S + 1
     job.dirty = True
-    assert jp.flush("t:7") == "telegram"
-    assert len(sinks.sent) == 2
+    assert jp.flush("t:7") is None
+    assert len(sinks.sent) == 1
 
 
 def test_ack_after_pending_update_flushes_it(sinks):
     jp.report("t:8", "picked_up", "a")
     sinks.clock += jp.MIN_EDIT_INTERVAL_S + 1
-    jp.report("t:8", "step", "b")
+    jp.report("t:8", "waiting", "Please approve the work")
     job = jp.get_job("t:8")
     if job.timer:
         job.timer.cancel()
@@ -167,8 +164,8 @@ def test_parent_joins_jobs_into_one_status_message(sinks):
     sinks.clock += jp.MIN_EDIT_INTERVAL_S + 1
     jp.report("ticket:9", "thread", "#2481", parent="mail:1")
     assert jp.get_job("ticket:9") is jp.get_job("mail:1")
-    assert len(sinks.sent) == 1 and len(sinks.edited) == 1
-    assert "Created thread: #2481" in sinks.edited[0][0]
+    assert len(sinks.sent) == 1 and sinks.edited == []
+    assert jp.remote_payload(jp.get_job("mail:1"))["latest"] == "Created thread: #2481"
 
 
 def test_render_caps_lines_and_never_leaks_secrets(sinks):
@@ -177,7 +174,7 @@ def test_render_caps_lines_and_never_leaks_secrets(sinks):
         jp.report("t:10", "step", f"step {i}")
     jp.report("t:10", "info", "token=abc123supersecretvalue and Bearer abcdefghijklmnop")
     text = jp.render(jp.get_job("t:10"))
-    assert "earlier" in text and text.count("\n") <= jp.MAX_LINES + 2
+    assert text == "Your request is still working."
     assert "abc123supersecretvalue" not in text and "abcdefghijklmnop" not in text
 
 
@@ -203,21 +200,22 @@ def _turn(etype, title="", summary="", chat=1381, turn=2472):
     return {"chat_id": chat, "turn_id": turn, "event_type": etype, "title": title, "summary": summary}
 
 
-def test_telegram_turn_with_tools_is_narrated_step_by_step(sinks):
+def test_telegram_turn_hides_tool_play_by_play(sinks):
     jp.on_orchestration_event("x", _user_msg())
     jp.on_chat_turn_event(_turn("turn_started", "Request received"))
     jp.on_chat_turn_event(_turn("acknowledgment", "Working on it."))
     assert sinks.sent == []
     jp.on_chat_turn_event(_turn("tool_completed", "Google Workspace"))
     assert len(sinks.sent) == 1
-    assert "Check that Dana's mail" in sinks.sent[0][0] and "Google Workspace" in sinks.sent[0][0]
+    assert "Check that Dana's mail" in sinks.sent[0][0] and "Google Workspace" not in sinks.sent[0][0]
     _ack(sinks, "turn:1381:2472")
     sinks.clock += 10
     jp.on_chat_turn_event(_turn("tool_failed", "Request Tool", "Invalid arguments"))
     sinks.clock += 10
     jp.on_chat_turn_event(_turn("turn_completed", "Answer ready", "Dana says go ahead."))
     last = sinks.edited[-1][0]
-    assert "Request Tool failed: Invalid arguments" in last and "Done: answer sent" in last and "- done" in last
+    assert "Request Tool" not in last and "Invalid arguments" not in last
+    assert "Dana" in last
 
 
 def test_round_cap_turn_reports_blocked(sinks):
@@ -226,7 +224,8 @@ def test_round_cap_turn_reports_blocked(sinks):
     _ack(sinks, "turn:1381:2472")
     sinks.clock += 10
     jp.on_chat_turn_event(_turn("turn_completed", "Answer ready", "I hit my limit of 10 tool rounds for one message"))
-    assert "Blocked: hit the tool-round limit" in sinks.edited[-1][0] and "- blocked" in sinks.edited[-1][0]
+    assert "continue" in sinks.edited[-1][0].lower()
+    assert "Blocked:" not in sinks.edited[-1][0]
 
 
 def test_plain_answer_and_desktop_turns_create_no_status_message(sinks):
@@ -344,7 +343,7 @@ def test_client_mail_proposal_is_narrated_then_waits_for_approval(sinks):
     assert steps[0]["title"] == "Client mail: billing error" and {s["job"] for s in steps} == {"mail:m1"}
     jp._report_outcome(steps)
     assert jp.get_job("mail:m1").state == "waiting"
-    assert "Created proposal: problem, cause and fix plan" in jp.render(jp.get_job("mail:m1"))
+    assert "approval" in jp.render(jp.get_job("mail:m1")).lower()
     assert len(sinks.sent) == 1  # the burst is coalesced into the first message, not three
     if jp.get_job("mail:m1").timer:
         jp.get_job("mail:m1").timer.cancel()
@@ -362,7 +361,7 @@ def test_approval_then_ticket_joins_the_mail_job(sinks):
     jp._report_outcome(jp._map_outcome("outcome_client_issue_started", {"message_id": "m3", "ticket_id": 400}, {}))
     assert jp.get_job("ticket:400") is jp.get_job("mail:m3")
     assert jp.get_job("mail:m3").state == "running"
-    assert "Created thread: ticket and thread opened" in jp.render(jp.get_job("mail:m3"))
+    assert jp.render(jp.get_job("mail:m3")) == "Client mail: x is still working."
 
 
 def test_started_without_a_ticket_asks_which_project(sinks):
@@ -390,3 +389,82 @@ def test_new_work_on_a_finished_job_starts_a_fresh_status_message(sinks):
     job = jp.get_job("ticket:7")
     assert job.token != first and [l.text for l in job.lines] == ["run 2"]
     assert len(sinks.sent) == 2
+
+
+def test_catalog_card_finishes_in_place_even_when_remote_becomes_active(sinks):
+    title = "Update Richard reel catalog daily"
+    jp.report("turn:589:2870", "picked_up", "the work run started", title=title)
+    _ack(sinks, "turn:589:2870", 19549)
+    sinks.clock += 10
+    jp.report("turn:589:2870", "step", "running Queued")
+    for _ in range(13):
+        jp.report("turn:589:2870", "step", "running Bash")
+    assert sinks.sent[0][0] == f"{title} is still working."
+    assert sinks.edited == []
+    final = (f"{title} finished in one pass. The catalog pipeline resumed, two new shares were logged, "
+             "and the work itself got done. The archive drive is almost full, so please free some space before the next run.")
+    sinks.remote = True
+    sinks.clock += 10
+    assert jp.finish_run_card(["run:1282", "turn:589:2870"], final, "success")
+    assert len(sinks.sent) == 1
+    assert sinks.edited == [(final, 19549, 5551)]
+    assert sinks.pushed[-1]["state"] == "done"
+    assert not jp.report("turn:589:2870", "failed", "Required verification has not passed.")
+    assert jp.render(jp.get_job("turn:589:2870")) == final
+    for forbidden in ("Bash", "running Queued", "Last tool:", "INCOMPLETE", "Execution #", "failed"):
+        assert forbidden not in final
+
+
+def test_run_record_can_finish_card_before_telegram_receipt(sinks):
+    jp.report("run:1283", "picked_up", "the work run started", title="Email action items")
+    final = "Email action items did not get done because the mailbox tools were not available. Please reconnect Gmail and try again."
+    sinks.clock += 10
+    assert jp.finish_run_card(["run:1283"], final, "failure")
+    assert len(sinks.sent) == 1 and sinks.edited == []
+    job = jp.get_job("run:1283")
+    if job.timer:
+        job.timer.cancel()
+        job.timer = None
+    _ack(sinks, "run:1283", 19550)
+    assert sinks.edited == [(final, 19550, 5551)]
+    assert not jp.finish_run_card(["run:9999"], final, "failure")
+
+
+def test_delayed_progress_does_not_create_card_after_run_record(sinks, monkeypatch):
+    from distr.core import telegram_run_record
+
+    monkeypatch.setattr(telegram_run_record, "has_run_notice", lambda keys: keys == ["run:1283"])
+    assert not jp.report("run:1283", "failed", "Last tool: {'name': 'ls'}", title="Email action items")
+    assert sinks.sent == [] and jp.get_job("run:1283") is None
+    assert jp.report("run:1283", "picked_up", "new work", title="Email action items")
+    assert len(sinks.sent) == 1
+    assert not jp.report("run:1283", "failed", "the run failed")
+    assert jp.get_job("run:1283").state == "running"
+
+
+def test_stop_notice_receipt_tags_final_edit_not_initial_working_ack(sinks, monkeypatch):
+    edits = []
+    monkeypatch.setattr(jp, "_telegram_edit", lambda text, mid, chat, **kwargs: edits.append((text, mid, chat, kwargs)) or True)
+    jp.report("run:1283", "picked_up", "started", title="Email action items")
+    final = "Email action items did not get done because mailbox access was unavailable. Please reconnect Gmail."
+    token = "run-stop:execution:1283:" + "a" * 32
+    sinks.clock += 10
+    assert jp.finish_run_card(["run:1283"], final, "failure", receipt_token=token)
+    assert edits == []
+    _ack(sinks, "run:1283", 19550)
+    assert edits == [(final, 19550, 5551, {"interaction_token": token})]
+    assert len(sinks.sent) == 1
+
+
+def test_stop_receipt_requests_edit_even_if_final_text_was_already_queued(sinks, monkeypatch):
+    edits = []
+    monkeypatch.setattr(jp, "_telegram_edit", lambda text, mid, chat, **kwargs: edits.append(kwargs) or True)
+    jp.report("run:1283", "picked_up", "started", title="Email action items")
+    _ack(sinks, "run:1283")
+    sinks.clock += 10
+    final = "Email action items did not get done. Please reconnect Gmail."
+    assert jp.finish_run_card(["run:1283"], final, "failure")
+    sinks.clock += 10
+    token = "run-stop:execution:1283:" + "b" * 32
+    assert jp.finish_run_card(["run:1283"], final, "failure", receipt_token=token)
+    assert edits == [{}, {"interaction_token": token}]

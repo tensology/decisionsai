@@ -2,6 +2,13 @@
 Comprehensive test for chat window click crash scenarios.
 Tests various edge cases that could cause crashes when clicking on chat items.
 """
+import importlib.util
+import pytest
+
+# These retired desktop tests must also skip when selected by filename.
+if importlib.util.find_spec("distr.gui.chat") is None:
+    pytest.skip("Legacy desktop chat was removed; active chat uses the web surface.", allow_module_level=True)
+
 import sys
 import os
 import unittest

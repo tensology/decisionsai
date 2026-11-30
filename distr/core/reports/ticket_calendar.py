@@ -48,7 +48,8 @@ def _verified_outcome(db, ticket_id, project_id, start, end):
     run = (
         db.query(ProjectExecutionSession)
         .filter_by(ticket_id=ticket_id, project_id=project_id)
-        .filter(ProjectExecutionSession.started_at >= start, ProjectExecutionSession.completed_at <= end)
+        .filter(ProjectExecutionSession.started_at <= end,
+                ProjectExecutionSession.completed_at >= start - timedelta(seconds=60))
         .order_by(ProjectExecutionSession.completed_at.desc())
         .first()
     )

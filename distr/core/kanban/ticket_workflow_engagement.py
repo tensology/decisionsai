@@ -805,14 +805,14 @@ def notify_ticket_workflow_progress(
         if decision.channel == "desktop":
             from distr.core.signals import speak_text_directly_event_queue
 
-            speak_text_directly_event_queue(outbound)
+            speak_text_directly_event_queue(outbound, source="background:ticket_workflow_engagement")
         elif decision.channel == "remote":
             from distr.core.integrations.telegram.remote_tts_delivery import enqueue_remote_tts_delivery
 
             if not enqueue_remote_tts_delivery(
                 outbound,
                 data={
-                    "mode": "proactive",
+                    "mode": "proactive", "speech_source": "background:ticket_workflow_engagement",
                     "source_command": "workflow_progress",
                     "engagement_kind": "workflow_progress",
                     "engagement_source": "workflow",
@@ -831,7 +831,7 @@ def notify_ticket_workflow_progress(
             ):
                 from distr.core.signals import speak_text_directly_event_queue
 
-                speak_text_directly_event_queue(outbound)
+                speak_text_directly_event_queue(outbound, source="background:ticket_workflow_engagement")
         elif decision.channel == "telegram":
             manager = _telegram_manager_from_app()
             if reply_markup and manager:
@@ -878,11 +878,11 @@ def notify_ticket_workflow_progress(
                 else:
                     from distr.core.signals import speak_text_directly_event_queue
 
-                    speak_text_directly_event_queue(outbound)
+                    speak_text_directly_event_queue(outbound, source="background:ticket_workflow_engagement")
         else:
             from distr.core.signals import speak_text_directly_event_queue
 
-            speak_text_directly_event_queue(outbound)
+            speak_text_directly_event_queue(outbound, source="background:ticket_workflow_engagement")
     except Exception:
         logger.debug("ticket workflow engagement delivery failed", exc_info=True)
 

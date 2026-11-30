@@ -26,6 +26,14 @@ CLICK = {'origin': 'http://127.0.0.1:8765', 'sec-fetch-site': 'same-origin',
          'sec-fetch-mode': 'cors', 'X-Decisions-User-Action': 'click'}
 
 @pytest.fixture(autouse=True)
+def _validated_packet_for_transport_fixture(monkeypatch):
+    # Spec 04 G5 now replays at the lane boundary; these tests cover post-check transport.
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *args, **kwargs: None)
+    monkeypatch.setattr("distr.core.kanban.validation.inspect_ticket_validation",
+                        lambda *args, **kwargs: {"state": "ready_for_qa", "stopped_at": "G6", "reason": ""})
+
+
+@pytest.fixture(autouse=True)
 def _ask_first_off(monkeypatch):
     """These tests cover the transport/ledger with 'Ask before messaging clients' switched off.
     Ask-first holding is covered in tests/initiative/test_initiative_fixes_20261112.py."""

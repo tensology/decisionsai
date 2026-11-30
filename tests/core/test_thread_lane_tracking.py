@@ -24,6 +24,13 @@ def db(monkeypatch):
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     published: list = []
+    # Spec 04 G5 replays at the lane boundary; packet policy has separate tests.
+    def validated_lane(ticket_id, lane, *, previous_lane=None, **kwargs):
+        from distr.core.kanban.validation import ValidationBlocked
+        if lane.lower() in {"complete", "completed", "done"} and str(previous_lane).lower() not in {"qa", "review"}:
+            raise ValidationBlocked("Complete requires prior QA and owner acceptance.")
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", validated_lane)
+    monkeypatch.setattr("distr.core.kanban.validation.inspect_ticket_validation", lambda *args, **kwargs: {"state": "accepted"})
     monkeypatch.setattr(tracking, "_publish", lambda *args: published.append(args))
 
     @contextmanager
@@ -113,7 +120,7 @@ def test_completion_gate_reads_linked_ticket_without_moving_its_lane(db, monkeyp
     board, lanes = _board(session)
     chat, ticket = _thread(session, lanes["QA"])
 
-    def check(ticket_id, lane, *, previous_lane, board_id, project_id):
+    def check(ticket_id, lane, *, previous_lane, board_id, project_id, ticket):
         from distr.core.kanban.validation import ValidationBlocked
         assert (ticket_id, lane, previous_lane, board_id, project_id) == (
             ticket.id, "QA", "QA", board.id, board.default_project_id,
@@ -138,12 +145,12 @@ def test_child_chat_and_source_chat_link_resolve_the_ticket(db):
     assert _lane_of(session, ticket) == "In Progress"
 
 
-def test_finished_goes_to_done_when_board_has_no_qa_lane(db):
+def test_finished_cannot_bypass_qa_when_board_has_no_qa_lane(db):
     session, provider, _ = db
     _b, lanes = _board(session, lanes=("Backlog", "In Progress", "Done"))
     chat, ticket = _thread(session, lanes["In Progress"])
-    assert tracking.track_work_finished(chat.id, _session_provider=provider) == "Done"
-    assert _lane_of(session, ticket) == "Done"
+    assert tracking.track_work_finished(chat.id, _session_provider=provider) is None
+    assert _lane_of(session, ticket) == "In Progress"
 
 
 @pytest.mark.parametrize("lane_name", ["QA", "Complete"])

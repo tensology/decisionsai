@@ -93,3 +93,55 @@ def test_ticket_claimed_on_a_reply_turn_resolves_to_its_thread(monkeypatch):
     assert tc._existing_tensology_thread({"id": 1179, "decisions_thread_id": "1509"}) == 1509
     monkeypatch.setattr(pt, "find_thread_for_tensology_ticket", lambda ticket: 1561)
     assert tc._existing_tensology_thread({"id": 1179}) == 1509
+
+
+@pytest.mark.parametrize('dead_id', [42, '42'])
+def test_release_dead_thread_uses_official_execution_route(monkeypatch, dead_id):
+    client = tc.TensologyClient('https://unused.invalid', 'test-only')
+    request = MagicMock(return_value={'decisions_thread_id': ''})
+    monkeypatch.setattr(tc.TensologyClient, '_request', request)
+    assert client.release_dead_ticket_thread(81, dead_id) == {'decisions_thread_id': ''}
+    request.assert_called_once_with(
+        'PATCH', 'tickets/81/execution',
+        body={'thread_id': '', 'replace_dead_thread_id': '42'},
+        idempotency_key='tensology-ticket-81-release-dead-42', approved=False,
+    )
+
+
+@pytest.mark.parametrize('dead_id', [None, 42])
+def test_claim_thread_only_claims_without_starting_run(monkeypatch, dead_id):
+    client = tc.TensologyClient('https://unused.invalid', 'test-only')
+    request = MagicMock(return_value={'decisions_thread_id': '43'})
+    monkeypatch.setattr(tc.TensologyClient, '_request', request)
+    assert client.claim_ticket_thread(81, 43, decisions_project_id=8,
+                                    replace_dead_thread_id=dead_id) == {'decisions_thread_id': '43'}
+    body = {'thread_id': '43', 'decisions_project_id': '8', 'status': 'queued'}
+    if dead_id is not None:
+        body['replace_dead_thread_id'] = '42'
+    request.assert_called_once_with(
+        'POST', 'tickets/81/execution', body=body,
+        idempotency_key=f'tensology-ticket-81-claim-43-from-{dead_id or "unclaimed"}', approved=False,
+    )
+
+
+@pytest.mark.parametrize('value', ['', None, '   ', 'x' * 121])
+def test_execution_helpers_reject_missing_thread_ids_without_requests(monkeypatch, value):
+    client = tc.TensologyClient('https://unused.invalid', 'test-only')
+    request = MagicMock()
+    monkeypatch.setattr(tc.TensologyClient, '_request', request)
+    with pytest.raises(ValueError):
+        client.release_dead_ticket_thread(81, value)
+    with pytest.raises(ValueError):
+        client.claim_ticket_thread(81, value, decisions_project_id=8)
+    with pytest.raises(ValueError):
+        client.claim_ticket_thread(81, 43, decisions_project_id=8, replace_dead_thread_id=value or '')
+    request.assert_not_called()
+
+
+def test_claim_cannot_replace_itself(monkeypatch):
+    client = tc.TensologyClient('https://unused.invalid', 'test-only')
+    request = MagicMock()
+    monkeypatch.setattr(tc.TensologyClient, '_request', request)
+    with pytest.raises(ValueError):
+        client.claim_ticket_thread(81, 43, decisions_project_id=8, replace_dead_thread_id=43)
+    request.assert_not_called()

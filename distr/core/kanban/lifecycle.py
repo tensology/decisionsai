@@ -219,7 +219,7 @@ def move_ticket_to_delivery_lane(
         project_id = board.default_project_id if board else None
     try:
         require_validation_lane(ticket.id, target_name, previous_lane=current_name,
-                                board_id=current_lane.board_id, project_id=project_id)
+                                board_id=current_lane.board_id, project_id=project_id, ticket=ticket)
     except ValidationBlocked:
         if raise_on_validation_failure:
             raise

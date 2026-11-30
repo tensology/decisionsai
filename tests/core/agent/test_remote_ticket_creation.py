@@ -2,6 +2,8 @@ from distr.core.agent.tools.integrations.kanban_ticket import KanbanTicketTool
 
 
 def test_create_trello_card_uses_remote_board_and_list(monkeypatch):
+    monkeypatch.setattr("distr.core.work_intake.service.current_request_source", lambda *a, **kw: {
+        "source_request_quote": "make a Trello card for fixing the flaky workflow validation", "source_turn_id": 1})
     created_calls = []
 
     class FakeTrelloAPI:
@@ -59,6 +61,8 @@ def test_create_trello_card_uses_remote_board_and_list(monkeypatch):
 
 
 def test_create_jira_issue_uses_remote_board_project_key(monkeypatch):
+    monkeypatch.setattr("distr.core.work_intake.service.current_request_source", lambda *a, **kw: {
+        "source_request_quote": "create a Jira ticket for Decisions about TTS cutting out", "source_turn_id": 1})
     post_calls = []
 
     class FakeResponse:
@@ -117,6 +121,8 @@ def test_create_jira_issue_uses_remote_board_project_key(monkeypatch):
 
 
 def test_remote_ticket_request_asks_for_board_when_multiple_matchless(monkeypatch):
+    monkeypatch.setattr("distr.core.work_intake.service.current_request_source", lambda *a, **kw: {
+        "source_request_quote": "make a Trello card for fixing the flaky workflow validation", "source_turn_id": 1})
     tool = KanbanTicketTool()
     monkeypatch.setattr(
         tool,

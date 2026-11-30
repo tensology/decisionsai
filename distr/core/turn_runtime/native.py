@@ -252,6 +252,10 @@ class NativeTurnRuntime:
         messages: list[dict] = [dict(message) for message in request.context_messages] or [
             {"role": "user", "content": request.instruction}
         ]
+        captured_context = request.metadata.get("canonical_contract_context")
+        contract_message = {"role": "system", "content": captured_context} if captured_context else None
+        if contract_message:
+            messages.insert(1 if messages and messages[0].get("role") == "system" else 0, contract_message)
         completed_writes = list(journal.completed.values()) if journal else []
         recovery_message = None
         if completed_writes:
@@ -272,6 +276,8 @@ class NativeTurnRuntime:
         context_compactions = 0
         overflow_retries = 0
         protected_messages = [messages[-1]] if messages and messages[-1].get("role") == "user" else []
+        if contract_message:
+            protected_messages.append(contract_message)
         if recovery_message:
             protected_messages.append(recovery_message)
         change_expected = bool(request.metadata.get("change_expected"))

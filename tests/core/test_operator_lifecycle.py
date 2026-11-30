@@ -19,6 +19,7 @@ from distr.gui.web.security import INTERNAL_AUTH_HEADER
 
 @pytest.fixture
 def operator_app(tmp_path, monkeypatch):
+    monkeypatch.setenv("DECISIONS_EVIDENCE_DIR", str(tmp_path / "evidence"))
     engine = create_engine(f"sqlite:///{tmp_path / 'operator-lifecycle.sqlite'}")
     Base.metadata.create_all(engine)
     factory = sessionmaker(engine, expire_on_commit=False)
@@ -50,7 +51,8 @@ def operator_app(tmp_path, monkeypatch):
         lane = KanbanLane(board_id=board.id, name="In Progress", position=0)
         db.add(lane)
         db.flush()
-        ticket = KanbanTicket(title="Scratch ticket", lane_id=lane.id)
+        ticket = KanbanTicket(title="Inspect scratch state", lane_id=lane.id,
+                              context_notes=json.dumps({"contract": {"read_only": True}, "run_contract": {"read_only": True}}))
         workflow = AutoWorkflow(name="Scratch workflow")
         db.add_all([chat, workflow, ticket])
         db.flush()
@@ -95,9 +97,11 @@ def test_pause_resume_and_finish_clear_active(operator_app, monkeypatch):
     report = paused["report"]
     assert report["outcome"] == "INCOMPLETE"
     assert report["checkpoint_step_id"] == step_id
-    assert report["last_file"] == "scratch.txt"
-    assert report["last_tool"] == {"name": "run_command", "status": "completed"}
-    assert report["last_test"] == {"status": "completed", "exit_code": 0}
+    assert report["last_file"]["path"] == "scratch.txt"
+    assert report["last_tool"]["name"] == "run_command"
+    assert "arguments" in report["last_tool"] and "started_at" in report["last_tool"]
+    assert report["last_test"]["status"] == "completed"
+    assert report["last_test"]["name"] == "pytest" and report["last_test"]["timestamp"]
     assert report["elapsed_seconds"] >= 0
     assert notices == [report]
     with session() as db:
@@ -208,6 +212,7 @@ def test_lane_move_records_the_operator_reason(operator_app, monkeypatch):
     client.app.include_router(kanban.create_routes())
     with session() as db:
         ticket = db.get(KanbanTicket, ticket_id)
+        ticket.context_notes = json.dumps({"contract": {"read_only": True}, "run_contract": {"read_only": True}})
         lane = KanbanLane(board_id=ticket.lane.board_id, name="QA", position=1)
         db.add(lane)
         db.flush()
@@ -231,19 +236,22 @@ def test_stop_report_uses_configured_owner_and_board(monkeypatch):
     monkeypatch.setattr("distr.core.kanban.realtime.publish_kanban_changed", board)
     monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", feed)
     monkeypatch.setattr("distr.core.notification_routing.choose_notification_route", lambda **kwargs: None)
+    monkeypatch.setattr(run_control, "persist_stop_packet", lambda report: None)
+    monkeypatch.setattr("distr.core.telegram_run_record.record_run_update", record := Mock(return_value=True))
     report = dict(run_id=1, ticket_id=2, board_id=3, workflow_id=4, state="cancelled", reason="Operator stop",
                   checkpoint_step_id=5, elapsed_seconds=15, last_tool=None, last_file=None, last_test=None)
     run_control.publish_incomplete(report)
-    assert "Run #1 on ticket #2 INCOMPLETE (cancelled)" in sender.call_args.kwargs["text"]
-    assert sender.call_args.kwargs["expected_chat_id"] == "123"
+    sender.assert_not_called()
+    record.assert_called_once_with(run_id=1, execution_session_id=None, event_type="failed", status="cancelled",
+                                   summary="Operator stop", stop_receipt_id=None)
     board.assert_called_once_with(ticket_id=2, event="workflow_run_incomplete")
-    assert feed.call_args.kwargs["payload"] == {**report, "delivery": {
+    assert feed.call_args.kwargs["payload"] == {**report, "source": "background:run_control", "delivery": {
         "channel": "telegram", "state": "queued", "failures": ["no active presence route"],
     }}
 
 
 @pytest.mark.parametrize("state", ["stale", "wedged_tool", "run_cap"])
-@pytest.mark.parametrize("channel", ["remote", "telegram", None])
+@pytest.mark.parametrize("channel", ["telegram", None])
 def test_watchdog_stop_keeps_report_and_board_visible(operator_app, monkeypatch, state, channel):
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -254,6 +262,16 @@ def test_watchdog_stop_keeps_report_and_board_visible(operator_app, monkeypatch,
     monkeypatch.setattr(project_execution, "get_session", session)
     monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
     telegram, board = Mock(return_value=channel == "telegram"), Mock()
+
+    def shared_record(**kwargs):
+        if not kwargs.get("stop_receipt_id"):
+            return True
+        from distr.core.telegram_run_record import _telegram_summary
+
+        return telegram(text=_telegram_summary(kwargs["summary"], "failure", title="Watchdog job"),
+                        interaction_token=kwargs["stop_receipt_id"])
+
+    monkeypatch.setattr("distr.core.telegram_run_record.record_run_update", record := Mock(side_effect=shared_record))
     monkeypatch.setattr("distr.core.kanban.realtime.publish_kanban_changed", board)
     monkeypatch.setattr("distr.core.kanban.ticket_workflow_engagement._telegram_manager_from_app",
                         lambda: SimpleNamespace(telegram_user_id=123, send_to_telegram=telegram))
@@ -281,13 +299,23 @@ def test_watchdog_stop_keeps_report_and_board_visible(operator_app, monkeypatch,
             session_id, success=False, status="failed", error="GET https://example.invalid/?signature=plain-fixture",
             output_packet={"diagnostics": {"incomplete_report": watchdog}},
         )
-    remote.assert_called_once()
+    remote.assert_not_called()
     assert telegram.call_count == (channel != "remote")
+    stop_calls = [call.kwargs for call in record.call_args_list if call.kwargs.get("stop_receipt_id")]
+    assert len(stop_calls) == 1
+    assert stop_calls[0]["execution_session_id"] == session_id
+    assert stop_calls[0]["run_id"] is None
+    assert stop_calls[0]["event_type"] == "failed"
+    assert stop_calls[0]["status"] == state
+    assert "Last tool:" not in stop_calls[0]["summary"]
+    for forbidden in ("INCOMPLETE", "Last tool:", "Last file:", "Last test:", "[REDACTED]", "plain-fixture"):
+        assert forbidden not in telegram.call_args.kwargs["text"]
     board.assert_called_once()
     with session() as db:
         ticket = db.get(KanbanTicket, ticket_id)
         row = db.get(ProjectExecutionSession, session_id)
-        assert ticket.workflow_status == row.status == "failed"
+        assert row.status == "failed"
+        assert ticket.workflow_status == ("INCOMPLETE" if channel is None else "failed")
         report = json.loads(row.output_packet)["incomplete_report"]
         assert report["outcome"] == "INCOMPLETE"
         assert report["state"] == state
@@ -306,6 +334,7 @@ def test_watchdog_stop_keeps_report_and_board_visible(operator_app, monkeypatch,
         receiver = SimpleNamespace(_mark_socket_heartbeat_seen=lambda: None)
         token = telegram.call_args.kwargs["interaction_token"]
         assert token == report["delivery"]["receipt_id"]
+        assert stop_calls[0]["stop_receipt_id"] == token
         receipt = {"type": "message_sent", "client_message_id": token, "chat_id": 456, "telegram_message_id": 78}
         TelegramWebSocketManager._on_message(receiver, json.dumps(receipt))
         with session() as db:
@@ -347,7 +376,7 @@ def test_workflow_stop_uses_worker_evidence_and_records_routing(operator_app, mo
         assert report["last_tool"]["duration_seconds"] == 1800
         assert report["last_file"]["path"] == "changed.txt"
         assert report["delivery"] == delivery
-        assert db.get(KanbanTicket, ticket_id).workflow_status == "failed"
+        assert db.get(KanbanTicket, ticket_id).workflow_status == "INCOMPLETE"
 
 
 @pytest.mark.parametrize("state", ["interrupted", "cancelled"])
@@ -386,13 +415,15 @@ def test_standalone_crash_and_cancel_save_visible_stop(operator_app, monkeypatch
     assert f"INCOMPLETE ({state})" in notices[0]
     with session() as db:
         row = db.get(ProjectExecutionSession, session_id)
-        assert row.status == db.get(KanbanTicket, ticket_id).workflow_status == state
+        assert row.status == state
+        assert db.get(KanbanTicket, ticket_id).workflow_status == "INCOMPLETE"
         report = json.loads(row.output_packet)["incomplete_report"]
         assert report["outcome"] == "INCOMPLETE"
         assert report["delivery"]["failures"] == ["Telegram send failed"]
 
 
-def test_relay_error_marks_workflow_notice_failed_without_erasing_board_evidence(operator_app, monkeypatch):
+@pytest.mark.parametrize("newer_run", [False, True])
+def test_relay_error_marks_workflow_notice_failed_without_erasing_board_evidence(operator_app, monkeypatch, newer_run):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -400,6 +431,15 @@ def test_relay_error_marks_workflow_notice_failed_without_erasing_board_evidence
 
     _, _, session, (_, _, ticket_id, _, run_id, _) = operator_app
     sender = Mock(return_value=True)
+
+    def shared_record(**kwargs):
+        if not kwargs.get("stop_receipt_id"):
+            return True
+        from distr.core.telegram_run_record import _telegram_summary
+        return sender(text=_telegram_summary(kwargs["summary"], "failure"),
+                      interaction_token=kwargs["stop_receipt_id"])
+
+    monkeypatch.setattr("distr.core.telegram_run_record.record_run_update", Mock(side_effect=shared_record))
     monkeypatch.setattr("distr.core.kanban.ticket_workflow_engagement._telegram_manager_from_app",
                         lambda: SimpleNamespace(telegram_user_id=123, send_to_telegram=sender))
     monkeypatch.setattr("distr.core.notification_routing.choose_notification_route", lambda **kwargs: None)
@@ -408,6 +448,11 @@ def test_relay_error_marks_workflow_notice_failed_without_erasing_board_evidence
     with session() as db:
         db.get(AutoWorkflowRun, run_id).status = "failed"
     run_control.finalize_run_control(run_id, "failed")
+    if newer_run:
+        with session() as db:
+            previous = db.get(AutoWorkflowRun, run_id)
+            db.add(AutoWorkflowRun(workflow_id=previous.workflow_id, ticket_id=ticket_id, status="completed"))
+            db.get(KanbanTicket, ticket_id).workflow_status = "completed"
     receiver = SimpleNamespace(_mark_socket_heartbeat_seen=lambda: None)
     token = sender.call_args.kwargs["interaction_token"]
     TelegramWebSocketManager._on_message(receiver, json.dumps({
@@ -420,7 +465,7 @@ def test_relay_error_marks_workflow_notice_failed_without_erasing_board_evidence
             "no active presence route", "Telegram relay reported a delivery failure",
         ]
         assert report["outcome"] == "INCOMPLETE"
-        assert db.get(KanbanTicket, ticket_id).workflow_status == "failed"
+        assert db.get(KanbanTicket, ticket_id).workflow_status == ("completed" if newer_run else "INCOMPLETE")
 
 
 def test_direct_ticket_moves_only_after_worker_activity_and_advancing_timer(operator_app, monkeypatch):
@@ -474,12 +519,14 @@ def test_read_only_worker_promotes_while_running_and_accepts_only_runtime_log_gr
     from distr.core.workflow import development_control
 
     _, _, session, (chat_id, turn_id, ticket_id, _, run_id, _) = operator_app
+    monkeypatch.setattr("distr.core.db.get_session", session)
     for module in (project_execution, development_control, prerequisites):
         monkeypatch.setattr(module, "get_session", session)
     monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
     monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", lambda **kwargs: None)
     monkeypatch.setattr("distr.core.orchestrator.record_backend_handoff", lambda **kwargs: None)
     monkeypatch.setattr("distr.core.project_cli_backends.live_sessions.any_live_session_running", lambda *args, **kwargs: False)
+    monkeypatch.setattr("distr.core.initiative.job_progress.report", lambda *args, **kwargs: None)
 
     checkout = tmp_path / "checkout"
     checkout.mkdir()
@@ -488,9 +535,13 @@ def test_read_only_worker_promotes_while_running_and_accepts_only_runtime_log_gr
     (checkout / "logs").mkdir()
     runtime_log = checkout / "logs" / "django.log"
     runtime_log.write_text("before\n")
+    request = "Inspect the fixture without editing the checkout."
     with session() as db:
         db.get(AutoWorkflowRun, run_id).status = "completed"
         ticket = db.get(KanbanTicket, ticket_id)
+        from distr.core.work_intake.service import record_ticket_request
+        db.get(Chat, turn_id).input = request
+        record_ticket_request(ticket, request, turn_id)
         board_id = ticket.lane.board_id
         backlog = KanbanLane(board_id=board_id, name="Backlog", position=2)
         db.add(backlog)
@@ -509,6 +560,8 @@ def test_read_only_worker_promotes_while_running_and_accepts_only_runtime_log_gr
         async def send_task(self, task, on_event):
             with session() as db:
                 assert db.get(KanbanTicket, ticket_id).lane.name == "Backlog"
+                assert db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one().time_paused
+            await registry._confirm_spawned_execution(task, SimpleNamespace(pid=101, returncode=None), on_event)
             on_event({"type": "turn_start"})
             runtime_log.write_text("before\nfixture test activity\n")
             with session() as db:
@@ -519,7 +572,7 @@ def test_read_only_worker_promotes_while_running_and_accepts_only_runtime_log_gr
     monkeypatch.setattr(registry, "get_backend", lambda *args: FixtureBackend())
     project = SimpleNamespace(id=1, name="Scratch project", folder_location=str(checkout))
     result = asyncio.run(registry.run_project_task(
-        project, "Check the fixture without editing the checkout.",
+        project, request,
         chat_id=chat_id, turn_id=turn_id, ticket_id=ticket_id, board_id_override=board_id,
         origin="development", backend_id_override="pi", model_override="fixture-model",
         adapter_options={"read_only_expected": True, "provider_preflight_override": True},

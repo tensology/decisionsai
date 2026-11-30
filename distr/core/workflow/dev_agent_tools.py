@@ -307,17 +307,38 @@ DISPATCH.update(_PLAN_DISPATCH)
 # Never exposed to agents (computer_use is a disabled scaffold).
 HIDDEN_TOOLS = {"computer_use"}
 
+# Read-only Decisions tools that stay available in plan / audit turns.
+# Mutating tools (image/video generation, file writes, browser, plan writes) stay hidden.
+READ_ONLY_DEV_TOOLS = frozenset({"gmail_search"})
+_READONLY_ENV = "DECISIONS_DEV_TOOLS_READONLY"
 
-def exposed_tools() -> dict[str, dict[str, Any]]:
+
+def _readonly_tools_requested(readonly: bool | None = None) -> bool:
+    if readonly is not None:
+        return bool(readonly)
+    return os.environ.get(_READONLY_ENV, "").strip().lower() in {"1", "true", "yes"}
+
+
+def exposed_tools(*, readonly: bool | None = None) -> dict[str, dict[str, Any]]:
     """Schemas every harness (Pi extension, MCP bridge) exposes: TOOL_SCHEMAS minus
-    hidden tools and anything the Decisions MCP deny-list blocks (speech)."""
+    hidden tools and anything the Decisions MCP deny-list blocks (speech).
+
+    When ``readonly`` is true, or ``DECISIONS_DEV_TOOLS_READONLY`` is set in a
+    read-only worker, only :data:`READ_ONLY_DEV_TOOLS` (including gmail_search)
+    are advertised.
+    """
     from distr.core.mcp_server.tools import is_denied
 
-    return {n: s for n, s in TOOL_SCHEMAS.items()
+    tools = {n: s for n, s in TOOL_SCHEMAS.items()
             if n in DISPATCH and n not in HIDDEN_TOOLS and not is_denied(n)}
+    if _readonly_tools_requested(readonly):
+        tools = {n: s for n, s in tools.items() if n in READ_ONLY_DEV_TOOLS}
+    return tools
 
 
 def call_tool(name: str, args: dict[str, Any], *, project_folder: str | None = None) -> dict[str, Any]:
+    if _readonly_tools_requested() and name not in READ_ONLY_DEV_TOOLS:
+        return _result(name, False, f"Tool {name!r} is not available in read-only mode")
     fn = DISPATCH.get(name)
     try:
         from distr.core.mcp_server.tools import is_denied

@@ -76,6 +76,40 @@ def test_development_worker_receives_email_budget(tmp_path, monkeypatch):
     options = captured[0].adapter_options
     for key, value in email_triage_options().items():
         assert options[key] == value
+    assert options.get("work_mode") != "audit"
+    assert not options.get("read_only_expected")
+    instruction = getattr(captured[0], "instruction", "") or ""
+    assert "Audit-only mode" not in instruction
+
+
+def test_exact_auto_3_instruction_is_not_locked_to_audit(tmp_path, monkeypatch):
+    from tests.core.test_development_harness import _database
+    from tests.core.test_development_harness import AUTO_3_EMAIL_INSTRUCTION
+    from distr.core.workflow import development_harness as harness
+    from distr.core.automation.execution_policy import bounded_email_instruction, email_triage_options
+    _, chat_id, _ = _database(tmp_path, monkeypatch)
+    captured = []
+
+    async def dispatch(context):
+        captured.append(context)
+        return SimpleNamespace(execution_session_id=77, result=SimpleNamespace(success=True, waits_for_human=False, output="Triage complete.", error=""))
+
+    monkeypatch.setattr("distr.core.project_cli_backends.harness.dispatch_harness", dispatch)
+    monkeypatch.setattr("distr.core.project_cli_backends.catalog_probe.probe_cli_backend", lambda *a, **kw: {"status": {"ready": True}, "next_step": ""})
+    prompt = bounded_email_instruction(AUTO_3_EMAIL_INSTRUCTION)
+    result = harness.dispatch_development_prompt(
+        chat_id,
+        prompt,
+        routing_assessment={"bounded_automation": "email_action_items"},
+        dispatch_async=False,
+    )
+    assert result["status"] == "completed"
+    context = captured[0]
+    assert context.adapter_options.get("work_mode") != "audit"
+    assert not context.adapter_options.get("read_only_expected")
+    assert context.adapter_options.get("required_tools") == email_triage_options()["required_tools"]
+    assert "Audit-only mode" not in (getattr(context, "instruction", "") or "")
+    assert "gmail_search" in prompt
 
 
 @pytest.mark.parametrize("stop", ["tool_budget", "time_budget", "normal"])
@@ -117,12 +151,55 @@ def test_pi_email_returns_a_report_without_replaying_scan(stop, completed, monke
         monkeypatch.setattr(registry, "time", SimpleNamespace(monotonic=lambda: next(clock, 301)))
     task = ProjectTask(project_id=-118, project_name="Email action items", folder=str(tmp_path), instruction="Review Gmail.", origin="development", execution_session_id=771, model="test-model", adapter_options=options)
     result = asyncio.run(registry.PiBackend().send_task(task, on_event=observed.append))
-    assert result.success is completed, result.error
+    assert result.success is False, result.error
+    assert result.error == "Required tool gmail_search was not available in this session."
     assert result.output == report
     assert len(commands) == 2
     assert "--no-tools" in commands[1]
     assert commands[0][commands[0].index("--session-id") + 1] == commands[1][commands[1].index("--session-id") + 1]
     assert not any(event.get("toolName") == "must_not_run" for event in observed)
+
+
+def test_email_triage_can_succeed_when_gmail_search_is_available(monkeypatch, tmp_path):
+    from tests.core.test_execution_contracts import _FakeAsyncProcess
+    from distr.core.project_cli_backends import registry
+    from distr.core.project_cli_backends.base import ProjectTask
+    from distr.core.automation.execution_policy import email_triage_options
+    monkeypatch.setattr("distr.core.pi_rpc.PiRpcSession.find_pi", lambda: "/test/pi")
+    options = email_triage_options()
+    report = (
+        "action_items: 1. Sender, Subject: review this request.\n"
+        "tickets_created: none\ncoverage: One bounded batch, 20 messages.\n"
+        "Status: completed\n"
+        "Summary: Email triage report.\nFiles changed: none\nCommands run: gmail_search\n"
+        "Blockers: none"
+    )
+    events = [
+        json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "I will check Gmail."}]}}),
+        json.dumps({"type": "agent_end"}),
+    ]
+    final = [
+        json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": report}]}}),
+        json.dumps({"type": "agent_end"}),
+    ]
+    processes, commands, observed = iter([_FakeAsyncProcess(events), _FakeAsyncProcess(final)]), [], []
+    async def spawn(*args, **kwargs):
+        commands.append(list(args))
+        return next(processes)
+    monkeypatch.setattr(registry.asyncio, "create_subprocess_exec", spawn)
+    task = ProjectTask(
+        project_id=-118,
+        project_name="Email action items",
+        folder=str(tmp_path),
+        instruction="Review Gmail for actionable work:\n2. Create tickets on the right board when the work is clear.",
+        origin="development",
+        execution_session_id=772,
+        model="test-model",
+        adapter_options=options,
+    )
+    result = asyncio.run(registry.PiBackend().send_task(task, on_event=observed.append))
+    assert result.success is True, result.error
+    assert "dev_media_tools.ts" in " ".join(map(str, commands[0]))
 
 
 def test_failed_metadata_read_cannot_be_reported_as_empty_inbox(monkeypatch):

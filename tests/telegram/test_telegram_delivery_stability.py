@@ -850,6 +850,7 @@ class DummyTelegramMessages(TelegramMessagesMixin):
 
 def test_relay_callback_is_recorded_as_telegram_callback(monkeypatch):
     manager = DummyTelegramMessages()
+    manager.telegram_user_id = 12345
     seen = {}
 
     def handle(value, **kwargs):
@@ -871,6 +872,7 @@ def test_relay_callback_is_recorded_as_telegram_callback(monkeypatch):
         "chat": {"type": "private"},
         "from": {"id": 12345},
         "callback_data": "wf:opaque:approve",
+        "telegram_message_id": 91,
     }})
 
     assert seen["value"] == "wf:opaque:approve"
@@ -905,6 +907,27 @@ def test_declining_a_draft_clears_buttons_on_the_original_card(monkeypatch):
     assert not manager.sent
 
 
+def test_expired_draft_edits_receipted_card(monkeypatch):
+    from distr.core.initiative import outcome_flow
+
+    manager = DummyTelegramMessages()
+    edits = []
+    monkeypatch.setattr(manager, "edit_telegram_message", lambda body, **kw: edits.append((body, kw)) or True,
+                        raising=False)
+    monkeypatch.setattr(outcome_flow, "get_flow", lambda key: {"telegram_message_ids": [91]})
+    monkeypatch.setattr(outcome_flow, "record_card_message", lambda *a: None)
+    monkeypatch.setattr("distr.core.initiative.draft_queue.DraftQueue", lambda: SimpleNamespace(
+        expire_old=lambda: None, get_by_id=lambda key: None,
+    ))
+    manager._handle_initiative_draft_button(
+        "initiative-draft:approve:11111111-2222-3333-4444-555555555555", 12345, None,
+    )
+    assert edits == [("That approval is no longer pending.", {
+        "message_id": 91, "chat_id": 12345, "reply_markup": {"inline_keyboard": []},
+    })]
+    assert manager.sent == []
+
+
 def test_remote_command_bypasses_pending_workflow_and_intake_handlers(monkeypatch):
     manager = DummyTelegramMessages()
     consumed = []
@@ -926,6 +949,7 @@ def test_remote_command_bypasses_pending_workflow_and_intake_handlers(monkeypatc
 
 def test_duplicate_callback_does_not_emit_false_failure(monkeypatch):
     manager = DummyTelegramMessages()
+    manager.telegram_user_id = 12345
     monkeypatch.setattr(
         "distr.core.workflow.interactions.handle_telegram_workflow_reply",
         lambda *_args, **_kwargs: {
@@ -942,10 +966,42 @@ def test_duplicate_callback_does_not_emit_false_failure(monkeypatch):
         "chat": {"type": "private"},
         "from": {"id": 12345},
         "callback_data": "wf:opaque:approve",
+        "telegram_message_id": 91,
     }})
 
     assert manager.sent == []
     assert manager.enqueued == []
+
+
+@pytest.mark.parametrize("with_message_id", [True, False])
+def test_workflow_callback_edits_card_and_clears_buttons(monkeypatch, tmp_path, with_message_id):
+    from sqlalchemy import create_engine, text
+    from distr.core.initiative import outcome_flow
+    from distr.core.workflow import interactions
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'interaction.db'}")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE workflow_interactions (token TEXT, telegram_chat_id TEXT, telegram_message_id TEXT)"))
+        conn.execute(text("INSERT INTO workflow_interactions VALUES ('opaque', '12345', '91')"))
+    monkeypatch.setattr(interactions, "engine", engine)
+    monkeypatch.setattr(interactions, "handle_telegram_workflow_reply", lambda *a, **kw: {"success": True})
+    monkeypatch.setattr(interactions, "workflow_reply_message", lambda result: "Accepted.")
+    monkeypatch.setattr("distr.core.integrations.telegram.seen_callbacks.claim_callback", lambda value: True)
+    manager = DummyTelegramMessages()
+    manager.telegram_user_id = 12345
+    edits = []
+    monkeypatch.setattr(manager, "edit_telegram_message", lambda body, **kw: edits.append((body, kw)) or True,
+                        raising=False)
+    monkeypatch.setattr(outcome_flow, "_telegram_manager", lambda: manager)
+    monkeypatch.setattr(outcome_flow, "load_settings", lambda: {"initiative_allow_telegram": True})
+    data = {"chat_id": 12345, "from": {"id": 12345}, "message_id": "workflow-edit",
+            "callback_data": "wf:opaque:approve"}
+    if with_message_id:
+        data["telegram_message_id"] = 91
+    manager._handle_telegram_message({"data": data})
+    assert edits == [("Accepted.", {"message_id": 91, "chat_id": 12345, "reply_markup": {"inline_keyboard": []}})]
+    assert manager.sent == []
+    engine.dispose()
 
 
 def test_private_text_is_marked_read_on_receipt():
@@ -1134,6 +1190,18 @@ def test_flushed_ticket_request_preserves_durable_telegram_source_identity(monke
     intake = captured["intake"]
     assert intake.source_message_id == _canonical_batch_source_message_id([201, 202, 203, 204])
     assert intake.metadata["source_message_ids"] == ["201", "202", "203", "204"]
+    assert intake.metadata["telegram_source"] == {
+        "thread_id": "12345",
+        "batch_id": intake.source_message_id,
+        "message_ids": ["201", "202", "203", "204"],
+        "intake_uid": intake.intake_uid,
+        "source_messages": [
+            {"message_id": "201", "text": "Create a ticket: fix checkout", "input_type": "text"},
+            {"message_id": "202", "text": "It fails on mobile", "input_type": "text"},
+            {"message_id": "203", "text": "Here is the error", "input_type": "text"},
+            {"message_id": "204", "text": "Same screenshot again", "input_type": "text"},
+        ],
+    }
     assert [(attachment.kind, attachment.path) for attachment in intake.attachments] == [
         ("image", "/tmp/mobile.jpg"),
         ("image", "/tmp/error.jpg"),
@@ -1169,7 +1237,47 @@ def test_conversational_batch_handoff_keeps_source_identity(monkeypatch):
         "batch_id": _canonical_batch_source_message_id([201, 202]),
         "message_ids": ["201", "202"],
         "intake_uid": captured["intake_uid"],
+        "source_messages": [
+            {"message_id": "201", "text": "What does that mean?", "input_type": "text"},
+            {"message_id": "202", "text": "The last response.", "input_type": "text"},
+        ],
     }
+
+
+def test_batch_original_text_is_durable_before_conversational_handoff(monkeypatch):
+    from distr.core.work_intake import WorkIntakeAction, WorkIntakeDecision
+    from distr.core.work_intake.service import OrchestratorIntakeService
+
+    manager = DummyTelegramMessages()
+    manager.telegram_user_id = manager._telegram_batch_thread_id = 12345
+    manager._telegram_batch_buffer = [
+        ("  Original first message  ", False, None, "text", 801),
+        ("  Original first message  ", False, None, "text", 801),
+        ("Second\nmessage", False, None, "text", 802),
+    ]
+    service = OrchestratorIntakeService()
+    monkeypatch.setattr(service, "classify", lambda intake: WorkIntakeDecision(
+        WorkIntakeAction.ANSWER_DIRECTLY, "Synthetic conversation",
+    ))
+    events, handoffs = [], []
+    monkeypatch.setattr("distr.core.orchestrator.emit_event", lambda **event: events.append(event))
+    monkeypatch.setattr("distr.core.work_intake.get_work_intake_service", lambda: service)
+    monkeypatch.setattr("distr.core.integrations.bus.get_integration_message_bus", lambda: SimpleNamespace(
+        deliver_telegram_user_input=lambda **handoff: handoffs.append(handoff) or True,
+    ))
+
+    manager._flush_telegram_batch()
+
+    intake = events[0]["payload"]["intake"]
+    source = intake["metadata"]["telegram_source"]
+    assert source == handoffs[0]["telegram_source"]
+    assert source["intake_uid"] == intake["intake_uid"]
+    assert source["thread_id"] == intake["source_thread_id"] == "12345"
+    assert source["batch_id"] == intake["source_message_id"]
+    assert source["source_messages"] == [
+        {"message_id": "801", "text": "  Original first message  ", "input_type": "text"},
+        {"message_id": "802", "text": "Second\nmessage", "input_type": "text"},
+    ]
 
 
 def _qt_telegram_messages():

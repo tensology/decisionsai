@@ -19,6 +19,8 @@ from distr.core.workflow import development_harness as harness
 
 @pytest.fixture
 def intake(tmp_path, monkeypatch):
+    # Synthetic continuity workers must not launch the configured routing model.
+    monkeypatch.setattr("distr.core.laya_runtime.get_mode", lambda: "off")
     engine = create_engine(f"sqlite:///{tmp_path/'continuity.db'}")
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
@@ -121,6 +123,7 @@ def test_native_telegram_proposal_outcome_survives_disconnect_and_later_work(
     monkeypatch.setattr(updates, "_queue_execution_update", enqueue)
     monkeypatch.setattr(harness, "_run_execution", worker)
     inbound = DummyTelegramMessages()
+    inbound.telegram_user_id = 12345
     callback = f"ip:{outcome_flow._proposal_key_hash(proposal)}:accept"
     previous = set(threading.enumerate())
     inbound._handle_telegram_message({"data": {
@@ -213,6 +216,7 @@ def test_native_telegram_retry_preserves_order_across_queue_failures(intake, mon
 
     monkeypatch.setattr(harness, "_run_execution", worker)
     inbound = DummyTelegramMessages()
+    inbound.telegram_user_id = 12345
     callback = f"ip:{outcome_flow._proposal_key_hash(proposal)}:accept"
     for index in range(2):
         previous = set(threading.enumerate())

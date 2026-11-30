@@ -153,6 +153,7 @@ def _agent_result_passed(result_text: str) -> bool:
     if not text:
         return False
     failure_markers = (
+        "incomplete",
         "model quota or billing failed",
         "you exceeded your current quota",
         "credit balance is too low",
@@ -1943,7 +1944,10 @@ class StepExecutorMixin:
                 from distr.core.project_cli_backends.registry import OneShotCliBackend, PiBackend, get_backend
                 from distr.core.project_cli_backends.timing import resolve_worker_timing
 
-                configured_timeout = int(config.get("timeout_seconds", 900) or 900)
+                from distr.core.workflow.run_limits import run_limits_for_scope
+
+                limits = run_limits_for_scope(run_id=run_id)
+                configured_timeout = int(config.get("timeout_seconds") or limits.hard_seconds)
                 timing = resolve_worker_timing(
                     backend_id=context.backend_id,
                     model=context.model or "auto",
@@ -2354,11 +2358,23 @@ class StepExecutorMixin:
     def _run_agent(self, step_data: Dict[str, Any], run_id: Optional[int]) -> Dict[str, Any]:
         """Send instruction to the workflow agent (or main agent as fallback)."""
         step_id = step_data["id"]
-        timeout_seconds = step_data.get("timeout_seconds", 300)
+        from distr.core.workflow.run_limits import run_limits_for_scope
+
+        limits = run_limits_for_scope(run_id=run_id)
         prompt = self._build_agent_prompt(step_data, run_id)
         run_ctx = self._get_run_context(step_id, run_id)
         step_config = step_data.get("config") if isinstance(step_data.get("config"), dict) else {}
         fresh_agent_context = str(step_config.get("agent_context_mode") or "").strip().lower() == "fresh"
+
+        def save_stop(agent):
+            report = getattr(agent, "last_stop_report", None)
+            if isinstance(report, dict) and report.get("outcome") == "INCOMPLETE" and run_id:
+                with get_session() as db:
+                    run = db.get(AutoWorkflowRun, run_id)
+                    if run is not None:
+                        data = json.loads(run.run_data or "{}")
+                        data["last_stop_report"] = report
+                        run.run_data = json.dumps(data)
 
         # Detect computer-use intent from instruction or explicit flag
         raw_instruction = (step_data.get("instruction") or "").strip()
@@ -2378,6 +2394,9 @@ class StepExecutorMixin:
             if computer_use:
                 run_ctx.workflow_agent.enable_computer_use(goal=raw_instruction)
             try:
+                run_ctx.workflow_agent._run_limits = limits
+                run_ctx.workflow_agent._progress_folder = self._project_cwd_for_run(run_id)
+                run_ctx.workflow_agent._progress_chat_id = getattr(run_ctx, "chat_id", None)
                 future = asyncio.run_coroutine_threadsafe(
                     run_ctx.workflow_agent.execute(prompt), run_ctx.event_loop)
 
@@ -2393,6 +2412,7 @@ class StepExecutorMixin:
                         return
                     try:
                         result_text = fut.result(timeout=0)
+                        save_stop(run_ctx.workflow_agent)
                         result_text = self._augment_agent_result_with_tool_evidence(
                             result_text, run_ctx.workflow_agent,
                         )
@@ -2403,38 +2423,12 @@ class StepExecutorMixin:
                         # Agent was cancelled by timeout watchdog — already handled
                         pass
                     except Exception as exc:
+                        save_stop(run_ctx.workflow_agent)
                         logger.error("WorkflowAgent failed for step %s: %s", step_id, exc)
                         self._record_result_and_route(step_id, run_id=run_id,
                                                       result_text=str(exc), passed=False)
 
                 future.add_done_callback(_on_agent_done)
-
-                # Timeout watchdog — if the agent doesn't finish in time, fail the step
-                _timed_out = [False]
-
-                def _timeout_watchdog():
-                    import time
-                    from distr.core.workflow.dispatcher import workflow_run_context_is_current
-
-                    time.sleep(timeout_seconds)
-                    if not workflow_run_context_is_current(run_id, run_ctx):
-                        logger.info(
-                            "Ignoring stale WorkflowAgent timeout for run_id=%s step_id=%s",
-                            run_id,
-                            step_id,
-                        )
-                        return
-                    if not future.done():
-                        _timed_out[0] = True
-                        logger.warning("WorkflowAgent timed out for step %s after %ds", step_id, timeout_seconds)
-                        future.cancel()
-                        self._record_result_and_route(
-                            step_id, run_id=run_id,
-                            result_text=f"Step timed out after {timeout_seconds}s",
-                            passed=False)
-
-                watchdog = threading.Thread(target=_timeout_watchdog, daemon=True)
-                watchdog.start()
 
                 return {"async": True, "message": "Step dispatched to WorkflowAgent."}
             except Exception as e:
@@ -2458,6 +2452,9 @@ class StepExecutorMixin:
             from distr.core.workflow_agent import WorkflowAgent
             import concurrent.futures
             agent = WorkflowAgent()
+            agent._run_limits = limits
+            agent._progress_folder = self._project_cwd_for_run(run_id)
+            agent._progress_chat_id = getattr(run_ctx, "chat_id", None)
             if computer_use:
                 agent.enable_computer_use(goal=raw_instruction)
 
@@ -2473,7 +2470,8 @@ class StepExecutorMixin:
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(_run_agent_sync)
-                result_text = future.result(timeout=timeout_seconds)
+                result_text = future.result()
+                save_stop(agent)
 
             if not result_text or not result_text.strip():
                 result_text = "Step completed with no output."
@@ -2482,6 +2480,8 @@ class StepExecutorMixin:
                                           result_text=result_text, passed=passed)
             return {"output": result_text, "passed": passed}
         except Exception as e:
+            if "agent" in locals():
+                save_stop(agent)
             if _is_interpreter_shutdown_error(e):
                 # A daemon workflow callback can lose the race with Python
                 # teardown. Do not write a bogus failed step or wake the Qt

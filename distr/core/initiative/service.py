@@ -880,6 +880,12 @@ class InitiativeService:
         if self._stopped:
             return
         try:
+            from distr.core.initiative.pi_write_proposals import retry_deliveries
+
+            retry_deliveries()
+        except Exception:
+            logger.debug("approval delivery retry skipped", exc_info=True)
+        try:
             from distr.core.mcp.runtime import tick_mcp_reconnect
 
             tick_mcp_reconnect()
@@ -1491,7 +1497,8 @@ class InitiativeService:
         if settings.get("chat_voice_enabled", True):
             if excerpt:
                 try:
-                    signal_manager.speak_text_directly.emit(excerpt)
+                    from distr.core.signals import speak_text_directly_event_queue
+                    speak_text_directly_event_queue(excerpt, source="background:service")
                 except Exception as e:
                     logger.debug("InitiativeService: planner TTS emit failed: %s", e)
 
@@ -2686,9 +2693,8 @@ class InitiativeService:
         }
         try:
             if decision.channel == "desktop":
-                from distr.core.signals import signal_manager
-
-                signal_manager.speak_text_directly.emit(outbound_text)
+                from distr.core.signals import speak_text_directly_event_queue
+                speak_text_directly_event_queue(outbound_text, source="background:service")
                 logger.info("InitiativeService: sent desktop notification (%s): %s", decision.route_reason, outbound_text[:100])
                 self._telegram_record_copy(text, requires_response, allow_telegram, reply_markup, interaction_token)
                 return
@@ -2819,7 +2825,7 @@ class InitiativeService:
             text,
             data={
                 **scope,
-                "mode": "proactive",
+                "mode": "proactive", "speech_source": "background:service",
                 "source_command": "initiative_notification",
                 "engagement_source": "initiative",
                 "explicit_notification_intent": True,

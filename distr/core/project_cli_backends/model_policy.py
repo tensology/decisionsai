@@ -3,7 +3,45 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 from typing import Any
+
+
+# Provider retirement evidence is process-local and never written to the catalogue.
+_RETIRED_MODELS: set[tuple[str, str]] = set()
+
+
+def record_retired_model(provider: str, model: str, error: str, *, status_code=None) -> bool:
+    if status_code != 410 and not re.search(r"\b(?:HTTP|status|Error code:)\s*410\b|\bmodel[ _-]+not[ _-]+found\b", str(error), re.I):
+        return False
+    _RETIRED_MODELS.add((provider.lower(), model))
+    return True
+
+
+async def run_with_retired_model_fallback(task, send, *, settings):
+    """Retry only proven retired routes; ordinary worker failures keep their semantics."""
+    while True:
+        provider = str(task.adapter_options.get("model_provider") or "")
+        try:
+            result = await send()
+        except Exception as exc:
+            status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+            response = getattr(exc, "response", None)
+            status = status or getattr(response, "status_code", None) or getattr(response, "status", None)
+            if not record_retired_model(provider, task.model, str(exc), status_code=status):
+                raise
+            from distr.core.project_cli_backends.base import BackendTaskResult
+            result = BackendTaskResult(False, "pi", "provider", error="HTTP 410" if status == 410 else "model not found")
+        if result.success or not record_retired_model(provider, task.model, result.error):
+            return result
+        try:
+            route = _free_eligible_model(settings, prefer_local=True)
+        except ValueError as exc:
+            result.error = str(exc)
+            return result
+        task.model = route["model"]
+        task.adapter_options["model_provider"] = route["provider"]
 
 
 def _drop_retired_openrouter_free_models(models: list[dict]) -> list[dict]:
@@ -100,6 +138,13 @@ def _free_eligible_model(
         or str(model.get("id") or model.get("model") or "").strip().lower().endswith(":free")
     ]
     models = _drop_retired_openrouter_free_models(free_or_local)
+    models = [model for model in models if (
+        str(model.get("provider") or model.get("model_provider") or "").lower(),
+        str(model.get("id") or model.get("model") or ""),
+    ) not in _RETIRED_MODELS]
+    if not models and _RETIRED_MODELS:
+        retired = ", ".join(sorted(f"{provider}/{model}" for provider, model in _RETIRED_MODELS))
+        raise ValueError(f"No working model candidates remain. Retired/unavailable models: {retired}")
     if avoid_proven_limited and models:
         try:
             from distr.core.qualification import (
@@ -276,6 +321,71 @@ def build_auto_fallback_chain(
     return []
 
 
+CHECKER_FALSE_PASS_THRESHOLD = 3
+
+
+def checker_diff_evidence(repo_path, base_commit, head_commit):
+    """Derive escalation inputs from the exact committed diff, never caller counts."""
+    if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha)
+               for sha in (base_commit, head_commit)):
+        raise ValueError("Checker scope requires exact base and candidate commits.")
+    result = subprocess.run(["git", "-C", str(repo_path), "diff", "--no-renames", "--numstat", "-z",
+                             base_commit, head_commit, "--"], capture_output=True, text=True, timeout=30, check=True)
+    lines, paths, binary = 0, [], False
+    for row in result.stdout.split("\0"):
+        if not row:
+            continue
+        added, removed, path = row.split("\t", 2)
+        paths.append(path)
+        if added == "-" or removed == "-":
+            binary = True
+        else:
+            lines += int(added) + int(removed)
+    risk = binary or any(re.search(
+        r"(?:^|/)(?:auth(?:entication)?|payments?|billing|migrations?|settings|config)(?:[/.]|$)|payfast|enoad",
+        path, re.I) for path in paths)
+    return {"source": "git_diff", "base_commit": base_commit, "head_commit": head_commit,
+            "diff_lines": lines, "high_risk_path": risk, "paths": paths}
+
+
+def select_checker_model(flags, diff_lines=0, *, high_risk_path=False, worker_provider="", worker_model="", gate="",
+                         repo_path=None, base_commit=None, head_commit=None):
+    """Spec 04 fixed escalation; compare known model vendors across transports."""
+    worker = str(worker_provider).lower()
+    worker = {"codex": "openai", "claude_code": "anthropic"}.get(worker, worker)
+    if worker in {"ollama", "openrouter"}:
+        for vendor, pattern in (
+            ("deepseek", r"(?:^|[:/])deepseek"),
+            ("openai", r"(?:^|[:/])(?:openai/|gpt-|o[134](?:-|$))"),
+            ("anthropic", r"(?:^|[:/])(?:anthropic/|claude-)"),
+            ("google", r"(?:^|[:/])(?:google/|gemini-)"),
+        ):
+            if re.search(pattern, str(worker_model).lower()):
+                worker = vendor
+                break
+    scope = None
+    if repo_path is not None or base_commit is not None or head_commit is not None:
+        scope = checker_diff_evidence(repo_path, base_commit, head_commit)
+        diff_lines, high_risk_path = scope["diff_lines"], scope["high_risk_path"]
+    visual = bool(flags.get("visual"))
+    stronger = visual or bool(flags.get("high_risk")) or high_risk_path or diff_lines > 300 or gate in {"G2c", "G3", "G5"}
+    from distr.core.mempalace.selfimprove import config
+    try:
+        counts = json.loads(config.review_state_file().read_text()).get("false_passes_by_checker", {})
+        default_false_passes = max(int(counts.get("deepseek", 0)), int(counts.get("ollama", 0)))
+    except (OSError, ValueError, TypeError, AttributeError):
+        default_false_passes = 0
+    if not stronger and worker not in {"deepseek", "ollama"} and default_false_passes < CHECKER_FALSE_PASS_THRESHOLD:
+        route = {"backend": "pi", "model_provider": "ollama", "model": "deepseek-v4.1-flash:cloud"}
+    elif worker != "openai":
+        route = {"backend": "pi", "model_provider": "openai", "model": "gpt-5.2"}
+    else:
+        route = {"backend": "pi", "model_provider": "anthropic", "model": "claude-sonnet-4-5"}
+    if scope is not None:
+        route["scope_evidence"] = scope
+    return route
+
+
 def apply_auto_step_role_policy(
     route: dict[str, Any],
     *,
@@ -415,13 +525,15 @@ def apply_auto_step_role_policy(
     elif role == "review":
         implementation = (prior_role_routes or {}).get("implementation")
         implementation = implementation if isinstance(implementation, dict) else {}
-        selected = _openrouter_hy3_route(settings) or _free_eligible_model(
-            settings,
-            complexity=complexity,
-            prefer_local=str(implementation.get("model_provider") or "") != "ollama",
-            avoid_proven_limited=True,
+        flags = cfg.get("g1_contract") or task_profile.get("g1_contract") or {}
+        selected = select_checker_model(
+            flags, int(cfg.get("diff_lines") or task_profile.get("diff_lines") or 0),
+            high_risk_path=bool(cfg.get("high_risk_path") or task_profile.get("high_risk_path")),
+            worker_provider=implementation.get("model_provider") or implementation.get("backend") or "",
+            worker_model=implementation.get("model") or "",
+            gate=str(cfg.get("validation_gate") or ""),
         )
-        rationale = "Review uses a different free/lower-cost provider from implementation to reduce context bias."
+        rationale = "Spec 04 selects the default checker or a stronger different-provider checker from recorded evidence."
     elif role == "deployment":
         selected = merged
         rationale = "Deployment keeps its approved route; the workflow approval gate controls execution."

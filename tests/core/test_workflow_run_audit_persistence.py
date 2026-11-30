@@ -237,6 +237,14 @@ def test_explicitly_unverified_run_cannot_publish_a_completed_summary():
         assert event.call_args.kwargs == {"status": "failed", "summary": packet["summary"]}
 
 
+@pytest.fixture(autouse=True)
+def _validated_packet_for_transport_fixture(monkeypatch):
+    # Spec 04 G5 now replays at the lane boundary; these tests cover post-check transport.
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *args, **kwargs: None)
+    monkeypatch.setattr("distr.core.kanban.validation.inspect_ticket_validation",
+                        lambda *args, **kwargs: {"state": "ready_for_qa", "stopped_at": "G6", "reason": ""})
+
+
 @pytest.mark.parametrize("original_lane", ["In Progress", "QA"])
 def test_independent_gate_stops_completed_workflow_publication(monkeypatch, original_lane):
     from distr.core.db.kanban import KanbanLane, KanbanTicket
@@ -268,6 +276,10 @@ def test_independent_gate_stops_completed_workflow_publication(monkeypatch, orig
         "state": "failed", "stopped_at": "G2", "reason": "The independent test failed.",
     })
     monkeypatch.setattr("distr.core.kanban.validation.inspect_ticket_validation", gate)
+    def reject_lane(*args, **kwargs):
+        from distr.core.kanban.validation import ValidationBlocked
+        raise ValidationBlocked("G2: The independent test failed.")
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", reject_lane)
     monkeypatch.setattr("distr.core.workflow.dispatcher.get_session", get_session)
     monkeypatch.setattr("distr.core.workflow.dispatcher.increment_workflow_updated", MagicMock())
     event = MagicMock()

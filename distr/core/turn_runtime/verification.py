@@ -10,7 +10,7 @@ _CHECK = re.compile(
     r"\b(?:pytest\b|(?:npm|pnpm|yarn)\s+(?:test\b|run\s+(?:test|check|smoke|lint|typecheck|build)[\w:.-]*)"
     r"|(?:python[\d.]*\s+(?:-m\s+(?:pytest|unittest)|manage\.py\s+(?:test|check|makemigrations)"
     r"|(?:[^\s;|&]*/)?test_[^\s;|&]+\.py))"
-    r"|node\s+[^\s;|&]*(?:check|test|smoke)[^\s;|&]*|(?:ruff\s+check|mypy|pyright|tsc)\b)"
+    r"|node\s+[^\s;|&]*(?:check|test|smoke|probe)[^\s;|&]*|(?:ruff\s+check|mypy|pyright|tsc)\b)"
 )
 _VERIFIER_SCRIPT = re.compile(r"(?:^|/)(?:verify|check)[_-][^/]+\.(?:py|m?js)$")
 
@@ -57,7 +57,32 @@ def check_keys(command: str) -> list[str]:
             continue
         # Redirection and output filters do not identify a different check.
         end = next((i for i, arg in enumerate(args) if any(c in arg for c in '<>')), len(args))
-        key = shlex.join(args[:end]).removesuffix(' 2')
+        args = args[:end]
+        # Output destinations do not change the check; test targets and filters do.
+        # shortcut: unnamed outputs need a temp/evidence/report/output path; add argv schemas for other destinations.
+        output_flag = re.compile(r"^--(?:output(?:-dir|-file)?|report(?:-dir|-file)?|evidence(?:-dir|-path)?|artifacts(?:-dir)?|junitxml|html)$")
+        normalized = []
+        skip_value = False
+        script_index = None
+        if (re.fullmatch(r"(?:python[\d.]*|node)", args[0]) and len(args) > 1
+                and args[1] != "-m" and PurePath(args[1]).name != "manage.py"):
+            script_index = next((i for i, arg in enumerate(args[1:], 1)
+                                 if re.search(r"\.(?:py|m?js)$", arg)), None)
+        for index, arg in enumerate(args):
+            if skip_value:
+                skip_value = False
+                continue
+            flag = arg.split('=', 1)[0]
+            if output_flag.fullmatch(flag):
+                skip_value = '=' not in arg
+                continue
+            if (script_index is not None and index > script_index
+                    and not args[index - 1].startswith('-') and not arg.startswith('-')
+                    and re.match(r"^(?:/tmp/|/private/tmp/|[^ ]*/(?:evidence|reports?|outputs?)/)", arg)
+                    and not re.search(r"\.(?:py|[cm]?js)(?:::.*)?$", arg)):
+                continue
+            normalized.append(arg)
+        key = shlex.join(normalized).removesuffix(' 2')
         if key not in keys:
             keys.append(key)
     return keys
@@ -72,17 +97,31 @@ def tool_exit_code(result: dict) -> int | None:
     return None
 
 
+def verification_instruction(instruction: str) -> str:
+    """Exclude the Development wrapper, whose evidence guidance is not a task requirement."""
+    text = str(instruction or '')
+    if text.lstrip().startswith('[DECISIONS DEVELOPMENT THREAD]'):
+        _, marker, current = text.rpartition('\nCurrent user instruction:\n')
+        if marker:
+            text = current.split('\n\nAttached files for this turn:', 1)[0]
+    return text.split('\n\nRetained proposal conversation evidence', 1)[0]
+
+
 class VerificationReceipts:
     def __init__(self, instruction: str = ''):
         self.commands: dict[str, str] = {}
         self.checks: dict[str, dict] = {}
-        text = instruction.split('\n\nRetained proposal conversation evidence', 1)[0].lower()
+        self.history: list[dict] = []
+        text = verification_instruction(instruction).lower()
         self.required = [name for name, pattern in (
             ('tests', r'\b(?:tests?|pytest|regressions?)\b'),
             ('acceptance', r'\b(?:check|confirm|verify)\b[^.\n]*\bacceptance criteri(?:on|a)\b'),
-            ('build', r'\b(?:production build|build check|run\b[^.\n]*\bbuild)\b'), ('lint', r'\blint\b'),
+            # Hyphenated script names and "in the browser" / "browser downloads"
+            # are not verification requirements.
+            ('build', r'\b(?:production\s+build|build\s+check|run\s+(?:the\s+|a\s+|our\s+)?(?:production\s+)?build)(?![\w-])'),
+            ('lint', r'\blint\b'),
             ('typecheck', r'\b(?:typecheck|typescript checks?|type checks?)\b'),
-            ('browser', r'\b(?:browser|playwright|e2e)\b'),
+            ('browser', r'\b(?:playwright|e2e|browser\s+(?:check|tests?|spec)s?|run\s+(?:the\s+|a\s+)?browser(?:\s+check)?)\b'),
         ) if re.search(pattern, text)]
 
     @staticmethod
@@ -119,7 +158,9 @@ class VerificationReceipts:
             status = 'unknown'
         # Store only the check identity, excluding environment assignments.
         for key in keys:
-            self.checks[key] = {'check': key, 'status': status, 'exit_code': code}
+            receipt = {'check': key, 'status': status, 'exit_code': code}
+            self.history.append(receipt)
+            self.checks[key] = receipt
 
     def report(self) -> dict:
         rows = list(self.checks.values())
@@ -130,4 +171,4 @@ class VerificationReceipts:
         )
         if missing and status == 'passed':
             status = 'incomplete'
-        return {'status': status, 'checks': rows, 'required': self.required, 'missing': missing}
+        return {'status': status, 'checks': rows, 'history': list(self.history), 'required': self.required, 'missing': missing}

@@ -17,6 +17,8 @@ from distr.core.incoming import proposals as proposals_mod
 from distr.core.kanban.lane_history import HUMAN_ACTOR_HEADER, HUMAN_ACTOR_VALUE, current_ticket_lane, list_lane_history
 from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
 
+pytestmark = pytest.mark.usefixtures("isolated_decisions_storage")
+
 
 def _patch_handoff(monkeypatch):
     monkeypatch.setattr("distr.core.incoming.media.ensure_proposal_attachments", lambda *a, **k: {"attachments": [], "failures": []})
@@ -301,6 +303,10 @@ def test_workflow_progresses_proposal_card_backlog_to_qa(monkeypatch, tmp_path):
     ticket_id = int(_ticket_state(chat_id)["ticket"].id)
     assert _ticket_state(chat_id)["lane"] == "Backlog"
     with get_session() as db:
+        ticket = db.get(KanbanTicket, ticket_id)
+        notes = json.loads(ticket.context_notes or "{}")
+        notes["contract"] = {"read_only": True}
+        ticket.context_notes = json.dumps(notes)
         assert move_ticket_to_delivery_lane(db, ticket_id, "In Progress") is True
         db.commit()
     assert _ticket_state(chat_id)["lane"] == "In Progress"
@@ -375,6 +381,10 @@ def test_complete_is_human_board_only(monkeypatch, tmp_path):
     chat_id = proposals_mod.create_proposal_thread(_proposal(project_id, suffix="complete"), start_work=True)
     ticket_id = int(_ticket_state(chat_id)["ticket"].id)
     with get_session() as db:
+        ticket = db.get(KanbanTicket, ticket_id)
+        notes = json.loads(ticket.context_notes or "{}")
+        notes["contract"] = {"read_only": True}
+        ticket.context_notes = json.dumps(notes)
         move_ticket_to_delivery_lane(db, ticket_id, "In Progress")
         move_ticket_to_delivery_lane(db, ticket_id, "QA")
         db.commit()

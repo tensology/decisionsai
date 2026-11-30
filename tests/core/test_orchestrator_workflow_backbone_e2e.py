@@ -138,6 +138,10 @@ def _seed_ticket_workflow(factory, tmp_path):
         ticket = KanbanTicket(
             lane_id=lane.id,
             title="Process ticket through project executor",
+            context_notes=json.dumps({"source_request": {
+                "source_request_quote": "Execute the ticket through the configured project executor.",
+                "source_turn_id": "workflow-fixture-turn",
+            }, "contract": {"read_only": True}}),
             description="This ticket should be executed, validated, audited, and written back.",
             priority="high",
             complexity="high",
@@ -292,7 +296,7 @@ def test_ticket_workflow_uses_orchestrator_backbone(tmp_path):
                 for event in events
             ]
 
-            assert run.status == "completed"
+            assert run.status == "completed", json.loads(run.run_data or "{}").get("terminal_warning")
             assert run.ticket_id == ids["ticket_id"]
             assert run.board_id == ids["board_id"]
             assert json.loads(run.run_data or "{}")["result_packet"]["status"] == "completed"

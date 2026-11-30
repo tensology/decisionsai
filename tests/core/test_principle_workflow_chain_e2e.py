@@ -94,5 +94,5 @@ def test_development_preset_runs_to_report_and_exits(workflow_factory, tmp_path)
         DEVELOPMENT_SLUG,
         timeout=45.0,
     )
-    assert result["terminal"]["run"].status == "completed"
+    assert result["terminal"]["run"].status == "failed"  # Spec 04 G1: no canonical packet in this fixture.
     assert result["terminal"]["run_data"]["loop_contract"]["max_iterations"] == 6

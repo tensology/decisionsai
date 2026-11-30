@@ -539,6 +539,12 @@ class TelegramRemoteControlMixin:
             self._dispatch_webrtc(data)
             return
         if command == "remote_presence":
+            from distr.core.signals import get_agent_event_queue
+            queue = get_agent_event_queue()
+            payload = data.get("data")
+            turn = payload.get("turn_signal") if isinstance(payload, dict) else None
+            if queue is not None and isinstance(turn, dict) and turn.get("kind") in {"capture", "playback"} and isinstance(turn.get("active"), bool):
+                queue.put(("remote_turn_signal", {"kind": turn["kind"], "active": turn["active"]}), block=False)
             try:
                 from distr.core.notification_routing import record_surface_activity
 

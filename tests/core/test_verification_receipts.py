@@ -66,7 +66,8 @@ def test_explicit_acceptance_check_requires_the_verifier_to_exit_successfully():
     tracker = VerificationReceipts("Generate the PDF and check the acceptance criterion literally.")
     assert tracker.report()["missing"] == ["acceptance"]
     command = "/venv/bin/python /local/verify-candidate.py /tmp/output"
-    assert check_keys(command) == ["python /local/verify-candidate.py /tmp/output"]
+    # Spec 06 item 12 amendment: output paths do not identify the check.
+    assert check_keys(command) == ["python /local/verify-candidate.py"]
     observe(tracker, command, 1)
     assert tracker.report()["status"] == "failed"
     observe(tracker, command, 0)

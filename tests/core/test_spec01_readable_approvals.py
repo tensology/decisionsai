@@ -50,6 +50,8 @@ def store(monkeypatch):
 def isolated_store(monkeypatch, tmp_path):
     """Throwaway proposal / ask ledgers, no live presence DB, and no real speech or channels."""
     monkeypatch.setenv("DECISIONS_DB_DIR", str(tmp_path))
+    monkeypatch.setattr("distr.core.work_intake.service.current_request_source",
+                        lambda *a, **kw: {"source_request_quote": "Fix the synthetic checkout", "source_turn_id": "fixture-turn"})
     from distr.core import notification_routing as nr
     from distr.core.initiative import approval_notice as an
 
@@ -68,7 +70,7 @@ def transports(monkeypatch):
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_notify",
                         lambda text, markup: calls.cards.append((text, markup)) or {"ok": True, "message_id": 777, "chat_id": 555})
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_edit_card",
-                        lambda text, mid, cid: calls.edits.append((text, mid, cid)) or True)
+                        lambda text, mid, cid, **kw: calls.edits.append((text, mid, cid)) or True)
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_post_incoming",
                         lambda payload, key: calls.posted.append((payload, key)) or {"id": 9001})
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_dismiss_incoming",
@@ -76,7 +78,8 @@ def transports(monkeypatch):
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_accept_incoming",
                         lambda tid, ticket=None: calls.accepted.append((tid, ticket)))
     monkeypatch.setattr("distr.core.agent.tools.integrations.kanban_ticket.KanbanTicketTool._action_send_to_cli",
-                        lambda self, tid, approved=False: calls.starts.append(tid) or "Ticket is running.")
+                        lambda self, tid, approved=False, structured=False: calls.starts.append(tid) or
+                        {"status": "accepted", "message": "Working on it.", "started": True})
     return calls
 
 
@@ -521,7 +524,7 @@ def test_openai_compat_pre_execution_acknowledgment_is_not_working_on_it(monkeyp
     from distr.core.agent.services.llm.openai_compat import OpenAICompatibleLLMService
 
     spoken = []
-    monkeypatch.setattr("distr.core.signals.speak_text_directly_event_queue", lambda text: spoken.append(text))
+    monkeypatch.setattr("distr.core.signals.speak_text_directly_event_queue", lambda text, **kwargs: spoken.append(text))
     svc = OpenAICompatibleLLMService.__new__(OpenAICompatibleLLMService)
     svc._is_telegram_request = False
     svc._speaker_enabled = True

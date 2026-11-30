@@ -50,7 +50,9 @@ def dispatch(session, command: str, params: dict) -> bool:
         try:
             handler(session, params)
         except Exception as e:
-            session.logger.error(f"Error in command handler '{command}': {e}", exc_info=True)
+            session.logger.error("Error in command handler '%s' (%s)", command, type(e).__name__)
+            if command == "process_text_input":
+                _input_delivery_reply(session, params, "I could not process that input. Please retry.", error=True)
         return True
     return False
 
@@ -804,9 +806,54 @@ def _apply_requested_chat_for_input(session, params):
     _cmd_current_chat_changed(session, swap_params)
     return chat_id
 
+def _input_delivery_reply(session, params, text, *, error=False):
+    payload = {"text": text, "error": text if error else None,
+               "chat_id": _requested_chat_id(params),
+               "external_surface": params.get("external_surface"),
+               "external_request_id": params.get("external_request_id"),
+               "is_telegram": bool(params.get("is_telegram"))}
+    session.event_queue.put(("input_delivery_result", payload))
+    return payload
+
+
+def _route_development_input(session, params):
+    chat_id = _requested_chat_id(params)
+    if chat_id is None:
+        if params.get("chat_id") not in (None, ""):
+            raise ValueError("The requested conversation id is invalid.")
+        return False
+    from distr.core.db import Chat, get_session
+    from distr.core.workflow.development_threads import is_development_thread
+    from distr.core.workflow.development_control import enqueue_command, dispatch_command
+
+    with get_session() as db:
+        chat = db.get(Chat, chat_id)
+        if chat is None:
+            raise LookupError("The requested conversation is unavailable. Please select it again.")
+        development = is_development_thread(db, chat)
+    if not development:
+        return False
+    command = enqueue_command(chat_id, params.get("text", ""),
+                              source=params.get("external_surface") or ("telegram" if params.get("is_telegram") else "desktop"),
+                              source_ref=params.get("external_request_id"))
+    delivery = dispatch_command(int(command["id"]))
+    if delivery.get("error"):
+        raise ValueError("The Development thread could not accept the instruction. Please retry.")
+    _input_delivery_reply(session, params,
+                          "The Development thread accepted the instruction." if delivery.get("dispatched")
+                          else "The instruction is queued in the Development thread.")
+    return True
+
+
 def _cmd_process_text_input(session, params):
     text = params.get('text', '')
-    requested_chat_id = _apply_requested_chat_for_input(session, params)
+    try:
+        if _route_development_input(session, params):
+            return
+        requested_chat_id = _apply_requested_chat_for_input(session, params)
+    except Exception:
+        _input_delivery_reply(session, params, "I could not deliver that input to the requested conversation. Please retry.", error=True)
+        return
     # Cancel welcome message task — but wait briefly for TTS to finish
     # the current sentence so we don't leave the player window open
     if session._welcome_task and not session._welcome_task.done():
@@ -908,6 +955,8 @@ def _cmd_process_text_input(session, params):
                         skip_user_persist=skip_user_persist,
                         requested_chat_id=requested_chat_id,
                     )
+                except Exception:
+                    _input_delivery_reply(session, params, "I could not process that input in the requested conversation. Please retry.", error=True)
                 finally:
                     if intake_context_token is not None:
                         from distr.core.chat_manager import reset_work_intake_context
@@ -952,6 +1001,8 @@ def _cmd_process_text_input(session, params):
             # to lose speak/correlation/persistence metadata while the agent
             # event loop was still starting.
             session._pending_text_inputs.append(dict(params))
+    else:
+        _input_delivery_reply(session, params, "I could not process that input because the agent is unavailable or the message is empty. Please retry.", error=True)
 
 
 
@@ -1511,6 +1562,9 @@ def _cmd_speak_text_directly(session, params):
     import time
     from distr.core.orchestrator_user_text import prepare_spoken_user_text
 
+    if str(params.get("speech_source") or "").startswith("background:") and not params.get("_turn_gate_released"):
+        session.event_queue.put(("speak_text_directly", dict(params)))
+        return
     raw_text = params.get('text', '')
     from distr.core.human_engagement import voice_friendly_text
     text = voice_friendly_text(prepare_spoken_user_text(raw_text))
@@ -1527,10 +1581,13 @@ def _cmd_speak_text_directly(session, params):
         now = time.time()
         last_text = getattr(session, '_last_direct_tts_text', '')
         last_ts = float(getattr(session, '_last_direct_tts_ts', 0.0) or 0.0)
-        if text.strip() and text.strip() == str(last_text).strip() and (now - last_ts) < 4.0:
+        source = params.get('speech_source', 'user_requested')
+        last_source = getattr(session, '_last_direct_tts_source', 'user_requested')
+        if text.strip() and text.strip() == str(last_text).strip() and source == last_source and (now - last_ts) < 4.0:
             session.logger.info("_cmd_speak_text_directly dedup: skipped duplicate direct TTS")
             return
         session._last_direct_tts_text = text
+        session._last_direct_tts_source = source
         session._last_direct_tts_ts = now
 
         direct_tts_id = f"direct_tts_{int(now * 1000)}"

@@ -34,9 +34,64 @@ def test_clipboard_action_set_can_parse_text_request():
     assert "Clipboard updated" in result
 
 
-def test_pasteboard_snapshot_restores_non_text_types():
-    """Synthetic: snapshot all types, overwrite, restore — including a non-text type."""
-    from AppKit import NSData, NSPasteboard, NSPasteboardItem
+def test_pasteboard_snapshot_restores_non_text_types(monkeypatch):
+    """Snapshot and restore all types using an entirely synthetic pasteboard."""
+    import sys
+    from types import SimpleNamespace
+    from distr.core.agent.tools.clipboard import clipboard_actions
+
+    def forbid_real_clipboard(*args, **kwargs):
+        raise AssertionError("synthetic test attempted the real clipboard fallback")
+
+    monkeypatch.setattr(clipboard_actions, "get_clipboard_content", forbid_real_clipboard)
+    monkeypatch.setattr(clipboard_actions, "set_clipboard_content", forbid_real_clipboard)
+
+    class Item:
+        def __init__(self):
+            self.data = {}
+
+        @classmethod
+        def alloc(cls):
+            return cls()
+
+        def init(self):
+            return self
+
+        def setData_forType_(self, data, ptype):
+            self.data[ptype] = bytes(data)
+
+        def setString_forType_(self, text, ptype):
+            self.data[ptype] = text.encode()
+
+        def types(self):
+            return list(self.data)
+
+        def dataForType_(self, ptype):
+            return self.data[ptype]
+
+    class Pasteboard:
+        def __init__(self):
+            self.items = []
+
+        def generalPasteboard(self):
+            return self
+
+        def clearContents(self):
+            self.items = []
+
+        def writeObjects_(self, items):
+            self.items = list(items)
+            return True
+
+        def pasteboardItems(self):
+            return self.items
+
+    NSData = SimpleNamespace(dataWithBytes_length_=lambda data, length: bytes(data[:length]))
+    NSPasteboard = Pasteboard()
+    NSPasteboardItem = Item
+    monkeypatch.setitem(sys.modules, "AppKit", SimpleNamespace(
+        NSData=NSData, NSPasteboard=NSPasteboard, NSPasteboardItem=NSPasteboardItem
+    ))
 
     from distr.core.agent.tools.clipboard.clipboard_actions import (
         restore_pasteboard,

@@ -60,28 +60,27 @@ async def dispatch_harness(context: HarnessContext) -> HarnessHandle:
     engine = (getattr(result, "engine", "") or "").strip()
     success = bool(getattr(result, "success", False))
     waits_for_human = bool(getattr(result, "waits_for_human", False))
-    if waits_for_human and success:
+    session_id = getattr(result, "execution_session_id", None)
+    normalized = normalize_execution_result(result, backend_id=context.backend_id,
+                                            attempt_id=int(session_id) if session_id else None)
+    if waits_for_human and (success or normalized.status == "queued"):
         status = HarnessStatus.WAITING_HUMAN
     elif success:
         status = HarnessStatus.DONE
     else:
         status = HarnessStatus.FAILED
-    session_id = getattr(result, "execution_session_id", None)
     handle = HarnessHandle(
         backend_id=context.backend_id,
         execution_session_id=int(session_id) if session_id else None,
         result=result,
         status=status,
         evidence={
+            **dict(getattr(result, "evidence", {}) or {}),
             "output": (getattr(result, "output", "") or "")[:8000],
             "error": (getattr(result, "error", "") or "")[:2000],
             "engine": engine,
         },
-        normalized_result=normalize_execution_result(
-            result,
-            backend_id=context.backend_id,
-            attempt_id=int(session_id) if session_id else None,
-        ),
+        normalized_result=normalized,
     )
     try:
         from distr.core.orchestration_events import emit_orchestration_event

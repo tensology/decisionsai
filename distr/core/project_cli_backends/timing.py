@@ -150,11 +150,13 @@ def resolve_worker_timing(
     model_loaded: bool | None = None,
 ) -> WorkerTimingPolicy:
     """Resolve a conservative hard ceiling from route and runtime readiness."""
-    configured = max(60, int(configured_timeout_seconds or 300))
+    from distr.core.workflow.run_limits import resolve_run_limits
+
+    configured = max(60, int(configured_timeout_seconds or resolve_run_limits().hard_seconds))
     local = is_local_model_route(backend_id=backend_id, model=model, provider=provider)
     size = model_parameter_billions(model)
     if not local:
-        timeout = max(configured, 900)
+        timeout = configured
         return WorkerTimingPolicy(timeout, model_loaded, size, "cloud/remote CLI execution budget")
 
     # Warm/cold ceilings include generation and tool execution. Unknown

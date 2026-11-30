@@ -151,11 +151,16 @@ class ProjectToolExecutor:
         automation_thread_id: int | None = None,
         automation_turn_id: int | None = None,
         untrusted_external: bool = False,
+        pmc_preflight: dict | None = None,
     ) -> None:
         root = Path(project_folder).expanduser().resolve()
         if not root.is_dir():
             raise ValueError("The native Development project folder is unavailable.")
         self.root = root
+        self.execution_session_id = None
+        from distr.core.workflow.pmc_contract import is_pmc_project, validate_preflight
+        self.pmc_preflight = (validate_preflight(root, pmc_preflight)
+                              if (pmc_preflight is not None or is_pmc_project(folder=str(root))) and not read_only else None)
         self.read_only = bool(read_only)
         self.automation_id = str(automation_id or "").strip()
         self.automation_thread_id = int(automation_thread_id or 0)
@@ -187,7 +192,7 @@ class ProjectToolExecutor:
                     "read_harness_skill": self._read_harness_skill,
                 }
             )
-        if self.automation_id:
+        if self.automation_id and self.pmc_preflight is None:
             self._handlers["automation_control"] = self._automation_control
         if not self.read_only:
             self._handlers.update(
@@ -293,7 +298,7 @@ class ProjectToolExecutor:
                     ),
                 ]
             )
-        if self.automation_id:
+        if self.automation_id and self.pmc_preflight is None:
             allowed_actions = ["get"] if self.read_only else ["get", "update", "pause", "resume", "run", "delete"]
             definitions.append(
                 _definition(
@@ -708,6 +713,7 @@ class ProjectToolExecutor:
 
     def _replace_text(self, arguments: dict[str, Any]) -> ToolObservation:
         path = self._path(arguments.get("path"), must_exist=True)
+        self._check_pmc_edit(path)
         old = str(arguments.get("old_text") or "")
         new = str(arguments.get("new_text") or "")
         expected = max(1, int(arguments.get("expected_replacements") or 1))
@@ -724,6 +730,7 @@ class ProjectToolExecutor:
                 error="Replacement count did not match.",
             )
         self._atomic_write(path, content.replace(old, new, expected))
+        self._record_pmc_edit(path)
         return ToolObservation(
             status="success",
             summary=f"Updated {self._relative(path)} with {expected} replacement(s).",
@@ -734,6 +741,7 @@ class ProjectToolExecutor:
 
     def _write_file(self, arguments: dict[str, Any]) -> ToolObservation:
         path = self._path(arguments.get("path"))
+        self._check_pmc_edit(path)
         overwrite = bool(arguments.get("overwrite", False))
         if path.exists() and not overwrite:
             return ToolObservation(
@@ -744,6 +752,7 @@ class ProjectToolExecutor:
                 error="overwrite was not explicitly approved by the tool call",
             )
         self._atomic_write(path, str(arguments.get("content") or ""))
+        self._record_pmc_edit(path)
         return ToolObservation(
             status="success",
             summary=f"Wrote {self._relative(path)}.",
@@ -792,14 +801,25 @@ class ProjectToolExecutor:
                 )
         timeout = max(1, min(int(arguments.get("timeout_seconds") or 120), 300))
         from distr.core.rtk_support import run_cancellable_shell_command
+        from distr.core.kanban.capture_evidence import observed_at, process_start_commit, record_process_completion
 
+        started_at = observed_at()
+        verification_snapshot = None
         try:
-            process = run_cancellable_shell_command(
-                command,
-                cwd=str(cwd),
-                timeout=timeout,
-                cancel_event=self._cancel_event,
-            )
+            started_commit = process_start_commit(self.execution_session_id, self.root)
+        except Exception:
+            started_commit = None
+        try:
+            if self.pmc_preflight is not None:
+                from distr.core.workflow.pmc_verification import run_verification
+                process, verification_snapshot = run_verification(
+                    self.root, command, timeout=timeout, cancel_event=self._cancel_event,
+                    working_directory=str(cwd.relative_to(self.root)),
+                )
+            else:
+                process = run_cancellable_shell_command(
+                    command, cwd=str(cwd), timeout=timeout, cancel_event=self._cancel_event,
+                )
         except subprocess.TimeoutExpired:
             return ToolObservation(
                 status="error",
@@ -810,6 +830,14 @@ class ProjectToolExecutor:
         limit = max(100, min(int(arguments.get("max_chars") or _MAX_OUTPUT), _MAX_OUTPUT))
         output, truncated = _bounded_output((process.stdout or "") + (process.stderr or ""), limit)
         success = process.returncode == 0
+        if self.execution_session_id:
+            try:
+                record_process_completion(self.execution_session_id, root=self.root, command=command, result=process,
+                                          started_at_utc=started_at, completed_at_utc=observed_at(), started_commit=started_commit,
+                                          verification_snapshot=verification_snapshot)
+            except Exception:
+                # Missing provenance blocks validation; a completed command must not be relabelled successful evidence.
+                pass
         return ToolObservation(
             status="warning" if success and truncated else "success" if success else "error",
             summary=(
@@ -825,13 +853,38 @@ class ProjectToolExecutor:
             if success
             else ("Inspect the output, correct the cause, and retry once.",),
             artifacts=(),
-            output=output,
+            output={"output": output, "verification_snapshot": verification_snapshot} if verification_snapshot else output,
             error="" if success else output[-2000:],
             exit_code=process.returncode,
         )
 
     def cancel_active(self) -> None:
         self._cancel_event.set()
+
+    def _check_pmc_edit(self, path):
+        if self.pmc_preflight is None:
+            return
+        import hashlib
+        if ".git" in path.relative_to(self.root).parts or is_secret_file(path) or path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
+            raise ValueError("PMC edit refused: repository metadata, credentials and databases are read-only.")
+        from distr.core.workflow.pmc_contract import runtime_provenance
+        provenance = self.pmc_preflight["runtime_provenance"]
+        if runtime_provenance(self.root) != provenance:
+            raise ValueError("PMC edit refused: safety settings or design reference changed after preflight.")
+        if any((self.root / item["path"]).resolve() == path for item in provenance["files"]):
+            raise ValueError("PMC edit refused: safety settings and DESIGN_STANDARD are read-only during a build.")
+        item = next((row for row in self.pmc_preflight["files"]
+                     if (self.root / row["path"]).resolve() == path), None)
+        actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+        if item is None or actual != item["sha256"]:
+            raise ValueError("PMC edit refused: missing file preflight or file changed after hash check.")
+
+    def _record_pmc_edit(self, path):
+        if self.pmc_preflight is not None:
+            import hashlib
+            for item in self.pmc_preflight["files"]:
+                if (self.root / item["path"]).resolve() == path:
+                    item["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> ToolObservation:
         handler = self._handlers.get(str(name or ""))

@@ -76,11 +76,26 @@ def create_execution_session(
 ) -> int:
     ensure_project_execution_tables()
     safe_input_packet = _redact_persisted_execution_value(input_packet or {})
+    safe_input_packet.pop("canonical_launch", None)
+    safe_input_packet.pop("canonical_packet", None)
     with get_session() as session:
         from distr.core.db.projects import Project
         project = session.get(Project, int(project_id))
         if project is not None and project.deleted_at is not None:
             raise ValueError("Project has been removed from active work")
+        from distr.core.workflow.pmc_contract import is_pmc_project, require_single_execution
+        if ticket_id and project and is_pmc_project(project.name, project.folder_location):
+            # The reservation and competing-ticket check must share one write transaction.
+            connection = session.connection()
+            if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            session.get(Project, int(project_id), populate_existing=True, with_for_update=True)
+            ticket = session.get(KanbanTicket, int(ticket_id))
+            if ticket is None:
+                raise ValueError("PMC execution ticket no longer exists.")
+            error = require_single_execution(session, ticket, int(project_id))
+            if error:
+                raise ValueError(error)
         row = ProjectExecutionSession(
             ticket_id=ticket_id,
             project_id=int(project_id),
@@ -99,6 +114,19 @@ def create_execution_session(
         )
         session.add(row)
         session.flush()
+        if ticket_id and project:
+            from .canonical_launch import capture_canonical_launch
+
+            ticket = session.get(KanbanTicket, int(ticket_id))
+            if ticket:
+                launch = capture_canonical_launch(session, row, ticket, project)
+                if launch:
+                    safe_input_packet["canonical_launch"] = launch
+                    row.input_packet = _json_dumps(safe_input_packet)
+                    from .canonical_packet import initialize_packet
+
+                    initialize_packet(session, row)
+                    safe_input_packet = _loads(row.input_packet)
         event = ProjectExecutionEvent(
             session_id=row.id,
             event_type="session_created",
@@ -185,6 +213,9 @@ def append_execution_event(
             "message_start", "tool_execution_start", "item.started",
         }:
             _record_development_worker_start(session, row)
+        from .canonical_packet import refresh_packet
+
+        refresh_packet(session, row)
         session.commit()
         try:
             from distr.core.orchestration_events import emit_orchestration_event
@@ -410,6 +441,9 @@ def complete_execution_session(
             pass
 
     _settle_thread_timer(int(session_id), now)
+    from .canonical_packet import finish_packet
+
+    finish_packet(int(session_id), get_session)
     _record_ticket_outcome(int(session_id))
     publish_direct_stop(report)
     if clean_status == "completed" and not pending_review:
@@ -468,6 +502,9 @@ def cancel_execution_session(session_id: int | None, *, reason: str = "Stopped b
         ))
         session.commit()
     _settle_thread_timer(int(session_id), now)
+    from .canonical_packet import finish_packet
+
+    finish_packet(int(session_id), get_session)
     try:
         from distr.gui.web.workflow_events import increment_workflow_updated
 
@@ -492,11 +529,18 @@ def _record_direct_stop(db, row, output, state, reason, stopped_at):
 
     evidence = turn_evidence(db, inputs.get("chat_id"), inputs.get("turn_id"))
     evidence.update({key: watchdog.get(key) or value for key, value in evidence.items()})
+    from distr.core.workflow.run_limits import run_limits_for_scope
+
+    limits = run_limits_for_scope(chat_id=inputs.get("chat_id"), ticket_id=row.ticket_id, session=db)
+    observed_rounds = evidence.pop("tool_rounds_observed", 0)
     report = redact_stop_report({
         **evidence, "outcome": "INCOMPLETE", "state": watchdog.get("run_status") or state,
+        "run_status": watchdog.get("run_status") or state,
         "reason": reason or "The worker stopped before completion.", "execution_session_id": row.id,
         "ticket_id": row.ticket_id, "chat_id": inputs.get("chat_id"),
-        "stopped_at": stopped_at.isoformat(), "round_count": watchdog.get("round_count"),
+        "stopped_at": stopped_at.isoformat(), "round_count": watchdog.get("round_count") or {
+            "used": observed_rounds, "max": limits.tool_rounds,
+        },
         "elapsed_seconds": watchdog.get("elapsed_seconds") if watchdog else (
             max(0, round((stopped_at - row.started_at).total_seconds())) if row.started_at else None
         ),

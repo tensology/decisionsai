@@ -93,9 +93,14 @@ def test_unsafe_names_stay_inside_the_ticket_folder(tmp_path, uploads):
 
 
 def test_linking_an_existing_ticket_later_copies_thread_files(tmp_path, uploads):
-    from distr.core.workflow.development_threads import mark_development_thread
+    from distr.core.workflow.development_threads import ensure_development_thread, mark_development_thread
 
-    chat_id = _thread_with_files(tmp_path, [_item(tmp_path, 'later.pdf', 'application/pdf')])
+    chat_id = ensure_development_thread(title='Proposal thread', source_type='incoming_proposal')
+    with get_session() as db:
+        chat = db.get(Chat, chat_id)
+        params = json.loads(chat.params)
+        params['incoming_attachments'] = [_item(tmp_path, 'later.pdf', 'application/pdf')]
+        chat.params = json.dumps(params)
     ticket_id = _ticket(None)
     mark_development_thread(chat_id, ticket_id=ticket_id, source_type='incoming_proposal')
     assert [name for name, _ in _files(ticket_id)] == ['later.pdf']

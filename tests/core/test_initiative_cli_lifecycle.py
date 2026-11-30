@@ -42,6 +42,8 @@ def _delivery_case():
 
 
 def _patch_cli_dependencies(monkeypatch, session, *, success, empty_success=False):
+    # CLI lifecycle is isolated here; Spec 04 tests supply the real evidence packets.
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *a, **kw: None)
     @contextmanager
     def fake_get_session():
         yield session
