@@ -17,21 +17,6 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 ## [Unreleased]
 
-### Added
-- Shared local memory hub: MemPalace pinned to 3.11.0, with one loopback-only `mempalace serve` LaunchAgent (port 8766, token 0600). Decisions' memory adapter now goes through the hub over MCP/HTTP, with a local journal fallback, and never opens Chroma while the hub is up.
-- `distr.core.mempalace.installer` (install/uninstall/status) and the first-run bootstrap (`firstrun.maybe_bootstrap`). `installer/install.sh` runs it by default.
-- Harness wiring for Claude Code, Codex, Cursor, Kilo (stdio forwarder) and Pi (skill). It applies only to installed harnesses, backs up configs, is idempotent and removable.
-- Frustration capture (Laya with regex fallback, redaction on by default) and a nightly review every second night that queues proposals for approval and never applies them automatically. Reviewer order: codex, then claude, then Decisions LLM (OpenRouter `minimax/minimax-m3.1-flash`, then free `thinkingmachines/inkling-small:free`).
-- Off switches: the `frustration_capture` setting, `DECISIONS_FRUSTRATION_CAPTURE`, `DECISIONS_MEMPALACE_HUB` and `DECISIONS_MEMPALACE_HARNESS_WIRING`.
-- In developer debug mode, a daily self-review can flag recurring issues from recent activity and suggest improvements for review. It does not edit project files.
-- The orchestrator can watch Mailshot for client issues (for example a wrong invoice rate), raise a Telegram and Incoming proposal with a fix plan and a drafted reply, and wait for approval before any write. It does not send mail to the client, and it will not apply Tensology's own rate when that is not the client's agreed rate.
-- Planning can turn a project's blueprint and page stencils into Backlog tickets in a fixed order: the base template first, then pages in dependency order, each with the page stencil, acceptance, and planning notes.
-### Changed
-- The MemPalace bootstrap prefers the installed package over the reference clone. Seed mining is skipped while the hub owns the palace.
-- Planning can reuse a saved local test session to capture pages behind sign-in and attach a captured page to a route with a variable path.
-- Work started from Gmail or a ticket run reports its steps as it goes: one updating Telegram message, or a status line in the Remote app when a live Remote session is open. Development thread timers still start with the run and pause when it ends.
-- PMC verification also refuses database dump tools (`pg_dump`, `pg_dumpall`, `mysqldump`, and `sqlite3`), not only the earlier commit, push, deploy, and migrate commands.
-
 ## [2.9.6] - 2026-11-24
 
 ### New Features
@@ -53,6 +38,14 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Added per-chat agent, model, voice, and Oracle skin settings, with agent selection for chat groups.
 - Added echo cancellation and support for interrupting spoken replies during continuous voice conversations on supported setups.
 - Added Hayley animations and a Llama skin with headphones.
+- Shared local memory hub: MemPalace pinned to 3.11.0, with one loopback-only `mempalace serve` LaunchAgent (port 8766, token 0600). Decisions' memory adapter now goes through the hub over MCP/HTTP, with a local journal fallback, and never opens Chroma while the hub is up.
+- `distr.core.mempalace.installer` (install/uninstall/status) and the first-run bootstrap (`firstrun.maybe_bootstrap`). `installer/install.sh` runs it by default.
+- Harness wiring for Claude Code, Codex, Cursor, Kilo (stdio forwarder) and Pi (skill). It applies only to installed harnesses, backs up configs, is idempotent and removable.
+- Frustration capture (Laya with regex fallback, redaction on by default) and a nightly review every second night that queues proposals for approval and never applies them automatically. Reviewer order: codex, then claude, then Decisions LLM (OpenRouter `minimax/minimax-m3.1-flash`, then free `thinkingmachines/inkling-small:free`).
+- Off switches: the `frustration_capture` setting, `DECISIONS_FRUSTRATION_CAPTURE`, `DECISIONS_MEMPALACE_HUB` and `DECISIONS_MEMPALACE_HARNESS_WIRING`.
+- In developer debug mode, a daily self-review can flag recurring issues from recent activity and suggest improvements for review. It does not edit project files.
+- The orchestrator can watch Mailshot for client issues (for example a wrong invoice rate), raise a Telegram and Incoming proposal with a fix plan and a drafted reply, and wait for approval before any write. It does not send mail to the client, and it will not apply Tensology's own rate when that is not the client's agreed rate.
+- Planning can turn a project's blueprint and page stencils into Backlog tickets in a fixed order: the base template first, then pages in dependency order, each with the page stencil, acceptance, and planning notes.
 
 ### Changed
 
@@ -65,6 +58,10 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Aligned Remote’s slide-to-cancel strip with the held voice button, added counts for Boards and Incoming, and tied the voice button to the active thread’s agent.
 - Updated the read-aloud player to stay open between replies, handle longer sentences, and read clipboard contents or selected text on request.
 - Updated vision requests to use the selected model and report when image input is unsupported. Web search results include titles and source links.
+- The MemPalace bootstrap prefers the installed package over the reference clone. Seed mining is skipped while the hub owns the palace.
+- Planning can reuse a saved local test session to capture pages behind sign-in and attach a captured page to a route with a variable path.
+- Work started from Gmail or a ticket run reports its steps as it goes: one updating Telegram message, or a status line in the Remote app when a live Remote session is open. Development thread timers still start with the run and pause when it ends.
+- PMC verification also refuses database dump tools (`pg_dump`, `pg_dumpall`, `mysqldump`, and `sqlite3`), not only the earlier commit, push, deploy, and migrate commands.
 
 ### Fixed
 
