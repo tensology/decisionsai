@@ -1052,7 +1052,7 @@ def _apply_standard_workflow_interaction(
     elif action == "stop":
         from distr.core.workflow.dispatcher import cancel_run
 
-        result = {"success": bool(cancel_run(int(item["run_id"]),expected_checkpoint=checkpoint_scope)), "action": "stop"}
+        result = {"success": bool(cancel_run(int(item["run_id"]),expected_checkpoint=checkpoint_scope, cancel_source="operator")), "action": "stop"}
     else:
         from distr.core.workflow.dispatcher import continue_waiting_step
 
@@ -1133,7 +1133,7 @@ def _advance_telegram_qualification_probe(
     if action == "stop":
         from distr.core.workflow.dispatcher import cancel_run
 
-        return {"success": bool(cancel_run(int(item["run_id"]),expected_checkpoint=checkpoint_scope)), "action": "stop"}
+        return {"success": bool(cancel_run(int(item["run_id"]),expected_checkpoint=checkpoint_scope, cancel_source="operator")), "action": "stop"}
     next_phase = _TELEGRAM_QUALIFICATION_PHASES.get(str(item.get("kind") or ""))
     if not next_phase:
         return {"error": "Telegram qualification phase cannot advance"}

@@ -698,6 +698,13 @@ class OllamaResponseMixin:
 
         full_response = ""
         try:
+            from distr.core.workflow.run_limits import run_limits_for_chat
+
+            from distr.core.project_cli_backends.progress_watch import ProgressWatch
+
+            limits = await asyncio.to_thread(run_limits_for_chat, current_chat_id)
+            watch = await asyncio.to_thread(ProgressWatch.for_chat, limits, current_chat_id)
+            watch.rounds = 1
             current_model = self._resolve_current_model()
 
             # Determine last user message for tool filtering
@@ -726,10 +733,10 @@ class OllamaResponseMixin:
             if ollama_tools:
                 chat_kwargs["tools"] = ollama_tools
 
-            stream = await self._ollama_client.chat(**chat_kwargs)
+            stream = await watch.wait(self._ollama_client.chat(**chat_kwargs), chat_id=current_chat_id)
 
             tool_calls = []
-            async for chunk in stream:
+            async for chunk in watch.stream(stream, chat_id=current_chat_id):
                 if self._cancelled:
                     break
                 msg = chunk.get("message", {})
@@ -749,11 +756,13 @@ class OllamaResponseMixin:
                 if msg.get("tool_calls"):
                     tool_calls.extend(msg["tool_calls"])
 
+            if self._cancelled:
+                await watch.record_stop("interrupted", current_chat_id)
+                return ""
+
             # ── Agentic tool loop: keep going while the LLM returns tool calls ──
             from distr.core.agent.loop_guard import ReadLoopGuard, observe_tool_calls, record_round_limit, stop_instruction
-            from distr.core.workflow.run_limits import run_limits_for_chat
-
-            max_tool_rounds = (await asyncio.to_thread(run_limits_for_chat, current_chat_id)).tool_rounds if tool_calls else 0
+            max_tool_rounds = limits.tool_rounds if tool_calls else 0
             round_num = 1  # The caller already executed the initial batch.
 
             read_guard = ReadLoopGuard.for_chat()
@@ -766,7 +775,8 @@ class OllamaResponseMixin:
 
                 # Execute tool calls
                 self._intercept_tool_calls(tool_calls, last_user_msg)
-                tool_results = await self._execute_tool_calls(tool_calls, last_user_message=last_user_msg)
+                tool_results = await watch.wait(self._execute_tool_calls(tool_calls, last_user_message=last_user_msg),
+                                                calls=tool_calls, chat_id=current_chat_id)
                 self._messages.append({"role": "assistant", "content": full_response or "", "tool_calls": tool_calls})
                 for tc, result in zip(tool_calls, tool_results):
                     name = tc.get("function", {}).get("name", "")
@@ -807,8 +817,8 @@ class OllamaResponseMixin:
 
                 full_response = ""
                 tool_calls = []
-                stream_next = await self._ollama_client.chat(**chat_kwargs_next)
-                async for chunk_next in stream_next:
+                stream_next = await watch.wait(self._ollama_client.chat(**chat_kwargs_next), chat_id=current_chat_id)
+                async for chunk_next in watch.stream(stream_next, chat_id=current_chat_id):
                     if self._cancelled:
                         break
                     content_next = chunk_next.get("message", {}).get("content", "")
@@ -830,15 +840,25 @@ class OllamaResponseMixin:
                 if not tool_calls:
                     break
 
+            if self._cancelled:
+                await watch.record_stop("interrupted", current_chat_id)
+                return ""
+
             # Log if we hit the limit
             if round_num >= max_tool_rounds and tool_calls and not self._cancelled:
                 logger.warning("Ollama inline followup hit MAX_TOOL_ROUNDS (%d)", max_tool_rounds)
                 pending = [str((tc.get("function") or {}).get("name") or "") for tc in tool_calls]
-                notice = await asyncio.to_thread(record_round_limit, current_chat_id, max_tool_rounds, pending)
+                notice = await asyncio.to_thread(record_round_limit, current_chat_id, max_tool_rounds, pending, watch=watch)
                 self._round_cap_notice = notice
                 full_response = (full_response.rstrip() + "\n\n" + notice).strip()
 
+        except asyncio.CancelledError:
+            if "watch" in locals():
+                await watch.record_stop("interrupted", current_chat_id)
+            raise
         except Exception as e:
+            if "watch" in locals():
+                await watch.record_stop("crashed", current_chat_id)
             logger.error("LLM: inline followup error: %s", e, exc_info=True)
 
         if full_response:

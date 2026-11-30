@@ -16,6 +16,13 @@ from distr.core.db.projects import Project
 from distr.core.db.workflow import DevelopmentWorkItem
 from distr.core.db.time import utc_now_naive
 from distr.core.workflow import development_harness as harness
+from tests.core.test_enforcement_scripts import synthetic_commit
+
+
+@pytest.fixture(autouse=True)
+def isolated_routing_model(monkeypatch):
+    # These synthetic worker tests must not launch the configured Laya MCP model.
+    monkeypatch.setattr("distr.core.laya_runtime.get_mode", lambda: "off")
 
 
 @pytest.mark.parametrize('finish', ['edited', 'restored', 'deleted'])
@@ -24,8 +31,7 @@ def test_existing_dirty_tracked_content_is_not_a_noop(tmp_path, finish):
     path = tmp_path / 'existing.txt'
     path.write_text('committed\n')
     subprocess.run(['git', '-C', str(tmp_path), 'add', '.'], check=True)
-    subprocess.run(['git', '-C', str(tmp_path), '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
-                    'commit', '-m', 'baseline'], check=True, capture_output=True)
+    synthetic_commit(tmp_path, "baseline")
     path.write_text('user edit\n')
     before = harness._git_status_snapshot(str(tmp_path))
     fingerprints = harness._git_dirty_fingerprints(str(tmp_path), before)
@@ -74,6 +80,28 @@ def test_explicit_audit_and_fix_remains_authorized_implementation():
     assert harness._prompt_expects_project_change('Audit and fix the implementation', autonomy_level='full')
 
 
+AUTO_3_EMAIL_INSTRUCTION = (
+    "Review Gmail for actionable work:\n"
+    "1. Find unread or recent threads that need a decision or task.\n"
+    "2. Create tickets on the right board when the work is clear.\n"
+    "3. Otherwise produce a numbered action list with sender and subject.\n"
+    "4. Do not send email — only triage and ticket."
+)
+
+
+def test_auto_3_review_gmail_instruction_is_not_audit_only():
+    from distr.core.automation.execution_policy import bounded_email_instruction
+
+    assert not harness._audit_only_request(AUTO_3_EMAIL_INSTRUCTION)
+    assert not harness._audit_only_request(bounded_email_instruction(AUTO_3_EMAIL_INSTRUCTION))
+    assert not harness._audit_only_request(
+        "Review the bounded email batch.",
+        bounded_automation="email_action_items",
+    )
+    assert harness._audit_only_request("Review the bounded email batch.")
+    assert harness._audit_only_request("Review only. Update nothing.")
+
+
 @pytest.mark.parametrize('codes,expected,expect_tests,gate_blocker', [
     ([], 'completed', False, None), ([], 'blocked', True, None),
     ([1], 'blocked', False, None), ([1, 0], 'completed', False, None),
@@ -106,8 +134,7 @@ def test_completion_requires_actual_passing_check_receipts(
     subprocess.run(['git', 'init', '-b', 'main', str(root)], check=True, capture_output=True)
     path = root / 'app.txt'; path.write_text('before\n')
     subprocess.run(['git', '-C', str(root), 'add', '.'], check=True)
-    subprocess.run(['git', '-C', str(root), '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
-                    'commit', '-m', 'baseline'], check=True, capture_output=True)
+    synthetic_commit(root, "baseline")
     async def execute(request, *, on_event, **kwargs):
         if not audit:
             path.write_text('implemented\n')
@@ -158,10 +185,11 @@ def test_changes_committed_during_a_turn_are_detected_and_not_auto_undone(tmp_pa
         subprocess.run(['git', '-C', str(tmp_path), 'config', name, value], check=True)
     path = tmp_path / 'app.txt'; path.write_text('before\n')
     subprocess.run(['git', '-C', str(tmp_path), 'add', '.'], check=True)
-    subprocess.run(['git', '-C', str(tmp_path), 'commit', '-m', 'before'], check=True, capture_output=True)
+    synthetic_commit(tmp_path, "before")
     before = harness._git_status_snapshot(str(tmp_path)); head = harness._git_head(str(tmp_path))
     path.write_text('after\n')
-    subprocess.run(['git', '-C', str(tmp_path), 'commit', '-am', 'after'], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-u"], check=True)
+    synthetic_commit(tmp_path, "after")
     assert harness._git_status_snapshot(str(tmp_path)) == {}
     result = harness._turn_change_manifest(str(tmp_path), before, before_head=head)
     assert [row['path'] for row in result['files']] == ['app.txt']
@@ -389,6 +417,8 @@ def _database(tmp_path, monkeypatch):
         harness,
         __import__("distr.core.chat", fromlist=["chat"]),
         __import__("distr.core.chat_turns", fromlist=["chat_turns"]),
+        __import__("distr.core.incoming.media", fromlist=["media"]),
+        __import__("distr.core.planning.prerequisites", fromlist=["prerequisites"]),
     ):
         monkeypatch.setattr(target, "get_session", get_session)
     monkeypatch.setattr("distr.gui.web.workflow_events.increment_workflow_updated", lambda: None)
@@ -662,7 +692,7 @@ def test_turn_change_manifest_reviews_and_safely_undoes_isolated_files(tmp_path,
     tracked = root / "index.html"
     tracked.write_text("<h1>Before</h1>\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(root), "add", "index.html"], check=True)
-    subprocess.run(["git", "-C", str(root), "commit", "-m", "initial"], check=True, capture_output=True)
+    synthetic_commit(root, "initial")
 
     before = harness._git_status_snapshot(str(root))
     tracked.write_text("<h1>After</h1>\n", encoding="utf-8")
@@ -703,7 +733,7 @@ def test_turn_change_manifest_counts_edits_to_previously_untracked_files(tmp_pat
     tracked = root / "readme.md"
     tracked.write_text("tracked\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(root), "add", "readme.md"], check=True)
-    subprocess.run(["git", "-C", str(root), "commit", "-m", "initial"], check=True, capture_output=True)
+    synthetic_commit(root, "initial")
 
     scratch = root / "scratch.notes"
     scratch.write_text("alpha\n", encoding="utf-8")
@@ -750,7 +780,7 @@ def test_turn_change_manifest_still_counts_brand_new_untracked_files(tmp_path):
     tracked = root / "readme.md"
     tracked.write_text("tracked\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(root), "add", "readme.md"], check=True)
-    subprocess.run(["git", "-C", str(root), "commit", "-m", "initial"], check=True, capture_output=True)
+    synthetic_commit(root, "initial")
 
     before = harness._git_status_snapshot(str(root))
     before_untracked = harness._git_untracked_fingerprints(str(root), before)
@@ -1173,7 +1203,7 @@ def test_development_workflow_status_and_stop_use_the_same_scope(tmp_path, monke
         db.commit()
 
     cancelled = []
-    monkeypatch.setattr("distr.core.workflow.dispatcher.cancel_run", lambda run_id: cancelled.append(run_id) or True)
+    monkeypatch.setattr("distr.core.workflow.dispatcher.cancel_run", lambda run_id, **scope: cancelled.append(run_id) or True)
     monkeypatch.setattr("distr.core.project_cli_backends.registry.terminate_backend_process", lambda *args, **kwargs: False)
     state = harness.development_execution_state(chat_id)
     assert state["id"] == own_id

@@ -1262,7 +1262,7 @@ def register_routes(router, templates):
             from distr.core.signals import speak_text_directly_event_queue
 
             logger.info(f"Terminal overview: speaking {len(summary)} chars")
-            speak_text_directly_event_queue(summary)
+            speak_text_directly_event_queue(summary, source="background:terminals")
         except Exception as e:
             logger.warning(f"Failed to speak terminal overview: {e}", exc_info=True)
 

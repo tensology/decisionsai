@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import threading
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from distr.core.turn_runtime.cli_harness import CliHarnessTurnRuntime
@@ -43,10 +43,16 @@ def _create_native_execution_session(request: TurnRequest) -> int | None:
         return None
     try:
         from distr.core.kanban.project_execution import create_execution_session
+        from distr.core.workflow.run_limits import run_limits_for_scope
+
+        limits = run_limits_for_scope(chat_id=request.scope.chat_id, ticket_id=request.scope.ticket_id,
+                                      run_id=request.metadata.get("run_id"))
 
         return create_execution_session(
             project_id=int(request.scope.project_id),
             ticket_id=request.scope.ticket_id,
+            workflow_id=request.metadata.get("workflow_id"), run_id=request.metadata.get("run_id"),
+            step_id=request.metadata.get("step_id"), audit_id=request.metadata.get("audit_id"),
             route_type="native_turn",
             route_backend=request.route.provider or "native",
             selected_model=request.route.model,
@@ -62,6 +68,9 @@ def _create_native_execution_session(request: TurnRequest) -> int | None:
                 "work_mode": request.metadata.get("work_mode"),
                 "required_capabilities": list(request.required_capabilities),
                 "recovery_version": 1,
+                "resolved_run_limits": asdict(limits),
+                **({"pmc_preflight": request.metadata["pmc_preflight"]}
+                   if request.metadata.get("pmc_preflight") else {}),
             },
         )
     except Exception:
@@ -124,6 +133,11 @@ def select_turn_runtime_id(request: TurnRequest, runtime_id: str = "") -> str:
 def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None) -> TurnRuntime:
     selected = str(runtime_id or "cli_harness").strip().lower()
     if selected in {"cli", "cli_harness", "legacy"}:
+        from distr.core.workflow.pmc_contract import is_pmc_project
+        if request is not None and request.autonomy_level != "plan" and is_pmc_project(
+            getattr(request.project, "name", ""), request.scope.project_folder
+        ):
+            raise ValueError("PMC builds require the checked native runtime; CLI fallback is prohibited.")
         return CliHarnessTurnRuntime()
     if selected == "native":
         if request is None or not native_turn_available(request):
@@ -133,7 +147,23 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
         from distr.core.turn_runtime.model_registry import create_native_model_adapter
         from distr.core.turn_runtime.project_tools import ProjectToolExecutor
 
+        from distr.core.workflow.pmc_contract import execution_root, is_pmc_project, ticket_preflight
+        pmc_preflight = None
+        native_iterations = 25
+        if request.autonomy_level != "plan" and is_pmc_project(getattr(request.project, "name", ""), request.scope.project_folder):
+            from distr.core.db import get_session
+            pmc_preflight = request.metadata.get("pmc_preflight")
+            if pmc_preflight is None:
+                with get_session() as db:
+                    pmc_preflight = ticket_preflight(db, request.scope.ticket_id, request.scope.project_folder)
+            import copy
+            request.metadata["pmc_preflight"] = copy.deepcopy(pmc_preflight)
+            from distr.core.workflow.run_limits import run_limits_for_scope
+            native_iterations = run_limits_for_scope(chat_id=request.scope.chat_id, ticket_id=request.scope.ticket_id,
+                                                     run_id=request.metadata.get("run_id")).tool_rounds
+
         return NativeTurnRuntime(
+            max_iterations=native_iterations,
             model=create_native_model_adapter(
                 provider=request.route.provider,
                 model=request.route.model,
@@ -141,13 +171,15 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
                 reasoning_effort=str(request.route.adapter_options.get("reasoning_effort") or ""),
             ),
             tools=ProjectToolExecutor(
-                request.scope.project_folder,
+                str(execution_root(request.metadata.get("pmc_source_root") or request.scope.project_folder, pmc_preflight))
+                if pmc_preflight else request.scope.project_folder,
                 read_only=request.autonomy_level == "plan",
                 attachments=list(request.metadata.get("attachments") or []),
                 automation_id=str(request.metadata.get("automation_id") or ""),
                 automation_thread_id=request.scope.chat_id,
                 automation_turn_id=request.scope.turn_id,
                 untrusted_external=bool(request.metadata.get("untrusted_external_input")),
+                pmc_preflight=pmc_preflight,
             ),
         )
     raise ValueError(f"Unknown Decisions turn runtime: {runtime_id}")
@@ -313,6 +345,7 @@ async def execute_turn(
     execution_session_id: int | None = None
     native_mutation_started = False
     native_output_started = False
+    native_worker_started = False
     try:
         try:
             runtime = get_turn_runtime(selected, request=request)
@@ -324,13 +357,50 @@ async def execute_turn(
             runtime = get_turn_runtime(selected, request=request)
         active.runtime = runtime
         if selected == "native":
+            if request.metadata.get("pmc_preflight"):
+                from distr.core.workflow.pmc_contract import execution_root
+                source_root = request.metadata.get("pmc_source_root") or request.scope.project_folder
+                request = replace(request, scope=replace(request.scope, project_folder=str(
+                    execution_root(source_root, request.metadata["pmc_preflight"]))),
+                    metadata={**request.metadata, "pmc_source_root": source_root})
             from distr.core.turn_runtime.recovery import RecoveryJournal
+            if request.scope.ticket_id is not None:
+                from distr.core.db import get_session
+                from distr.core.work_intake.service import ticket_execution_precondition_error
+                from distr.core.initiative.pi_write_proposals import execution_freshness_error
+                with get_session() as db:
+                    error = ticket_execution_precondition_error(db, request.scope.ticket_id,
+                        chat_id=request.scope.chat_id, turn_id=request.scope.turn_id,
+                        dispatch_owner=request.metadata.get("dispatch_owner"))
+                    if isinstance(error, dict):
+                        return TurnResult(False, selected, request.route.backend_id, request.route.model,
+                                          output=error["message"], waits_for_human=True, evidence=error, status="queued")
+                error = error or execution_freshness_error(request.scope.ticket_id)
+                if error:
+                    raise ValueError(error)
 
             resume_session_id = request.metadata.get("resume_session_id")
             completed = RecoveryJournal.load(
                 resume_session_id, scope=request.scope, turn_id=request.metadata.get("resume_turn_id"),
             ) if resume_session_id else {}
             execution_session_id = _create_native_execution_session(request)
+            from distr.core.kanban.canonical_launch import worker_contract_context
+            captured_context = worker_contract_context(execution_session_id) if execution_session_id else ""
+            request = replace(request, metadata={**request.metadata, "canonical_contract_context": captured_context})
+            tools = getattr(runtime, "_tools", None)
+            if tools is not None and hasattr(tools, "execution_session_id"):
+                tools.execution_session_id = execution_session_id
+            if request.scope.ticket_id is not None:
+                if not execution_session_id:
+                    raise ValueError("The execution session could not start.")
+                with get_session() as db:
+                    error = ticket_execution_precondition_error(
+                        db, request.scope.ticket_id, claim=True,
+                        dispatch_owner=request.metadata.get("dispatch_owner") or f"session:{execution_session_id}",
+                    )
+                    if error:
+                        raise ValueError(error)
+                    db.commit()
             if resume_session_id and not execution_session_id:
                 raise RuntimeError("Could not persist a new execution session for the resumed turn.")
             if execution_session_id:
@@ -342,12 +412,15 @@ async def execute_turn(
 
         def relay(event):
             nonlocal native_mutation_started, native_output_started
+            nonlocal native_worker_started
             if selected == "native":
                 if event.kind == TurnEventKind.TOOL_STARTED and event.tool_name in POTENTIALLY_MUTATING_PROJECT_TOOLS:
                     native_mutation_started = True
                 if event.kind == TurnEventKind.OUTPUT_DELTA and event.output_delta:
                     native_output_started = True
             projected = replace(event, execution_session_id=execution_session_id) if execution_session_id else event
+            started = False
+            persisted = False
             if execution_session_id and event.kind.value != "output_delta":
                 try:
                     from distr.core.kanban.project_execution import append_execution_event
@@ -356,7 +429,7 @@ async def execute_turn(
                         selected == "native" and event.kind == TurnEventKind.STATUS
                         and event.status == TurnStatus.THINKING
                     )
-                    append_execution_event(
+                    persisted = append_execution_event(
                         execution_session_id,
                         "native_worker_started" if started else event.kind.value,
                         status="running" if started else event.status.value,
@@ -371,9 +444,26 @@ async def execute_turn(
                     )
                 except Exception:
                     logger.debug("Could not persist native execution event", exc_info=True)
+            if selected == "native" and execution_session_id and request.scope.ticket_id is not None and not native_worker_started:
+                if not started or not persisted:
+                    token.cancel()
+                    raise TurnCancelled("Execution stopped: its native session could not start.")
+                from distr.core.project_cli_backends.registry import _confirm_ticket_execution_started
+                from types import SimpleNamespace
+                if not _confirm_ticket_execution_started(
+                    SimpleNamespace(ticket_id=request.scope.ticket_id, chat_id=chat_id,
+                                    execution_session_id=execution_session_id), SimpleNamespace(returncode=None),
+                ):
+                    token.cancel()
+                    raise TurnCancelled("Execution stopped: its Development timer could not start.")
+                native_worker_started = True
+                projected = replace(projected, details={**projected.details, "type": "execution_started",
+                                                       "native_session": True, "timer_running": True})
             if on_event:
                 on_event(projected)
 
+        forced_fallback_request = None
+        forced_fallback_runtime_id = ""
         try:
             result = await runtime.execute(
                 request,
@@ -396,71 +486,78 @@ async def execute_turn(
             if not should_fallback:
                 raise
             provider_request = _configured_provider_fallback(request, error=native_exc)
-            if provider_request is not None:
-                # The provider itself is down (credits, DNS, ...). Re-running the
-                # same provider through the CLI harness would fail the same way,
-                # so continue on the next configured, keyed provider instead.
+            if request.scope.ticket_id is not None and execution_session_id:
+                # A provider swap continues this dispatch under its live native session.
+                forced_fallback_request = provider_request or request
+                forced_fallback_runtime_id = select_turn_runtime_id(provider_request) if provider_request else "cli_harness"
+                result = TurnResult(success=False, runtime_id="native", backend_id=request.route.backend_id,
+                                    model=request.route.model, error=str(native_exc))
+            else:
+                if provider_request is not None:
+                    # The provider itself is down (credits, DNS, ...). Re-running the
+                    # same provider through the CLI harness would fail the same way,
+                    # so continue on the next configured, keyed provider instead.
+                    if execution_session_id:
+                        from distr.core.kanban.project_execution import complete_execution_session
+
+                        complete_execution_session(
+                            execution_session_id,
+                            success=False,
+                            output_packet={"runtime_id": "native", "fallback_model": provider_request.route.model},
+                            error=str(native_exc),
+                        )
+                        execution_session_id = None
+                    fallback_runtime_id = select_turn_runtime_id(provider_request)
+                    active.runtime_id = fallback_runtime_id
+                    _emit_failover_notice(request, provider_request, native_exc, on_event, fallback_runtime_id)
+                    fallback_runtime = get_turn_runtime(fallback_runtime_id, request=provider_request)
+                    active.runtime = fallback_runtime
+                    return await fallback_runtime.execute(
+                        provider_request,
+                        on_event=on_event,
+                        cancellation=token,
+                        steering=steering,
+                    )
                 if execution_session_id:
                     from distr.core.kanban.project_execution import complete_execution_session
 
                     complete_execution_session(
                         execution_session_id,
                         success=False,
-                        output_packet={"runtime_id": "native", "fallback_model": provider_request.route.model},
+                        output_packet={"runtime_id": "native", "fallback": "cli_harness"},
                         error=str(native_exc),
                     )
+                    _record_native_certification(
+                        request,
+                        TurnResult(
+                            success=False,
+                            runtime_id="native",
+                            backend_id="native",
+                            model=request.route.model,
+                            error=str(native_exc),
+                        ),
+                        execution_session_id,
+                    )
                     execution_session_id = None
-                fallback_runtime_id = select_turn_runtime_id(provider_request)
-                active.runtime_id = fallback_runtime_id
-                _emit_failover_notice(request, provider_request, native_exc, on_event, fallback_runtime_id)
-                fallback_runtime = get_turn_runtime(fallback_runtime_id, request=provider_request)
-                active.runtime = fallback_runtime
-                return await fallback_runtime.execute(
-                    provider_request,
+                active.runtime_id = "cli_harness"
+                if on_event:
+                    on_event(
+                        TurnEvent(
+                            kind=TurnEventKind.STATUS,
+                            status=TurnStatus.INITIALIZING,
+                            summary="The native provider is unavailable. Continuing with the configured CLI fallback.",
+                            runtime_id="cli_harness",
+                            execution_session_id=0,
+                            details={"fallback_from": "native"},
+                        )
+                    )
+                fallback = get_turn_runtime("cli_harness", request=request)
+                return await fallback.execute(
+                    request,
                     on_event=on_event,
                     cancellation=token,
                     steering=steering,
                 )
-            if execution_session_id:
-                from distr.core.kanban.project_execution import complete_execution_session
-
-                complete_execution_session(
-                    execution_session_id,
-                    success=False,
-                    output_packet={"runtime_id": "native", "fallback": "cli_harness"},
-                    error=str(native_exc),
-                )
-                _record_native_certification(
-                    request,
-                    TurnResult(
-                        success=False,
-                        runtime_id="native",
-                        backend_id="native",
-                        model=request.route.model,
-                        error=str(native_exc),
-                    ),
-                    execution_session_id,
-                )
-                execution_session_id = None
-            active.runtime_id = "cli_harness"
-            if on_event:
-                on_event(
-                    TurnEvent(
-                        kind=TurnEventKind.STATUS,
-                        status=TurnStatus.INITIALIZING,
-                        summary="The native provider is unavailable. Continuing with the configured CLI fallback.",
-                        runtime_id="cli_harness",
-                        execution_session_id=0,
-                        details={"fallback_from": "native"},
-                    )
-                )
-            fallback = get_turn_runtime("cli_harness", request=request)
-            return await fallback.execute(
-                request,
-                on_event=on_event,
-                cancellation=token,
-                steering=steering,
-            )
         stopped_by_provider = selected == "native" and "finish_reason" in result.evidence
         if not result.success and not (
             native_mutation_started or native_output_started or stopped_by_provider or request.metadata.get("resume_session_id")
@@ -474,7 +571,7 @@ async def execute_turn(
             route_failed = route_failed or _route_failed(result.error or result.output)
             original_request = request
             attempts = 0
-            fallback_request = (
+            fallback_request = forced_fallback_request or (
                 _configured_provider_fallback(request, error=result.error or result.output) if route_failed else None
             )
             if route_failed and fallback_request is None:
@@ -506,7 +603,22 @@ async def execute_turn(
                     except Exception:
                         pass
                     _record_native_certification(request, result, execution_session_id)
-                fallback_runtime_id = select_turn_runtime_id(fallback_request)
+                if request.scope.ticket_id is not None and execution_session_id:
+                    with get_session() as db:
+                        error = ticket_execution_precondition_error(
+                            db, request.scope.ticket_id,
+                            dispatch_owner=request.metadata.get("dispatch_owner") or f"session:{execution_session_id}",
+                        )
+                    error = error or execution_freshness_error(request.scope.ticket_id)
+                    if error:
+                        raise ValueError(error)
+                fallback_runtime_id = (forced_fallback_runtime_id if attempts == 1 and forced_fallback_runtime_id
+                                       else select_turn_runtime_id(fallback_request))
+                if fallback_runtime_id == "cli_harness" and request.scope.ticket_id is not None and execution_session_id:
+                    fallback_request = replace(fallback_request, route=replace(
+                        fallback_request.route, adapter_options={**fallback_request.route.adapter_options,
+                                                                 "_continuation_session_id": execution_session_id},
+                    ))
                 active.runtime_id = fallback_runtime_id
                 _emit_failover_notice(request, fallback_request, result.error or result.output, on_event, fallback_runtime_id)
                 fallback_runtime = get_turn_runtime(fallback_runtime_id, request=fallback_request)
@@ -544,8 +656,20 @@ async def execute_turn(
                 if fallback_request is None:
                     result = _with_provider_down_notice(request, result, None, on_event)
             request = original_request
+        if request.metadata.get("pmc_preflight"):
+            preflight = request.metadata["pmc_preflight"]
+            result = replace(result, evidence={**result.evidence, "pmc_build": {
+                "execution_root": request.scope.project_folder,
+                "source_root": request.metadata.get("pmc_source_root") or request.scope.project_folder,
+                "worktree_lifecycle": preflight.get("worktree_lifecycle", "original_clean_checkout"),
+                "runtime_provenance": preflight["runtime_provenance"],
+            }})
         if execution_session_id:
             from distr.core.kanban.project_execution import complete_execution_session
+            from distr.core.kanban.canonical_packet import result_evidence
+
+            structured_evidence = result_evidence(result)
+            result = replace(result, evidence={**result.evidence, **structured_evidence})
 
             complete_execution_session(
                 execution_session_id,
@@ -557,6 +681,7 @@ async def execute_turn(
                     "output": result.output,
                     "evidence": result.evidence,
                     "artifacts": list(result.artifacts),
+                    **structured_evidence,
                 },
                 error=result.error,
             )
@@ -592,6 +717,11 @@ async def execute_turn(
             )
         raise
     finally:
+        if execution_session_id and request.scope.ticket_id is not None and not native_worker_started:
+            from distr.core.db import get_session
+            from distr.core.work_intake.service import release_ticket_dispatch
+            with get_session() as db:
+                release_ticket_dispatch(db, request.scope.ticket_id, f"session:{execution_session_id}")
         with _active_lock:
             if _active_turns.get(chat_id) is active:
                 _active_turns.pop(chat_id, None)

@@ -67,6 +67,16 @@ def spawn_workflow_for_ticket(
         board = db.query(KanbanBoard).filter(KanbanBoard.id == lane.board_id).first() if lane else None
         board_id = lane.board_id if lane else None
         project_id = ticket.linked_project_id or (board.default_project_id if board else None)
+        from distr.core.project_routing import infer_ticket_project
+        metadata = run_metadata or {}
+        routing = infer_ticket_project(db, "\n".join((ticket_title, ticket_description)),
+            explicit=metadata.get("project_name") or (workflow_input or {}).get("project_name"),
+            repo_path=metadata.get("repo_path"), source_chat_id=ticket.source_chat_id,
+            current_project_id=project_id)
+        project_id = ticket.linked_project_id or routing["project_id"]
+        if ticket.linked_project_id is None and project_id is not None:
+            ticket.linked_project_id = project_id
+            db.commit()
         if project_id:
             project = db.query(Project).filter(Project.id == int(project_id)).first()
             if project:
@@ -106,9 +116,11 @@ def spawn_workflow_for_ticket(
                         out["error"] = run_result["error"]
                         out["success"] = False
                     else:
+                        out.update({key: run_result[key] for key in ("status", "waiting_for", "message") if key in run_result})
                         out["run_id"] = run_result.get("run_id")
                         out["chat_id"] = run_result.get("chat_id")
                         out["development_url"] = run_result.get("development_url")
+                out["project_routing"] = routing
                 return out
 
     # Existing-first selection is mandatory. A missing ticket link is not a
@@ -165,9 +177,11 @@ def spawn_workflow_for_ticket(
                 result["success"] = False
                 result["error"] = run_result["error"]
             else:
+                result.update({key: run_result[key] for key in ("status", "waiting_for", "message") if key in run_result})
                 result["run_id"] = run_result.get("run_id")
                 result["chat_id"] = run_result.get("chat_id")
                 result["development_url"] = run_result.get("development_url")
+        result["project_routing"] = routing
         return result
 
     name = (workflow_name or "").strip() or _ticket_workflow_name(ticket_title)
@@ -222,10 +236,12 @@ def spawn_workflow_for_ticket(
             result["success"] = False
             result["error"] = run_result["error"]
         else:
+            result.update({key: run_result[key] for key in ("status", "waiting_for", "message") if key in run_result})
             result["run_id"] = run_result.get("run_id")
             result["chat_id"] = run_result.get("chat_id")
             result["development_url"] = run_result.get("development_url")
 
+    result["project_routing"] = routing
     return result
 
 

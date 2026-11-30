@@ -32,6 +32,12 @@ import pytest
 pytestmark = pytest.mark.slow
 
 
+@pytest.fixture(autouse=True)
+def isolate_closeout_packet_gate(monkeypatch):
+    # This fixture tests loop dispatch; canonical close-out is covered separately.
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *a, **kw: None)
+
+
 def _make_factory(tmp_path):
     engine = create_engine(
         "sqlite://",
@@ -162,6 +168,10 @@ def _seed_loop_workflow(factory, tmp_path):
         ticket = KanbanTicket(
             lane_id=lane.id,
             title="De-sloppify recent auth changes",
+            context_notes=json.dumps({"source_request": {
+                "source_request_quote": "Run the de-sloppify loop on the auth module diff.",
+                "source_turn_id": "workflow-fixture-turn",
+            }}),
             description="Run the de-sloppify loop on the auth module diff.",
             complexity="medium",
             linked_project_id=project.id,

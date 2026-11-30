@@ -103,7 +103,9 @@ def test_delivery_lifecycle_reuses_legacy_destination_lanes_and_tickets():
         engine.dispose()
 
 
-def test_automation_moves_backlog_to_in_progress_then_qa_but_never_complete():
+def test_automation_moves_backlog_to_in_progress_then_qa_but_never_complete(monkeypatch):
+    # Check lane ordering after independent packet validation has passed.
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *a, **kw: None)
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},

@@ -14,7 +14,7 @@ from sqlalchemy import and_, case, func, or_
 
 from distr.core.chat import _chat_params
 from distr.core.chat_turns import redact_metadata, redact_text
-from distr.core.db import Chat, Settings, get_session
+from distr.core.db import Chat, Settings
 from distr.core.db.projects import Project
 from distr.core.db.time import utc_now_naive
 from distr.core.db.workflow import DevelopmentCommand, DevelopmentTimeEntry, DevelopmentWorkItem, StudioArtifact
@@ -25,6 +25,12 @@ from distr.core.workflow.development_threads import (
 
 
 COMMAND_STATUSES = {"queued", "editing", "dispatching", "delivered", "completed", "cancelled", "failed"}
+
+
+def get_session():
+    from distr.core.db import get_session as current_session
+
+    return current_session()
 
 
 class FollowupThreadIdentityConflict(DevelopmentThreadConflict):
@@ -693,7 +699,14 @@ def _sync_ticket_time(db, item: DevelopmentWorkItem, seconds: int) -> None:
     if clean > MAX_TICKET_TIME_SYNC_SECONDS:
         # Keep existing ticket string rather than writing multi-day ghosts.
         return
-    ticket.time_spent = format_time_tracking_seconds(clean) if clean >= MIN_BLOCK_SECONDS else ""
+    value = format_time_tracking_seconds(clean) if clean >= MIN_BLOCK_SECONDS else ""
+    if ticket.time_spent != value:
+        if not db.is_modified(ticket, include_collections=False):
+            from sqlalchemy.orm.attributes import flag_modified
+
+            # Timer bookkeeping must not invalidate the approved request's freshness.
+            flag_modified(ticket, "modified_date")
+        ticket.time_spent = value
 
 
 def thread_time_state(chat_id: int, *, auto_pause_after_seconds: int = 2) -> dict[str, Any]:

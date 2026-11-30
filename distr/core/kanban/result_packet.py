@@ -6,6 +6,8 @@ board automation can consume one shape.
 
 from __future__ import annotations
 
+from distr.core.secret_redaction import redact_stop_report
+
 import re
 from typing import Any, Dict, List, Optional
 
@@ -385,6 +387,7 @@ def build_result_packet(
 
 def format_result_packet_note(packet: Dict[str, Any], *, title: str) -> str:
     """Format a concise ticket-friendly block from a Result Packet."""
+    from distr.core.chat_turns import redact_text
     summary = (packet.get("summary") or "").strip()
     status = (packet.get("status") or "unknown").strip()
     lane = (packet.get("execution_lane") or "unknown").strip()
@@ -409,7 +412,7 @@ def format_result_packet_note(packet: Dict[str, Any], *, title: str) -> str:
         for action in next_actions:
             lines.append(f"- {action}")
 
-    return "\n".join(lines).strip()
+    return redact_text(redact_stop_report("\n".join(lines).strip()), limit=12000)
 
 
 def create_initial_result_packet_for_run(
@@ -601,4 +604,4 @@ def summarize_packet_for_step_context(packet: Dict[str, Any], *, max_lines: int 
             correction_hint = (item.get("correction_hint") or "").strip()
             if correction_hint:
                 lines.append(f"  correction required: {correction_hint[:420]}")
-    return "\n".join(lines).strip()
+    return redact_stop_report("\n".join(lines).strip())

@@ -304,6 +304,9 @@ def emit_orchestration_event(
     except Exception:
         pass
 
+    from distr.core.telegram_run_record import record_run_update
+    record_run_update(run_id=run_id, execution_session_id=execution_session_id,
+                      event_type=legacy_event_type, status=status, summary=_clean_user_text(summary))
     from distr.core.orchestrator import emit_event
 
     event_id = emit_event(

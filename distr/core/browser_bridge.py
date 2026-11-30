@@ -92,6 +92,14 @@ def record_browser_snapshot(
     network_logs: dict[str, Any] | None = None,
     viewport: dict[str, Any] | None = None,
 ) -> int | None:
+    capture = None
+    if screenshot_path and status == "completed":
+        try:
+            from distr.core.kanban.capture_evidence import active_execution_session, observed_at, record_capture
+            capture = record_capture(session.execution_session_id or active_execution_session(), screenshot_path,
+                                     source="browser_bridge", captured_at_utc=observed_at())
+        except Exception:
+            pass  # A normal browser artifact may exist without sufficient canonical validation provenance.
     payload = {
         "surface": "browser",
         "subtype": "browser_snapshot_captured",
@@ -104,6 +112,7 @@ def record_browser_snapshot(
         "viewport": viewport or {},
         "correlation_id": session.correlation_id,
         "is_workflow_attached": bool(session.workflow_id or session.run_id or session.step_id),
+        **({"validation_capture": capture} if capture else {}),
     }
     evidence = {
         "screenshot_path": screenshot_path or "",

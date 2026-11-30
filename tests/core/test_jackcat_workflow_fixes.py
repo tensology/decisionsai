@@ -211,11 +211,13 @@ def test_repo_default_branch_detects_master(tmp_path):
     from distr.core.tensology_client import _repo_default_branch
 
     subprocess.run(["git", "init", "-q", "-b", "master", str(tmp_path)], check=True)
-    subprocess.run(
+    tree = subprocess.run(["git", "-C", str(tmp_path), "mktree"], input="", capture_output=True,
+                          text=True, check=True).stdout.strip()
+    head = subprocess.run(
         ["git", "-C", str(tmp_path), "-c", "user.email=t@t", "-c", "user.name=t",
-         "commit", "-q", "--allow-empty", "-m", "init"],
-        check=True,
-    )
+         "commit-tree", tree, "-m", "init"], capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    subprocess.run(["git", "-C", str(tmp_path), "update-ref", "HEAD", head], check=True)
     assert _repo_default_branch(tmp_path) == "master"
     assert _repo_default_branch(tmp_path / "missing") == "main"
 

@@ -36,6 +36,62 @@ def _request() -> TurnRequest:
     )
 
 
+@pytest.fixture
+def native_service_store(monkeypatch, tmp_path):
+    import contextlib
+    import json
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from distr.core.db import Base, Chat
+    from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionSession
+    from distr.core.db.workflow import DevelopmentWorkItem
+    from distr.core.work_intake.service import record_ticket_request
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    @contextlib.contextmanager
+    def store():
+        with factory() as db:
+            yield db
+            db.commit()
+    monkeypatch.setenv("DECISIONS_DB_DIR", str(tmp_path))
+    monkeypatch.setattr("distr.core.db.get_session", store)
+    monkeypatch.setattr("distr.core.workflow.development_control.get_session", store)
+    quote = _request().instruction
+    with store() as db:
+        db.add(KanbanBoard(id=13, name="Synthetic runtime board"))
+        db.add(KanbanLane(id=1, board_id=13, name="Backlog"))
+        db.add(Chat(id=11, project_id=7))
+        db.add(Chat(id=19, parent_id=11, input=quote))
+        ticket = KanbanTicket(id=17, lane_id=1, title="Synthetic runtime work", linked_project_id=7)
+        record_ticket_request(ticket, quote, 19)
+        db.add(ticket)
+        db.add(DevelopmentWorkItem(chat_id=11, project_id=7, local_ticket_id=17,
+                                   identity_key="synthetic-runtime", time_paused=True))
+        db.add(ProjectExecutionSession(id=55, project_id=7, ticket_id=17, status="queued",
+                                       input_packet=json.dumps({"chat_id": 11, "turn_id": 19})))
+    def append(session_id, event_type, **kwargs):
+        if kwargs.get("update_session_status"):
+            with store() as db:
+                db.get(ProjectExecutionSession, session_id).status = kwargs["status"]
+        return True
+    monkeypatch.setattr(turn_service, "_create_native_execution_session", lambda request: 55)
+    monkeypatch.setattr(turn_service, "_record_native_certification", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.project_execution.append_execution_event", append)
+    monkeypatch.setattr("distr.core.kanban.project_execution.complete_execution_session", lambda *args, **kwargs: True)
+    monkeypatch.setattr("distr.core.kanban.project_execution.cancel_execution_session", lambda *args, **kwargs: True)
+    monkeypatch.setattr("distr.core.initiative.job_progress.report", lambda *args, **kwargs: None)
+    monkeypatch.setattr("distr.core.kanban.realtime.publish_kanban_changed", lambda *args, **kwargs: None)
+    yield store
+    engine.dispose()
+
+
+def _native_started(on_event):
+    on_event(TurnEvent(kind=TurnEventKind.STATUS, status=TurnStatus.THINKING,
+                       summary="Thinking through the request.", runtime_id="native"))
+
+
 def test_command_output_bounding_preserves_head_tail_and_limit():
     source = "A" * 900 + "middle" + "Z" * 900
 
@@ -466,6 +522,7 @@ def test_native_runtime_compacts_before_the_provider_limit(monkeypatch):
             {"role": "assistant", "content": "old result " * 2_000},
             current,
         ),
+        metadata={"canonical_contract_context": "Immutable original criteria and flags: Never deploy."},
     )
     events = []
     model = RecordingModel()
@@ -475,6 +532,8 @@ def test_native_runtime_compacts_before_the_provider_limit(monkeypatch):
     assert result.success is True
     assert any(event.kind == TurnEventKind.CONTEXT_COMPACTED for event in events)
     assert model.messages[-1] == current
+    assert {"role": "system", "content": "Immutable original criteria and flags: Never deploy."} in model.messages
+    assert {"role": "system", "content": "Work in the project."} in model.messages
     assert any("Development context checkpoint" in str(message.get("content")) for message in model.messages)
     assert result.evidence["context_compactions"] == 1
 
@@ -661,7 +720,7 @@ def test_native_construction_failure_falls_back_to_direct_cli_runtime(monkeypatc
     assert turn_service.active_turn_registered(11) is False
 
 
-def test_service_delivers_guidance_to_registered_native_turn(monkeypatch):
+def test_service_delivers_guidance_to_registered_native_turn(monkeypatch, native_service_store):
     captured = {}
     applied = []
 
@@ -669,6 +728,7 @@ def test_service_delivers_guidance_to_registered_native_turn(monkeypatch):
         runtime_id = "native"
 
         async def execute(self, request, *, on_event=None, cancellation=None, steering=None):
+            _native_started(on_event)
             captured["delivery"] = turn_service.steer_active_turn(
                 request.scope.chat_id,
                 "Keep the existing architecture.",
@@ -727,7 +787,7 @@ def test_native_steer_rejects_a_replacement_turn_during_audit_write(monkeypatch)
     assert discard.call_args.kwargs["status"] == "cancelled"
 
 
-def test_native_service_persists_direct_execution_identity_and_events(monkeypatch):
+def test_native_service_persists_direct_execution_identity_and_events(monkeypatch, native_service_store):
     persisted_events = []
     completions = []
     relayed = []
@@ -736,10 +796,11 @@ def test_native_service_persists_direct_execution_identity_and_events(monkeypatc
         runtime_id = "native"
 
         async def execute(self, request, *, on_event=None, cancellation=None, steering=None):
+            assert request.metadata["canonical_contract_context"] == "Captured native criteria and original request"
             on_event(
                 TurnEvent(
                     kind=TurnEventKind.STATUS,
-                    status=TurnStatus.WORKING,
+                    status=TurnStatus.THINKING,
                     summary="Inspecting the project.",
                     runtime_id="native",
                 )
@@ -750,16 +811,18 @@ def test_native_service_persists_direct_execution_identity_and_events(monkeypatc
                 backend_id="native",
                 model=request.route.model,
                 output="Implemented.",
-                evidence={"verified": True},
+                evidence={"verified": True, "canonical_evidence": {"criteria": {}}},
             )
 
     monkeypatch.setattr(turn_service, "select_turn_runtime_id", lambda request, runtime_id="": "native")
+    monkeypatch.setattr("distr.core.kanban.canonical_launch.worker_contract_context",
+                        lambda identity: "Captured native criteria and original request" if identity == 55 else "")
     monkeypatch.setattr(turn_service, "get_turn_runtime", lambda runtime_id, request=None: PersistentNativeRuntime())
     monkeypatch.setattr(turn_service, "_create_native_execution_session", lambda request: 55)
     monkeypatch.setattr(turn_service, "_record_native_certification", lambda request, result, session_id: None)
     monkeypatch.setattr(
         "distr.core.kanban.project_execution.append_execution_event",
-        lambda session_id, event_type, **kwargs: persisted_events.append((session_id, event_type, kwargs)),
+        lambda session_id, event_type, **kwargs: persisted_events.append((session_id, event_type, kwargs)) or True,
     )
     monkeypatch.setattr(
         "distr.core.kanban.project_execution.complete_execution_session",
@@ -771,14 +834,16 @@ def test_native_service_persists_direct_execution_identity_and_events(monkeypatc
 
     assert result.execution_session_id == 55
     assert relayed[0].execution_session_id == 55
-    assert persisted_events[0][0:2] == (55, "status")
-    assert persisted_events[0][2]["update_session_status"] is False
+    assert persisted_events[0][0:2] == (55, "native_worker_started")
+    assert persisted_events[0][2]["update_session_status"] is True
     assert completions[0][0] == 55
     assert completions[0][1]["success"] is True
     assert completions[0][1]["output_packet"]["output"] == "Implemented."
+    assert completions[0][1]["output_packet"]["canonical_evidence"] == {"criteria": {}}
+    assert result.evidence["canonical_evidence"] == {"criteria": {}}
 
 
-def test_native_provider_failure_before_mutation_uses_cli_fallback(monkeypatch):
+def test_native_provider_failure_before_mutation_uses_cli_fallback(monkeypatch, native_service_store):
     events = []
 
     class ProviderFailure(RuntimeError):
@@ -786,6 +851,7 @@ def test_native_provider_failure_before_mutation_uses_cli_fallback(monkeypatch):
 
     class FailedNative:
         async def execute(self, request, *, on_event=None, cancellation=None, steering=None):
+            _native_started(on_event)
             raise ProviderFailure("HTTP 429 rate limit")
 
     class CliFallback:
@@ -811,14 +877,16 @@ def test_native_provider_failure_before_mutation_uses_cli_fallback(monkeypatch):
     assert result.output == "Fallback completed."
     assert events[-1].runtime_id == "cli_harness"
     assert events[-1].execution_session_id == 0
-    assert "CLI fallback" in events[-1].summary
+    assert events[-1].details["provider_down_notice"] is True
+    assert events[-1].details["fallback_to"]["backend"] == _request().route.backend_id
 
 
-def test_native_provider_failure_after_mutation_does_not_repeat_work_in_cli(monkeypatch):
+def test_native_provider_failure_after_mutation_does_not_repeat_work_in_cli(monkeypatch, native_service_store):
     fallback_calls = []
 
     class FailedAfterMutation:
         async def execute(self, request, *, on_event=None, cancellation=None, steering=None):
+            _native_started(on_event)
             on_event(
                 TurnEvent(
                     kind=TurnEventKind.TOOL_STARTED,
@@ -929,7 +997,7 @@ def test_manual_route_without_fallback_returns_provider_credit_failure(monkeypat
     assert result.evidence["provider_error"] == "Credit balance is too low"
 
 
-def test_service_cancellation_reaches_native_tool_runtime(monkeypatch):
+def test_service_cancellation_reaches_native_tool_runtime(monkeypatch, native_service_store):
     state = {"runtime_cancelled": False}
 
     class CancellableNative:
@@ -937,6 +1005,7 @@ def test_service_cancellation_reaches_native_tool_runtime(monkeypatch):
             state["runtime_cancelled"] = True
 
         async def execute(self, request, *, on_event=None, cancellation=None, steering=None):
+            _native_started(on_event)
             assert turn_service.cancel_active_turn(request.scope.chat_id, expected_turn_id=request.scope.turn_id + 1) is False
             assert turn_service.cancel_active_turn(request.scope.chat_id, expected_turn_id=request.scope.turn_id) is True
             cancellation.raise_if_cancelled()

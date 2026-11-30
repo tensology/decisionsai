@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -125,19 +126,40 @@ def round_cap_notice(rounds: int, pending_tools: list[str] | None = None) -> str
     )
 
 
-def record_round_limit(chat_id, rounds, pending_tools, *, turn_id=None):
+def record_provider_stop(chat_id, report, *, turn_id=None):
+    """Persist a provider stop before attempting any user-facing delivery."""
+    if not chat_id:
+        return report
+    from datetime import datetime, timezone
+    from distr.core.chat_turns import create_event
+    from distr.core.db import get_session
+    from distr.core.db.workflow import DevelopmentWorkItem
+    from distr.core.secret_redaction import redact_stop_report
+    from distr.core.workflow.run_control import publish_incomplete
+
+    with get_session() as db:
+        item = db.query(DevelopmentWorkItem).filter_by(chat_id=int(chat_id)).first()
+        ticket_id = item.local_ticket_id if item else None
+    safe = redact_stop_report({**report, "chat_id": chat_id, "ticket_id": ticket_id,
+                               "state": report["run_status"], "reason": "The provider stopped before completion.",
+                               "stopped_at": datetime.now(timezone.utc).isoformat()})
+    create_event(int(chat_id), "turn_failed", turn_id=turn_id, status="failed",
+                 title="Provider run incomplete", summary=f"Run INCOMPLETE ({safe['run_status']}).", metadata=safe)
+    if ticket_id:
+        publish_incomplete(safe)
+    return safe
+
+
+def record_round_limit(chat_id, rounds, pending_tools, *, turn_id=None, watch=None):
     """Persist the terminal state before the provider sends its user-facing notice."""
     notice = round_cap_notice(rounds, pending_tools)
     if chat_id:
         try:
-            from distr.core.chat_turns import create_event
-
-            create_event(
-                int(chat_id), "turn_failed", turn_id=turn_id, status="failed",
-                title="Tool round limit reached", summary=notice,
-                metadata={"outcome": "INCOMPLETE", "run_status": "round_limit",
-                          "round_count": {"used": rounds, "max": rounds}},
-            )
+            report = watch.incomplete("round_limit", time.monotonic()) if watch else {
+                    "outcome": "INCOMPLETE", "run_status": "round_limit", "last_tool": None,
+                    "last_file": None, "last_test": None, "elapsed_seconds": None,
+                    "round_count": {"used": rounds, "max": rounds}}
+            record_provider_stop(chat_id, report, turn_id=turn_id)
         except Exception:
             logger.exception("Could not persist the round limit for chat %s", chat_id)
     return notice

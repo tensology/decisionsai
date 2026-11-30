@@ -32,6 +32,7 @@ def merge_case(monkeypatch, tmp_path):
     monkeypatch.setattr('distr.core.incoming.project_links.proposal_in_scope', lambda *args, **kwargs: True)
     monkeypatch.setattr('distr.core.incoming.project_links.source_project_index', lambda **kwargs: {})
     monkeypatch.setattr(proposals, '_merge_proposal_attachments', lambda *args: [])
+    monkeypatch.setattr('distr.core.incoming.media.Path.home', lambda: tmp_path)
     monkeypatch.setattr('distr.core.incoming.transcription.prepare_thread_transcripts', lambda *args: None)
     # No model, notices, workflow execution or provider call may escape fixtures.
     monkeypatch.setattr('distr.core.tensology_notify.notify_proposal_created', Mock(side_effect=AssertionError('unexpected notice')))
@@ -484,7 +485,8 @@ def test_linked_merge_retry_saves_only_the_admitted_turn(monkeypatch, merge_case
     assert accepted.status_code == 200 and accepted.json()["started"], accepted.json()
     duplicate = api.post(url, json={"message": prompt})
     assert duplicate.json().get("duplicate"), duplicate.json()
-    worker.assert_called_once()
+    workflow_starts = [call for call in worker.call_args_list if call.args[0] == 0.1]
+    assert len(workflow_starts) == 1
     with get_session() as db:
         turn = db.query(Chat).filter_by(parent_id=chat_id, input=prompt).one()
         run = db.query(AutoWorkflowRun).filter_by(chat_id=chat_id).one()

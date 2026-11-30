@@ -49,6 +49,7 @@ def normalized_folder(value):
 def _busy(db, project_id, board_ids, ticket_ids):
     from distr.core.project_cli_backends.live_sessions import any_live_session_running
     from distr.core.terminals.thread_terminal import project_terminal_sessions
+    from distr.core.turn_runtime.service import active_turn_registered
 
     if any_live_session_running(project_id) or project_terminal_sessions(project_id):
         return True
@@ -61,20 +62,25 @@ def _busy(db, project_id, board_ids, ticket_ids):
         return True
     if db.query(ScheduleBlock.id).filter(ScheduleBlock.is_timer_running.is_(True), or_(ScheduleBlock.project_id == project_id, ScheduleBlock.board_id.in_(board_ids), ScheduleBlock.ticket_id.in_(ticket_ids))).first():
         return True
-    chat_ids = db.query(Chat.id).filter(Chat.project_id == project_id)
+    if db.query(AutoWorkflowRun.id).filter(or_(AutoWorkflowRun.board_id.in_(board_ids), AutoWorkflowRun.ticket_id.in_(ticket_ids)), AutoWorkflowRun.status.in_(active)).first():
+        return True
+    automation_ids = db.query(Automation.id).filter(or_(Automation.project_id == project_id, Automation.board_id.in_(board_ids)))
+    if db.query(AutomationRun.id).filter(AutomationRun.automation_id.in_(automation_ids), AutomationRun.status.in_(active)).first():
+        return True
+    chat_ids = [row.id for row in db.query(Chat.id).filter(Chat.project_id == project_id)]
+    if any(active_turn_registered(chat_id) for chat_id in chat_ids):
+        return True
     terminal = aliased(ChatTurnEvent)
     completed_turn = db.query(terminal.id).filter(
         terminal.chat_id == ChatTurnEvent.chat_id,
         terminal.turn_id == ChatTurnEvent.turn_id,
         terminal.event_type.in_(('turn_completed', 'turn_failed', 'turn_cancelled')),
     ).exists()
-    if db.query(ChatTurnEvent.id).filter(ChatTurnEvent.chat_id.in_(chat_ids),
-                                       ChatTurnEvent.status.in_(active), ~completed_turn).first():
-        return True
-    if db.query(AutoWorkflowRun.id).filter(or_(AutoWorkflowRun.board_id.in_(board_ids), AutoWorkflowRun.ticket_id.in_(ticket_ids)), AutoWorkflowRun.status.in_(active)).first():
-        return True
-    automation_ids = db.query(Automation.id).filter(or_(Automation.project_id == project_id, Automation.board_id.in_(board_ids)))
-    return bool(db.query(AutomationRun.id).filter(AutomationRun.automation_id.in_(automation_ids), AutomationRun.status.in_(active)).first())
+    # A persisted marker alone is not proof of live work. Keep its history.
+    for marker in db.query(ChatTurnEvent).filter(ChatTurnEvent.chat_id.in_(chat_ids),
+                                               ChatTurnEvent.status.in_(active), ~completed_turn):
+        marker.status = 'cancelled'
+    return False
 
 
 def remove_project(db, project_id, *, removal_id=None, source_name=None, local_folder_path=None):

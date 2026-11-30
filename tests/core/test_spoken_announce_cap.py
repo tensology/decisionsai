@@ -28,7 +28,7 @@ REPLY_668 = (
 
 def _announce(content: str, monkeypatch) -> list[str]:
     spoken: list[str] = []
-    monkeypatch.setattr(signals, "speak_text_directly_event_queue", lambda t: spoken.append(t) or True)
+    monkeypatch.setattr(signals, "speak_text_directly_event_queue", lambda t, **kwargs: spoken.append(t) or True)
     service = SimpleNamespace(
         _speaker_enabled=True,
         _is_telegram_request=False,

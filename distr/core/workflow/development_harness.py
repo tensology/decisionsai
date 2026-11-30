@@ -324,7 +324,9 @@ def _prompt_expects_project_change(prompt: str, *, autonomy_level: str) -> bool:
     # the retained Decisions automation memory ...") names bookkeeping outside the
     # project, not project work. Its "update" made every scheduled run change-expected,
     # so a clean run with no recorded test receipt was blocked as "Verification incomplete".
-    task = _RUN_CONTINUITY_PARAGRAPH.sub("\n\n", str(prompt or "").split('\n\nRetained proposal conversation evidence', 1)[0])
+    from distr.core.turn_runtime.verification import verification_instruction
+
+    task = _RUN_CONTINUITY_PARAGRAPH.sub("\n\n", verification_instruction(prompt))
     clean = re.sub(r"\s+", " ", task).strip().lower()
     if not clean or _audit_only_request(clean):
         return False
@@ -332,6 +334,12 @@ def _prompt_expects_project_change(prompt: str, *, autonomy_level: str) -> bool:
         return False
     # 2026-11-12 fluid1: "without editing any files, ..." is a question, not an implementation request.
     if re.search(r"\b(?:without|no)\s+(?:editing|changing|modifying|touching)\b", clean):
+        return False
+    # Scheduled catalog/pipeline jobs write data and do cleanup; that is not a
+    # project-code change unless the user asked to change the implementation.
+    if re.search(r"\b(?:catalog pipeline|on every run|scheduled (?:task|run|job))\b", clean) and not re.search(
+        r"\b(?:fix|implement|refactor|edit|change the (?:code|implementation|script|pipeline))\b", clean
+    ):
         return False
     return bool(
         re.search(
@@ -341,11 +349,20 @@ def _prompt_expects_project_change(prompt: str, *, autonomy_level: str) -> bool:
     )
 
 
-def _audit_only_request(prompt: str) -> bool:
+def _audit_only_request(prompt: str, *, bounded_automation: str | None = None) -> bool:
     """Scope the current instruction, never an old request in source/history."""
+    if str(bounded_automation or "").strip():
+        return False
     text = re.sub(r"\s+", " ", str(prompt or "").split('\n\nRetained proposal conversation evidence', 1)[0]).strip().lower()
     if re.search(r'\b(?:audit[ -]only|review[ -]only|strictly read[ -]only)\b', text):
         return True
+    # Operational work that starts with "Review" but then files tickets or takes
+    # action is not an audit-only / plan-locked turn.
+    if re.search(
+        r"\b(?:create|file|open|raise)\s+tickets?\b|\btriage\s+and\s+ticket\b",
+        text,
+    ):
+        return False
     if re.match(
         r"^(?:(?:please|can you|could you|ok)[, ]+)*"
         r"(?:fix|implement|build|add|change|deploy|update|edit|remove|replace|correct|revise|"
@@ -988,6 +1005,11 @@ def _update_execution(chat_id: int, *, job_id: str | None = None, expected_scope
         }:
             ticket.workflow_status = "completed" if next_status == "completed_noop" else next_status
         db.commit()
+    if publish_status or turn_response:
+        from distr.core.telegram_run_record import record_run_update
+        record_run_update(execution_session_id=execution.get("execution_session_id"),
+            run_id=execution.get("workflow_run_id"), event_type="thread_response" if turn_response else "thread_status",
+            status=execution.get("status"), summary=turn_response or changes.get("summary", ""))
     if publish_proposal_outcome:
         try:
             from distr.core.incoming.telegram_updates import queue_local_proposal_outcome
@@ -1988,7 +2010,10 @@ def _agent_instruction(chat_id: int, prompt: str, metadata: dict[str, Any], *, a
         if autonomy_level == "plan"
         else "Work as the active IDE coding agent. Inspect, edit, run checks, and continue until this request is genuinely handled or a user decision is required."
     )
-    if _audit_only_request(prompt) or metadata.get('work_mode') == 'audit':
+    bounded = str(metadata.get("bounded_automation") or "").strip()
+    if _audit_only_request(prompt, bounded_automation=bounded) or (
+        metadata.get('work_mode') == 'audit' and not bounded
+    ):
         mode_instruction = (
             "Audit-only mode. Inspect the existing work and return evidence and gaps. "
             "Do not edit files, repair defects, commit, push, deploy, send messages or start another engine. "
@@ -2345,11 +2370,6 @@ def _start_next_queued_instruction(chat_id: int, *, after_proactive: dict | None
             start_next_followup(chat_id, command_id, revision)
         except (ValueError, LookupError):
             logger.info("Follow-up %s remains queued for thread %s", command_id, chat_id)
-        else:
-            if source != "app_view":
-                from distr.core.workflow.development_control import resume_thread_time
-
-                resume_thread_time(chat_id)
         return
     skill_ids = command_metadata.get("skill_ids")
     composer = command_metadata.get("composer")
@@ -2359,18 +2379,15 @@ def _start_next_queued_instruction(chat_id: int, *, after_proactive: dict | None
         "use_playwright": isinstance(composer, dict) and bool(composer.get("use_playwright")),
         "dispatch_async": True,
     }
-    from distr.core.workflow.development_control import resume_thread_time
     if after_proactive is not None:
         from distr.core.workflow.queued_submissions import submission_metadata
 
         options["attachments"] = submission_metadata(chat_id, command_metadata)["attachments"]
         dispatch_development_prompt(int(chat_id), content, save_prompt=True, queued_followup=after_proactive, **options)
-        resume_thread_time(int(chat_id))
         return
     try:
         from distr.core.workflow.queued_submissions import record_submission_message
         record_submission_message(int(chat_id), command_id, content)
-        resume_thread_time(int(chat_id))
         dispatch_development_prompt(int(chat_id), content, **options)
     except Exception:
         with get_session() as db:
@@ -2442,29 +2459,47 @@ async def _run_execution(
     environment_receipts = EnvironmentReceipts()
     # 2026-11-12 agent-conversational: mid-task updates lead with a monotonic percent.
     mid_task_progress: dict[str, int] = {}
-    audit_only = _audit_only_request(prompt) or development_execution_state(chat_id).get('work_mode') == 'audit'
+    bounded = str(
+        assessment.get("bounded_automation")
+        or adapter_options.get("bounded_automation")
+        or ""
+    ).strip()
+    if bounded:
+        metadata = {**metadata, "bounded_automation": bounded}
+        runtime_metadata["bounded_automation"] = bounded
+        adapter_options["bounded_automation"] = bounded
+    audit_only = _audit_only_request(prompt, bounded_automation=bounded) or (
+        not bounded
+        and development_execution_state(chat_id).get('work_mode') == 'audit'
+        and str(prompt or "").strip().lower().rstrip('.!') in {'continue', 'carry on', 'go on', 'yes', 'ok'}
+    )
     metadata = {**metadata, 'work_mode': 'audit' if audit_only else 'implementation'}
     runtime_metadata['work_mode'] = 'audit' if audit_only else 'implementation'
     adapter_options['work_mode'] = runtime_metadata['work_mode']
     expected_scope = development_scope_identity(project.id, metadata, chat_id=chat_id)
     runtime_started = False
     scope_changed = False
+    worker_started = ticket_id is None
 
     def on_event(event: TurnEvent) -> None:
-        nonlocal scope_changed
+        nonlocal scope_changed, worker_started
+        if (event.details.get("type") == "execution_started" and event.execution_session_id
+                and (event.details.get("pid") or event.details.get("native_session"))
+                and event.details.get("timer_running")):
+            worker_started = True
         if scope_changed:
             return
         summary = str(event.summary or "Working")[:1000]
         try:
             state = _update_execution(
-                chat_id, job_id=job_id, runtime_scope=expected_scope, status="running",
+                chat_id, job_id=job_id, runtime_scope=expected_scope, status="running" if worker_started else "initializing",
                 runtime_id=event.runtime_id, execution_session_id=event.execution_session_id,
                 output_delta=str(event.output_delta or ""), activity=summary, activity_status=event.status.value,
             )
         except DevelopmentScopeChanged:
             scope_changed = True
             return
-        if state.get("job_id") != job_id or state.get("status") != "running":
+        if not worker_started or state.get("job_id") != job_id or state.get("status") != "running":
             return
         verification_receipts.observe(event)
         try:
@@ -2617,7 +2652,11 @@ async def _run_execution(
                 ),
                 "untrusted_external_input": assessment.get("operational_state") == "external_untrusted",
                 "use_playwright": bool(use_playwright),
-                "change_expected": _prompt_expects_project_change(prompt, autonomy_level=autonomy_level),
+                "change_expected": (
+                    False
+                    if assessment.get("bounded_automation")
+                    else _prompt_expects_project_change(prompt, autonomy_level=autonomy_level)
+                ),
                 **(recovery or {}),
             },
         )
@@ -2813,13 +2852,12 @@ async def _run_execution(
         verification = verification_receipts.report()
         from distr.core.conversational_progress import verification_can_be_skipped
 
-        if verification_can_be_skipped(verification):
+        if verification_can_be_skipped(verification) and not change_expected and not audit_only:
             verification = {
                 **verification,
                 "status": "skipped",
                 "skipped_reason": (
-                    "Checks were skipped because none applied in this project "
-                    "(no test or build tooling ran, and the browser check is off or unused)."
+                    "No checks were required for this request, and no checks ran."
                 ),
             }
         if (success and not waiting
@@ -3308,8 +3346,11 @@ def dispatch_development_prompt(
             autonomy_level = "plan"
         attachments = [*(attachments or []), *(previous.get("recovery_attachments") or [])]
         use_playwright = use_playwright or bool(previous.get("recovery_use_playwright"))
-    audit_only = _audit_only_request(clean) or (
-        previous_mode == 'audit' and clean.strip().lower().rstrip('.!') in {'continue', 'carry on', 'go on', 'yes', 'ok'}
+    bounded = str((routing_assessment or {}).get("bounded_automation") or "").strip()
+    audit_only = _audit_only_request(clean, bounded_automation=bounded) or (
+        previous_mode == 'audit'
+        and not bounded
+        and clean.strip().lower().rstrip('.!') in {'continue', 'carry on', 'go on', 'yes', 'ok'}
     )
     if audit_only:
         autonomy_level = 'plan'
@@ -3443,8 +3484,8 @@ def dispatch_development_prompt(
             int(chat_id),
             "development_agent",
             turn_id=turn_id,
-            title="Working",
-            summary="Starting the development agent.",
+            title="Queued",
+            summary="Queued, waiting on the execution session and timer.",
             metadata={"source": "development", "job_id": job_id},
         )
         kwargs = {
@@ -3536,7 +3577,7 @@ def stop_development_execution(chat_id: int, *, expected_session_id: int | None 
 
         stopped = bool(
             exact_development_stop_target(state) == {"workflow_run_id": expected_workflow_run_id}
-            and cancel_run(expected_workflow_run_id, workflow_id=state["workflow_id"], expected_chat_id=chat_id)
+            and cancel_run(expected_workflow_run_id, workflow_id=state["workflow_id"], expected_chat_id=chat_id, cancel_source="operator")
         )
         return {"stopped": stopped, "stop_requested": stopped}
     if expected_turn_id is not None:
@@ -3585,7 +3626,7 @@ def stop_development_execution(chat_id: int, *, expected_session_id: int | None 
             )
             run_ids = [int(row.id) for row in active_runs]
         for run_id in run_ids:
-            cancelled_workflow = cancel_run(run_id) or cancelled_workflow
+            cancelled_workflow = cancel_run(run_id, cancel_source="operator") or cancelled_workflow
     except Exception:
         pass
 

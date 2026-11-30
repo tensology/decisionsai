@@ -121,6 +121,8 @@ class FastActionDetector:
 
         # Action patterns - ordered by specificity (most specific first)
         self.action_patterns = [
+            (re.compile(r"^(?:snippet from what['’]s selected|make (?:this|that|the selection) a snippet|turn (?:this|that|the selection|the clipboard) into a snippet|save (?:this|the selection) as a snippet)[.!?]*$", re.IGNORECASE),
+             ActionType.CLIPBOARD_GET, "clipboard_action", {"action": "snippet", "text": "__ORIGINAL_TEXT__"}, False, "tts"),
             # Common speech-to-text rendering of "It's in my clipboard".
             (re.compile(r"\b(?:it|that|this)(?:'s|\s+is)?\s+in\s+(?:my|the)\s+(?:clip\s*board|club\s+board)\b", re.IGNORECASE),
              ActionType.CLIPBOARD_GET, "clipboard_action", {"action": "get"}, False, "llm_response"),

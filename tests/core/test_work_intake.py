@@ -807,6 +807,7 @@ def test_dangling_project_board_is_repaired_instead_of_using_unrelated_active_bo
             source="telegram",
             user_text="Make the green button black",
             project_hint="Ember & Crust Pizza House",
+            metadata={"source_turn_id": "fixture-turn"},
         ))
 
     session = factory()

@@ -117,6 +117,11 @@ def _persist_screenshot(screenshot_path: str, prefix: str = "screenshot") -> Opt
         ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         dest = persistent_dir / f"{prefix}_{ts}.png"
         shutil.copy2(screenshot_path, dest)
+        try:
+            from distr.core.kanban.capture_evidence import record_active_capture
+            record_active_capture(dest, source="screenshot_analyzer")
+        except Exception:
+            logger.debug("Screenshot has no complete canonical validation provenance.")
         logger.debug(f"Persisted screenshot: {dest}")
         return str(dest)
     except Exception as e:

@@ -1,6 +1,6 @@
-"""Live browser acceptance for the durable multi-stage Chat turn panel.
+"""Browser acceptance against an explicitly configured disposable Chat server.
 
-Run with DecisionsAI listening on 127.0.0.1:8765:
+Set CHAT_E2E_BASE_URL and CHAT_E2E_DB_PATH to that server's temporary database:
   rtk pytest -m e2e_playwright tests/chat/test_chat_turn_browser_e2e.py -q
 """
 
@@ -22,13 +22,12 @@ from distr.core.db import Chat, ChatTurnEvent
 
 
 pytestmark = pytest.mark.e2e_playwright
-BASE_URL = os.environ.get("CHAT_E2E_BASE_URL", "http://127.0.0.1:8765").rstrip("/")
-RUNTIME_DB_PATH = Path(
-    os.environ.get(
-        "CHAT_E2E_DB_PATH",
-        str(Path(__file__).resolve().parents[2] / "db" / "settings.db"),
-    )
-).expanduser()
+if not os.environ.get("CHAT_E2E_BASE_URL") or not os.environ.get("CHAT_E2E_DB_PATH"):
+    pytest.skip("requires an explicit disposable Chat server and database", allow_module_level=True)
+BASE_URL = os.environ["CHAT_E2E_BASE_URL"].rstrip("/")
+if BASE_URL in {"http://127.0.0.1:8765", "http://localhost:8765"}:
+    pytest.fail("Chat acceptance must use a disposable server, not the live Decisions port")
+RUNTIME_DB_PATH = Path(os.environ["CHAT_E2E_DB_PATH"]).expanduser()
 _runtime_engine = create_engine(
     f"sqlite:///{RUNTIME_DB_PATH}",
     connect_args={"check_same_thread": False, "timeout": 10},
@@ -38,12 +37,7 @@ _RuntimeSession = sessionmaker(bind=_runtime_engine, expire_on_commit=False)
 
 @contextmanager
 def _runtime_session():
-    """Use the database read by the already-running desktop app.
-
-    The root pytest configuration intentionally redirects normal imports to an
-    isolated temporary database.  This acceptance test drives the live server,
-    so its fixture data must live beside that server instead.
-    """
+    """Use the temporary database read by the disposable acceptance server."""
     session = _RuntimeSession()
     try:
         yield session

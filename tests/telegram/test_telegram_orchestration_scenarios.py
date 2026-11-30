@@ -105,7 +105,8 @@ def world(monkeypatch):
 
 def _telegram(text: str, *, voice: bool = False) -> WorkIntake:
     return WorkIntake(source="telegram", user_text="" if voice else text, transcript=text if voice else "",
-                      source_user_id="paul", source_thread_id="paul")
+                      source_user_id="paul", source_thread_id="paul",
+                      metadata={"source_turn_id": "fixture-telegram-turn"})
 
 
 def _tickets(world):
@@ -197,8 +198,17 @@ def test_unnamed_or_unknown_project_asks_instead_of_guessing(world, text):
     assert world["started"] == []
 
 
-def test_two_projects_named_asks_with_the_real_options(world):
+def test_two_projects_named_directed_project_wins(world):
     decision = OrchestratorIntakeService().ingest(_telegram("fix the trading hours banner on Merrypak"))
+    assert decision.action in {WorkIntakeAction.RUN_WORKFLOW, WorkIntakeAction.CREATE_TICKET}
+    assert decision.status == "ticket_created"
+    assert decision.project_id == world["ids"]["Merrypak"]
+    assert decision.ticket_id is not None
+    assert world["started"] == [(decision.ticket_id, world["ids"]["Merrypak"])]
+
+
+def test_two_projects_named_asks_with_the_real_options(world):
+    decision = OrchestratorIntakeService().ingest(_telegram("fix Merrypak and Trading hours banners"))
     assert decision.action == WorkIntakeAction.ASK_MISSING_INFO
     assert "Merrypak" in decision.response_text and "Trading" in decision.response_text
     assert _tickets(world) == []

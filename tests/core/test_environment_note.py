@@ -120,8 +120,12 @@ def test_dispatch_stores_environment_note_with_the_run(tmp_path, monkeypatch):
     _django_project(root)
     subprocess.run(["git", "init", "-b", "main", str(root)], check=True, capture_output=True)
     subprocess.run(["git", "-C", str(root), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.com",
-                    "commit", "-m", "baseline"], check=True, capture_output=True)
+    tree = subprocess.run(["git", "-C", str(root), "write-tree"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+    head = subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                           "commit-tree", tree, "-m", "baseline"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(root), "update-ref", "HEAD", head], check=True)
     with get_session() as db:
         project = db.query(Project).first()
         project.notes = "Project type: support\nRefresh command: ./load_latest_db.sh"

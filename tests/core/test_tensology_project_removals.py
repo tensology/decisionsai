@@ -25,6 +25,7 @@ def isolated(monkeypatch):
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine)
     monkeypatch.setattr(removals, '_last_attempt', float('-inf'))
+    monkeypatch.setattr('distr.core.turn_runtime.service.active_turn_registered', lambda _: False)
     monkeypatch.setattr('distr.core.project_cli_backends.live_sessions.any_live_session_running', lambda _: False)
     monkeypatch.setattr('distr.core.terminals.thread_terminal.project_terminal_sessions', lambda _: [])
     with sessions() as db:
@@ -81,9 +82,13 @@ def test_removal_preserves_history_and_files_with_real_foreign_keys(isolated, tm
     assert path.read_text() == 'keep'
 
 
-@pytest.mark.parametrize('kind', ['execution', 'timer', 'work_timer', 'live'])
+@pytest.mark.parametrize('kind', ['execution', 'timer', 'work_timer', 'live', 'terminal', 'runtime', 'workflow', 'automation'])
 def test_busy_defers_without_ack_and_keeps_scope(isolated, monkeypatch, kind):
     with isolated() as db:
+        db.add(Chat(id=99, project_id=1))
+        db.flush()
+        db.add(ChatTurnEvent(chat_id=99, turn_id=99, sequence=1, event_id='live',
+                             event_type='turn_started', status='running'))
         if kind == 'execution':
             db.add(ProjectExecutionSession(project_id=1, status='running'))
         elif kind == 'timer':
@@ -92,6 +97,21 @@ def test_busy_defers_without_ack_and_keeps_scope(isolated, monkeypatch, kind):
             db.add(Chat(id=100, project_id=1))
             db.flush()
             db.add(DevelopmentWorkItem(chat_id=100, identity_key='timed', project_id=1, time_started_at=datetime.now()))
+        elif kind == 'terminal':
+            monkeypatch.setattr('distr.core.terminals.thread_terminal.project_terminal_sessions', lambda _: ['live'])
+        elif kind == 'runtime':
+            from distr.core.db.orchestrator import ProjectRuntimeSession
+            db.add(ProjectRuntimeSession(project_id=1, terminal_id='fixture', status='running'))
+        elif kind == 'workflow':
+            from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
+            db.add(AutoWorkflow(id=100, name='Fixture'))
+            db.flush()
+            db.add(AutoWorkflowRun(workflow_id=100, board_id=10, status='running'))
+        elif kind == 'automation':
+            from distr.core.db.automation import Automation, AutomationRun
+            db.add(Automation(id=100, project_id=1, name='Fixture'))
+            db.flush()
+            db.add(AutomationRun(automation_id=100, status='running'))
         else:
             monkeypatch.setattr('distr.core.project_cli_backends.live_sessions.any_live_session_running', lambda _: True)
         db.commit()
@@ -102,6 +122,7 @@ def test_busy_defers_without_ack_and_keeps_scope(isolated, monkeypatch, kind):
     assert result['removals'][0]['status'] == 'deferred'
     client.post.assert_not_called()
     with isolated() as db:
+        assert db.query(ChatTurnEvent).one().status == 'running'
         assert db.get(Project, 1).deleted_at is None
         assert db.get(KanbanTicket, 30) is not None
 
@@ -209,7 +230,8 @@ def test_completed_chat_turn_does_not_leave_project_permanently_busy(isolated):
         assert db.query(ChatTurnEvent).count() == 2
 
 
-def test_unfinished_chat_turn_and_shared_board_fail_closed(isolated):
+def test_unfinished_chat_turn_and_shared_board_fail_closed(isolated, monkeypatch):
+    monkeypatch.setattr('distr.core.turn_runtime.service.active_turn_registered', lambda chat_id: chat_id == 100)
     with isolated() as db:
         db.add(Chat(id=100,project_id=1))
         db.flush()
@@ -293,3 +315,22 @@ def test_removal_preserves_exact_retained_chronology_including_legacy_execution_
         execution = db.get(ProjectExecutionSession,102)
         assert execution.completed_at is None
         assert (execution.updated_at-execution.started_at).total_seconds() == 1800
+
+
+@pytest.mark.parametrize('status', ['queued', 'running', 'waiting', 'pending', 'paused'])
+@pytest.mark.parametrize('event_type', ['turn_started', 'execution_started'])
+def test_stale_active_marker_is_reaped_without_deleting_history(isolated, status, event_type):
+    with isolated() as db:
+        db.add(Chat(id=100, project_id=1, title='Retained conversation'))
+        db.flush()
+        marker = ChatTurnEvent(chat_id=100, turn_id=100, sequence=1, event_id='stale',
+                               event_type=event_type, status=status)
+        db.add(marker)
+        db.commit()
+        marker_id = marker.id
+        removals.remove_project(db, 1)
+        db.commit()
+        assert db.get(Project, 1).deleted_at is not None
+        assert db.get(Chat, 100).title == 'Retained conversation'
+        assert db.query(ChatTurnEvent).count() == 1
+        assert db.get(ChatTurnEvent, marker_id).status == 'cancelled'

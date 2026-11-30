@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 import distr.core.db.orchestrator  # noqa: F401
@@ -26,6 +27,12 @@ from tests.core.workflow_e2e_harness import (
 import pytest
 
 pytestmark = pytest.mark.slow
+
+
+@pytest.fixture(autouse=True)
+def isolate_queue_storage_and_closeout(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *a, **kw: None)
 
 
 def _seed_two_queued_tickets(factory, tmp_path, workflow_id: int) -> dict:
@@ -84,6 +91,9 @@ def _seed_two_queued_tickets(factory, tmp_path, workflow_id: int) -> dict:
             workflow_queue_position=2,
             position=0,
         )
+        from distr.core.work_intake.service import record_ticket_request
+        for ticket in (ticket_a, ticket_b):
+            record_ticket_request(ticket, f"Implement {ticket.title}", f"fixture-turn:{ticket.workflow_queue_position}")
         session.add(ticket_a)
         session.add(ticket_b)
         session.add(unrelated_ticket)

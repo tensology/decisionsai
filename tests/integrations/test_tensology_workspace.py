@@ -245,6 +245,7 @@ def test_tensology_thread_uses_shared_scope_routing_and_quality_contract():
     }
     path, body = post.call_args.args
     assert path == "workflows/studio/tasks"
+    assert body["title"] == "Local Model Smoke TEST-001 - Improve the responsive settings form"
     assert body["workflow_id"] is None
     assert body["routing_assessment"]["proposal_scope"]["title"] == ticket["title"]
     assert body["ticket_id"] == 91

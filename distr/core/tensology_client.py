@@ -227,6 +227,36 @@ class TensologyClient:
             approved=approved,
         )
 
+    def release_dead_ticket_thread(self, ticket_id: int, dead_thread_id: str | int) -> Any:
+        """Explicitly attest that this claim's thread is dead or closed; never start work."""
+        dead_id = str(dead_thread_id or '').strip()
+        if not dead_id or len(dead_id) > 120:
+            raise ValueError('A dead or closed thread ID is required.')
+        return self.patch(
+            f'tickets/{int(ticket_id)}/execution',
+            {'thread_id': '', 'replace_dead_thread_id': dead_id},
+            idempotency_key=f'tensology-ticket-{int(ticket_id)}-release-dead-{dead_id}',
+        )
+
+    def claim_ticket_thread(self, ticket_id: int, thread_id: str | int, *,
+                            decisions_project_id: str | int,
+                            replace_dead_thread_id: str | int | None = None) -> Any:
+        """Claim a thread without starting it, optionally attesting the old thread is dead."""
+        new_id = str(thread_id or '').strip()
+        if not new_id or len(new_id) > 120:
+            raise ValueError('A new thread ID is required.')
+        body = {'thread_id': new_id, 'decisions_project_id': str(decisions_project_id), 'status': 'queued'}
+        dead_id = None
+        if replace_dead_thread_id is not None:
+            dead_id = str(replace_dead_thread_id or '').strip()
+            if not dead_id or len(dead_id) > 120 or dead_id == new_id:
+                raise ValueError('A different dead or closed thread ID is required.')
+            body['replace_dead_thread_id'] = dead_id
+        return self.post(
+            f'tickets/{int(ticket_id)}/execution', body,
+            idempotency_key=f'tensology-ticket-{int(ticket_id)}-claim-{new_id}-from-{dead_id or "unclaimed"}',
+        )
+
     def delete(self, path: str) -> Any:
         return self._request("DELETE", path)
 
@@ -1152,6 +1182,19 @@ def _ensure_tensology_kanban_ticket(
         return int(mirrored.id)
 
 
+def _imported_development_thread_title(ticket: dict[str, Any], project: dict[str, Any]) -> str:
+    """Imported Development threads start with the project, then reference and title."""
+    project_name = str(project.get("name") or ticket.get("project_name") or "").strip()
+    reference = str(ticket.get("reference") or "").strip()
+    title = str(ticket.get("title") or "").strip()
+    if reference and title.startswith(reference):
+        title = title[len(reference):].lstrip(" -–—:")
+    head = " ".join(part for part in (project_name, reference) if part)
+    if head and title:
+        return f"{head} - {title}"
+    return head or title or "Ticket"
+
+
 def _create_tensology_thread(ticket: dict[str, Any], project: dict[str, Any]) -> tuple[int, dict[str, str]]:
     from distr.core.workflow.execution_mode import proposal_execution_scope, choose_proposal_execution_mode
 
@@ -1184,7 +1227,7 @@ def _create_tensology_thread(ticket: dict[str, Any], project: dict[str, Any]) ->
             "prompt": prompt,
             "attachments": attachments,
             "incoming_source_context": source_context or None,
-            "title": f"{ticket.get('reference')} - {ticket.get('title')}",
+            "title": _imported_development_thread_title(ticket, project),
             "project_id": project["id"],
             "workflow_id": None,
             "ticket_id": mirrored_ticket_id,

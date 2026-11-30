@@ -778,6 +778,10 @@ def test_approved_draft_executes_steps_and_records_result_on_the_same_turn(tmp_p
     factory = _factory(tmp_path)
     ids = _seed_work_signal(factory, tmp_path)
     provider = lambda: _session_ctx(factory)
+    # Nested telemetry writes contend with this fixture's SQLite routing transaction.
+    monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", lambda **_: None)
+    # This test proves step/turn continuity; independent packet validation has its own fixtures.
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *a, **kw: None)
     monkeypatch.setattr(proactive, "get_session", provider)
     monkeypatch.setattr(draft_launch, "get_session", provider)
     monkeypatch.setattr("distr.core.chat_turns.get_session", provider)

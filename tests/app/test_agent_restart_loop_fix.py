@@ -241,12 +241,12 @@ def test_only_one_slow_retry_cycle_is_scheduled(clock):
 def qt_app():
     from PyQt6 import QtCore
     assert not getattr(QtCore, '_decisions_stub', False), 'These checks require real Qt'
-    # A GUI-capable app (offscreen): a bare QCoreApplication outlives this module and
-    # later QPixmap/QImage tests (gui/test_animation_async) then render black frames.
+    # Later widget tests reuse this singleton; QGuiApplication cannot host QWidget.
     import os
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtGui
-    app = QtCore.QCoreApplication.instance() or QtGui.QGuiApplication([])
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PyQt6.QtWidgets import QApplication
+    app = QtCore.QCoreApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
     yield app
 
 

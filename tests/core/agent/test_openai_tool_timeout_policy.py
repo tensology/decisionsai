@@ -25,7 +25,7 @@ def test_pi_tool_has_cold_start_safe_fallback(monkeypatch):
 
     assert OpenAICompatibleLLMService._tool_execution_timeout_seconds(
         "pi_agent", {}
-    ) == 900.0
+    ) == 1800.0
 
 
 def test_ticket_decomposition_cannot_create_desktop_action():

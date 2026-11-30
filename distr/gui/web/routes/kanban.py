@@ -1837,6 +1837,7 @@ class TicketUpdate(BaseModel):
     source_contact: Optional[str] = None
     source_url: Optional[str] = None
     source_label: Optional[str] = None
+    context_notes: Optional[str] = None
 
 class TicketMove(BaseModel):
     lane_id: int
@@ -4001,7 +4002,16 @@ def create_routes():
     # ── Tickets ──
 
     @router.post("/tickets/tickets")
-    async def create_ticket(payload: TicketCreate):
+    async def create_ticket(payload: TicketCreate, request: Request = None):
+        from distr.core.kanban.lane_history import request_is_browser_ui
+        human_ui = request_is_browser_ui(request)
+        source = {}
+        if not human_ui:
+            from distr.core.work_intake.service import current_request_source, request_precondition_error
+            source = current_request_source(payload.source_chat_id) if payload.source_chat_id else {}
+            error = request_precondition_error(source.get("source_request_quote"), source.get("source_turn_id"))
+            if error:
+                raise HTTPException(409, error)
         with get_session() as s:
             lane = orm_get_by_id(s, KanbanLane,payload.lane_id)
             if not lane:
@@ -4014,18 +4024,27 @@ def create_routes():
                 payload.description or "",
                 requested=payload.complexity,
             )
+            from distr.core.project_routing import infer_ticket_project
+            routing = infer_ticket_project(s, f"{payload.title}\n{payload.description or ''}",
+                source_chat_id=payload.source_chat_id,
+                current_project_id=board.default_project_id if board else None)
             ticket = KanbanTicket(
                 lane_id=payload.lane_id, title=payload.title,
                 description=payload.description or "", priority=payload.priority or "medium",
                 complexity=complexity,
                 position=max_pos + 1,
                 linked_workflow_id=None,
-                linked_project_id=board.default_project_id if board else None,
+                linked_project_id=routing["project_id"],
                 linked_snippet_id=board.default_snippet_id if board else None,
                 linked_action_id=board.default_action_id if board else None,
                 source_chat_id=payload.source_chat_id,
             )
             _apply_ticket_source_fields(ticket, payload)
+            from distr.core.work_intake.service import record_ticket_request, record_ui_ticket_request
+            if human_ui:
+                record_ui_ticket_request(ticket, "/tickets/tickets")
+            else:
+                record_ticket_request(ticket, source["source_request_quote"], source["source_turn_id"])
             s.add(ticket)
             s.flush()
             try:
@@ -4049,7 +4068,7 @@ def create_routes():
                 hook_ensure_workspace("tickets", ticket.id, reason="create_ticket")
             except Exception:
                 pass
-            return JSONResponse({"success": True, "id": ticket.id, "lane_id": ticket.lane_id})
+            return JSONResponse({"success": True, "id": ticket.id, "lane_id": ticket.lane_id, "project_routing": routing})
 
     @router.get("/tickets/boards/{board_id}/tickets/{ticket_id}/development-thread")
     async def get_ticket_development_thread(board_id: int, ticket_id: int, expected_chat_id: int | None = None):
@@ -4632,7 +4651,7 @@ def create_routes():
                     try:
                         require_validation_lane(t.id, new_lane.name, previous_lane=old_name,
                                                 board_id=old_lane.board_id if old_lane else None,
-                                                project_id=t.linked_project_id)
+                                                project_id=t.linked_project_id, ticket=t)
                     except ValidationBlocked as exc:
                         raise HTTPException(409, str(exc)) from exc
                     record_lane_change(
@@ -4779,7 +4798,7 @@ def create_routes():
             if old_lane_id != payload.lane_id:
                 try:
                     require_validation_lane(t.id, new_lane_name, previous_lane=old_lane_name,
-                                            board_id=source_board_id, project_id=t.linked_project_id)
+                                            board_id=source_board_id, project_id=t.linked_project_id, ticket=t)
                 except ValidationBlocked as exc:
                     raise HTTPException(409, str(exc)) from exc
                 notify_ctx = {
@@ -6435,9 +6454,19 @@ source: kanban_ticket_{t.id}
     # ── Send ticket to CLI ──
 
     @router.post("/tickets/tickets/{ticket_id}/spawn-workflow")
-    async def spawn_workflow_for_ticket_route(ticket_id: int, payload: SpawnWorkflowForTicketRequest):
+    async def spawn_workflow_for_ticket_route(ticket_id: int, payload: SpawnWorkflowForTicketRequest, request: Request = None):
         """Create a workflow (preset or explicit steps), link ticket, optionally start run."""
         from distr.core.workflow.spawn_workflow import spawn_workflow_for_ticket
+
+        from distr.core.kanban.lane_history import request_is_browser_ui
+        if payload.start_run and request_is_browser_ui(request):
+            with get_session() as s:
+                ticket = s.get(KanbanTicket, ticket_id)
+                if ticket is None:
+                    raise HTTPException(404, "Ticket not found")
+                from distr.core.work_intake.service import record_ui_ticket_request
+                record_ui_ticket_request(ticket, "/tickets/tickets/{ticket_id}/spawn-workflow")
+                s.commit()
 
         result = spawn_workflow_for_ticket(
             ticket_id,
@@ -6456,7 +6485,7 @@ source: kanban_ticket_{t.id}
         return JSONResponse(result)
 
     @router.post("/tickets/tickets/{ticket_id}/send-to-workflow")
-    async def send_ticket_to_workflow(ticket_id: int, payload: SendToWorkflowRequest):
+    async def send_ticket_to_workflow(ticket_id: int, payload: SendToWorkflowRequest, request: Request = None):
         """Start the selected/default workflow for a ticket."""
         from distr.core.workflow.work_dispatch import dispatch_work_item
 
@@ -6469,6 +6498,11 @@ source: kanban_ticket_{t.id}
             t = orm_get_by_id(s, KanbanTicket, ticket_id)
             if not t:
                 raise HTTPException(404, "Ticket not found")
+
+            from distr.core.kanban.lane_history import request_is_browser_ui
+            if request_is_browser_ui(request):
+                from distr.core.work_intake.service import record_ui_ticket_request
+                record_ui_ticket_request(t, "/tickets/tickets/{ticket_id}/send-to-workflow")
 
             lane = orm_get_by_id(s, KanbanLane, t.lane_id) if t.lane_id else None
             board = orm_get_by_id(s, KanbanBoard, lane.board_id) if lane else None
@@ -6484,7 +6518,11 @@ source: kanban_ticket_{t.id}
                 t.linked_workflow_id = payload.workflow_id
                 s.flush()
 
-            project_id_value = t.linked_project_id or (board.default_project_id if board else None)
+            from distr.core.project_routing import infer_ticket_project
+            routing = infer_ticket_project(s, f"{t.title}\n{t.description or ''}",
+                source_chat_id=t.source_chat_id,
+                current_project_id=t.linked_project_id or (board.default_project_id if board else None))
+            project_id_value = t.linked_project_id or routing["project_id"]
             project_name_value = None
             project_folder_value = None
             execution_route = {}
@@ -6518,6 +6556,7 @@ source: kanban_ticket_{t.id}
 
             run_metadata = {
                 "source_type": "ticket_send_to_workflow",
+                "project_routing": routing,
                 "board_id": board_id_value,
                 "board_name": board_name_value,
                 "ticket_id": t.id,
@@ -6562,6 +6601,7 @@ source: kanban_ticket_{t.id}
         return JSONResponse({
             "success": True,
             "message": f"Ticket #{ticket_id} sent to workflow.",
+            "project_routing": routing,
             "workflow_id": workflow_id,
             "run_id": run_result.get("run_id"),
             "chat_id": int(run_result["chat_id"]),
@@ -6700,7 +6740,7 @@ source: kanban_ticket_{t.id}
             })
 
     @router.post("/tickets/tickets/{ticket_id}/send-to-cli")
-    async def send_ticket_to_cli(ticket_id: int, payload: Optional[SendToCliRequest] = None):
+    async def send_ticket_to_cli(ticket_id: int, payload: Optional[SendToCliRequest] = None, request: Request = None):
         """Send a ticket's instruction to the selected project coding backend."""
 
         payload = payload or SendToCliRequest()
@@ -6712,6 +6752,11 @@ source: kanban_ticket_{t.id}
             except PlanPrerequisiteError as exc:
                 return JSONResponse({'success':False, 'status':'blocked', 'error':str(exc), 'detail':str(exc)}, status_code=409)
             ctx = _resolve_ticket_cli_context(s, ticket_id)
+            from distr.core.kanban.lane_history import request_is_browser_ui
+            if request_is_browser_ui(request):
+                from distr.core.work_intake.service import record_ui_ticket_request
+                record_ui_ticket_request(ctx["ticket"], "/tickets/tickets/{ticket_id}/send-to-cli")
+                s.commit()
             title = ctx["title"]
             tid = ctx["ticket_id"]
             project_id = ctx["project_id"]

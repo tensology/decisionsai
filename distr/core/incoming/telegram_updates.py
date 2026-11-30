@@ -274,9 +274,21 @@ def queue_execution_update(ticket, chat_id, execution, status):
                             _recipient_id(metadata.get("approval_telegram_chat_id")))
 
 
+def _execution_header(ticket):
+    """Project, reference and title, e.g. 'Merrypak PROJ-175-152: Fix missing CAPTCHA'."""
+    project = str(ticket.get("project_name") or "Project").strip()
+    reference = str(ticket.get("reference") or "").strip()
+    title = str(ticket.get("title") or "").strip()
+    if reference and title.startswith(reference):
+        title = title[len(reference):].lstrip(" -–—:")
+    head = " ".join(part for part in (project, reference) if part)
+    if head and title:
+        return f"{head}: {title}"
+    return head or title or "Ticket"
+
+
 def _execution_update_text(ticket, execution, status):
-    header = f"{ticket.get('project_name') or 'Project'}: {ticket.get('reference') or ticket.get('title') or 'Ticket'}"
-    message = f"{header}\n{_STAGES[status]}."
+    message = f"{_execution_header(ticket)}\n{_STAGES[status]}."
     if status in {"done", "failed", "blocked"}:
         packet = execution.get("output_packet")
         packet = packet if isinstance(packet, dict) else {}

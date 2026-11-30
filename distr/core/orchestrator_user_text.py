@@ -295,6 +295,7 @@ def humanize_orchestrator_update(
     *,
     spoken: bool = False,
     drop_throwaway: bool = False,
+    terminal_receipt: dict | None = None,
 ) -> str:
     """Return a conversational update, or '' if the update should be dropped.
 
@@ -307,6 +308,13 @@ def humanize_orchestrator_update(
         return ""
     if (spoken or drop_throwaway) and _is_throwaway(raw):
         return ""
+    if terminal_receipt is not None:
+        status = str(terminal_receipt.get("status") or "").lower()
+        if status == "cancelled":
+            source = terminal_receipt.get("cancel_source") or "unknown"
+            return f"The workflow was cancelled ({'source unknown' if source == 'unknown' else source})."
+        if status not in {"completed", "succeeded"}:
+            return "The workflow failed." if status == "failed" else "The workflow stopped incomplete."
     human = _rewrite_templates(raw)
     human = _strip_machinery(human)
     if (spoken or drop_throwaway) and _is_throwaway(human):

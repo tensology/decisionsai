@@ -8,8 +8,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import sys
-import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -22,13 +20,7 @@ from sqlalchemy.orm import sessionmaker
 _ROOT = Path(__file__).resolve().parents[2]
 
 
-def _stub_package(name: str, path: Path) -> None:
-    if name in sys.modules:
-        return
-    module = types.ModuleType(name)
-    module.__path__ = [str(path)]
-    module.__package__ = name
-    sys.modules[name] = module
+from tests.package_stubs import stub_package as _stub_package
 
 
 # The web package imports the full GUI server. The ledger route does not need that.

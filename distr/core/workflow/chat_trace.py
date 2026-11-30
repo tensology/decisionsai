@@ -158,6 +158,13 @@ def record_chat_workflow_event(
             if isinstance(agent_activity, dict) and agent_activity:
                 payload["agent_activity"] = agent_activity
 
+            terminal_receipt = {"status": status}
+            if run_id is not None and event_type in {"run_completed", "run_failed"}:
+                from distr.core.db.workflow import AutoWorkflowRun
+                run = db.get(AutoWorkflowRun, int(run_id))
+                if run is not None:
+                    data = _load_params(run.run_data)
+                    terminal_receipt = data.get("terminal_receipt") or {"status": run.status, "cancel_source": data.get("cancel_source")}
             params = _load_params(chat.params)
             events = params.get("workflow_events")
             if not isinstance(events, list):
@@ -184,7 +191,8 @@ def record_chat_workflow_event(
 
                 ChatService.append_assistant_notice(
                     resolved_chat_id,
-                    humanize_orchestrator_update(visible_milestones[event_type]),
+                    humanize_orchestrator_update(visible_milestones[event_type],
+                        terminal_receipt=terminal_receipt if event_type in {"run_completed", "run_failed"} else None),
                     hidden=True,
                 )
             except Exception:
@@ -275,6 +283,8 @@ def record_workflow_chat_event(
     limit: int = 300,
 ) -> Optional[Dict[str, Any]]:
     """Append a workflow event to the owning chat timeline."""
+    from distr.core.telegram_run_record import record_run_update
+    record_run_update(run_id=run_id, event_type=event_type, status=status, summary=summary or "")
     try:
         from distr.core.db import get_session
         from distr.core.db.workflow import AutoWorkflowRun

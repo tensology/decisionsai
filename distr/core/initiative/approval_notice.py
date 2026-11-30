@@ -8,8 +8,8 @@ One place for three things the orchestrator used to do badly:
 * ask on the active surface (remote app, else Telegram, else desktop), nudging once;
 * answer an approve / decline said on any surface for the one pending approval, and update the others.
 
-The Telegram card and the Tensology Incoming copy always exist for the record; this module only decides who is
-told, and in what words.
+The proposal delivery ledger records the Telegram card and Tensology Incoming copy; this module decides who
+is told, and in what words.
 """
 
 from __future__ import annotations
@@ -162,7 +162,8 @@ def forget_ask(key: str) -> None:
 _SOURCE_WORDS = {"telegram": "on Telegram", "tensology": "in Tensology", "remote": "from the remote app", "desktop": "on the desktop"}
 
 
-def announce_decision(*, approved: bool, ticket_id: Any, title: str = "", source: str = "telegram", key: str = "") -> dict[str, Any]:
+def announce_decision(*, approved: bool, ticket_id: Any, title: str = "", source: str = "telegram", key: str = "",
+                      started: bool = False) -> dict[str, Any]:
     """An approval was settled on ``source``. The Telegram card and Tensology copy are updated by the caller;
     this keeps the active surface in step ("Approved on Telegram: ticket 335, EFT banking details. Pi is
     starting."). Silent when he is on the surface that made the decision, or on Telegram (the card shows it)."""
@@ -171,7 +172,7 @@ def announce_decision(*, approved: bool, ticket_id: Any, title: str = "", source
         logger.info("approval %s settled on %s; nothing to tell surface=%s", key or ticket_id, source, surface)
         return {"surface": surface, "sent": False}
     verb = "Approved" if approved else "Declined"
-    tail = " Pi is starting on it." if approved else " Nothing was started."
+    tail = (" Working on it." if started else " Queued, waiting on execution startup.") if approved else " Nothing was started."
     return inform_after(f"{verb} {_SOURCE_WORDS.get(source, source)}: {ticket_label(ticket_id, title)}.{tail}",
                         key=f"decision:{key or ticket_id}", surface=surface)
 
@@ -182,15 +183,19 @@ def _deliver(surface: str, spoken: str, written: str, *, data: dict[str, Any] | 
             from distr.core.integrations.telegram.remote_tts_delivery import enqueue_remote_tts_delivery
 
             return bool(enqueue_remote_tts_delivery(spoken, data={
-                "mode": "proactive", "source_command": "approval_ask", "explicit_notification_intent": True,
+                "mode": "proactive", "speech_source": "background:approval_notice", "source_command": "approval_ask", "explicit_notification_intent": True,
                 **(data or {}),
             }))
         if surface == "desktop":
             from distr.core.signals import speak_text_directly_event_queue
 
-            speak_text_directly_event_queue(spoken)
+            speak_text_directly_event_queue(spoken, source="background:approval_notice")
             return True
-        return False  # Telegram already holds the card itself
+        if surface == "telegram":
+            from distr.core.initiative.outcome_flow import send_telegram
+
+            return bool(send_telegram(written, require_toggle=False))
+        return False
     except Exception:
         logger.debug("approval ask delivery failed on %s", surface, exc_info=True)
         return False
@@ -206,10 +211,13 @@ def ask_once(key: str, text: str, voice: str | None = None, *, deliver: bool = T
     if chosen is None:
         logger.info("approval ask %s: no active surface, left on the Telegram card", key)
         return {"surface": None, "sent": False, "first": False}
-    if not _claim(key, chosen):
-        logger.info("approval ask %s: already asked, not nudging again", key)
-        return {"surface": chosen, "sent": False, "first": False}
-    sent = _deliver(chosen, voice or text, text, data=data) if deliver else False
+    with _LOCK:
+        if key in _ledger():
+            logger.info("approval ask %s: already asked, not nudging again", key)
+            return {"surface": chosen, "sent": False, "first": False}
+        sent = _deliver(chosen, voice or text, text, data=data) if deliver else False
+        if sent:
+            _claim(key, chosen)
     logger.info("approval ask %s: surface=%s delivered=%s", key, chosen, sent)
     return {"surface": chosen, "sent": sent, "first": True}
 
@@ -218,13 +226,15 @@ def inform_after(done: str, *, key: str | None = None, surface: str | None = Non
     """Report the orchestrator's completed action on the active surface."""
     text = inform_text(done)
     chosen = surface or primary_surface()
-    if chosen in (None, "telegram"):
-        # Telegram or nobody around: a quiet line in the activity feed is enough, no ping.
+    if chosen is None:
         logger.info("inform-only: %s (surface=%s, not spoken)", text, chosen)
         return {"surface": chosen, "sent": False}
-    if key and not _claim(f"inform:{key}", chosen):
-        return {"surface": chosen, "sent": False}
-    sent = _deliver(chosen, text, text, data={"source_command": "orchestrator_inform"})
+    with _LOCK:
+        if key and f"inform:{key}" in _ledger():
+            return {"surface": chosen, "sent": False}
+        sent = _deliver(chosen, text, text, data={"source_command": "orchestrator_inform"})
+        if sent and key:
+            _claim(f"inform:{key}", chosen)
     logger.info("inform-only: %s (surface=%s delivered=%s)", text, chosen, sent)
     return {"surface": chosen, "sent": sent}
 
