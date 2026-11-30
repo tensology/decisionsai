@@ -276,12 +276,78 @@ def release_ticket_dispatch(db, ticket_id, dispatch_owner) -> None:
         db.commit()
 
 
+def _retryable_direct_owner(db, ticket, chat_id, project_id=None, replacement_owner=None):
+    from distr.core.db.kanban import ProjectExecutionSession
+
+    owner = (_request_notes(ticket).get("dispatch") or {}).get("owner")
+    match = re.fullmatch(r"session:(\d+)", str(replacement_owner or ""))
+    sessions = db.query(ProjectExecutionSession).filter_by(ticket_id=ticket.id)
+    if match:
+        sessions = sessions.filter(ProjectExecutionSession.id != int(match[1]))
+    failed = sessions.order_by(ProjectExecutionSession.id.desc()).first()
+    try:
+        inputs = json.loads(failed.input_packet or "{}") if failed else {}
+    except (TypeError, ValueError):
+        inputs = {}
+    retryable_status = bool(failed and failed.status == "failed")
+    if failed and failed.status == "blocked" and failed.error == (
+        "Required verification has not passed. Inspect the recorded checks and rerun them."
+    ):
+        retryable_status = True
+    if failed and failed.status == "completed" and isinstance(inputs, dict) and not inputs.get("canonical_launch"):
+        contract = _request_notes(ticket).get("contract")
+        if (isinstance(contract, dict)
+                and all(type(contract.get(flag)) is bool for flag in ("defect", "visual", "high_risk", "read_only"))
+                and contract["read_only"] is False):
+            try:
+                output = json.loads(failed.output_packet or "{}")
+                retryable_status = output["completion_review"]["verification"]["status"] == "passed"
+            except (ValueError, TypeError, KeyError):
+                pass
+    if (
+        failed is None or failed.origin != "development" or failed.run_id is not None
+        or not retryable_status or failed.completed_at is None
+        or (project_id is not None and failed.project_id != project_id)
+        or not isinstance(inputs, dict) or inputs.get("chat_id") != chat_id
+        or owner != f"session:{failed.id}"
+    ):
+        return None
+    if sessions.filter(ProjectExecutionSession.completed_at.is_(None)).first():
+        return None
+    return owner
+
+
+def authorize_direct_ticket_retry(db, ticket_id: int, chat_id: int, project_id: int) -> str:
+    """Identify the failed claim to replace when the authorized turn starts."""
+    ticket = db.get(KanbanTicket, ticket_id)
+    owner = _retryable_direct_owner(db, ticket, chat_id, project_id) if ticket else None
+    if not owner:
+        raise ValueError("Retry requires the latest failed execution or a verified run missing the new QA contract from this ticket's Development thread.")
+    error = ticket_execution_precondition_error(db, ticket_id, dispatch_owner=owner, failed_retry=True)
+    if error:
+        raise ValueError(error if isinstance(error, str) else error["message"])
+    return owner
+
+
+def _turn_authorizes_retry(db, ticket, chat_id, turn_id, replacement_owner):
+    from distr.core.db import Chat
+
+    turn = db.get(Chat, turn_id) if chat_id and turn_id else None
+    if turn is None or turn.parent_id != chat_id or turn.is_hidden:
+        return False
+    try:
+        expected = json.loads(turn.params or "{}").get("development_turn", {}).get("retry_dispatch_owner")
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return bool(expected and expected == _retryable_direct_owner(db, ticket, chat_id, replacement_owner=replacement_owner))
+
+
 def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_owner=None,
-                                        chat_id=None, turn_id=None) -> str | dict | None:
+                                        chat_id=None, turn_id=None, failed_retry=False) -> str | dict | None:
     """Check the request and claim one durable dispatch identity at the execution boundary."""
     if claim and db.get_bind().dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
-    ticket = db.get(KanbanTicket, int(ticket_id))
+    ticket = db.get(KanbanTicket, int(ticket_id), with_for_update=claim)
     if ticket is None:
         return "The requested ticket no longer exists."
     source = ticket_request_source(ticket)
@@ -301,10 +367,15 @@ def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_
     from distr.core.initiative.approval_notice import CLOSED_LANE_WORDS, CLOSED_WORKFLOW_STATES
     closed_lane = lane and (is_complete_lane_name(lane.name)
                            or any(word in str(lane.name or "").lower() for word in CLOSED_LANE_WORDS))
-    if (closed_lane or (board and board.archived) or ticket.merged_into_ticket_id
-            or str(ticket.workflow_status or "").lower() in CLOSED_WORKFLOW_STATES):
-        return "The ticket is closed, deprecated or archived."
     notes = _request_notes(ticket)
+    identity = notes.get("dispatch") or {}
+    replacing = bool(identity and identity.get("owner") != str(dispatch_owner or ""))
+    authorized_retry = replacing and _turn_authorizes_retry(db, ticket, chat_id, turn_id, dispatch_owner)
+    workflow_status = str(ticket.workflow_status or "").lower()
+    retrying_closed_run = workflow_status in {"failed", "completed"} and (authorized_retry or failed_retry)
+    if (closed_lane or (board and board.archived) or ticket.merged_into_ticket_id
+            or (workflow_status in CLOSED_WORKFLOW_STATES and not retrying_closed_run)):
+        return "The ticket is closed, deprecated or archived."
     from distr.core.db.projects import Project
     from distr.core.workflow.pmc_contract import is_pmc_project, require_single_execution
     project_id = ticket.linked_project_id or (board.default_project_id if board else None)
@@ -313,13 +384,14 @@ def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_
         error = require_single_execution(db, ticket, project_id)
         if error:
             return error
-    identity = notes.get("dispatch") or {}
-    if identity and (not dispatch_owner or identity.get("owner") != str(dispatch_owner)):
+    if replacing and not authorized_retry:
         return f"Ticket #{ticket.id} has already been dispatched ({identity.get('key')})."
-    if claim and not identity:
+    if claim and (not identity or replacing):
         if not dispatch_owner:
             return "A dispatch owner is required before execution."
         notes["dispatch"] = {"key": f"pi-write-dispatch-{ticket.id}", "owner": str(dispatch_owner or "")}
+        if authorized_retry and workflow_status in {"failed", "blocked", "completed"}:
+            ticket.workflow_status = None
         ticket.context_notes = json.dumps(notes, ensure_ascii=False)
         from sqlalchemy.orm.attributes import flag_modified
         flag_modified(ticket, "modified_date")

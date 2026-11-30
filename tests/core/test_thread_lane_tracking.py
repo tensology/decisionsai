@@ -272,42 +272,56 @@ def test_shared_cli_pane_process_is_ambiguous():
     ("native_worker_started", "linked"),
     ("native_worker_started", "audit"),
     ("turn_start", "different_board"),
+    ("native_worker_started", "canonical_workflow"),
 ])
-def test_direct_worker_starts_timer_before_moving_ticket(db, monkeypatch, worker_event, scope):
-    from distr.core.kanban import project_execution
+def test_confirmed_worker_starts_timer_before_moving_ticket(db, monkeypatch, worker_event, scope):
+    from distr.core.kanban import canonical_launch, canonical_packet, project_execution
     from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
+    from distr.core.db.projects import Project
 
     session, provider, _published = db
     board, lanes = _board(session)
-    chat, ticket = _thread(session, lanes["Backlog"])
+    canonical = scope == "canonical_workflow"
+    source_lane = "QA" if canonical else "Backlog"
+    chat, ticket = _thread(session, lanes[source_lane])
     monkeypatch.setattr(project_execution, "get_session", provider)
     monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
+    if canonical:
+        session.add(Project(id=board.default_project_id, name="Customer project"))
+        session.commit()
+        monkeypatch.setattr(canonical_launch, "capture_canonical_launch", lambda *args: {"file": "launch.json"})
+        monkeypatch.setattr(canonical_packet, "initialize_packet", lambda *args: None)
 
     session_id = project_execution.create_execution_session(
-        project_id=board.default_project_id, ticket_id=ticket.id, route_type="project_cli", route_backend="pi",
+        project_id=board.default_project_id, ticket_id=ticket.id,
+        route_type="native_turn" if canonical else "project_cli", route_backend="pi",
+        run_id=32 if canonical else None,
         origin="development", input_packet={
             "chat_id": chat.id, "board_id": board.id + (scope == "different_board"), "turn_id": 29,
             "read_only_expected": scope == "audit",
             "work_mode": "audit" if scope == "audit" else "implementation",
         },
     )
-    assert _lane_of(session, ticket) == "Backlog"
+    assert _lane_of(session, ticket) == source_lane
     assert session.query(DevelopmentWorkItem).filter_by(chat_id=chat.id).one().time_paused
     assert project_execution.append_execution_event(session_id, "executor_start", status="running")
-    assert _lane_of(session, ticket) == "Backlog"
+    assert _lane_of(session, ticket) == source_lane
     assert session.query(DevelopmentWorkItem).filter_by(chat_id=chat.id).one().time_paused
 
     assert project_execution.append_execution_event(session_id, worker_event, status="running")
-    assert _lane_of(session, ticket) == ("In Progress" if scope == "linked" else "Backlog")
+    starts_ticket = scope in {"linked", "canonical_workflow"}
+    assert _lane_of(session, ticket) == ("In Progress" if starts_ticket else source_lane)
     timer = session.query(DevelopmentWorkItem).filter_by(chat_id=chat.id).one()
     if scope == "different_board":
         assert timer.time_paused
         return
     assert not timer.time_paused
-    if scope == "linked":
+    if starts_ticket:
         move = session.query(KanbanTicketLaneHistory).filter_by(ticket_id=ticket.id).one()
         assert session.get(ProjectExecutionSession, session_id).started_at <= move.created_at
         assert timer.time_started_at <= move.created_at
+    if canonical:
+        assert ticket.workflow_status == "running"
     timer.time_paused = True
     session.commit()
 

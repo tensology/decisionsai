@@ -305,6 +305,9 @@ class WhisperSTTService(BaseSTTService):
         """Process accumulated audio when user stops speaking."""
         if not self._audio_buffer:
             return
+        prepare_reply = getattr(getattr(self, "_tts_service", None), "prepare_reply_connection", None)
+        if not self._is_dictating and callable(prepare_reply):
+            prepare_reply()
         capture_epoch = self._continuous_capture_epoch
         audio_bytes = b"".join(self._audio_buffer)
         self._audio_buffer = []

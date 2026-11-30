@@ -414,3 +414,26 @@ test('screen regions draw header hero section footer and labeled buttons', () =>
     assert.ok(button.w >= 96 && button.h >= 42);
     assert.ok(button.w < 900);
 });
+
+test('project base themes both outline versions and only supplies missing shell regions', () => {
+    const theme = { font: 'Lato', displayFont: 'Lato', background: '#fffdfb', surface: '#ffffff',
+        ink: '#082d59', muted: '#52677a', line: '#cfd5df', accent: '#052542', accentInk: '#ffffff',
+        header: '#fffdfb', headerInk: '#052542', footer: '#052542', footerInk: '#ffffff' };
+    const stencilBase = { theme, shell: '  header "Charter"\n    nav\n      link Home route=/\n  footer "Company"' };
+    for (const attrs of ['', ' layout=v2 vw=1440 ph=900']) {
+        const dsl = `screen Home${attrs}\n  main\n    heading "Page content"\n  footer "Page footer"`;
+        const result = renderWireframe(dsl, '', undefined, [], { stencilBase });
+        assert.deepEqual(errors(result), []);
+        assert.match(result.html, /<header[^>]+data-project-shell/);
+        assert.equal((result.html.match(/<footer /g) || []).length, 1);
+        assert.doesNotMatch(result.html, /<footer[^>]+data-project-shell/);
+        assert.match(result.html, /Page content/);
+        assert.match(result.html, /--stencil-accent:#052542/);
+        assert.match(result.html, /font-family:"Lato"/);
+    }
+    const authored = 'template Custom\n  header Custom\n  slot content\nscreen Home uses=Custom\n  content\n    heading Body';
+    assert.doesNotMatch(renderWireframe(authored, '', undefined, [], { stencilBase }).html, /<footer /);
+    const api = 'screen Endpoint layer=backend\n  heading Response';
+    assert.doesNotMatch(renderWireframe(api, '', undefined, [], { stencilBase }).html, /class="stencil-themed"/);
+    assert.doesNotMatch(renderWireframe(api, '', undefined, [], { stencilBase: {theme: {...theme, font:'Bad</style>'}} }).html, /Bad<\/style>/);
+});

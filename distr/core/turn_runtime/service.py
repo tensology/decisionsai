@@ -396,6 +396,7 @@ async def execute_turn(
                 with get_session() as db:
                     error = ticket_execution_precondition_error(
                         db, request.scope.ticket_id, claim=True,
+                        chat_id=request.scope.chat_id, turn_id=request.scope.turn_id,
                         dispatch_owner=request.metadata.get("dispatch_owner") or f"session:{execution_session_id}",
                     )
                     if error:

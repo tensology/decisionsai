@@ -14,6 +14,7 @@ also accept injected ``rows``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -335,6 +336,34 @@ def _db_rows_thread_timers(window: tuple[Any, Any]) -> list[dict]:
 
 # ── 5. proposals and outcomes ────────────────────────────────────────────────
 
+def _db_incoming_proposal_events(window: tuple[Any, Any]) -> list[dict]:
+    from distr.core.db import (
+        IncomingProposalDismissal, IncomingProposalRestoration, IncomingProposalSnapshot, get_session,
+    )
+
+    start, end = _utc_bounds(window)
+    events = []
+    try:
+        with get_session() as session:
+            for model, timestamp, kind in (
+                (IncomingProposalSnapshot, IncomingProposalSnapshot.created_at, "proposal_captured"),
+                (IncomingProposalDismissal, IncomingProposalDismissal.created_at, "proposal_dismissed"),
+                (IncomingProposalRestoration, IncomingProposalRestoration.restored_at, "proposal_restored"),
+            ):
+                records = (session.query(model.key, timestamp)
+                           .filter(timestamp >= start, timestamp < end)
+                           .order_by(timestamp.desc(), model.key).limit(MAX_EVENTS_PER_SOURCE).all())
+                for key, ts in records:
+                    identity = hashlib.sha256(key.encode()).hexdigest()
+                    events.append(_event(
+                        "proposals_outcomes", ts.replace(tzinfo=timezone.utc), f"db:{model.__tablename__}:{identity}",
+                        kind, kind.replace("_", " "), proposal_id=identity, surface="incoming",
+                    ))
+    except Exception:
+        logger.debug("incoming proposal outcome read failed", exc_info=True)
+    return events
+
+
 def read_proposals_outcomes(window: tuple[Any, Any], *, base: Path | None = None,
                             rows: list[dict] | None = None) -> list[dict]:
     root = base or default_base()
@@ -375,7 +404,7 @@ def read_proposals_outcomes(window: tuple[Any, Any], *, base: Path | None = None
             out.append(_event("proposals_outcomes", rec.get("created"), str(f), str(rec.get("status") or "pending"),
                               str(rec.get("reason") or rec.get("scope") or ""),
                               risk=rec.get("risk"), target=rec.get("target"), proposal_id=rec.get("id")))
-    return out
+    return out + (_db_incoming_proposal_events(window) if base is None else [])
 
 
 # ── 6. remote / Telegram / desktop interactions ──────────────────────────────

@@ -6,13 +6,14 @@ import pytest
 
 from distr.core.db import Chat
 from distr.core.db.kanban import KanbanTicket, ProjectExecutionEvent, ProjectExecutionSession
-from distr.core.db.workflow import DevelopmentWorkItem
+from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun, DevelopmentWorkItem
 from distr.core.kanban import canonical_packet, project_execution, validation
 from tests.core.test_canonical_launch import launch, start
 
 
-def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monkeypatch):
-    from distr.core.workflow import development_control
+@pytest.mark.parametrize("via_workflow", [False, True])
+def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monkeypatch, via_workflow):
+    from distr.core.workflow import development_control, development_harness
     from distr.core.kanban import lane_history
     from distr.core.work_intake.service import ticket_execution_precondition_error
 
@@ -20,8 +21,13 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monke
     for module in (project_execution, canonical_packet, development_control, lane_history):
         monkeypatch.setattr(module, "utc_now_naive", lambda: clock[0])
     monkeypatch.setattr(development_control, "get_session", launch.provider)
-    monkeypatch.setattr(development_control, "_execution_active_or_unknown", lambda chat_id: False)
+    monkeypatch.setattr(development_harness, "development_execution_active", lambda chat_id: via_workflow)
+    monkeypatch.setattr(development_harness, "development_execution_state",
+                        lambda chat_id: {"id": run_id, "direct": False, "status": "running"})
     monkeypatch.setattr(project_execution, "_record_ticket_outcome", lambda session_id: None)
+    monkeypatch.setattr(project_execution, "publish_direct_stop", lambda report: None)
+    early_timers = []
+    monkeypatch.setattr(project_execution, "_start_thread_timer", early_timers.append)
     with launch.provider() as db:
         turn = db.get(Chat, launch.turn_id)
         chat_id = turn.parent_id
@@ -34,12 +40,28 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monke
             local_ticket_id=launch.ticket_id, project_id=launch.project_id,
             time_paused=True, time_accumulated_seconds=0)
         db.add(item)
+        workflow_id = run_id = None
+        if via_workflow:
+            workflow = AutoWorkflow(name="Synthetic workflow")
+            db.add(workflow)
+            db.flush()
+            workflow_id = workflow.id
+            run = AutoWorkflowRun(workflow_id=workflow_id, chat_id=chat_id, ticket_id=ticket.id,
+                                  board_id=launch.board_id, status="running")
+            db.add(run)
+            db.flush()
+            run_id = run.id
         db.commit()
         assert ticket_execution_precondition_error(db, launch.ticket_id,
             chat_id=chat_id, turn_id=launch.turn_id) is None
-    session_id = start(launch, chat_id=chat_id, turn_id=launch.turn_id, board_id=launch.board_id)
+    session_id = project_execution.create_execution_session(
+        project_id=launch.project_id, ticket_id=launch.ticket_id, origin="development",
+        route_type="native_turn", workflow_id=workflow_id, run_id=run_id,
+        input_packet={"chat_id": chat_id, "turn_id": launch.turn_id, "board_id": launch.board_id},
+    )
     path = validation.ticket_evidence_dir(launch.ticket_id) / "validation.json"
     initial = json.loads(path.read_bytes())
+    assert early_timers == []
     assert initial["run_status"] == "queued"
     assert "timer_delta_seconds" not in initial["launch"]
     assert initial["contract"]["request_literals"] == [f"Start ticket #{launch.ticket_id}"]
@@ -55,9 +77,14 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monke
     runtime = json.loads(validation._artifact(path.parent, packet["launch"]["runtime"]).read_bytes())
     assert packet["run_status"] == "failed"
     assert packet["launch"]["timer_delta_seconds"] == 4
+    assert packet["launch"]["single_dispatch"] is True
     assert runtime["observed_start"]["timer_seconds"] == [0, 4]
     assert runtime["timer_entries"][0]["seconds"] == 10
+    validation._check_source_turn(path.parent, packet)
     validation._check_launch(path.parent, packet)
+    with monkeypatch.context() as patch:
+        patch.setattr("distr.core.db.get_session", launch.provider)
+        validation._check_trusted_launch(path.parent, packet)
     assert packet["source"] == initial["source"]
     assert packet["proof"]["status_before"]
     assert packet["proof"]["diff"]
@@ -69,6 +96,17 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monke
     claims = json.loads(validation._artifact(path.parent, packet["report"]["inputs"]["claims"]).read_bytes())
     assert claims["status"] == "INCOMPLETE"
     assert all(not item["live"] and item["state"] == "not-done" for item in claims["items"])
+    if via_workflow:
+        with launch.provider() as db:
+            item = db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one()
+            assert item.time_paused
+            assert db.get(AutoWorkflowRun, run_id).status == "running"
+            db.add(AutoWorkflowRun(workflow_id=workflow_id, chat_id=chat_id, status="running"))
+            db.commit()
+        development_control.resume_thread_time(chat_id)
+        assert not development_control.settle_finished_thread_time(chat_id, finished_worker_run_id=run_id)
+        with launch.provider() as db:
+            assert not db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one().time_paused
 
 
 def test_existing_packet_is_never_replaced_or_adopted(launch):

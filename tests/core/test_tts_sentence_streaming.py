@@ -217,7 +217,7 @@ def test_pixazo_batches_three_sentences_per_synthesis_call():
     assert enqueued == ["One. Two. Three.", "Four. Five."]
 
 
-def test_fishaudio_starts_after_first_sentence_without_waiting_for_response_end():
+def test_fishaudio_passes_a_completed_sentence_to_its_reply_buffer():
     from distr.core.agent.services.tts.fishaudio import FishAudioTTSService
 
     service = object.__new__(FishAudioTTSService)

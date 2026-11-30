@@ -530,3 +530,395 @@ def test_fishaudio_stream_failure_falls_back_to_buffered_audio(monkeypatch):
     frames = asyncio.run(collect())
     assert any(isinstance(frame, (OutputAudioRawFrame, AudioRawFrame)) for frame in frames)
     assert not any(isinstance(frame, ErrorFrame) for frame in frames)
+
+
+def test_fishaudio_falls_back_to_one_complete_clip_when_live_synthesis_fails(monkeypatch):
+    import asyncio
+    import io
+    import json
+    import threading
+
+    import httpx
+    import numpy as np
+    import soundfile
+
+    from distr.core.agent.libs import (
+        InterruptionFrame,
+        LLMFullResponseEndFrame,
+        LLMFullResponseStartFrame,
+        OutputAudioRawFrame,
+        TextFrame,
+        TTSStartedFrame,
+        TTSStoppedFrame,
+    )
+    from distr.core.agent.services.tts.fishaudio import FishAudioTTSService
+    from distr.core.agent.services.tts import fishaudio_client
+
+    async def exercise():
+        requests = []
+        frames = []
+        pcm = b"\xff\x7f" * 882 + b"\x01\x80" * 441
+        wav = io.BytesIO()
+        samples = np.concatenate((np.ones(882), -np.ones(441)))
+        soundfile.write(wav, samples, 44100, format="WAV", subtype="FLOAT")
+        request_started = asyncio.Event()
+        interrupted_stream_entered = asyncio.Event()
+        interrupted_stream_closed = asyncio.Event()
+        release_audio = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def respond(request):
+            requests.append((request.url.path, json.loads(request.content)))
+            loop.call_soon_threadsafe(request_started.set)
+            assert release_audio.wait(timeout=5)
+            return httpx.Response(200, content=wav.getvalue())
+
+        async def broken_socket(key, reply, **kwargs):
+            async for chunk in reply:
+                if chunk.startswith("Do not speak"):
+                    interrupted_stream_entered.set()
+                    try:
+                        await asyncio.Future()
+                    finally:
+                        interrupted_stream_closed.set()
+                break
+            yield b"\x00\x00" * 882
+            raise RuntimeError("the stream cut out before completion")
+
+        monkeypatch.setattr(fishaudio_client, "iter_pcm_audio", broken_socket)
+        create_client = httpx.Client
+        monkeypatch.setattr(
+            httpx, "Client",
+            lambda **kwargs: create_client(transport=httpx.MockTransport(respond), **kwargs),
+        )
+        service = FishAudioTTSService(api_key="test", voice_id=DEFAULT_FISHAUDIO_VOICE)
+
+        async def capture(frame, direction):
+            frames.append(frame)
+
+        service.push_frame = capture
+        await service.process_frame(LLMFullResponseStartFrame(), None)
+        await service.process_frame(TextFrame("Do not speak this superseded sentence."), None)
+        await asyncio.wait_for(interrupted_stream_entered.wait(), timeout=1)
+        service.mark_bargein()
+        await service.process_frame(InterruptionFrame(), None)
+        await asyncio.wait_for(interrupted_stream_closed.wait(), timeout=1)
+        await service.process_frame(LLMFullResponseStartFrame(), None)
+        frames.clear()
+        await service.process_frame(TextFrame("The first sentence is ready to speak."), None)
+        await service.process_frame(TextFrame(" The last phrase has no punctuation"), None)
+        await asyncio.sleep(0)
+        assert requests == []
+        end = asyncio.create_task(service.process_frame(LLMFullResponseEndFrame(), None))
+        try:
+            await asyncio.wait_for(request_started.wait(), timeout=2)
+            assert not any(isinstance(frame, OutputAudioRawFrame) for frame in frames)
+        finally:
+            release_audio.set()
+        await asyncio.wait_for(end, timeout=2)
+
+        assert len(requests) == 1
+        path, body = requests[0]
+        assert path == "/v1/tts"
+        assert body["format"] == "wav"
+        assert body["latency"] == "balanced"
+        assert body["text"] == "The first sentence is ready to speak. The last phrase has no punctuation"
+        assert [type(frame) for frame in frames] == [
+            TTSStartedFrame, OutputAudioRawFrame, OutputAudioRawFrame,
+            TTSStoppedFrame, LLMFullResponseEndFrame,
+        ]
+        assert b"".join(frame.audio for frame in frames if isinstance(frame, OutputAudioRawFrame)) == pcm
+        assert service._reply_task is None
+
+    asyncio.run(exercise())
+
+
+def test_fishaudio_starts_one_live_reply_early_and_holds_pcm_until_finish(monkeypatch):
+    import asyncio
+
+    import msgpack
+
+    from distr.core.agent.libs import (
+        LLMFullResponseEndFrame, LLMFullResponseStartFrame, OutputAudioRawFrame, TextFrame,
+        TTSStartedFrame, TTSStoppedFrame,
+    )
+    from distr.core.agent.services.tts import fishaudio_client
+    from distr.core.agent.services.tts.fishaudio import FishAudioTTSService
+
+    async def exercise():
+        sockets = []
+        frames = []
+        first_text = asyncio.Event()
+        stop_sent = asyncio.Event()
+        pcm = b"\x01\x00" * 1323
+
+        class Socket:
+            def __init__(self):
+                self.sent = []
+                self.responses = asyncio.Queue()
+
+            async def __aenter__(self):
+                sockets.append(self)
+                return self
+
+            async def __aexit__(self, *exc):
+                pass
+
+            async def send(self, packed):
+                event = msgpack.unpackb(packed, raw=False)
+                self.sent.append(event)
+                if event["event"] == "text" and not first_text.is_set():
+                    self.responses.put_nowait(msgpack.packb({"event": "audio", "audio": pcm[:907]}))
+                    first_text.set()
+                elif event["event"] == "stop":
+                    stop_sent.set()
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                return await self.responses.get()
+
+        monkeypatch.setattr(fishaudio_client.websockets, "connect", lambda *args, **kwargs: Socket())
+        service = FishAudioTTSService(api_key="test", voice_id=DEFAULT_FISHAUDIO_VOICE)
+
+        async def capture(frame, direction):
+            frames.append(frame)
+
+        service.push_frame = capture
+        await service.process_frame(LLMFullResponseStartFrame(), None)
+        await service.process_frame(TextFrame("Here is the first sentence."), None)
+        await asyncio.wait_for(first_text.wait(), timeout=1)
+        assert [event["event"] for event in sockets[0].sent] == ["start", "text", "flush"]
+        await service.process_frame(TextFrame(" The last phrase arrives later"), None)
+        end = asyncio.create_task(service.process_frame(LLMFullResponseEndFrame(), None))
+        await asyncio.wait_for(stop_sent.wait(), timeout=1)
+        assert not any(isinstance(frame, OutputAudioRawFrame) for frame in frames)
+        socket, = sockets
+        assert [event["event"] for event in socket.sent] == ["start", "text", "flush", "text", "flush", "stop"]
+        assert socket.sent[0]["request"]["latency"] == "low"
+        assert "".join(event["text"] for event in socket.sent if event["event"] == "text").strip() == (
+            "Here is the first sentence. The last phrase arrives later"
+        )
+        socket.responses.put_nowait(msgpack.packb({"event": "audio", "audio": pcm[907:]}))
+        socket.responses.put_nowait(msgpack.packb({"event": "finish", "reason": "stop"}))
+        await asyncio.wait_for(end, timeout=1)
+
+        assert [type(frame) for frame in frames] == [
+            LLMFullResponseStartFrame, TTSStartedFrame, OutputAudioRawFrame, OutputAudioRawFrame,
+            TTSStoppedFrame, LLMFullResponseEndFrame,
+        ]
+        assert b"".join(frame.audio for frame in frames if isinstance(frame, OutputAudioRawFrame)) == pcm
+
+    asyncio.run(exercise())
+
+
+def test_fishaudio_starts_before_finish_without_underrunning_on_measured_free_tier_timing(monkeypatch):
+    import asyncio
+
+    from distr.core.agent.libs import OutputAudioRawFrame, TTSStartedFrame, TTSStoppedFrame
+    from distr.core.agent.services.tts import fishaudio, fishaudio_client
+
+    async def exercise():
+        now = 0.0
+        provider_finished = False
+        # Cumulative PCM from a three-sentence live Fish Audio Free probe.
+        arrivals = [
+            (2.97, 0.46), (4.57, 0.93), (7.70, 1.49), (12.58, 2.97),
+            (14.55, 4.23), (16.11, 5.14), (17.24, 5.61), (18.41, 5.98),
+        ]
+        reply = fishaudio._ReplyText()
+        reply.append("The sun came out and we opened the windows.")
+        reply.append("The birds sang by the garden gate.")
+        reply.append("Then it was time to go home.")
+        reply.finish()
+
+        async def stream(*args, **kwargs):
+            nonlocal now, provider_finished
+            last_samples = 0
+            for now, duration in arrivals:
+                samples = round(duration * 44100)
+                yield b"\x01\x00" * (samples - last_samples)
+                last_samples = samples
+            provider_finished = True
+
+        monkeypatch.setattr(fishaudio, "monotonic", lambda: now, raising=False)
+        monkeypatch.setattr(fishaudio_client, "iter_pcm_audio", stream)
+        service = fishaudio.FishAudioTTSService(api_key="test", voice_id=DEFAULT_FISHAUDIO_VOICE)
+
+        first_audio = None
+        queued_until = 0.0
+        audio = bytearray()
+        lifecycle = []
+        async for frame in service.run_tts(reply):
+            if isinstance(frame, OutputAudioRawFrame):
+                if first_audio is None:
+                    assert not provider_finished
+                    first_audio = now
+                    queued_until = now
+                else:
+                    assert now <= queued_until + 0.001, "speaker would have run out of audio"
+                audio.extend(frame.audio)
+                queued_until += len(frame.audio) / 88200
+            else:
+                lifecycle.append(type(frame))
+
+        assert 12.58 <= first_audio < 18.41
+        assert audio == b"\x01\x00" * round(5.98 * 44100)
+        assert lifecycle == [TTSStartedFrame, TTSStoppedFrame]
+
+    asyncio.run(exercise())
+
+
+def test_fishaudio_rebuffers_after_an_unexpected_stall_and_does_not_replay_on_failure(monkeypatch):
+    import asyncio
+
+    from distr.core.agent.libs import ErrorFrame, OutputAudioRawFrame, TTSStartedFrame, TTSStoppedFrame
+    from distr.core.agent.services.tts import fishaudio, fishaudio_client
+
+    async def exercise():
+        now = 0.0
+        fallback_calls = []
+        reply = fishaudio._ReplyText()
+        reply.append("We waited for the train and went home as soon as it arrived.")
+        reply.finish()
+
+        async def stream(*args, **kwargs):
+            nonlocal now
+            for now, duration, marker in [
+                (0.25, 0.66, b"\x01\x00"),
+                (1.10, 1.00, b"\x02\x00"),
+                (3.00, 0.20, b"\x03\x00"),
+                (3.40, 2.10, b"\x04\x00"),
+            ]:
+                yield marker * round(duration * 44100)
+            raise RuntimeError("the provider disconnected after playback started")
+
+        monkeypatch.setattr(fishaudio, "monotonic", lambda: now)
+        monkeypatch.setattr(fishaudio_client, "iter_pcm_audio", stream)
+        service = fishaudio.FishAudioTTSService(api_key="test", voice_id=DEFAULT_FISHAUDIO_VOICE)
+        service._generate_audio = lambda text: fallback_calls.append(text)
+
+        audio = bytearray()
+        output_times = set()
+        lifecycle = []
+        async for frame in service.run_tts(reply):
+            if isinstance(frame, OutputAudioRawFrame):
+                audio.extend(frame.audio)
+                output_times.add(now)
+            else:
+                lifecycle.append(type(frame))
+
+        assert output_times == {1.10, 3.40}
+        assert audio == (
+            b"\x01\x00" * round(0.66 * 44100) + b"\x02\x00" * 44100
+            + b"\x03\x00" * round(0.20 * 44100) + b"\x04\x00" * round(2.10 * 44100)
+        )
+        assert lifecycle == [TTSStartedFrame, ErrorFrame, TTSStoppedFrame]
+        assert fallback_calls == []
+
+    asyncio.run(exercise())
+
+
+def test_fishaudio_can_play_before_the_text_ends_when_fish_is_ahead_of_the_speaker():
+    from distr.core.agent.services.tts.fishaudio import _ReplyPlaybackBuffer
+
+    playback = _ReplyPlaybackBuffer()
+    bytes_per_second = 88200
+    playback.receive(bytes_per_second, 0.0)
+    assert not playback.can_release(bytes_per_second, None, 0.0)
+
+    playback.receive(bytes_per_second, 0.8)
+    assert playback.can_release(2 * bytes_per_second, None, 0.8)
+
+    slow = _ReplyPlaybackBuffer()
+    slow.receive(bytes_per_second // 2, 0.0)
+    slow.receive(bytes_per_second, 2.0)
+    assert not slow.can_release(3 * bytes_per_second // 2, None, 2.0)
+
+
+def test_fishaudio_can_start_within_three_seconds_on_the_measured_fast_reply():
+    from distr.core.agent.services.tts.fishaudio import _ReplyPlaybackBuffer
+
+    playback = _ReplyPlaybackBuffer()
+    buffered = 0
+    starts = []
+    # Packet timing from replaying the same 197-character reply against Fish.
+    for now, duration in [
+        (1.851, .464), (1.872, .093), (2.091, .464),
+        (2.116, .464), (2.333, .557), (3.144, 1.300),
+    ]:
+        size = round(duration * 44100) * 2
+        playback.receive(size, now)
+        buffered += size
+        if playback.can_release(buffered, 12.7, now):
+            if playback.queued_until is None:
+                starts.append(now)
+            else:
+                assert now < playback.queued_until
+            playback.release(buffered, now)
+            buffered = 0
+
+    assert starts == [2.333]
+
+
+def test_fishaudio_connects_at_speech_end_and_reuses_the_socket_for_the_reply(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from distr.core.agent.libs import (
+        LLMFullResponseEndFrame, LLMFullResponseStartFrame, OutputAudioRawFrame,
+        TextFrame, UserStoppedSpeakingFrame,
+    )
+    from distr.core.agent.services.tts import fishaudio, fishaudio_client
+
+    async def exercise():
+        connected = asyncio.Event()
+        closed = asyncio.Event()
+        ws = SimpleNamespace(close_code=None)
+
+        async def close():
+            closed.set()
+
+        ws.close = close
+        received = []
+
+        async def open_socket(key, model):
+            connected.set()
+            return ws
+
+        async def speech(key, text, **kwargs):
+            assert kwargs["connection"] is ws
+            async for chunk in text:
+                received.append(chunk.strip())
+            yield b"\x01\x00" * 882
+            await ws.close()
+
+        audio = []
+
+        async def capture(frame, direction):
+            if isinstance(frame, OutputAudioRawFrame):
+                audio.append(frame.audio)
+
+        monkeypatch.setattr(fishaudio_client, "open_live_reply_socket", open_socket)
+        monkeypatch.setattr(fishaudio_client, "iter_pcm_audio", speech)
+        service = fishaudio.FishAudioTTSService(api_key="test", voice_id=DEFAULT_FISHAUDIO_VOICE)
+        service.push_frame = capture
+        await service.process_frame(UserStoppedSpeakingFrame(), None)
+        await asyncio.wait_for(connected.wait(), timeout=1)
+        assert received == audio == []
+        await service.process_frame(LLMFullResponseStartFrame(), None)
+        await service.process_frame(TextFrame("Here is the opening sentence."), None)
+        await service.process_frame(LLMFullResponseEndFrame(), None)
+        assert received == ["Here is the opening sentence."]
+        assert len(audio) == 1 and closed.is_set()
+        assert service._prepared_socket is None
+
+        closed.clear()
+        connected.clear()
+        await service.process_frame(UserStoppedSpeakingFrame(), None)
+        await asyncio.wait_for(connected.wait(), timeout=1)
+        await service.cleanup()
+        assert closed.is_set()
+
+    asyncio.run(exercise())

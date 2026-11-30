@@ -3284,6 +3284,7 @@ def dispatch_development_prompt(
     save_prompt: bool = False,
     queued_followup: dict | None = None,
     telegram_proposal_approval: tuple[str, int] | None = None,
+    retry_dispatch_owner: str | None = None,
 ) -> dict[str, Any]:
     clean = str(prompt or "").strip()
     if not clean:
@@ -3428,13 +3429,16 @@ def dispatch_development_prompt(
     folder = str(project.folder_location or "")
     git_status_before = previous.get("git_status_before") if recovery else _git_status_snapshot(folder)
     git_untracked_before = previous.get("git_untracked_before") if recovery else _git_untracked_fingerprints(folder, git_status_before)
+    prompt_metadata = {"skill_ids": explicit_skill_ids} if save_prompt and explicit_skill_ids else {}
+    if save_prompt and retry_dispatch_owner:
+        prompt_metadata["retry_dispatch_owner"] = retry_dispatch_owner
     execution = _update_execution(
         int(chat_id),
         job_id=job_id,
         expected_scope=development_scope_identity(project.id,metadata,chat_id=int(chat_id)),
         resume_job_id=str(previous["job_id"]) if recovery else None,
         new_prompt=original_request if save_prompt else None,
-        new_prompt_metadata={"skill_ids": explicit_skill_ids} if save_prompt and explicit_skill_ids else None,
+        new_prompt_metadata=prompt_metadata or None,
         expected_autonomy=str(raw_autonomy).strip().lower() if save_prompt else None,
         queued_followup=queued_followup,
         telegram_proposal_approval=telegram_proposal_approval,

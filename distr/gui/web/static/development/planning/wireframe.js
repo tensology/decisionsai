@@ -444,7 +444,61 @@ function renderHTML(box, assetURLs, standalone) {
     const tag = { form: 'fieldset', nav: 'nav', main: 'main', sidebar: 'aside', header: 'header', footer: 'footer' }[t] || 'div';
     const role = { dialog: 'dialog', modal: 'dialog', table: 'table', column: 'columnheader', alert: 'alert', toast: 'status', list: 'list', draglist: 'list', item: 'listitem', menu: 'navigation' }[t];
     const plain = transparent.has(t) || (!containers.has(t) && !['badge', 'tab', 'column'].includes(t));
-    return `<${tag} id="${esc(node.id)}" class="node ${plain ? 'plain' : ''} ${t}" data-type="${t}" data-line="${node.line}"${metadata} style="${style}"${t === 'form' && enabled(node, 'disabled') ? ' disabled' : ''}${role ? ` role="${role}" aria-label="${esc(shown(node) || t)}"` : ''}>${body}${children}</${tag}>`;
+    return `<${tag} id="${esc(node.id)}" class="node ${plain ? 'plain' : ''} ${t}" data-type="${t}" ${node.projectShell ? 'data-project-shell' : `data-line="${node.line}"`}${metadata} style="${style}"${t === 'form' && enabled(node, 'disabled') ? ' disabled' : ''}${role ? ` role="${role}" aria-label="${esc(shown(node) || t)}"` : ''}>${body}${children}</${tag}>`;
+}
+
+function withProjectShell(page, stencilBase) {
+    if (!page || !stencilBase?.shell || page.attrs.uses
+        || ['backend', 'ajax', 'guidance'].includes(page.attrs.layer)) return page;
+    const base = parseWireframe(`screen "Project shell"\n${stencilBase.shell}`);
+    if (base.diagnostics.some(entry => entry.severity === 'error')) return page;
+    const children = base.screens[0]?.children || [];
+    const has = (node, type) => node.type === type ||
+        (['screen', 'stack', 'row', 'grid', 'slot'].includes(node.type) && node.children.some(child => has(child, type)));
+    const mark = node => ({ ...node, id: `project-shell-${node.id}`, projectShell: true, children: node.children.map(mark) });
+    const header = children.find(node => node.type === 'header');
+    const footer = children.find(node => node.type === 'footer');
+    return { ...page, children: [
+        ...(header && !has(page, 'header') ? [mark(header)] : []),
+        ...page.children,
+        ...(footer && !has(page, 'footer') ? [mark(footer)] : []),
+    ] };
+}
+
+function stencilTheme(stencilBase) {
+    const theme = stencilBase?.theme;
+    if (!theme || !['font', 'displayFont'].every(key => /^[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$/.test(theme[key] || ''))) return '';
+    const keys = ['background', 'surface', 'ink', 'muted', 'line', 'accent', 'accentInk', 'header', 'headerInk', 'footer', 'footerInk'];
+    if (!keys.every(key => /^#[\da-f]{6}$/i.test(theme[key] || ''))) return '';
+    const faces = (Array.isArray(stencilBase.fonts) ? stencilBase.fonts : []).filter(face =>
+        face && [theme.font, theme.displayFont].includes(face.family) &&
+        [400, 500, 600, 700].includes(face.weight) &&
+        /^data:font\/(?:woff2?|otf|ttf);base64,[A-Za-z0-9+/]+=*$/.test(face.url)
+    ).map(face => `@font-face{font-family:"${face.family}";font-weight:${face.weight};src:url("${face.url}");font-display:swap}`).join('');
+    const vars = keys.map(key => `--stencil-${key}:${theme[key]}`).join(';');
+    return `${faces}
+body.stencil-themed{${vars};background:var(--stencil-background);color:var(--stencil-ink);font-family:"${theme.font}",system-ui,sans-serif}
+.stencil-themed :is(.sheet,.canvas){background:var(--stencil-background)}
+.stencil-themed .canvas{border-color:var(--stencil-line)}
+.stencil-themed :is(.node:not(.plain),.form,input,select,textarea,button){background:var(--stencil-surface);border-color:var(--stencil-line);outline-color:var(--stencil-line)}
+.stencil-themed :is(.card,.dialog,.modal,.hero){background:var(--stencil-surface)!important}
+.stencil-themed :is(.heading,.header>.label,.hero>.label,[data-type=heading]){font-family:"${theme.displayFont}",system-ui,sans-serif}
+.stencil-themed .text{color:var(--stencil-muted)}
+.stencil-themed :is(.button[data-wf-variant=primary],.button[data-wf-primary=true]) :is(button,.button-link){background:var(--stencil-accent);color:var(--stencil-accentInk);border-color:var(--stencil-accent)}
+.stencil-themed :is(header,footer)[data-project-shell]{position:relative;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 20px;padding:14px 18px;margin:0;outline:0;border-radius:0}
+.stencil-themed header[data-project-shell]{background:var(--stencil-header)!important;color:var(--stencil-headerInk)}
+.stencil-themed footer[data-project-shell]{background:var(--stencil-footer)!important;color:var(--stencil-footerInk)}
+.stencil-themed header[data-type=header]:not(main header){background:var(--stencil-header);color:var(--stencil-headerInk)}
+.stencil-themed footer[data-type=footer]:not(main footer){background:var(--stencil-footer);color:var(--stencil-footerInk)}
+.stencil-themed [data-project-shell] :is(.label,nav,a){color:inherit}
+.stencil-themed [data-project-shell] nav{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:14px;width:auto!important;max-width:100%;margin:0!important}
+.stencil-themed [data-project-shell] nav>.node{width:auto!important;margin:0}
+.stencil-themed [data-project-shell] :is(a,.nav a){padding:5px 4px;color:inherit}
+.stencil-themed [data-project-shell]>.label{font-size:18px;line-height:24px;font-weight:700;margin:0}
+.stencil-themed .screen:has(>header[data-project-shell])>:is(.stack,.main):not([data-wf-padding]){padding:18px!important}
+.stencil-themed .stencil-heading{position:absolute;inset:0;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;
+ -webkit-line-clamp:var(--stencil-lines);font-size:var(--stencil-size);font-weight:var(--stencil-weight);line-height:var(--stencil-leading);text-align:var(--stencil-align);text-wrap:balance}
+.stencil-themed [data-type=heading]:has(>.stencil-heading)>i{visibility:hidden}`;
 }
 
 const css = `:root{color-scheme:light}
@@ -752,8 +806,12 @@ function leafInner(node, props, surface = '') {
 
 const LAYOUT_LEAVES = new Set(['text', 'heading', 'link', 'button', 'input', 'textarea', 'select', 'checkbox', 'radio', 'image', 'divider', 'badge', 'avatar', 'field', 'date', 'slider', 'progress', 'chart', 'toggle', 'calendar', 'column', 'option', 'spacer']);
 const LAYOUT_NODE_LIMIT = 4000;
+const THEME_COLOURS = { '#ffffff': 'background', '#f1f3f7': 'surface', '#e0e4ec': 'surface', '#5c6574': 'header',
+    '#98a2b3': 'accent', '#d9dee6': 'line', '#cdd3de': 'line', '#bcc3cf': 'muted', '#9aa3b2': 'ink' };
+const themedLayoutColours = css => css.replace(/#[\da-f]{6}\b/gi, colour =>
+    Object.hasOwn(THEME_COLOURS, colour) ? `var(--stencil-${THEME_COLOURS[colour]},${colour})` : colour);
 
-function layoutRender(page, { responsive, prefix }) {
+function layoutRender(page, { responsive, prefix, themed = false, standalone = false }) {
     const breakpoint = numeric(page, 'breakpoint', LAYOUT_BREAKPOINT);
     const compact = `@media(max-width:${breakpoint}px)`;
     const wide = page.attrs.breakpoint === undefined
@@ -779,7 +837,9 @@ function layoutRender(page, { responsive, prefix }) {
         const here = base.fill && base.fill !== 'none' ? base.fill : surface;
         const extra = leaf ? leafInner(node, base, here) : { style: '', inner: '' };
         const outline = SEMANTIC_OUTLINE.has(node.type) && !base.fill && !base.line && !isRoot ? 'outline:1px dashed #e3e7ee;outline-offset:-1px;' : '';
-        let css = `.${name}{${declText(decls)};${extra.style}${outline}}`;
+        const heading = themed && node.type === 'heading' && !node.projectShell && shown(node);
+        const typeRules = props => `--stencil-size:${props.fs || 14}px;--stencil-leading:${props.lh || Math.round((props.fs || 14) * 1.4)}px;--stencil-lines:${props.lines || 1};--stencil-align:${props.ta || 'left'};--stencil-weight:${props.bold === 'true' ? 700 : 400}`;
+        let css = `.${name}{${declText(decls)};${extra.style}${outline}${heading ? typeRules(base) : ''}}`;
         if (over) {
             const next = layoutDeclarations(node, isRoot ? { ...merged, w: undefined, mar: undefined, pos: undefined } : merged, parentFlow, leaf);
             const delta = {};
@@ -787,6 +847,7 @@ function layoutRender(page, { responsive, prefix }) {
                 if (decls[key] !== next[key]) delta[key] = next[key] ?? LAYOUT_RESET[key] ?? 'initial';
             }
             if (Object.keys(delta).length) css += `${compact}{.${name}{${declText(delta)}}}`;
+            if (heading) css += `${compact}{.${name}{${typeRules(merged)}}}`;
             if (leaf && (merged.lines !== base.lines || merged.tw !== base.tw)) {
                 // Text bars are drawn from lines/tw, so redraw them for phone width too.
                 const phone = leafInner(node, merged, here);
@@ -800,8 +861,14 @@ function layoutRender(page, { responsive, prefix }) {
         const copies = Math.max(1, Number(base.rep || 1));
         const tag = { header: 'header', nav: 'nav', main: 'main', sidebar: 'aside', footer: 'footer', form: 'div' }[node.type] || 'div';
         const label = shown(node);
-        const attrs = ` class="${name}"${show && show !== 'any' ? ` data-show="${esc(show)}"` : ''} data-type="${esc(node.type)}"${label && leaf ? ` data-label="${esc(label.slice(0, 80))}"` : ''}${node.attrs.route && leaf ? ` data-route="${esc(node.attrs.route)}"` : ''}`;
-        const one = `<${tag}${attrs}>${extra.inner}${kids}</${tag}>`;
+        const attrs = ` class="${name}"${show && show !== 'any' ? ` data-show="${esc(show)}"` : ''} data-type="${esc(node.type)}"${node.projectShell ? ' data-project-shell' : ''}${label && leaf ? ` data-label="${esc(label.slice(0, 80))}"` : ''}${node.attrs.route && leaf ? ` data-route="${esc(node.attrs.route)}"` : ''}`;
+        const route = node.attrs.route;
+        const content = node.projectShell
+            ? (node.type === 'link' && route
+                ? `<a href="${standalone ? esc(route) : '#'+esc(route)}"${standalone ? '' : ` data-preview-route="${esc(route)}"`}>${esc(label)}</a>`
+                : label ? `<span class="label">${esc(label)}</span>` : '')
+            : (themed ? themedLayoutColours(extra.inner) : extra.inner) + (heading ? `<span class="stencil-heading">${esc(label)}</span>` : '');
+        const one = `<${tag}${attrs}>${content}${kids}</${tag}>`;
         if (copies === 1) return one;
         // Repeated items share one rule set; each copy is its own element.
         return one.repeat(copies);
@@ -811,7 +878,7 @@ function layoutRender(page, { responsive, prefix }) {
 }
 
 let layoutRenderCount = 0;
-function renderLayoutScreen(page, title, { standalone, interactive, baseCss }) {
+function renderLayoutScreen(page, title, { standalone, interactive, baseCss, theme }) {
     const diagnostics = [];
     const vw = Number(page.attrs.vw || 1440), ph = Number(page.attrs.ph || 900);
     const bg = LAYOUT_FILLS[page.attrs.bg || 'white'];
@@ -819,7 +886,7 @@ function renderLayoutScreen(page, title, { standalone, interactive, baseCss }) {
     let drawn, mobile;
     try {
         drawn = layoutRender(page, { responsive: false, prefix: `wfl${++layoutRenderCount}-` });
-        mobile = layoutRender(page, { responsive: true, prefix: 'wfl-' });
+        mobile = layoutRender(page, { responsive: true, prefix: 'wfl-', themed: Boolean(theme), standalone });
     } catch (error) { diagnostic(diagnostics, page, 'LAYOUT_LIMIT', error.message); }
     if (!drawn) return { diagnostics };
     const root = `.wfl-0{background:${bg};}`;
@@ -833,11 +900,12 @@ function renderLayoutScreen(page, title, { standalone, interactive, baseCss }) {
     const bridge = hasBridge ? `<script>${PREVIEW_ROUTE_BRIDGE}</script>` : '';
     const basePolicy = standalone ? "'none'" : 'about:';
     const base = standalone ? '' : '<base href="about:srcdoc">';
-    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${scriptPolicy}; img-src ${imagePolicy}; connect-src 'none'; form-action 'none'; base-uri ${basePolicy}">${base}<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(safeTitle)}</title><style>*{box-sizing:border-box}html,body{margin:0;padding:0;background:${bg}}body{min-height:${ph}px}${baseCss}${mobile.css}${root}</style></head><body>${mobile.html}${bridge}</body></html>`;
+    const layoutCSS = mobile.css + root;
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${scriptPolicy}; img-src ${imagePolicy};${theme ? ' font-src data:;' : ''} connect-src 'none'; form-action 'none'; base-uri ${basePolicy}">${base}<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(safeTitle)}</title><style>*{box-sizing:border-box}html,body{margin:0;padding:0;background:${bg}}body{min-height:${ph}px}${baseCss}${theme ? themedLayoutColours(layoutCSS) : layoutCSS}${theme}</style></head><body${theme ? ' class="stencil-themed"' : ''}>${mobile.html}${bridge}</body></html>`;
     return { svg, html, diagnostics, explanation: explainWireframeDiagnostics(diagnostics) };
 }
 
-export function renderWireframe(source, title = 'Wireframe', pageId, assets = [], { interactive = false, standalone = false, baseCss = '' } = {}) {
+export function renderWireframe(source, title = 'Wireframe', pageId, assets = [], { interactive = false, standalone = false, baseCss = '', stencilBase } = {}) {
     // Only the host supplies this manifest. DSL source can name an ID, never a URL.
     // Restrict even host-provided URLs to the exact project attachment endpoint.
     const assetURLs = Object.create(null);
@@ -856,10 +924,12 @@ export function renderWireframe(source, title = 'Wireframe', pageId, assets = []
         } catch { /* A missing or relative manifest URL remains a placeholder. */ }
     }
     const ast = parseWireframe(source), diagnostics = [...ast.diagnostics];
-    const page = pageId === undefined ? ast.screens[0] : ast.screens.find(screen => screen.attrs.id === pageId || screen.id === pageId || screen.label === pageId);
+    const selected = pageId === undefined ? ast.screens[0] : ast.screens.find(screen => screen.attrs.id === pageId || screen.id === pageId || screen.label === pageId);
+    const theme = ['backend', 'ajax'].includes(selected?.attrs.layer) ? '' : stencilTheme(stencilBase);
+    const page = theme ? withProjectShell(selected, stencilBase) : selected;
     if (!page && !diagnostics.some(d => d.severity === 'error')) diagnostic(diagnostics, null, 'UNKNOWN_PAGE', `Unknown page "${pageId}".`);
     if (page?.attrs.layout === 'v2' && !diagnostics.some(d => d.severity === 'error')) {
-        const drawn = renderLayoutScreen(page, title, { standalone, interactive, baseCss });
+        const drawn = renderLayoutScreen(page, title, { standalone, interactive, baseCss, theme });
         return { ...drawn, diagnostics: [...diagnostics, ...drawn.diagnostics], explanation: explainWireframeDiagnostics([...diagnostics, ...drawn.diagnostics]) };
     }
     let box;
@@ -888,6 +958,6 @@ export function renderWireframe(source, title = 'Wireframe', pageId, assets = []
     const basePolicy = standalone ? "'none'" : 'about:';
     const base = standalone ? '' : '<base href="about:srcdoc">';
     const htmlBody = box ? renderHTML(box, assetURLs, standalone) : `<div class="wf-invalid" role="alert"><strong>${esc(invalid.title)}</strong><p>${esc(invalid.tip)}</p><p class="wf-next">Next: fix the first error in the outline, or open Sitemap / All pages to browse the rest.</p></div>`;
-    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${scriptPolicy}; img-src ${imagePolicy}; connect-src 'none'; form-action 'none'; base-uri ${basePolicy}">${base}<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(safeTitle)}</title><style>${css}${flowCSS}${baseCss}.wf-invalid{padding:20px;max-width:36rem;color:${palette.ink}}.wf-invalid strong{display:block;font-size:16px;margin-bottom:8px}.wf-invalid p{margin:0 0 8px;color:${palette.muted}}.wf-next{font-weight:500;color:${palette.accent}!important}</style></head><body><div class="sheet" style="padding:24px;--page-width:${width}px"><div class="canvas" style="width:${box?.width || 552}px;height:${box?.height || 64}px">${htmlBody}</div></div>${bridge}</body></html>`;
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${scriptPolicy}; img-src ${imagePolicy};${theme ? ' font-src data:;' : ''} connect-src 'none'; form-action 'none'; base-uri ${basePolicy}">${base}<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(safeTitle)}</title><style>${css}${flowCSS}${baseCss}.wf-invalid{padding:20px;max-width:36rem;color:${palette.ink}}.wf-invalid strong{display:block;font-size:16px;margin-bottom:8px}.wf-invalid p{margin:0 0 8px;color:${palette.muted}}.wf-next{font-weight:500;color:${palette.accent}!important}${theme}</style></head><body${theme ? ' class="stencil-themed"' : ''}><div class="sheet" style="padding:24px;--page-width:${width}px"><div class="canvas" style="width:${box?.width || 552}px;height:${box?.height || 64}px">${htmlBody}</div></div>${bridge}</body></html>`;
     return { svg, html, diagnostics, explanation: explainWireframeDiagnostics(diagnostics) };
 }

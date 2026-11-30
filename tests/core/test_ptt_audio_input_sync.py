@@ -1,5 +1,6 @@
 """Regression tests for PTT / dictation mic resume after idle pause."""
 
+import asyncio
 import inspect
 import time
 from types import SimpleNamespace
@@ -61,6 +62,21 @@ def test_set_audio_input_active_resumes_when_callbacks_stale():
     )
 
     input_transport.resume_input.assert_called_once()
+
+
+def test_set_audio_input_active_runs_async_resume_on_the_agent_loop():
+    async def scenario():
+        resumed = asyncio.Event()
+
+        async def resume_input():
+            resumed.set()
+
+        session = _session_with_input_transport(SimpleNamespace(resume_input=resume_input))
+        session._main_loop = asyncio.get_running_loop()
+        command_handler._set_audio_input_active(session, True, "pipeline_ready")
+        await asyncio.wait_for(resumed.wait(), timeout=1)
+
+    asyncio.run(scenario())
 
 
 def test_resume_after_wake_reopens_mic_and_hands_free_socket():
