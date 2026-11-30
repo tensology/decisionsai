@@ -812,6 +812,13 @@ def node_attrs(node: Node, vp: str, parent: Node, pinfo: dict, ctx: dict, siblin
 def _track_spec(tracks: list[float], inner_w: float, gap: float) -> str:
     if not tracks:
         return ""
+    # Auto-fit collapses trailing empty tracks and their gaps. Fixed zero tracks
+    # in the renderer would still create those gaps.
+    if 0 in tracks:
+        last_visible = max((i for i, width in enumerate(tracks) if width > 0), default=-1)
+        if last_visible == -1 or 0 in tracks[:last_visible]:
+            return ",".join(_n(t) for t in tracks)
+        tracks = tracks[:last_visible + 1]
     n = len(tracks)
     if all(abs(t - tracks[0]) <= 1.5 for t in tracks):
         return f"columns:{min(n, 12)}" if n <= 12 else ",".join(["1fr"] * 12)

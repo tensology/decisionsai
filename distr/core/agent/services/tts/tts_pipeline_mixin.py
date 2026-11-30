@@ -258,24 +258,8 @@ class TTSPipelineMixin:
         from distr.core.orchestrator_user_text import should_speak_sentence
 
         clean = should_speak_sentence(sentence or "")
-        if not clean:
+        if not clean or not await self._wait_for_startup_audio():
             return
-        # Hold here (not in _play_queued_sentence): providers such as Kokoro override
-        # that method, but they all enqueue through this one. Never talk over the
-        # splash video or the About chime.
-        try:
-            from distr.core.about_audio import about_audio_remaining
-
-            remaining = about_audio_remaining()
-            if remaining > 0:
-                logger.info("TTS: waiting %.2fs for startup audio to finish", remaining)
-            while remaining > 0:
-                if getattr(self, "_cancelled", False):
-                    return
-                await asyncio.sleep(min(0.1, remaining))
-                remaining = about_audio_remaining()
-        except Exception:
-            pass
         self._ensure_speak_worker()
         queue = self._speak_queue
         assert queue is not None
@@ -308,6 +292,23 @@ class TTSPipelineMixin:
             # The worker is about to free a slot; losing one line is preferable
             # to blocking the response on a queue that is already behind.
             logger.warning("TTS: speak queue still full; dropping the newest sentence")
+
+    async def _wait_for_startup_audio(self) -> bool:
+        """Keep speech from talking over the splash video or About chime."""
+        try:
+            from distr.core.about_audio import about_audio_remaining
+
+            remaining = about_audio_remaining()
+            if remaining > 0:
+                logger.info("TTS: waiting %.2fs for startup audio to finish", remaining)
+            while remaining > 0:
+                if getattr(self, "_cancelled", False):
+                    return False
+                await asyncio.sleep(min(0.1, remaining))
+                remaining = about_audio_remaining()
+        except Exception:
+            pass
+        return True
 
     async def _drain_speak_queue(self) -> None:
         queue = self._speak_queue

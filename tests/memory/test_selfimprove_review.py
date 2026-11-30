@@ -192,6 +192,37 @@ def test_default_sources_follow_their_writers(env, tmp_path, monkeypatch):
         app_db / "desktop_awareness.json")
 
 
+def test_default_proposal_review_reads_incoming_lifecycle_without_payloads(env, monkeypatch):
+    from contextlib import closing
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from distr.core.db import Base, IncomingProposalDismissal, IncomingProposalRestoration, IncomingProposalSnapshot
+    from distr.core.mempalace.selfimprove import review_sources
+
+    window = _window()
+    start, end = review_sources._utc_bounds(window)
+    with closing(create_engine("sqlite://").connect()) as connection:
+        Base.metadata.create_all(connection)
+        monkeypatch.setattr("distr.core.db.get_session", lambda: Session(connection))
+        with Session(connection) as session:
+            session.add_all([
+                IncomingProposalSnapshot(key="private-record-key", snapshot="private document", created_at=start),
+                IncomingProposalDismissal(key="private-record-key", conversation_key="private conversation",
+                                          created_at=start, title="private title"),
+                IncomingProposalRestoration(key="private-record-key", snapshot="private document", restored_at=start),
+                IncomingProposalSnapshot(key="outside-day", snapshot="private document", created_at=end),
+            ])
+            session.commit()
+        events = review_sources.read_proposals_outcomes(window)
+
+    assert {event["kind"] for event in events} == {"proposal_captured", "proposal_dismissed", "proposal_restored"}
+    assert {event["ts"] for event in events} == {window[0].isoformat()}
+    assert len({event["fields"]["proposal_id"] for event in events}) == 1
+    assert "private" not in json.dumps(events)
+
+
 def test_application_log_does_not_drop_errors_after_a_busy_period(env, monkeypatch):
     from distr.core.mempalace.selfimprove import review_detect, review_sources
 

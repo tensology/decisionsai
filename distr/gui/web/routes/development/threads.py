@@ -3,6 +3,7 @@ from fastapi import Body, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from typing import Optional
 import os
+import re
 import asyncio
 import json
 import uuid
@@ -653,10 +654,23 @@ def register_routes(router, templates):
             direct = autonomy_level != "approval" and workflow_id is None
             save_with_claim = direct and str(metadata.get("source_type") or "").lower() != "automation"
             save_with_workflow = workflow_id is not None and autonomy_level != "approval"
+            retry_dispatch_owner = None
             if direct:
                 existing_execution = metadata.get("execution")
                 if isinstance(existing_execution, dict):
                     require_direct_execution_available(existing_execution)
+                retry = re.match(r"^retry ticket\s*#?(\d+)\b", message, re.IGNORECASE)
+                if retry and metadata.get("ticket_id") is not None:
+                    if int(retry[1]) != int(metadata["ticket_id"]) or not request_is_browser_ui(request):
+                        return JSONResponse({"detail": "Retry the linked ticket from its Development thread."},
+                                            status_code=409)
+                    from distr.core.work_intake.service import authorize_direct_ticket_retry
+
+                    try:
+                        with get_session() as db:
+                            retry_dispatch_owner = authorize_direct_ticket_retry(db, int(retry[1]), int(chat_id), project_id)
+                    except ValueError as exc:
+                        return JSONResponse({"detail": str(exc)}, status_code=409)
             elif workflow_id is not None and autonomy_level != "approval" and project_id is not None:
                 await asyncio.to_thread(restore_reviewed_thread_merge_attachments, int(chat_id), project_id)
             turn_id = None
@@ -739,6 +753,7 @@ def register_routes(router, templates):
                     use_playwright=bool(data.use_playwright),
                     dispatch_async=True,
                     save_prompt=save_with_claim,
+                    retry_dispatch_owner=retry_dispatch_owner,
                 )
                 if save_with_claim:
                     turn_id = execution.get("turn_id")
@@ -767,7 +782,7 @@ def register_routes(router, templates):
                 with get_session() as db:
                     selected_project = db.get(Project, int(project_id))
                     track_time = bool(selected_project is None or selected_project.start_time_tracker)
-            if track_time and metadata.get("worktree") is None:
+            if track_time and metadata.get("ticket_id") is None and metadata.get("worktree") is None:
                 await asyncio.to_thread(resume_thread_time, int(chat_id))
             from distr.gui.web.workflow_events import increment_workflow_updated
 

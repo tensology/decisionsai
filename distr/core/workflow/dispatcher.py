@@ -637,6 +637,11 @@ def _reconcile_terminal_execution_sessions(db: Any, *, standalone_reports: list 
         .all()
     )
     for execution in active:
+        if execution.route_type == "local_browser_verification":
+            from distr.core.kanban.local_verification import owned_worker_active
+
+            if owned_worker_active(execution):
+                continue
         run = db.get(AutoWorkflowRun, int(execution.run_id)) if execution.run_id else None
         missing_owner = execution.run_id is not None and run is None
         terminal_owner = run is not None and run.status in terminal_run_statuses
@@ -2638,15 +2643,19 @@ def start_workflow_run(
         # Keep step at "pending" until StepDispatcher.run_in_workflow runs — otherwise the
         # run_in_workflow idempotency guard sees running + current_step_id match and skips the
         # initial dispatch (start_workflow_run always loads DB then dispatches once).
-        # Mark the ticket as "running" immediately so the board reflects in-progress state
+        # Canonical tickets enter In Progress when the linked worker starts its timer.
         if ticket_id:
             from distr.core.db.kanban import KanbanTicket as _KT
+            from distr.core.kanban.canonical_launch import has_canonical_contract
             from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
 
             _ticket = db.query(_KT).filter(_KT.id == ticket_id).first()
             if _ticket:
-                _ticket.workflow_status = "running"
-                move_ticket_to_delivery_lane(db, int(ticket_id), "In Progress")
+                if has_canonical_contract(_ticket):
+                    _ticket.workflow_status = "queued"
+                else:
+                    _ticket.workflow_status = "running"
+                    move_ticket_to_delivery_lane(db, int(ticket_id), "In Progress")
         # Publish the local ownership marker before making the row visible.
         # Chat/event recording below can yield to a second launch or cancel.
         with _runs_lock:
@@ -4456,6 +4465,7 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
             ).first()
             if ticket:
                 if status == "completed":
+                    from distr.core.kanban.canonical_launch import has_canonical_contract
                     from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
                     from distr.core.kanban.validation import ValidationBlocked
 
@@ -4465,9 +4475,11 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                     current_lane_name = str(
                         getattr(current_lane, "name", "") or ""
                     ).strip()
-                    if current_lane_name not in {"In Progress", "QA"}:
-                        move_ticket_to_delivery_lane(db, int(ticket_id), "In Progress")
                     try:
+                        if current_lane_name not in {"In Progress", "QA"}:
+                            if has_canonical_contract(ticket):
+                                raise ValidationBlocked("P0: The linked worker did not move the ticket to In Progress.")
+                            move_ticket_to_delivery_lane(db, int(ticket_id), "In Progress")
                         move_ticket_to_delivery_lane(
                             db, int(ticket_id), "QA", raise_on_validation_failure=True,
                         )

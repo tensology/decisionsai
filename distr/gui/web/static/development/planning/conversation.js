@@ -1,5 +1,5 @@
-import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20261125-artboard-continuity';
-import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, standalonePageHTML } from './page-designer.js?v=20261125-artboard-continuity';
+import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20261130-stencil-comparisons';
+import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261130-stencil-comparisons';
 import { endpointExample, HTTP_METHODS, openEndpointEditor, saveEndpointExample } from './endpoint-editor.js?v=20261125-canvas-workspace';
 import { createPlanPolling } from './polling.js';
 import { mountLibraryPanel } from './library-panel.js?v=20261126-library';
@@ -7,6 +7,7 @@ import { mountPlanPanelTabs, panelTabsHtml } from './panel-tabs.js?v=20261126-li
 import { buildResultsHtml } from './build-results.js';
 import { layoutConnectedSitemap, pageAccessGroup, sitemapRouteKey, SITEMAP_ACCESS_GROUPS } from './sitemap.js?v=20261119-preview-routes';
 import { pageCaptureFor } from './page-captures.js?v=20261003-sitemap-groups';
+import { mountStencilComparison } from './stencil-comparison.js?v=20261130-fit';
 import { planningProviderLabel } from './routes.js';
 import { createInlineEditor, addUnsavedCheck, isRevisionConflict } from './inline-edit/editor.js?v=20261103-ifaces3';
 import { markdownToEditableHtml } from './inline-edit/markdown.js';
@@ -32,7 +33,7 @@ const DISCOVERED_PAGES = 'discovered';
 const workspaceScope = (workspace) => JSON.stringify([workspace.id, workspace.project_id, workspace.board_key]);
 const draftKey = (session, chatId) => `decisions.plan.draft.${session.scope}.${chatId || 'new'}`;
 const TABS = {
-    wireframes: { label: 'Interfaces', help: 'Page outlines, sitemap, and how screens fit together', types: ['wireframe', 'flows'] },
+    wireframes: { label: 'Interfaces', help: 'Page outlines, sitemap, and how screens fit together', types: ['wireframe', 'flows', 'reviewed_stencil'] },
     erd: { label: 'Data', help: 'Entities and relationships (ERD / architecture)', types: ['erd', 'architecture', 'diagram'] },
     // Internal id stays 'requirements' (session.tab, data-plan-tab, data-hub-tab, saved selections); the UI says Documents.
     requirements: { label: 'Documents', help: 'FRAC, brief, PRD and other project documents', types: DOCUMENT_ORDER }
@@ -1549,6 +1550,9 @@ export function createPlanConversation(host, root) {
                         <button type="button" class="plan-preview-mode" data-preview-mode="${session.previewModes[item.id]}" title="Switch the preview rendering">${session.previewModes[item.id] === 'html' ? 'Show schematic' : 'Show page preview'}</button>
                         ${session.previewModes[item.id] === 'html' ? `${artboardWidthControls()}<button type="button" data-export-page>Export HTML</button>` : ''}` : ''}`;
                     panel.insertBefore(toolbar, preview);
+                    if (item.item_type === 'reviewed_stencil') {
+                        mountStencilComparison(toolbar, pageDescription(item.content, page.line - 1), session.id, root);
+                    }
                     const ctx = nodeCtx(session, item);
                     (ifaceTools || toolbar).append(nodeButton(page.label || 'Page', (opener) => openNodePopover(opener, screenNode(page), ctx), ifaceTools ? 'erd-dock-button erd-dock-wide' : ''));
                     const pageMeta = page.attrs.id ? readSidecar(item.content, 'wire').nodes[page.attrs.id] : null;
@@ -1628,6 +1632,7 @@ export function createPlanConversation(host, root) {
                     const draft = drafts[item.id] || { source: item.content, baseSource: item.content, revision: revisionOf(item) };
                     mountPageDesigner(preview, {
                         item, pageIndex: screens.indexOf(page), draft, assets: previewAssets, artboard,
+                        stencilBase: session.workspace.stencil_base,
                         onDraft: (changed) => {
                             if (changed.source === changed.baseSource) delete drafts[item.id];
                             else drafts[item.id] = changed;
@@ -1711,7 +1716,8 @@ export function createPlanConversation(host, root) {
                 const source = designDraft?.source ?? item.content;
                 const previewScreens = designDraft ? parseWireframe(source).screens : screens;
                 const previewPageId = previewScreens[screens.indexOf(page)]?.id ?? page?.id;
-                const result = renderWireframe(source, item.title, previewPageId, previewAssets, { interactive });
+                const stencilBase = session.workspace.stencil_base;
+                const result = renderWireframe(source, item.title, previewPageId, previewAssets, { interactive, stencilBase });
                 preview.innerHTML = `<div class="plan-wireframe-preview">${result.svg}</div>${diagnosticsHtml(result.diagnostics)}`;
                 if (interactive) {
                     const frame = document.createElement('iframe');
@@ -1737,6 +1743,7 @@ export function createPlanConversation(host, root) {
                     const artboardScroll = document.createElement('div');
                     artboardScroll.className = 'plan-artboard-scroll plan-preview-artboard';
                     artboardScroll.append(frame);
+                    setLayoutArtboard(artboardScroll, previewScreens[screens.indexOf(page)] || page);
                     preview.querySelector('.plan-wireframe-preview').replaceWith(artboardScroll);
                     const widthControls = panel.querySelector('.plan-preview-toolbar .plan-design-viewport');
                     if (widthControls) bindArtboardWidth(widthControls, artboardScroll, artboard);
@@ -1746,7 +1753,7 @@ export function createPlanConversation(host, root) {
                         exportButton.onclick = async () => {
                             exportButton.disabled = true;
                             try {
-                                const html = await standalonePageHTML(source, item.title, previewScreens[screens.indexOf(page)], previewAssets);
+                                const html = await standalonePageHTML(source, item.title, previewScreens[screens.indexOf(page)], previewAssets, stencilBase);
                                 const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
                                 const download = document.createElement('a');
                                 download.href = url;
@@ -1939,6 +1946,7 @@ export function createPlanConversation(host, root) {
     // `screen` line (comments are ignored by the wire parser, renderer and server validator), so it travels
     // with the page and saves through the same PATCH + expected_revision path as every other edit.
     const DESC_PREFIX = /^(\s*)#\| ?(.*)$/;
+    const comparisonMetadata = (line) => line.startsWith('<!-- stencil-comparison:') && line.endsWith('-->');
     function pageDescription(content, at) {
         const lines = String(content || '').split(/\r?\n/);
         const out = [];
@@ -1951,7 +1959,8 @@ export function createPlanConversation(host, root) {
         let end = at + 1;
         while (end < lines.length && DESC_PREFIX.test(lines[end].replace(/\r$/, ''))) end += 1;
         const indent = `${/^\s*/.exec(lines[at])[0]}  `;
-        const body = String(markdown || '').replace(/\s+$/, '');
+        const evidence = pageDescription(content, at).split('\n').filter(comparisonMetadata);
+        const body = [...evidence, String(markdown || '').trimEnd()].filter(Boolean).join('\n');
         const cr = lines[at].endsWith('\r') ? '\r' : '';
         const desc = body ? body.split(/\r?\n/).map((line) => `${indent}#|${line ? ` ${line}` : ''}${cr}`) : [];
         return [...lines.slice(0, at + 1), ...desc, ...lines.slice(end)].join('\n');
@@ -1975,7 +1984,7 @@ export function createPlanConversation(host, root) {
                 <button type="button" data-desc-mode="inline" aria-pressed="${mode === 'inline'}">Inline editor</button></span></div>`;
         let editor;
         editor = createInlineEditor({
-            value: pageDescription(item.content, sourceIndex), format: mode === 'raw' ? 'markdown-raw' : 'markdown', label: `${page.label || item.title || 'Page'} description`,
+            value: pageDescription(item.content, sourceIndex).split('\n').filter(line => !comparisonMetadata(line)).join('\n'), format: mode === 'raw' ? 'markdown-raw' : 'markdown', label: `${page.label || item.title || 'Page'} description`,
             initialDraft: stored?.draft ?? null,
             conflict: Boolean(stored) && stored.baseRevision !== revisionOf(item),
             onReloadLatest: (mine) => reloadLatest(session, item, mine, key),
@@ -2224,6 +2233,7 @@ export function createPlanConversation(host, root) {
         let parsed;
         try { parsed = item ? parseWireframe(content) : null; } catch { return false; }
         const screens = parsed?.screens || [];
+        if (item?.item_type === 'reviewed_stencil' && screens.length === 1) return false;
         const openId = session.openPage?.[viewKey];
         if (openId && screens.some((s) => String(s.id) === String(openId))) return false;
         const sitemap = session.workspace?.sitemap;
@@ -3459,6 +3469,7 @@ export function createPlanConversation(host, root) {
         if (current(session)) renderArtifacts(session);
     }
     function leave() {
+        root.querySelector('.plan-stencil-comparison[open]')?.close();
         root.querySelector('.plan-file-dialog')?.close();
         closeDocTabMenu();
         document.getElementById('plan-doc-name-overlay')?.remove();

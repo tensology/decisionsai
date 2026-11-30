@@ -396,7 +396,6 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
 
         current_chat_id = None
         full_response = ""
-        _signals_emitted = False  # Track whether stream-finished signals were emitted
 
         try:
             # 1. Load history & rebuild system prompt
@@ -442,6 +441,13 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
             if self._check_provider_mismatch(current_model, current_chat_id):
                 return
 
+            if current_chat_id:
+                self._mark_chat_stream_started(current_chat_id)
+                if self.event_queue:
+                    self.event_queue.put(("chat_stream_started", {"chat_id": current_chat_id}), block=False)
+                else:
+                    signal_manager.chat_stream_started.emit(current_chat_id)
+
             # 4b. Tier check — route small models to Text_Tool_Extraction path
             from distr.core.agent.tool_retriever import ToolRetriever as _ToolRetriever
             tier = _ToolRetriever.classify_model_tier(current_model)
@@ -475,12 +481,6 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                 if _rt["keep_alive"] != -1:
                     small_chat_kwargs["keep_alive"] = _rt["keep_alive"]
                 # Explicitly no "tools" key
-                if current_chat_id:
-                    try:
-                        signal_manager.chat_stream_started.emit(current_chat_id)
-                        signal_manager.typing_indicator_changed.emit(True)
-                    except (RuntimeError, Exception):
-                        pass
                 try:
                     small_stream = await self._ollama_client.chat(**small_chat_kwargs)
                     t_small = time.time()
@@ -629,13 +629,6 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                             self.chat_manager.add_assistant_message(current_chat_id, full_response)
                         except Exception as e:
                             logger.warning("Could not save assistant message: %s", e)
-                        # Signal emissions may fail in agent subprocess (Qt C++ object deleted)
-                        try:
-                            signal_manager.chat_stream_finished.emit(current_chat_id)
-                            signal_manager.typing_indicator_changed.emit(False)
-                            _signals_emitted = True
-                        except RuntimeError:
-                            pass  # Expected in agent subprocess where Qt objects are GC'd
                     if full_response:
                         self._messages.append({"role": "assistant", "content": full_response})
                 # Return early — do NOT fall through to the standard path
@@ -665,12 +658,6 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                 chat_kwargs["keep_alive"] = _rt["keep_alive"]
             if ollama_tools:
                 chat_kwargs["tools"] = ollama_tools
-            if current_chat_id:
-                try:
-                    signal_manager.chat_stream_started.emit(current_chat_id)
-                    signal_manager.typing_indicator_changed.emit(True)
-                except (RuntimeError, Exception):
-                    pass
             try:
                 stream = await self._ollama_client.chat(**chat_kwargs)
             except Exception as _tool_err:
@@ -811,13 +798,6 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                     self.chat_manager.add_assistant_message(current_chat_id, full_response)
                 except Exception as e:
                     logger.warning("Could not save assistant message: %s", e)
-                # Signal emissions may fail in agent subprocess (Qt C++ object deleted)
-                try:
-                    signal_manager.chat_stream_finished.emit(current_chat_id)
-                    signal_manager.typing_indicator_changed.emit(False)
-                    _signals_emitted = True
-                except RuntimeError:
-                    pass
             if full_response:
                 self._messages.append({"role": "assistant", "content": full_response})
 
@@ -829,10 +809,6 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                 except Exception:
                     pass
             self._emit_interruption_cleanup()
-            # Don't emit telegram response for cancelled tasks, but stop typing indicator
-            if self.event_queue:
-                self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
-            _signals_emitted = True  # cancellation handles its own cleanup
             return
         except Exception as e:
             logger.error("LLM Error (%.3fs): %s", time.time() - start_time, e, exc_info=True)
@@ -840,17 +816,12 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
         finally:
             logger.info("LLM: total generation: %.3fs", time.time() - start_time)
             self._emit_telegram_response(full_response)
-            if not self._cancelled:
-                await self.push_frame(LLMFullResponseEndFrame())
-                # Safety net: emit chat_stream_finished only if not already emitted
-                # so workflow listeners (and other subscribers) never get stuck waiting.
-                if current_chat_id and not _signals_emitted:
-                    try:
-                        signal_manager.typing_indicator_changed.emit(False)
-                        signal_manager.chat_stream_finished.emit(current_chat_id)
-                    except RuntimeError:
-                        pass  # Expected in agent subprocess
-            self._cleanup_telegram_flags()
+            try:
+                if not self._cancelled:
+                    await self.push_frame(LLMFullResponseEndFrame())
+            finally:
+                self._emit_chat_stream_finished(full_response)
+                self._cleanup_telegram_flags()
 
     # ------------------------------------------------------------------
     #  Stream processing & tool execution (Ollama-specific)
@@ -1016,10 +987,7 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                 if cleaned and cleaned.strip():
                     full_response += cleaned
                     if current_chat_id:
-                        try:
-                            signal_manager.chat_stream_token.emit(cleaned)
-                        except (RuntimeError, Exception):
-                            pass
+                        self._emit_ollama_stream_token(cleaned)
                     if self._cancelled:
                         break
                     if self._speaker_enabled and not getattr(self, '_is_telegram_request', False):

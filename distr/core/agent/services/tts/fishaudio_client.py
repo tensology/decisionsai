@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+from collections.abc import AsyncIterable
+from contextlib import AsyncExitStack
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 from urllib.parse import urlencode
@@ -24,6 +27,8 @@ logger = logging.getLogger(__name__)
 FISHAUDIO_API = "https://api.fish.audio"
 FISHAUDIO_TTS_LIVE = "wss://api.fish.audio/v1/tts/live"
 _TTS_TIMEOUT = 45.0
+_LIVE_REPLY_IDLE_TIMEOUT = 20.0
+_LIVE_REPLY_CHUNK_LENGTH = 100
 _LIST_TIMEOUT = 15.0
 _CLONE_TIMEOUT = 60.0
 _CLONE_AUDIO_EXTS = {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm", ".opus"}
@@ -59,7 +64,7 @@ def _raise_for_status(resp: httpx.Response, action: str) -> None:
 
 def _tts_request(
     api_key: str,
-    text: str,
+    text: str | None,
     *,
     reference_id: str = "",
     model: str | None = None,
@@ -72,7 +77,7 @@ def _tts_request(
     if not key:
         raise ValueError("Fish Audio API key is required")
     spoken = (text or "").strip()
-    if not spoken:
+    if text is not None and not spoken:
         raise ValueError("Fish Audio TTS requires text")
     body: dict[str, Any] = {
         "text": spoken,
@@ -123,20 +128,41 @@ def synthesize_audio(
     return resp.content
 
 
+def _connect_pcm_socket(api_key: str, model: str | None, *, live_reply: bool):
+    return websockets.connect(
+        FISHAUDIO_TTS_LIVE,
+        additional_headers={
+            **_auth_headers(api_key),
+            "model": resolve_fishaudio_tts_model(model),
+        },
+        max_size=None,
+        open_timeout=_TTS_TIMEOUT,
+        close_timeout=5,
+        **({"compression": None} if live_reply else {}),
+    )
+
+
+async def open_live_reply_socket(api_key: str, model: str | None):
+    """Connect before reply text is ready. Synthesis starts when text is sent."""
+    return await _connect_pcm_socket(api_key, model, live_reply=True)
+
+
 async def iter_pcm_audio(
     api_key: str,
-    text: str,
+    text: str | AsyncIterable[str],
     *,
     reference_id: str = "",
     model: str | None = None,
     speed: float = 1.0,
     sample_rate: int = 44100,
     latency: str = "low",
+    connection=None,
 ):
-    """Yield s16le PCM from the live TTS WebSocket. HTTP chunked still buffers the full clip."""
-    _, headers, body = _tts_request(
+    """Yield s16le PCM from one Fish Audio WebSocket session."""
+    live_reply = not isinstance(text, str)
+    _, _, body = _tts_request(
         api_key,
-        text,
+        text if isinstance(text, str) else None,
         reference_id=reference_id,
         model=model,
         speed=speed,
@@ -146,46 +172,85 @@ async def iter_pcm_audio(
     )
     spoken = body["text"]
     body["text"] = ""
-    extra_headers = {
-        "Authorization": headers["Authorization"],
-        "model": headers["model"],
-    }
-    async with websockets.connect(
-        FISHAUDIO_TTS_LIVE,
-        additional_headers=extra_headers,
-        max_size=None,
-        open_timeout=_TTS_TIMEOUT,
-        close_timeout=5,
-    ) as ws:
-        await ws.send(msgpack.packb({"event": "start", "request": body}, use_bin_type=True))
-        await ws.send(msgpack.packb({"event": "text", "text": spoken}, use_bin_type=True))
-        await ws.send(msgpack.packb({"event": "flush"}, use_bin_type=True))
-        await ws.send(msgpack.packb({"event": "stop"}, use_bin_type=True))
-        try:
-            async for raw in ws:
-                if not isinstance(raw, (bytes, bytearray, memoryview)):
-                    continue
-                msg = msgpack.unpackb(raw, raw=False)
-                if not isinstance(msg, dict):
-                    continue
-                event = msg.get("event")
-                if event == "audio":
-                    audio = msg.get("audio")
-                    if isinstance(audio, memoryview):
-                        audio = audio.tobytes()
-                    elif isinstance(audio, bytearray):
-                        audio = bytes(audio)
-                    if isinstance(audio, bytes) and audio:
-                        yield audio
-                elif event == "finish":
-                    if msg.get("reason") == "error":
-                        raise ValueError(str(msg.get("message") or "Fish Audio live TTS failed"))
-                    break
-                elif event == "error":
-                    detail = {k: msg.get(k) for k in ("message", "code", "reason", "status") if msg.get(k) is not None}
-                    raise ValueError(str(detail or "Fish Audio live TTS failed"))
-        except websockets.exceptions.ConnectionClosed:
-            return
+    if live_reply:
+        body["chunk_length"] = _LIVE_REPLY_CHUNK_LENGTH
+    async with AsyncExitStack() as cleanup:
+        if connection is None:
+            ws = await cleanup.enter_async_context(_connect_pcm_socket(api_key, model, live_reply=live_reply))
+        else:
+            ws = connection
+            cleanup.push_async_callback(ws.close)
+        async def send(event, **fields):
+            await ws.send(msgpack.packb({"event": event, **fields}, use_bin_type=True))
+
+        async def end_input(*, flush: bool = True):
+            if flush:
+                await send("flush")
+            await send("stop")
+
+        await send("start", request=body)
+        if not live_reply:
+            await send("text", text=spoken)
+            await end_input()
+
+        async with asyncio.timeout(None) as idle_timeout:
+            loop = asyncio.get_running_loop()
+
+            async def send_reply():
+                try:
+                    first_chunk = True
+                    pending_text = False
+                    async for chunk in text:
+                        await send("text", text=chunk)
+                        pending_text = True
+                        # Give a short opening line to the synthesizer right away.
+                        if first_chunk and len(chunk) < _LIVE_REPLY_CHUNK_LENGTH:
+                            await send("flush")
+                            pending_text = False
+                        first_chunk = False
+                    idle_timeout.reschedule(loop.time() + _LIVE_REPLY_IDLE_TIMEOUT)
+                    await end_input(flush=pending_text)
+                except Exception:
+                    await ws.close()
+                    raise
+
+            sender = asyncio.create_task(send_reply()) if live_reply else None
+            try:
+                async for raw in ws:
+                    if idle_timeout.when() is not None:
+                        idle_timeout.reschedule(loop.time() + _LIVE_REPLY_IDLE_TIMEOUT)
+                    if not isinstance(raw, (bytes, bytearray, memoryview)):
+                        continue
+                    msg = msgpack.unpackb(raw, raw=False)
+                    if not isinstance(msg, dict):
+                        continue
+                    event = msg.get("event")
+                    if event == "audio":
+                        audio = msg.get("audio")
+                        if isinstance(audio, (bytes, bytearray, memoryview)) and audio:
+                            yield bytes(audio)
+                    elif event == "finish":
+                        if msg.get("reason") == "error":
+                            raise ValueError(str(msg.get("message") or "Fish Audio live TTS failed"))
+                        if sender is not None:
+                            if idle_timeout.when() is None:
+                                raise ValueError("Fish Audio finished before receiving the full reply")
+                            await sender
+                        return
+                    elif event == "error":
+                        detail = {k: msg.get(k) for k in ("message", "code", "reason", "status") if msg.get(k) is not None}
+                        raise ValueError(str(detail or "Fish Audio live TTS failed"))
+                if sender is not None:
+                    if sender.done():
+                        await sender
+                    raise ValueError("Fish Audio closed before confirming the full reply")
+            except websockets.exceptions.ConnectionClosed:
+                if live_reply:
+                    raise
+            finally:
+                if sender is not None:
+                    sender.cancel()
+                    await asyncio.gather(sender, return_exceptions=True)
 
 
 def clone_audio_paths(audio_files: list[str]) -> list[str]:

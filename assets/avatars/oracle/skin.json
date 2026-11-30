@@ -184,11 +184,11 @@
       "animation": "6.webm",
       "show_player": false,
       "show_chat_bubble": false,
-      "glow": false,
+      "glow": true,
       "glow_color": [
-        0,
-        0,
-        0
+        168,
+        144,
+        255
       ],
       "glow_speed": 1000,
       "glow_style": "breathing",
