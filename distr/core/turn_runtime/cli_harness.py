@@ -495,6 +495,7 @@ class CliHarnessTurnRuntime:
             waits_for_human=outcome.waits_for_human,
             execution_session_id=handle.execution_session_id,
             evidence={**dict(getattr(handle, "evidence", {}) or {}),
+                      **dict(outcome.evidence),
                       **({"proposal_error": (getattr(result, "diagnostics", {}) or {}).get("proposal_error")}
                          if options.get("proposal_only") else {})},
         )

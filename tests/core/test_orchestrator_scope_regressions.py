@@ -10,7 +10,18 @@ import pytest
 
 from distr.core import orchestrator_proactive as proactive
 from distr.core import orchestrator_daily_triage as triage
-from tests.core.test_orchestrator_proactive import _factory, _session_ctx, _seed_work_signal
+from tests.core.test_orchestrator_proactive import _factory, _session_ctx, _seed_work_signal as _seed_signal
+
+
+def _seed_work_signal(factory, tmp_path):
+    from distr.core.db.kanban import KanbanTicket
+    from distr.core.work_intake.service import record_ticket_request
+
+    ids = _seed_signal(factory, tmp_path)
+    with _session_ctx(factory) as session:
+        ticket = session.get(KanbanTicket, ids.ticket_id)
+        record_ticket_request(ticket, ticket.description, f"scope-fixture:{ids.ticket_id}")
+    return ids
 
 
 @pytest.fixture
@@ -911,7 +922,7 @@ def test_direct_worker_rechecks_scope_after_setup(work, tmp_path, monkeypatch, c
         assert stopped["outcome_recovered"]
     else:
         stopped = proactive.dispatch_proactive_candidate(first)
-    assert changed
+    assert changed, stopped.get("error")
     sender.assert_not_awaited()
     subprocess_launch.assert_not_awaited()
     write_packet.assert_not_called()

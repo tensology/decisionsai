@@ -101,6 +101,9 @@ def normalize_execution_result(raw: Any, *, backend_id: str = "", attempt_id: in
     error = str(value("error", "") or "")
     output = str(value("output", "") or "")
     status = str(value("status", "") or "").strip().lower()
+    if (value("engine") == "queued_waiting" and waits and not error
+            and (value("evidence", {}) or {}).get("status") == "queued"):
+        status = "queued"
     reported = reported_task_status(output)
     if reported in {"blocked", "failed"}:
         status = reported
@@ -175,7 +178,7 @@ def normalize_execution_result(raw: Any, *, backend_id: str = "", attempt_id: in
     if not next_actions.get("recommended"):
         next_actions["recommended"] = [
             "Provide the requested input to continue."
-            if status == "waiting"
+            if status in {"waiting", "queued"}
             else (
                 "Validate the worker result before closing the ticket."
                 if status == "completed"

@@ -108,8 +108,10 @@ class PiAgentTool(BaseTool):
                 source_chat_id = current_chat_id()
             except Exception:
                 pass
+            from distr.core.work_intake.service import current_request_source
+            source = current_request_source(source_chat_id)
             filed = pi_write_proposals.file_write_proposal(
-                int(project_id), resolved_name, instruction, source_chat_id=source_chat_id,
+                int(project_id), resolved_name, instruction, source_chat_id=source_chat_id, **source,
             )
             return f"[Pi — {resolved_name}] {filed['message']}"
         enriched_instruction = pi_write_proposals.READ_ONLY_PREFIX + enriched_instruction

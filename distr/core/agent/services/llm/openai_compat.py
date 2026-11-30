@@ -244,6 +244,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 from distr.core.agent.tools.clipboard.clipboard_actions import (
                     is_existing_clipboard_request,
                     is_selection_read_request,
+                    is_selection_snippet_request,
                 )
             except Exception:
                 return func_name, func_args
@@ -252,6 +253,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 if is_existing_clipboard_request(text):
                     repaired["action"] = "read_clipboard"
                     repaired.setdefault("text", text)
+                    return func_name, repaired
+                if is_selection_snippet_request(text):
+                    repaired["action"] = "snippet"
+                    repaired["text"] = text
                     return func_name, repaired
                 if is_selection_read_request(text):
                     repaired["action"] = "read"
@@ -354,7 +359,9 @@ class OpenAICompatibleLLMService(BaseLLMService):
         if func_name != "pi_agent":
             return cls._TOOL_EXECUTION_TIMEOUT_SEC
 
-        fallback = 900.0
+        from distr.core.workflow.run_limits import resolve_run_limits
+
+        fallback = float(resolve_run_limits().hard_seconds)
         try:
             from distr.core.db import get_session
             from distr.core.db.projects import Project
@@ -393,6 +400,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
     async def _run_tool_with_timeout(self, tool, func_args: dict, func_name: str):
         """Run a blocking tool in the executor with a hard timeout."""
         loop = asyncio.get_running_loop()
+        watch = getattr(self, "_run_progress_watch", None)
+        if watch is not None:
+            safe_func_args = self._normalize_tool_kwargs(tool, func_args)
+            return await loop.run_in_executor(None, lambda: tool._run(**safe_func_args))
         timeout_seconds = self._tool_execution_timeout_seconds(func_name, func_args)
         try:
             safe_func_args = self._normalize_tool_kwargs(tool, func_args)
@@ -449,6 +460,13 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
             await self._push_pipeline_frame(LLMFullResponseStartFrame())
             current_chat_id = self._resolve_stream_chat_id()
+            from distr.core.workflow.run_limits import run_limits_for_chat
+
+            from distr.core.project_cli_backends.progress_watch import ProgressWatch
+
+            limits = await asyncio.to_thread(run_limits_for_chat, current_chat_id)
+            watch = await asyncio.to_thread(ProgressWatch.for_chat, limits, current_chat_id)
+            self._run_progress_watch = watch
             if self.event_queue:
                 self.event_queue.put(('typing_indicator_changed', {'show': True}), block=False)
                 if current_chat_id:
@@ -478,8 +496,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 stream = self._iter_stream_with_retry(validated_messages, tools_list)
                 logger.info("%s: [3] call_stream returned: %.3fs", self.SERVICE_NAME, _time.time() - _t2)
                 _t3 = _time.time()
-                full_content, tool_calls = await self._consume_stream(stream, my_generation)
-            if my_generation != self._response_generation:
+                full_content, tool_calls = await watch.wait(
+                    self._consume_stream(stream, my_generation), chat_id=current_chat_id)
+            if my_generation != self._response_generation or self._cancelled:
+                await watch.record_stop("interrupted", current_chat_id)
                 logger.info(
                     "%s: response superseded during stream — abandoning stale reply",
                     self.SERVICE_NAME,
@@ -498,9 +518,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
             # ── Agentic tool loop: keep calling LLM while it returns tool_calls ──
             round_num = 0
             from distr.core.agent.loop_guard import ReadLoopGuard
-            from distr.core.workflow.run_limits import run_limits_for_chat
-
-            max_tool_rounds = (await asyncio.to_thread(run_limits_for_chat, current_chat_id)).tool_rounds if tool_calls else 0
+            max_tool_rounds = limits.tool_rounds if tool_calls else 0
             read_guard = ReadLoopGuard.for_chat()
 
             # If the LLM jumped straight to tool calls with no acknowledgment text,
@@ -546,13 +564,14 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 self._tool_execution_in_progress = True
                 try:
                     if round_num == 1:
-                        await self._execute_tool_calls_with_chaining(tool_calls)
+                        await watch.wait(self._execute_tool_calls_with_chaining(tool_calls), calls=tool_calls, chat_id=current_chat_id)
                     else:
-                        await self._execute_chained_tools(tool_calls, full_content)
+                        await watch.wait(self._execute_chained_tools(tool_calls, full_content), calls=tool_calls, chat_id=current_chat_id)
                 finally:
                     self._tool_execution_in_progress = False
 
-                if my_generation != self._response_generation:
+                if my_generation != self._response_generation or self._cancelled:
+                    await watch.record_stop("interrupted", current_chat_id)
                     logger.info(
                         "%s: response superseded after tool round %d — abandoning stale reply",
                         self.SERVICE_NAME, round_num,
@@ -603,8 +622,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     begin_synthesis(current_chat_id)
                 except Exception:
                     logger.debug("Could not mark chat synthesis", exc_info=True)
-                follow_up_content, follow_up_tool_calls = await self._process_follow_up(tools_list=tools_list)
+                follow_up_content, follow_up_tool_calls = await watch.wait(
+                    self._process_follow_up(tools_list=tools_list), chat_id=current_chat_id)
                 if my_generation != self._response_generation or self._cancelled:
+                    await watch.record_stop("interrupted", current_chat_id)
                     return
                 if not follow_up_tool_calls:
                     await self._auto_send_file_to_telegram()
@@ -630,7 +651,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
             if round_num >= max_tool_rounds and tool_calls:
                 logger.warning("%s: Hit MAX_TOOL_ROUNDS (%d) — stopping tool loop with %d pending tool calls",
                                self.SERVICE_NAME, max_tool_rounds, len(tool_calls))
-                OpenAICompatibleLLMService._notify_round_cap(self, max_tool_rounds, tool_calls, chat_id=current_chat_id)
+                OpenAICompatibleLLMService._notify_round_cap(self, max_tool_rounds, tool_calls, chat_id=current_chat_id, watch=watch)
 
             # ── Final handling (no more tool calls) ──
             if not tool_calls:
@@ -647,6 +668,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 self._save_assistant_message(full_content)
 
         except asyncio.CancelledError:
+            if "watch" in locals():
+                await watch.record_stop("interrupted", current_chat_id)
             logger.warning("%s: _generate_response cancelled (%.3fs)", self.SERVICE_NAME, _time.time() - _t0)
             # Don't emit telegram response for cancelled tasks —
             # a new generation is about to start and will handle its own telegram state.
@@ -655,10 +678,14 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
             return
         except Exception as e:
+            if "watch" in locals():
+                await watch.record_stop("crashed", current_chat_id)
             logger.error("Error in %s generation (%.3fs): %s", self.SERVICE_NAME, _time.time() - _t0, e, exc_info=True)
             await self._handle_generation_error(e)
         finally:
             logger.info("%s: total generation: %.3fs", self.SERVICE_NAME, _time.time() - _t0)
+            if "watch" in locals() and getattr(self, "_run_progress_watch", None) is watch:
+                self._run_progress_watch = None
             if getattr(self, "_spoke_clear_read_request", False):
                 self._spoke_clear_read_request = False
                 self._emit_telegram_response("", "")
@@ -948,7 +975,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
         async def watchdog():
             try:
-                while not self._cancelled and self._last_tool_call_time is None:
+                while (getattr(self, "_run_progress_watch", None) is None
+                       and not self._cancelled and self._last_tool_call_time is None):
                     await asyncio.sleep(self._MAX_GENERATION_TIME_WITHOUT_TOOL)
                     idle = time.time() - last_progress[0]
                     if wd_content_chunks[0] > 0 and idle >= self._MAX_GENERATION_TIME_WITHOUT_TOOL:
@@ -1331,12 +1359,12 @@ class OpenAICompatibleLLMService(BaseLLMService):
             return None
         return tools_list
 
-    def _notify_round_cap(self, rounds: int, tool_calls, *, chat_id=None) -> None:
+    def _notify_round_cap(self, rounds: int, tool_calls, *, chat_id=None, watch=None) -> None:
         """Tell the user the tool-round cap was hit instead of only logging it."""
         from distr.core.agent.loop_guard import record_round_limit
 
         pending = [str((call.get("function") or {}).get("name") or "") for call in tool_calls or []]
-        notice = record_round_limit(chat_id, rounds, pending)
+        notice = record_round_limit(chat_id, rounds, pending, watch=watch)
         self._round_cap_notice = notice
         # A Telegram request otherwise gets no reply at all: the finally-block only sends
         # model text, and the cap fires when the model produced none.
@@ -1415,9 +1443,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
                             self.event_queue.put(('chat_stream_token', {'token': display_chunk}), block=False)
 
         try:
-            await asyncio.wait_for(
-                _inner(), timeout=self._FOLLOW_UP_STREAM_TIMEOUT_SEC
-            )
+            if getattr(self, "_run_progress_watch", None) is not None:
+                await _inner()
+            else:
+                await asyncio.wait_for(_inner(), timeout=self._FOLLOW_UP_STREAM_TIMEOUT_SEC)
         except (asyncio.TimeoutError, TimeoutError):
             logger.warning(
                 "%s: Follow-up stream timed out after %.0fs",
@@ -1699,6 +1728,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
             chat_id=chat_id,
             event_queue=self.event_queue,
             max_tool_rounds=max_tool_rounds,
+            progress_watch=getattr(self, "_run_progress_watch", None),
         )
         self._background_chain = runner
 

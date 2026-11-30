@@ -13,6 +13,7 @@ from distr.core.work_intake import WorkIntake, WorkIntakeAction, OrchestratorInt
 
 
 def _iso(monkeypatch, tmp_path):
+    monkeypatch.setenv("DECISIONS_DB_DIR", str(tmp_path))
     engine = create_engine(f"sqlite:///{tmp_path / 'wa_intake.db'}")
     monkeypatch.setattr(wi, "engine", engine)
     wi.ensure_tables()
@@ -49,7 +50,7 @@ def test_wa_classify_stages_tg_yes_no_add_then_ready_creates_ticket(monkeypatch,
     sent = []
 
     class FakeManager:
-        def send_to_telegram(self, message, reply_markup=None):
+        def send_to_telegram(self, message, reply_markup=None, interaction_token=None):
             sent.append({"text": message, "reply_markup": reply_markup})
             return True
 

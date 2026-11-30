@@ -359,6 +359,24 @@ def build_run_coordination_plan(
             if vision_route:
                 vision_route.setdefault("complexity", complexity)
                 primary = vision_route
+        contract = _dict(run_data.get("g1_contract")) or _dict(config.get("g1_contract"))
+        if role == "review" and contract:
+            from distr.core.project_cli_backends.model_policy import select_checker_model
+
+            implementation = role_routes.get("implementation") or base_route
+            primary = {
+                **primary,
+                **select_checker_model(
+                    contract, int(run_data.get("diff_lines") or config.get("diff_lines") or 0),
+                    high_risk_path=bool(run_data.get("high_risk_path") or config.get("high_risk_path")),
+                    worker_provider=implementation.get("model_provider") or implementation.get("backend") or "",
+                    worker_model=implementation.get("model") or "",
+                    gate=str(config.get("validation_gate") or ""),
+                ),
+                "source": "spec04_checker_policy",
+            }
+            if contract.get("visual"):
+                primary["evidence_capabilities"] = ["vision"]
         primary.setdefault("source", "run_coordination_plan")
         if role == "review" and primary.get("evidence_capabilities") == ["vision"]:
             primary["source"] = "run_coordination_visual_evidence"

@@ -1317,8 +1317,24 @@ class TelegramWebSocketManager(
             from distr.core.workflow.run_control import STOP_NOTICE_RECEIPT_PREFIX, record_stop_notice_receipt
 
             client_message_id = str(data.get("client_message_id") or "").strip()
-            if msg_type in {"message_sent", "error"} and client_message_id.startswith(STOP_NOTICE_RECEIPT_PREFIX):
-                if msg_type == "message_sent":
+            if (msg_type in {"message_sent", "message_edited", "error"}
+                    and client_message_id.startswith("oc-card:pi-write-edit:")):
+                from distr.core.initiative.pi_write_proposals import record_card_edit
+
+                record_card_edit(int(client_message_id.rsplit(":", 1)[1]), failed=msg_type == "error")
+                return
+            if msg_type == "error" and client_message_id.startswith("oc-card:pi-write:"):
+                from distr.core.initiative.pi_write_proposals import record_card_delivery
+
+                record_card_delivery(int(client_message_id.rsplit(":", 1)[1]), failed=True)
+                return
+            if msg_type in {"message_sent", "error"} and client_message_id.startswith("run-record:"):
+                from distr.core.telegram_run_record import run_record_for
+                run_record_for(self).receipt(client_message_id[len("run-record:"):],
+                    data.get("telegram_message_id"), failed=msg_type == "error", chat_id=data.get("chat_id"))
+                return
+            if msg_type in {"message_sent", "message_edited", "error"} and client_message_id.startswith(STOP_NOTICE_RECEIPT_PREFIX):
+                if msg_type in {"message_sent", "message_edited"}:
                     record_stop_notice_receipt(
                         client_message_id, chat_id=data.get("chat_id"), message_id=data.get("telegram_message_id"),
                     )

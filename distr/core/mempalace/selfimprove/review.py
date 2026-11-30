@@ -34,6 +34,8 @@ from distr.core.mempalace.selfimprove import (
     review_window as win,
 )
 
+from distr.core.secret_redaction import redact_stop_report
+
 logger = logging.getLogger(__name__)
 
 HOST = os.environ.get("DECISIONS_MEMPALACE_HOST_LABEL", "mac")
@@ -186,7 +188,7 @@ def write_outputs(day: str, window: tuple[Any, Any], events: dict[str, list[dict
     md += ["## Ranked ideas", "", VALUE_QUESTION, ""]
     for idea in ideas:
         md += [f"{idea['rank']}. {idea['idea']} {idea.get('why') or ''}".rstrip(), ""]
-    md_path.write_text("\n".join(md), encoding="utf-8")
+    md_path.write_text(redact_stop_report("\n".join(md), personal_data=True), encoding="utf-8")
 
     lines: list[dict[str, Any]] = [{
         "type": "meta", "day": day, "window": [window[0].isoformat(), window[1].isoformat()],
@@ -200,7 +202,7 @@ def write_outputs(day: str, window: tuple[Any, Any], events: dict[str, list[dict
     for idea in ideas:
         lines.append({"type": "idea", **idea})
     lines.extend({"type": "gate_recheck", **row} for row in gate_results)
-    jsonl_path.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
+    jsonl_path.write_text("".join(json.dumps(redact_stop_report(x, personal_data=True), ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
     return md_path, jsonl_path
 
 
@@ -245,6 +247,8 @@ def _default_notify(text: str, data: dict[str, Any]) -> bool | None:
                 and str(receipt.get("telegram_chat_id")) == str(owner["user_id"])
                 and isinstance(receipt.get("telegram_message_id"), int)
                 and receipt["telegram_message_id"] > 0):
+            data["receipt"] = {"telegram_message_id": receipt["telegram_message_id"],
+                               "telegram_chat_id": str(owner["user_id"])}
             return True
     except (requests.RequestException, ValueError, AttributeError):
         pass
@@ -301,8 +305,15 @@ def _proposal_text(day: str, finding: dict) -> str:
             f"Suggested fix: {finding['suggested_fix']} Nothing has been changed.")
 
 
+def _local_telegram_receipt(metadata):
+    receipt = metadata.get("receipt") or {}
+    return (isinstance(receipt, dict) and type(receipt.get("telegram_message_id")) is int
+            and receipt["telegram_message_id"] > 0 and bool(receipt.get("telegram_chat_id")))
+
+
 def mirror_proposals(day: str, findings: list[dict], *, dry_run: bool,
                      notify: Callable[[str, dict], Any] | None = None,
+                     reconcile: Callable[[dict], bool | None] | None = None,
                      post_incoming: Callable[[dict, str], Any] | None = None,
                      ledger_path: Path | None = None) -> list[dict[str, Any]]:
     """Mirror the top findings to Telegram + Incoming once each. Repeat-safe, one identity.
@@ -314,26 +325,49 @@ def mirror_proposals(day: str, findings: list[dict], *, dry_run: bool,
         return [{"id": _fingerprint(day, finding), "category": finding["category"], "mirrored": False}
                 for finding in findings[:3]]
     with _review_lock(ledger_file.with_suffix(".lock")):
-        return _deliver_proposals(day, findings, ledger_file, notify=notify, post_incoming=post_incoming)
+        return _deliver_proposals(day, findings, ledger_file, notify=notify, reconcile=reconcile, post_incoming=post_incoming)
 
 
-def _deliver_proposals(day: str, findings: list[dict], ledger_file: Path, *, notify, post_incoming) -> list[dict]:
+def _deliver_proposals(day: str, findings: list[dict], ledger_file: Path, *, notify, reconcile, post_incoming) -> list[dict]:
     ledger = _load_json(ledger_file)
     notify = notify or _default_notify
+    reconcile = reconcile or _local_telegram_receipt
     post_incoming = post_incoming or _default_post_incoming
     out: list[dict[str, Any]] = []
-    for rank, finding in enumerate(findings[:3], 1):
-        fp = _fingerprint(day, finding)
+    candidates = {_fingerprint(day, finding): (day, rank, finding)
+                  for rank, finding in enumerate(findings[:3], 1)}
+    for fp, record in ledger.items():
+        if not isinstance(record, dict) or not all(key in record for key in (
+                "day", "rank", "category", "title", "severity", "count", "suggested_fix", "evidence")):
+            continue
+        mirrored = record.get("mirrored", {})
+        if not isinstance(mirrored, dict):
+            continue
+        if mirrored.get("telegram") is not True or not mirrored.get("incoming"):
+            candidates.setdefault(fp, (record["day"], record["rank"], record))
+    for fp, (proposal_day, rank, finding) in candidates.items():
         record = ledger.setdefault(fp, {"id": fp, "day": day, "rank": rank, "category": finding["category"],
                   "title": finding["title"], "severity": finding["severity"], "count": finding["count"],
                   "suggested_fix": finding["suggested_fix"], "evidence": finding["evidence"],
                   "identity": AGENT, "kind": "advice", "created": datetime.now().astimezone().isoformat(timespec="seconds")})
         mirrored = record.setdefault("mirrored", {"telegram": False, "incoming": False})
+        metadata = {"identity": AGENT, "id": fp, "receipt": record.get("telegram_receipt")}
+        if mirrored["telegram"] == "unconfirmed":
+            try:
+                receipt = reconcile(metadata)
+                if receipt is True or receipt is False:
+                    mirrored["telegram"] = receipt
+                    _save_json(ledger_file, ledger)
+            except Exception:
+                logger.warning("self-review Telegram receipt lookup unavailable for %s", fp)
         if mirrored["telegram"] is False:
             mirrored["telegram"] = "unconfirmed"
             _save_json(ledger_file, ledger)
             try:
-                result = notify(_proposal_text(day, finding), {"identity": AGENT, "id": fp})
+                # shortcut: a lost remote ACK can duplicate an advisory retry; use remote receipt lookup when supported.
+                result = notify(_proposal_text(proposal_day, finding), metadata)
+                if metadata.get("receipt"):
+                    record["telegram_receipt"] = metadata["receipt"]
                 if result is not None:
                     mirrored["telegram"] = bool(result)
             except Exception:
@@ -341,14 +375,14 @@ def _deliver_proposals(day: str, findings: list[dict], ledger_file: Path, *, not
             _save_json(ledger_file, ledger)
         if not mirrored["incoming"]:
             try:
-                mirrored["incoming"] = bool(post_incoming(proposal_payload(day, finding, rank=rank),
-                                                          f"selfimprove-{day}-{fp}"))
+                mirrored["incoming"] = bool(post_incoming(proposal_payload(proposal_day, finding, rank=rank),
+                                                          f"selfimprove-{proposal_day}-{fp}"))
             except Exception:
                 logger.warning("self-review Incoming mirror failed for %s", fp)
             _save_json(ledger_file, ledger)
         out.append({"id": fp, "category": finding["category"],
                     "mirrored": mirrored["incoming"] and mirrored["telegram"] is True,
-                    "settled": mirrored["incoming"] and mirrored["telegram"] is not False,
+                    "settled": mirrored["incoming"] and mirrored["telegram"] is True,
                     "result": dict(mirrored)})
     return out
 
@@ -359,6 +393,7 @@ def run(*, now: Any = None, dry_run: bool = False, force: bool = False,
         use_llm: bool | None = None, base: Path | None = None,
         rows: dict[str, list[dict]] | None = None,
         notify: Callable[[str, dict], Any] | None = None,
+        reconcile: Callable[[dict], bool | None] | None = None,
         post_incoming: Callable[[dict, str], Any] | None = None,
         scheduled: bool = False) -> dict[str, Any]:
     """Run the debug self-review for the previous SAST day. Never edits code."""
@@ -369,10 +404,10 @@ def run(*, now: Any = None, dry_run: bool = False, force: bool = False,
         return {"skipped": "outside the scheduled 06:00 SAST window"}
     with _review_lock(config.root() / "review-run.lock"):
         return _run(local_now, dry_run=dry_run, force=force, use_llm=use_llm, base=base,
-                    rows=rows, notify=notify, post_incoming=post_incoming)
+                    rows=rows, notify=notify, reconcile=reconcile, post_incoming=post_incoming)
 
 
-def _run(now, *, dry_run, force, use_llm, base, rows, notify, post_incoming) -> dict[str, Any]:
+def _run(now, *, dry_run, force, use_llm, base, rows, notify, reconcile, post_incoming) -> dict[str, Any]:
     window = win.previous_day(now)
     day = window[0].strftime("%Y-%m-%d")
     state_path = config.review_state_file()
@@ -392,7 +427,7 @@ def _run(now, *, dry_run, force, use_llm, base, rows, notify, post_incoming) -> 
         day, window, events, findings, ideas, ideas_source, dry_run=dry_run,
         gate_results=gate_results, checker_counts=checker_counts,
     )
-    proposals = mirror_proposals(day, findings, dry_run=dry_run, notify=notify, post_incoming=post_incoming)
+    proposals = mirror_proposals(day, findings, dry_run=dry_run, notify=notify, reconcile=reconcile, post_incoming=post_incoming)
 
     if not dry_run and all(item.get("settled") for item in proposals):
         state.update({"last_day": day, "last_run": datetime.now().astimezone().isoformat(timespec="seconds"),

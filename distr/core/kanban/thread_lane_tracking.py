@@ -135,7 +135,7 @@ def completion_gate_blocker(chat_id: int) -> str | None:
                 return None
             require_validation_lane(
                 ticket.id, "QA", previous_lane=lane.name, board_id=board.id,
-                project_id=ticket.linked_project_id or board.default_project_id,
+                project_id=ticket.linked_project_id or board.default_project_id, ticket=ticket,
             )
     except ValidationBlocked as exc:
         return str(exc)
@@ -253,7 +253,7 @@ def _advance(
 
         try:
             require_validation_lane(ticket.id, target.name, previous_lane=current.name, board_id=board.id,
-                                    project_id=ticket.linked_project_id or board.default_project_id)
+                                    project_id=ticket.linked_project_id or board.default_project_id, ticket=ticket)
         except ValidationBlocked:
             return None
 

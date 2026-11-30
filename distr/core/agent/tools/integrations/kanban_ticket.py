@@ -543,13 +543,19 @@ class KanbanTicketTool(BaseTool):
         from distr.core.db import get_session
         return get_session()
 
-    def _source_chat_id_for_new_ticket(self) -> Optional[int]:
+    def _source_chat_id_for_new_ticket(self, *, project_id=None) -> Optional[int]:
         """Chat thread linked for lane-move notifications (board agent / Kanban UI)."""
         if not self.chat_manager:
             return None
         try:
             cid = self.chat_manager.get_current_chat()
-            return int(cid) if cid else None
+            from distr.core.db import Chat
+            from distr.core.workflow.development_threads import is_development_thread
+            with self._get_session() as db:
+                chat = db.get(Chat, int(cid)) if cid else None
+                if chat is not None and is_development_thread(db, chat) and chat.project_id is not None and (project_id is None or chat.project_id == project_id):
+                    return int(chat.id)
+            return None
         except Exception:
             return None
 
@@ -593,7 +599,7 @@ class KanbanTicketTool(BaseTool):
         }
 
     def _find_board(self, board_id: Optional[int] = None, board_name: Optional[str] = None) -> Optional[Dict]:
-        """Find a board by ID or fuzzy name match. Falls back to the in_use board if nothing specified."""
+        """Find an explicit board; only an unnamed request may use the active board."""
         from distr.core.db.kanban import KanbanBoard
         with self._get_session() as s:
             if board_id:
@@ -617,30 +623,14 @@ class KanbanTicketTool(BaseTool):
                 for b in boards:
                     if b.name.lower() == name_lower:
                         return self._board_dict(b)
-                # Substring match
                 for b in boards:
-                    if name_lower in b.name.lower() or b.name.lower() in name_lower:
+                    if name_stripped and name_stripped == re.sub(r'[^a-z0-9]', '', b.name.lower()):
                         return self._board_dict(b)
-                # Stripped match (handles STT: "mary pack" vs "merrypak")
-                for b in boards:
-                    board_stripped = re.sub(r'[^a-z0-9]', '', b.name.lower())
-                    if name_stripped in board_stripped or board_stripped in name_stripped:
-                        return self._board_dict(b)
-                # Word overlap — if most words match, it's probably the right board
+                # Fuzzy matching needs at least two shared words, never one generic word.
                 name_words = set(name_lower.split())
-                best_overlap = 0
-                best_board = None
-                for b in boards:
-                    board_words = set(b.name.lower().split())
-                    overlap = len(name_words & board_words)
-                    if overlap > best_overlap:
-                        best_overlap = overlap
-                        best_board = b
-                if best_board and best_overlap > 0:
-                    return self._board_dict(best_board)
-                # Single board? Use it.
-                if len(boards) == 1:
-                    return self._board_dict(boards[0])
+                matches = [b for b in boards if len(name_words & set(b.name.lower().split())) >= 2]
+                if len(matches) == 1:
+                    return self._board_dict(matches[0])
             else:
                 active_board, _was_recovered = self._get_active_board(auto_recover=True)
                 if active_board:
@@ -1535,6 +1525,7 @@ class KanbanTicketTool(BaseTool):
                     linked_workflow_id=linked_workflow_id or None,
                     send_to_cli=send_to_cli,
                     complexity=complexity,
+                    project_name=project_name,
                     source_provider=source_provider,
                     source_external_id=source_external_id,
                     source_thread_id=source_thread_id,
@@ -2233,7 +2224,31 @@ class KanbanTicketTool(BaseTool):
                                send_to_cli=False, complexity="",
                                source_provider="", source_external_id="",
                                source_thread_id="", source_contact="",
-                               source_url="", source_label="") -> str:
+                               source_url="", source_label="", project_name="") -> str:
+        from distr.core.work_intake.service import current_request_source, request_precondition_error, record_ticket_request
+        chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
+        with self._get_session() as db:
+            source = current_request_source(chat_id, session=db)
+        error = request_precondition_error(source.get("source_request_quote"), source.get("source_turn_id"))
+        if error:
+            return voice_then_reference("Please confirm the original request before I create that ticket.", error)
+        from distr.core.project_routing import infer_ticket_project
+        with self._get_session() as db:
+            from distr.core.db.kanban import KanbanBoard
+            default_board = db.get(KanbanBoard, int(board_id)) if board_id else None
+            routing = infer_ticket_project(db, "\n".join((text, title, description, board_name)),
+                explicit=project_name or linked_project_id, source_chat_id=self._source_chat_id_for_new_ticket(),
+                current_project_id=default_board.default_project_id if default_board else None)
+            if routing["project_id"] is not None:
+                linked_project_id = routing["project_id"]
+                from distr.core.db.projects import Project
+                from distr.core.db.kanban import KanbanBoard
+                project = db.get(Project, linked_project_id)
+                target = db.get(KanbanBoard, project.kanban_board_id) if project.kanban_board_id else None
+                if target is None:
+                    target = db.query(KanbanBoard).filter_by(default_project_id=linked_project_id, archived=False).first()
+                if target is not None:
+                    board_id, board_name = target.id, target.name
         remote_provider = self._remote_provider_from_request(text, board_name)
         if remote_provider:
             external_board, external_boards = self._find_external_board(
@@ -2268,6 +2283,11 @@ class KanbanTicketTool(BaseTool):
 
         # Resolve board
         board = self._find_board(board_id, board_name)
+        if routing["project_id"] is not None and (not board or board.get("default_project_id") != routing["project_id"]):
+            return voice_then_reference(
+                "Which board should I use for the requested project?",
+                "Project routing needs review: no matching board for the inferred project.",
+            )
         if not board:
             # Try to extract board name from text
             boards = self._all_boards()
@@ -2315,7 +2335,7 @@ class KanbanTicketTool(BaseTool):
             if isinstance(summary, list):
                 return self._create_bulk_tickets(
                     board, lane, summary, conv_files,
-                    linked_project_id, linked_workflow_id,
+                    linked_project_id, linked_workflow_id, source=source,
                 )
 
             title = summary["title"]
@@ -2361,7 +2381,7 @@ class KanbanTicketTool(BaseTool):
                 linked_workflow_id=effective_workflow_id,
                 linked_action_id=effective_action_id,
                 send_to_cli=effective_send_to_cli,
-                source_chat_id=self._source_chat_id_for_new_ticket(),
+                source_chat_id=self._source_chat_id_for_new_ticket(project_id=effective_project_id),
                 source_provider=normalize_source_provider(source_provider) or "manual",
                 source_external_id=source_external_id or None,
                 source_thread_id=source_thread_id or None,
@@ -2369,6 +2389,7 @@ class KanbanTicketTool(BaseTool):
                 source_url=source_url or None,
                 source_label=source_label or None,
             )
+            record_ticket_request(ticket, source["source_request_quote"], source["source_turn_id"])
             s.add(ticket)
             s.flush()
             ticket_id = ticket.id
@@ -2392,13 +2413,14 @@ class KanbanTicketTool(BaseTool):
         spoken = f"I added a ticket called {title} on {board['name']}."
         if attached:
             spoken += " I also attached files from our conversation."
-        return voice_then_reference(spoken, result)
+        return voice_then_reference(spoken, result + ("\n" + routing["warning"] if routing["flagged"] else ""))
 
     def _create_bulk_tickets(self, board, lane, tickets_data, conv_files,
-                              linked_project_id, linked_workflow_id):
+                              linked_project_id, linked_workflow_id, *, source=None):
         """Create multiple tickets from a list of {title, description, priority} dicts."""
         from distr.core.db.kanban import KanbanTicket, KanbanLane, KanbanBoard as KB
 
+        from distr.core.work_intake.service import record_ticket_request
         created = []
         with self._get_session() as s:
             lane_obj = orm_get_by_id(s, KanbanLane, lane["id"])
@@ -2432,6 +2454,7 @@ class KanbanTicketTool(BaseTool):
                     send_to_cli=effective_send_to_cli,
                     source_chat_id=self._source_chat_id_for_new_ticket(),
                 )
+                record_ticket_request(ticket, (source or {}).get("source_request_quote"), (source or {}).get("source_turn_id"))
                 s.add(ticket)
                 s.flush()
                 created.append({"id": ticket.id, "title": t_title})
@@ -2462,6 +2485,13 @@ class KanbanTicketTool(BaseTool):
         skip_existing_titles: bool = True,
     ) -> str:
         """Create a verified, retry-safe batch without one tool round per ticket."""
+        from distr.core.work_intake.service import current_request_source, request_precondition_error, record_ticket_request
+        chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
+        with self._get_session() as db:
+            source = current_request_source(chat_id, session=db)
+        error = request_precondition_error(source.get("source_request_quote"), source.get("source_turn_id"))
+        if error:
+            return voice_then_reference("Please confirm the original request before I create tickets.", error)
         if not tickets:
             return voice_then_reference("Give me the tickets to add.", "No ticket drafts supplied.")
         if len(tickets) > 25:
@@ -2525,6 +2555,7 @@ class KanbanTicketTool(BaseTool):
                     source_provider="manual",
                     parent_ticket_id=int(item.get("parent_ticket_id") or 0) or None,
                 )
+                record_ticket_request(ticket, (source or {}).get("source_request_quote"), (source or {}).get("source_turn_id"))
                 s.add(ticket)
                 s.flush()
                 existing.add(title_key)
@@ -3612,8 +3643,8 @@ class KanbanTicketTool(BaseTool):
 
         self._set_active_local_board(board["id"])
         return voice_then_reference(
-            f"{board['name']} is now your default board for ticket commands.",
-            f"Board '{board['name']}' is now your active board. All ticket commands will default to this board.",
+            f"{board['name']} is now your active board.",
+            f"Board '{board['name']}' is now your active board. This board is a fallback when no project can be inferred.",
         )
 
     # ── Send ticket to CLI ────────────────────────────────────────────────
@@ -3625,7 +3656,15 @@ class KanbanTicketTool(BaseTool):
         out = decide_pending(decision, ticket_id=ticket_id or None, surface="remote")
         return voice_then_reference(out["text"], out["text"])
 
-    def _action_send_to_cli(self, ticket_id, *, approved: bool = False) -> str:
+    def _action_send_to_cli(self, ticket_id, *, approved: bool = False, structured: bool = False):
+        try:
+            result = self._dispatch_cli_ticket(ticket_id, approved=approved)
+        except Exception as exc:
+            logger.warning("Ticket CLI dispatch could not start", exc_info=True)
+            result = {"status": "failed", "message": "The ticket could not start. It is still waiting."}
+        return result if structured else result["message"]
+
+    def _dispatch_cli_ticket(self, ticket_id, *, approved: bool = False) -> dict:
         """Send ONE named ticket to the project's coding backend. Returns at once; the run continues
         in the background on the ticket's Development thread, with its timer running, and reports
         each step through job progress.
@@ -3633,8 +3672,11 @@ class KanbanTicketTool(BaseTool):
         Unless Paul already approved it (``approved=True``, from the proposal card), a ticket whose
         work would change code is held for the Approve / Decline card instead of starting; other
         tickets run read-only."""
+        def respond(status, spoken, reference, **evidence):
+            return {"status": status, "message": voice_then_reference(spoken, reference), **evidence}
+
         if not ticket_id:
-            return voice_then_reference(
+            return respond("failed",
                 "Tell me which ticket number to send.",
                 "send_to_cli needs an explicit ticket_id. Nothing was sent.",
             )
@@ -3645,7 +3687,7 @@ class KanbanTicketTool(BaseTool):
         with self._get_session() as s:
             t = orm_get_by_id(s, KanbanTicket, ticket_id)
             if not t:
-                return voice_then_reference(
+                return respond("failed",
                     "I could not find that ticket.",
                     f"Ticket #{ticket_id} not found.",
                 )
@@ -3654,7 +3696,14 @@ class KanbanTicketTool(BaseTool):
             try:
                 require_plan_prerequisites(t.id, session=s)
             except PlanPrerequisiteError as exc:
-                return voice_then_reference('That Plan task cannot start until its prerequisites are accepted.', str(exc))
+                return respond("failed", 'That Plan task cannot start until its prerequisites are accepted.', str(exc))
+            from distr.core.work_intake.service import ticket_execution_precondition_error
+            from distr.core.chat_approvals import current_chat_id
+            error = ticket_execution_precondition_error(s, t.id, chat_id=current_chat_id())
+            if isinstance(error, dict):
+                return respond("queued", error["message"], error["message"], waiting_for=error["waiting_for"])
+            if error:
+                return respond("failed", "That ticket needs its original request confirmed before it can start.", error)
             title = t.title
             description = t.description or ""
             ticket_id_val = t.id
@@ -3668,19 +3717,19 @@ class KanbanTicketTool(BaseTool):
                     project_id = board.default_project_id
 
             if not project_id:
-                return voice_then_reference(
+                return respond("failed",
                     "Link a project to that ticket or its board before sending to Pi.",
                     "No project linked to this ticket or its board. Link a project first.",
                 )
 
             project = orm_get_by_id(s, Project, project_id)
             if not project:
-                return voice_then_reference(
+                return respond("failed",
                     "The linked project record is missing.",
                     "Linked project not found.",
                 )
             if not project.folder_location:
-                return voice_then_reference(
+                return respond("failed",
                     f"Set a folder path on project {project.name} first.",
                     f"Project '{project.name}' has no folder location set.",
                 )
@@ -3727,10 +3776,10 @@ class KanbanTicketTool(BaseTool):
                     ticket_id_val, int(project_id), project_name, title, f"{title}\n\n{description}".strip(),
                     source_chat_id=source_chat_id,
                 )
-                return voice_then_reference(
+                return respond("queued",
                     held.get("say_this") or (
                         f"Ticket {ticket_id_val} is waiting for your approval. "
-                        "The card is in Telegram - say approve or decline here, or tap it there."
+                        "Approval delivery is waiting to be confirmed."
                     ),
                     f"{AWAITING_APPROVAL_MARK} {held['message']}",
                 )
@@ -3768,37 +3817,16 @@ class KanbanTicketTool(BaseTool):
                 pass
 
         if not (project_id and folder):
-            return voice_then_reference(
+            return respond("failed",
                 "That ticket has no project folder to run in.",
                 f"Ticket #{ticket_id_val}: no project folder. Nothing was sent.",
             )
-        try:
-            try:
-                from distr.core.kanban.whatsapp_work_lifecycle import mark_execution_started
-                mark_execution_started(ticket_id=ticket_id_val, execution_kind="cli", run_id=audit_id)
-            except Exception:
-                logger.debug("No WhatsApp lifecycle to mark for CLI ticket", exc_info=True)
-
-            with self._get_session() as s:
-                from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
-
-                move_ticket_to_delivery_lane(s, ticket_id_val, "In Progress")
-                s.commit()
-        except Exception as exc:
-            self._mark_jira_execution_failed(ticket_id_val, f"CLI dispatch failed: {exc}", audit_id)
-            return voice_then_reference(
-                "The project CLI run failed before it could start.",
-                f"Project CLI dispatch failed: {exc}",
-            )
-
-        from distr.core.kanban.ticket_work_thread import ensure_ticket_work_thread, start_ticket_run_time
+        from distr.core.kanban.ticket_work_thread import ensure_ticket_work_thread
 
         thread_id = ensure_ticket_work_thread(ticket_id_val)
-        if thread_id:
-            start_ticket_run_time(thread_id)
-        job = f"ticket:{ticket_id_val}"
-        self._job_report(job, "picked_up", f"ticket #{ticket_id_val} sent to {route['backend']} "
-                         f"({route['model'] or 'default model'}) in {project_name}", title=title)
+        if not thread_id:
+            return respond("failed", "The ticket could not start without its Development thread.",
+                           f"Ticket #{ticket_id_val}: Development thread preparation failed.")
 
         import threading
 
@@ -3812,14 +3840,11 @@ class KanbanTicketTool(BaseTool):
             name=f"ticket-cli-{ticket_id_val}",
             daemon=True,
         ).start()
-        thread_note = f" on Development thread #{thread_id}" if thread_id else " (no Development thread: the ticket has no project)"
-        return voice_then_reference(
-            f"Ticket {ticket_id_val} is running in {project_name}. I'll post each step as it goes.",
-            (
-                f"[{route['backend']} — {project_name}] Ticket #{ticket_id_val} started{thread_note}.\n"
-                f"Complexity: {route['complexity']}\nModel: {route['model'] or 'default'}\n"
-                "The run continues in the background; progress is reported as job status. Do not send it again."
-            ),
+        return respond(
+            "queued",
+            f"Ticket {ticket_id_val} is queued, waiting on the {route['backend']} execution session and timer.",
+            f"Ticket #{ticket_id_val} queued on Development thread #{thread_id}; waiting on worker startup.",
+            started=False, timer_running=False, chat_id=thread_id,
         )
 
     @staticmethod

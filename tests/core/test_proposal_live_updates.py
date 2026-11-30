@@ -395,3 +395,32 @@ def test_ack_and_append_from_independent_writers_keep_both_updates(tmp_path, mon
     assert receipt["pending"]["key"] == "later:done"
     assert send.call_count == 2
     engine.dispose()
+
+
+def test_execution_header_includes_project_reference_and_title():
+    text = updates._execution_update_text(
+        {
+            "project_name": "Merrypak",
+            "reference": "PROJ-175-152",
+            "title": "Fix missing CAPTCHA on customer registration",
+        },
+        {},
+        "development",
+    )
+    assert text == (
+        "Merrypak PROJ-175-152: Fix missing CAPTCHA on customer registration\n"
+        "Work started."
+    )
+
+
+def test_execution_header_strips_reference_already_in_the_title():
+    text = updates._execution_update_text(
+        {
+            "project_name": "Merrypak",
+            "reference": "PROJ-175-152",
+            "title": "PROJ-175-152 - Fix missing CAPTCHA on customer registration",
+        },
+        {},
+        "development",
+    )
+    assert text.startswith("Merrypak PROJ-175-152: Fix missing CAPTCHA on customer registration\n")

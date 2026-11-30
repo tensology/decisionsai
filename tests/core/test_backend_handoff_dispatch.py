@@ -1,9 +1,39 @@
 import asyncio
+import contextlib
 from types import SimpleNamespace
 
 import pytest
 
 from distr.core.project_cli_backends.base import BackendTaskResult
+
+
+@pytest.fixture(autouse=True)
+def request_ticket(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from distr.core.db import Base
+    from distr.core.db.kanban import KanbanTicket
+    from distr.core.db import workflow  # Register workflow tables used by prerequisite checks.
+    from distr.core.kanban import project_execution
+    from distr.core.work_intake.service import record_ticket_request
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    @contextlib.contextmanager
+    def get_session():
+        with factory() as db:
+            yield db
+    with get_session() as db:
+        ticket = KanbanTicket(id=7, lane_id=1, title="Fix the UI")
+        record_ticket_request(ticket, "Fix the UI", 11)
+        db.add(ticket)
+        db.commit()
+    monkeypatch.setattr("distr.core.db.get_session", get_session)
+    monkeypatch.setattr(project_execution, "get_session", get_session)
+    monkeypatch.setattr("distr.core.planning.prerequisites.get_session", get_session)
+    yield
+    engine.dispose()
 
 
 @pytest.mark.parametrize(("origin", "cancelled"), [("cli", False), ("proactive_orchestrator", False), ("cli", True)])
@@ -19,9 +49,11 @@ def test_run_project_task_records_backend_handoff(monkeypatch, origin, cancelled
 
         async def send_task(self, task, on_event=None):
             assert getattr(task, "handoff_event_id", None) == 111
+            assert task.instruction.startswith("Captured canonical criteria and flags\n")
             if on_event:
                 on_event({"type": "message_end", "message": {"content": "done"}})
-            return BackendTaskResult(True, "codex", "codex", output="Status: completed")
+            return BackendTaskResult(True, "codex", "codex", output="Status: completed",
+                                     evidence={"canonical_evidence": {"criteria": {}}})
 
     events = []
     completed = []
@@ -30,6 +62,8 @@ def test_run_project_task_records_backend_handoff(monkeypatch, origin, cancelled
     forwarded = []
 
     monkeypatch.setattr(registry, "get_backend", lambda backend_id: FakeBackend())
+    monkeypatch.setattr("distr.core.kanban.canonical_launch.worker_contract_context",
+                        lambda identity: "Captured canonical criteria and flags" if identity == 77 else "")
     monkeypatch.setattr(registry, "_git_status_short", lambda folder: [" M app.py"])
     monkeypatch.setattr(
         "distr.core.kanban.project_execution.create_execution_session",
@@ -95,6 +129,7 @@ def test_run_project_task_records_backend_handoff(monkeypatch, origin, cancelled
     assert completed
     packet = completed[-1][1]["output_packet"]
     assert packet["status"] == "completed"
+    assert packet["canonical_evidence"] == {"criteria": {}}
     assert packet["artifacts"] == []
     assert packet["memory_delta"]["summary"] == "Status: completed"
     assert packet["diagnostics"] == {"backend_id": "codex", "engine": "codex"}

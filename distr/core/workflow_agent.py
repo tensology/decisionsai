@@ -203,11 +203,32 @@ class WorkflowAgent:
 
         self._messages.append({"role": "user", "content": instruction})
 
-        # Computer-use mode: tighter cap; standard mode: generous cap
-        max_iterations = 12 if self._computer_use_mode else 25
+        import time
+        from distr.core.project_cli_backends.progress_watch import ProgressStopped, ProgressWatch
+        from distr.core.workflow.run_limits import resolve_run_limits
 
-        for iteration in range(max_iterations):
-            text, tool_calls = await self._call_llm_with_tools()
+        watch = ProgressWatch(getattr(self, "_run_limits", None) or resolve_run_limits(), time.monotonic(), {})
+        watch.folder = getattr(self, "_progress_folder", None)
+        chat_id = getattr(self, "_progress_chat_id", None)
+        self.progress_watch = watch
+        max_iterations = watch.limits.tool_rounds
+
+        iteration = 0
+        while True:
+            if self._shutdown or watch.cancellation_event.is_set():
+                self.last_stop_report = await watch.record_stop("interrupted", chat_id)
+                return "Run INCOMPLETE (interrupted)."
+            try:
+                text, tool_calls = await watch.wait(self._call_llm_with_tools(), chat_id=chat_id)
+            except ProgressStopped as stop:
+                self.last_stop_report = stop.report
+                return str(stop)
+            except asyncio.CancelledError:
+                self.last_stop_report = await watch.record_stop("interrupted", chat_id)
+                raise
+            except Exception:
+                self.last_stop_report = await watch.record_stop("crashed", chat_id)
+                raise
 
             if not tool_calls:
                 if text:
@@ -223,6 +244,13 @@ class WorkflowAgent:
                         return text
                 return text or "Step completed."
 
+            if iteration >= max_iterations:
+                from distr.core.agent.loop_guard import record_round_limit
+
+                self.last_stop_report = watch.incomplete("round_limit", time.monotonic())
+                return record_round_limit(chat_id, max_iterations,
+                                          [call.get("name", "") for call in tool_calls], watch=watch)
+
             # Execute tool calls and feed results back
             self._append_assistant_with_tool_calls(text, tool_calls)
 
@@ -236,41 +264,38 @@ class WorkflowAgent:
                         tool_args = {}
 
                 logger.info("WorkflowAgent: tool %s (iteration %d/%d)", tool_name, iteration + 1, max_iterations)
-                result = self._execute_tool_call(tool_name, tool_args)
+                watch.rounds = iteration
+                try:
+                    result = await watch.wait(watch.run_thread(self._execute_tool_call, tool_name, tool_args),
+                                              calls=[{"name": tool_name, "arguments": tool_args}], chat_id=chat_id)
+                except ProgressStopped as stop:
+                    self.last_stop_report = stop.report
+                    return str(stop)
+                except asyncio.CancelledError:
+                    self.last_stop_report = await watch.record_stop("interrupted", chat_id)
+                    raise
+                except Exception:
+                    self.last_stop_report = await watch.record_stop("crashed", chat_id)
+                    raise
                 self._append_tool_result(tc, tool_name, result)
 
                 # Computer-use: after every physical action, inject a screenshot
                 # observation so the agent sees the result before its next decision.
                 if self._computer_use_mode and tool_name in _CU_ACTION_TOOLS:
-                    obs = self._execute_tool_call(
+                    obs = await watch.wait(watch.run_thread(self._execute_tool_call,
                         "screenshot_analyzer",
                         {"prompt": (
                             "Briefly describe what is currently on screen after the last action. "
                             "Has the goal been achieved? What should happen next?"
                         )},
-                    )
+                    ), chat_id=chat_id)
                     self._messages.append({
                         "role": "user",
                         "content": f"[Screen observation after {tool_name}]: {obs}",
                     })
                     logger.info("WorkflowAgent[CU]: auto-screenshot injected after %s", tool_name)
 
-        # Hit cap
-        if self._computer_use_mode:
-            self._messages.append({
-                "role": "user",
-                "content": (
-                    f"You have reached the maximum of {max_iterations} actions. "
-                    "State clearly: was the goal achieved, and what is the current screen state?"
-                ),
-            })
-        else:
-            self._messages.append({"role": "user", "content": "Provide your final answer now."})
-
-        text, _ = await self._call_llm_with_tools()
-        if text:
-            self._messages.append({"role": "assistant", "content": text})
-        return text or "Step completed (iteration limit)."
+            iteration += 1
 
     # ------------------------------------------------------------------
     #  LLM call with tools — dispatches to the right provider
@@ -283,8 +308,7 @@ class WorkflowAgent:
         providers, but synchronous (run in executor) since WorkflowAgent
         doesn't have a pipecat pipeline.
         """
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, self._call_llm_sync)
+        return await self.progress_watch.run_thread(self._call_llm_sync)
 
     def _call_llm_sync(self) -> tuple:
         """Synchronous LLM call with tools. Returns (text, tool_calls_list)."""
@@ -745,6 +769,18 @@ class WorkflowAgent:
                     filtered_args = {k: v for k, v in tool_args.items() if k in schema_fields}
                 except Exception:
                     pass
+            import inspect
+
+            cancellation_event = getattr(getattr(self, "progress_watch", None), "cancellation_event", None)
+            if cancellation_event is not None:
+                if cancellation_event.is_set():
+                    return "Run INCOMPLETE (interrupted)."
+                try:
+                    accepts_cancellation = "cancellation_event" in inspect.signature(tool._run).parameters
+                except (TypeError, ValueError):
+                    accepts_cancellation = False
+                if accepts_cancellation:
+                    filtered_args = {**filtered_args, "cancellation_event": cancellation_event}
             result = tool._run(**filtered_args)
             return str(result)
         except Exception as exc:
@@ -760,6 +796,9 @@ class WorkflowAgent:
         if self._shutdown:
             return
         self._shutdown = True
+        watch = getattr(self, "progress_watch", None)
+        if watch is not None:
+            watch.cancellation_event.set()
         self._messages.clear()
         self._tools.clear()
         self._tools_dict.clear()

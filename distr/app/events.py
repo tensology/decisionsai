@@ -131,6 +131,30 @@ class EventHandlerMixin:
     def _dispatch_agent_event(self, event: str, data: dict):
         """Route *event* to the correct handler method."""
 
+        from distr.core.speech_turn_gate import gate_for
+        gate = gate_for(self)
+        if event == "chat_stream_started":
+            gate.signal("stream:" + str(data.get("chat_id")), True)
+            self._speech_gate_stream_id = data.get("chat_id")
+        elif event == "chat_stream_token":
+            gate.signal("stream_token")
+        elif event in {"chat_stream_finished", "chat_stream_error"}:
+            gate.signal("stream:" + str(data.get("chat_id") or getattr(self, "_speech_gate_stream_id", None)), False)
+        elif event in {"stt_capture_started", "dictation_started", "dictation_processing_started", "tts_started"}:
+            gate.signal("playback" if event == "tts_started" else "capture", True)
+        elif event in {"stt_capture_stopped", "dictation_stopped", "dictation_processing_finished", "playback_finished", "tts_stopped", "tts_error"}:
+            gate.signal("playback" if event in {"playback_finished", "tts_stopped", "tts_error"} else "capture", False)
+        elif event == "remote_turn_signal":
+            gate.signal("remote:" + str(data.get("kind")), bool(data.get("active")))
+            return
+        if event == "background_speech_ready":
+            from distr.core.speech_turn_gate import deliver_focused, submit_background
+            if gate.active or gate.busy() or gate.last_signal > data.get("_turn_gate_signal_at", float("-inf")):
+                submit_background(self, data)
+            else:
+                deliver_focused(self, data)
+            return
+
         # --- Telegram transcription ---
         if event == 'telegram_transcription_result':
             self._evt_telegram_transcription(data)
@@ -199,6 +223,25 @@ class EventHandlerMixin:
         # --- Telegram send ---
         elif event == 'send_to_telegram':
             self._evt_send_to_telegram(data)
+        elif event == 'telegram_run_record':
+            from distr.core.telegram_run_record import run_record_for
+            manager = getattr(self, "telegram_manager", None)
+            if manager is not None:
+                run_record_for(manager).update(data["key"], data["text"])
+            else:
+                logger.warning("Telegram run record manager unavailable")
+        elif event == 'input_delivery_result':
+            manager = getattr(self, "telegram_manager", None)
+            if data.get("external_surface") == "remote" and manager:
+                manager._send_websocket_message({
+                    "type": "remote_agent_response", "request_id": data.get("external_request_id"),
+                    "data": {"text": data["text"], "error": data.get("error"), "audio": None,
+                             "audio_pending": False, "audio_streamed": False},
+                })
+            elif data.get("is_telegram") and manager:
+                manager.send_to_telegram(text=data["text"])
+            elif data.get("error"):
+                signal_manager.chat_stream_error.emit(data["text"])
         elif event == 'send_to_remote':
             self._evt_send_to_remote(data)
         elif event == 'send_file_to_telegram':
@@ -894,7 +937,11 @@ class EventHandlerMixin:
         elif event == 'speak_text_directly':
             text = data.get('text', '')
             logger.info(f"[EVENT QUEUE] Received speak_text_directly event: {text}")
-            self._send_command_to_agent('speak_text_directly', {'text': text})
+            if str(data.get("speech_source") or "").startswith("background:") and not data.get("_turn_gate_released"):
+                from distr.core.speech_turn_gate import submit_background
+                submit_background(self, data)
+            else:
+                self._send_command_to_agent('speak_text_directly', data)
         elif event == 'speak_on_desktop':
             text = data.get('text', '')
             logger.info(f"[EVENT QUEUE] Received speak_on_desktop event: {text}")
@@ -1175,6 +1222,10 @@ class EventHandlerMixin:
             voice_delivery_provider_for_event,
         )
 
+        if not data.get("_turn_gate_released") and data.get("speech_source") != "user_requested":
+            from distr.core.speech_turn_gate import submit_background
+            submit_background(self, {**data, "speech_source": data.get("speech_source") or "background:remote_notification"})
+            return
         text = (data.get("text") or "").strip()
         provider = (data.get("provider") or voice_delivery_provider_for_event()).strip()
         if not text:
@@ -1194,7 +1245,8 @@ class EventHandlerMixin:
 
         if not is_remote_delivery_available(self.telegram_manager):
             logger.info("[EVENT QUEUE] Remote delivery unavailable; falling back to Telegram worker")
-            self._evt_send_to_telegram({**data, "provider": provider})
+            if not str(data.get("speech_source") or "").startswith("background:"):
+                self._evt_send_to_telegram({**data, "provider": provider})
             return
 
         remote_ctx = resolve_remote_delivery_context(
@@ -1203,7 +1255,8 @@ class EventHandlerMixin:
             consume_pending=False,
         )
         if not remote_ctx:
-            self._evt_send_to_telegram({**data, "provider": provider})
+            if not str(data.get("speech_source") or "").startswith("background:"):
+                self._evt_send_to_telegram({**data, "provider": provider})
             return
 
         app_ref = self

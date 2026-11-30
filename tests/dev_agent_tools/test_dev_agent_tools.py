@@ -27,7 +27,7 @@ def test_schemas_cover_tools():
     assert set(t.TOOL_SCHEMAS) == {"image_generate", "vision_analyze", "video_generate", "computer_use", "calendar",
                                 "files", "browser", "approval_wait", "select_thread", "open_thread", "gmail_search",
                                 "plan_snapshot", "plan_scan_project", "plan_write_artifacts", "plan_derive_from_design",
-                                "plan_requirements_pack", "plan_build_tickets"}
+                                "plan_requirements_pack", "plan_build_tickets", "plan_blueprint", "plan_page_ticket"}
     for spec in t.TOOL_SCHEMAS.values():
         assert spec["parameters"]["required"]
 
@@ -152,7 +152,10 @@ def test_pi_development_turn_loads_media_extension():
 
 def test_pi_read_only_and_opt_out_skip_media_extension():
     from distr.core.project_cli_backends.registry import _pi_print_command
-    for opts in ({"read_only_expected": True}, {"disable_dev_media_tools": True}, {"disable_tools": True}):
+    cmd = _pi_print_command("pi", _task(origin="development", chat_id=1,
+                                        adapter_options={"read_only_expected": True}))
+    assert any(str(c).endswith("dev_media_tools.ts") for c in cmd)
+    for opts in ({"disable_dev_media_tools": True}, {"disable_tools": True}):
         cmd = _pi_print_command("pi", _task(origin="development", chat_id=1, adapter_options=opts))
         assert not any(str(c).endswith("dev_media_tools.ts") for c in cmd)
     cmd = _pi_print_command("pi", _task(origin="workflow"))

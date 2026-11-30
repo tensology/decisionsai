@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -125,8 +126,14 @@ def test_worker_watchdog_stops_its_subprocess_group(backend_id, state, tmp_path,
     assert "fixture-secret" not in str(result.to_dict())
     assert any(event["type"] == "backend_run_incomplete" for event in events)
     pid = int(child_file.read_text())
-    child = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], text=True, capture_output=True)
-    assert child.returncode == 1 or child.stdout.strip().startswith("Z")
+    try:
+        os.kill(pid, 0)  # Existence probe for this fixture's child, not a signal.
+    except ProcessLookupError:
+        pass
+    else:
+        # Linux may briefly retain an already stopped orphan as a zombie.
+        stat = Path(f"/proc/{pid}/stat")
+        assert stat.exists() and stat.read_text().split(") ", 1)[1].startswith("Z")
 
 
 def test_tracked_worker_can_finish_after_its_old_wall_clock(tmp_path, monkeypatch):

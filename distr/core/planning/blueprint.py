@@ -486,6 +486,53 @@ def _field_line(field) -> str:
     return str(field)
 
 
+def workspace_task_graph(workspace_id: int, *, page_dependencies: dict[str, list[str]] | None = None) -> list[dict]:
+    """Draft a base-first build graph without creating tickets or starting workers.
+
+    Dependencies name exact blueprint routes, not navigation links (which can cycle).
+    Plan notes remain in each ticket alongside its page stencil and acceptance.
+    """
+    from graphlib import CycleError, TopologicalSorter
+    from distr.core.planning import service
+
+    detail = service.get_workspace(workspace_id)
+    if detail is None:
+        raise LookupError("Plan workspace not found.")
+    items = detail.get("items") or []
+    source_ids = [item["id"] for item in items]
+    if not source_ids:
+        raise ValueError("Plan source items are required.")
+    blueprint = plan_blueprint(workspace_id)
+    pages = {page["route"]: page for page in blueprint["pages"]}
+    dependencies = page_dependencies if page_dependencies is not None else {}
+    if (not isinstance(dependencies, dict) or dependencies.keys() - pages.keys()
+            or any(not isinstance(refs, list) or any(not isinstance(ref, str) or ref not in pages for ref in refs)
+                   for refs in dependencies.values())):
+        raise ValueError("Page dependencies must name exact blueprint routes.")
+    try:
+        order = list(TopologicalSorter({route: dependencies.get(route, []) for route in pages}).static_order())
+    except CycleError as exc:
+        raise ValueError("Cyclic page dependencies.") from exc
+    notes = "\n\n".join(f"### {item['title']}\n{item.get('content') or ''}"
+                         for item in items if item.get("content_format") != "wire")
+    common = {"source_item_ids": source_ids, "skills": [], "complexity": "medium", "role": "implementation"}
+    tasks = [{**common, "key": "base-template", "title": "Base template",
+              "description": "Build the shared base template before the page layouts.\n\n## Planning notes\n" + notes,
+              "parent_key": None, "depends_on": [],
+              "acceptance_criteria": ["Shared colours, typography, navigation and form conventions match the plan."]}]
+    for route in order:
+        draft = page_ticket_draft(workspace_id, route)
+        if not draft["ready"]:
+            raise ValueError(f"Page {route} needs a stencil before building.")
+        tasks.append({**common, "key": f"page:{route}", "title": draft["title"],
+                      "description": draft["description"] + "\n\n## Planning notes\n" + notes,
+                      "parent_key": "base-template",
+                      "depends_on": ["base-template", *dict.fromkeys(f"page:{ref}" for ref in dependencies.get(route, []))],
+                      "acceptance_criteria": [line[2:] for line in draft["description"].split("## Acceptance\n", 1)[1].splitlines()
+                                              if line.startswith("- ")]})
+    return tasks
+
+
 def _link_line(link) -> str:
     if isinstance(link, dict):
         label = link.get("label") or link.get("route") or ""

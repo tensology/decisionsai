@@ -271,6 +271,8 @@ def test_get_ticket_surfaces_board_and_project_external_link(monkeypatch):
 
 
 def test_create_ticket_fallback_lists_more_than_8_jira_boards_with_project_labels(monkeypatch):
+    monkeypatch.setattr("distr.core.work_intake.service.current_request_source", lambda *a, **kw: {
+        "source_request_quote": "make a jira ticket for something vague", "source_turn_id": 1})
     tool = KanbanTicketTool()
     jira_boards = [
         _jira_board(i, f"B{i} board", f"K{i}", f"Project {i}")

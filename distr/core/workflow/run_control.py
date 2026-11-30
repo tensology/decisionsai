@@ -4,6 +4,8 @@ import hashlib
 import json
 import logging
 import re
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 from distr.core.chat_turns import redact_text
@@ -120,6 +122,7 @@ def status(workflow_id, run_id):
 
 def record_incomplete(db, run, state, reason):
     """Save evidence and the board fallback in the same transaction as the stop."""
+    round_limit = _run_round_limit(run.id, db=db)
     data = run_data(run)
     previous = data.get("incomplete_report") or {}
     audit = data.get("operator_audit") or []
@@ -146,14 +149,24 @@ def record_incomplete(db, run, state, reason):
         stop_details = {}
     if not isinstance(stop_details, dict):
         stop_details = {}
+    if not stop_details:
+        stop_details = data.get("last_stop_report") or {}
     if stop_details:
         state = stop_details.get("run_status") or state
         evidence.update({key: stop_details.get(key) or value for key, value in evidence.items()})
     if state != "interrupted" and previous.get("state") == state and previous.get("audit_count") == len(audit):
         return None
     stopped_at = run.completed_at or utc_now_naive()
+    observed_rounds = evidence.pop("tool_rounds_observed", 0)
     report = redact_stop_report({
-        **evidence, "outcome": "INCOMPLETE", "state": state, "reason": redact_text(reason, limit=500),
+        **evidence, "outcome": "INCOMPLETE", "state": state, "run_status": state,
+        "round_count": stop_details.get("round_count") or {
+            "used": observed_rounds,
+            "max": round_limit,
+        },
+        "pending_question": data.get("pending_question"),
+        "reason": redact_text(reason, limit=500),
+        "cancel_source": data.get("cancel_source", "unknown") if state == "cancelled" else None,
         "run_id": run.id, "workflow_id": run.workflow_id, "chat_id": run.chat_id,
         "ticket_id": run.ticket_id, "board_id": run.board_id, "checkpoint_step_id": run.current_step_id,
         "last_step_result": {"step_id": latest.step_id, "status": latest.status} if latest else None,
@@ -174,6 +187,12 @@ def record_incomplete(db, run, state, reason):
     return report
 
 
+def _run_round_limit(run_id, *, db=None):
+    from distr.core.workflow.run_limits import run_limits_for_scope
+
+    return run_limits_for_scope(run_id=run_id, session=db).tool_rounds
+
+
 def _update_notice_delivery(scope, owner_id, update):
     model, attribute = (
         (AutoWorkflowRun, "run_data") if scope == "run" else (ProjectExecutionSession, "output_packet")
@@ -190,7 +209,14 @@ def _update_notice_delivery(scope, owner_id, update):
         delivery = update(current)
         if delivery is not None:
             current["delivery"] = delivery
+            persist_stop_packet(current)
             setattr(row, attribute, json.dumps(packet))
+            if delivery.get("state") == "failed":
+                ticket = db.get(KanbanTicket, current.get("ticket_id")) if current.get("ticket_id") else None
+                latest = ((db.query(model.id).filter_by(ticket_id=current["ticket_id"])
+                           .order_by(model.id.desc()).first()) if ticket is not None else None)
+                if ticket is not None and latest and latest.id == owner_id:
+                    ticket.workflow_status = "INCOMPLETE"
         return delivery
 
 
@@ -207,6 +233,8 @@ def _save_notice_routing(report, delivery):
             saved.get("receipt_id") and delivery.get("state") == "queued"
         ):
             return None
+        if report.get("evidence_write_error"):
+            current["evidence_write_error"] = report["evidence_write_error"]
         return delivery
 
     return _update_notice_delivery(scope, owner_id, update)
@@ -242,12 +270,31 @@ def record_stop_notice_receipt(receipt_id, *, chat_id=None, message_id=None, fai
     return _update_notice_delivery(scope, int(owner_id), update) is not None
 
 
+def _write_stop_notice(surface, message, report):
+    """Keep the selected app's written notice on its own visible conversation row."""
+    from distr.core.chat import ChatService
+    from distr.core.orchestration_events import emit_user_notification
+
+    chat_id = ChatService.get_current_chat_id()
+    if not chat_id:
+        return None
+    row_id = ChatService.append_assistant_notice(chat_id, message)
+    if type(row_id) is not int or row_id <= 0:
+        return None
+    emit_user_notification(
+        channel=surface, text=message, ticket_id=(report or {}).get("ticket_id"),
+        run_id=(report or {}).get("run_id"), execution_session_id=(report or {}).get("execution_session_id"),
+        payload={"surface": surface, "thread_id": str(chat_id), "chat_row_id": row_id, "kind": "run_stop"},
+    )
+    # A saved row proves a written notice exists, not that Paul has read it.
+    return {"channel": surface, "state": "recorded", "chat_id": chat_id, "chat_row_id": row_id, "failures": []}
+
+
 def _route_stop_notice(message, *, report=None):
-    from distr.core.integrations.telegram.remote_tts_delivery import enqueue_remote_tts_delivery
     from distr.core.kanban.ticket_workflow_engagement import _telegram_manager_from_app
     from distr.core.notification_routing import choose_notification_route
-    from distr.core.signals import speak_text_directly_event_queue
 
+    message = redact_text(redact_stop_report(message), limit=12000)
     failures = []
     manager = None
     try:
@@ -256,14 +303,12 @@ def _route_stop_notice(message, *, report=None):
         failures.append("Telegram manager unavailable")
     surface = None
     try:
-        route = choose_notification_route(telegram_manager=manager, allow_telegram=True)
+        route = choose_notification_route(telegram_manager=manager, allow_telegram=True, strict_presence=True)
         surface = route.surface if route else None
-        if surface == "remote" and enqueue_remote_tts_delivery(message, data={
-            "mode": "proactive", "source_command": "run_incomplete", "explicit_notification_intent": True,
-        }):
-            return {"channel": surface, "state": "queued", "failures": failures}
-        if surface == "desktop" and speak_text_directly_event_queue(message):
-            return {"channel": surface, "state": "queued", "failures": failures}
+        if surface in {"remote", "desktop"}:
+            written = _write_stop_notice(surface, message, report)
+            if written:
+                return written
         if surface != "telegram":
             failures.append(f"{surface} unavailable" if surface else "no active presence route")
     except Exception:
@@ -271,22 +316,78 @@ def _route_stop_notice(message, *, report=None):
     try:
         recipient = str(getattr(manager, "telegram_user_id", "") or "")
         if recipient.isascii() and recipient.isdecimal() and int(recipient) > 0:
+            from distr.core.telegram_run_record import record_run_update
+            scope = report or {}
             delivery = {"channel": "telegram", "state": "queued", "failures": failures.copy()}
-            kwargs = {"text": message, "expected_chat_id": recipient}
-            if report is not None:
-                scope = "run" if report.get("run_id") else "execution"
-                owner_id = report.get("run_id") or report["execution_session_id"]
-                receipt_id = f"{STOP_NOTICE_RECEIPT_PREFIX}{scope}:{owner_id}:{uuid4().hex}"
+            receipt_id = None
+            if scope.get("stopped_at") and (scope.get("run_id") or scope.get("execution_session_id")):
+                owner = "run" if scope.get("run_id") else "execution"
+                owner_id = scope.get("run_id") or scope["execution_session_id"]
+                receipt_id = f"{STOP_NOTICE_RECEIPT_PREFIX}{owner}:{owner_id}:{uuid4().hex}"
                 delivery.update(receipt_id=receipt_id, recipient_digest=_recipient_digest(receipt_id, recipient))
-                if _save_notice_routing(report, delivery) is None:
+                if _save_notice_routing(scope, delivery) is None:
                     return {"channel": None, "state": "unrouted", "failures": [*failures, "stop receipt could not be registered"]}
-                kwargs["interaction_token"] = receipt_id
-            if manager.send_to_telegram(**kwargs):
+            accepted = record_run_update(
+                run_id=scope.get("run_id"), execution_session_id=scope.get("execution_session_id"),
+                event_type="failed", status=scope.get("state", "failed"),
+                summary=scope.get("reason") or message,
+                stop_receipt_id=receipt_id,
+            )
+            if accepted:
+                # Shared run transport owns the receipt/card, never claim delivery before its ACK.
                 return delivery
         failures.append("Telegram did not accept the notice")
     except Exception:
         failures.append("Telegram send failed")
     return {"channel": None, "state": "unrouted", "failures": failures}
+
+
+def persist_stop_packet(report):
+    """Keep stop evidence independently of message transports and run rows."""
+    if not report.get("ticket_id"):
+        return None
+    from distr.core.kanban.validation import ticket_evidence_dir
+
+    directory = ticket_evidence_dir(report["ticket_id"])
+    safe = redact_stop_report(report)
+    identity = f"{safe.get('run_id')}:{safe.get('execution_session_id')}:{safe.get('stopped_at')}"
+    path = directory / f"run-stop-{hashlib.sha256(identity.encode()).hexdigest()[:16]}.json"
+    temporary = None
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(safe, handle, ensure_ascii=False)
+        temporary.replace(path)
+    except OSError:
+        report["evidence_write_error"] = "Stop evidence could not be persisted."
+        logger.warning("Stop evidence could not be persisted; retaining the incomplete report on its owner.")
+        return None
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+    return path
+
+
+def _mark_board_incomplete(report):
+    if report.get("ticket_id"):
+        with get_session() as db:
+            if report.get("run_id"):
+                latest = (db.query(AutoWorkflowRun.id).filter_by(ticket_id=report["ticket_id"])
+                          .order_by(AutoWorkflowRun.id.desc()).first())
+                if latest and latest.id != report["run_id"]:
+                    return
+            elif report.get("execution_session_id"):
+                latest = (db.query(ProjectExecutionSession.id).filter_by(ticket_id=report["ticket_id"])
+                          .order_by(ProjectExecutionSession.id.desc()).first())
+                if latest and latest.id != report["execution_session_id"]:
+                    return
+            ticket = db.get(KanbanTicket, report["ticket_id"])
+            if ticket is not None:
+                ticket.workflow_status = "INCOMPLETE"
 
 
 def publish_incomplete(report):
@@ -295,7 +396,11 @@ def publish_incomplete(report):
     from distr.core.kanban.realtime import publish_kanban_changed
     from distr.core.orchestration_events import emit_orchestration_event
     safe = redact_stop_report(report)
-    run_label = f"Run #{safe['run_id']}" if safe.get("run_id") else f"Execution #{safe['execution_session_id']}"
+    safe.setdefault("source", "background:run_control")
+    persist_stop_packet(safe)
+    run_label = (f"Run #{safe['run_id']}" if safe.get("run_id") else
+                 f"Execution #{safe['execution_session_id']}" if safe.get("execution_session_id") else
+                 f"Conversation #{safe.get('chat_id', 'unknown')}")
     ticket_label = f" on ticket #{safe['ticket_id']}" if safe.get("ticket_id") else ""
     checkpoint = safe.get("checkpoint_step_id")
     reason = redact_text(safe["reason"], limit=500)
@@ -304,15 +409,26 @@ def publish_incomplete(report):
         last_file = {**last_file, "path": redact_text(last_file.get("path"), limit=240)}
     else:
         last_file = redact_text(last_file, limit=240)
+    cancel_text = ""
+    if safe["state"] == "cancelled":
+        source = safe.get("cancel_source") or "unknown"
+        cancel_text = f"cancelled ({'source unknown' if source == 'unknown' else source}). "
     message = (
-        f"{run_label}{ticket_label} INCOMPLETE ({safe['state']}). {reason}\n"
+        f"{run_label}{ticket_label} INCOMPLETE ({safe['state']}). {cancel_text}{reason}\n"
         f"Checkpoint step: {checkpoint or 'unavailable'}. Elapsed seconds: {safe['elapsed_seconds']}.\n"
         f"Last tool: {safe['last_tool'] or 'unavailable'}. "
         f"Last file: {last_file}. "
         f"Last test: {safe['last_test'] or 'unavailable'}."
     )
-    delivery = _route_stop_notice(message, report=safe if safe.get("stopped_at") else None)
-    if safe.get("stopped_at"):
+    durable_owner = safe.get("run_id") or safe.get("execution_session_id")
+    delivery = _route_stop_notice(message, report=safe)
+    safe["delivery"] = delivery
+    persist_stop_packet(safe)
+    if safe.get("evidence_write_error"):
+        delivery.setdefault("failures", []).append(safe["evidence_write_error"])
+    if delivery["state"] in {"unrouted", "failed"} or safe.get("evidence_write_error"):
+        _mark_board_incomplete(safe)
+    if safe.get("stopped_at") and durable_owner:
         try:
             _save_notice_routing(safe, delivery)
         except Exception:
@@ -338,7 +454,7 @@ def publish_incomplete(report):
     return delivery
 
 
-def finalize_run_control(run_id, state):
+def finalize_run_control(run_id, state, *, cancel_source=None):
     if state in {"failed", "cancelled"}:
         with get_session() as db:
             lock_control(db)
@@ -346,10 +462,16 @@ def finalize_run_control(run_id, state):
             if run is None or run.status != state:
                 return
             data = run_data(run)
+            if state == "cancelled":
+                source = cancel_source or data.get("cancel_source") or "unknown"
+                if source not in {"operator", "system_timeout", "no_progress", "superseded", "shutdown", "unknown"}:
+                    source = "unknown"
+                data["cancel_source"] = source
+                run.run_data = json.dumps(data)
             last_action = (data.get("operator_audit") or [{}])[-1]
             reason = last_action.get("reason") if last_action.get("action") == "cancelled" else None
             reason = reason or data.get("terminal_warning") or (
-                "The workflow stopped before completion." if state == "failed" else "Cancelled by the operator."
+                "The workflow stopped before completion." if state == "failed" else f"cancelled ({'source unknown' if source == 'unknown' else source})"
             )
             report = record_incomplete(db, run, state, reason)
         publish_incomplete(report)
@@ -365,6 +487,6 @@ def apply_run_action(workflow_id, run_id, action, *, actor, reason):
     from distr.core.workflow.dispatcher import cancel_run
 
     record = control_record("cancelled", actor, reason)
-    if not cancel_run(run_id, workflow_id=workflow_id, control_audit=record):
+    if not cancel_run(run_id, workflow_id=workflow_id, control_audit=record, cancel_source="operator"):
         raise ValueError("The run is no longer available to cancel.")
     return status(workflow_id, run_id)

@@ -1,9 +1,7 @@
 """Scope safety and phrasing coverage for the work-intake router.
 
-Regression context: unscoped work silently landed on the first board by
-position, and a project whose board had no workflow raised a technical error
-("Board 'Spoortrack (Old)' has no default workflow"). Both must now ask the
-user which project/board to use instead of guessing or failing.
+Unscoped work must ask instead of guessing. Known projects keep their board
+and use the existing execution fallback when no workflow is linked.
 """
 
 from __future__ import annotations
@@ -190,7 +188,7 @@ def test_ambiguous_scope_asks_instead_of_picking_first_board(monkeypatch):
     )
 
     decision = OrchestratorIntakeService().ingest(
-        WorkIntake(source="web", user_text="Update the docs")
+        WorkIntake(source="web", user_text="Update the docs", metadata={"source_turn_id": "fixture-turn"})
     )
 
     assert decision.action == WorkIntakeAction.ASK_MISSING_INFO
@@ -217,7 +215,7 @@ def test_named_project_does_not_trigger_scope_question(monkeypatch):
     )
 
     decision = OrchestratorIntakeService().ingest(
-        WorkIntake(source="web", user_text="Update the Beta docs")
+        WorkIntake(source="web", user_text="Update the Beta docs", metadata={"source_turn_id": "fixture-turn"})
     )
 
     assert decision.action == WorkIntakeAction.CREATE_TICKET
@@ -226,10 +224,10 @@ def test_named_project_does_not_trigger_scope_question(monkeypatch):
     assert decision.diagnostics.get("scope_needs_info") is not True
 
 
-# --- scope: project board without a workflow must ask, not fail --------------
+# --- scope: known projects without a workflow use the existing fallback ------
 
 
-def test_workflow_requires_scope_ask_when_active_project_has_no_workflow(monkeypatch):
+def test_known_active_project_without_workflow_uses_development_thread(monkeypatch):
     factory = _factory()
     _patch(monkeypatch, factory)
     ids = _seed(
@@ -242,19 +240,73 @@ def test_workflow_requires_scope_ask_when_active_project_has_no_workflow(monkeyp
         workflows=["Development"],
     )
     service = OrchestratorIntakeService()
+    from unittest.mock import Mock
+    start = Mock()
+    monkeypatch.setattr(service, "_start_development_thread", start)
+    monkeypatch.setattr("distr.core.automation_orchestrator.dispatch_matching_channel_automations", lambda **k: [])
 
     decision = service.ingest(
-        WorkIntake(source="web", user_text="Fix the checkout validation")
+        WorkIntake(source="web", user_text="Fix the checkout validation", metadata={"source_turn_id": "fixture-turn"})
     )
 
-    assert decision.action == WorkIntakeAction.ASK_MISSING_INFO
-    assert decision.status == "needs_info"
-    assert decision.handled is True
+    assert decision.action == WorkIntakeAction.RUN_WORKFLOW
+    assert decision.status == "ticket_created", decision.response_text
+    assert decision.project_id == ids["projects"][0]
+    assert decision.board_id == ids["boards"][0]
     assert decision.workflow_run_id is None
-    assert "no workflow" in decision.response_text.lower()
-    # Names the single workflow-ready alternative so the user can just say yes.
-    assert "Ready Delivery" in decision.response_text
-    assert _ticket_count(factory) == 0
+    start.assert_called_once()
+    assert _ticket_count(factory) == 1
+
+
+@pytest.mark.parametrize("scope", ["payload", "linked_ids", "project_hint", "named_project"])
+@pytest.mark.parametrize("linked_workflow", [False, True])
+def test_accepted_whatsapp_keeps_known_project_board(monkeypatch, scope, linked_workflow):
+    from unittest.mock import Mock
+    from distr.core.db.kanban import KanbanLane, KanbanTicket
+
+    factory = _factory()
+    _patch(monkeypatch, factory)
+    ids = _seed(
+        factory,
+        projects=[("Other", True), ("Merrypak", False)],
+        boards=[{"name": "Other", "project": 0, "workflow": 0},
+                {"name": "Merrypak", "project": 1, "workflow": 0 if linked_workflow else None}],
+        workflows=["Board workflow"],
+    )
+    project_id, board_id = ids["projects"][1], ids["boards"][1]
+    metadata = {"intake_approval_confirmed": True}
+    if scope in {"payload", "linked_ids"}:
+        metadata.update(linked_project_id=project_id, linked_board_id=board_id,
+                        linked_project_name="Merrypak", linked_board_name="Merrypak")
+    intake = WorkIntake(
+        source="whatsapp", source_message_id="fixture-carmen-batch",
+        user_text="Fix the checkout validation" + (" on Merrypak" if scope == "named_project" else ""),
+        project_hint=str(project_id) if scope in {"payload", "project_hint"} else None,
+        board_hint=str(board_id) if scope == "payload" else None,
+        metadata=metadata,
+    )
+    service = OrchestratorIntakeService()
+    development, workflow = Mock(), Mock()
+    monkeypatch.setattr(service, "_start_development_thread", development)
+    monkeypatch.setattr(service, "_start_workflow", workflow)
+    monkeypatch.setattr("distr.core.automation_orchestrator.dispatch_matching_channel_automations", lambda **k: [])
+
+    assert service.classify(intake).action == WorkIntakeAction.RUN_WORKFLOW
+    decision = service.ingest(intake)
+
+    assert decision.action == WorkIntakeAction.RUN_WORKFLOW, decision.response_text
+    assert decision.status == "ticket_created", decision.response_text
+    assert "which project or board" not in decision.response_text.lower()
+    assert decision.project_id == project_id
+    assert decision.board_id == board_id
+    assert decision.workflow_id == (ids["workflows"][0] if linked_workflow else None)
+    (workflow if linked_workflow else development).assert_called_once_with(intake, decision)
+    (development if linked_workflow else workflow).assert_not_called()
+    with _session_ctx(factory) as db:
+        ticket = db.get(KanbanTicket, decision.ticket_id)
+        assert ticket.linked_project_id == project_id
+        assert db.get(KanbanLane, ticket.lane_id).board_id == board_id
+    factory.kw["bind"].dispose()
 
 
 def test_single_workflow_ready_board_is_still_selected(monkeypatch):
@@ -270,7 +322,7 @@ def test_single_workflow_ready_board_is_still_selected(monkeypatch):
     service._start_workflow = lambda intake, decision: None
 
     decision = service.ingest(
-        WorkIntake(source="web", user_text="Fix the checkout validation")
+        WorkIntake(source="web", user_text="Fix the checkout validation", metadata={"source_turn_id": "fixture-turn"})
     )
 
     assert decision.action == WorkIntakeAction.RUN_WORKFLOW

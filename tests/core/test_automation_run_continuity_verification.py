@@ -45,9 +45,12 @@ def test_real_work_around_run_continuity_still_expects_a_change(prompt):
     assert harness._prompt_expects_project_change(prompt, autonomy_level="full") is True
 
 
-def _dispatch(tmp_path, monkeypatch, prompt):
+def _dispatch(tmp_path, monkeypatch, prompt, *, output=None):
     from distr.core.turn_runtime import TurnResult
-    _, chat_id, _ = _database(tmp_path, monkeypatch)
+    get_session, chat_id, _ = _database(tmp_path, monkeypatch)
+    monkeypatch.setattr("distr.core.db.get_session", get_session)
+    monkeypatch.setattr("distr.core.kanban.project_execution.get_session", get_session)
+    monkeypatch.setattr("distr.core.kanban.project_execution.ensure_project_execution_tables", lambda: None)
     root = tmp_path / "project"
     subprocess.run(["git", "init", "-b", "main", str(root)], check=True, capture_output=True)
     (root / "app.txt").write_text("before\n")
@@ -59,7 +62,7 @@ def _dispatch(tmp_path, monkeypatch, prompt):
         # Same shape as 1114: command ran fine, memory outside the repo updated, no project edits,
         # no recognised test/build command (grep/awk/psql checks are not receipts).
         return TurnResult(success=True, backend_id="pi", model="fixture", runtime_id="cli_harness",
-                          output="`manage.py load_latest_db` completed successfully - exit code 0, clean log.")
+                          output=output or "`manage.py load_latest_db` completed successfully - exit code 0, clean log.")
 
     monkeypatch.setattr("distr.core.turn_runtime.execute_turn", execute)
     monkeypatch.setattr("distr.core.project_cli_backends.catalog_probe.probe_cli_backend",
@@ -73,8 +76,11 @@ def test_clean_automation_run_is_not_blocked_as_verification_incomplete(tmp_path
     assert not result.get("error")
     assert "Verification incomplete" not in result["summary"]
     assert "can't call it done" not in result["summary"]
-    # The receipt report stays honest: nothing was required and nothing was run.
-    assert result["outcome"]["verification"] == {"status": "not_run", "checks": [], "required": [], "missing": []}
+    # Nothing was required and nothing ran; the harness records that as skipped, not blocked.
+    verification = result["outcome"]["verification"]
+    assert verification["status"] == "skipped"
+    assert verification["required"] == verification["missing"] == verification["checks"] == []
+    assert "no checks were required" in verification["skipped_reason"].lower()
 
 
 def test_receipt_gate_still_blocks_real_fix_with_run_continuity(tmp_path, monkeypatch):

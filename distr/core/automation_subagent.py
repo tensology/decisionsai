@@ -104,7 +104,7 @@ def _speak_orchestrator(text: str) -> bool:
     try:
         from distr.core.signals import speak_text_directly_event_queue
 
-        speak_text_directly_event_queue(message)
+        speak_text_directly_event_queue(message, source="background:automation_subagent")
         return True
     except Exception:
         logger.debug("Automation subagent: orchestrator speak failed", exc_info=True)

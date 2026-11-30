@@ -27,7 +27,7 @@ class FakeTelegram:
     def __init__(self):
         self.sent = []
 
-    def send_to_telegram(self, text, reply_markup=None):
+    def send_to_telegram(self, text, reply_markup=None, interaction_token=None):
         self.sent.append({"text": text, "reply_markup": reply_markup})
         return True
 

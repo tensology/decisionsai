@@ -10,7 +10,8 @@ from distr.core.workflow import dev_agent_tools as t
 from distr.core.workflow import dev_agent_mcp as bridge
 
 SECRET = "TOKEN-SHOULD-NEVER-APPEAR-123"
-ALL_TOOLS = {"image_generate", "vision_analyze", "video_generate", "calendar", "files", "browser", "approval_wait", "select_thread", "open_thread"}
+ALL_TOOLS = {"image_generate", "vision_analyze", "video_generate", "calendar", "files", "browser", "approval_wait", "select_thread", "open_thread", "gmail_search"}
+MUTATING_DEV_TOOLS = {"image_generate", "video_generate", "files", "browser"}
 
 
 @pytest.fixture(autouse=True)
@@ -29,9 +30,11 @@ def _task(**kw):
     return ProjectTask(project_id=1, project_name="P", instruction="do", **kw)
 
 
-NON_DEV = [dict(origin="workflow"), dict(origin="development", adapter_options={"read_only_expected": True}),
+NON_DEV = [dict(origin="workflow"),
            dict(origin="development", adapter_options={"disable_tools": True}),
-           dict(origin="development", adapter_options={"disable_dev_agent_tools": True})]
+           dict(origin="development", adapter_options={"disable_dev_agent_tools": True}),
+           dict(origin="development", adapter_options={"disable_dev_media_tools": True}),
+           dict(origin="development", adapter_options={"proposal_only": True})]
 
 
 def _backend(cls_name):
@@ -42,7 +45,9 @@ def _backend(cls_name):
 # ---------- exposure ----------
 def test_exposed_tools_generic_hide_stub_and_speech(monkeypatch):
     names = set(t.exposed_tools())
-    assert names == ALL_TOOLS
+    assert ALL_TOOLS <= names
+    assert "gmail_search" in names
+    assert "computer_use" not in names
     monkeypatch.setitem(t.TOOL_SCHEMAS, "speak_text_directly", {"description": "x", "parameters": {"type": "object", "properties": {}}})
     monkeypatch.setitem(t.DISPATCH, "speak_text_directly", lambda **_: {"ok": True})
     monkeypatch.setitem(t.TOOL_SCHEMAS, "files_new", {"description": "x", "parameters": {"type": "object", "properties": {}}})
@@ -58,7 +63,8 @@ def test_bridge_gated_by_env(monkeypatch):
     assert not bridge.run_tool("calendar", {"action": "list"})["ok"]
     monkeypatch.setenv("DECISIONS_DEV_AGENT_TOOLS", "1")
     specs = {s["name"]: s for s in bridge.list_specs()}
-    assert set(specs) == ALL_TOOLS
+    assert ALL_TOOLS <= set(specs)
+    assert "gmail_search" in specs
     assert "start_image" in specs["video_generate"]["inputSchema"]["properties"]
     assert bridge.run_tool("computer_use", {"goal": "x"})["ok"] is False
 
@@ -101,6 +107,66 @@ def test_non_dev_turns_get_no_tools(kw, monkeypatch):
     assert "--approve-mcps" not in _backend("CursorBackend")._build_command("cursor-agent", _task(**kw))
     assert _cursor_dev_mcp_install(_task(**kw)) is None
     assert not any(str(c).endswith("dev_media_tools.ts") for c in _pi_print_command("pi", _task(**kw)))
+
+
+def test_read_only_development_turns_still_get_gmail_search(tmp_path):
+    from distr.core.project_cli_backends.registry import _pi_print_command, _dev_tool_env, _cursor_dev_mcp_install
+    task = _task(origin="development", folder=str(tmp_path), adapter_options={"read_only_expected": True})
+    pi_cmd = _pi_print_command("pi", task)
+    assert any(str(c).endswith("dev_media_tools.ts") for c in pi_cmd)
+    assert any(str(c).endswith("read_only_exec.ts") for c in pi_cmd)
+    assert set(pi_cmd[pi_cmd.index("--tools") + 1].split(",")) == {"read", "grep", "find", "ls", "exec", "gmail_search"}
+    joined = " ".join(map(str, pi_cmd))
+    assert "bash" not in pi_cmd and "+bash" not in joined
+    assert "edit" not in pi_cmd and "+edit" not in joined
+    assert "write" not in pi_cmd and "+write" not in joined
+    env = _dev_tool_env(task)
+    assert env["DECISIONS_DEV_TOOLS_READONLY"] == "1"
+    from distr.core.project_cli_backends.registry import _missing_required_tools_error
+    task.adapter_options["required_tools"] = ["gmail_search"]
+    assert _missing_required_tools_error(task) == ""
+    assert set(t.exposed_tools(readonly=True)) == {"gmail_search"}
+    assert "gmail_search" in t.exposed_tools()
+    assert MUTATING_DEV_TOOLS.isdisjoint(t.exposed_tools(readonly=True))
+    # Other harnesses also keep the Decisions MCP, filtered to read-only tools.
+    claude = " ".join(_backend("ClaudeCodeBackend")._build_command("claude", task))
+    assert "dev_agent_mcp" in claude
+    assert "DECISIONS_DEV_TOOLS_READONLY" in " ".join(_backend("CodexBackend")._build_command("codex", task))
+    from distr.core.project_cli_backends.registry import _cursor_dev_mcp_remove
+    state = _cursor_dev_mcp_install(task)
+    try:
+        assert state is not None
+    finally:
+        _cursor_dev_mcp_remove(state)
+
+
+@pytest.mark.parametrize("name", sorted(MUTATING_DEV_TOOLS))
+def test_read_only_dispatch_rejects_mutating_tools(name, monkeypatch):
+    monkeypatch.setenv(t._READONLY_ENV, "1")
+    monkeypatch.setitem(t.DISPATCH, name, lambda **_: pytest.fail("mutating tool ran"))
+    assert not t.call_tool(name, {})["ok"]
+
+
+def test_read_only_bridge_exposes_and_dispatches_only_gmail(monkeypatch):
+    monkeypatch.setenv("DECISIONS_DEV_AGENT_TOOLS", "1")
+    monkeypatch.setenv(t._READONLY_ENV, "1")
+    monkeypatch.setitem(t.DISPATCH, "gmail_search", lambda **_: {"ok": True})
+    assert {spec["name"] for spec in bridge.list_specs()} == {"gmail_search"}
+    assert bridge.run_tool("gmail_search", {"query": "is:unread"})["ok"]
+    assert not bridge.run_tool("files", {})["ok"]
+
+
+def test_writable_development_turn_resets_inherited_read_only_env(monkeypatch):
+    from distr.core.project_cli_backends.registry import _dev_tool_env
+    monkeypatch.setenv(t._READONLY_ENV, "1")
+    assert _dev_tool_env(_task(origin="development"))[t._READONLY_ENV] == "0"
+
+
+@pytest.mark.parametrize("option", ["disable_tools", "disable_dev_agent_tools", "proposal_only"])
+def test_required_gmail_tool_rejects_disabled_exposure(option):
+    from distr.core.project_cli_backends.registry import _missing_required_tools_error
+    task = _task(origin="development", adapter_options={option: True, "read_only_expected": True, "required_tools": ["gmail_search"]})
+    assert _missing_required_tools_error(task) == "Required tool gmail_search was not available in this session."
 
 
 def test_pi_extension_registers_extra_tools_generically():

@@ -32,6 +32,8 @@ def development_db(tmp_path, monkeypatch):
             session.close()
 
     monkeypatch.setattr(control, "get_session", get_session)
+    monkeypatch.setattr("distr.core.incoming.media.get_session", get_session)
+    monkeypatch.setattr("distr.core.planning.prerequisites.get_session", get_session)
     with get_session() as db:
         project_root = tmp_path / "project"
         project_root.mkdir()

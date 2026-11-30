@@ -28,6 +28,17 @@ def git(root, *args):
     return result.stdout.strip()
 
 
+def synthetic_commit(root, message):
+    tree = git(root, "write-tree")
+    parent = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD"], capture_output=True, text=True)
+    args = ["commit-tree", tree, "-m", message]
+    if parent.returncode == 0:
+        args += ["-p", parent.stdout.strip()]
+    sha = git(root, "-c", "user.name=Synthetic Test", "-c", "user.email=test@example.invalid", *args)
+    git(root, "update-ref", "HEAD", sha)
+    return sha
+
+
 @pytest.fixture()
 def repository(tmp_path):
     origin = tmp_path / "origin"
@@ -37,18 +48,18 @@ def repository(tmp_path):
     git(origin, "config", "user.email", "test@example.invalid")
     (origin / "example.py").write_text("VALUE = False\n")
     git(origin, "add", "example.py")
-    git(origin, "commit", "-qm", "broken")
+    synthetic_commit(origin, "broken")
     base = git(origin, "rev-parse", "HEAD")
     (origin / "example.py").write_text("VALUE = True\n")
     (origin / "test_example.py").write_text("from example import VALUE\n\ndef test_fix():\n    assert VALUE\n")
     git(origin, "add", ".")
-    git(origin, "commit", "-qm", "fix")
+    synthetic_commit(origin, "fix")
     fixed = git(origin, "rev-parse", "HEAD")
     checkout = tmp_path / "checkout"
     git(tmp_path, "clone", "-q", str(origin), str(checkout))
     git(checkout, "config", "user.name", "Synthetic Test")
     git(checkout, "config", "user.email", "test@example.invalid")
-    git(checkout, "commit", "--allow-empty", "-qm", "local descendant")
+    synthetic_commit(checkout, "local descendant")
     ahead = git(checkout, "rev-parse", "HEAD")
     git(checkout, "remote", "set-url", "origin", "../origin")
     (checkout / "example.py").write_text("VALUE = 'unsaved'\n")
@@ -94,7 +105,7 @@ def test_revert_proof_uses_scratch_worktrees(repository):
     assert result["suite_total"] == 1
     assert result["named_failed_when_reverted"] == ["test_example.py::test_fix"]
     assert run_script(3, (checkout, base, ahead, "--test-cmd", "/usr/bin/false {tests}",
-                          "--named-test", "test_example.py::test_fix"), 1)["suite_passed"] is False
+                          "--named-test", "test_example.py::test_fix"), 2)["suite_passed"] is None
     assert run_script(3, (checkout, fixed, ahead, *options), 2)["suite_total"] == 0
     assert _repo_state(checkout) == before
 
@@ -105,7 +116,7 @@ def test_revert_proof_preserves_named_evidence_when_the_suite_is_red(repository)
     document = origin / "test_unrelated.py"
     document.write_text("from example import VALUE\n\ndef test_unrelated():\n    assert False\n")
     git(origin, "add", document.name)
-    git(origin, "commit", "-qm", "pre-existing suite failure")
+    synthetic_commit(origin, "pre-existing suite failure")
     git(checkout, "fetch", "origin")
     fix = git(checkout, "rev-parse", "origin/main")
     before = _repo_state(checkout)
@@ -124,7 +135,7 @@ def test_revert_proof_does_not_run_python_support_modules_directly(repository):
     (tests / "urls.py").write_text("from example import VALUE\nraise AssertionError('URL fixture loaded directly')\n")
     (tests / "tests.py").write_text("from example import VALUE\n\ndef test_current():\n    assert VALUE\n")
     git(origin, "add", "tests")
-    git(origin, "commit", "-qm", "add Django-style tests and a support module")
+    synthetic_commit(origin, "add test support")
     git(checkout, "fetch", "origin")
     fix = git(checkout, "rev-parse", "origin/main")
 

@@ -1,8 +1,8 @@
-"""Step-by-step job narration for Paul.
+"""Job progress for the remote app and one plain Telegram card per run.
 
 A *job* is one piece of work Decisions is doing for him: a chat request run from Telegram
 or the remote app, a Development thread / workflow run, or a client-issue pipeline.
-Instead of one final answer, each step is reported as it happens ("picked up X",
+For the remote surface, each step is reported as it happens ("picked up X",
 "created proposal", "created thread", "started step: ...", "pushed ...", "blocked: ...",
 "waiting your approval", "done: ...").
 
@@ -10,8 +10,8 @@ Routing (one place per update, never both):
 
 * the remote app has a live session -> a ``remote_app_event`` (``topic: job_status``)
   over the existing relay socket; the remote app shows it as a status line;
-* otherwise Telegram: ONE status message per job, created on the first step and then
-  edited in place (``edit_message``), never a message per step.
+* otherwise Telegram: ONE plain working message per job, edited to the final human
+  summary. A card already sent to Telegram stays there when the remote app connects.
 
 Updates are deduped (an identical line in a row becomes ``xN``), coalesced and
 rate-limited so Telegram and the relay are never flooded.
@@ -107,6 +107,10 @@ class Job:
     sent_at: float = 0.0
     sent_text: str = ""
     failures: int = 0
+    final_text: str = ""
+    final_kind: str = ""
+    final_receipt_token: str = ""
+    sent_receipt_token: str = ""
 
 
 _jobs: dict[str, Job] = {}
@@ -183,12 +187,13 @@ def _telegram_send(text: str, token: str) -> bool:
         return False
 
 
-def _telegram_edit(text: str, message_id: int, chat_id: Any) -> bool:
+def _telegram_edit(text: str, message_id: int, chat_id: Any, *, interaction_token: str = "") -> bool:
     manager = _manager()
     if manager is None or not hasattr(manager, "edit_telegram_message"):
         return False
     try:
-        return bool(manager.edit_telegram_message(text, message_id=message_id, chat_id=chat_id))
+        kwargs = {"interaction_token": interaction_token} if interaction_token else {}
+        return bool(manager.edit_telegram_message(text, message_id=message_id, chat_id=chat_id, **kwargs))
     except Exception:
         logger.warning("job_progress: Telegram edit failed", exc_info=True)
         return False
@@ -258,13 +263,19 @@ def _line_text(line: Line) -> str:
 
 
 def render(job: Job) -> str:
+    if job.final_text:
+        return job.final_text
     head = job.title or "Your request"
-    out = [f"{head} - {_STATE_WORD.get(job.state, job.state)}"]
-    shown = job.lines[-MAX_LINES:]
-    if len(job.lines) > len(shown):
-        out.append(f"(+{len(job.lines) - len(shown)} earlier)")
-    out.extend(f"{_clock(line.ts)} {_line_text(line)}" for line in shown)
-    return "\n".join(out)[:3500]
+    if job.state == "running":
+        return f"{head} is still working."
+    from distr.core.telegram_run_record import _telegram_summary
+
+    kind = {"done": "success", "failed": "failure"}.get(job.state, "input")
+    latest = job.lines[-1].text if job.lines else ""
+    summary = _telegram_summary(latest, kind, title=head)
+    if not summary and job.state == "done":
+        summary = _telegram_summary("The work finished.", kind, title=head)
+    return summary[:3500]
 
 
 def remote_payload(job: Job) -> dict[str, Any]:
@@ -351,6 +362,10 @@ def report(job: str, kind: str, text: str = "", *, title: str | None = None, par
         with _LOCK:
             _gc(now)
             key = _canon(str(job), parent)
+            from distr.core.telegram_run_record import has_run_notice
+
+            if kind not in {"picked_up", "proposal", "thread"} and has_run_notice([key]):
+                return False
             j = _jobs.get(key)
             if j is not None and j.state in _TERMINAL_STATES and kind in {"picked_up", "proposal", "thread"}:
                 # The earlier run is finished; this is new work on the same key. Fresh message.
@@ -360,6 +375,8 @@ def report(job: str, kind: str, text: str = "", *, title: str | None = None, par
                 j = None
             if j is None:
                 j = _jobs[key] = Job(key=key, created=now, updated=now, token=f"{TOKEN_PREFIX}{_token_slug(key)}.{int(now)}")
+            if j.final_text:
+                return False  # The run record owns the final wording; late ledger events are not new outcomes.
             if title and not j.title:
                 j.title = _clean(title, MAX_TITLE_CHARS)
             last = j.lines[-1] if j.lines else None
@@ -385,6 +402,23 @@ def report(job: str, kind: str, text: str = "", *, title: str | None = None, par
 
 def _token_slug(key: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.:-]", "_", key)[:40]
+
+
+def finish_run_card(keys: list[str], text: str, kind: str, *, receipt_token: str = "") -> bool:
+    """Let the run record finish an existing card, including one awaiting its receipt."""
+    with _LOCK:
+        jobs = {j.key: j for key in keys if (j := _jobs.get(_alias.get(str(key), str(key)))) is not None}
+        if not jobs:
+            return False
+        for j in jobs.values():
+            j.final_text, j.final_kind = text, kind
+            if receipt_token:
+                j.final_receipt_token = receipt_token
+            j.state = {"success": "done", "failure": "failed"}.get(kind, "blocked")
+            j.updated, j.dirty, j.urgent = _now(), True, True
+    for key in jobs:
+        _schedule(key)
+    return True
 
 
 def _schedule(key: str) -> None:
@@ -440,20 +474,23 @@ def flush(key: str) -> str | None:
         _flush_times.append(now)
         token, message_id, chat_id = j.token, j.message_id, j.chat_id
         awaiting, sent_at, sent_text = j.awaiting_ack, j.sent_at, j.sent_text
+        receipt_token, sent_receipt_token = j.final_receipt_token, j.sent_receipt_token
         state, n_lines = j.state, len(j.lines)
     try:
         remote_live = _remote_active()
-        if remote_live and _remote_push(payload):
+        remote_delivered = remote_live and _remote_push(payload)
+        if remote_delivered and not (message_id or awaiting):
             logger.info("job_progress: delivered job=%s route=remote state=%s lines=%d", key, state, n_lines)
             _log_delivery(key, token, "remote", "update", state, text)
             return "remote"
-        if remote_live:
+        if remote_live and not remote_delivered:
             logger.info("job_progress: remote push failed job=%s; falling back to Telegram", key)
-        if text == sent_text:
+        if text == sent_text and receipt_token == sent_receipt_token:
             return None
         if message_id:
-            ok = _telegram_edit(text, message_id, chat_id)
-        elif awaiting and now - sent_at < ACK_WAIT_S:
+            kwargs = {"interaction_token": receipt_token} if receipt_token else {}
+            ok = _telegram_edit(text, message_id, chat_id, **kwargs)
+        elif awaiting:
             # Telegram hasn't told us the message id yet. Nothing went out, so hand the budget
             # back and keep the update pending; record_message() flushes it on the ack.
             with _LOCK:
@@ -462,7 +499,6 @@ def flush(key: str) -> str | None:
                     j5.dirty, j5.last_flush = True, prev_flush
                 if now in _flush_times:
                     _flush_times.remove(now)
-            _arm_ack_timer(key, sent_at + ACK_WAIT_S - now)
             return None
         else:
             ok = _telegram_send(text, token)
@@ -476,6 +512,7 @@ def flush(key: str) -> str | None:
                 j3 = _jobs.get(key)
                 if j3 is not None:
                     j3.sent_text = text
+                    j3.sent_receipt_token = receipt_token if message_id else ""
                     j3.failures = 0
             logger.info("job_progress: delivered job=%s route=telegram %s state=%s lines=%d", key,
                         f"edit message_id={message_id}" if message_id else "new message", state, n_lines)
@@ -529,6 +566,8 @@ def record_message(token: str, message_id: Any, chat_id: Any = None) -> bool:
         for j in _jobs.values():
             if j.token == token:
                 j.message_id, j.chat_id, j.awaiting_ack = mid, chat_id, False
+                if j.final_receipt_token and j.final_receipt_token != j.sent_receipt_token:
+                    j.dirty = True
                 dirty = j.dirty
                 key = j.key
                 break
@@ -701,9 +740,22 @@ def on_chat_turn_event(p: dict[str, Any]) -> None:
         chat_id, turn_id = int(p["chat_id"]), int(p["turn_id"])
         with _LOCK:
             origin = _turns.get((chat_id, turn_id))
-            if origin is None:
-                return
         etype = str(p.get("event_type") or "")
+        if etype == "turn_started":
+            from distr.core.db import Chat, get_session
+            from distr.core.workflow.development_threads import is_development_thread
+
+            with get_session() as db:
+                root = db.get(Chat, chat_id)
+                if not is_development_thread(db, root):
+                    return
+                origin = {"development": True, "tools": 0, "ts": _now(), "title": root.title}
+            with _LOCK:
+                _turns[chat_id, turn_id] = origin
+            report(f"turn:{chat_id}:{turn_id}", "picked_up", "the work run started", title=origin["title"])
+            return
+        if origin is None:
+            return
         title = str(p.get("title") or "").strip()
         summary = str(p.get("summary") or "")
         key = f"turn:{chat_id}:{turn_id}"
@@ -718,13 +770,13 @@ def on_chat_turn_event(p: dict[str, Any]) -> None:
             else:
                 report(key, "step", title or "ran a tool", title=head)
             return
-        if not origin.get("tools"):
+        if not origin.get("tools") and not origin.get("development"):
             return  # a plain answer with no work behind it needs no status message
         if etype == "synthesis_started":
             report(key, "step", "preparing the answer", title=head)
         elif etype == "turn_completed":
             if summary.startswith(ROUND_CAP_PREFIX):
-                report(key, "blocked", "hit the tool-round limit before finishing; say continue to resume", title=head)
+                report(key, "blocked", "Please say continue so I can finish the work.", title=head)
             else:
                 with _LOCK:
                     j = _jobs.get(_alias.get(key, key))
@@ -733,7 +785,7 @@ def on_chat_turn_event(p: dict[str, Any]) -> None:
                 if waiting:  # a proposal or approval is still open: the answer is sent, the job is not done
                     report(key, "waiting", "answer sent; still waiting for your approval", title=head)
                 else:
-                    report(key, "done", "answer sent", title=head)
+                    report(key, "done", summary or "The work finished.", title=head)
         elif etype == "turn_failed":
             report(key, "failed", summary or "the request failed", title=head)
         elif etype == "turn_cancelled":

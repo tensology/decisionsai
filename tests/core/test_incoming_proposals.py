@@ -10,6 +10,8 @@ from distr.core.incoming import proposals as proposals_mod
 import pytest
 from datetime import datetime, timezone
 
+pytestmark = pytest.mark.usefixtures("isolated_decisions_storage")
+
 
 def _assert_cards(rows, expected):
     assert len(rows) == len(expected)

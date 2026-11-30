@@ -24,8 +24,8 @@ def _session(factory):
 
 
 @pytest.mark.parametrize("run_result, starts_timer", [
-    ({"run_id": 99, "status": "running"}, True),
-    ({"run_id": 99, "status": "waiting", "waiting_kind": "run_briefing"}, True),
+    ({"run_id": 99, "status": "running"}, False),
+    ({"run_id": 99, "status": "waiting", "waiting_kind": "run_briefing"}, False),
     ({"status": "already_dispatched", "error": "Queue already advanced."}, False),
     ({"run_id": 99, "success": False, "status": "failed"}, False),
 ])
@@ -108,7 +108,7 @@ def test_dispatch_never_starts_run_when_thread_preparation_fails(monkeypatch):
     assert starts == []
 
 
-def test_development_timer_resumes_only_after_workflow_launch_is_accepted(monkeypatch):
+def test_development_timer_waits_for_execution_after_workflow_launch_is_accepted(monkeypatch):
     from unittest.mock import MagicMock
 
     from distr.core.db.workflow import AutoWorkflowRun, AutoWorkflowStep
@@ -150,9 +150,9 @@ def test_development_timer_resumes_only_after_workflow_launch_is_accepted(monkey
     timer.return_value.start.assert_called_once()
     with provider() as db:
         work = db.query(DevelopmentWorkItem).filter_by(chat_id=chat.id).one()
-        assert not work.time_paused
-        assert work.time_started_at is not None
-        assert work.time_last_activity_at == work.time_started_at
+        assert work.time_paused
+        assert work.time_started_at is None
+        assert work.time_last_activity_at is None
         assert db.get(AutoWorkflowRun, result["run_id"]).chat_id == chat.id
     engine.dispose()
 
@@ -395,6 +395,11 @@ def test_dispatch_preserves_external_ticket_identity_when_local_mirror_is_linked
         }}))
         db.add_all([ticket, chat])
         db.flush()
+        turn = Chat(parent_id=chat.id, input="Implement the approved external ticket.")
+        db.add(turn)
+        db.flush()
+        from distr.core.work_intake.service import record_ticket_request
+        record_ticket_request(ticket, turn.input, turn.id)
         db.add(DevelopmentWorkItem(
             chat_id=chat.id,
             identity_key="ticket:tensology:tensology:91:e2e-91-001",

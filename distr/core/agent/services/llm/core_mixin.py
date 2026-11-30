@@ -2157,6 +2157,10 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
         if injected:
             content = f"{content}\n\n{injected}"
 
+        telegram_briefing = getattr(self, "_telegram_operational_briefing", "")
+        if telegram_briefing:
+            content = f"{content}\n\n{telegram_briefing}"
+
         if chat_id:
             try:
                 from distr.core.chat import get_compact_checkpoint_prompt
@@ -2498,7 +2502,8 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
         from distr.core.agent.services.llm.bulk_instruction import should_bypass_fast_action_detection
         from distr.core.human_engagement import desktop_conversation_reference, remote_user_reply_text
 
-        original_text = remote_user_reply_text(text) if text.startswith("[Conversation reference]\n") else text
+        telegram_turn = is_telegram and self._external_surface in (None, "telegram")
+        original_text = remote_user_reply_text(text) if telegram_turn or text.startswith("[Conversation reference]\n") else text
         self._bypass_fast_actions_for_turn = bool(
             skip_user_persist or original_text != text or should_bypass_fast_action_detection(text)
         )
@@ -2547,6 +2552,12 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
         elif image_path:
             logger.warning("Image path provided but file doesn't exist: %s", image_path)
 
+        from distr.core.telegram_operational_context import refresh_operational_context
+
+        self._telegram_operational_briefing = refresh_operational_context(
+            self._messages, original_text, is_telegram=telegram_turn,
+            chat_id=requested_chat_id or getattr(self, "current_chat_id", None),
+        )
         last = self._messages[-1] if self._messages else {}
         replaying = bool(getattr(self, "_failover_replay", False)) or bool(getattr(self, "_failover_tried", None))
         if not (replaying and last.get("role") == "user" and str(last.get("content")) == str(user_message_content)):

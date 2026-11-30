@@ -157,7 +157,7 @@ def synchronize_linked_ticket_title(db, ticket, *, title: str | None = None) -> 
     if not chat_id:
         return None
     root = db.get(Chat, int(chat_id))
-    if root is None or root.parent_id is not None:
+    if root is None or root.parent_id is not None or not is_development_thread(db, root):
         return None
     clean_title = _clean(title if title is not None else getattr(ticket, "title", None))
     if not clean_title:
@@ -832,6 +832,15 @@ def ensure_development_thread(
         activate=False,
         _session_provider=session_provider,
     )
+    with session_provider() as db:
+        root = db.get(Chat, int(chat_id))
+        _write_legacy_projection(
+            root, workflow_id=workflow_id, ticket_id=ticket_id,
+            source_type=source_type, source_ref=source_ref, board_key=board_key,
+            board_provider=board_provider, board_ticket_key=board_ticket_key,
+            board_ticket_title=board_ticket_title, board_ticket_lane=board_ticket_lane,
+        )
+        db.commit()
     mark_development_thread(
         chat_id,
         workflow_id=workflow_id,
@@ -880,6 +889,8 @@ def mark_development_thread(
                 if expected_workflow_project is not None else db.get(Chat, int(chat_id)))
         if root is None:
             raise ValueError(f"Development thread #{chat_id} was not found.")
+        if root.parent_id is not None or not is_development_thread(db, root):
+            raise DevelopmentThreadConflict("A main conversation cannot be converted to a Development thread.")
         existing_worktree = development_thread_metadata(root).get("worktree")
         if existing_worktree is not None and workflow_id is not None:
             raise DevelopmentThreadConflict("A thread bound to a Git worktree cannot run a workflow.")
@@ -913,7 +924,8 @@ def mark_development_thread(
             else:
                 ticket = db.get(KanbanTicket, int(ticket_id))
             if ticket is not None:
-                if ticket.source_chat_id not in (None, int(root.id)):
+                source_is_development = is_development_thread(db, ticket.source_chat_id)
+                if ticket.source_chat_id not in (None, int(root.id)) and source_is_development:
                     raise DevelopmentThreadConflict(
                         f"Ticket #{ticket.id} already belongs to Development thread #{ticket.source_chat_id}."
                     )
@@ -929,7 +941,9 @@ def mark_development_thread(
                     owned.source_chat_id = None
                 if prior_owners:
                     db.flush()
-                ticket.source_chat_id = int(root.id)
+                # Keep an ordinary conversation link as provenance; ownership is in DevelopmentWorkItem.
+                if ticket.source_chat_id is None or source_is_development:
+                    ticket.source_chat_id = int(root.id)
                 board_ticket_title = synchronize_linked_ticket_title(db, ticket) or board_ticket_title
         _upsert_work_item(
             db,

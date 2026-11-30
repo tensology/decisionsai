@@ -256,7 +256,7 @@ def test_codex_bridge_completion_persists_workspace_handoff(monkeypatch, tmp_pat
         MagicMock(return_value={"success": True}),
     )
 
-    from distr.gui.web.routes.settings.workflows import register_routes
+    from distr.gui.web.routes.development.workflow_execution import register_routes
 
     app = FastAPI()
     router = APIRouter()

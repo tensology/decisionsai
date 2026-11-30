@@ -105,10 +105,13 @@ def _report(job: str, kind: str, text: str, title: str | None = None) -> None:
         logger.debug("job progress report skipped", exc_info=True)
 
 
-def _default_notify(text: str, markup: dict[str, Any]) -> bool:
+def _default_notify(text: str, markup: dict[str, Any]) -> dict[str, Any]:
     from distr.core.initiative import outcome_flow as of
 
-    return of.send_telegram(text, reply_markup=markup, require_toggle=False)
+    ticket_id = markup["inline_keyboard"][0][0]["callback_data"].split(":")[1]
+    queued = of.send_telegram(text, reply_markup=markup, require_toggle=False,
+                              interaction_token=f"oc-card:pi-write:{ticket_id}")
+    return {"ok": False, "queued": bool(queued)}
 
 
 def _default_post_incoming(payload: dict[str, Any], idempotency_key: str) -> dict[str, Any]:
@@ -129,12 +132,14 @@ def _default_accept_incoming(tensology_id: int, decisions_ticket_id: int | None 
     return decide_work_request(int(tensology_id), "accept_linked", decisions_ticket_id=decisions_ticket_id)
 
 
-def _default_edit_card(text: str, message_id: Any, chat_id: Any) -> bool:
+def _default_edit_card(text: str, message_id: Any, chat_id: Any, *, ticket_id=None) -> dict[str, Any] | bool:
     if not message_id:
         return False
     from distr.core.initiative import outcome_flow as of
 
-    return of.edit_telegram(text, message_id=message_id, chat_id=chat_id, require_toggle=False)
+    queued = of.edit_telegram(text, message_id=message_id, chat_id=chat_id, require_toggle=False,
+                              interaction_token=f"oc-card:pi-write-edit:{ticket_id}")
+    return {"queued": bool(queued), "ok": False} if queued else False
 
 
 def _as_telegram_id(value: Any) -> int | None:
@@ -156,21 +161,10 @@ def _remember_card(ticket_id: int, message_id: Any = None, chat_id: Any = None) 
             return
         if mid is not None:
             rec["telegram_message_id"] = mid
+            rec["card_delivery"] = "sent"
         if cid is not None:
             rec["telegram_chat_id"] = cid
         _save(state)
-
-
-def _last_telegram_ids() -> tuple[Any, Any]:
-    try:
-        from distr.core.initiative import outcome_flow as of
-
-        manager = of._telegram_manager()
-        if not manager:
-            return None, None
-        return getattr(manager, "last_telegram_message_id", None), getattr(manager, "last_telegram_chat_id", None)
-    except Exception:
-        return None, None
 
 
 def _resolve_card(rec: dict[str, Any] | None, ticket_id: int, *, text: str,
@@ -179,17 +173,42 @@ def _resolve_card(rec: dict[str, Any] | None, ticket_id: int, *, text: str,
     mid = _as_telegram_id(telegram_message_id) or _as_telegram_id((rec or {}).get("telegram_message_id"))
     cid = _as_telegram_id(telegram_chat_id) or _as_telegram_id((rec or {}).get("telegram_chat_id"))
     _remember_card(ticket_id, mid, cid)
-    edited = False
-    try:
-        edited = bool(_default_edit_card(text, mid, cid)) if mid else False
-    except Exception:
-        logger.warning("pi write proposal: could not edit Telegram card for ticket %s", ticket_id, exc_info=True)
-        edited = False
     out: dict[str, Any] = {"text": text, "reply_markup": {"inline_keyboard": []}}
-    if edited:
-        out["suppress"] = True
-        out["edit_message_id"] = mid
+    current = get(ticket_id) or {}
+    if current.get("card_resolved") or current.get("card_edit_delivery") == "queued":
+        out.update(suppress=True, edit_message_id=mid)
+        return out
+    edited = queued = False
+    _set_delivery(ticket_id, card_text=text, card_resolved=False, card_edit_delivery="queued")
+    try:
+        result = _default_edit_card(text, mid, cid, ticket_id=ticket_id) if mid else False
+        queued = isinstance(result, dict) and bool(result.get("queued"))
+        edited = result is True or (isinstance(result, dict) and result.get("ok") is True and not queued)
+    except Exception:
+        logger.warning("pi write proposal: could not edit Telegram card for ticket %s", ticket_id)
+    receipt = (get(ticket_id) or {}).get("card_edit_delivery")
+    if receipt == "sent":
+        edited, queued = True, False
+    elif receipt == "failed":
+        queued = False
+    _set_delivery(ticket_id, card_text=text, card_resolved=edited,
+                  card_edit_delivery="sent" if edited else "queued" if queued else "failed")
+    if edited or queued:
+        out.update(suppress=True, edit_message_id=mid)
     return out
+
+
+def record_card_edit(ticket_id: int, message_id=None, chat_id=None, *, failed=False) -> None:
+    rec = get(ticket_id) or {}
+    if not rec.get("card_text"):
+        return
+    if failed and rec.get("card_resolved"):
+        return
+    if message_id is not None and _as_telegram_id(message_id) != rec.get("telegram_message_id"):
+        return
+    if chat_id is not None and _as_telegram_id(chat_id) != rec.get("telegram_chat_id"):
+        return
+    _set_delivery(ticket_id, card_resolved=not failed, card_edit_delivery="failed" if failed else "sent")
 
 
 def _mirror_to_incoming(ticket_id: int, project_id: int, title: str, instruction: str,
@@ -201,15 +220,16 @@ def _mirror_to_incoming(ticket_id: int, project_id: int, title: str, instruction
             "origin": "decisions", "origin_ref": f"decisions-ticket-{ticket_id}",
             "decisions_project_id": int(project_id), "title": title, "instruction": str(instruction).strip(),
             "description": (f"Proposed in Decisions as ticket #{ticket_id}. Nothing has been changed. "
-                            "Approve or decline it on the Decisions Telegram card."),
+                            "Approve or decline it in Decisions."),
             "kind": "pi_write", "priority": "medium",
             "rationale": "Raised from a Decisions chat; waiting for Paul's approval.",
         }, f"pi-write-{ticket_id}") or {}
-        tensology_id = data.get("id") if isinstance(data, dict) else None
+        tensology_id = _as_telegram_id(data.get("id")) if isinstance(data, dict) else None
         with _LOCK:
             state = _load()
             if str(ticket_id) in state and tensology_id is not None:
                 state[str(ticket_id)]["tensology_id"] = int(tensology_id)
+                state[str(ticket_id)]["mirror_delivery"] = "sent"
                 _save(state)
         logger.info("pi write proposal mirrored to Tensology Incoming: ticket=%s tensology_id=%s", ticket_id, tensology_id)
     except Exception:
@@ -252,7 +272,7 @@ def _ticket_lane_name(ticket_id: int) -> str | None:
 
 
 def _announce(ticket_id: int, project_id: int, project_name: str, title: str, instruction: str, *,
-              source_chat_id: int | None, notify: Callable[[str, dict[str, Any]], bool] | None,
+              source_chat_id: int | None, notify: Callable[[str, dict[str, Any]], bool | dict[str, Any]] | None,
               post_incoming: Callable[[dict[str, Any], str], dict[str, Any]] | None, sync: bool,
               filed: bool = False, from_lane: str | None = None) -> bool:
     """Record the pending proposal, send the Approve / Decline card and mirror it to Tensology Incoming.
@@ -262,50 +282,139 @@ def _announce(ticket_id: int, project_id: int, project_name: str, title: str, in
         state = _load()
         state[str(ticket_id)] = {"status": "pending", "project_id": int(project_id), "project": project_name,
                                  "title": title, "source_chat_id": source_chat_id, "created": time.time(),
+                                 "instruction": instruction, "filed": filed, "from_lane": from_lane,
+                                 "card_delivery": "failed", "mirror_delivery": "failed",
                                  "approval_key": f"pi-write-dispatch-{ticket_id}"}
         _save(state)
-    markup = {"inline_keyboard": [[
-        {"text": "Approve", "callback_data": f"{CALLBACK_KIND}:{ticket_id}:approve"},
-        {"text": "Decline", "callback_data": f"{CALLBACK_KIND}:{ticket_id}:decline"},
-    ]]}
-    ask_card = ask_for(ticket_id, title, project_name, filed=filed, from_lane=from_lane, surface="telegram")
-    card = f"{ask_card}\n\n{str(instruction).strip()[:1500]}\n\nNothing has been changed yet."
-    mid = cid = None
-    try:
-        result = (notify or _default_notify)(card, markup)
-        if isinstance(result, dict):
-            sent = bool(result.get("ok", True))
-            mid, cid = result.get("message_id"), result.get("chat_id")
-        else:
-            sent = bool(result)
-            mid, cid = _last_telegram_ids()
-    except Exception:
-        logger.warning("pi write proposal: Telegram card failed for ticket %s", ticket_id, exc_info=True)
-        sent = False
-    _remember_card(ticket_id, mid, cid)
-    try:
-        from distr.core.initiative.approval_notice import ask_once
-
-        ask = ask_for(ticket_id, title, project_name, filed=filed, from_lane=from_lane)
-        # A chat turn that raised it speaks the ask itself (see the tool reply); anyone else gets it here.
-        ask_once(f"pi-write-dispatch-{ticket_id}", ask, deliver=source_chat_id is None,
-                 data={"ticket_id": ticket_id, "ticket_title": title})
-    except Exception:
-        logger.debug("pi write proposal: presence ask failed for ticket %s", ticket_id, exc_info=True)
+    _deliver_card(ticket_id, notify=notify)
     args = (ticket_id, project_id, title, instruction, post_incoming or _default_post_incoming)
-    if sync:
+    def mirror():
         _mirror_to_incoming(*args)
+        _notify_ready(ticket_id)
+    if sync:
+        mirror()
     else:
-        threading.Thread(target=_mirror_to_incoming, args=args, name=f"pi-write-incoming-{ticket_id}", daemon=True).start()
-    job = f"ticket:{ticket_id}"
-    _report(job, "proposal", f"ticket #{ticket_id} in {project_name}", title=title)
-    _report(job, "waiting", "your approval on the Telegram card", title=title)
-    return sent
+        threading.Thread(target=mirror, name=f"pi-write-incoming-{ticket_id}", daemon=True).start()
+    _report(f"ticket:{ticket_id}", "proposal", f"ticket #{ticket_id} in {project_name}", title=title)
+    _report(f"ticket:{ticket_id}", "waiting", "your approval; delivery status is recorded on the proposal", title=title)
+    return (get(ticket_id) or {}).get("card_delivery") == "sent"
+
+
+def _deliver_card(ticket_id: int, *, notify=None) -> None:
+    with _LOCK:
+        rec = get(ticket_id) or {}
+        if rec.get("status") != "pending" or rec.get("card_delivery") != "failed" or not rec.get("instruction"):
+            return
+        markup = {"inline_keyboard": [[
+            {"text": "Approve", "callback_data": f"pw:{ticket_id}:approve"},
+            {"text": "Decline", "callback_data": f"pw:{ticket_id}:decline"},
+        ]]}
+        card = (ask_for(ticket_id, rec["title"], rec["project"], filed=rec.get("filed", False),
+                        from_lane=rec.get("from_lane"), surface="telegram")
+                + f"\n\n{rec['instruction'][:1500]}\n\nNothing has been changed yet.")
+        # Persist before transport; a delayed receipt must never trigger a duplicate card.
+        _set_delivery(ticket_id, card_delivery="queued")
+        try:
+            result = (notify or _default_notify)(card, markup)
+            if isinstance(result, dict) and result.get("ok") and _as_telegram_id(result.get("message_id")):
+                _remember_card(ticket_id, result.get("message_id"), result.get("chat_id"))
+            elif not (isinstance(result, dict) and result.get("queued")):
+                _set_delivery(ticket_id, card_delivery="failed")
+        except Exception:
+            _set_delivery(ticket_id, card_delivery="failed")
+            logger.warning("pi write proposal: Telegram card failed for ticket %s", ticket_id)
+
+
+def _set_delivery(ticket_id: int, **fields) -> None:
+    with _LOCK:
+        state = _load()
+        if str(ticket_id) in state:
+            state[str(ticket_id)].update(fields)
+            _save(state)
+
+
+def record_card_delivery(ticket_id: int, message_id=None, chat_id=None, *, failed=False) -> None:
+    if failed:
+        if (get(ticket_id) or {}).get("card_delivery") != "sent":
+            _set_delivery(ticket_id, card_delivery="failed")
+        return
+    _remember_card(ticket_id, message_id, chat_id)
+    rec = get(ticket_id) or {}
+    if rec.get("card_text"):
+        _resolve_card(rec, ticket_id, text=rec["card_text"])
+    _notify_ready(ticket_id)
+
+
+def _proposal_ask(ticket_id: int) -> str:
+    rec = get(ticket_id) or {}
+    if rec.get("card_delivery") == "sent":
+        text = ask_for(ticket_id, rec["title"], rec["project"], filed=rec.get("filed", False),
+                       from_lane=rec.get("from_lane"))
+    else:
+        text = (f"Ticket {ticket_id}, {rec.get('title', '')}, is waiting for your approval before it changes code. "
+                "Telegram card delivery is unconfirmed. Say approve or decline here.")
+    if rec.get("mirror_delivery") != "sent":
+        text += " The Tensology copy is waiting for delivery."
+    return text
+
+
+def _notify_ready(ticket_id: int) -> None:
+    from distr.core.initiative.approval_notice import ask_once, primary_surface
+
+    rec = get(ticket_id) or {}
+    if rec.get("status") != "pending" or rec.get("card_delivery") != "sent" or rec.get("mirror_delivery") != "sent":
+        return
+    if _stale_reason(rec, ticket_id):
+        from distr.core.initiative.approval_notice import expire_stale_approvals
+        expire_stale_approvals()
+        return
+    if primary_surface() == "telegram":
+        return  # The confirmed card is the ask on Telegram.
+    ask_once(f"pi-write-dispatch-{ticket_id}", _proposal_ask(ticket_id), deliver=rec.get("source_chat_id") is None,
+             data={"ticket_id": ticket_id, "ticket_title": rec.get("title")})
+
+
+def _sync_decision_mirror(ticket_id: int) -> None:
+    rec = get(ticket_id) or {}
+    if not rec.get("tensology_id") or rec.get("mirror_decision") == rec.get("status"):
+        return
+    try:
+        if rec.get("status") == "approved" and rec.get("dispatched"):
+            result = _default_accept_incoming(int(rec["tensology_id"]), ticket_id)
+        elif rec.get("status") in {"declined", "expired"}:
+            result = _default_dismiss_incoming(int(rec["tensology_id"]))
+        else:
+            return
+        if not result or (isinstance(result, dict) and (result.get("ok") is False or result.get("status") == "failed")):
+            return
+        _set_delivery(ticket_id, mirror_decision=rec["status"])
+    except Exception:
+        logger.warning("pi write proposal: mirror decision pending for ticket %s", ticket_id)
+
+
+def retry_deliveries(*, notify=None, post_incoming=None) -> None:
+    """Retry known failures; queued cards wait for their correlated relay receipt."""
+    from distr.core.initiative.approval_notice import expire_stale_approvals
+    expire_stale_approvals()
+    for key in list(_load()):
+        tid = int(key)
+        rec = get(tid) or {}
+        if rec.get("status") == "pending" and not _stale_reason(rec, tid):
+            _deliver_card(tid, notify=notify)
+        if rec.get("mirror_delivery") == "failed" and rec.get("status") in {"pending", "approved"}:
+            _mirror_to_incoming(tid, rec["project_id"], rec["title"], rec["instruction"],
+                                post_incoming or _default_post_incoming)
+        _sync_decision_mirror(tid)
+        rec = get(tid) or {}
+        if rec.get("card_text") and not rec.get("card_resolved"):
+            _resolve_card(rec, tid, text=rec["card_text"])
+        _notify_ready(tid)
 
 
 def file_write_proposal(project_id: int, project_name: str, instruction: str, *,
                         source_chat_id: int | None = None,
-                        notify: Callable[[str, dict[str, Any]], bool] | None = None,
+                        source_request_quote: str | None = None, source_turn_id: Any = None,
+                        notify: Callable[[str, dict[str, Any]], bool | dict[str, Any]] | None = None,
                         post_incoming: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
                         _sync: bool = False) -> dict[str, Any]:
     """File the proposal (Backlog ticket + Telegram card + Tensology Incoming). Never runs anything. Never raises."""
@@ -314,6 +423,14 @@ def file_write_proposal(project_id: int, project_name: str, instruction: str, *,
         from distr.core.db.kanban import KanbanTicket
         from distr.core.kanban.lifecycle import ensure_delivery_lanes
 
+        from distr.core.work_intake.service import current_request_source, request_precondition_error, record_ticket_request
+
+        source = {"source_request_quote": source_request_quote, "source_turn_id": source_turn_id}
+        if source_request_quote is None and source_turn_id is None:
+            source = current_request_source(source_chat_id)
+        error = request_precondition_error(source.get("source_request_quote"), source.get("source_turn_id"))
+        if error:
+            return {"status": "blocked", "message": error}
         title = _title(instruction)
         with get_session() as db:
             board_id = _project_board_id(db, int(project_id))
@@ -333,14 +450,15 @@ def file_write_proposal(project_id: int, project_name: str, instruction: str, *,
                 context_notes=("Proposal from chat (pi_agent). Waiting for Paul's approval; nothing has been "
                                "changed. Approve on the Telegram card to start it."),
             )
+            record_ticket_request(ticket, source["source_request_quote"], source["source_turn_id"])
             db.add(ticket)
             db.commit()
             ticket_id = int(ticket.id)
         sent = _announce(ticket_id, project_id, project_name, title, instruction, source_chat_id=source_chat_id,
                          notify=notify, post_incoming=post_incoming, sync=_sync, filed=True)
         logger.info("pi write proposal filed: ticket=%s project=%s card_sent=%s", ticket_id, project_id, sent)
-        ask = ask_for(ticket_id, title, project_name, filed=True)
-        tail = "" if sent else " (The Telegram card did not go out, so say so.)"
+        ask = _proposal_ask(ticket_id)
+        tail = "" if sent else " (Telegram card delivery has not been confirmed.)"
         return {"status": "proposed", "ticket_id": ticket_id, "card_sent": sent, "say_this": ask, "message": (
             f"Filed as ticket #{ticket_id} in {project_name} Backlog. Nothing has been changed. "
             f"Tell the user this: \"{ask}\" If they say approve or decline, call kanban_ticket "
@@ -352,25 +470,44 @@ def file_write_proposal(project_id: int, project_name: str, instruction: str, *,
 
 def request_ticket_approval(ticket_id: int, project_id: int, project_name: str, title: str, instruction: str, *,
                             source_chat_id: int | None = None,
-                            notify: Callable[[str, dict[str, Any]], bool] | None = None,
+                            source_request_quote: str | None = None, source_turn_id: Any = None,
+                            notify: Callable[[str, dict[str, Any]], bool | dict[str, Any]] | None = None,
                             post_incoming: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
                             _sync: bool = False) -> dict[str, Any]:
     """An existing ticket was sent to the CLI from chat and its work would change code: hold it for the
     same Approve / Decline card instead of starting it. One card per ticket while it waits. Never raises."""
     try:
         tid = int(ticket_id)
+        from distr.core.db import get_session
+        from distr.core.db.kanban import KanbanTicket
+        from distr.core.work_intake.service import (current_request_source, request_precondition_error,
+                                                  record_ticket_request, ticket_request_source)
+
+        with get_session() as db:
+            ticket = db.get(KanbanTicket, tid)
+            if ticket is None:
+                return {"status": "blocked", "message": "The ticket no longer exists."}
+            source = ticket_request_source(ticket)
+            if not source:
+                source = ({"source_request_quote": source_request_quote, "source_turn_id": source_turn_id}
+                          if source_request_quote is not None or source_turn_id is not None
+                          else current_request_source(source_chat_id, session=db))
+            error = request_precondition_error(source.get("source_request_quote"), source.get("source_turn_id"))
+            if error:
+                return {"status": "blocked", "message": error}
+            record_ticket_request(ticket, source["source_request_quote"], source["source_turn_id"])
+            db.commit()
         existing = get(tid)
         if existing and existing.get("status") == "pending":
             return {"status": "waiting", "ticket_id": tid, "message": (
-                f"Ticket {tid} is already waiting for approval. The card is in Telegram, and the user can say "
-                f"approve or decline here. Nothing was started. Do not ask again.")}
+                _proposal_ask(tid) + " Nothing was started. Do not ask again.")}
         name = str(title or f"Ticket #{tid}")[:120]
         lane = _ticket_lane_name(tid)
         sent = _announce(tid, project_id, project_name, name, instruction, source_chat_id=source_chat_id,
                          notify=notify, post_incoming=post_incoming, sync=_sync, from_lane=lane)
         logger.info("send_to_cli held for approval: ticket=%s project=%s card_sent=%s", tid, project_id, sent)
-        ask = ask_for(tid, name, project_name, from_lane=lane)
-        tail = "" if sent else " (The Telegram card did not go out, so say so.)"
+        ask = _proposal_ask(tid)
+        tail = "" if sent else " (Telegram card delivery has not been confirmed.)"
         return {"status": "proposed", "ticket_id": tid, "card_sent": sent, "say_this": ask, "message": (
             f"Nothing was started. Tell the user this: \"{ask}\" If they say approve or decline, "
             f"call kanban_ticket approve_proposal or decline_proposal with ticket_id {tid}. "
@@ -397,20 +534,19 @@ def _retire_expired(ticket_id: int, rec: dict[str, Any], *, edit_card: bool = Tr
 
     Never sends a new ask. ``edit_card=False`` is used when the caller is already editing the card."""
     if edit_card:
-        mid = _as_telegram_id(rec.get("telegram_message_id"))
-        cid = _as_telegram_id(rec.get("telegram_chat_id"))
-        if mid:
-            try:
-                _default_edit_card(
-                    f"Expired. Ticket #{ticket_id} is no longer waiting ({rec.get('expired_reason') or 'stale'}); "
-                    "nothing was changed. This card is closed.", mid, cid)
-            except Exception:
-                logger.warning("pi write proposal: could not retire the card for %s", ticket_id, exc_info=True)
-    if rec.get("tensology_id"):
-        try:
-            _default_dismiss_incoming(int(rec["tensology_id"]))
-        except Exception:
-            logger.warning("pi write proposal: could not retire the Tensology mirror %s", rec.get("tensology_id"), exc_info=True)
+        _resolve_card(rec, ticket_id, text=(
+            f"Expired. Ticket #{ticket_id} is no longer waiting ({rec.get('expired_reason') or 'stale'}); "
+            "nothing was changed. This card is closed."))
+    _sync_decision_mirror(ticket_id)
+
+
+def execution_freshness_error(ticket_id: int) -> str:
+    rec = get(ticket_id)
+    if not rec:
+        return ""
+    if rec.get("status") not in {"pending", "approved"}:
+        return "The proposal is no longer approved or pending."
+    return _stale_reason(rec, ticket_id)
 
 
 def decide(ticket_id: Any, decision: str, *, source: str = "telegram",
@@ -432,7 +568,7 @@ def decide(ticket_id: Any, decision: str, *, source: str = "telegram",
 
             announce_decision(approved=after["status"] == "approved", ticket_id=ticket_id,
                               title=str(after.get("title") or ""), source=source,
-                              key=f"pi-write-dispatch-{ticket_id}")
+                              key=f"pi-write-dispatch-{ticket_id}", started=bool(after.get("started")))
         except Exception:
             logger.debug("pi write proposal: could not tell the other surfaces", exc_info=True)
     return result
@@ -479,18 +615,16 @@ def _decide(ticket_id: Any, decision: str) -> dict[str, Any]:
     if decision == "decline":
         _report(f"ticket:{tid}", "done", "declined; nothing started", title=title)
         logger.info("pi write proposal declined: ticket=%s", tid)
-        if rec.get("tensology_id"):
-            try:
-                _default_dismiss_incoming(int(rec["tensology_id"]))
-            except Exception:
-                logger.warning("pi write proposal: could not dismiss Tensology item %s", rec.get("tensology_id"), exc_info=True)
+        _sync_decision_mirror(tid)
         return _resolve_card(rec, tid, text=(
             f"Declined. Ticket #{tid} was not started and nothing was changed. This card is closed."))
     logger.info("pi write proposal approved: ticket=%s key=pi-write-dispatch-%s", tid, tid)
     try:
         from distr.core.agent.tools.integrations.kanban_ticket import KanbanTicketTool
 
-        out = KanbanTicketTool()._action_send_to_cli(tid, approved=True)
+        out = KanbanTicketTool()._action_send_to_cli(tid, approved=True, structured=True)
+        if not isinstance(out, dict) or out.get("status") not in {"accepted", "queued"}:
+            raise RuntimeError("Dispatch was not accepted")
     except Exception:
         logger.warning("pi write proposal: start failed for ticket %s", tid, exc_info=True)
         with _LOCK:
@@ -504,16 +638,14 @@ def _decide(ticket_id: Any, decision: str) -> dict[str, Any]:
         state = _load()
         if str(tid) in state:
             state[str(tid)]["dispatched"] = True
+            state[str(tid)]["dispatch_status"] = out["status"]
+            state[str(tid)]["started"] = bool(out.get("started"))
             state[str(tid)]["dispatched_at"] = time.time()
             _save(state)
             rec = state[str(tid)]
-    if rec.get("tensology_id"):
-        try:
-            _default_accept_incoming(int(rec["tensology_id"]), tid)
-        except Exception:
-            logger.warning("pi write proposal: could not mark Tensology item %s as accepted", rec.get("tensology_id"), exc_info=True)
-    spoken = str(out or "").split("\n", 1)[0].strip()
-    text = (f"Approved. {spoken}" if spoken else f"Approved. Ticket #{tid} has started.")
+    _sync_decision_mirror(tid)
+    spoken = str(out.get("message") or "Queued, waiting on execution startup.").split("\n", 1)[0].strip()
+    text = f"Approved. {spoken}"
     if "This card is closed." not in text:
         text = text.rstrip(".") + ". This card is closed."
     return _resolve_card(rec, tid, text=text)

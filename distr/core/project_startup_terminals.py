@@ -46,16 +46,9 @@ def announce_project_terminal_feedback(message: str) -> None:
     text = (message or "").strip()
     if not text:
         return
-    try:
-        from distr.core.signals import signal_manager
-
-        signal_manager.speak_text_directly.emit(text)
-        return
-    except Exception:
-        pass
     from distr.core.signals import speak_text_directly_event_queue
 
-    speak_text_directly_event_queue(text)
+    speak_text_directly_event_queue(text, source="background:project_startup_terminals")
 
 
 def project_startup_terminals_running(project_id: int) -> bool:

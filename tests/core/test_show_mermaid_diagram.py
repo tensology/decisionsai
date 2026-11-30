@@ -1,9 +1,15 @@
 """Tests for show_mermaid_diagram agent tool."""
 
 from unittest.mock import patch
+import pytest
 
 from distr.core.agent.tools.chat.show_mermaid_diagram import ShowMermaidDiagramTool
 from distr.gui.web.routes import diagrams as diagrams_mod
+
+
+@pytest.fixture(autouse=True)
+def isolated_diagram_history(tmp_path, monkeypatch):
+    monkeypatch.setattr(diagrams_mod, "_HISTORY_FILE", tmp_path / "mermaid-history.json")
 
 
 def test_show_mermaid_opens_blank_viewer_when_no_code(monkeypatch):

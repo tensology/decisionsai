@@ -37,6 +37,8 @@ def _memory_session(monkeypatch):
 
 
 def test_ticket_batch_is_atomic_linked_and_retry_safe(monkeypatch):
+    monkeypatch.setattr("distr.core.work_intake.service.current_request_source", lambda *a, **kw: {
+        "source_request_quote": "Create tickets to copy the backend foundation and validate checkout", "source_turn_id": 1})
     get_session = _memory_session(monkeypatch)
     with get_session() as session:
         board = KanbanBoard(

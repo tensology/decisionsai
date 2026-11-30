@@ -64,6 +64,10 @@ def _resolve_scope(
             ticket = db.get(KanbanTicket, int(ticket_id))
             if ticket is None:
                 raise ValueError(f"Ticket #{ticket_id} was not found.")
+            from distr.core.work_intake.service import ticket_execution_precondition_error
+            error = ticket_execution_precondition_error(db, ticket_id)
+            if error:
+                raise ValueError(error)
             from distr.core.planning.prerequisites import require_plan_prerequisites
             require_plan_prerequisites(ticket.id, project_id=scope['project_id'],
                                        board_id=scope['board_id'], session=db)
@@ -153,6 +157,15 @@ def dispatch_work_item(
                     if error:
                         return {"status": "blocked", "error": error}
 
+                if ticket_id is not None:
+                    from distr.core.work_intake.service import ticket_execution_precondition_error
+                    error = ticket_execution_precondition_error(db, ticket_id,
+                        chat_id=chat_id if not queued and source_type not in {"automation", "initiative"} else None)
+                    if isinstance(error, dict):
+                        return error
+                    if error:
+                        return {"success": False, "status": "blocked", "error": error}
+
         scope = _resolve_scope(
             workflow_id=int(workflow_id),
             ticket_id=int(ticket_id) if ticket_id is not None else None,
@@ -184,6 +197,11 @@ def dispatch_work_item(
             ticket = db.get(KanbanTicket, int(ticket_id))
             if ticket is not None and ticket.source_chat_id is not None:
                 chat_id = int(ticket.source_chat_id)
+    if ticket_id is not None and chat_id is not None:
+        from distr.core.workflow.development_threads import is_development_thread
+        with (_session_provider or get_session)() as db:
+            if not is_development_thread(db, int(chat_id)):
+                chat_id = None
     try:
         if chat_id is not None:
             from distr.core.db import Chat
@@ -259,7 +277,9 @@ def dispatch_work_item(
                 return {"status": "blocked", "error": error}
             if ticket is None:
                 raise ValueError(f"Ticket #{ticket_id} disappeared before execution.")
-            ticket.source_chat_id = int(chat_id)
+            from distr.core.workflow.development_threads import is_development_thread
+            if ticket.source_chat_id is None or is_development_thread(db, ticket.source_chat_id):
+                ticket.source_chat_id = int(chat_id)
             if not implicit_queue:
                 ticket.linked_workflow_id = int(workflow_id)
                 if group_scope is None and scope["project_id"] is not None:
@@ -359,14 +379,6 @@ def dispatch_work_item(
     )
     if not isinstance(result, dict):
         result = {"status": "running"}
-    if result.get("run_id") and not result.get("error") and result.get("success") is not False:
-        from distr.core.workflow.development_control import resume_thread_time
-
-        try:
-            resume_thread_time(int(chat_id), _session_provider=_session_provider)
-        except LookupError:
-            # Legacy/custom thread providers may create the work-item row later.
-            logger.warning("Development run started without a timer row for chat_id=%s", chat_id)
     result["chat_id"] = int(chat_id)
     result["development_url"] = f"/development/threads/{int(chat_id)}/"
     result["work_item_identity"] = identity_key

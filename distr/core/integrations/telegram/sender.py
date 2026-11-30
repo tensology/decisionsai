@@ -116,6 +116,7 @@ class TelegramSenderMixin:
         interaction_token: Optional[str] = None,
         *,
         expected_chat_id: Optional[str] = None,
+        reply_to_message_id: Optional[int] = None,
     ):
         """Enqueue message for sending."""
         # Stop the persistent typing loop — we're about to send the actual response
@@ -191,7 +192,8 @@ class TelegramSenderMixin:
 
         # CRITICAL: Block any disconnect/reconnect messages from being sent
         durable_proposal = str(interaction_token or '').startswith('proposal-update:')
-        if text and not durable_proposal:
+        run_record = str(interaction_token or '').startswith('run-record:')
+        if text and not (durable_proposal or run_record):
             text = _audit_outbound_telegram_text(text)
             try:
                 from distr.core.human_engagement import is_low_value_status_text
@@ -263,6 +265,8 @@ class TelegramSenderMixin:
 
         # Build Message Payload
         msg = {"type": "send_message"}
+        if reply_to_message_id is not None:
+            msg["reply_to_message_id"] = int(reply_to_message_id)
         if interaction_token:
             # Opaque correlation value echoed by the relay.  This lets a
             # durable workflow interaction distinguish "queued locally" from
@@ -550,7 +554,7 @@ class TelegramSenderMixin:
         return True
 
 
-    def edit_telegram_message(self, text, *, message_id, chat_id=None, reply_markup=None):
+    def edit_telegram_message(self, text, *, message_id, chat_id=None, reply_markup=None, interaction_token=None):
         """Edit a previously sent private-chat message and optionally clear its buttons."""
         destination = _outbound_destination(self)
         if destination is None:
@@ -569,6 +573,8 @@ class TelegramSenderMixin:
             "message_id": mid,
             "reply_markup": {"inline_keyboard": []} if reply_markup is None else reply_markup,
         }
+        if interaction_token:
+            msg["client_message_id"] = str(interaction_token)
         msg.update(destination)
         if chat_id is not None:
             raw = str(chat_id).strip()
@@ -723,7 +729,8 @@ class TelegramSenderMixin:
                 # only correlates the Telegram message_id.
                 status_line = token.startswith('job-status:')
                 stop_notice = token.startswith(STOP_NOTICE_RECEIPT_PREFIX)
-                workflow_checkpoint = bool(token) and not (durable_proposal or confirm_card or status_line or stop_notice)
+                run_record = token.startswith("run-record:")
+                workflow_checkpoint = bool(token) and not (durable_proposal or confirm_card or status_line or stop_notice or run_record)
                 outbound = msg
                 queued_destination = {key: msg[key] for key in ('chat_id', 'app_user_id') if key in msg}
                 try:
@@ -769,9 +776,14 @@ class TelegramSenderMixin:
                     break
                 try:
                     sent = self._send_websocket_message(outbound)
-                    if (durable_proposal or workflow_checkpoint or stop_notice) and type(sent) is not bool:
+                    if (durable_proposal or workflow_checkpoint or stop_notice or run_record) and type(sent) is not bool:
                         raise OSError('Telegram WebSocket did not return a definite write result.')
                 except Exception as exc:
+                    if run_record:
+                        from distr.core.telegram_run_record import run_record_for
+                        run_record_for(self).receipt(token[len("run-record:"):], failed=True)
+                        logger.warning("Telegram run record transport failed")
+                        continue
                     # Transport may have accepted the payload before raising.
                     # Keep the durable receipt unconfirmed, never blind-retry.
                     if durable_proposal:

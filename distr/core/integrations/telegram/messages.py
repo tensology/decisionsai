@@ -82,6 +82,14 @@ class TelegramMessagesMixin:
         paired_owner = getattr(self, "telegram_user_id", None)
         is_callback = bool(inner_data.get('callback_data'))
         if is_callback:
+            from distr.core.incoming.telegram_updates import _recipient_id
+
+            owner = _recipient_id(paired_owner)
+            sender = (inner_data.get("from") or {}).get("id")
+            if (owner is None or _recipient_id(inner_data.get("chat_id")) != owner
+                    or (sender is not None and _recipient_id(sender) != owner)):
+                self.send_to_telegram("Only the paired owner can use this control in their private Telegram chat. Nothing changed.")
+                return
             # Relay callback queries use the same deterministic interaction
             # resolver as typed replies.
             inner_data = dict(inner_data)
@@ -537,7 +545,23 @@ class TelegramMessagesMixin:
                     background=True,
                 )
                 if workflow_reply:
-                    if not workflow_reply.get("idempotent"):
+                    if is_callback:
+                        from distr.core.initiative.outcome_flow import _reply_on_card
+                        from distr.core.workflow import interactions
+                        from sqlalchemy import text as sql_text
+
+                        token = text.split(":")[1] if text.startswith("wf:") else ""
+                        mid = inner_data.get("telegram_message_id")
+                        if not mid and token:
+                            with interactions.engine.connect() as conn:
+                                mid = conn.execute(sql_text(
+                                    "SELECT telegram_message_id FROM workflow_interactions "
+                                    "WHERE token=:token AND telegram_chat_id=:chat"
+                                ), {"token": token, "chat": str(chat_id)}).scalar()
+                        reply = _reply_on_card(workflow_reply_message(workflow_reply), message_id=mid, chat_id=chat_id)
+                        if not reply.get("suppress") and not workflow_reply.get("idempotent"):
+                            self.send_to_telegram(reply["text"])
+                    elif not workflow_reply.get("idempotent"):
                         self.send_to_telegram(workflow_reply_message(workflow_reply))
                     return
             except Exception as exc:
@@ -912,12 +936,20 @@ class TelegramMessagesMixin:
         if not match:
             return
         decision, draft_id = match.groups()
-        from distr.core.initiative.outcome_flow import record_card_message
+        from distr.core.initiative.outcome_flow import get_flow, record_card_message
 
         record_card_message(f"initiative-draft:{draft_id}", message_id, chat_id)
+        flow = get_flow(f"initiative-draft:{draft_id}") or {}
+        ids = flow.get("telegram_message_ids") or []
+        message_id = message_id or (ids[-1] if ids else None)
         queue_obj = DraftQueue()
         queue_obj.expire_old()
         if queue_obj.get_by_id(draft_id) is None:
+            if message_id and self.edit_telegram_message(
+                "That approval is no longer pending.", message_id=message_id, chat_id=chat_id,
+                reply_markup={"inline_keyboard": []},
+            ):
+                return
             self.send_to_telegram("That approval is no longer pending.")
             return
         self._apply_initiative_draft_decision(queue_obj, draft_id, decision, card=(chat_id, message_id))
@@ -993,11 +1025,11 @@ class TelegramMessagesMixin:
 
     def _apply_initiative_draft_decision(self, queue_obj, draft_id: str, decision: str, *, card=None) -> bool:
         def notify(text, *, settled=False):
-            if settled and card and card[1] and hasattr(self, "edit_telegram_message"):
+            if card and card[1] and hasattr(self, "edit_telegram_message"):
                 from distr.core.initiative.outcome_flow import get_flow
 
                 flow = get_flow(f"initiative-draft:{draft_id}") or {}
-                if str(card[1]) in (flow.get("edited_cards") or {}):
+                if settled and str(card[1]) in (flow.get("edited_cards") or {}):
                     return
                 if self.edit_telegram_message(text, chat_id=card[0], message_id=card[1],
                                               reply_markup={"inline_keyboard": []}):
@@ -1037,7 +1069,7 @@ class TelegramMessagesMixin:
                         exc,
                         exc_info=True,
                     )
-                    self.send_to_telegram(
+                    notify(
                         f"I could not execute that Initiative action yet: {exc}"
                     )
 
@@ -1293,6 +1325,7 @@ class TelegramMessagesMixin:
         missing_files = []
         input_type = "text"  # default; last voice item wins
         source_message_ids = []
+        source_messages = []
         for item in items:
             text, _, img_path = item[:3]
             # Extract input_type from 4-element tuples (new format)
@@ -1312,6 +1345,13 @@ class TelegramMessagesMixin:
                 input_type = "voice"
             if item_source_message_id:
                 source_message_ids.append(str(item_source_message_id))
+                source_message = {
+                    "message_id": str(item_source_message_id),
+                    "text": text or "",
+                    "input_type": item_input_type,
+                }
+                if source_message not in source_messages:
+                    source_messages.append(source_message)
 
         combined = "\n".join(texts) if texts else ""
         has_media = bool(image_paths) or bool(downloaded_files)
@@ -1323,6 +1363,7 @@ class TelegramMessagesMixin:
             "thread_id": str(telegram_thread_id or ""),
             "batch_id": source_message_id,
             "message_ids": list(dict.fromkeys(source_message_ids)),
+            "source_messages": source_messages,
         }
         media_warning = ""
         if missing_files:
@@ -1426,6 +1467,9 @@ class TelegramMessagesMixin:
                     "source_message_ids": list(dict.fromkeys(source_message_ids)),
                 },
             )
+            # Bind the original per-message text before ingest persists its decision.
+            telegram_source["intake_uid"] = intake.intake_uid
+            intake.metadata["telegram_source"] = telegram_source
             decision = get_work_intake_service().ingest(intake)
             if decision.handled:
                 self._stop_typing_loop()
@@ -1437,7 +1481,6 @@ class TelegramMessagesMixin:
             # these fields only after the response event is persisted.
             self._pending_work_intake_uid = intake.intake_uid
             self._pending_work_intake_thread_id = intake.source_thread_id
-            telegram_source["intake_uid"] = intake.intake_uid
         except Exception:
             logger.exception("[Telegram] Request routing failed; falling back to conversational agent")
 

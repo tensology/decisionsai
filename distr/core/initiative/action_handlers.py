@@ -590,6 +590,8 @@ def run_project_cli_tasks(payload: dict[str, Any]) -> dict[str, Any]:
                     )
                     session.commit()
                     _publish_ticket_lane_change(board, ticket_id, "QA")
+                else:
+                    result_dict.update(worker_success=True, success=False, status="awaiting_validation")
             results.append({
                 "ticket_id": ticket_id,
                 "title": str(ticket.title or "").strip(),
@@ -610,6 +612,9 @@ def _direct_execution_message(results: list[dict[str, Any]]) -> str:
         return "I could not find a linked project ticket to work on."
     if len(results) > 1:
         completed = sum(1 for item in results if item.get("success"))
+        pending = sum(item.get("status") == "awaiting_validation" for item in results)
+        if pending:
+            return f"Ready in QA: {completed} of {len(results)}. Worker results awaiting independent validation: {pending}."
         if completed == len(results):
             return f"Completed all {completed} requested changes. They are waiting in QA for your review."
         return (
@@ -618,6 +623,8 @@ def _direct_execution_message(results: list[dict[str, Any]]) -> str:
         )
     item = results[0]
     title = str(item.get("title") or "the requested change").strip()
+    if item.get("status") == "awaiting_validation":
+        return f"The worker finished “{title}”. Its result is awaiting independent validation."
     if item.get("success"):
         return f"Completed “{title}”. It is waiting in QA for your review."
     blocker = str(item.get("error") or item.get("output") or "The worker did not return usable evidence.").strip()

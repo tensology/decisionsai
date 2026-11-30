@@ -10,6 +10,7 @@ reply ("yes", "go ahead", "do it") then releases that exact tool once.
 from __future__ import annotations
 
 import re
+import json
 import time
 from typing import Any
 
@@ -38,7 +39,7 @@ _SEND_TOOLS = {"google_workspace", "tensology_workspace", "whatsapp", "telegram"
 _SEND_VERBS = r"\b(?:send|reply|respond|post|publish|forward|email|mail|message|text|tell|share)\b"
 
 _AFFIRMATIVE_TOKEN = (
-    r"(?:yes|yep|yeah|ya|sure|ok(?:ay)?|confirm(?:ed)?|go\s+ahead|go\s+for\s+it|go|do\s+it|please\s+do|"
+    r"(?:yes|yep|yeah|ya|sure|ok(?:ay)?|confirm(?:ed)?|go\s+ahead|go\s+for\s+it|go|start\s+it|yes\s+do\s+it|do\s+it|please\s+do|"
     r"please|run\s+it|send\s+it|approved?|y|thanks?|thank\s+you|that'?s\s+fine|fine|absolutely)"
 )
 _AFFIRMATIVE_RE = re.compile(
@@ -80,24 +81,47 @@ def confirmation_block_reason(owner: Any, tool_name: str, arguments: dict[str, A
     text = str(user_text or "")
     if getattr(owner, "_is_automation_turn", False):
         return ""
-    if re.search(verbs, text, re.IGNORECASE):
-        return ""
+    args = arguments if isinstance(arguments, dict) else {}
+    identity = json.dumps(args, sort_keys=True, default=str)
     pending = getattr(owner, _PENDING_ATTR, None) if owner is not None else None
     now = time.time()
-    if (
-        isinstance(pending, dict)
-        and pending.get("tool") == str(tool_name)
+    messages = getattr(owner, "_messages", []) or []
+    history = [str(m.get("content") or "") for m in messages if m.get("role") == "user"][-20:]
+    if not history or history[-1] != text:
+        history.append(text)
+    history = history[-20:]
+    if tool_name not in HIGH_IMPACT_TOOLS or tool_name in {"play_action", "start_recording"}:
+        history = [text]
+    target_ids = {str(args[key]) for key in ("ticket_id", "run_id", "workflow_id") if args.get(key) is not None}
+    matched_action = bool(
+        isinstance(pending, dict) and pending.get("tool") == str(tool_name)
+        and pending.get("arguments", identity) == identity
         and now - float(pending.get("at") or 0) <= PENDING_TTL_SEC
-        and is_affirmative(text)
-    ):
-        try:
-            setattr(owner, _PENDING_ATTR, None)
-        except Exception:
-            pass
+    )
+    allowed = False
+    for message in history:
+        if re.search(r"\b(?:stop|hold|no|cancel|abort)\b", message, re.I):
+            allowed = False
+            matched_action = False
+            # A stop tool still requires the explicit stop request itself.
+            if tool_name in {"cancel_workflow_run"} and re.search(verbs, message, re.I):
+                allowed = True
+            continue
+        mentioned = set(re.findall(r"(?:#|ticket\s+|run\s+|workflow\s+)(\d+)\b", message, re.I))
+        if target_ids and mentioned and not target_ids.intersection(mentioned):
+            matched_action = False
+            allowed = False
+            continue
+        if re.search(verbs, message, re.I):
+            matched_action = True
+            allowed = True
+        elif is_affirmative(message) and matched_action:
+            allowed = True
+    if allowed:
         return ""
     if owner is not None:
         try:
-            setattr(owner, _PENDING_ATTR, {"tool": str(tool_name), "at": now})
+            setattr(owner, _PENDING_ATTR, {"tool": str(tool_name), "arguments": identity, "at": now})
         except Exception:
             pass
     label = str(tool_name).replace("_", " ")

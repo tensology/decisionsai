@@ -508,7 +508,7 @@ def register_routes(router, templates):
     async def workflow_cancel_run(workflow_id: int, run_id: int):
         try:
             from distr.core.workflow.dispatcher import cancel_run
-            if not cancel_run(run_id, workflow_id=workflow_id):
+            if not cancel_run(run_id, workflow_id=workflow_id, cancel_source="operator"):
                 return JSONResponse(_workflow_error_payload("Run not found", "cancel"), status_code=404)
             try:
                 from distr.core.signals import signal_manager

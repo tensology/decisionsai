@@ -10,6 +10,7 @@ def email_triage_options() -> dict:
         "report_timeout_seconds": 60,
         "inspection_budget": {"max_tool_calls": 12, "hard_max_tool_calls": 24, "enforcement": "soft"},
         "expected_outputs": ["action_items", "tickets_created", "coverage"],
+        "required_tools": ["gmail_search"],
     }
 
 

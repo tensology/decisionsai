@@ -215,3 +215,5 @@ Record only user corrections, rejections, or requested rework. Do not record inf
 2026-11-24 | Did: SpoorTrack dropdowns used a chevron tight to the right edge and text, and Transfer used a narrow fixed-width Amount column | Wanted: Inset the dropdown chevron and allow room for the label, and give From account, To account and Amount equal columns where they fit | Why: Paul pointed out that the dropdowns felt squeezed even when space was available and requested three equal Transfer columns.
 
 2026-11-24 | Did: Short mobile action buttons hugged the left or right edge and left unused space | Wanted: Center labels in actions and have groups fill the available mobile width with even alignment | Why: Paul called out mobile buttons that did not use the narrow space or line up.
+
+2026-11-30 | Did: Remote Boards showed little beyond Pinned and Boards | Wanted: The desktop Development sidebar's recent work and usable project controls, including startup, Kanban and timers | Why: The phone view needs to support operating projects and threads from the list.

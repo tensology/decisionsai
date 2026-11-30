@@ -49,6 +49,8 @@ def store(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_tensology(monkeypatch):
     """Never reach the real Tensology: record what would be mirrored or dismissed."""
+    monkeypatch.setattr("distr.core.work_intake.service.current_request_source",
+                        lambda *a, **kw: {"source_request_quote": "Fix the synthetic checkout", "source_turn_id": "fixture-turn"})
     calls = SimpleNamespace(posted=[], dismissed=[], accepted=[], edits=[])
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_post_incoming",
                         lambda payload, key: calls.posted.append((payload, key)) or {"id": 9001})
@@ -59,7 +61,7 @@ def no_tensology(monkeypatch):
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_notify",
                         lambda text, markup: {"ok": True, "message_id": 777, "chat_id": 555})
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_edit_card",
-                        lambda text, mid, cid: calls.edits.append((text, mid, cid)) or True)
+                        lambda text, mid, cid, **kw: calls.edits.append((text, mid, cid)) or True)
     calls.accepted, calls.edits = [], []
     return calls
 
@@ -80,6 +82,9 @@ def _seed(session, *, source_chat_id=None):
                              linked_project_id=project.id)
         wanted = KanbanTicket(lane_id=lanes["Backlog"].id, title="Change the banking line", position=1,
                               linked_project_id=project.id, source_chat_id=source_chat_id)
+        from distr.core.work_intake.service import record_ticket_request
+        for item in (older, wanted):
+            record_ticket_request(item, "Fix the synthetic checkout", "fixture-turn")
         db.add_all([older, wanted])
         db.commit()
         return SimpleNamespace(project=project.id, board=board.id, older=older.id, wanted=wanted.id,
@@ -139,17 +144,17 @@ def test_send_to_cli_returns_at_once_and_runs_on_the_ticket_thread(store, monkey
 
     message = KanbanTicketTool()._action_send_to_cli(ids.wanted, approved=True)
 
-    assert "is running" in message and "#4242" in message
+    assert "queued, waiting on" in message and "#4242" in message
     assert "finished" not in calls  # the turn came back while the run is still going
     release.set()
     worker = next(t for t in threading.enumerate() if t.name == f"ticket-cli-{ids.wanted}")
     worker.join(5)
-    assert calls["started"] == 4242 and calls["finished"] == 4242
+    assert "started" not in calls and calls["finished"] == 4242
     assert calls["run_kwargs"]["chat_id"] == 4242
     assert calls["run_kwargs"]["ticket_id"] == ids.wanted
     assert calls["run_kwargs"]["model_override"] == "synthetic-worker:cloud"
     assert not calls["instruction"].startswith("READ ONLY.")  # approved work runs as written
-    assert (f"ticket:{ids.wanted}", "picked_up") in reports
+    assert (f"ticket:{ids.wanted}", "picked_up") not in reports
     assert (f"ticket:{ids.wanted}", "done") in reports
 
 
@@ -297,7 +302,7 @@ def test_pi_write_proposal_files_a_backlog_ticket_and_waits_for_approval(store, 
     ids = _seed(store)
     cards = []
     out = pw.file_write_proposal(ids.project, "Synthetic Shop", "Update the banking line on the synthetic site",
-                                 notify=lambda text, markup: cards.append((text, markup)) or True)
+                                 notify=lambda text, markup: cards.append((text, markup)) or {"ok": True, "message_id": 777, "chat_id": 555})
     assert out["status"] == "proposed" and out["card_sent"] is True
     tid = out["ticket_id"]
     with store() as db:
@@ -311,7 +316,7 @@ def test_pi_write_proposal_files_a_backlog_ticket_and_waits_for_approval(store, 
 
     started = []
     monkeypatch.setattr("distr.core.agent.tools.integrations.kanban_ticket.KanbanTicketTool._action_send_to_cli",
-                        lambda self, t, approved=False: started.append(t) or "Ticket is running.\n\nREFERENCE:\nx")
+                        lambda self, t, approved=False, structured=False: started.append(t) or {"status": "accepted", "started": True, "message": "Ticket is running."})
     reply = pw.decide(tid, "approve")
     assert started == [tid] and reply["text"].startswith("Approved. Ticket is running.")
     again = pw.decide(tid, "approve")
@@ -324,10 +329,10 @@ def test_declined_pi_write_proposal_starts_nothing(store, monkeypatch, tmp_path)
     monkeypatch.setenv("DECISIONS_DB_DIR", str(tmp_path))
     ids = _seed(store)
     out = pw.file_write_proposal(ids.project, "Synthetic Shop", "Remove the old banner",
-                                 notify=lambda *a: True)
+                                 notify=lambda *a: {"ok": True, "message_id": 777, "chat_id": 555})
     started = []
     monkeypatch.setattr("distr.core.agent.tools.integrations.kanban_ticket.KanbanTicketTool._action_send_to_cli",
-                        lambda self, t, approved=False: started.append(t))
+                        lambda self, t, approved=False, structured=False: started.append(t))
     assert "Declined" in pw.decide(out["ticket_id"], "decline")["text"]
     assert started == [] and pw.get(out["ticket_id"])["status"] == "declined"
 
@@ -394,7 +399,7 @@ def _route_and_run(monkeypatch, calls):
     monkeypatch.setattr("distr.core.kanban.ticket_cli_context.build_kanban_ticket_cli_instruction",
                         lambda *a, **k: "Ticket instruction for the synthetic site.")
     monkeypatch.setattr("distr.core.kanban.lifecycle.move_ticket_to_delivery_lane", lambda *a, **k: True)
-    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.ensure_ticket_work_thread", lambda tid, **k: None)
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.ensure_ticket_work_thread", lambda tid, **k: 4242)
     monkeypatch.setattr("distr.core.kanban.ticket_work_thread.finish_ticket_run_time", lambda cid, **k: False)
 
     async def fake_run(project, instruction, **kwargs):
@@ -413,13 +418,13 @@ def test_chat_send_to_cli_of_a_code_change_waits_for_the_card(store, monkeypatch
     runs: list = []
     _route_and_run(monkeypatch, runs)
     cards = []
-    monkeypatch.setattr(pw, "_default_notify", lambda text, markup: cards.append(markup) or True)
+    monkeypatch.setattr(pw, "_default_notify", lambda text, markup: cards.append(markup) or {"ok": True, "message_id": 777, "chat_id": 555})
     monkeypatch.setattr(pw, "_mirror_to_incoming", lambda *a: None)  # mirror covered below
 
     out = KanbanTicketTool()._run(action="send_to_cli", ticket_id=ids.wanted)
     assert AWAITING_APPROVAL_MARK in out and "The card is waiting in Telegram" in out and f"ticket {ids.wanted}," in out
     again = KanbanTicketTool()._run(action="send_to_cli", ticket_id=ids.wanted)
-    assert "already waiting" in again
+    assert "waiting for your approval" in again
     assert len(cards) == 1
     assert [b["callback_data"] for b in cards[0]["inline_keyboard"][0]] == [f"pw:{ids.wanted}:approve", f"pw:{ids.wanted}:decline"]
     with store() as db:
@@ -428,7 +433,7 @@ def test_chat_send_to_cli_of_a_code_change_waits_for_the_card(store, monkeypatch
 
     seen = []
     monkeypatch.setattr(KanbanTicketTool, "_action_send_to_cli",
-                        lambda self, tid, approved=False: seen.append((tid, approved)) or "Ticket is running.")
+                        lambda self, tid, approved=False, structured=False: seen.append((tid, approved)) or {"status": "accepted", "started": True, "message": "Ticket is running."})
     assert pw.decide(ids.wanted, "approve")["text"].startswith("Approved.")
     assert seen == [(ids.wanted, True)]
 
@@ -442,7 +447,7 @@ def test_chat_send_to_cli_of_a_read_only_ticket_runs_read_only(store, monkeypatc
     runs: list = []
     _route_and_run(monkeypatch, runs)
     out = KanbanTicketTool()._run(action="send_to_cli", ticket_id=ids.older)
-    assert "is running" in out
+    assert "queued, waiting on" in out
     worker = next(t for t in threading.enumerate() if t.name == f"ticket-cli-{ids.older}")
     worker.join(5)
     assert runs and runs[0].startswith("READ ONLY.")
@@ -495,7 +500,7 @@ def test_telegram_approve_marks_the_tensology_item_accepted_and_edits_the_card(
     tid = out["ticket_id"]
     started = []
     monkeypatch.setattr("distr.core.agent.tools.integrations.kanban_ticket.KanbanTicketTool._action_send_to_cli",
-                        lambda self, t, approved=False: started.append(t) or "Ticket is running.")
+                        lambda self, t, approved=False, structured=False: started.append(t) or {"status": "accepted", "started": True, "message": "Ticket is running."})
     reply = pw.decide(tid, "approve")
     assert started == [tid]
     assert no_tensology.accepted == [(9001, tid)]
@@ -520,7 +525,7 @@ def test_tensology_send_edits_the_card_and_dispatches_only_once(store, monkeypat
     tid = out["ticket_id"]
     started = []
     monkeypatch.setattr("distr.core.agent.tools.integrations.kanban_ticket.KanbanTicketTool._action_send_to_cli",
-                        lambda self, t, approved=False: started.append(t) or "Ticket is running.")
+                        lambda self, t, approved=False, structured=False: started.append(t) or {"status": "accepted", "started": True, "message": "Ticket is running."})
     reply = pw.handle_remote_decision(
         {"request_id": 9001, "status": "sent_to_decisions", "event": "proposal_decided",
          "thread_id": f"decisions:decisions-ticket-{tid}"},
@@ -557,7 +562,7 @@ def test_remote_dismiss_closes_the_card_without_starting(store, monkeypatch, tmp
                                  _sync=True)
     started = []
     monkeypatch.setattr("distr.core.agent.tools.integrations.kanban_ticket.KanbanTicketTool._action_send_to_cli",
-                        lambda self, t, approved=False: started.append(t))
+                        lambda self, t, approved=False, structured=False: started.append(t))
     reply = pw.handle_remote_decision({"request_id": 9001, "status": "dismissed", "event": "proposal_decided"})
     assert started == [] and pw.get(out["ticket_id"])["status"] == "declined"
     assert reply.get("suppress") is True and "Declined." in reply["text"]

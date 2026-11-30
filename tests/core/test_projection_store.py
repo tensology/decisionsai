@@ -5,20 +5,13 @@ import contextlib
 import json
 import pytest
 import sys
-import types
 from datetime import datetime
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
 
 
-def _stub_package(name: str, path: Path) -> None:
-    if name in sys.modules:
-        return
-    module = types.ModuleType(name)
-    module.__path__ = [str(path)]
-    module.__package__ = name
-    sys.modules[name] = module
+from tests.package_stubs import stub_package as _stub_package
 
 
 _stub_package("distr.gui.web", _ROOT / "distr/gui/web")

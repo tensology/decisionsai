@@ -1,6 +1,7 @@
 import sys
 import threading
 import types
+from unittest.mock import Mock
 
 from distr.core.audio import voice_cloning
 
@@ -45,6 +46,10 @@ def test_loaded_agent_stt_wait_is_short_by_default(monkeypatch, tmp_path):
 
 def test_voice_cloning_openai_fallback_uses_internal_key_and_gpt_transcribe(monkeypatch, tmp_path):
     captured = {}
+    local_transcribe = Mock(return_value=None)
+    local_module = types.ModuleType("distr.core.agent.tools.media.audio_transcriber")
+    local_module._transcribe_with_whispercpp = local_transcribe
+    monkeypatch.setitem(sys.modules, local_module.__name__, local_module)
 
     class _Transcriptions:
         @staticmethod
@@ -72,5 +77,6 @@ def test_voice_cloning_openai_fallback_uses_internal_key_and_gpt_transcribe(monk
     audio_path.write_bytes(b"audio")
 
     assert voice_cloning.transcribe_audio_file(str(audio_path)) == "voice sample transcript"
+    local_transcribe.assert_called_once_with(str(audio_path))
     assert captured["api_key"] == "internal-settings-key"
     assert captured["model"] == "gpt-transcribe"

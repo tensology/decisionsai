@@ -576,9 +576,9 @@ def remote_user_reply_text(text: str) -> str:
     clean = str(text or "").strip()
     if clean.startswith("[Conversation reference]\n") and "\n[/Conversation reference]\n" in clean:
         return clean.split("\n[/Conversation reference]\n", 1)[1].strip()
-    if "[Remote reply context]" not in clean or "User reply:" not in clean:
+    if not clean.startswith("[Remote reply context]\n") or "\nUser reply:\n" not in clean:
         return clean
-    reply = clean.rsplit("User reply:", 1)[-1].strip()
+    reply = clean.split("\nUser reply:\n", 1)[1].strip()
     return reply or clean
 
 

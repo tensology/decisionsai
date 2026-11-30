@@ -440,9 +440,15 @@ def notify_telegram_approval(pending: dict[str, Any]) -> bool:
             classified_reason=str(pending.get("classified_reason") or ""),
             added_instructions=list(pending.get("added_instructions") or []),
         )
+        from distr.core.initiative.outcome_flow import OC_CARD_PREFIX, _flow_key, save_flow
+
+        key = _flow_key("intake", pending["token"])
+        save_flow(key, kind="intake", status="pending",
+                  telegram_chat_id=getattr(manager, "telegram_user_id", None))
         ok = bool(manager.send_to_telegram(
             body,
             reply_markup=pending.get("reply_markup") or intake_markup(str(pending["token"])),
+            interaction_token=OC_CARD_PREFIX + key,
         ))
         return ok
     except Exception:
@@ -551,7 +557,7 @@ def _execute_ready(token: str, *, chat_id: int | str | None) -> dict[str, Any]:
                 "ticket_id": row["ticket_id"],
                 "workflow_run_id": row.get("workflow_run_id"),
                 "development_chat_id": row.get("development_chat_id"),
-                "action": "ready",
+                "action": "already_handled",
                 "idempotent": True,
             }
         return {"handled": True, "text": "That WhatsApp intake was already handled."}
@@ -621,6 +627,15 @@ def _execute_ready(token: str, *, chat_id: int | str | None) -> dict[str, Any]:
         decision = get_work_intake_service().ingest(intake, execute=True)
         ticket_id = decision.ticket_id
         run_id = decision.workflow_run_id
+        if decision.status == "needs_info" or (not ticket_id and not run_id):
+            reason = decision.response_text or "Nothing was started. The intake is still waiting."
+            with engine.begin() as conn:
+                conn.execute(text("""
+                    UPDATE whatsapp_intake_approvals
+                    SET status='pending', error=:error, updated_at=:now
+                    WHERE token=:token AND status='creating'
+                """), {"error": reason[:1000], "now": time.time(), "token": token})
+            return {"handled": True, "action": "ready_failed", "token": token, "text": reason}
         dev_chat = None
         if isinstance(decision.diagnostics, dict):
             dev_chat = decision.diagnostics.get("development_chat_id")

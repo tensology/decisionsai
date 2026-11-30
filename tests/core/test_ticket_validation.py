@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shlex
 import subprocess
 import sys
 from functools import partial
@@ -13,6 +14,7 @@ from distr.core.kanban.validation import (
     ValidationBlocked,
     inspect_ticket_validation,
     record_ticket_acceptance,
+    render_report,
     require_validation_lane,
 )
 from tests.core.test_enforcement_scripts import repository, run_script
@@ -25,6 +27,18 @@ NOW = "2026-01-01T00:00:00+00:00"
 
 @pytest.fixture
 def evidence(tmp_path, monkeypatch):
+    # Canonical gate fixtures supply trusted application provenance separately;
+    # production cannot authenticate worker-populated flags with these stubs.
+    monkeypatch.setattr("distr.core.kanban.validation._authenticated_checker", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.validation._authenticate_acceptance", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.validation._authenticated_mechanical", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.validation._check_trusted_launch", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.validation._check_actual_change", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.validation._authenticate_reproduction", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.validation._authenticate_capture", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.landing_actions.authenticate_actions", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.closeout.rerun_closeout", lambda *args: None)
+    monkeypatch.setattr("distr.core.kanban.judgment.ensure_judgment", lambda directory, packet: packet)
     monkeypatch.setenv("DECISIONS_EVIDENCE_DIR", str(tmp_path))
     root = tmp_path / "335"
     root.mkdir()
@@ -77,7 +91,7 @@ def evidence(tmp_path, monkeypatch):
             "after_reproduction": {"commit": FIX, "environment": "dev", "environment_kind": "dev", "command": "verify widget",
                                    "captured_at_utc": NOW, "result": "pass", "output": artifact("after")},
             "revert_check": receipt("revert_test", base_commit=BASE, fix_commit=FIX, suite_total=1, suite_passed=True,
-                                    relevant_test_files=["widget_test.py"], named_failed_when_reverted=["widget_test.py::test_widget"]),
+                                    relevant_test_files=["widget_test.py"], suite_test_names=["widget_test.py::test_widget"], named_failed_when_reverted=["widget_test.py::test_widget"]),
             "captures": [{"image": artifact("image"), "commit": FIX, "captured_at_utc": NOW,
                           "width": 768, "height": 1024, "comparison": "dev", "reviewed": True, "scorer": "render_score.py", "score": .8}],
         },
@@ -89,19 +103,37 @@ def evidence(tmp_path, monkeypatch):
         "worker": {"session_id": "6", "provider": "worker"},
         "checker": {"kind": "model", "provider": "checker", "session_id": "check-73", "verdict": artifact("verdict"),
                     "commit": FIX, "fresh_session": True, "worker_transcript_read": False, "mechanical_checks_rerun": True,
-                    "clean_worktree": True, "citations": dict.fromkeys(("G1", "G2", "G3", "G4"), "quoted checker output")},
+                    "clean_worktree": True, "citations": {
+                        gate: {"artifact": artifact(f"citation-{gate}.txt", f"{gate} independently checked fixture output"),
+                               "quote": f"{gate} independently checked fixture output"}
+                        for gate in ("G1", "G2", "G3", "G4")
+                    }},
+    }
+    packet["proof"]["captures"][0]["checker_run"] = receipt(
+        "checker_run", command="inspect capture", exit_code=0, checker_identity="check-73",
+        artifact_sha256=packet["proof"]["captures"][0]["image"]["sha256"],
+    )
+    packet["checker"]["runs"] = {
+        gate: artifact(f"checker-{gate}.json", {
+            "check": "checker_run", "result": "pass", "timestamp_utc": NOW,
+            "command": f"verify {gate}", "exit_code": 0, "checker_identity": "check-73",
+        }) for gate in ("G1", "G2", "G3", "G4")
     }
     packet["contract"]["literal_check"] = receipt(
         "literals", quote_sha256=packet["source"]["quote"]["sha256"],
         transcript_sha256=packet["source"]["transcript"]["sha256"], quote_in_transcript=True,
     )
+    criterion = receipt("criterion", criterion_id="1", head_commit=FIX, command="verify widget", exit_code=0,
+                        output=artifact("criterion-output", "widget appears"))
     inputs = {
-        "claims": artifact("report-claims.json", {"status": "complete", "items": [{"id": "1", "state": "done", "live": True}]}),
+        "claims": artifact("report-claims.json", {"status": "complete", "criteria": {"1": criterion},
+            "items": [{"id": "1", "state": "done", "live": True, "environment": "dev"}]}),
         "ancestry": packet["landed"]["ancestry"], "deploy": packet["landed"]["environment_reads"]["dev"],
         "run": artifact("run.json", {"run_status": "completed"}),
     }
     packet["report"] = {
-        "artifact": artifact("report"), "inputs": inputs,
+        "artifact": artifact("report", render_report(
+            json.loads((root / inputs["claims"]["file"]).read_bytes()))), "inputs": inputs,
         "claims_check": receipt("claims", run_status="completed", contradictions=[],
                                 input_sha256={key: ref["sha256"] for key, ref in inputs.items()}),
     }
@@ -183,7 +215,7 @@ def test_revert_failure_reports_the_specific_reason(evidence, changes, reason):
     fields = {
         "result": "fail", "base_commit": BASE, "fix_commit": FIX, "suite_total": 1,
         "suite_passed": True, "relevant_test_files": ["widget_test.py"],
-        "named_failed_when_reverted": ["widget_test.py::test_widget"], **changes,
+        "named_failed_when_reverted": ["widget_test.py::test_widget"], "suite_test_names": ["widget_test.py::test_widget"], **changes,
     }
     packet["proof"]["revert_check"] = receipt("revert_test", **fields)
     persist()
@@ -212,10 +244,14 @@ def test_no_deploy_ticket_can_reach_qa_without_a_live_receipt(evidence):
     report = packet["report"]
     inputs = report["inputs"]
     inputs.pop("deploy")
-    payload = {"status": "complete", "items": [{"id": "1", "state": "done", "live": False}]}
+    payload = {"status": "complete", "criteria": json.loads((root / inputs["claims"]["file"]).read_bytes())["criteria"],
+               "items": [{"id": "1", "state": "done", "live": False}]}
     claims_file = root / inputs["claims"]["file"]
     claims_file.write_text(json.dumps(payload))
     inputs["claims"]["sha256"] = hashlib.sha256(claims_file.read_bytes()).hexdigest()
+    output_file = root / report["artifact"]["file"]
+    output_file.write_text(render_report(payload))
+    report["artifact"]["sha256"] = hashlib.sha256(output_file.read_bytes()).hexdigest()
     claims_result = run_script(5, (
         claims_file, root / inputs["ancestry"]["file"], "-", root / inputs["run"]["file"],
     ), 0)
@@ -234,13 +270,17 @@ def test_daily_review_replays_gates_and_counts_false_pass_once(evidence, reposit
 
     directory, packet, persist, receipt = evidence
     checkout, base, fix, _ = repository
+    # This review integration isolates actual suite and claim-script replay.
+    # Defect reproduction and trusted launch lookup have their own auth tests.
+    packet["contract"]["defect"] = False
+    monkeypatch.setattr(review_gates, "_trusted_repository", lambda packet: str(checkout))
     packet.update(base_commit=base, head_commit=fix)
     packet["proof"]["before_reproduction"]["commit"] = base
     packet["proof"]["after_reproduction"]["commit"] = fix
     packet["proof"]["captures"][0]["commit"] = fix
     packet["proof"]["revert_check"] = receipt(
         "revert_test", base_commit=base, fix_commit=fix, suite_total=1, suite_passed=True,
-        relevant_test_files=["test_example.py"], named_failed_when_reverted=["test_example.py::test_fix"],
+        relevant_test_files=["test_example.py"], suite_test_names=["test_example.py::test_fix"], named_failed_when_reverted=["test_example.py::test_fix"],
     )
     packet["landed"]["ancestry"] = receipt("ancestry", fix_commit=fix, main_head=fix, is_ancestor=True)
     packet["report"]["inputs"]["ancestry"] = packet["landed"]["ancestry"]
@@ -251,23 +291,26 @@ def test_daily_review_replays_gates_and_counts_false_pass_once(evidence, reposit
     raw = b'{"run_status":"cancelled"}'
     (directory / "run.json").write_bytes(raw)
     packet["report"]["inputs"]["run"]["sha256"] = hashlib.sha256(raw).hexdigest()
-    persist()
-
     local_config = tmp_path / "self-improve"
     local_config.mkdir()
-    config = local_config / "review-replays.json"
-    config.write_text(json.dumps({"335": {
-        "repo": str(checkout), "tests": {
-            "command": f"{sys.executable} -m pytest -q {{tests}}", "named": ["test_example.py::test_fix"],
-        },
-    }}))
-    config.chmod(0o600)
+    # Spec 03 item 6a: replay the canonical recorded checker commands.
+    import shlex
+    from distr.core.kanban.validation import record_checker_run
+    completed = subprocess.CompletedProcess([], 0, "{}", "")
+    packet["checker"]["runs"]["G2"] = record_checker_run(directory, shlex.join([
+        sys.executable, "scripts/enforce_3_revert_test.py", str(checkout), base, fix,
+        "--test-cmd", f"{sys.executable} -m pytest -q {{tests}}", "--named-test", "test_example.py::test_fix",
+    ]), completed, "check-73")
+    packet["checker"]["runs"]["G3"] = record_checker_run(directory, shlex.join([
+        sys.executable, "scripts/enforce_1_ancestry.py", str(checkout), fix,
+    ]), completed, "check-73")
+    persist()
     real_script = review_gates._script
     checks = []
 
-    def script(name, arguments, timeout):
+    def script(name, arguments, timeout, **kwargs):
         checks.append((name, arguments))
-        return real_script(name, arguments, timeout)
+        return real_script(name, arguments, timeout, **kwargs)
 
     monkeypatch.setattr(review_gates, "_script", script)
     def lane_event(ticket, lane):
@@ -286,7 +329,9 @@ def test_daily_review_replays_gates_and_counts_false_pass_once(evidence, reposit
     assert review_gates.record_counts(state, "2026-01-01", results) == {"openai": 1}
 
     checks.clear()
-    config.chmod(0o644)
+    packet["checker"]["runs"].pop("G2")
+    packet["checker"]["runs"].pop("G3")
+    persist()
     results = review_gates.review([lane], local_config)
     assert [(row["gate"], row["result"]) for row in results] == [
         ("G2", "blocked"), ("G3", "blocked"), ("G4", "fail"),
@@ -380,13 +425,17 @@ def test_incomplete_and_read_only_gating(evidence):
     packet["contract"]["read_only"] = True
     packet["contract"]["land_on"] = []
     packet.pop("landed")
-    packet.pop("proof")
+    # Spec 04 section 12 skips G2b/G2d only; change/test evidence remains required.
     packet["run_status"] = "completed"
     report = packet["report"]
     inputs = report["inputs"]
-    contents = json.dumps({"status": "complete", "items": [{"id": "1", "state": "done", "live": False}]}).encode()
+    contents = json.dumps({"status": "complete", "criteria": json.loads((root / inputs["claims"]["file"]).read_bytes())["criteria"],
+                           "items": [{"id": "1", "state": "done", "live": False}]}).encode()
     (root / inputs["claims"]["file"]).write_bytes(contents)
     inputs["claims"]["sha256"] = hashlib.sha256(contents).hexdigest()
+    output_file = root / report["artifact"]["file"]
+    output_file.write_text(render_report(json.loads(contents)))
+    report["artifact"]["sha256"] = hashlib.sha256(output_file.read_bytes()).hexdigest()
     report["claims_check"] = receipt("claims", run_status="completed", contradictions=[],
                                      input_sha256={key: ref["sha256"] for key, ref in inputs.items()})
     persist()
@@ -403,15 +452,23 @@ def test_real_enforcement_receipts_drive_qa_before_owner_acceptance(evidence, re
     transcript = root / packet["source"]["transcript"]["file"]
     literals = root / "literals.txt"
     literals.write_text("Fix the widget.\n")
+    # Spec 04 G2b, line 59: the same reproduction must fail on base and pass on fix.
+    command = [sys.executable, "-B", "-c", "from example import VALUE; print(VALUE); assert VALUE"]
     for option, commit in (("before", base), ("after", fixed)):
         artifact = packet["proof"][option + "_reproduction"]
         artifact["commit"] = commit
         probe = subprocess.run(["git", "-C", str(checkout), "show", f"{commit}:example.py"],
                                check=True, capture_output=True)
         assert probe.stdout == (b"VALUE = False\n" if option == "before" else b"VALUE = True\n")
+        reproduction = root / f"{option}-checkout"
+        reproduction.mkdir()
+        (reproduction / "example.py").write_bytes(probe.stdout)
+        probe = subprocess.run(command, cwd=reproduction, capture_output=True)
+        assert probe.returncode == (1 if option == "before" else 0), probe.stderr
+        artifact["result"] = "fail" if probe.returncode else "pass"
         (root / artifact["output"]["file"]).write_bytes(probe.stdout)
         artifact["output"]["sha256"] = hashlib.sha256(probe.stdout).hexdigest()
-        artifact["command"] = "git show <commit>:example.py"
+        artifact["command"] = shlex.join(command)
     cases = (
         (1, (checkout, fixed), packet["landed"], "ancestry"),
         (2, (literals, quote, "--transcript", transcript), packet["contract"], "literal_check"),
@@ -437,6 +494,17 @@ def test_real_enforcement_receipts_drive_qa_before_owner_acceptance(evidence, re
     report = packet["report"]
     inputs = report["inputs"]
     inputs.update(ancestry=landed["ancestry"], deploy=landed["environment_reads"]["dev"])
+    # Spec 04 G1/G2b/G4: bind the criterion to the actual fix-commit check above.
+    candidate = packet["proof"]["after_reproduction"]
+    packet["contract"]["criteria"]["1"]["command"] = candidate["command"]
+    claims_file = root / inputs["claims"]["file"]
+    report_claims = json.loads(claims_file.read_bytes())
+    report_claims["criteria"]["1"] = receipt(
+        "criterion", criterion_id="1", head_commit=fixed, command=candidate["command"],
+        exit_code=probe.returncode, output=candidate["output"],
+    )
+    claims_file.write_text(json.dumps(report_claims))
+    inputs["claims"]["sha256"] = hashlib.sha256(claims_file.read_bytes()).hexdigest()
     claims = run_script(5, tuple(root / inputs[key]["file"] for key in ("claims", "ancestry", "deploy", "run")), 0)
     report["claims_check"] = receipt(**claims)
     persist()
@@ -455,7 +523,11 @@ def test_board_rejects_unproved_close_and_records_override_once(evidence, monkey
     from distr.core.db import Chat, get_session
     from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
     from distr.gui.web.routes import dev_approvals
+    from distr.gui.web.routes import kanban as kanban_routes
     from distr.gui.web.routes.kanban import create_routes
+
+    # Other route tests can import this module before the isolated DB fixture.
+    monkeypatch.setattr(kanban_routes, "get_session", get_session)
 
     fixture_dir, packet, persist, receipt = evidence
     with get_session() as db:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,7 @@ def hide_process_from_dock() -> None:
     Call before Qt/AppKit initialisation in background workers and sidecar helpers.
     """
     global _DOCK_HIDDEN
-    if _DOCK_HIDDEN or sys.platform != "darwin":
+    if _DOCK_HIDDEN or sys.platform != "darwin" or os.environ.get("DECISIONS_TEST_MODE") == "1":
         return
 
     try:

@@ -20,18 +20,14 @@ import json
 logger = logging.getLogger(__name__)
 
 
-def _pty_child_setup(slave_fd: int) -> None:
-    """Attach the child process to the PTY as its controlling terminal."""
-    os.setsid()
-    try:
-        fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
-    except OSError:
-        pass
-    for fd in (0, 1, 2):
-        if slave_fd != fd:
-            os.dup2(slave_fd, fd)
-    if slave_fd > 2:
-        os.close(slave_fd)
+_PTY_EXEC = """
+import fcntl, os, sys, termios
+os.chdir(sys.argv[1])
+os.setsid()
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+os.execvpe(sys.argv[2], sys.argv[2:], os.environ)
+"""
 
 
 async def _spawn_pty_process(
@@ -41,23 +37,21 @@ async def _spawn_pty_process(
 ) -> tuple[int, int, subprocess.Popen]:
     """Start cmd_args in a PTY without fork() from the asyncio process."""
     master_fd, slave_fd = os.openpty()
-    winsize = struct.pack("HHHH", 24, 80, 0, 0)
-    fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, winsize)
-
     def _launch() -> subprocess.Popen:
+        # cwd/preexec_fn force fork on macOS; configure the PTY after a clean exec.
         return subprocess.Popen(
-            cmd_args,
-            cwd=cwd,
+            [sys.executable, "-I", "-S", "-c", _PTY_EXEC, cwd, *cmd_args],
             env=env,
             stdin=slave_fd,
             stdout=slave_fd,
             stderr=slave_fd,
-            preexec_fn=lambda: _pty_child_setup(slave_fd),
-            close_fds=True,
+            close_fds=False,
         )
 
     loop = asyncio.get_running_loop()
     try:
+        winsize = struct.pack("HHHH", 24, 80, 0, 0)
+        fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, winsize)
         proc = await loop.run_in_executor(None, _launch)
     except Exception:
         os.close(master_fd)

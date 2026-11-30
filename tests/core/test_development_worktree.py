@@ -29,8 +29,10 @@ def create_repo(root):
     git(root, "init", "-q", "--initial-branch=main")
     (root / "note.txt").write_text("committed\n")
     git(root, "add", "note.txt")
-    git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-        "commit", "-qm", "initial")
+    tree = git(root, "write-tree")
+    head = git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+               "commit-tree", tree, "-m", "initial")
+    git(root, "update-ref", "HEAD", head)
 
 
 def test_rejects_a_different_repo_and_the_primary_checkout(tmp_path):

@@ -19,6 +19,14 @@ from distr.core.workflow.spawn_workflow import spawn_workflow_for_ticket
 
 @pytest.fixture()
 def db_factory(tmp_path, monkeypatch):
+    # Load dispatch dependencies before replacing the canonical provider, so
+    # import-time aliases cannot retain this fixture's discarded database.
+    import distr.core.workflow.development_threads
+    import distr.core.workflow.work_dispatch
+    import distr.core.workflow.development_harness
+    import distr.core.workflow.development_control
+    import distr.core.incoming.media
+
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -106,6 +114,17 @@ def test_spawn_workflow_for_ticket_creates_steps_and_links(db_factory, monkeypat
 
     assert result["success"] is True
     assert result["reused"] is False
+    # Spec 01 P0a (line 18): a source-less ticket waits until Paul's go/UI start.
+    assert result["run_id"] is None
+    assert result["status"] == "queued" and result["waiting_for"] == "paul_go"
+    assert not dispatched
+    from distr.core.work_intake.service import record_ui_ticket_request
+    with db_factory() as db:
+        record_ui_ticket_request(db.get(KanbanTicket, ticket_id), "/tickets/tickets/{ticket_id}/spawn-workflow")
+        db.commit()
+    from distr.core.workflow.spawn_workflow import _start_ticket_run
+    result.update(_start_ticket_run(result["workflow_id"], ticket_id=ticket_id, board_id=None,
+                                   skip_human_checkpoints=True, run_metadata=None, dispatch_async=False))
     assert result["run_id"] == 999
     assert result["step_count"] == 1
     assert dispatched
@@ -161,4 +180,12 @@ def test_spawn_reuses_existing_linked_workflow(db_factory, monkeypatch):
     assert result["success"] is True
     assert result["reused"] is True
     assert result["workflow_id"] == workflow_id
+    # Spec 01 P0a (line 18): source-less existing tickets need a human start.
+    assert result["run_id"] is None
+    assert result["status"] == "queued" and result["waiting_for"] == "paul_go"
+    from distr.core.work_intake.service import record_ui_ticket_request
+    with db_factory() as db:
+        record_ui_ticket_request(db.get(KanbanTicket, ticket_id), "/tickets/tickets/{ticket_id}/spawn-workflow")
+        db.commit()
+    result = spawn_workflow_for_ticket(ticket_id, start_run=True)
     assert result["run_id"] == 42

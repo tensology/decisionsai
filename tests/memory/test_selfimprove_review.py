@@ -664,7 +664,7 @@ def test_source_and_model_free_text_stays_out_of_all_outputs(env, monkeypatch):
     assert review.VALUE_QUESTION in saved and "sessions:" in saved
 
 
-def test_proposal_channels_recover_independently_without_replaying_uncertain_telegram(env, tmp_path):
+def test_proposal_channels_recover_independently_and_retry_unreceipted_telegram(env, tmp_path):
     from distr.core.mempalace.selfimprove import review
 
     finding = {"category": "errors", "title": "errors", "severity": 3, "count": 2,
@@ -680,9 +680,10 @@ def test_proposal_channels_recover_independently_without_replaying_uncertain_tel
     first = review.mirror_proposals(DAY, [finding], **opts)
     second = review.mirror_proposals(DAY, [finding], **opts)
     assert first[0]["settled"] is False
-    assert second[0]["settled"] is True and second[0]["mirrored"] is False
+    # Spec 03 item 5a: an uncertain Telegram delivery never settles the day.
+    assert second[0]["settled"] is False and second[0]["mirrored"] is False
     assert second[0]["result"] == {"telegram": "unconfirmed", "incoming": True}
-    assert len(telegram_calls) == 1 and len(incoming_calls) == 2 and incoming_calls[0] == incoming_calls[1]
+    assert len(telegram_calls) == 2 and len(incoming_calls) == 2 and incoming_calls[0] == incoming_calls[1]
 
 
 def test_headless_telegram_requires_a_receipt_for_the_paired_owner(env, monkeypatch):

@@ -387,6 +387,35 @@ def _task_execution_kind(task: ProjectTask) -> str | None:
     return None
 
 
+def _confirm_ticket_execution_started(task: ProjectTask, process) -> bool:
+    """A spawned, live worker and a running timer are the evidence for In Progress."""
+    if process.returncode is not None or not task.execution_session_id:
+        return False
+    from distr.core.kanban.ticket_work_thread import start_ticket_run_time
+    if not task.chat_id or not start_ticket_run_time(task.chat_id):
+        return False
+    if not task.ticket_id:
+        return True
+    from distr.core.db import get_session
+    from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+    with get_session() as db:
+        move_ticket_to_delivery_lane(db, task.ticket_id, "In Progress")
+        db.commit()
+    from distr.core.initiative.job_progress import report
+    report(f"ticket:{task.ticket_id}", "picked_up",
+           f"Ticket #{task.ticket_id} is working on its execution session; its timer is running.")
+    return True
+
+
+async def _confirm_spawned_execution(task: ProjectTask, process, on_event) -> None:
+    timer_running = _confirm_ticket_execution_started(task, process)
+    if task.ticket_id and not timer_running:
+        await _abort_oneshot_process(process)
+        raise ValueError("Execution stopped: its Development timer could not start.")
+    _emit(on_event, {"type": "execution_started", "execution_session_id": task.execution_session_id,
+                     "pid": process.pid, "timer_running": timer_running})
+
+
 def _find_oneshot_key(
     project_id: int,
     backend_id: str,
@@ -706,12 +735,15 @@ _CURSOR_DEV_MCP_ENV = "DECISIONS_CURSOR_DEV_MCP"  # default on; "off" disables t
 
 
 def _dev_tools_enabled(task: ProjectTask) -> bool:
-    """Development turns only; never read-only, tool-less, proposal or opted-out turns."""
+    """Development turns only; never tool-less, proposal or opted-out turns.
+
+    Read-only / plan turns still get Decisions tools, but only the read-only
+    subset (see :data:`READ_ONLY_DEV_TOOLS`, including ``gmail_search``).
+    """
     opts = task.adapter_options or {}
     return (
         task.origin == "development"
         and not opts.get("disable_tools")
-        and not opts.get("read_only_expected")
         and not opts.get("proposal_only")
         and not opts.get("disable_dev_media_tools")
         and not opts.get("disable_dev_agent_tools")
@@ -720,10 +752,13 @@ def _dev_tools_enabled(task: ProjectTask) -> bool:
 
 def _dev_tool_env(task: ProjectTask) -> dict[str, str]:
     """Non-secret per-run env for the dev tools (no tokens, ever)."""
+    from distr.core.workflow.dev_agent_tools import _READONLY_ENV
+
     env = {
         "DECISIONS_DEV_AGENT_TOOLS": "1",
         "DECISIONS_PROJECT_FOLDER": str(task.folder or ""),
         "PYTHONPATH": str(Path(__file__).resolve().parents[3]),
+        _READONLY_ENV: "1" if (task.adapter_options or {}).get("read_only_expected") else "0",
     }
     if task.chat_id:
         env["DECISIONS_CHAT_ID"] = str(int(task.chat_id))
@@ -731,6 +766,33 @@ def _dev_tool_env(task: ProjectTask) -> dict[str, str]:
     if db_dir:
         env["DECISIONS_DB_DIR"] = db_dir
     return env
+
+
+def _enabled_dev_tool_names(task: ProjectTask) -> set[str]:
+    """Names the worker can actually call for this turn."""
+    if not _dev_tools_enabled(task):
+        return set()
+    from distr.core.workflow.dev_agent_tools import exposed_tools
+
+    return set(exposed_tools(readonly=bool((task.adapter_options or {}).get("read_only_expected"))))
+
+
+def _missing_required_tools_error(task: ProjectTask) -> str:
+    """Plain failure when a required tool was never exposed in this session."""
+    required = [
+        str(name).strip()
+        for name in ((task.adapter_options or {}).get("required_tools") or [])
+        if str(name).strip()
+    ]
+    if not required:
+        return ""
+    available = _enabled_dev_tool_names(task)
+    missing = [name for name in required if name not in available]
+    if not missing:
+        return ""
+    if len(missing) == 1:
+        return f"Required tool {missing[0]} was not available in this session."
+    return "Required tools were not available in this session: " + ", ".join(missing) + "."
 
 
 def _dev_mcp_server_spec(task: ProjectTask) -> dict[str, Any]:
@@ -894,7 +956,19 @@ def _pi_print_command(pi_path: str, task: ProjectTask) -> list[str]:
         command.extend(["--extension", str(read_only_extension)])
         if str(task.adapter_options.get("step_role") or "").strip().lower() in {"review", "validation"}:
             read_only_tools += ",web_search,web_fetch"
+        if _dev_tools_enabled(task):
+            read_only_tools += "," + ",".join(sorted(_enabled_dev_tool_names(task)))
         command.extend(["--tools", read_only_tools])
+        if _dev_tools_enabled(task):
+            # Keep bash/edit/write off; still attach read-only Decisions tools
+            # such as gmail_search.
+            import os as _os
+            import sys as _sys
+            _os.environ.setdefault("DECISIONS_PYTHON", _sys.executable)
+            command.extend([
+                "--extension",
+                str(Path(__file__).resolve().parent / "pi_extensions" / "dev_media_tools.ts"),
+            ])
     elif _dev_tools_enabled(task):
         # Development-agent media tools (image_generate, vision_analyze,
         # video_generate) via distr/core/workflow/dev_agent_tools.py.
@@ -1567,6 +1641,12 @@ async def _cli_progress_watch(task, started_at):
 
     limits = await asyncio.to_thread(run_limits_for_scope, chat_id=task.chat_id,
                                      ticket_id=task.ticket_id, run_id=task.run_id)
+    if task.execution_session_id:
+        from dataclasses import asdict
+        from distr.core.kanban.project_execution import append_execution_event
+
+        await asyncio.to_thread(append_execution_event, task.execution_session_id, "run_limits_resolved",
+                                payload={"resolved_run_limits": asdict(limits)})
     snapshot = await asyncio.to_thread(_workspace_state_snapshot, task.folder)
     return ProgressWatch(limits, started_at, snapshot)
 
@@ -1595,10 +1675,13 @@ def _completion_contract_error(
     mutation_expected: bool,
     workspace_state_delta: dict[str, Any],
     normalized_result: dict[str, Any],
+    required_tools_error: str = "",
 ) -> str:
     """Reject empty or unevidenced success before it reaches lifecycle state."""
     if not result.success or getattr(result, "waits_for_human", False):
         return ""
+    if required_tools_error:
+        return required_tools_error
     report_text = str(
         normalized_result.get("summary") or normalized_result.get("output") or ""
     ).strip()
@@ -1817,6 +1900,7 @@ class PiBackend(ProjectCliBackend):
                 execution_id=_task_execution_id(task),
                 execution_kind=_task_execution_kind(task),
             )
+            await _confirm_spawned_execution(task, process, on_event)
             assert process.stdout is not None
             while True:
                 elapsed = time.monotonic() - started_at
@@ -2123,6 +2207,9 @@ class PiBackend(ProjectCliBackend):
             error = _describe_exit("Pi", returncode)
         else:
             error = report_error
+        missing_tools_error = _missing_required_tools_error(task)
+        if missing_tools_error:
+            error = missing_tools_error
         ok = (
             (returncode == 0 or terminal_event_ok)
             and not timed_out
@@ -2297,6 +2384,7 @@ class OneShotCliBackend(ProjectCliBackend):
                 execution_id=_task_execution_id(task),
                 execution_kind=_task_execution_kind(task),
             )
+            await _confirm_spawned_execution(task, process, on_event)
         except _WorkerScopeChanged:
             raise
         except Exception as exc:
@@ -2309,13 +2397,15 @@ class OneShotCliBackend(ProjectCliBackend):
         protocol_buffer = ""
         watch_protocol_buffer = ""
         last_heartbeat_at = started_at
+        from distr.core.workflow.run_limits import resolve_run_limits
+
         try:
             safety_ceiling = max(
                 1,
-                int((task.adapter_options or {}).get("timeout_seconds") or 900),
+                int((task.adapter_options or {}).get("timeout_seconds") or resolve_run_limits().hard_seconds),
             )
         except (TypeError, ValueError):
-            safety_ceiling = 900
+            safety_ceiling = resolve_run_limits().hard_seconds
         timed_out = False
 
         def _emit_liveness_heartbeat() -> None:
@@ -3677,7 +3767,85 @@ async def run_project_task(
             from .codex_proposal import send_codex_proposal
             return await send_codex_proposal(task, on_event)
         return await PiBackend().send_task(task, on_event)
+    if ticket_id is not None:
+        from distr.core.db import get_session
+        from distr.core.work_intake.service import ticket_execution_precondition_error
+        from distr.core.initiative.pi_write_proposals import execution_freshness_error
+        continuation_session_id = (adapter_options or {}).get("_continuation_session_id")
+        continuation_owner = None
+
+        def continuation_error(db):
+            if continuation_session_id is None:
+                return None
+            from distr.core.db.kanban import ProjectExecutionSession
+            parent = db.get(ProjectExecutionSession, continuation_session_id) if type(continuation_session_id) is int else None
+            try:
+                packet = json.loads(parent.input_packet or "{}") if parent else {}
+            except (TypeError, ValueError):
+                packet = {}
+            if not isinstance(packet, dict):
+                packet = {}
+            if (not parent or parent.status != "running" or parent.ticket_id != ticket_id
+                    or parent.project_id != int(project.id) or packet.get("chat_id") != chat_id
+                    or packet.get("turn_id") != turn_id):
+                return "The fallback continuation does not match a live ticket execution."
+            return None
+
+        with get_session() as db:
+            error = continuation_error(db)
+            if error:
+                return BackendTaskResult(False, backend_id_override or "", "request_precondition", error=error)
+            if continuation_session_id is not None:
+                continuation_owner = f"session:{continuation_session_id}"
+            error = ticket_execution_precondition_error(db, ticket_id,
+                chat_id=chat_id, turn_id=turn_id,
+                dispatch_owner=continuation_owner or (f"workflow:{run_id}" if run_id else None))
+            if isinstance(error, dict):
+                return BackendTaskResult(False, backend_id_override or "", "queued_waiting",
+                                         output=error["message"], waits_for_human=True, evidence=error)
+        error = error or execution_freshness_error(ticket_id)
+        if error:
+            return BackendTaskResult(False, backend_id_override or "", "request_precondition", error=error)
     from distr.core.planning.prerequisites import PlanPrerequisiteError, require_plan_prerequisites
+    from distr.core.workflow.pmc_contract import is_pmc_project, ticket_preflight
+    if is_pmc_project(getattr(project, "name", ""), getattr(project, "folder_location", "")) and not (adapter_options or {}).get("read_only_expected"):
+        try:
+            from distr.core.db import get_session
+            with get_session() as db:
+                pmc_preflight = ticket_preflight(db, ticket_id, project.folder_location)
+        except (ValueError, OSError) as exc:
+            return BackendTaskResult(False, backend_id_override or "", "pmc_preflight", error=str(exc))
+        # Keep the normal ticket entry point, but execute actions through checked tools.
+        from distr.core.workflow.pmc_contract import execution_root
+        from distr.core.turn_runtime.contracts import ModelRoute, TurnRequest, TurnScope
+        from distr.core.turn_runtime.service import execute_turn
+        options = dict(adapter_options or {})
+        request = TurnRequest(
+            instruction=instruction, project=project,
+            route=ModelRoute(provider=str(options.get("model_provider") or ""),
+                             model=str(model_override or getattr(project, "coding_backend_model", "") or ""),
+                             backend_id=backend_id_override or get_project_backend_id(project),
+                             adapter_options=options),
+            scope=TurnScope(chat_id=chat_id or 0, project_id=int(project.id), ticket_id=ticket_id,
+                            board_id=board_id_override, turn_id=turn_id,
+                            project_folder=str(execution_root(project.folder_location, pmc_preflight))),
+            complexity=ticket_complexity,
+            metadata={"source": "development", "pmc_source_root": project.folder_location,
+                      "pmc_preflight": pmc_preflight, "run_id": run_id, "workflow_id": workflow_id,
+                      "step_id": step_id, "audit_id": audit_id,
+                      "dispatch_owner": f"workflow:{run_id}" if run_id else None},
+        )
+        try:
+            require_plan_prerequisites(ticket_id, project_id=project.id, board_id=board_id_override,
+                                       chat_id=chat_id, run_id=run_id)
+            result = await execute_turn(request, runtime_id="native",
+                                        on_event=(lambda event: on_event(event.to_dict())) if on_event else None)
+        except (ValueError, OSError) as exc:
+            return BackendTaskResult(False, request.route.backend_id, "pmc_contract", error=str(exc))
+        return BackendTaskResult(result.success, result.backend_id, result.runtime_id,
+                                 output=result.output, error=result.error,
+                                 execution_session_id=result.execution_session_id,
+                                 waits_for_human=result.waits_for_human, evidence=result.evidence)
     try:
         require_plan_prerequisites(ticket_id, project_id=project.id, board_id=board_id_override,
                                    chat_id=chat_id, run_id=run_id)
@@ -3817,6 +3985,10 @@ async def run_project_task(
         },
     )
     task.execution_session_id = execution_session_id
+    from distr.core.kanban.canonical_launch import worker_contract_context
+    captured_context = worker_contract_context(execution_session_id)
+    if captured_context:
+        task.instruction = captured_context + "\n\nCurrent execution instruction:\n" + task.instruction
 
     active_scope_stopped = False
 
@@ -3853,6 +4025,7 @@ async def run_project_task(
 
     def _normalized_output_packet(raw: Any, **metadata: Any) -> dict[str, Any]:
         from distr.core.project_cli_backends.contracts import normalize_execution_result
+        from distr.core.kanban.canonical_packet import result_evidence
 
         return {
             **normalize_execution_result(
@@ -3860,6 +4033,7 @@ async def run_project_task(
                 backend_id=backend_id,
                 attempt_id=execution_session_id,
             ).to_dict(),
+            **result_evidence(raw),
             **metadata,
         }
 
@@ -4095,8 +4269,12 @@ async def run_project_task(
         pass
 
     progress_state = {"message": "", "at": 0.0}
+    worker_started = False
 
     def _tracked_event(event: dict[str, Any]) -> None:
+        nonlocal worker_started
+        if event.get("type") == "execution_started" and event.get("pid"):
+            worker_started = True
         if active_scope_stopped:
             return
         from distr.core.orchestrator import redact_handoff_payload
@@ -4166,7 +4344,35 @@ async def run_project_task(
                 "execution_session_id": execution_session_id,
             })
         task.verify_launch_scope()
-        result = await run_queued_worker() if queued_workflow else await backend.send_task(task, on_event=_tracked_event)
+        async def send_worker():
+            task.verify_launch_scope()
+            dispatch_owner = (continuation_owner if ticket_id is not None else None) or (
+                f"workflow:{run_id}" if run_id else f"session:{execution_session_id}"
+            )
+            if ticket_id is not None:
+                with get_session() as db:
+                    error = ticket_execution_precondition_error(db, ticket_id, claim=True, dispatch_owner=dispatch_owner)
+                    error = error or continuation_error(db)
+                    error = error or execution_freshness_error(ticket_id)
+                    if error:
+                        raise ValueError(error)
+                    db.commit()
+            try:
+                return await run_queued_worker() if queued_workflow else await backend.send_task(task, on_event=_tracked_event)
+            finally:
+                if ticket_id is not None and not worker_started and not continuation_owner:
+                    from distr.core.work_intake.service import release_ticket_dispatch
+                    with get_session() as db:
+                        release_ticket_dispatch(db, ticket_id, dispatch_owner)
+
+        if origin == "workflow" and backend_id == "pi":
+            from distr.core.project_cli_backends.model_policy import run_with_retired_model_fallback
+            from distr.core.settings import load_settings_from_db
+
+            result = await run_with_retired_model_fallback(task, send_worker, settings=load_settings_from_db())
+            selected_model = task.model
+        else:
+            result = await send_worker()
         result_returned = True
         if cancel_requested is not None and cancel_requested():
             raise TurnCancelled("Turn cancelled by the user.")
@@ -4265,6 +4471,10 @@ async def run_project_task(
         if workspace_contract_enabled
         else {"changed": False, "added": [], "modified": [], "deleted": [], "total_changed": 0, "truncated": False}
     )
+    missing_tools_error = _missing_required_tools_error(task)
+    if missing_tools_error and result.success and not getattr(result, "waits_for_human", False):
+        result.success = False
+        result.error = missing_tools_error
     if workspace_contract_enabled:
         normalized_result = _normalized_output_packet(result)
         contract_error = _completion_contract_error(
@@ -4273,6 +4483,7 @@ async def run_project_task(
             mutation_expected=mutation_expected,
             workspace_state_delta=workspace_state_delta,
             normalized_result=normalized_result,
+            required_tools_error=missing_tools_error,
         )
         if contract_error:
             result.success = False

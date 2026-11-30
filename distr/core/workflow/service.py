@@ -2509,7 +2509,7 @@ def reset_workflow_steps(workflow_id: int) -> Dict[str, Any]:
     cancelled_runs = 0
     for run_id in active_run_ids:
         try:
-            if cancel_run(int(run_id)):
+            if cancel_run(int(run_id), cancel_source="operator"):
                 cancelled_runs += 1
         except Exception:
             logger.exception("reset_workflow_steps: cancel_run failed for run_id=%s", run_id)

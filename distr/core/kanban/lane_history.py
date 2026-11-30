@@ -52,6 +52,18 @@ def request_is_human_board_ui(request: Any) -> bool:
     return False
 
 
+def request_is_browser_ui(request: Any) -> bool:
+    """Browser fetch provenance for UI starts, without weakening board acceptance."""
+    if request_is_human_board_ui(request):
+        return True
+    headers = getattr(request, "headers", {})
+    if headers.get("sec-fetch-site") != "same-origin" or headers.get("sec-fetch-mode") != "cors":
+        return False
+    origin = str(headers.get("origin") or "").rstrip("/")
+    url = getattr(request, "url", None)
+    return bool(url and origin and origin == f"{url.scheme}://{url.netloc}")
+
+
 def lane_name(session: Any, lane_id: int | None) -> str | None:
     if lane_id is None:
         return None

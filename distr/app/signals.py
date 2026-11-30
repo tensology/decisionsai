@@ -538,7 +538,12 @@ class SignalBridgeMixin:
         # Speak text directly signal - send text to agent for TTS
         def on_speak_text_directly(text):
             logger.info(f"App received speak_text_directly signal: '{text}'")
-            self._send_command_to_agent('speak_text_directly', {'text': text})
+            from distr.core.speech_turn_gate import gate_for
+            gate_for(self).submit(text, lambda: self._send_command_to_agent('speak_text_directly', {'text': text}), source="user_requested")
+        def on_background_speech(text, source):
+            from distr.core.speech_turn_gate import submit_background
+            submit_background(self, {"text": text, "speech_source": source})
+        signal_manager.background_speech_requested.connect(on_background_speech)
         signal_manager.speak_text_directly.connect(on_speak_text_directly)
         logger.info("Connected speak_text_directly signal to agent command queue")
         

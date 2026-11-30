@@ -95,7 +95,8 @@ def test_get_workflow_tickets_includes_cli_route_without_500():
     app = FastAPI()
     with patch("distr.gui.web.routes.kanban.get_session", get_session):
         app.include_router(create_routes(), prefix="/api")
-        client = TestClient(app)
+        client = TestClient(app, headers={"Origin": "http://testserver", "sec-fetch-site": "same-origin",
+                                          "sec-fetch-mode": "cors"})
         response = client.get(f"/api/tickets/workflows/{workflow_id}/tickets")
 
     assert response.status_code == 200, response.text
@@ -148,7 +149,8 @@ def test_workflow_board_view_uses_lightweight_ticket_payload():
     app = FastAPI()
     with patch("distr.gui.web.routes.kanban.get_session", get_session):
         app.include_router(create_routes(), prefix="/api")
-        client = TestClient(app)
+        client = TestClient(app, headers={"Origin": "http://testserver", "sec-fetch-site": "same-origin",
+                                          "sec-fetch-mode": "cors"})
         response = client.get(f"/api/tickets/boards/{board_id}/workflow-view")
 
     assert response.status_code == 200, response.text
@@ -183,7 +185,8 @@ def test_create_ticket_auto_complexity_stores_assessed_level():
     app = FastAPI()
     with patch("distr.gui.web.routes.kanban.get_session", get_session):
         app.include_router(create_routes(), prefix="/api")
-        client = TestClient(app)
+        client = TestClient(app, headers={"Origin": "http://testserver", "sec-fetch-site": "same-origin",
+                                          "sec-fetch-mode": "cors"})
         response = client.post(
             "/api/tickets/tickets",
             json={
@@ -222,7 +225,8 @@ def test_create_ticket_explicit_complexity_overrides_auto_assessment():
     app = FastAPI()
     with patch("distr.gui.web.routes.kanban.get_session", get_session):
         app.include_router(create_routes(), prefix="/api")
-        client = TestClient(app)
+        client = TestClient(app, headers={"Origin": "http://testserver", "sec-fetch-site": "same-origin",
+                                          "sec-fetch-mode": "cors"})
         response = client.post(
             "/api/tickets/tickets",
             json={

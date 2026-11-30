@@ -330,6 +330,15 @@ def register_routes(router, templates):
                 activate=False,
             )
             from distr.core.workflow.development_threads import mark_development_thread
+            from distr.core.db import Chat, get_session
+
+            # Initialize only the fresh inactive row; marking cannot promote an existing conversation.
+            with get_session() as db:
+                root = db.get(Chat, int(chat_id))
+                params = json.loads(root.params or "{}")
+                params["development"] = {"source_type": "prompt"}
+                root.params = json.dumps(params)
+                db.commit()
 
             if data.incoming_source_context:
                 from distr.core.incoming.source_context import register_source_context
@@ -411,6 +420,14 @@ def register_routes(router, templates):
 
             should_start = autonomy_level != "approval"
             if should_start:
+                from distr.core.kanban.lane_history import request_is_browser_ui
+                if ticket_id is not None and request_is_browser_ui(request):
+                    from distr.core.work_intake.service import record_ui_ticket_request
+                    with get_session() as db:
+                        ticket = db.get(KanbanTicket, int(ticket_id))
+                        if ticket is not None:
+                            record_ui_ticket_request(ticket, "/workflows/studio/tasks")
+                            db.commit()
                 if selected_workflow_id is not None:
                     from distr.core.workflow.work_dispatch import dispatch_work_item
 
@@ -590,7 +607,7 @@ def register_routes(router, templates):
 
 
     @router.post("/workflows/studio/tasks/{chat_id}/messages")
-    async def workflow_studio_message(chat_id: int, data: StudioThreadMessageRequest, wait: bool = False, timeout: Optional[float] = None):
+    async def workflow_studio_message(chat_id: int, data: StudioThreadMessageRequest, wait: bool = False, timeout: Optional[float] = None, request: Request = None):
         """Route a Development message directly to its persistent IDE harness."""
         from distr.core.incoming.proposals import (
             MergeHandoffPending, ReviewedMergeAttachmentUnavailable, restore_reviewed_thread_merge_attachments,
@@ -624,6 +641,15 @@ def register_routes(router, templates):
                 logger.info("Studio message ignored: identical pending input for thread %s", chat_id)
                 return JSONResponse({"success": True, "duplicate": True, "started": False, "message": "Already sent; waiting for the reply."})
             workflow_id = int(metadata.get("workflow_id") or 0) or None
+            from distr.core.kanban.lane_history import request_is_browser_ui
+            if metadata.get("ticket_id") is not None and autonomy_level != "approval" and request_is_browser_ui(request):
+                from distr.core.db.kanban import KanbanTicket
+                from distr.core.work_intake.service import record_ui_ticket_request
+                with get_session() as db:
+                    ticket = db.get(KanbanTicket, int(metadata["ticket_id"]))
+                    if ticket is not None:
+                        record_ui_ticket_request(ticket, "/workflows/studio/tasks/{chat_id}/messages")
+                        db.commit()
             direct = autonomy_level != "approval" and workflow_id is None
             save_with_claim = direct and str(metadata.get("source_type") or "").lower() != "automation"
             save_with_workflow = workflow_id is not None and autonomy_level != "approval"

@@ -93,6 +93,10 @@ def _seed_codex_game_ticket(factory, project_dir: Path) -> dict[str, int]:
         ticket = KanbanTicket(
             lane_id=lane.id,
             title="Build Memory Sprint mini-game",
+            context_notes=json.dumps({"source_request": {
+                "source_request_quote": "Build Memory Sprint mini-game in the Arcade Prototype project.",
+                "source_turn_id": "codex-workflow-fixture-turn",
+            }}),
             description=(
                 "Create a single-file browser mini-game called Memory Sprint. "
                 "It should have a visible title, score counter, restart button, and enough HTML/CSS/JS "
@@ -174,7 +178,7 @@ def _seed_codex_game_ticket(factory, project_dir: Path) -> dict[str, int]:
                 "result_packet": {
                     "summary": "Ticket asks Codex to build a practical mini-game artifact.",
                     "artifacts": {"files_changed": []},
-                    "audit": {"final_verdict": "cannot_determine"},
+                    "audit": {"final_verdict": "cannot_determine", "rationale": "Run started; awaiting step outcomes."},
                 },
                 "skip_human_checkpoints": True,
             }),
@@ -203,11 +207,13 @@ def _seed_codex_game_ticket(factory, project_dir: Path) -> dict[str, int]:
     (True, "backend-active-superseded", False),
     (True, "ide-early", False),
 ])
-def test_workflow_ticket_routes_to_codex_backend_and_advances_to_validation(tmp_path, queued, change, shared_step):
+def test_workflow_ticket_routes_to_codex_backend_and_advances_to_validation(tmp_path, queued, change, shared_step, monkeypatch):
     from distr.core.db.kanban import KanbanBoard, KanbanTicket, ProjectExecutionEvent, ProjectExecutionSession
     from distr.core.db.projects import Project
     from distr.core.db.workflow import AutoWorkflowRun, AutoWorkflowStep, AutoWorkflowStepResult
     from distr.core.project_cli_backends import registry
+    # Validation continues on a background thread after the backend patch stack exits.
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *a, **kw: None)
     from distr.core.project_cli_backends.timing import resolve_worker_timing
     from distr.core.workflow.dispatcher import (
         StepDispatcher,
@@ -240,6 +246,12 @@ def test_workflow_ticket_routes_to_codex_backend_and_advances_to_validation(tmp_
 
     def get_session():
         return _session_ctx(factory)
+
+    from distr.core.kanban.ticket_work_thread import ensure_ticket_work_thread
+    thread_id = ensure_ticket_work_thread(ids["ticket_id"], _session_provider=get_session)
+    assert thread_id is not None
+    with get_session() as session:
+        session.get(AutoWorkflowRun, ids["run_id"]).chat_id = thread_id
 
     captured = {}
 
@@ -330,6 +342,7 @@ def test_workflow_ticket_routes_to_codex_backend_and_advances_to_validation(tmp_
         patch("distr.core.mempalace.hub.call_tool", return_value={}),
         patch("distr.core.db.get_session", get_session),
         patch("distr.core.workflow.dispatcher.get_session", get_session),
+        patch("distr.core.workflow.development_control.get_session", get_session),
         patch("distr.core.workflow.step_executor.get_session", get_session),
         patch("distr.core.workflow.post_execution.get_session", get_session),
         patch("distr.core.workflow.router.get_session", get_session),
@@ -355,7 +368,8 @@ def test_workflow_ticket_routes_to_codex_backend_and_advances_to_validation(tmp_
     spawn = AsyncMock(side_effect=RuntimeError("Simulated process boundary"))
     handoffs = MagicMock(return_value=111)
     affected_process, other_process = MagicMock(), MagicMock()
-    other_process.returncode = None
+    affected_process.returncode = other_process.returncode = None
+    affected_process.pid = 101
     live_status = MagicMock()
     if change and change.startswith("backend-"):
         def prepare_env(*_):
@@ -384,6 +398,7 @@ def test_workflow_ticket_routes_to_codex_backend_and_advances_to_validation(tmp_
                 return 0
 
             return MagicMock(
+                returncode=None, pid=102,
                 stdout=MagicMock(read=AsyncMock(side_effect=[report.encode(), b""])),
                 wait=finish,
             )

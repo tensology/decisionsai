@@ -38,6 +38,18 @@ def test_executor_shutdown_error_is_only_suppressed_during_interpreter_teardown(
     assert _is_interpreter_shutdown_error(error) is True
 
 
+def test_unwritable_stop_evidence_does_not_abort_recovery(tmp_path, monkeypatch):
+    from distr.core.kanban import validation
+    from distr.core.workflow import run_control
+
+    unavailable = tmp_path / "not-a-directory"
+    unavailable.write_text("fixture")
+    monkeypatch.setattr(validation, "ticket_evidence_dir", lambda ticket: unavailable / str(ticket))
+    report = {"ticket_id": 1, "run_id": 2, "stopped_at": "2026-11-30T00:00:00Z"}
+    assert run_control.persist_stop_packet(report) is None
+    assert report["evidence_write_error"] == "Stop evidence could not be persisted."
+
+
 @pytest.mark.parametrize(("checkpoint", "moved"), [
     ("buffered", False), ("buffered", True), ("terminal", False), ("terminal", True),
     ("failure", False), ("damaged", False), ("unconfirmed", False),
@@ -60,7 +72,8 @@ def test_restart_recovers_saved_queued_outcome_without_relaunching(monkeypatch, 
         step = AutoWorkflowStep(workflow_id=workflow.id, name="IDE work", status="running", on_pass_goto=-1)
         db.add_all([lane, step])
         db.flush()
-        ticket = KanbanTicket(lane_id=lane.id, title="Queued ticket", linked_workflow_id=workflow.id,
+        ticket = KanbanTicket(lane_id=lane.id, title="Queued read-only inspection", linked_workflow_id=workflow.id,
+                             context_notes=json.dumps({"contract": {"read_only": True}}),
                              linked_project_id=replacement.id if moved else project.id,
                              workflow_status="running")
         db.add(ticket)

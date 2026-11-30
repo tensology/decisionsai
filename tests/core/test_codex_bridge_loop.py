@@ -93,6 +93,9 @@ def test_queued_ide_completion_uses_the_current_ticket_and_attempt(monkeypatch, 
     from distr.core.db.projects import Project
     from distr.core.workflow import dispatcher
 
+    # This fixture checks IDE attempt ownership; packet enforcement has dedicated tests.
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *a, **kw: None)
+
     early = change in ("early", "early-moved", "early-failed")
     failed_report = change in ("early-failed", "waiting-failed", "failed-fallback")
     factory = _make_factory()

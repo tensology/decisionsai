@@ -24,9 +24,13 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - Frustration capture (Laya with regex fallback, redaction on by default) and a nightly review every second night that queues proposals for approval and never applies them automatically. Reviewer order: codex, then claude, then Decisions LLM (OpenRouter `minimax/minimax-m3.1-flash`, then free `thinkingmachines/inkling-small:free`).
 - Off switches: the `frustration_capture` setting, `DECISIONS_FRUSTRATION_CAPTURE`, `DECISIONS_MEMPALACE_HUB` and `DECISIONS_MEMPALACE_HARNESS_WIRING`.
 - In developer debug mode, a daily self-review can flag recurring issues from recent activity and suggest improvements for review. It does not edit project files.
+- The orchestrator can watch Mailshot for client issues (for example a wrong invoice rate), raise a Telegram and Incoming proposal with a fix plan and a drafted reply, and wait for approval before any write. It does not send mail to the client, and it will not apply Tensology's own rate when that is not the client's agreed rate.
+- Planning can turn a project's blueprint and page stencils into Backlog tickets in a fixed order: the base template first, then pages in dependency order, each with the page stencil, acceptance, and planning notes.
 ### Changed
 - The MemPalace bootstrap prefers the installed package over the reference clone. Seed mining is skipped while the hub owns the palace.
 - Planning can reuse a saved local test session to capture pages behind sign-in and attach a captured page to a route with a variable path.
+- Work started from Gmail or a ticket run reports its steps as it goes: one updating Telegram message, or a status line in the Remote app when a live Remote session is open. Development thread timers still start with the run and pause when it ends.
+- PMC verification also refuses database dump tools (`pg_dump`, `pg_dumpall`, `mysqldump`, and `sqlite3`), not only the earlier commit, push, deploy, and migrate commands.
 
 ## [2.9.6] - 2026-11-24
 

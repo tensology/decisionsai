@@ -36,7 +36,8 @@ class BackgroundChainRunner:
     """Runs a multi-step tool chain in the background, isolated from the main conversation."""
 
     def __init__(self, service, messages_snapshot: list, tools_list: list,
-                 chat_id: Optional[int] = None, event_queue=None, *, max_tool_rounds: int | None = None):
+                 chat_id: Optional[int] = None, event_queue=None, *, max_tool_rounds: int | None = None,
+                 progress_watch=None):
         """
         Args:
             service: The LLM service instance (for tool access, API calls, etc.)
@@ -54,8 +55,24 @@ class BackgroundChainRunner:
         self.cancelled = False
         self._round_num = 0
         self.max_tool_rounds = max_tool_rounds
+        self._progress_watch = progress_watch
 
     async def run(self, initial_content: str, initial_tool_results: list):
+        try:
+            result = await self._run(initial_content, initial_tool_results)
+            if self.cancelled and self._progress_watch:
+                await self._progress_watch.record_stop("interrupted", self.chat_id)
+            return result
+        except asyncio.CancelledError:
+            if getattr(self, "_progress_watch", None):
+                await self._progress_watch.record_stop("interrupted", self.chat_id)
+            raise
+        except Exception:
+            if getattr(self, "_progress_watch", None):
+                await self._progress_watch.record_stop("crashed", self.chat_id)
+            raise
+
+    async def _run(self, initial_content: str, initial_tool_results: list):
         """Execute the chain starting from round 2 (round 1 already ran inline).
 
         Args:
@@ -67,9 +84,14 @@ class BackgroundChainRunner:
         from distr.core.chat_turns import resolve_active_chat_turn_row_id
         from distr.core.workflow.run_limits import run_limits_for_chat
 
-        cap = self.max_tool_rounds
-        if cap is None:
-            cap = (await asyncio.to_thread(run_limits_for_chat, self.chat_id)).tool_rounds
+        from dataclasses import replace
+        from distr.core.project_cli_backends.progress_watch import ProgressWatch
+
+        limits = self._progress_watch.limits if self._progress_watch else await asyncio.to_thread(run_limits_for_chat, self.chat_id)
+        cap = self.max_tool_rounds if self.max_tool_rounds is not None else limits.tool_rounds
+        watch = self._progress_watch or await asyncio.to_thread(ProgressWatch.for_chat, replace(limits, tool_rounds=cap), self.chat_id)
+        self._progress_watch = watch
+        watch.rounds = 1
         turn_id = await asyncio.to_thread(resolve_active_chat_turn_row_id, self.chat_id) if self.chat_id else None
 
         # Tool results from round 1 are already in self.messages
@@ -79,7 +101,7 @@ class BackgroundChainRunner:
 
         while not self.cancelled:
             # Feed tool results back to LLM
-            follow_up_content, follow_up_tool_calls = await self._process_follow_up()
+            follow_up_content, follow_up_tool_calls = await watch.wait(self._process_follow_up(), chat_id=self.chat_id)
             if self.cancelled:
                 return
 
@@ -98,7 +120,7 @@ class BackgroundChainRunner:
             if self._round_num >= cap:
                 names = [str((call.get("function") or {}).get("name") or "") for call in follow_up_tool_calls]
                 notice = await asyncio.to_thread(record_round_limit, self.chat_id if turn_id else None,
-                                                 cap, names, turn_id=turn_id)
+                                                 cap, names, turn_id=turn_id, watch=watch)
                 await self._announce_result(notice)
                 return
 
@@ -112,7 +134,8 @@ class BackgroundChainRunner:
                 "tool_calls": follow_up_tool_calls,
             })
 
-            tool_results = await self._execute_tools(follow_up_tool_calls, full_content)
+            tool_results = await watch.wait(self._execute_tools(follow_up_tool_calls, full_content),
+                                            calls=follow_up_tool_calls, chat_id=self.chat_id)
 
             # Check for auto-send to Telegram
             await self._auto_send_file_to_telegram()
@@ -176,7 +199,10 @@ class BackgroundChainRunner:
                     # Don't stream to TTS during background chain — we'll announce at the end
 
         try:
-            await asyncio.wait_for(_inner(), timeout=60.0)
+            if getattr(self, "_progress_watch", None) is not None:
+                await _inner()
+            else:
+                await asyncio.wait_for(_inner(), timeout=60.0)
         except (asyncio.TimeoutError, TimeoutError):
             logger.warning("BackgroundChain: Follow-up stream timed out after 60s")
 

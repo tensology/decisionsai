@@ -12,6 +12,7 @@ from distr.core.db.kanban import ProjectExecutionSession
 from distr.core.db.time import utc_now_naive
 from distr.core.db.workflow import AutoWorkflowRun, DevelopmentWorkItem
 from distr.core.workflow.run_control import control_record, lock_control
+from distr.core.secret_redaction import redact_stop_report
 
 logger = logging.getLogger(__name__)
 RUNNING = {"initializing", "queued", "running"}
@@ -27,7 +28,7 @@ def _params(value):
 
 
 def turn_evidence(db, chat_id, turn_id):
-    evidence = {"last_tool": None, "last_file": None, "last_test": None}
+    evidence = {"last_tool": None, "last_file": None, "last_test": None, "tool_rounds_observed": 0}
     if chat_id is None or not turn_id:
         return evidence
     events = (
@@ -40,22 +41,34 @@ def turn_evidence(db, chat_id, turn_id):
             data = _params(event.metadata_json)
         except ValueError:
             data = {}
+        if event.event_type in {"tool_completed", "tool_failed"}:
+            evidence["tool_rounds_observed"] += 1
         if evidence["last_tool"] is None:
-            evidence["last_tool"] = {"name": redact_text(data.get("tool_name") or event.title, limit=120), "status": event.status}
+            evidence["last_tool"] = {
+                "name": redact_text(data.get("tool_name") or event.title, limit=120), "status": event.status,
+                "arguments": redact_stop_report(data.get("arguments") or {}),
+                "started_at": data.get("started_at"),
+                "ended_at": event.created_date.isoformat() if event.event_type != "tool_started" and event.created_date else None,
+                "in_flight": event.event_type == "tool_started",
+            }
+        elif event.event_type == "tool_started" and (data.get("tool_name") or event.title) == evidence["last_tool"]["name"]:
+            if evidence["last_tool"]["started_at"] is None:
+                evidence["last_tool"]["started_at"] = event.created_date.isoformat() if event.created_date else None
         if evidence["last_file"] is None and event.event_type == "tool_completed":
             files = data.get("files")
             if isinstance(files, list) and files:
                 last_file = files[-1]
-                if isinstance(last_file, dict):
-                    last_file = last_file.get("path")
                 if isinstance(last_file, str):
-                    evidence["last_file"] = redact_text(last_file, limit=240, preserve_paths=True)
+                    last_file = {"path": last_file, "mtime_ns": None}
+                if isinstance(last_file, dict):
+                    evidence["last_file"] = {"path": redact_text(last_file.get("path"), limit=240, preserve_paths=True),
+                                             "mtime_ns": last_file.get("mtime_ns")}
         if evidence["last_test"] is None and event.event_type in {"tool_completed", "tool_failed"}:
             command = data.get("command")
             if isinstance(command, str) and re.search(r"(?:\bpytest\b|\bunittest\b|\b(?:npm|pnpm|go|cargo) test\b|\bvitest\b)", command):
-                evidence["last_test"] = {"status": event.status, "exit_code": data.get("exit_code")}
-        if all(value is not None for value in evidence.values()):
-            break
+                evidence["last_test"] = {"name": re.search(r"pytest|unittest|vitest|(?:npm|pnpm|go|cargo) test", command)[0],
+                                         "status": event.status, "exit_code": data.get("exit_code"),
+                                         "timestamp": event.created_date.isoformat() if event.created_date else None}
     return evidence
 
 
@@ -184,7 +197,7 @@ def _stop_if_running(chat_id, record):
         raise ValueError("The live worker could not be identified safely. No stop was requested.")
     if "workflow_run_id" in target:
         requested = cancel_run(target["workflow_run_id"], workflow_id=execution["workflow_id"],
-                               expected_chat_id=chat_id, control_audit=record)
+                               expected_chat_id=chat_id, control_audit=record, cancel_source="operator")
     else:
         result = stop_development_execution(chat_id, **{f"expected_{key}": value for key, value in target.items()})
         requested = result.get("stop_requested")

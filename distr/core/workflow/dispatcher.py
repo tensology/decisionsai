@@ -603,6 +603,9 @@ def _cancel_linked_execution_sessions(
         execution.error = reason
         execution.updated_at = completed_at
         execution.completed_at = completed_at
+        from distr.core.kanban.canonical_packet import refresh_packet
+
+        refresh_packet(db, execution, finished=True)
         db.add(
             ProjectExecutionEvent(
                 session_id=execution.id,
@@ -1272,6 +1275,7 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
     approval_definition_changed = False
     ticket_lifecycle_committed = False
     terminal_warning = ""
+    cancel_source = "unknown"
     try:
         with get_session() as db:
             run_rec = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).first()
@@ -1286,6 +1290,7 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
                 except Exception:
                     run_data = {}
                 if isinstance(run_data, dict):
+                    cancel_source = run_data.get("cancel_source", "unknown")
                     approval_definition_changed = run_data.get("approval_definition_changed") is True
                     terminal_warning = str(run_data.get("terminal_warning") or "").strip()
                     ticket_lifecycle_committed = (
@@ -1346,6 +1351,9 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
         validation_records=validation_records,
         result_packet=result_packet,
     )
+    if status == "cancelled":
+        run_result["cancel_source"] = cancel_source
+
     run_result["session_id"] = workflow_id
     if terminal_warning:
         run_result["terminal_warning"] = terminal_warning
@@ -3137,7 +3145,8 @@ def execute_step(step_id: int, isolated: bool = False) -> Dict[str, Any]:
 
 
 def cancel_run(run_id: int, *, workflow_id: Optional[int] = None, expected_checkpoint: dict | None = None,
-               expected_chat_id: int | None = None, control_audit: dict | None = None) -> bool:
+               expected_chat_id: int | None = None, control_audit: dict | None = None,
+               cancel_source: str = "unknown") -> bool:
     """Cancel an active workflow run, optionally bound to its workflow."""
     active_execution_info = None
     with get_session() as db:
@@ -3161,6 +3170,10 @@ def cancel_run(run_id: int, *, workflow_id: Optional[int] = None, expected_check
             if isinstance(data, dict):
                 if data.get('waiting_kind') == 'restart_recovery' and restart_owner_block_reason(db, run, data):
                     return False
+                cancel_source = cancel_source if cancel_source in {
+                    "operator", "system_timeout", "no_progress", "superseded", "shutdown", "unknown"
+                } else "unknown"
+                data["cancel_source"] = cancel_source
                 data["terminal_receipt_pending"] = "cancelled"
                 if control_audit is not None:
                     data.setdefault("operator_audit", []).append(control_audit)
@@ -3173,7 +3186,7 @@ def cancel_run(run_id: int, *, workflow_id: Optional[int] = None, expected_check
             ).first()
             if step and step.status in ("running", "waiting"):
                 step.status = "cancelled"
-                step.result = "Cancelled by user."
+                step.result = f"cancelled ({'source unknown' if cancel_source == 'unknown' else cancel_source})"
         if run.ticket_id:
             from distr.core.db.kanban import KanbanTicket
 
@@ -3200,7 +3213,7 @@ def cancel_run(run_id: int, *, workflow_id: Optional[int] = None, expected_check
             _cancel_linked_execution_sessions(
                 db,
                 [int(run_id)],
-                reason="Cancelled by user.",
+                reason=f"cancelled ({'source unknown' if cancel_source == 'unknown' else cancel_source})",
                 event_type="session_cancelled",
             )
         except Exception:
@@ -3330,7 +3343,7 @@ def _handle_run_briefing_response(
 
     action = "steer" if literal_feedback else classify_human_workflow_response(optional_input, waiting_kind="run_briefing")
     if action == "stop":
-        cancel_run(run_id,expected_checkpoint=expected_checkpoint)
+        cancel_run(run_id,expected_checkpoint=expected_checkpoint, cancel_source="operator")
         return {"success": True, "action": "end_run", "status": "cancelled"}
 
     with get_session() as db:
@@ -3422,7 +3435,7 @@ def _handle_step_review_response(
 
     action = "steer" if literal_feedback else classify_human_workflow_response(optional_input, waiting_kind="step_review")
     if action == "stop":
-        cancel_run(run_id,expected_checkpoint=expected_checkpoint)
+        cancel_run(run_id,expected_checkpoint=expected_checkpoint, cancel_source="operator")
         return {"success": True, "action": "end_run", "status": "cancelled"}
 
     with get_session() as db:
@@ -3788,7 +3801,7 @@ def continue_waiting_step(
     if waiting_kind == "restart_recovery":
         clean = (optional_input or "").strip()
         if not literal_feedback and clean.lower() in {"stop", "cancel", "abort"}:
-            if not cancel_run(run_id, expected_checkpoint=expected_checkpoint):
+            if not cancel_run(run_id, expected_checkpoint=expected_checkpoint, cancel_source="operator"):
                 return {'error': 'The saved workflow scope changed. Review the run before stopping it.', 'status_code': 409}
             return {"success": True, "action": "end_run", "status": "cancelled"}
         with get_session() as db:
@@ -3885,7 +3898,7 @@ def continue_waiting_step(
         lowered = clean.lower()
         resume_completed_step = False
         if not literal_feedback and (lowered in {"stop", "cancel", "abort"} or lowered.startswith("stop ")):
-            cancel_run(run_id,expected_checkpoint=expected_checkpoint)
+            cancel_run(run_id,expected_checkpoint=expected_checkpoint, cancel_source="operator")
             return {"success": True, "action": "end_run", "status": "cancelled"}
         if not literal_feedback and any(
             token in lowered for token in ("change worker", "swap model", "use cursor", "use codex", "use claude")
@@ -4831,6 +4844,9 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 "step_name": step_data.get("name"),
                 "action_type": step_data.get("action_type"),
                 "position": step_data.get("position"),
+                **({"live_action": step_data["config"]["live_action"],
+                    "step_input_sha256": step_data.get("step_input_sha256")}
+                   if isinstance(step_data.get("config", {}).get("live_action"), dict) else {}),
             },
         )
         errors = self._validate_before_dispatch(step_data)
@@ -5102,6 +5118,9 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 "on_fail_goto": step.on_fail_goto,
                 "wait_before_next": step.wait_before_next or 0,
             }
+            if isinstance(data["config"].get("live_action"), dict):
+                from distr.core.kanban.landing_actions import step_input_digest
+                data["step_input_sha256"] = step_input_digest(step)
             if db is not None and step.action_type in {"decision_action", "play_recording"}:
                 from distr.core.workflow.draft_launch import workflow_step_action
 
@@ -5132,7 +5151,12 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 for value in (policy.get("approval_before_roles") or [])
             }
             approved = {int(value) for value in (run_data.get("approved_pre_execution_steps") or [])}
-            if role not in protected or int(step_data["id"]) in approved:
+            live_action = step_data.get("config", {}).get("live_action")
+            if isinstance(live_action, dict):
+                from distr.core.kanban.landing_actions import has_approved_live_step
+                if has_approved_live_step(db, run, step_data):
+                    return False
+            elif role not in protected or int(step_data["id"]) in approved:
                 return False
             if (
                 run.status == "waiting"
@@ -5150,6 +5174,8 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             step.status = "waiting"
             run_data["waiting_kind"] = "pre_execution_approval"
             run_data["waiting_prompt"] = (
+                (f"Approve {live_action.get('action')} to {live_action.get('environment')} at "
+                 f"{live_action.get('head_commit')} before this step runs.") if isinstance(live_action, dict) else
                 f"Approve before {step.name or role}. No {role} action has run yet."
             )
             run.run_data = json.dumps(run_data)

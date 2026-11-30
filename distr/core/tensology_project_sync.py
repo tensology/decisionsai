@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import json
 import subprocess
 import threading
 import time
@@ -18,6 +19,7 @@ SYNC_SECONDS = 60
 _last_attempt = float('-inf')
 _sync_lock = threading.Lock()
 _last_result = {'projects': [], 'conflicts': []}
+_last_conflicts = frozenset()
 
 
 @lru_cache(maxsize=512)
@@ -160,7 +162,7 @@ def invalidate_pinned_project_sync() -> None:
 
 
 def sync_projects(*, force=False) -> dict:
-    global _last_attempt, _last_result
+    global _last_attempt, _last_result, _last_conflicts
     if not _sync_lock.acquire(blocking=False):
         return {**_last_result, 'syncing': True}
     try:
@@ -185,7 +187,10 @@ def sync_projects(*, force=False) -> dict:
             for key in ('projects', 'pending', 'conflicts', 'suppressed'):
                 combined[key].extend(result.get(key) or [])
         _last_result = combined
-        if _last_result.get('conflicts'):
+        conflicts = frozenset(json.dumps(row, sort_keys=True) for row in combined['conflicts'])
+        changed = conflicts != _last_conflicts
+        _last_conflicts = conflicts
+        if conflicts and changed:
             logger.warning('Tensology project sync needs review for %s project(s)', len(_last_result['conflicts']))
         return dict(_last_result)
     except (TensologyApiError, ValueError) as exc:

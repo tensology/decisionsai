@@ -22,9 +22,9 @@ def test_limits_match_the_work_contract():
     assert (override.tool_rounds, override.stale_seconds) == (72, 420)
 
 
-def test_conflicting_explicit_overrides_remain_unresolved():
-    with pytest.raises(ValueError, match="specify different values"):
-        resolve_run_limits(ticket={"TOOL_ROUNDS_MAX": 41}, run={"TOOL_ROUNDS_MAX": 42})
+def test_conflicting_explicit_overrides_choose_run():
+    # Spec 05 section 3: Paul's decided per-run > per-ticket > default rule.
+    assert resolve_run_limits(ticket={"TOOL_ROUNDS_MAX": 41}, run={"TOOL_ROUNDS_MAX": 42}).tool_rounds == 42
 
 
 @pytest.mark.parametrize("invalid", [0, -1, True, "40"])
@@ -81,11 +81,13 @@ def test_round_limit_persists_incomplete_before_returning_notice(monkeypatch):
     monkeypatch.setattr("distr.core.chat_turns.create_event", lambda *args, **kw: events.append((args, kw)))
     notice = record_round_limit(2, 40, ["read_file"], turn_id=7)
     assert "INCOMPLETE" in notice
-    assert events == [((2, "turn_failed"), {
-        "turn_id": 7, "status": "failed", "title": "Tool round limit reached", "summary": notice,
-        "metadata": {"outcome": "INCOMPLETE", "run_status": "round_limit",
-                     "round_count": {"used": 40, "max": 40}},
-    })]
+    assert len(events) == 1
+    args, event = events[0]
+    assert args == (2, "turn_failed")
+    assert event["turn_id"] == 7 and event["status"] == "failed"
+    assert event["metadata"]["run_status"] == "round_limit"
+    assert event["metadata"]["round_count"] == {"used": 40, "max": 40}
+    assert all(field in event["metadata"] for field in ("last_tool", "last_file", "last_test", "elapsed_seconds"))
 
 
 @pytest.mark.parametrize("next_has_tools", [False, True])
@@ -124,9 +126,9 @@ def test_anthropic_at_the_ceiling_reports_completion_or_incomplete(next_has_tool
         _emit_telegram_response=lambda current, final: sent.append(final),
         _cleanup_telegram_flags=lambda: None,
     )
-    monkeypatch.setattr("distr.core.workflow.run_limits.run_limits_for_chat", lambda _: SimpleNamespace(tool_rounds=1))
+    monkeypatch.setattr("distr.core.workflow.run_limits.run_limits_for_chat", lambda _: resolve_run_limits(run={"TOOL_ROUNDS_MAX": 1}))
 
-    def capture_stop(chat_id, rounds, names):
+    def capture_stop(chat_id, rounds, names, **_kwargs):
         receipts.append((rounds, names))
         return "INCOMPLETE"
 
@@ -160,9 +162,9 @@ def test_ollama_followup_counts_the_initial_batch_at_the_ceiling(next_has_tools,
         _execute_tool_calls=execute,
         _save_and_signal=lambda chat_id, message: saved.append(message),
     )
-    monkeypatch.setattr("distr.core.workflow.run_limits.run_limits_for_chat", lambda _: SimpleNamespace(tool_rounds=1))
+    monkeypatch.setattr("distr.core.workflow.run_limits.run_limits_for_chat", lambda _: resolve_run_limits(run={"TOOL_ROUNDS_MAX": 1}))
 
-    def capture_stop(chat_id, rounds, names):
+    def capture_stop(chat_id, rounds, names, **_kwargs):
         receipts.append((rounds, names))
         return "INCOMPLETE"
 

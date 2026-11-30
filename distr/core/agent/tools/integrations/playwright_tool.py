@@ -707,21 +707,18 @@ _pw_sync.BrowserContext.new_page = _patched_context_new_page
             response += f"\n\n--- Browser Console Logs ---\n{console_summary}"
 
         # --- Vision analysis of the screenshot (with console logs for cross-check) ---
+        screenshot_path = self._find_screenshot(screenshot_dir)
+        if screenshot_path and browser_session and record_browser_snapshot:
+            try:
+                record_browser_snapshot(
+                    browser_session, status="completed", summary=f"Playwright browser snapshot captured: {label}",
+                    screenshot_path=screenshot_path, console_logs=console_logs or {},
+                )
+            except Exception:
+                logger.debug("Could not record browser snapshot", exc_info=True)
         if analyze_screenshot:
-            screenshot_path = self._find_screenshot(screenshot_dir)
             if screenshot_path:
                 logger.info("PlaywrightTool: found screenshot at %s, sending to vision LLM", screenshot_path)
-                if browser_session and record_browser_snapshot:
-                    try:
-                        record_browser_snapshot(
-                            browser_session,
-                            status="completed",
-                            summary=f"Playwright browser snapshot captured: {label}",
-                            screenshot_path=screenshot_path,
-                            console_logs=console_logs or {},
-                        )
-                    except Exception:
-                        logger.debug("Could not record browser snapshot", exc_info=True)
                 analysis = self._analyze_with_vision(screenshot_path, description, console_logs)
                 if analysis:
                     response += f"\n\n--- Browser Screenshot Analysis (Vision LLM) ---\n{analysis}"

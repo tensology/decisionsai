@@ -346,7 +346,8 @@ def send_telegram(text: str, *, reply_markup: dict | None = None, settings: dict
         logger.warning("outcome_flow: Telegram send failed", exc_info=True)
         return False
     mid = getattr(manager, "last_telegram_message_id", None)
-    if ok and interaction_token and str(interaction_token).startswith(OC_CARD_PREFIX) and mid:
+    if (ok and interaction_token and str(interaction_token).startswith(OC_CARD_PREFIX) and mid
+            and not str(interaction_token).startswith("oc-card:pi-write:")):
         record_card_message(str(interaction_token)[len(OC_CARD_PREFIX):], mid,
                             getattr(manager, "last_telegram_chat_id", None))
     return ok
@@ -382,6 +383,11 @@ def record_card_message(key: str, message_id: Any, chat_id: Any = None) -> None:
     if not mid or not key:
         return
     key = str(key).removeprefix(OC_CARD_PREFIX)
+    if key.startswith("pi-write:"):
+        from distr.core.initiative.pi_write_proposals import record_card_delivery
+
+        record_card_delivery(int(key.split(":", 1)[1]), mid, chat_id)
+        return
     flow = get_flow(key)
     if not flow:
         return
@@ -440,7 +446,7 @@ def _render_draft_decision(flow: dict[str, Any]) -> None:
 
 def edit_telegram(text: str, *, message_id: Any, chat_id: Any = None,
                   reply_markup: dict | None = None, settings: dict[str, Any] | None = None,
-                  require_toggle: bool = True) -> bool:
+                  require_toggle: bool = True, interaction_token: str | None = None) -> bool:
     settings = load_settings() if settings is None else settings
     if require_toggle and not telegram_allowed(settings):
         return False
@@ -451,6 +457,7 @@ def edit_telegram(text: str, *, message_id: Any, chat_id: Any = None,
         return bool(manager.edit_telegram_message(
             text, message_id=message_id, chat_id=chat_id,
             reply_markup={"inline_keyboard": []} if reply_markup is None else reply_markup,
+            **({"interaction_token": interaction_token} if interaction_token else {}),
         ))
     except Exception:
         logger.warning("outcome_flow: Telegram card edit failed", exc_info=True)
@@ -483,6 +490,11 @@ def _reply_on_card(text: str, *, message_id: Any = None, chat_id: Any = None,
     """Edit the tapped card in place. Fall back to a new message if the edit fails."""
     markup = {"inline_keyboard": []} if reply_markup is None else reply_markup
     mid = _as_telegram_id(message_id)
+    if not mid:
+        ids = (flow or {}).get("telegram_message_ids") or []
+        mid = _as_telegram_id(ids[-1]) if ids else None
+    if chat_id is None:
+        chat_id = (flow or {}).get("telegram_chat_id")
     edited = bool(mid) and edit_telegram(text, message_id=mid, chat_id=chat_id, reply_markup=markup)
     if retire_others:
         _retire_other_cards(flow, mid, chat_id)
@@ -715,6 +727,9 @@ def humanize_intake_result(result: dict[str, Any]) -> dict[str, Any]:
     token = str(result.get("token") or "")
     raw_text = str(result.get("text") or "")
     if action == "ready":
+        if not result.get("workflow_run_id") and not result.get("development_chat_id"):
+            return {**result, "text": raw_text or "The ticket was created. Execution has not started.",
+                    "reply_markup": None}
         ctx = _intake_context(token) if token else {"client": "the client", "source": "unknown"}
         key = _flow_key("intake", token or result.get("ticket_id"))
         save_flow(key, kind="intake", level="operate", source=ctx.get("source"), client=ctx.get("client"),
@@ -724,19 +739,21 @@ def humanize_intake_result(result: dict[str, Any]) -> dict[str, Any]:
                                   "posted here as it moves along.", "reply_markup": None}
     if action == "no":
         return {**result, "text": "No problem, I've set that one aside.", "reply_markup": None}
+    if action == "add_prompt":
+        return {**result, "text": "Sure, what would you like me to add? Just reply with the note.",
+                "reply_markup": None}
     if action == "add":
         out = {**result, "text": "Got it, I've added that note. Tap Accept when you're happy for me to start."}
         if token:
             out["reply_markup"] = intake_card(token)["reply_markup"]
         return out
     if action == "ready_failed":
-        return {**result, "text": "I couldn't get that started just yet. It's still waiting, so you can tap "
-                                  "Accept again in a moment."}
+        return {**result, "text": raw_text or "I couldn't get that started just yet. It's still waiting."}
     if action == "scope_rejected":
-        return {**result, "text": "I held off on that one because it no longer matches the project it was "
-                                  "linked to. Nothing was started."}
+        return {**result, "text": raw_text or "The linked project no longer matches. Nothing was started.",
+                "reply_markup": None}
     if "already" in raw_text.lower():
-        return {**result, "text": "That one's already been taken care of."}
+        return result
     if "instruction" in raw_text.lower() or "add" in raw_text.lower():
         return {**result, "text": "Sure, what would you like me to add? Just reply with the note."}
     return {**result, "text": humanize(raw_text or "Got it.")}
@@ -1408,7 +1425,7 @@ def owner_whatsapp_jid(settings: dict[str, Any]) -> str:
 def _speak(text: str) -> bool:
     from distr.core.signals import speak_text_directly_event_queue
 
-    return bool(speak_text_directly_event_queue(text))
+    return bool(speak_text_directly_event_queue(text, source="background:outcome_flow"))
 
 
 def _whatsapp_to_owner(jid: str, text: str) -> bool:
@@ -2264,7 +2281,8 @@ def handle_telegram_text(text: str, *, chat_id: Any = None,
     if callback:
         kind, key, action = callback.groups()
         if kind == "ip":
-            return decide_proposal(key, action, chat_id=chat_id)
+            result = decide_proposal(key, action, chat_id=chat_id)
+            return {**result, **_reply_on_card(result["text"], message_id=telegram_message_id, chat_id=chat_id)}
         if kind == "pw":  # a Pi write proposal from chat (pi_write_proposals)
             from distr.core.incoming.telegram_updates import _recipient_id
 
@@ -2272,25 +2290,43 @@ def handle_telegram_text(text: str, *, chat_id: Any = None,
                 return {"text": "Review the proposal in your paired private Telegram chat. Nothing changed."}
             from distr.core.initiative.pi_write_proposals import decide
 
-            return decide(key, action, telegram_message_id=telegram_message_id, telegram_chat_id=chat_id)
-        return _handle_flow_action(key, action, telegram_message_id=telegram_message_id, telegram_chat_id=chat_id)
+            result = decide(key, action, telegram_message_id=telegram_message_id, telegram_chat_id=chat_id)
+            if result.get("suppress"):
+                return result
+            from distr.core.initiative.pi_write_proposals import get
+
+            rec = (get(int(key)) or {}) if str(key).isdigit() else {}
+            return {**result, **_reply_on_card(result["text"],
+                                              message_id=telegram_message_id or rec.get("telegram_message_id"),
+                                              chat_id=chat_id or rec.get("telegram_chat_id"))}
+        result = _handle_flow_action(key, action, telegram_message_id=telegram_message_id, telegram_chat_id=chat_id)
+        if result.get("suppress"):
+            return result
+        return {**result, **_reply_on_card(result["text"], message_id=telegram_message_id, chat_id=chat_id,
+                                          flow=get_flow(key), reply_markup=result.get("reply_markup"),
+                                          interaction_token=result.get("interaction_token"))}
     claimed = handle_pending_rework(raw, chat_id=chat_id, telegram_message_id=telegram_message_id, source="text")
     if claimed:
         return claimed
     # Only button presses: plain "yes"/"no" stay with their existing handlers.
     if raw.lower().startswith("wi:"):
-        settings = load_settings()
-        if current_level(settings) == "operate":
-            try:
-                from distr.core.kanban.whatsapp_intake_approval import handle_telegram_reply
+        try:
+            from distr.core.kanban.whatsapp_intake_approval import handle_telegram_reply
 
-                result = handle_telegram_reply(raw, chat_id=chat_id)
-            except Exception:
-                logger.warning("outcome_flow: intake reply failed", exc_info=True)
-                return None
-            if result:
-                return humanize_intake_result(result)
+            result = handle_telegram_reply(raw, chat_id=chat_id)
+        except Exception:
+            logger.warning("outcome_flow: intake reply failed", exc_info=True)
             return None
+        if result:
+            token = raw.split(":")[1]
+            key = _flow_key("intake", token)
+            if telegram_message_id:
+                record_card_message(key, telegram_message_id, chat_id)
+            result = humanize_intake_result(result)
+            return {**result, **_reply_on_card(result["text"], message_id=telegram_message_id,
+                                              chat_id=chat_id, flow=get_flow(key),
+                                              reply_markup=result.get("reply_markup"))}
+        return None
     if is_whatsapp_check_request(raw):
         return whatsapp_overview()
     if is_proposals_request(raw):

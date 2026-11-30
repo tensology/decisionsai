@@ -62,18 +62,42 @@ _STOP_AUTH_VALUE = re.compile(r"(?i)\bbearer\s+[^\s,;\"']+|\b(?:set-)?cookie\s*[
 _STOP_CONNECTION = re.compile(r"(?i)\b(?:postgres(?:ql)?|mysql|mssql|mongodb(?:\+srv)?|redis(?:s)?)(?:\+[\w.-]+)?://[^\s\"'<>]+")
 
 
-def redact_stop_report(value):
+_RULES: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S), "[REDACTED:private-key]"),
+    (re.compile(r"\b(sk|rk|pk)-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_\-]{16,}\b"), "[REDACTED:api-key]"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "[REDACTED:github-token]"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "[REDACTED:github-token]"),
+    (re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b"), "[REDACTED:slack-token]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED:aws-key]"),
+    (re.compile(r"\bAIza[0-9A-Za-z\-_]{30,}\b"), "[REDACTED:google-key]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"), "[REDACTED:jwt]"),
+    (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._\-~+/=]{12,}"), r"\1 [REDACTED]"),
+    (re.compile(r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|auth)\b(\s*[:=]\s*|\s+is\s+)(['\"]?)[^\s'\"]{4,}\3"),
+     r"\1\2\3[REDACTED]\3"),
+    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s:/@]+:[^\s@/]+@"), r"\1[REDACTED]@"),
+    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED:email]"),
+    (re.compile(r"\b(?:\d[ -]?){13,19}\b"), "[REDACTED:number]"),
+    (re.compile(r"(?<!\w)\+?\d{1,3}[ -]?\(?\d{2,3}\)?[ -]?\d{3}[ -]?\d{4}\b"), "[REDACTED:phone]"),
+    (re.compile(r"\b[A-Fa-f0-9]{40,}\b"), "[REDACTED:hex]"),
+    (re.compile(r"\b[A-Za-z0-9+/_\-]{48,}={0,2}(?![A-Za-z0-9])"), "[REDACTED:blob]"),
+]
+
+
+def redact_stop_report(value, *, personal_data=False):
     """Apply the stop report's field rule at the source, before storage or delivery."""
     if isinstance(value, dict):
         return {
             key: "[REDACTED]" if _STOP_SECRET_FIELD.search(str(key)) or key in {"args", "arguments"}
-            else redact_stop_report(item)
+            else redact_stop_report(item, personal_data=personal_data)
             for key, item in value.items()
         }
     if isinstance(value, (list, tuple)):
-        return [redact_stop_report(item) for item in value]
+        return [redact_stop_report(item, personal_data=personal_data) for item in value]
     if not isinstance(value, str):
         return value
+    if personal_data:
+        for pattern, replacement in _RULES:
+            value = pattern.sub(replacement, value)
     value = _STOP_CONNECTION.sub("[REDACTED]", value)
     value = _STOP_AUTH_VALUE.sub("[REDACTED]", value)
     value = _STOP_QUERY.sub(

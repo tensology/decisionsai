@@ -499,6 +499,12 @@ def assert_run_terminal(
         run = session.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).one()
         assert run.status == expect_status, f"expected {expect_status}, got {run.status}"
         run_data = json.loads(run.run_data or "{}")
+        if expect_status == "failed":
+            # Spec 04 lines 48-51 and 166: synthetic worker claims cannot replace canonical G1 evidence.
+            assert run_data["terminal_warning"] == (
+                "Independent verification stopped this run at G1: "
+                "Implementation close-out requires a canonical evidence packet."
+            )
         events = (
             session.query(OrchestratorEvent)
             .filter(OrchestratorEvent.run_id == run_id)
@@ -576,7 +582,7 @@ def start_preset_run(
             terminal = assert_run_terminal(
                 factory,
                 run_id,
-                expect_status="completed",
+                expect_status="failed",
                 ticket_id=ids["ticket_id"],
             )
 

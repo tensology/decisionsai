@@ -2,7 +2,7 @@ import sqlite3
 import json
 import os
 
-db_path = 'db/settings.db'
+db_path = os.path.join(os.environ['DECISIONS_DB_DIR'], 'settings.db')
 
 if not os.path.exists(db_path):
     print(f"Database not found at {db_path}")

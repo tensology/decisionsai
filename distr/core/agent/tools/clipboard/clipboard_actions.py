@@ -158,6 +158,28 @@ def is_selection_read_request(text: str) -> bool:
     return bool(_SELECTION_READ.match(raw))
 
 
+def is_selection_snippet_request(text: str) -> bool:
+    return bool(re.fullmatch(
+        r"(?:snippet from what['’]s selected|make (?:this|that|the selection) a snippet|"
+        r"turn (?:this|that|the selection|the clipboard) into a snippet|"
+        r"save (?:this|the selection) as a snippet)[.!?]*",
+        str(text or "").strip(), re.IGNORECASE,
+    ))
+
+
+def save_selection_snippet() -> str:
+    from distr.core.agent.tools.system.agent_workspace_tools import snippets_op
+
+    text = get_selected_text_for_reading()
+    if not text or not text.strip():
+        return "There's no selected text to save."
+    title = " ".join(text.split()[:6])
+    result = snippets_op("create", title=title, text=text)
+    if not result.startswith("Created snippet "):
+        return result
+    return f"Saved a snippet: {title}."
+
+
 def _ax_copy_attribute(element, attribute: str):
     """Return an AX attribute value, tolerating pyobjc calling conventions."""
     from ApplicationServices import AXUIElementCopyAttributeValue
@@ -490,6 +512,8 @@ class ClipboardActionTool(BaseTool):
                 elif is_existing_clipboard_request(text or text_lower):
                     action = "read_clipboard"
                     logger.info("Detected: read_clipboard")
+                elif is_selection_snippet_request(text or text_lower):
+                    action = "snippet"
                 elif is_selection_read_request(text or text_lower):
                     action = "read"
                     logger.info("Detected: read selection")
@@ -530,6 +554,9 @@ class ClipboardActionTool(BaseTool):
             if action == "read" and is_existing_clipboard_request(request_text):
                 action = "read_clipboard"
                 logger.info("Coerced read -> read_clipboard for existing-clipboard request")
+
+            if action == "snippet":
+                return save_selection_snippet()
 
             if action in ("set", "write"):
                 content = kwargs.get("content") or kwargs.get("clipboard_text") or kwargs.get("value") or ""

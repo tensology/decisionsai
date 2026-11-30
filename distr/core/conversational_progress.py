@@ -186,16 +186,13 @@ def verification_sentence(verification: Mapping[str, Any] | None) -> str:
     if status == "unknown" and unknown:
         return ("I couldn't read a clear pass or fail from the checks that ran, "
                 "so they need to run again in a form that reports a real result")
-    if status == "incomplete" and missing:
+    if status in {"incomplete", "not_run", "skipped"} and missing:
         return f"the {' and '.join(missing[:2])} check hasn't run and passed yet"
     if status in {"not_run", "skipped"}:
         why = str(report.get("skipped_reason") or "").strip()
         if why:
             return why[0].lower() + why[1:].rstrip(".")
-        return (
-            "checks were skipped because none applied in this project "
-            "(no test or build tooling ran, and the browser check is off or unused)"
-        )
+        return "no checks were required for this request, and no checks ran"
     return "none of the checks I can track have run and passed yet"
 
 

@@ -172,10 +172,14 @@ def test_harness_proves_worker_handoff_human_pause_and_scheduled_action_lifecycl
     active_after_terminal = client.get(f"/api/workflows/{workflow_id}/active-run")
     assert active_after_terminal.status_code == 200
     terminal_body = active_after_terminal.json()
-    assert terminal_body["status"] == "running"
-    assert terminal_body["human_intervention_state"] == "resolved"
-    assert terminal_body["latest_backend_handoff"]["state"] == "completed"
-    assert terminal_body["next_action"] == "continue"
+    # The completion callback finishes this single-step run, so it is no longer active.
+    assert terminal_body["active"] is False
+    with _session_ctx(factory) as db:
+        finished = db.get(AutoWorkflowRun, run_id)
+        assert finished.status == "completed"
+        terminal_data = json.loads(finished.run_data)
+    assert terminal_data["human_intervention_state"] == "resolved"
+    assert terminal_data["latest_backend_handoff"]["state"] == "completed"
 
     preview = client.post(
         "/api/workflows/scheduled-actions/preview",

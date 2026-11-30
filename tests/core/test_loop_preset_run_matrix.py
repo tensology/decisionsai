@@ -76,7 +76,7 @@ def test_preset_runs_and_exits(matrix_factory, tmp_path, preset_slug):
     contract = contracts[preset_slug]
     run_data = result["terminal"]["run_data"]
     assert run_data.get("loop_contract", {}).get("max_iterations") == contract["max_iterations"]
-    assert result["terminal"]["run"].status == "completed"
+    assert result["terminal"]["run"].status == "failed"  # Spec 04 G1: no canonical packet in this fixture.
 
 
 @pytest.mark.parametrize(
@@ -94,5 +94,5 @@ def test_development_handoff_retains_loop_context(matrix_factory, tmp_path):
         DEVELOPMENT_SLUG,
         timeout=120.0,
     )
-    assert result["terminal"]["run"].status == "completed"
+    assert result["terminal"]["run"].status == "failed"  # Spec 04 G1: no canonical packet in this fixture.
     assert result["loop_context_seen"] is True

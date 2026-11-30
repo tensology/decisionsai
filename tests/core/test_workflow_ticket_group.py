@@ -22,6 +22,14 @@ def _session_for_workflow(run_settings):
     return get_session
 
 
+@pytest.fixture(autouse=True)
+def _validated_packet_for_transport_fixture(monkeypatch):
+    # Spec 04 G5 now replays at the lane boundary; these tests cover post-check transport.
+    monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", lambda *args, **kwargs: None)
+    monkeypatch.setattr("distr.core.kanban.validation.inspect_ticket_validation",
+                        lambda *args, **kwargs: {"state": "ready_for_qa", "stopped_at": "G6", "reason": ""})
+
+
 @pytest.mark.parametrize("interruption", ["before_handoff", "after_admission", "moved", "moved_at_admission"])
 def test_restart_finishes_committed_queue_handoff_without_replaying_delivery(tmp_path, monkeypatch, interruption):
     from sqlalchemy import create_engine
@@ -298,6 +306,9 @@ def test_stale_implicit_queue_selection_cannot_launch(tmp_path, monkeypatch, cha
         db.flush()
         current = KanbanTicket(title="Completed", lane_id=lane.id, linked_workflow_id=workflow.id)
         ticket = KanbanTicket(title="Selected", lane_id=lane.id, linked_workflow_id=workflow.id)
+        from distr.core.work_intake.service import record_ticket_request
+        for selected in (current, ticket):
+            record_ticket_request(selected, "Implement the selected workflow ticket.", "synthetic-group-turn")
         db.add_all([current, ticket])
         db.flush()
         predecessor = AutoWorkflowRun(workflow_id=workflow.id, ticket_id=current.id,
@@ -378,6 +389,9 @@ def test_explicit_group_successor_keeps_selection_scope(tmp_path, monkeypatch, c
         db.flush()
         first = KanbanTicket(title="First ticket", lane_id=first_lane.id, linked_workflow_id=workflow.id)
         second = KanbanTicket(title="Second ticket", lane_id=second_lane.id, linked_workflow_id=workflow.id)
+        from distr.core.work_intake.service import record_ticket_request
+        for selected in (first, second):
+            record_ticket_request(selected, "Implement the selected workflow ticket.", "synthetic-group-turn")
         db.add_all([first, second])
 
     canonical_dispatch = work_dispatch.dispatch_work_item

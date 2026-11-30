@@ -42,7 +42,7 @@ _EXECUTE_RE = re.compile(
 _TICKET_RE = re.compile(
     r"\b(?:create|make|add|open|log|raise)\s+"
     r"(?:an?\s+)?(?:new\s+)?(?:(?:urgent|high|medium|low|priority)\s+){0,2}"
-    r"(?:ticket|task|work item)\b|\b(?:ticket|task)\s*:\s*",
+    r"(?:(?:jira|trello|kanban)\s+)?(?:tickets?|tasks?|work items?)\b|\b(?:ticket|task)\s*:\s*",
     re.I,
 )
 _UPDATE_RE = re.compile(r"\b(update|edit|change|append|add to)\b.{0,20}\b(ticket|task)\s*#?(\d+)\b", re.I | re.S)
@@ -53,7 +53,7 @@ _DEVELOPMENT_THREAD_RE = re.compile(
 )
 _WORK_VERB = (
     r"(?:make|change|fix|repair|patch|update|add|remove|rename|replace|run|execute|"
-    r"build|implement|design|perform|assess|analyse|analyze|refactor|test|validate|verify|"
+    r"build|implement|create|write|swap|design|perform|assess|analyse|analyze|refactor|test|validate|verify|"
     r"audit|review|inspect|investigate|redesign|copy|migrate|integrate|deploy|"
     r"launch|ship|release|start|troubleshoot|debug)"
 )
@@ -63,6 +63,7 @@ _PROJECT_WORK_RE = re.compile(
     + _WORK_VERB + r"\b",
     re.I,
 )
+_START_TICKET_RE = re.compile(r"^(?:please\s+|now\s+)?(?:run|start|execute|go\s+(?:on|ahead\s+on))\s+(.+)", re.I)
 # Work phrased as an idiom, symptom, or "<Project>: <verb>" rather than a
 # leading verb. These must route exactly like "Fix X".
 _WORK_INTENT_ANY_RE = re.compile(
@@ -154,6 +155,176 @@ def _has_work_intent(value: str) -> bool:
         or _COLON_WORK_RE.search(text)
         or _REQUEST_WORK_RE.search(text)
     )
+
+
+def request_precondition_error(quote, turn_id) -> str | None:
+    """Creation and execution share the same original-request boundary."""
+    text = str(quote or "")
+    if not text.strip() or not str(turn_id or "").strip():
+        return "The original request quote and its turn id are required."
+    if (_NOT_A_REQUEST_RE.search(text) or _HYPOTHETICAL_RE.search(text)
+            or (_CASUAL_CHAT_RE.search(text) and not _REQUEST_WORK_RE.search(text))
+            or not (_has_work_intent(text) or _TICKET_RE.search(text) or _EXECUTE_RE.search(text)
+                    or _START_TICKET_RE.search(text))):
+        return "Is this a request to do the work? Commentary, questions and hypotheticals cannot create or start a ticket."
+    return None
+
+
+def current_request_source(chat_id=None, *, session=None) -> dict[str, Any]:
+    from distr.core.chat_approvals import current_chat_id
+    from distr.core.chat_turns import _root_and_turn
+    from distr.core.db import Chat
+
+    chat_id = chat_id or current_chat_id()
+    if session is None:
+        with get_session() as db:
+            return current_request_source(chat_id, session=db)
+    root_id, turn_id = _root_and_turn(session, int(chat_id)) if chat_id else (None, None)
+    if not turn_id:
+        return {}
+    turn = session.get(Chat, int(turn_id))
+    return ({"source_request_quote": turn.input, "source_turn_id": turn.id}
+            if turn and turn.input and not turn.is_hidden
+            and (turn.parent_id == root_id or turn.id == root_id) else {})
+
+
+def _request_notes(ticket) -> dict[str, Any]:
+    try:
+        notes = json.loads(ticket.context_notes or "{}")
+        if isinstance(notes, dict):
+            return notes
+    except (ValueError, TypeError):
+        pass
+    return {"notes": ticket.context_notes or ""}
+
+
+def ticket_request_source(ticket) -> dict[str, Any]:
+    return dict(_request_notes(ticket).get("source_request") or {})
+
+
+def record_ticket_request(ticket, quote, turn_id) -> None:
+    error = request_precondition_error(quote, turn_id)
+    if error:
+        raise ValueError(error)
+    notes = _request_notes(ticket)
+    notes["source_request"] = {"source_request_quote": quote, "source_turn_id": turn_id}
+    ticket.context_notes = json.dumps(notes, ensure_ascii=False)
+
+
+def record_ui_ticket_request(ticket, route: str) -> None:
+    """Only human HTTP handlers call this, never the agent creation API."""
+    from datetime import datetime, timezone
+    notes = _request_notes(ticket)
+    source = ticket_request_source(ticket)
+    if source and ((source.get("origin") == "ui" and source.get("source_request_quote")
+                    and str(source.get("source_turn_id", "")).startswith("ui:"))
+                   or not request_precondition_error(source.get("source_request_quote"), source.get("source_turn_id"))):
+        return
+    notes["source_request"] = {
+        "source_request_quote": f"{ticket.title}\n{ticket.description or ''}",
+        "source_turn_id": f"ui:{route}:{datetime.now(timezone.utc).isoformat()}",
+        "origin": "ui",
+    }
+    ticket.context_notes = json.dumps(notes, ensure_ascii=False)
+    if ticket.id is not None:
+        from sqlalchemy.orm.attributes import flag_modified
+        flag_modified(ticket, "modified_date")
+
+
+def _record_human_ticket_start(db, ticket, *, chat_id=None, turn_id=None) -> bool:
+    from distr.core.db import Chat
+    if turn_id is not None:
+        turn = db.get(Chat, int(turn_id))
+        source = ({"source_request_quote": turn.input, "source_turn_id": turn.id}
+                  if turn and turn.input and not turn.is_hidden and chat_id
+                  and (turn.parent_id == int(chat_id) or turn.id == int(chat_id)) else {})
+    else:
+        source = current_request_source(chat_id, session=db) if chat_id else {}
+    from distr.core.human_engagement import remote_user_reply_text
+    quote = str(source.get("source_request_quote") or "")
+    if quote.startswith(("[Remote reply context]\n", "[Conversation reference]\n")):
+        quote = remote_user_reply_text(quote)
+    start = _START_TICKET_RE.search(quote.strip())
+    if not start or request_precondition_error(quote, source.get("source_turn_id")):
+        return False
+    target = start.group(1)
+    numbers = re.findall(r"\b\d+\b", target)
+    title_words = set(re.findall(r"\w+", str(ticket.title).lower())) - {"the", "a", "ticket", "task"}
+    if not ((numbers and str(ticket.id) in numbers)
+            or (not numbers and len(title_words & set(re.findall(r"\w+", target.lower()))) >= min(2, len(title_words))
+                and title_words)):
+        return False
+    record_ticket_request(ticket, quote, source["source_turn_id"])
+    from sqlalchemy.orm.attributes import flag_modified
+    flag_modified(ticket, "modified_date")
+    db.commit()
+    return True
+
+
+def release_ticket_dispatch(db, ticket_id, dispatch_owner) -> None:
+    """Only startup failure by the owner may release its unused dispatch claim."""
+    ticket = db.get(KanbanTicket, int(ticket_id))
+    if ticket is None:
+        return
+    notes = _request_notes(ticket)
+    if (notes.get("dispatch") or {}).get("owner") == dispatch_owner:
+        notes.pop("dispatch", None)
+        ticket.context_notes = json.dumps(notes, ensure_ascii=False)
+        from sqlalchemy.orm.attributes import flag_modified
+        # Dispatch bookkeeping must not invalidate the approved ticket's freshness.
+        flag_modified(ticket, "modified_date")
+        db.commit()
+
+
+def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_owner=None,
+                                        chat_id=None, turn_id=None) -> str | dict | None:
+    """Check the request and claim one durable dispatch identity at the execution boundary."""
+    if claim and db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    ticket = db.get(KanbanTicket, int(ticket_id))
+    if ticket is None:
+        return "The requested ticket no longer exists."
+    source = ticket_request_source(ticket)
+    if not source:
+        if not _record_human_ticket_start(db, ticket, chat_id=chat_id, turn_id=turn_id):
+            return {"status": "queued", "waiting_for": "paul_go", "ticket_id": int(ticket.id),
+                    "message": f"Queued, waiting on Paul's go for ticket #{ticket.id}."}
+        source = ticket_request_source(ticket)
+    error = (None if source.get("origin") == "ui" and source.get("source_request_quote")
+             and str(source.get("source_turn_id", "")).startswith("ui:")
+             else request_precondition_error(source.get("source_request_quote"), source.get("source_turn_id")))
+    if error:
+        return error
+    lane = db.get(KanbanLane, ticket.lane_id) if ticket.lane_id else None
+    board = db.get(KanbanBoard, lane.board_id) if lane else None
+    from distr.core.kanban.lane_history import is_complete_lane_name
+    from distr.core.initiative.approval_notice import CLOSED_LANE_WORDS, CLOSED_WORKFLOW_STATES
+    closed_lane = lane and (is_complete_lane_name(lane.name)
+                           or any(word in str(lane.name or "").lower() for word in CLOSED_LANE_WORDS))
+    if (closed_lane or (board and board.archived) or ticket.merged_into_ticket_id
+            or str(ticket.workflow_status or "").lower() in CLOSED_WORKFLOW_STATES):
+        return "The ticket is closed, deprecated or archived."
+    notes = _request_notes(ticket)
+    from distr.core.db.projects import Project
+    from distr.core.workflow.pmc_contract import is_pmc_project, require_single_execution
+    project_id = ticket.linked_project_id or (board.default_project_id if board else None)
+    project = db.get(Project, project_id) if project_id else None
+    if project and is_pmc_project(project.name, project.folder_location):
+        error = require_single_execution(db, ticket, project_id)
+        if error:
+            return error
+    identity = notes.get("dispatch") or {}
+    if identity and (not dispatch_owner or identity.get("owner") != str(dispatch_owner)):
+        return f"Ticket #{ticket.id} has already been dispatched ({identity.get('key')})."
+    if claim and not identity:
+        if not dispatch_owner:
+            return "A dispatch owner is required before execution."
+        notes["dispatch"] = {"key": f"pi-write-dispatch-{ticket.id}", "owner": str(dispatch_owner or "")}
+        ticket.context_notes = json.dumps(notes, ensure_ascii=False)
+        from sqlalchemy.orm.attributes import flag_modified
+        flag_modified(ticket, "modified_date")
+        db.flush()
+    return None
 _BATCH_TICKETS_RE = re.compile(
     r"\b(?:create|make|open|add)?\s*(?:separate|individual|multiple)\s+"
     r"(?:tickets|tasks|work items)\s+(?:for|:)\s+(?P<items>.+?)"
@@ -419,9 +590,16 @@ class OrchestratorIntakeService:
         update = _UPDATE_RE.search(value)
         if update:
             return WorkIntakeDecision(WorkIntakeAction.UPDATE_TICKET, "Explicit ticket update command", diagnostics={"ticket_id": int(update.group(3))})
+        existing_start = _START_TICKET_RE.fullmatch(value)
+        if existing_start and re.fullmatch(r"(?:ticket|task)\s*#?\d+[.!]?", existing_start.group(1), re.I):
+            return WorkIntakeDecision(
+                WorkIntakeAction.ANSWER_DIRECTLY,
+                "Existing ticket start belongs to the agent and its stored human-turn execution gate",
+            )
         if _EXECUTE_RE.search(value):
             return WorkIntakeDecision(WorkIntakeAction.RUN_WORKFLOW, "Explicit request to execute work through a workflow")
-        if _TICKET_RE.search(value):
+        ticket_request = _TICKET_RE.search(value)
+        if ticket_request and not _has_work_intent(value[:ticket_request.start()]):
             return WorkIntakeDecision(WorkIntakeAction.CREATE_TICKET, "Explicit request to create a durable work item")
         project_scope = bool(
             str(intake.project_hint or "").strip()
@@ -819,53 +997,27 @@ class OrchestratorIntakeService:
         require_workflow: bool = False,
     ) -> tuple[KanbanBoard, KanbanLane, Project | None, AutoWorkflow | None]:
         with get_session() as session:
-            request_text = intake.text.lower()
-            projects = session.query(Project).filter(Project.deleted_at.is_(None)).all()
-            project = None
-            project_hint = str(
-                intake.project_hint
-                or (intake.metadata or {}).get("project_id")
-                or (intake.metadata or {}).get("active_project_id")
-                or (intake.metadata or {}).get("project_name")
-                or ""
-            ).strip()
-            if project_hint.isdigit():
-                project = session.query(Project).filter(Project.deleted_at.is_(None), Project.id == int(project_hint)).first()
-            elif project_hint:
-                project = session.query(Project).filter(Project.deleted_at.is_(None), Project.name.ilike(f"%{project_hint}%")).first()
+            from distr.core.project_routing import infer_ticket_project
+            metadata = intake.metadata or {}
+            source_chat = metadata.get("chat_id") or metadata.get("source_chat_id")
+            routing = infer_ticket_project(session, intake.text,
+                explicit=intake.project_hint or metadata.get("linked_project_id") or metadata.get("project_name") or metadata.get("project_id"),
+                repo_path=metadata.get("repo_path"), source_chat_id=source_chat,
+                current_project_id=metadata.get("active_project_id"))
+            metadata["project_routing"] = routing
+            intake.metadata = metadata
+            project = session.get(Project, routing["project_id"]) if routing["project_id"] else None
             channel = intake.source.value == "telegram"
-            if project is None and request_text:
-                named = _named_projects(request_text, projects)
-                exact_projects = [row for row in projects if row.name and row.name.lower() in request_text]
-                if len(named) > 1:
-                    # Never pick one of several named projects silently.
-                    raise ScopeNeedsInfo(
-                        "That could be more than one project, so I didn't guess. Which one: "
-                        + " or ".join(row.name for row in named) + "?"
-                    )
-                if named:
-                    project = named[0]
-                elif len(exact_projects) == 1:
-                    project = exact_projects[0]
-                else:
-                    request_tokens = _scope_tokens(request_text)
-                    scored = [
-                        (len(request_tokens & _scope_tokens(row.name)), row)
-                        for row in projects
-                    ]
-                    scored = [item for item in scored if item[0] > 0]
-                    scored.sort(key=lambda item: item[0], reverse=True)
-                    if scored and (len(scored) == 1 or scored[0][0] > scored[1][0]):
-                        project = scored[0][1]
-            if project is None and not channel:
-                # The desktop's active project is context the user can see. A
-                # Telegram message has no such context, so it must name the project.
-                active_projects = [row for row in projects if bool(row.in_use)]
-                if len(active_projects) == 1:
-                    project = active_projects[0]
+            explicit_scope = (intake.board_hint or intake.project_hint or metadata.get("active_project_id")
+                              or metadata.get("linked_project_id") or metadata.get("project_id") or metadata.get("project_name"))
+            if channel and routing["project_id"] is not None and routing["low_confidence"] and not explicit_scope:
+                named = _named_projects(intake.text, session.query(Project).filter(Project.deleted_at.is_(None)).all())
+                options = ", ".join(project.name for project in named)
+                raise ScopeNeedsInfo("Which project is this for? I didn't want to guess."
+                                     + (f" Options: {options}." if options else " Please name the project."))
 
             board = None
-            hint = str(intake.board_hint or "").strip()
+            hint = str(intake.board_hint or metadata.get("linked_board_id") or "").strip()
             if hint.isdigit():
                 board = session.query(KanbanBoard).filter(KanbanBoard.id == int(hint)).first()
             elif hint:
@@ -930,7 +1082,7 @@ class OrchestratorIntakeService:
                     # require it: a missing default is supplied by weight-class
                     # routing below instead of blocking the ticket.
                     candidates = [row for row in candidates if row.default_workflow_id] or candidates
-                active = [row for row in candidates if bool(row.in_use)] if not channel else []
+                active = [row for row in candidates if row.default_project_id == routing["project_id"]] if not channel else []
                 if len(active) == 1:
                     board = active[0]
                 elif len(candidates) == 1:
@@ -995,9 +1147,9 @@ class OrchestratorIntakeService:
                         .filter(AutoWorkflow.id == int(routed_id))
                         .first()
                     )
-            if require_workflow and workflow is None and not channel:
-                # Telegram work without a linked workflow runs directly in the
-                # project's Development thread instead (see _start_development_thread).
+            if require_workflow and workflow is None and not channel and project is None:
+                # Known projects use the existing Development-thread fallback;
+                # a missing workflow does not make their board unknown.
                 alternatives = (
                     session.query(KanbanBoard)
                     .filter(
@@ -1028,6 +1180,10 @@ class OrchestratorIntakeService:
             return board, lane, project, workflow
 
     def _create_ticket(self, intake: WorkIntake, decision: WorkIntakeDecision) -> None:
+        source_turn_id = intake.metadata.get("source_turn_id") or intake.source_message_id
+        error = request_precondition_error(intake.text, source_turn_id)
+        if error:
+            raise ScopeNeedsInfo(error)
         board, lane, project, workflow = self._resolve_scope(
             intake,
             require_workflow=decision.action == WorkIntakeAction.RUN_WORKFLOW,
@@ -1082,10 +1238,12 @@ class OrchestratorIntakeService:
                 source_label=intake.source.value.replace("_", " ").title(),
             )
             session.add(ticket)
+            record_ticket_request(ticket, intake.text, source_turn_id)
             session.flush()
             decision.ticket_id = ticket.id
             decision.board_id = board.id
             decision.project_id = ticket.linked_project_id
+            decision.diagnostics["project_routing"] = (intake.metadata or {}).get("project_routing", {})
             decision.workflow_id = ticket.linked_workflow_id
         try:
             from distr.core.orchestrator import emit_channel_intake_event
@@ -1133,6 +1291,9 @@ class OrchestratorIntakeService:
         if about:
             decision.response_text += f"\n\n{about[0].upper()}{about[1:]}."
         decision.response_text += "\n\nI'll get started on it and tell you how it goes."
+        routing = decision.diagnostics.get("project_routing") or {}
+        if routing.get("flagged"):
+            decision.response_text += "\n" + routing["warning"]
 
     @staticmethod
     def _should_stage_whatsapp_intake_approval(
@@ -1343,7 +1504,7 @@ class OrchestratorIntakeService:
         command = str(decision.diagnostics["command"])
         if command in {"stop", "cancel"}:
             from distr.core.workflow.dispatcher import cancel_run
-            ok = bool(cancel_run(run_id))
+            ok = bool(cancel_run(run_id, cancel_source="operator"))
         else:
             from distr.core.workflow.service import apply_run_harness_steer
             result = apply_run_harness_steer(run_id, intake.text, source=intake.source.value)
@@ -1677,7 +1838,7 @@ class OrchestratorIntakeService:
             if clean_action in {"stop", "cancel"} and run_id:
                 from distr.core.workflow.dispatcher import cancel_run
 
-                result["cancelled"] = bool(cancel_run(int(run_id)))
+                result["cancelled"] = bool(cancel_run(int(run_id), cancel_source="operator"))
                 row.status = "resolved"
                 payload["needs_attention"] = False
                 payload["resolved_action"] = clean_action

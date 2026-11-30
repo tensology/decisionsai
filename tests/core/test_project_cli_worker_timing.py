@@ -70,7 +70,7 @@ def test_remote_models_do_not_receive_local_cold_start_multiplier():
         model_loaded=False,
     )
 
-    assert policy.timeout_seconds == 900
+    assert policy.timeout_seconds == 300
     assert "cloud/remote" in policy.rationale
 
 

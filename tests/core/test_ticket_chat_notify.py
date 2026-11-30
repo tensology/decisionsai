@@ -33,7 +33,8 @@ def test_automated_lane_move_publishes_source_notices_after_commit(tmp_path, mon
         lane = KanbanLane(board_id=board.id, name="Backlog", position=0)
         db.add(lane)
         db.flush()
-        ticket = KanbanTicket(lane_id=lane.id, title="Fix checkout", source_chat_id=root.id)
+        ticket = KanbanTicket(lane_id=lane.id, title="Review checkout status", source_chat_id=root.id,
+                              context_notes='{"contract": {"read_only": true}}')
         db.add(ticket)
         db.flush()
         ticket_id, root_id = ticket.id, root.id
@@ -43,7 +44,7 @@ def test_automated_lane_move_publishes_source_notices_after_commit(tmp_path, mon
             return [row.response for row in observer.query(Chat).filter_by(parent_id=root_id).order_by(Chat.id)]
 
     with sessions() as db:
-        db.get(KanbanTicket, ticket_id).description = "Updated delivery brief"
+        db.get(KanbanTicket, ticket_id).description = "Updated read-only review brief"
         db.flush()
         nested = db.begin_nested() if savepoint else None
         assert move_ticket_to_delivery_lane(db, ticket_id, "In Progress")

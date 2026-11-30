@@ -9,7 +9,28 @@ Cost: a few ``sys.modules`` assignments once per pytest process (negligible).
 from __future__ import annotations
 
 import os
+# Set before native imports; launch with scripts/run_tests.sh to unify dyld loads.
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("KMP_INIT_AT_FORK", "FALSE")
+# Tests must never initialize Cocoa, even if the parent selected that plugin.
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+import multiprocessing
+if __import__("sys").platform == "darwin":
+    multiprocessing.set_start_method("spawn", force=True)
+
 import sys
+import sysconfig
+from pathlib import Path
+if sys.platform == "darwin":
+    _omp_dir = Path(sysconfig.get_path("platlib")) / "sklearn" / ".dylibs"
+    if (_omp_dir / "libomp.dylib").is_file():
+        # Child interpreters must also select one runtime before native imports.
+        _dyld_paths = os.environ.get("DYLD_LIBRARY_PATH", "").split(os.pathsep)
+        os.environ["DYLD_LIBRARY_PATH"] = os.pathsep.join(
+            [str(_omp_dir), *(p for p in _dyld_paths if p and p != str(_omp_dir))]
+        )
 import tempfile
 import types
 from unittest.mock import MagicMock
@@ -23,18 +44,117 @@ if not ((3, 12, 8) <= tuple(sys.version_info[:3]) < (3, 13, 0)):
         returncode=4,
     )
 
-os.environ.setdefault("DECISIONS_DB_DIR", tempfile.mkdtemp(prefix="decisions-test-db-"))
+class _LiveStorageGuard:
+    """Audit before Python file/SQLite access, including already-imported aliases."""
+
+    def __init__(self, database, home_data):
+        self.database = os.path.realpath(database)
+        self.home_data = os.path.realpath(home_data)
+        self.violations = []
+        self.enabled = True
+
+    def check(self, value):
+        if not isinstance(value, (str, bytes, os.PathLike)):
+            return
+        value = os.fsdecode(value)
+        if value.startswith("file:"):
+            from urllib.parse import unquote, urlsplit
+
+            value = unquote(urlsplit(value).path)
+        path = os.path.realpath(os.path.expanduser(value))
+        if (
+            path == self.database
+            or path.startswith(self.database + "-")  # SQLite WAL/SHM/journal
+            or path == self.home_data
+            or path.startswith(self.home_data + os.sep)
+        ):
+            message = f"Test attempted live Decisions storage access: {path}"
+            self.violations.append(message)
+            pytest.fail(message, pytrace=False)
+
+    def __call__(self, event, args):
+        if not self.enabled:
+            return
+        if event in {
+            "open", "sqlite3.connect", "os.listdir", "os.scandir", "os.mkdir",
+            "os.remove", "os.rmdir", "os.chmod", "os.chown", "os.truncate",
+            "os.utime", "os.chdir",
+        }:
+            self.check(args[0])
+        elif event in {"os.rename", "os.link"}:
+            self.check(args[0])
+            self.check(args[1])
+        elif event == "os.symlink":
+            self.check(args[1])
+        elif event == "subprocess.Popen":
+            env = args[3] if args[3] is not None else os.environ
+            if env.get("HOME"):
+                self.check(os.path.join(env["HOME"], ".decisions"))
+            if env.get("DECISIONS_DB_DIR"):
+                self.check(os.path.join(env["DECISIONS_DB_DIR"], "settings.db"))
+            if isinstance(args[1], (list, tuple)):
+                for argument in args[1]:
+                    self.check(argument)
+
+    def authorize_sqlite(self, action, filename, *unused):
+        # ATTACH opens files inside SQLite without a Python `open` event.
+        import sqlite3
+
+        if self.enabled and action == sqlite3.SQLITE_ATTACH:
+            if filename is None:
+                self.violations.append("Test attempted SQLite ATTACH with an unresolved storage path")
+                return sqlite3.SQLITE_DENY
+            try:
+                self.check(filename)
+            except pytest.fail.Exception:
+                return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+
+# Install during conftest import, before collection can import application code.
+# Protect Paul's home even when the launcher already redirected HOME.
+_live_storage_guard = _LiveStorageGuard(
+    Path(__file__).resolve().parents[1] / "db" / "settings.db",
+    "/Users/paul/.decisions",
+)
+sys.addaudithook(_live_storage_guard)
+# shortcut: child processes inherit temporary paths, not Python audit hooks;
+# commands that hardcode storage internally still need OS-level isolation.
+
+import sqlite3
+
+_sqlite_connect = sqlite3.connect
+
+
+def _guarded_sqlite_connect(*args, **kwargs):
+    connection = _sqlite_connect(*args, **kwargs)
+    connection.set_authorizer(_live_storage_guard.authorize_sqlite)
+    return connection
+
+
+sqlite3.connect = sqlite3.dbapi2.connect = _guarded_sqlite_connect
+
+_test_directory = tempfile.TemporaryDirectory(prefix="decisions-tests-")
+for _test_subdir in ("db", "data", "home", "models", "evidence", "logs", "token"):
+    os.makedirs(os.path.join(_test_directory.name, _test_subdir))
+# Inherited launcher settings must not select production. Set before paths/db
+# imports cache their constants and construct the shared SQLAlchemy engine.
+for _variable, _subdir in {
+    "HOME": "home", "DECISIONS_DB_DIR": "db", "DECISIONS_DATA_DIR": "data",
+    "DECISIONS_MODELS_DIR": "models", "DECISIONS_EVIDENCE_DIR": "evidence",
+    "DECISIONS_SECRETS_DIR": "data/secrets", "DECISIONS_TMP_DIR": "data/tmp",
+    "DECISIONS_RECORDINGS_DIR": "data/recordings",
+}.items():
+    os.environ[_variable] = os.path.join(_test_directory.name, _subdir)
 # Agent restart/death log must never hit ~/.decisions/logs from tests.
-os.environ.setdefault(
-    "DECISIONS_AGENT_RESTART_LOG",
-    os.path.join(tempfile.mkdtemp(prefix="decisions-test-logs-"), "agent_death.log"),
+os.environ["DECISIONS_AGENT_RESTART_LOG"] = os.path.join(
+    _test_directory.name, "logs", "agent_death.log",
 )
 # Lifecycle jsonl is a separate path; isolate it the same way.
-os.environ.setdefault(
-    "DECISIONS_LIFECYCLE_LOG",
-    os.path.join(tempfile.mkdtemp(prefix="decisions-test-logs-"), "runtime_lifecycle.jsonl"),
+os.environ["DECISIONS_LIFECYCLE_LOG"] = os.path.join(
+    _test_directory.name, "logs", "runtime_lifecycle.jsonl",
 )
-os.environ.setdefault("DECISIONS_TEST_MODE", "1")
+os.environ["DECISIONS_TEST_MODE"] = "1"
 # If runtime_lifecycle was already imported, retarget the module-level path too.
 try:
     from distr.core import runtime_lifecycle as _runtime_lifecycle
@@ -49,12 +169,54 @@ except Exception:
 # into Paul's live Chat thread and then waited 15 minutes for a click.
 if os.environ.get("DECISIONS_TESTS_ALLOW_LIVE_APP") != "1":
     os.environ["DECISIONS_API_BASE"] = "http://127.0.0.1:9"  # discard port: refused at once
-    os.environ["DECISIONSAI_INTERNAL_TOKEN_FILE"] = os.path.join(
-        tempfile.mkdtemp(prefix="decisions-test-token-"), "internal_api_token")
+    os.environ.setdefault("DECISIONSAI_INTERNAL_TOKEN_FILE", os.path.join(
+        _test_directory.name, "token", "internal_api_token"))
     os.environ.pop("DECISIONSAI_INTERNAL_API_TOKEN", None)
     # Nor Paul's real MemPalace: workflow tests dual-wrote into it and hung on the hub.
     # MemPalace tests opt back in with monkeypatch.setenv(..., "1").
     os.environ.setdefault("DECISIONS_MEMPALACE_MEMORY_BACKEND", "0")
+
+
+@pytest.fixture(scope="session")
+def live_storage_guard():
+    return _live_storage_guard
+
+
+@pytest.fixture(autouse=True)
+def _fail_on_live_storage_access():
+    """A swallowed failure or background-thread attempt still fails its test."""
+    before = len(_live_storage_guard.violations)
+    yield
+    violations = _live_storage_guard.violations[before:]
+    if violations:
+        pytest.fail("\n".join(violations), pytrace=False)
+
+
+@pytest.fixture(scope="module")
+def isolated_decisions_storage(tmp_path_factory):
+    """Rebind Session itself so previously imported get_session aliases stay safe."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from distr.core import db, paths
+
+    root = tmp_path_factory.mktemp("decisions-storage")
+    home = root / "home"
+    home.mkdir()
+    database = root / "settings.db"
+    engine = create_engine(f"sqlite:///{database}", connect_args={"check_same_thread": False})
+    db.Base.metadata.create_all(engine)
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("HOME", str(home))
+            patch.setenv("DECISIONS_DB_DIR", str(root))
+            patch.setattr(paths, "DB_DIR", str(root))
+            patch.setattr(db, "DB_DIR", str(root))
+            patch.setattr(db, "db_path", str(database))
+            patch.setattr(db, "engine", engine)
+            patch.setattr(db, "Session", sessionmaker(bind=engine, expire_on_commit=False))
+            yield root
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture(scope="session", autouse=True)

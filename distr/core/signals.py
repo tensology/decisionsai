@@ -156,6 +156,7 @@ class SignalManager(QObject):
     play_action_by_name = pyqtSignal(str)
     play_recording_file = pyqtSignal(str)
     speak_text_directly = pyqtSignal(str)
+    background_speech_requested = pyqtSignal(str, str)
 
     # Step recording signals
     start_step_recording = pyqtSignal(int)   # step_id to start recording for
@@ -269,6 +270,7 @@ signal_manager = SignalManager()
 # The multiprocessing Queue (event_queue) works reliably across threads and processes.
 _agent_event_queue = None
 _last_speak_text = ""
+_last_speak_source = "user_requested"
 _last_speak_ts = 0.0
 _speak_dedup_lock = threading.Lock()
 
@@ -288,39 +290,44 @@ def get_agent_event_queue():
     return _agent_event_queue
 
 
-def speak_text_directly_event_queue(text: str) -> bool:
+def speak_text_directly_event_queue(text: str, *, source: str = "user_requested") -> bool:
     """Emit speak_text_directly through event_queue (preferred) or signal_manager (fallback).
 
     In the agent subprocess, Qt signals don't reach the main process.
     Use this instead of signal_manager.speak_text_directly.emit() from any code
     that runs in the agent subprocess (tools, LLM service, workflows, etc.).
     """
-    global _agent_event_queue, _last_speak_text, _last_speak_ts
+    global _agent_event_queue, _last_speak_text, _last_speak_ts, _last_speak_source
     message = (text or "").strip()
     if not message:
         return False
     # Guardrail: suppress duplicate short-burst speaks to avoid double confirmations.
     with _speak_dedup_lock:
         now = time.time()
-        if message == _last_speak_text and (now - _last_speak_ts) < 1.0:
+        if message == _last_speak_text and source == _last_speak_source and (now - _last_speak_ts) < 1.0:
             return True
         accepted = False
         if _agent_event_queue is not None:
             # The main process drains this queue on the Qt thread.
             try:
-                _agent_event_queue.put(('speak_text_directly', {'text': message}), block=False)
+                _agent_event_queue.put(('speak_text_directly', {'text': message, **({'speech_source': source} if source != 'user_requested' else {})}), block=False)
                 accepted = True
             except Exception:
                 logger.warning("Could not queue direct speech", exc_info=True)
         if not accepted:
             try:
                 # Emitting an unconnected Qt signal silently discards speech.
-                if signal_manager.receivers(signal_manager.speak_text_directly) > 0:
-                    signal_manager.speak_text_directly.emit(message)
+                speech_signal = signal_manager.background_speech_requested if source.startswith("background:") else signal_manager.speak_text_directly
+                if signal_manager.receivers(speech_signal) > 0:
+                    if source.startswith("background:"):
+                        speech_signal.emit(message, source)
+                    else:
+                        speech_signal.emit(message)
                     accepted = True
             except Exception:
                 logger.warning("Could not dispatch direct speech", exc_info=True)
         if accepted:
             _last_speak_text = message
+            _last_speak_source = source
             _last_speak_ts = now
         return accepted

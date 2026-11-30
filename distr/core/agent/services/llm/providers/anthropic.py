@@ -176,7 +176,11 @@ class AnthropicLLMService(BaseLLMService):
             from distr.core.agent.loop_guard import record_round_limit
             from distr.core.workflow.run_limits import run_limits_for_chat
 
-            max_tool_rounds = (await asyncio.to_thread(run_limits_for_chat, chat_id)).tool_rounds
+            from distr.core.project_cli_backends.progress_watch import ProgressWatch
+
+            limits = await asyncio.to_thread(run_limits_for_chat, chat_id)
+            watch = await asyncio.to_thread(ProgressWatch.for_chat, limits, chat_id)
+            max_tool_rounds = limits.tool_rounds
             for round_num in range(max_tool_rounds + 1):
                 if self._cancelled:
                     break
@@ -193,11 +197,10 @@ class AnthropicLLMService(BaseLLMService):
                             round_num, len(anthropic_messages), bool(anthropic_tools))
 
                 try:
-                    stream = await asyncio.wait_for(
-                        self.client.messages.create(**create_kwargs),
-                        timeout=60.0,
-                    )
+                    stream = await watch.wait(self.client.messages.create(**create_kwargs), chat_id=chat_id)
                 except (asyncio.TimeoutError, TimeoutError):
+                    await watch.record_stop("timeout", chat_id)
+                    final_text = "Run INCOMPLETE (timeout)."
                     logger.warning("Anthropic API timed out (round %d)", round_num)
                     break
                 except Exception as e:
@@ -210,7 +213,7 @@ class AnthropicLLMService(BaseLLMService):
                 current_tool_use = None
                 tool_use_detected = False
 
-                async for event in stream:
+                async for event in watch.stream(stream, chat_id=chat_id):
                     if self._cancelled:
                         break
 
@@ -250,7 +253,7 @@ class AnthropicLLMService(BaseLLMService):
 
                 if round_num >= max_tool_rounds:
                     final_text = await asyncio.to_thread(record_round_limit, chat_id, max_tool_rounds,
-                                                        [tool["name"] for tool in tool_use_blocks])
+                                                        [tool["name"] for tool in tool_use_blocks], watch=watch)
                     if self.event_queue:
                         self.event_queue.put(("chat_stream_token", {"token": final_text}), block=False)
                     if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
@@ -276,6 +279,7 @@ class AnthropicLLMService(BaseLLMService):
                 anthropic_messages.append({"role": "assistant", "content": assistant_content})
 
                 # Execute each tool
+                watch.rounds = round_num
                 tool_results = []
                 for tu in tool_use_blocks:
                     tool = self._tools_dict.get(tu["name"])
@@ -307,9 +311,10 @@ class AnthropicLLMService(BaseLLMService):
                                 metadata={"arguments": sanitized_tool_arguments(safe_input)},
                             )
                             loop = asyncio.get_running_loop()
-                            result = await loop.run_in_executor(
+                            watch.rounds = round_num
+                            result = await watch.wait(loop.run_in_executor(
                                 None, lambda t=tool, inp=safe_input: t._run(**inp)
-                            )
+                            ), calls=[{"name": tu["name"], "input": safe_input}], chat_id=chat_id)
                             tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": str(result)})
                             record_tool_execution(
                                 chat_id,
@@ -319,6 +324,7 @@ class AnthropicLLMService(BaseLLMService):
                                 event_queue=self.event_queue,
                                 metadata={"arguments": sanitized_tool_arguments(safe_input)},
                             )
+                            watch.rounds = round_num + 1
                             remember_successful_tool_call(
                                 self, tu["name"], safe_input, user_text, result
                             )
@@ -335,6 +341,9 @@ class AnthropicLLMService(BaseLLMService):
                 anthropic_messages.append({"role": "user", "content": tool_results})
                 # Reset for next round
                 full_content = ""
+
+            if self._cancelled:
+                await watch.record_stop("interrupted", chat_id)
 
             # --- Save final response ---
             if final_text:
@@ -357,12 +366,16 @@ class AnthropicLLMService(BaseLLMService):
                         self.chat_manager.add_assistant_message(cid, done_text)
 
         except asyncio.CancelledError:
+            if "watch" in locals():
+                await watch.record_stop("interrupted", chat_id)
             logger.warning("Anthropic: _generate_response cancelled (%.3fs)", _time.time() - _t0)
             # Don't emit telegram response for cancelled tasks, but stop typing indicator
             if self.event_queue:
                 self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
             return
         except Exception as e:
+            if "watch" in locals():
+                await watch.record_stop("crashed", chat_id)
             logger.error("Error in AnthropicLLMService._generate_response (%.3fs): %s",
                          _time.time() - _t0, e, exc_info=True)
             final_text = await self._surface_model_error(e, operation="generate an Anthropic response")

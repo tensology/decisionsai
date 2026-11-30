@@ -11,6 +11,11 @@ from distr.core.workflow import development_control as control, development_harn
 from distr.core.db.workflow import DevelopmentCommand
 
 
+@pytest.fixture(autouse=True)
+def _offline_routing(monkeypatch):
+    monkeypatch.setattr("distr.core.laya_runtime.get_mode", lambda: "off")
+
+
 def submission(db):
     file = db['project_root'] / 'input.txt'
     file.write_text('Transcript and source file content.')

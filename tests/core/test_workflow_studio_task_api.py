@@ -13,6 +13,13 @@ from fastapi.testclient import TestClient
 from distr.gui.web.routes.settings.workflows import register_routes
 
 
+@pytest.fixture(autouse=True)
+def isolated_attachment_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    # Heuristic routing assertions use synthetic workers, never the real MCP model.
+    monkeypatch.setattr("distr.core.laya_runtime.get_mode", lambda: "off")
+
+
 class _FakeSession:
     def __init__(self, chat):
         self.chat = chat
@@ -314,7 +321,7 @@ def test_exact_stop_requires_one_current_target(monkeypatch):
     assert client.post(root + "/stop-exact", json={"workflow_run_id": 27}).json() == {
         "stopped": True, "stop_requested": True,
     }
-    assert calls == [(27, {"workflow_id": 3, "expected_chat_id": 17})]
+    assert calls == [(27, {"workflow_id": 3, "expected_chat_id": 17, "cancel_source": "operator"})]
 
 
 @pytest.mark.parametrize("runtime", ["native", "cli_harness"])

@@ -472,7 +472,7 @@ class CancelWorkflowRunTool(BaseTool):
     def _run(self, run_id: int, **kwargs) -> str:
         try:
             from distr.core.workflow.service import cancel_run
-            success = cancel_run(run_id)
+            success = cancel_run(run_id, cancel_source="operator")
             if success:
                 _remember_workflow_context(run_id=run_id)
                 return f"Workflow run {run_id} cancelled."
@@ -1140,6 +1140,9 @@ class SpawnTicketWorkflowTool(BaseTool):
                 f"(preset={result.get('preset_slug')}, steps={result.get('step_count')}, "
                 f"run_id={result.get('run_id')}, reused={result.get('reused')})."
             )
+            routing = result.get("project_routing") or {}
+            if routing.get("flagged"):
+                ref += "\n" + routing["warning"]
             return voice_then_reference(spoken, ref)
         except Exception as e:
             logger.error("spawn_ticket_workflow failed: %s", e, exc_info=True)

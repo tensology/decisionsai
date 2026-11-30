@@ -3040,8 +3040,8 @@ def test_cancel_during_execution():
         assert mock_step.status == "cancelled", (
             f"Expected step status='cancelled', got {mock_step.status!r}"
         )
-        assert mock_step.result == "Cancelled by user.", (
-            f"Expected step result='Cancelled by user.', got {mock_step.result!r}"
+        assert mock_step.result == "cancelled (source unknown)", (
+            f"Expected step result='cancelled (source unknown)', got {mock_step.result!r}"
         )
 
         # 5. WorkflowAgent.shutdown() was called (via _cleanup_run → _finalize_terminal_run)
