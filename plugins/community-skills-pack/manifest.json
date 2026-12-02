@@ -92,6 +92,24 @@
       "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
     },
     {
+      "id": "unslop",
+      "source": "vendored",
+      "overwrite": false,
+      "note": "Focused screen repair adapted from https://github.com/heydamir/unslop at 620163eedb3529d9cd23a3994ed8d287d06f760d (CC BY 4.0)."
+    },
+    {
+      "id": "extract-design",
+      "source": "vendored",
+      "overwrite": false,
+      "note": "Read-only token extraction with designlang 13.4.1 from https://github.com/Manavarya09/design-extract."
+    },
+    {
+      "id": "playwright-cli",
+      "source": "vendored",
+      "overwrite": false,
+      "note": "Terminal browser QA with https://github.com/microsoft/playwright-cli. Decisions workflows can use decisions-playwright."
+    },
+    {
       "id": "web-design-guidelines",
       "source": "vendored",
       "overwrite": true,
