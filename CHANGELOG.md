@@ -28,6 +28,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 ### Added
 
+- Added shared skills for refreshing generic interfaces, extracting design tokens from reference sites, and testing rendered flows with Playwright CLI. The UI/UX skill guides agents to the specialist that fits the request.
 - Added trackpad-style touch input to the Remote Computer view. Double-tap double-clicks, a two-finger tap right-clicks, a two-finger swipe scrolls, and pinching zooms. Press and hold to drag.
 - Added a Planning library for reusable widgets, layouts, and templates. Plans are saved in the project’s planning folder.
 - Added trial renders that write outside the project and build-ticket previews for agents. Stencils preserve columns, spacing, inherited components, and links between controls and application logic.
