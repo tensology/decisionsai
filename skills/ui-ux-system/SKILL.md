@@ -31,6 +31,17 @@ a cross-discipline visual critique, and `ui-verification` to measure a rendered
 screen. Consult `web-ux-patterns` for form and accessibility examples. Apply the
 project's conventions and this skill when resolving conflicting advice.
 
+For a focused interface task, choose the specialist that matches the job. Open
+`~/.agents/skills/<skill-name>/SKILL.md` directly before applying its guidance.
+
+| Job | Skill |
+|---|---|
+| Run a named design critique, audit, or polish command | `impeccable` |
+| Explore visual direction for a new marketing site | `design-taste-frontend` (Taste Skill) |
+| Repair a generic-looking screen while preserving its product, brand, and interaction model | `unslop` |
+| Measure design tokens from an approved reference site | `extract-design` (Design Extract) |
+| Exercise a rendered flow from a terminal | `playwright-cli` |
+
 ## 0. Order of authority
 
 1. The user's explicit words and any screenshot or reference they name ("make it look like X" means match X, verbatim, not "inspired by").

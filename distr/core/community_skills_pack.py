@@ -123,6 +123,7 @@ Curated pack (not a bulk dump of 44 marketing or 50 design skills).
 - **design-taste-frontend** — anti-slop frontend taste and anti-template UI guidance
 - **Design craft pack** — apple-design, impeccable, web-design-guidelines, Taste, Emil, Perfect UI, UI UX Pro Max, Bencium UX, and AccessLint. Follow `ui-ux-system` and its `references/workflow.md`: assess the rendered baseline, validate the flow and placement, implement and polish, then verify in a real browser.
 - **UI and UX specialists** — better-interface for critique, product-design for interaction and recovery, ui-verification for browser evidence, and web-ux-patterns for GOV.UK and W3C examples.
+- **Targeted design tools** support screen repair with `unslop`, token extraction with `extract-design`, and terminal browser QA with `playwright-cli`. Start with the specialist table in `ui-ux-system`.
 
 Registry: `{registry_path}`
 
@@ -130,6 +131,42 @@ Reference clones: `{ref}/marketingskills`, `{ref}/awesome-design-skills`, `{ref}
 
 Sync vendor: `python3 scripts/sync_community_skills_pack.py`
 """
+
+
+def _install_design_skill_instructions(home: Path, detected: dict[str, bool]) -> list[str]:
+    """Give fresh sessions an entry point even when the skill catalog is crowded."""
+    begin = "<!-- >>> decisions-ui-ux >>> -->"
+    end = "<!-- <<< decisions-ui-ux <<< -->"
+    block = (
+        f"{begin}\n"
+        "For requests to plan, build, change, or review a user interface, including design advice, "
+        "read `~/.agents/skills/ui-ux-system/SKILL.md` before answering or editing. "
+        "Use its specialist table and read the matching skill when one fits.\n"
+        f"{end}"
+    )
+    codex_override = home / ".codex" / "AGENTS.override.md"
+    paths = {
+        "codex": codex_override if codex_override.is_file() else home / ".codex" / "AGENTS.md",
+        "claude": home / ".claude" / "CLAUDE.md",
+    }
+    written = []
+    for harness, path in paths.items():
+        if not detected.get(harness):
+            continue
+        existing = path.read_text(encoding="utf-8") if path.exists() else ""
+        if begin in existing:
+            before, _, managed = existing.partition(begin)
+            _, separator, after = managed.partition(end)
+            if not separator:
+                continue
+            updated = before + block + after
+        else:
+            updated = existing + ("\n" if existing else "") + block + "\n"
+        if updated != existing:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(updated, encoding="utf-8")
+            written.append(str(path))
+    return written
 
 
 def ensure_community_skills_pack_setup(
@@ -154,6 +191,8 @@ def ensure_community_skills_pack_setup(
         overwrite=True,
         overwrite_by_skill=overwrite_map,
     )
+    if "ui-ux-system" in sources:
+        written.extend(_install_design_skill_instructions(base_home, detected))
 
     for harness, path in projection_paths(base_home, detected, "decisions-community-skills-harness").items():
         if write_projection_skill(path, _projection_text(harness=harness, registry_path=registry_path)):
