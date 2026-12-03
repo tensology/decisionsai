@@ -22,7 +22,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 ### Added
 
 - Added an **Echo Cancellation (AEC)** switch below **Hands-Free Mode** in the Oracle and tray menus. The switch overrides the current listening mode.
-- The Mailshot connector can move one identified email to the recoverable Bin and confirms the move through Mailshot before reporting success.
+- **[MailShot](https://github.com/tensology/mailshot)** is a Gmail-style webmail app you can run on your own server. It syncs incoming mail from an IMAP mailbox, sends through SMTP, and gives you a browser interface for reading, composing, searching, and organising email. The DecisionsAI connector can move an email to MailShot’s recoverable Bin and checks that the move succeeded.
 - Development can prepare fresh validation for a legacy ticket when its original evidence is missing and link reviewers to the execution thread.
 
 ### Changed
@@ -34,7 +34,7 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 ### Fixed
 
 - Starting text-to-speech keeps the current audio path selected. The desktop also streams Fish Audio replies with improved sentence handling.
-- Email deletion requests no longer fall through to keyboard editing. The Mailshot connector surfaces permission errors and fails if the target move is unconfirmed.
+- Email deletion requests no longer fall through to keyboard editing. The MailShot connector surfaces permission errors and fails if the target move is unconfirmed.
 - Incoming follow-ups stay attached to the owning ticket thread, and finished workflows update their linked automation history.
 - Automation schedules are easier to edit on narrow screens.
 
