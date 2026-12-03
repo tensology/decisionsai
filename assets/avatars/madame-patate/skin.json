@@ -6,7 +6,7 @@
     "border": false,
     "shadow": false,
     "glow_on_hold": false,
-    "image_scale": 1.0,
+    "image_scale": 1,
     "image_offset_x": 0,
     "image_offset_y": 0,
     "chroma_key": [
@@ -14,7 +14,10 @@
       209,
       212
     ],
-    "chroma_threshold": 35
+    "chroma_threshold": 35,
+    "unfocused_opacity_enabled": false,
+    "unfocused_opacity": 0.5,
+    "default_size_px": 180
   },
   "events": {
     "idle": {
@@ -109,8 +112,8 @@
     },
     "tts_response": {
       "animation": "thinking.webm",
-      "show_player": false,
-      "show_chat_bubble": true,
+      "show_player": true,
+      "show_chat_bubble": false,
       "glow": false,
       "glow_color": [
         0,

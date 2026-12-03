@@ -22,6 +22,7 @@ import numpy as np
 import sounddevice as sd
 from livekit import rtc
 
+from distr.core.agent.tts_level import TtsLevelTap
 from distr.core.agent.libs import (
     AudioRawFrame,
     CancelFrame,
@@ -395,6 +396,7 @@ class SdApmOutputTransport(FrameProcessor):
         self._in_reply = False
         self._wall_at_last_audio = 0.0
         self._play_watermark = 0.0
+        self._level_tap = TtsLevelTap(self._emit)
 
     def set_volume(self, volume: float):
         self._volume = max(0.0, min(1.0, float(volume)))
@@ -454,6 +456,7 @@ class SdApmOutputTransport(FrameProcessor):
 
     def _flush_now(self):
         t = self._transport
+        self._level_tap.discard()
         t._out_buf.clear()
         if self._finish_task is not None and not self._finish_task.done():
             self._finish_task.cancel()
@@ -577,6 +580,7 @@ class SdApmOutputTransport(FrameProcessor):
             if t._ref_buf is not None:
                 t._ref_buf.set_active(True)
             self._emit("tts_started", {"source": "transport", "backend": "sdapm", "playback_id": t._playback_id})
+        self._level_tap.feed(data, dst_rate)
 
     def _schedule_finish(self, idle_timeout: float = 0.0):
         if self._finish_task is not None and not self._finish_task.done():
@@ -610,6 +614,7 @@ class SdApmOutputTransport(FrameProcessor):
             self._first_audio_at = None
             self._play_watermark = 0.0
             self._state = AudioPlaybackState.IDLE
+            self._level_tap.flush()
             self._emit("playback_finished", {"playback_id": self._transport._playback_id})
         except asyncio.CancelledError:
             pass

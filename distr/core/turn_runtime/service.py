@@ -116,6 +116,14 @@ def native_turn_available(request: TurnRequest) -> bool:
     )
 
 
+def _requires_native_runtime(request: TurnRequest) -> bool:
+    from distr.core.workflow.pmc_contract import is_pmc_project
+
+    return request.autonomy_level != "plan" and is_pmc_project(
+        getattr(request.project, "name", ""), request.scope.project_folder
+    )
+
+
 def select_turn_runtime_id(request: TurnRequest, runtime_id: str = "") -> str:
     requested = str(
         runtime_id
@@ -123,20 +131,21 @@ def select_turn_runtime_id(request: TurnRequest, runtime_id: str = "") -> str:
         or os.environ.get("DECISIONSAI_DEVELOPMENT_TURN_RUNTIME")
         or "native"
     ).strip().lower()
+    if requested not in {"native", "cli", "cli_harness", "legacy"}:
+        raise ValueError(f"Unknown Decisions turn runtime: {requested}")
+    if _requires_native_runtime(request):
+        if not native_turn_available(request):
+            raise ValueError("PMC builds require an available checked native runtime for the selected provider, model, and project.")
+        return "native"
     if requested == "native" and native_turn_available(request):
         return "native"
-    if requested in {"native", "cli", "cli_harness", "legacy"}:
-        return "cli_harness"
-    raise ValueError(f"Unknown Decisions turn runtime: {requested}")
+    return "cli_harness"
 
 
 def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None) -> TurnRuntime:
     selected = str(runtime_id or "cli_harness").strip().lower()
     if selected in {"cli", "cli_harness", "legacy"}:
-        from distr.core.workflow.pmc_contract import is_pmc_project
-        if request is not None and request.autonomy_level != "plan" and is_pmc_project(
-            getattr(request.project, "name", ""), request.scope.project_folder
-        ):
+        if request is not None and _requires_native_runtime(request):
             raise ValueError("PMC builds require the checked native runtime; CLI fallback is prohibited.")
         return CliHarnessTurnRuntime()
     if selected == "native":
@@ -147,10 +156,10 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
         from distr.core.turn_runtime.model_registry import create_native_model_adapter
         from distr.core.turn_runtime.project_tools import ProjectToolExecutor
 
-        from distr.core.workflow.pmc_contract import execution_root, is_pmc_project, ticket_preflight
+        from distr.core.workflow.pmc_contract import execution_root, ticket_preflight
         pmc_preflight = None
         native_iterations = 25
-        if request.autonomy_level != "plan" and is_pmc_project(getattr(request.project, "name", ""), request.scope.project_folder):
+        if _requires_native_runtime(request):
             from distr.core.db import get_session
             pmc_preflight = request.metadata.get("pmc_preflight")
             if pmc_preflight is None:
@@ -350,7 +359,7 @@ async def execute_turn(
         try:
             runtime = get_turn_runtime(selected, request=request)
         except (ImportError, ValueError):
-            if selected != "native":
+            if selected != "native" or _requires_native_runtime(request):
                 raise
             selected = "cli_harness"
             active.runtime_id = selected

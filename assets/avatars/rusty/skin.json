@@ -110,7 +110,7 @@
     "tts_response": {
       "animation": "thinking.webm",
       "show_player": false,
-      "show_chat_bubble": true,
+      "show_chat_bubble": false,
       "glow": false,
       "glow_color": [
         0,

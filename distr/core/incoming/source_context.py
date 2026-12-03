@@ -240,6 +240,23 @@ def _credential_value(body: str) -> str:
     return value
 
 
+def sanitize_django_debug_report(body: str) -> str:
+    """Keep diagnostic context without copying Django's request and settings dump."""
+    if not re.search(r"(?im)^Django Version:[ \t]*\S", body) or not re.search(
+        r"(?im)^Traceback\b", body
+    ):
+        return body
+    suffix = re.search(r"(?im)^(?:Request information|Settings):[ \t]*\r?$", body)
+    summary = body[:suffix.start()].rstrip() if suffix else body
+    summary = re.sub(r"(?im)^(Request URL:[ \t]*[^?\s#]+)[?#][^\r\n]*", r"\1", summary)
+    from distr.core.secret_redaction import redact_stop_report
+
+    summary = redact_stop_report(summary)
+    if suffix:
+        summary += "\n\n[Django request data and settings kept in the original source.]"
+    return summary
+
+
 def safe_source_body(body: str) -> str:
     """Keep identifiable single-value credentials out of triage and restored cards."""
     try:
@@ -247,7 +264,7 @@ def safe_source_body(body: str) -> str:
     except ValueError:
         from distr.core.incoming.proposals import _redact_text
 
-        return _redact_text(body)
+        return _redact_text(sanitize_django_debug_report(body))
     return "[Credential retained in original source message; use its reference with the protected handoff.]"
 
 

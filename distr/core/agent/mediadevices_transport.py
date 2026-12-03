@@ -22,6 +22,7 @@ import time
 
 import numpy as np
 
+from distr.core.agent.tts_level import TtsLevelTap
 from distr.core.agent.libs import (
     AudioRawFrame,
     CancelFrame,
@@ -178,6 +179,7 @@ class MediaDevicesOutputTransport(FrameProcessor):
         # Monotonic time at which all written audio should have played,
         # accounting for gaps between sentences.
         self._play_watermark = 0.0
+        self._level_tap = TtsLevelTap(self._emit)
 
     # -- compatibility surface used by session/STT/LLM ------------------
     def set_volume(self, volume: float):
@@ -222,6 +224,7 @@ class MediaDevicesOutputTransport(FrameProcessor):
             pass
         if md._ref_buf is not None:
             md._ref_buf.set_active(False)
+        self._level_tap.discard()
         self._reset_playback()
         if was_active:
             self._emit("playback_finished", {"playback_id": md._playback_id})
@@ -324,6 +327,10 @@ class MediaDevicesOutputTransport(FrameProcessor):
             if md._ref_buf is not None:
                 md._ref_buf.set_active(True)
             self._emit("tts_started", {"source": "transport", "backend": "mediadevices", "playback_id": md._playback_id})
+        self._level_tap.feed(
+            np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0,
+            md._output_sample_rate,
+        )
 
     def _schedule_finish(self, idle_timeout: float = 0.0):
         self._cancel_scheduled_finish()
@@ -355,6 +362,7 @@ class MediaDevicesOutputTransport(FrameProcessor):
             in_reply = self._in_reply
             self._reset_playback()
             self._in_reply = in_reply
+            self._level_tap.flush()
             self._emit("playback_finished", {"playback_id": playback_id})
         except asyncio.CancelledError:
             pass

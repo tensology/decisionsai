@@ -92,6 +92,8 @@ class EventHandlerMixin:
                     continue
                 if event == "chat_stream_token":
                     logger.debug("[EVENT QUEUE] Received stream token (%d chars)", len(data.get("token", "")))
+                elif event == "tts_level":
+                    logger.debug("[EVENT QUEUE] Received %d tts levels", len(data.get("levels") or []))
                 else:
                     logger.info("[EVENT QUEUE] Received event: %s with data: %s", event, data)
                 event_started = time.perf_counter()
@@ -168,6 +170,8 @@ class EventHandlerMixin:
             self._evt_stt_dictation(event, data)
 
         # --- TTS / player ---
+        elif event == 'tts_level':
+            self._evt_tts_level(data)
         elif event in ('tts_started', 'playback_finished', 'tts_stopped', 'tts_error'):
             self._evt_tts_player(event, data)
 
@@ -444,7 +448,7 @@ class EventHandlerMixin:
                 if hasattr(self.oracle_window, 'position_player_window'):
                     self.oracle_window.position_player_window()
             QTimer.singleShot(20, lambda gen=player_generation: self._emit_player_signal_if_tts_active(gen, "show"))
-            QTimer.singleShot(350, lambda gen=player_generation: self._emit_player_signal_if_tts_active(gen, "play"))
+            QTimer.singleShot(20, lambda gen=player_generation: self._emit_player_signal_if_tts_active(gen, "play"))
 
         elif event == 'playback_finished':
             playback_id = data.get("playback_id") if isinstance(data, dict) else None
@@ -649,6 +653,22 @@ class EventHandlerMixin:
             # Drain additional missing completions conservatively.
             self._tts_non_interrupt_fallback_timer.start(2500)
 
+    def _evt_tts_level(self, data: dict) -> None:
+        """Drive the player's waveform from the TTS output RMS tap."""
+        if getattr(self, '_tts_active_sessions', 0) <= 0:
+            return
+        player = getattr(self, 'player_window', None)
+        wave = getattr(player, 'voice_wave', None) if player is not None else None
+        if wave is None or not callable(getattr(wave, 'push_levels', None)):
+            return
+        levels = data.get('levels') if isinstance(data, dict) else None
+        if not levels:
+            return
+        if bands := data.get('bands'):
+            wave.push_levels(levels, bands)
+        else:
+            wave.push_levels(levels)
+
     def _emit_player_signal_if_tts_active(self, generation: int, action: str):
         """Drop delayed player callbacks once playback has already ended."""
         if generation != getattr(self, '_tts_player_generation', 0) or getattr(self, '_tts_active_sessions', 0) <= 0:
@@ -670,10 +690,80 @@ class EventHandlerMixin:
                 action,
             )
             return
+        wants_player = self._skin_wants_voice_player()
+        logger.debug(
+            "[EVENT QUEUE] player_%s gate: wants=%s skin=%s",
+            action,
+            wants_player,
+            getattr(getattr(getattr(self, 'oracle_window', None), '_skin_config', None), 'name', '?'),
+        )
+        if not wants_player:
+            logger.warning(
+                "[EVENT QUEUE] Suppressed player_%s: the active skin has the voice player switched off",
+                action,
+            )
+            return
         if action == "show":
             signal_manager.show_player_window.emit()
         elif action == "play":
             signal_manager.player_play.emit()
+
+    def _show_player_now(self, reason: str) -> None:
+        """Open the pill immediately for an utterance that is already playing."""
+        oracle = getattr(self, 'oracle_window', None)
+        if oracle is not None:
+            position = getattr(oracle, 'position_player_window', None)
+            if callable(position):
+                position()
+            visible = getattr(oracle, 'oracle_visible', None)
+            if visible is None:
+                visible = oracle.isVisible()
+            if not bool(visible):
+                logger.info("[EVENT QUEUE] Not opening player (%s): avatar hidden", reason)
+                return
+        signal_manager.show_player_window.emit()
+        signal_manager.player_play.emit()
+        logger.info("[EVENT QUEUE] Opened player mid-utterance (%s)", reason)
+
+    def _on_skin_config_updated_live(self, skin_folder: str) -> None:
+        """Apply the skin's voice-player switch to a reply already playing.
+
+        Toggling the switch in Settings > Skins takes effect immediately: on
+        while the oracle is speaking opens the pill for that same utterance, off
+        closes it rather than leaving it up until playback ends.
+        """
+        if getattr(self, '_tts_active_sessions', 0) <= 0:
+            return
+        wants = self._skin_wants_voice_player()
+        on_screen = self._player_is_on_screen()
+        if wants and not on_screen:
+            self._show_player_now("skin_voice_player_on")
+        elif not wants and on_screen:
+            self._hide_player_window_immediate("skin_voice_player_off")
+        else:
+            logger.debug(
+                "[EVENT QUEUE] Voice player switch changed mid-utterance (wants=%s visible=%s): nothing to do",
+                wants,
+                on_screen,
+            )
+
+    def _skin_wants_voice_player(self) -> bool:
+        """True when the active skin opted in to the voice player pill.
+
+        Per-skin switch, stored as ``events.tts_response.show_player`` in the
+        skin config and exposed next to the other switches in Settings > Skins.
+        Defaults to off: only the skins that ask for it show the pill.
+        """
+        oracle = getattr(self, 'oracle_window', None)
+        config = getattr(oracle, '_skin_config', None) if oracle is not None else None
+        if config is None:
+            # No skin loaded yet: keep the player available rather than losing it.
+            return True
+        events = getattr(config, 'events', None) or {}
+        response = events.get('tts_response') or events.get('talking')
+        if response is None:
+            return False
+        return bool(getattr(response, 'show_player', False))
 
     def _set_oracle_talking(self, active: bool, reason: str) -> None:
         """Keep the avatar talking state aligned with audible TTS playback."""

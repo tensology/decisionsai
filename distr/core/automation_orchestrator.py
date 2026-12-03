@@ -537,7 +537,7 @@ def _dispatch_development_automation(
         development_run_id = None
     else:
         raw_status = str((run or {}).get("status") or "running") if isinstance(run, dict) else "running"
-        status = "running" if raw_status in {"initializing", "queued", "dispatched"} else raw_status
+        status = "running" if raw_status in {"initializing", "queued", "dispatched", "started"} else raw_status
         summary = "Development automation dispatched to its linked thread."
         development_run_id = (
             (run or {}).get("run_id") or (run or {}).get("id")

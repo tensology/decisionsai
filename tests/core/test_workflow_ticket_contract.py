@@ -420,6 +420,26 @@ def test_terminal_packet_uses_the_same_status_as_the_run():
     assert packet["summary"] == "Workflow run 105 finished with status: failed."
 
 
+def test_cancelled_initial_briefing_does_not_add_waiting_time_to_ticket():
+    started = datetime(2026, 12, 2, 10, 5)
+    run = SimpleNamespace(
+        started_at=started,
+        completed_at=started + timedelta(minutes=28),
+        run_data='{"waiting_kind": "run_briefing", "pending_first_step_id": 2177}',
+        status="cancelled",
+    )
+    ticket = SimpleNamespace(title="Read-only audit", time_spent="2s")
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.side_effect = [run, ticket]
+
+    with patch("distr.core.kanban.ticket_workflow_engagement.get_session") as session:
+        session.return_value.__enter__.return_value = db
+        assert record_ticket_workflow_elapsed(ticket_id=154, run_id=214, status="cancelled") == "2s"
+
+    assert ticket.time_spent == "2s"
+    db.commit.assert_not_called()
+
+
 def test_run_completion_speaks_this_run_elapsed_not_cumulative_ticket_time():
     started = datetime(2026, 7, 18, 18, 44, 51)
     run = SimpleNamespace(

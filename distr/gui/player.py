@@ -1,11 +1,60 @@
-from distr.core.paths import IMAGES_DIR, ICONS_DIR
+from distr.core.paths import ICONS_DIR
 from distr.core.signals import signal_manager
-from PyQt6.QtGui import QMovie, QImageReader
+from distr.gui.voice_wave import VoiceWaveDisplay
 from PyQt6 import QtWidgets, QtCore, QtGui
 from PyQt6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve
 import logging
 import os
 import threading
+
+# Design size of the pill at the reference avatar size. Everything inside is
+# expressed in these units and scaled by set_ui_scale(), which the Oracle drives
+# from its own on-screen size so the player stays in proportion with the avatar.
+BASE_WIDTH = 300
+BASE_HEIGHT = 60
+BASE_RADIUS = 30
+REFERENCE_AVATAR_PX = 180
+# Default pill width as a multiple of the avatar width. The user can change this
+# and lock it, so the pill scales with the avatar at the proportion they chose.
+DEFAULT_PROPORTION = 1.9
+# Absolute bounds so a small avatar still gets a legible pill and a huge one
+# does not get an absurd slab.
+MIN_PILL_PX = 180
+MAX_PILL_PX = 760
+MIN_UI_SCALE = 0.40
+MAX_UI_SCALE = 2.60
+
+def pill_width_for_avatar(
+    avatar_px: float,
+    proportion: float = DEFAULT_PROPORTION,
+    locked: bool = True,
+    fixed_px: int = 0,
+) -> int:
+    """Pill width in pixels for an avatar of ``avatar_px``.
+
+    Locked: width tracks the avatar at the stored proportion, so resizing the
+    avatar resizes the pill while keeping the look the user chose.
+    Unlocked: the width is the absolute size the user set, and avatar resizes
+    leave the pill alone.
+    """
+    fixed = int(fixed_px or 0)
+    if not locked and fixed > 0:
+        width = fixed
+    else:
+        width = int(round(float(avatar_px) * float(proportion or DEFAULT_PROPORTION)))
+    return int(max(MIN_PILL_PX, min(MAX_PILL_PX, width)))
+
+
+def pill_scale_for_width(width_px: float) -> float:
+    return max(MIN_UI_SCALE, min(MAX_UI_SCALE, float(width_px) / float(BASE_WIDTH)))
+
+
+def pill_scale_for_avatar(avatar_px: float, proportion: float = DEFAULT_PROPORTION,
+                          locked: bool = True, fixed_px: int = 0) -> float:
+    """Convenience wrapper: avatar size in, UI scale out."""
+    width = pill_width_for_avatar(avatar_px, proportion, locked, fixed_px)
+    return pill_scale_for_width(width)
+
 
 class PlayerWindow(QtWidgets.QWidget):
     """
@@ -18,9 +67,9 @@ class PlayerWindow(QtWidgets.QWidget):
         self.oracle_window = None
         
         self.logger = logging.getLogger(__name__)
+        self._ui_scale = 1.0
+        self._radius = BASE_RADIUS
 
-        self.movie = None  # Initialize movie as None
-        
         # Fade-out animation for hiding
         self.fade_animation = QPropertyAnimation(self, b"windowOpacity")
         self.fade_animation.setDuration(300)  # 300ms fade
@@ -71,6 +120,10 @@ class PlayerWindow(QtWidgets.QWidget):
         self.connect_signals()
 
     def connect_signals(self):
+        # Clicking the wave cycles the visual style; log which one is showing.
+        wave = getattr(self, "voice_wave", None)
+        if wave is not None:
+            wave.style_changed.connect(self._on_wave_style_changed)
         # Positioning is handled by Oracle, not by player
         signal_manager.show_player_window.connect(self.show_window)
         # Disconnect first to prevent duplicate connections
@@ -84,14 +137,67 @@ class PlayerWindow(QtWidgets.QWidget):
         signal_manager.player_pause.connect(self.on_player_pause)
         signal_manager.player_stop.connect(self.on_player_stop)
 
+    def _on_wave_style_changed(self, style_key: str) -> None:
+        """Log the visualisation chosen for this player window."""
+        self.logger.info("[PlayerWindow] Wave style changed by click: %s", style_key)
+
     def set_oracle_window(self, oracle_window):
         self.oracle_window = oracle_window
         # Don't position during initialization - oracle will position us when it's ready
         # The oracle will call position_player_window() after it's shown and settled
 
+    def set_ui_scale(self, scale: float) -> None:
+        """Size the pill in proportion to the avatar it belongs to.
+
+        ``scale`` 1.0 is the reference avatar size (180 px), which yields the
+        original 300x60 pill. Radius, stop button, waveform insets and line
+        weights all follow.
+        """
+        scale = max(MIN_UI_SCALE, min(MAX_UI_SCALE, float(scale or 1.0)))
+        if abs(scale - self._ui_scale) < 0.01:
+            return
+        self._ui_scale = scale
+        width = int(round(BASE_WIDTH * scale))
+        height = int(round(BASE_HEIGHT * scale))
+        self._radius = int(round(BASE_RADIUS * scale))
+        self.setFixedSize(width, height)
+        self.voice_container.setStyleSheet(
+            "#voiceContainer {"
+            " background-color: black; border: none;"
+            f" border-radius: {self._radius}px;"
+            " }"
+        )
+        wave = getattr(self, "voice_wave", None)
+        if wave is not None:
+            wave.setGeometry(0, 0, width, height)
+            wave.set_ui_scale(scale)
+        button = getattr(self, "stop_button", None)
+        if button is not None:
+            size = int(round(32 * scale))
+            button.setFixedSize(size, size)
+            button.setIconSize(QSize(int(round(24 * scale)), int(round(24 * scale))))
+            button.setStyleSheet(
+                "QPushButton {"
+                " background-color: transparent;"
+                f" border-radius: {size // 2}px;"
+                " border: none; }"
+                " QPushButton:hover { background-color: rgba(255, 255, 255, 0.15); }"
+                " QPushButton:pressed { background-color: rgba(255, 255, 255, 0.30); }"
+            )
+            button.move(width - int(round(40 * scale)), int(round(14 * scale)))
+        self._apply_rounded_window_mask()
+        self.update()
+        self.logger.debug(
+            "[PlayerWindow] UI scale %.2f -> %dx%d (radius %d)",
+            scale,
+            width,
+            height,
+            self._radius,
+        )
+
     def setup_ui(self):
         # Set size
-        self.setFixedSize(300, 60)
+        self.setFixedSize(BASE_WIDTH, BASE_HEIGHT)
 
         # Update font stack to use only system fonts
         self.setStyleSheet("""
@@ -121,7 +227,8 @@ class PlayerWindow(QtWidgets.QWidget):
     def _apply_rounded_window_mask(self):
         """Clip to the pill so macOS/Windows compositors do not show a light fringe outside the shape."""
         path = QtGui.QPainterPath()
-        path.addRoundedRect(0, 0, self.width(), self.height(), 30, 30)
+        radius = getattr(self, "_radius", BASE_RADIUS)
+        path.addRoundedRect(0, 0, self.width(), self.height(), radius, radius)
         self.setMask(QtGui.QRegion(path.toFillPolygon().toPolygon()))
 
     def ensure_visibility(self):
@@ -135,7 +242,8 @@ class PlayerWindow(QtWidgets.QWidget):
 
         # Draw rounded rectangle
         path = QtGui.QPainterPath()
-        path.addRoundedRect(0, 0, self.width(), self.height(), 30, 30)
+        radius = getattr(self, "_radius", BASE_RADIUS)
+        path.addRoundedRect(0, 0, self.width(), self.height(), radius, radius)
         painter.setClipPath(path)
         # Source: reduce premultiplied fringe on WA_TranslucentBackground (light edge on dark mode).
         painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_Source)
@@ -151,45 +259,17 @@ class PlayerWindow(QtWidgets.QWidget):
             screen = QtWidgets.QApplication.primaryScreen()
             if screen:
                 screen_geo = screen.geometry()
-                x = screen_geo.left() + (screen_geo.width() - 300) // 2
-                y = screen_geo.top() + (screen_geo.height() - 60) // 2
+                x = screen_geo.left() + (screen_geo.width() - self.width()) // 2
+                y = screen_geo.top() + (screen_geo.height() - self.height()) // 2
                 self.move(x, y)
                 self.logger.debug(f"[PlayerWindow] Oracle not available, positioned at screen center: ({x}, {y})")
 
 
     def setup_voice_graphic(self):
-        self.voice_label = QtWidgets.QLabel(self.voice_container)
-        self.voice_label.setGeometry(0, 0, 300, 60)
-        self.voice_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        
-        gif_path = os.path.join(IMAGES_DIR, "voice.gif")        
-        reader = QImageReader(gif_path)
-        if reader.canRead():
-            original_size = reader.size()
-            if original_size.isValid() and original_size.height() > 0:
-                # Set the height to 150% of the voice box height
-                new_height = int(self.voice_label.height() * 2)
-                # Calculate the width while maintaining aspect ratio
-                new_width = int(new_height * original_size.width() / original_size.height())
-                
-                self.movie = QMovie(gif_path)
-                self.movie.setScaledSize(QSize(new_width, new_height))
-                self.voice_label.setMovie(self.movie)
-                
-                # Center the GIF horizontally and vertically
-                x_offset = (self.voice_label.width() - new_width) // 2
-                y_offset = ((self.voice_label.height() - new_height) // 2) - 3
-                self.voice_label.setGeometry(x_offset, y_offset, new_width, new_height)
-                
-                self.total_frames = self.movie.frameCount()
-            else:
-                self.logger.error("Invalid image dimensions: %dx%d", original_size.width(), original_size.height())
-                self.voice_label.setText("Invalid Image")
-        else:
-            self.logger.error("Unable to read image from %s: %s", gif_path, reader.errorString())
-            self.voice_label.setText("Image Load Error")
-        
-        self.voice_label.setStyleSheet("color: white; font-size: 14px;")
+        """Live 2.5D waveform in place of the old voice.gif playback."""
+        self.voice_wave = VoiceWaveDisplay(self.voice_container)
+        self.voice_wave.setGeometry(0, 0, self.width(), self.height())
+        self.voice_wave.set_ui_scale(self._ui_scale)
 
     def setup_stop_button(self):
         self.stop_button = QtWidgets.QPushButton(self.voice_container)
@@ -217,10 +297,8 @@ class PlayerWindow(QtWidgets.QWidget):
         self.stop_button.move(260, 14)
 
     def reset(self):
-        if self.movie:
-            self.movie.stop()
-            self.movie.jumpToFrame(0)
-            self.movie.setPaused(True)
+        if getattr(self, "voice_wave", None):
+            self.voice_wave.reset()
 
     def on_stop_clicked(self):
         self.logger.info("[ACTION] Stop button clicked - sending interrupt signal")
@@ -250,15 +328,6 @@ class PlayerWindow(QtWidgets.QWidget):
         # Set opacity to fully visible
         self.setWindowOpacity(1.0)
         
-        # voice.gif is frame-rotated so frame 0 is the deliberately flat
-        # resting waveform. Reset there before mapping the window to avoid a
-        # visible pulse/jolt while QMovie seeks into the animation.
-        if self.movie:
-            self.movie.stop()
-            self.movie.jumpToFrame(0)
-            self.movie.setPaused(True)
-            self.logger.debug("[PlayerWindow] GIF reset to flat frame 0 before showing")
-        
         # First load: position before showing so Qt never maps the window outside
         # known screen bounds, which creates noisy qpa.window warnings on macOS.
         if not self.isVisible():
@@ -281,7 +350,7 @@ class PlayerWindow(QtWidgets.QWidget):
         # Force a repaint to ensure window is fully rendered
         self.update()
         
-        self.logger.info("[PlayerWindow] Window shown and positioned (GIF at flat frame 0)")
+        self.logger.info("[PlayerWindow] Window shown and positioned")
 
     def hide_window(self):
         """Hide the player window with fade-out animation"""
@@ -298,7 +367,8 @@ class PlayerWindow(QtWidgets.QWidget):
         self._hide_window_processing = False
         self._fade_finished_processing = False
         self._hide_processing = False
-        self.reset()
+        if getattr(self, "voice_wave", None):
+            self.voice_wave.stop()
         super().hide()
         self.setWindowOpacity(1.0)
         self.logger.info("[PlayerWindow] Window hidden immediately")
@@ -401,6 +471,8 @@ class PlayerWindow(QtWidgets.QWidget):
             return
         
         try:
+            if getattr(self, "voice_wave", None):
+                self.voice_wave.stop()
             super().hide()
         finally:
             # Reset guard flag after a delay to allow for any queued signals (500ms to match debounce window)
@@ -436,39 +508,20 @@ class PlayerWindow(QtWidgets.QWidget):
 
 
     def on_player_play(self):
-        """Handle player_play signal - start GIF animation"""
-        self.logger.info("[PlayerWindow] on_player_play: starting GIF animation")
-        if self.movie:
-            # Ensure movie is in a good state before starting
-            movie_state = self.movie.state()
-            if movie_state == QtGui.QMovie.MovieState.Paused:
-                # If paused, resume from current frame
-                self.movie.setPaused(False)
-            elif movie_state == QtGui.QMovie.MovieState.NotRunning:
-                # If not running, start from beginning
-                self.movie.start()
-            elif movie_state == QtGui.QMovie.MovieState.Running:
-                # Already running, just ensure timer is active
-                pass
-            else:
-                # Unknown state, restart
-                self.movie.start()
-            
-            self.logger.debug(f"[PlayerWindow] Animation started, movie state: {self.movie.state()}")
-    
+        """Handle player_play signal - start the waveform animation"""
+        self.logger.info("[PlayerWindow] on_player_play: starting waveform animation")
+        if getattr(self, "voice_wave", None):
+            self.voice_wave.start()
+
     def on_player_pause(self):
-        """Handle player_pause signal - pause GIF animation"""
-        self.logger.info("[PlayerWindow] on_player_pause: pausing GIF animation")
-        if self.movie:
-            self.movie.setPaused(True)
-    
+        """Handle player_pause signal - freeze the waveform without resetting"""
+        self.logger.info("[PlayerWindow] on_player_pause: pausing waveform")
+        if getattr(self, "voice_wave", None):
+            self.voice_wave.pause()
+
     def on_player_stop(self):
-        """Handle player_stop signal - stop and reset GIF animation"""
-        self.logger.info("[PlayerWindow] on_player_stop: stopping and resetting GIF animation")
-        if self.movie:
-            # Stop the animation first
-            self.movie.stop()
-            # The asset is rotated so its flat resting waveform is frame 0.
-            self.movie.jumpToFrame(0)
-            self.movie.setPaused(True)
-            self.logger.info("[PlayerWindow] Animation stopped and reset to flat frame 0")
+        """Handle player_stop signal - stop and collapse to the resting axis"""
+        self.logger.info("[PlayerWindow] on_player_stop: stopping waveform")
+        if getattr(self, "voice_wave", None):
+            self.voice_wave.stop()
+            self.logger.info("[PlayerWindow] Waveform stopped at resting axis")

@@ -129,10 +129,12 @@ class TestClippySkin:
         assert clippy.name == "Clippy"
 
     def test_tts_response_show_chat_bubble(self, clippy) -> None:
-        assert clippy.events["tts_response"].show_chat_bubble is True
+        # The "..." speaking bubble is no longer shown by shipped skins.
+        assert clippy.events["tts_response"].show_chat_bubble is False
 
     def test_tts_response_show_player(self, clippy) -> None:
-        assert clippy.events["tts_response"].show_player is False
+        # Clippy speaks on screen with the voice player pill on.
+        assert clippy.events["tts_response"].show_player is True
 
     def test_rendering_shape(self, clippy) -> None:
         assert clippy.rendering.shape == "square"
@@ -152,22 +154,31 @@ class TestClippySkin:
 
 
 # ---------------------------------------------------------------------------
-# 6: All avatar skins have chat bubble on TTS, no player
+# 6: All avatar skins have a chat bubble on TTS; the voice player is opt-in
 # ---------------------------------------------------------------------------
+
+# Skins that ask for the animated voice player pill while they speak. Every
+# other skin leaves it off; the switch lives in Settings > Skins.
+VOICE_PLAYER_SKINS = {"oracle", "madame-patate", "clippy"}
 
 
 @pytest.mark.parametrize("skin_name", AVATAR_SKINS)
 def test_avatar_tts_show_chat_bubble(skin_name: str) -> None:
-    """All avatar skins must have tts_response.show_chat_bubble == True."""
+    """No shipped skin shows a "..." bubble while speaking.
+
+    The voice player pill is the speaking indicator; the placeholder bubble was
+    removed from every shipped skin (a skin can still opt back in in its JSON).
+    """
     config = _load_skin(skin_name)
-    assert config.events["tts_response"].show_chat_bubble is True
+    assert config.events["tts_response"].show_chat_bubble is False
 
 
-@pytest.mark.parametrize("skin_name", AVATAR_SKINS)
-def test_avatar_tts_show_player_false(skin_name: str) -> None:
-    """All avatar skins must have tts_response.show_player == False."""
+@pytest.mark.parametrize("skin_name", SHIPPED_SKINS)
+def test_tts_show_player_is_opt_in_per_skin(skin_name: str) -> None:
+    """Only the skins that ask for the voice player pill get it."""
     config = _load_skin(skin_name)
-    assert config.events["tts_response"].show_player is False
+    enabled = config.events["tts_response"].show_player
+    assert enabled is (skin_name in VOICE_PLAYER_SKINS)
 
 
 @pytest.mark.parametrize("skin_name", SHIPPED_SKINS)

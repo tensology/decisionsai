@@ -95,6 +95,7 @@ class ProjectTask:
     required_capabilities: list[str] = field(default_factory=list)
     adapter_options: dict[str, Any] = field(default_factory=dict)
     turn_id: Optional[int] = None
+    canonical_launch: bool = False
     before_launch: Optional[Callable[[str], None]] = field(default=None, repr=False, compare=False)
 
     def verify_launch_scope(self) -> None:

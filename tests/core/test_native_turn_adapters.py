@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import nullcontext
+from dataclasses import replace
 import json
 import threading
 import time
 from types import SimpleNamespace
+
+import pytest
 
 from distr.core.turn_runtime import (
     AnthropicModelAdapter,
@@ -591,3 +594,36 @@ def test_runtime_selection_only_enables_native_for_concrete_supported_route(tmp_
     assert select_turn_runtime_id(anthropic) == "native"
     assert select_turn_runtime_id(missing_provider) == "cli_harness"
     assert select_turn_runtime_id(unsupported) == "cli_harness"
+
+
+def test_pmc_build_selects_native_when_dispatcher_requests_pi_cli(tmp_path):
+    request = TurnRequest(
+        instruction="Build the approved stencil.",
+        project=SimpleNamespace(name="Plan My Charter"),
+        scope=TurnScope(chat_id=1, project_id=12, ticket_id=359, project_folder=str(tmp_path)),
+        route=ModelRoute(provider="openrouter", model="deepseek/deepseek-v4.1-flash", backend_id="pi"),
+    )
+
+    assert select_turn_runtime_id(request, "cli_harness") == "native"
+    assert select_turn_runtime_id(replace(request, autonomy_level="plan"), "cli_harness") == "cli_harness"
+
+    unsupported = replace(request, route=ModelRoute(provider="custom", model="model", backend_id="pi"))
+    with pytest.raises(ValueError, match="available checked native runtime"):
+        select_turn_runtime_id(unsupported, "cli_harness")
+
+
+def test_pmc_native_build_preserves_missing_preflight_error(tmp_path, monkeypatch):
+    from distr.core import db
+    from distr.core.turn_runtime import service
+
+    monkeypatch.setattr(db, "get_session", lambda: nullcontext(SimpleNamespace(get=lambda *_: None)))
+    request = TurnRequest(
+        instruction="Build the approved stencil.",
+        project=SimpleNamespace(name="Plan My Charter"),
+        scope=TurnScope(chat_id=1, project_id=12, ticket_id=359, project_folder=str(tmp_path)),
+        route=ModelRoute(provider="openrouter", model="deepseek/deepseek-v4.1-flash", backend_id="pi"),
+    )
+
+    with pytest.raises(ValueError, match="PMC preflight missing"):
+        asyncio.run(service.execute_turn(request, runtime_id="native"))
+    assert not service.active_turn_registered(request.scope.chat_id)

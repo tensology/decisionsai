@@ -2,12 +2,10 @@
 
 import ast
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 
 
 def _source_ast(path):
@@ -129,7 +127,7 @@ def validate_preflight(root, record, *, allow_dirty=False):
     provenance = runtime_provenance(root)
     record["runtime_provenance"] = provenance
     if not allow_dirty and _git(root, "status", "--porcelain"):
-        raise ValueError("PMC preflight: dirty tree requires a clean worktree; never overwrite others' edits.")
+        raise ValueError("PMC preflight: the existing checkout has uncommitted changes. Resume once it is clean.")
     files = record.get("files")
     if not isinstance(files, list) or not files:
         raise ValueError("PMC preflight: record every planned file and its pre-edit SHA-256.")
@@ -153,31 +151,13 @@ def validate_preflight(root, record, *, allow_dirty=False):
 
 def ticket_preflight(db, ticket_id, root):
     from distr.core.db.kanban import KanbanTicket
+    from distr.core.kanban.ticket_context_notes import structured_ticket_notes
 
     ticket = db.get(KanbanTicket, ticket_id) if ticket_id else None
-    notes = json.loads(ticket.context_notes or "{}") if ticket else {}
-    record = notes.get("pmc_preflight")
+    notes = structured_ticket_notes(ticket.context_notes) if ticket else None
+    record = (notes or {}).get("pmc_preflight")
     if not isinstance(record, dict):
         return validate_preflight(root, record)
-    if not record.get("worktree_root") and _git(root, "status", "--porcelain"):
-        validate_preflight(root, record, allow_dirty=True)
-        # Preserve the dirty checkout. Build against the tracked base in a detached worktree.
-        retained = Path(root).resolve().parent / ".pmc-build-worktrees"
-        retained.mkdir(exist_ok=True)
-        scratch = Path(tempfile.mkdtemp(prefix="build-", dir=retained))
-        worktree = scratch / "worktree"
-        _git(root, "worktree", "add", "--detach", str(worktree), "HEAD")
-        record["worktree_root"] = str(worktree)
-        record["source_root"] = str(Path(root).resolve())
-        record["worktree_lifecycle"] = "retained_for_review_no_automatic_removal"
-        for index, item in enumerate(record["files"]):
-            path = worktree / item["path"]
-            item["source_sha256"] = item["sha256"]
-            item["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
-            if path.is_file():
-                backup = scratch / f"file-{index}.backup"
-                backup.write_bytes(path.read_bytes())
-                item["backup"] = str(backup)
     return validate_preflight(execution_root(root, record), record)
 
 
@@ -195,7 +175,8 @@ def execution_root(root, record):
     return root
 
 
-def require_single_execution(db, ticket, project_id):
+def require_single_execution(db, ticket, project_id, *, local_verification=False):
+    """Check PMC worker concurrency and the legacy blueprint pilot gates."""
     from distr.core.db.kanban import ProjectExecutionSession
 
     active = db.query(ProjectExecutionSession.id).filter(
@@ -206,4 +187,39 @@ def require_single_execution(db, ticket, project_id):
     ).first()
     if active:
         return "PMC build already has an active ticket execution; finish or stop it before starting another."
+    if local_verification:
+        return None
+    return _blueprint_pilot_blocker(db, ticket, project_id)
+
+
+def _blueprint_pilot_blocker(db, ticket, project_id):
+    from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+    from distr.core.kanban.lane_history import is_complete_lane_name
+
+    prefix = "pmc-blueprint:"
+    identity = ticket.source_external_id or ""
+    if not identity.startswith(prefix) or identity == prefix + "base-template":
+        return None
+
+    required = ["base-template"]
+    if identity not in {prefix + "about", prefix + "features"}:
+        required.extend(("about", "features"))
+    lane = db.get(KanbanLane, ticket.lane_id)
+    board = db.get(KanbanBoard, lane.board_id) if lane else None
+    if board is None:
+        return "PMC blueprint cannot start without its pilot board."
+
+    identities = {prefix + key: key for key in required}
+    rows = db.query(KanbanTicket, KanbanLane.name).join(
+        KanbanLane, KanbanLane.id == KanbanTicket.lane_id,
+    ).filter(KanbanLane.board_id == board.id, KanbanTicket.source_external_id.in_(identities)).all()
+    for source, key in identities.items():
+        matches = [(card, name) for card, name in rows if card.source_external_id == source]
+        if len(matches) != 1:
+            return f"PMC blueprint requires exactly one {key} pilot ticket on this board."
+        pilot, name = matches[0]
+        if (pilot.linked_project_id or board.default_project_id) != project_id or pilot.merged_into_ticket_id:
+            return f"PMC blueprint pilot ticket #{pilot.id} no longer matches this project."
+        if not is_complete_lane_name(name):
+            return f"PMC blueprint is waiting for pilot ticket #{pilot.id} ({key}) to reach accepted Complete."
     return None

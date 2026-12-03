@@ -1600,6 +1600,27 @@ def _direct_scope_board(db, root, metadata):
     ticket = db.get(KanbanTicket, ticket_id) if ticket_id is not None else None
     keys = (metadata.get("board_key"), item.board_key if item else None)
     board_key = board_key_for(board)
+    if ticket_id is not None and (
+        metadata.get("board_provider") == "tensology"
+        or any(str(key or "").startswith("tensology:") for key in keys)
+    ):
+        # The external identity owns deduplication. The mirror's local board
+        # supplies the execution scope and can legitimately have another key.
+        external_key = str(keys[0] or "")
+        reference = metadata.get("board_ticket_key")
+        project_key = external_key.removeprefix("tensology:")
+        if (not external_key.startswith("tensology:") or not project_key.isdecimal()
+                or not board or not ticket or not item
+                or metadata.get("board_provider") != "tensology" or item.board_provider != "tensology"
+                or keys[1] != external_key or not reference or item.ticket_key != reference
+                or ticket.external_source != "tensology" or ticket.external_id != reference
+                or ticket.source_chat_id != root.id or item.local_ticket_id != ticket.id
+                or item.project_id != root.project_id):
+            raise DevelopmentScopeChanged(_DIRECT_SCOPE_CHANGED)
+        effective_project = ticket.linked_project_id if ticket.linked_project_id is not None else board.default_project_id
+        if effective_project != root.project_id:
+            raise DevelopmentScopeChanged(_DIRECT_SCOPE_CHANGED)
+        return board
     local_scope = any(str(key or "").startswith("decisions:") for key in keys)
     if not local_scope:
         # Older unbound ticket references may inform routing but do not own the thread.

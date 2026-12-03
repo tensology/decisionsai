@@ -17,6 +17,8 @@ passes and total ≥ 80.
 | G8 | Interaction rationale present, each line names a principle | read output |
 | G9 | Theme completeness and colour pairing pass in every supported theme (SKILL.md 2b) | toggle themes; inspect every state |
 | G10 | Multi-route/role work: coverage matrix complete, request reconciled line by line (SKILL.md 2c) | matrix in output |
+| G11 | Operational panels start at the tab strip or one small spacing token below it. Related actions share a row whenever their labels and touch targets fit, including in dialogs and drawers. | inspect phone, tablet and desktop screenshots |
+| G12 | Phone heading and paragraph alignment follows the rendered copy and task. Center short groups when that makes the lines read better together. Use a stable left edge for longer reading and operational feedback. | compare both alignments at the narrowest and next supported phone widths using representative short and long copy. Check line wraps and scanability. |
 
 ## Scored criteria
 
@@ -44,7 +46,7 @@ passes and total ≥ 80.
 ## Report format
 
 ```
-Rubric: 86/100, gates 10/10
+Rubric: 86/100, gates 12/12
 States 18/20 · CRUD 14/15 · Forms 8/10 · Hierarchy 13/15 · Tokens 9/10 · A11y 12/15 · Responsive 8/10 · Rationale 4/5
 Not verified in browser: (list) 
 ```

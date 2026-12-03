@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 from uuid import uuid4
 
@@ -46,24 +48,44 @@ def read_canonical_launch(db, execution_session_id):
     if (value.get("execution_session_id") != row.id or value.get("ticket_id") != row.ticket_id or
             value.get("project_id") != row.project_id):
         raise ValueError("The canonical launch capture belongs to another execution.")
+    if "board_dispatch_run_id" in value and value["board_dispatch_run_id"] != _board_dispatch_run_id(db, row, value["board_id"]):
+        raise ValueError("The canonical board dispatch no longer matches the recorded user request.")
     return value
 
 
-def _baseline(directory, prefix, folder):
-    root = Path(folder).resolve(strict=True)
+def _board_dispatch_run_id(db, row, board_id):
+    """A board click belongs to its app-created dispatch run, never to a chat turn."""
+    if row.origin != "kanban_ticket" or row.route_type != "project_cli" or not row.run_id:
+        return None
+    from distr.core.db.workflow import AutoWorkflowRun
 
-    def git(*args):
-        return subprocess.run(
-            ["git", "--no-optional-locks", "-C", str(root), *args],
-            check=True, capture_output=True, timeout=30,
-        ).stdout
+    run = db.get(AutoWorkflowRun, row.run_id)
+    if not run or (run.ticket_id, run.board_id, run.workflow_id, run.current_step_id) != (
+        row.ticket_id, board_id, row.workflow_id, row.step_id,
+    ):
+        return None
+    data = _json(run.run_data)
+    if data.get("project_id") != row.project_id or data.get("ticket_dispatch") is not True:
+        return None
+    if data.get("board_user_request") is True:
+        return run.id
+    return None
 
-    head = git("rev-parse", "HEAD").decode().strip()
-    status = git("status", "--porcelain=v1", "-z", "--untracked-files=all")
-    diff = git("diff", "HEAD", "--binary", "--no-ext-diff")
-    names = (git("diff", "HEAD", "--name-only", "-z", "--no-ext-diff") +
-             git("ls-files", "--others", "--exclude-standard", "-z"))
-    hashes = {}
+
+def _git(root, *args):
+    return subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(root), *args],
+        check=True, capture_output=True, timeout=30,
+    ).stdout
+
+
+def _changed_paths(root):
+    staged_diff = _git(root, "diff", "--cached", "HEAD", "--binary", "--no-ext-diff")
+    path_options = ("HEAD", "--name-only", "-z", "--no-ext-diff", "--no-renames")
+    names = (_git(root, "diff", *path_options) +
+             _git(root, "diff", "--cached", *path_options) +
+             _git(root, "ls-files", "--others", "--exclude-standard", "-z"))
+    hashes, modes = {}, {}
     for name in dict.fromkeys(names.decode().split("\0")):
         if not name:
             continue
@@ -72,14 +94,58 @@ def _baseline(directory, prefix, folder):
             raise ValueError("Canonical launch scope contains a symlink or outside path.")
         if path.is_file():
             with path.open("rb") as stream:
+                modes[name] = os.fstat(stream.fileno()).st_mode
                 hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
         else:
+            if path.exists():
+                raise ValueError("Canonical launch scope contains a non-file changed path.")
             hashes[name] = None
+            modes[name] = None
+    return {"file_hashes": hashes, "file_modes": modes,
+            "index_diff_sha256": hashlib.sha256(staged_diff).hexdigest()}
+
+
+def working_candidate(root, baseline, allowed_paths):
+    """Identify the exact changed files eligible for local replay after launch."""
+    if _git(root, "rev-parse", "HEAD").decode().strip() != baseline["head_commit"]:
+        raise ValueError("HEAD changed during the run.")
+    observed = _changed_paths(root)
+    if not baseline.get("index_diff_sha256") or not isinstance(baseline.get("file_modes"), dict):
+        raise ValueError("The launch did not capture the Git index and dirty-file modes.")
+    if observed["index_diff_sha256"] != baseline["index_diff_sha256"]:
+        raise ValueError("The Git index changed during the run.")
+    original = baseline["file_hashes"]
+    current = observed["file_hashes"]
+    for path, digest in original.items():
+        if path not in current or current[path] != digest or observed["file_modes"][path] != baseline["file_modes"][path]:
+            raise ValueError("Pre-existing dirty files changed during the run.")
+    changed = set(current) - set(original)
+    if not changed:
+        return None
+    if not isinstance(allowed_paths, list) or not allowed_paths or not all(
+        isinstance(rule, str) and rule.strip() for rule in allowed_paths
+    ):
+        raise ValueError("The captured contract has no authorized paths for local replay.")
+    if not all(any(fnmatchcase(path, rule) or path.startswith(rule.rstrip("/") + "/")
+                   for rule in allowed_paths) for path in changed):
+        raise ValueError("The local candidate changes files outside the authorized scope.")
+    return {
+        "head_commit": baseline["head_commit"],
+        "index_diff_sha256": observed["index_diff_sha256"],
+        "files": {path: {"sha256": current[path], "mode": observed["file_modes"][path]} for path in sorted(changed)},
+    }
+
+
+def _baseline(directory, prefix, folder):
+    root = Path(folder).resolve(strict=True)
+    head = _git(root, "rev-parse", "HEAD").decode().strip()
+    status = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    diff = _git(root, "diff", "HEAD", "--binary", "--no-ext-diff")
     return {
         "head_commit": head,
         "status": _write(directory, prefix + "status", redact_stop_report(status.decode()).encode()),
         "diff": _write(directory, prefix + "diff", redact_stop_report(diff.decode()).encode()),
-        "file_hashes": hashes,
+        **_changed_paths(root),
     }
 
 
@@ -175,9 +241,12 @@ def capture_canonical_launch(db, row, ticket, project):
         pmc_contract.validate_preflight(execution_root, inputs["pmc_preflight"])
         if inputs.get("project_folder") and Path(inputs["project_folder"]).resolve() != execution_root:
             raise ValueError("Canonical launch execution scope differs from the verified PMC worktree.")
+    board_id = ticket.lane.board_id
+    board_dispatch_run_id = _board_dispatch_run_id(db, row, board_id)
     manifest = {
         "schema_version": 2, "execution_session_id": row.id, "ticket_id": ticket.id,
-        "board_id": ticket.lane.board_id, "project_id": row.project_id,
+        "board_id": board_id, "project_id": row.project_id,
+        **({"board_dispatch_run_id": board_dispatch_run_id} if board_dispatch_run_id is not None else {}),
         "captured_at_utc": datetime.now(timezone.utc).isoformat(),
         "contract": contract, "source": source,
         "literals": _artifact(directory, source["quote"]).read_text().splitlines(),

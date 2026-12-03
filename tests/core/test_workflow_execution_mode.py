@@ -78,6 +78,36 @@ def test_design_first_large_request_is_workflow():
     assert "I started the" in decision["visible_reason"] and "workflow because" in decision["visible_reason"]
 
 
+def test_read_only_ticket_audit_stays_in_development():
+    from distr.core.workflow.execution_mode import choose_development_execution_mode
+
+    decision = choose_development_execution_mode(
+        "Start ticket #154. Read-only audit of AuctionNow split-payment implementation. "
+        "In the authorized AuctionNow checkout, inspect source and existing test names only. "
+        "Trace from checkout through provider initialization and confirmed payment to seller "
+        "settlement and platform commission. Return a brief source-backed finding with file paths, "
+        "the difference between implemented code and configured or verified behavior, "
+        "and one next acceptance check. Do not edit files, run payment integrations, read .env or "
+        "secrets, access live systems or private transaction data, send messages, make a deployment, "
+        "or record time.",
+        assessment={"complexity": "medium"},
+    )
+
+    assert decision["mode"] == "direct"
+    assert decision["workflow_slug"] is None
+
+
+def test_read_only_production_does_not_prevent_a_local_implementation_workflow():
+    from distr.core.workflow.execution_mode import choose_development_execution_mode
+
+    decision = choose_development_execution_mode(
+        "Please implement and verify an end-to-end account area locally, including sign-in, "
+        "billing history, and password reset pages. Keep production read-only."
+    )
+
+    assert decision["mode"] == "workflow"
+
+
 def test_operator_can_override_a_workflow_to_go_direct():
     from distr.core.workflow.execution_mode import choose_development_execution_mode
 

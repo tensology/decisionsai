@@ -299,6 +299,8 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
 
         # Connect the direct oracle change signal (skin change from settings)
         signal_manager.direct_oracle_change.connect(self._on_direct_oracle_change)
+        signal_manager.voice_player_scale_changed.connect(self._on_voice_player_scale_changed)
+        signal_manager.skin_config_updated.connect(self._on_skin_config_updated)
 
         # Connect dispatcher signals now that signal_manager is available
         self._event_dispatcher.connect_signals()
@@ -511,6 +513,34 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
         if filename and os.path.isfile(os.path.join(AVATARS_DIR, "oracle", filename)):
             for event in config.events.values():
                 event.animation = filename
+
+    def _on_voice_player_scale_changed(self, prefs):
+        """Player-size controls changed: re-scale and reposition the live pill."""
+        if isinstance(prefs, dict):
+            self._voice_player_prefs = {
+                "proportion": float(prefs.get("proportion", 1.9) or 1.9),
+                "px": int(prefs.get("px", 0) or 0),
+                "locked": bool(prefs.get("locked", True)),
+            }
+        if getattr(self, "player_window", None) and self.isVisible():
+            self.position_player_window()
+
+    def _on_skin_config_updated(self, skin_folder: str):
+        """Re-read the active skin's config after it was edited in settings.
+
+        Only the behaviour config is replaced: no renderer swap, no resize, so
+        flipping a switch in Settings > Skins takes effect on the next event
+        without the avatar flickering.
+        """
+        if skin_folder and skin_folder != self._skin_folder:
+            return
+        result = get_skin_by_name(AVATARS_DIR, self._skin_folder)
+        if result is None:
+            logger.warning("[ORACLE] skin config reload failed for '%s'", self._skin_folder)
+            return
+        _folder, config = result
+        self._skin_config = config
+        logger.info("[ORACLE] Skin config reloaded for '%s'", self._skin_folder)
 
     def _on_direct_oracle_change(self, skin_name: str):
         """Handle skin change from settings — reload config and recreate components."""
@@ -2163,6 +2193,34 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
             oracle_width = self.total_size
             oracle_height = self.total_size
 
+            # Keep the pill in proportion with the avatar: 1.0 is a 180 px
+            # avatar, which is the pill's 300x60 design size.
+            try:
+                from distr.gui.player import pill_scale_for_avatar
+
+                if not hasattr(self, "_voice_player_prefs") or not self._voice_player_prefs:
+                    try:
+                        from distr.core.settings import load_settings_from_db
+
+                        stored = load_settings_from_db()
+                    except Exception:
+                        stored = self.settings or {}
+                    self._voice_player_prefs = {
+                        "proportion": float(stored.get("voice_player_proportion", 1.9) or 1.9),
+                        "px": int(stored.get("voice_player_px", 0) or 0),
+                        "locked": bool(stored.get("voice_player_locked", True)),
+                    }
+                prefs = self._voice_player_prefs
+                target_scale = pill_scale_for_avatar(
+                    oracle_width,
+                    prefs["proportion"],
+                    prefs["locked"],
+                    prefs["px"],
+                )
+            except Exception:
+                target_scale = 1.0
+            self.player_window.set_ui_scale(target_scale)
+
             # Get global position of Oracle content top-left - most accurate method
             # mapToGlobal(QPoint(0,0)) returns the screen coordinate of the client area top-left
             try:
@@ -2182,10 +2240,12 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
 
             logger.debug(f"[Oracle] Positioning player: oracle at ({oracle_x}, {oracle_y}), size {oracle_width}x{oracle_height}, center_y={oracle_center_y}")
 
-            # Force fixed size for player window to avoid initialization issues
-            # The player window is always 300x60
-            player_width = 300
-            player_height = 60
+            # Size comes from the pill itself, which scaled with the avatar.
+            player_width = self.player_window.width()
+            player_height = self.player_window.height()
+            # Sits close to the avatar: 8 px at the reference size, scaling with
+            # the pill rather than sitting a thumb's width away.
+            gap = max(4, int(round(8 * (player_width / 300.0))))
 
             # Get the screen that contains the oracle window
             screen = QApplication.screenAt(oracle_center)
@@ -2196,14 +2256,14 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
 
             # Calculate player position: to the right of oracle, vertically centered
             oracle_right = oracle_x + oracle_width
-            x = oracle_right + 20
+            x = oracle_right + gap
 
             # Position player vertically centered on oracle
             y = int(oracle_center_y - (player_height / 2.0))
 
             # If it would go off screen, position to the left instead
             if x + player_width > screen_geo.right():
-                x = oracle_x - player_width - 20
+                x = oracle_x - player_width - gap
 
             # Ensure within screen bounds
             x = max(screen_geo.left(), min(x, screen_geo.right() - player_width))
@@ -2224,7 +2284,10 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
             else:
                 self.player_window.setGeometry(x, y, player_width, player_height)
 
-            logger.debug(f"[Oracle] Positioned player at ({x}, {y}), oracle at ({oracle_x}, {oracle_y}) size {oracle_width}x{oracle_height}, center_y={oracle_center_y}, player_size={player_width}x{player_height}")
+            logger.debug(
+                "[Oracle] Positioned player at (%s, %s) size %sx%s | oracle %sx%s at (%s, %s)",
+                x, y, player_width, player_height, oracle_width, oracle_height, oracle_x, oracle_y,
+            )
 
         except Exception as e:
             logger.error(f"[Oracle] Error in position_player_window: {e}")

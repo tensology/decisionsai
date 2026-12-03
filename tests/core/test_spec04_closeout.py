@@ -26,6 +26,33 @@ def test_read_only_without_packet_still_skips(tmp_path, monkeypatch):
         context_notes=json.dumps({"contract": {"read_only": True}})))
 
 
+@pytest.mark.parametrize("has_original_request", [True, False])
+def test_read_only_verification_note_does_not_change_implementation_scope(
+    tmp_path, monkeypatch, has_original_request,
+):
+    monkeypatch.setenv("DECISIONS_EVIDENCE_DIR", str(tmp_path))
+    request = {"source_request": {"source_request_quote": "Fix missing CAPTCHA on registration."}}
+    ticket = SimpleNamespace(
+        title="Fix missing CAPTCHA",
+        description="Production read-only verification: registration returned HTTP 200.",
+        context_notes=json.dumps(request if has_original_request else {}),
+    )
+    with pytest.raises(validation.ValidationBlocked, match="canonical evidence packet"):
+        validation.require_validation_lane(12, "QA", ticket=ticket)
+
+
+def test_original_read_only_request_without_packet_still_skips(tmp_path, monkeypatch):
+    monkeypatch.setenv("DECISIONS_EVIDENCE_DIR", str(tmp_path))
+    ticket = SimpleNamespace(
+        title="Registration evidence",
+        description="Inspect the current behavior and document any findings.",
+        context_notes=json.dumps({
+            "source_request": {"source_request_quote": "Run a strictly read-only audit of registration."},
+        }),
+    )
+    validation.require_validation_lane(12, "QA", ticket=ticket)
+
+
 @pytest.mark.parametrize("field", ["command", "exit_code", "timestamp_utc", "checker_identity"])
 def test_checker_run_rejects_missing_execution_fields(evidence, field):
     root, packet, persist, receipt = evidence
