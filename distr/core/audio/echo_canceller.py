@@ -266,8 +266,12 @@ class WebRTCAECFilter(BaseAudioFilter):
         logger.info("WebRTC AEC stopped")
 
     async def process_frame(self, frame):
-        """Handle runtime control frames (enable/disable)."""
         pass
+
+    def set_voice_processing(self, enabled: bool) -> None:
+        if self._enabled != enabled:
+            self._last_metrics.clear()
+        self._enabled = bool(enabled)
 
     async def filter(self, audio: bytes) -> bytes:
         """Cancel speaker echo from mic audio via WebRTC AEC3."""

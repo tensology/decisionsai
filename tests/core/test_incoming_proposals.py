@@ -65,6 +65,27 @@ def test_visible_existing_thread_exposes_current_status_without_starting_work():
     assert changed_project['thread_link_error'] == 'The proposal thread belongs to another project.'
 
 
+def test_existing_ticket_thread_disagreement_marks_proposal_sync_partial(monkeypatch):
+    monkeypatch.setattr('distr.core.kanban.proposal_tickets.proposal_thread_link',
+                        lambda row: {'chat_id': 3242, 'ticket_id': 459})
+    proposal = {'id': 'tensology:177', 'origin': 'tensology', 'source': 'whatsapp',
+                'followup': {'thread_id': '2879'}}
+    payload = {'proposals': [proposal], 'sync': {'state': 'complete', 'conflicts': []}}
+
+    result = proposals_mod._expiry_payload(payload)
+
+    assert result['sync']['state'] == 'partial'
+    assert result['sync']['conflicts'] == [{
+        'proposal_id': 'tensology:177',
+        'reason': 'Tensology matched thread #2879, but Decisions recorded thread #3242.',
+    }]
+    assert result['proposals'][0]['linked_thread']['ticket_id'] == 459
+    assert payload['sync'] == {'state': 'complete', 'conflicts': []}
+
+    proposal['followup']['thread_id'] = '3242'
+    assert proposals_mod._expiry_payload(payload)['sync'] == payload['sync']
+
+
 @pytest.fixture(autouse=True)
 def _clear_incoming_proposals_list_cache(monkeypatch):
     # These lifecycle tests assume eligible sources. Exact source authorization

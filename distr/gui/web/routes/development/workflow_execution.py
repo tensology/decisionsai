@@ -50,6 +50,7 @@ def register_routes(router, templates):
             list_project_runtime_sessions,
             list_validation_records,
         )
+        from distr.core.orchestrator_routing import configured_route_readiness
         from distr.core.project_cli_backends import get_backend_statuses
 
         settings = load_settings_from_db()
@@ -98,11 +99,25 @@ def register_routes(router, templates):
 
         backends = get_backend_statuses(routing["medium"]["backend"])
         backend_rows = backends.get("backends") or []
+        ready_backend_ids = {row["id"] for row in backend_rows if row.get("id")
+                             and row.get("available", row.get("ready", False))}
         ready_backends = [
             row for row in backend_rows
             if row.get("id") in {routing[level]["backend"] for level in routing}
-            and row.get("available", row.get("ready", False))
+            and row.get("id") in ready_backend_ids
         ]
+        for route in routing.values():
+            status, reason = configured_route_readiness(route, ready_backend_ids)
+            route["execution_readiness"] = status
+            route["execution_readiness_reason"] = reason
+        route_states = {route["execution_readiness"] for route in routing.values()}
+        route_status = "blocked" if "blocked" in route_states else (
+            "needs_setup" if "unverified" in route_states else "ready"
+        )
+        route_detail = " ".join(
+            f"{level.capitalize()}: {route['execution_readiness_reason']}"
+            for level, route in routing.items()
+        )
 
         readiness = [
             {
@@ -114,8 +129,8 @@ def register_routes(router, templates):
             {
                 "id": "executor_routing",
                 "label": "Complexity routing",
-                "status": "ready" if all(routing[level]["backend"] and routing[level]["model"] for level in routing) else "needs_setup",
-                "detail": "Low, medium, and high tickets have executor/model routes.",
+                "status": route_status,
+                "detail": route_detail,
             },
             {
                 "id": "executors",

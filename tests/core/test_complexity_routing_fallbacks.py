@@ -194,6 +194,44 @@ def _save_client(monkeypatch, settings):
     return TestClient(app), saved
 
 
+def test_setup_reports_model_certification_separately_from_cli_availability(monkeypatch):
+    from distr.core.qualification import CertificationStatus
+
+    monkeypatch.setattr("distr.core.project_cli_backends.get_backend_statuses",
+                        lambda *_: {"backends": [{"id": "pi", "ready": True}]})
+    monkeypatch.setattr("distr.core.orchestrator.ensure_orchestrator_tables", lambda: None)
+    for name in ("list_events", "list_project_runtime_sessions", "list_validation_records",
+                 "list_correction_attempts"):
+        monkeypatch.setattr(f"distr.core.orchestrator.{name}", lambda **_: [])
+    monkeypatch.setattr("distr.core.qualification.ProviderCertificationStore.blocking_unavailable",
+                        lambda *_: None)
+    monkeypatch.setattr("distr.core.qualification.ProviderCertificationStore.get",
+                        lambda self, provider, model, capability: SimpleNamespace(
+                            status=CertificationStatus.UNAVAILABLE if model == "retired/model" else
+                            CertificationStatus.CERTIFIED if model == "tested/model" else CertificationStatus.UNKNOWN,
+                        ))
+    settings = {f"project_cli_{tier}_{field}": value
+                for tier, model in (("low", "unknown/model"), ("medium", "retired/model"), ("high", "retired/model"))
+                for field, value in (("backend", "pi"), ("model", model), ("model_provider", "openrouter"))}
+    settings.update(project_cli_high_fallback_backend="pi", project_cli_high_fallback_model="tested/model",
+                    project_cli_high_fallback_model_provider="ollama")
+    client, saved = _save_client(monkeypatch, settings)
+
+    response = client.get("/api/workflows/orchestrator-setup")
+    assert response.status_code == 200
+    payload = response.json()
+    readiness = {row["id"]: row for row in payload["readiness"]}
+    assert readiness["executors"]["status"] == "ready"
+    assert readiness["executor_routing"]["status"] == "blocked"
+    assert "No distinct fallback model is configured." in readiness["executor_routing"]["detail"]
+    assert payload["routing"]["low"]["execution_readiness"] == "unverified"
+    assert payload["routing"]["medium"]["execution_readiness"] == "blocked"
+    assert payload["routing"]["high"]["execution_readiness"] == "fallback_ready"
+    assert "Fallback ollama/tested/model is certified." in payload["routing"]["high"]["execution_readiness_reason"]
+    assert payload["routing"]["high"]["model"] == "retired/model"
+    assert not saved
+
+
 def test_workflow_save_keeps_fallbacks_for_non_ide_backends(monkeypatch):
     client, saved = _save_client(monkeypatch, {})
     routing = {

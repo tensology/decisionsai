@@ -113,7 +113,7 @@ def _git(root, *args):
     return result.stdout.strip()
 
 
-def validate_preflight(root, record, *, allow_dirty=False):
+def validate_preflight(root, record, *, allow_dirty=False, allowed_paths=None):
     """Verify supplied settings and file receipts before allowing a build to edit."""
     root = Path(root).resolve()
     if not isinstance(record, dict):
@@ -131,21 +131,30 @@ def validate_preflight(root, record, *, allow_dirty=False):
     files = record.get("files")
     if not isinstance(files, list) or not files:
         raise ValueError("PMC preflight: record every planned file and its pre-edit SHA-256.")
+    from distr.core.kanban.ticket_context_notes import path_is_in_ticket_scope
+
     for item in files:
-        if not isinstance(item, dict) or not item.get("path"):
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"].strip():
             raise ValueError("PMC preflight: invalid file receipt.")
-        path = (root / item["path"]).resolve()
+        declared_path = root / item["path"]
+        path = declared_path.resolve()
         if root not in path.parents:
             raise ValueError("PMC preflight: out-of-repository edits are not allowed.")
+        if declared_path != path:
+            raise ValueError("PMC preflight: each file receipt must name the real repository path.")
+        relative_path = path.relative_to(root).as_posix()
+        if allowed_paths is not None and not path_is_in_ticket_scope(relative_path, allowed_paths):
+            raise ValueError("PMC preflight: a file receipt is outside the ticket's allowed paths.")
         actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
         if item.get("sha256") != actual or "sha256" not in item:
             raise ValueError("PMC preflight: file changed since its recorded hash check.")
-        tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--", item["path"]],
+        tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--", relative_path],
                                  capture_output=True, timeout=10).returncode == 0
-        if path.exists() and (not tracked or high_risk_path(item["path"]) or item.get("high_risk") is True or record.get("high_risk") is True):
+        if path.exists() and (not tracked or high_risk_path(relative_path) or item.get("high_risk") is True or record.get("high_risk") is True):
             backup = Path(item.get("backup") or "")
             if not backup.is_file() or hashlib.sha256(backup.read_bytes()).hexdigest() != actual:
                 raise ValueError("PMC preflight: an untracked or high-risk file needs a matching pre-edit backup.")
+        item["path"] = relative_path
     return record
 
 
@@ -158,7 +167,14 @@ def ticket_preflight(db, ticket_id, root):
     record = (notes or {}).get("pmc_preflight")
     if not isinstance(record, dict):
         return validate_preflight(root, record)
-    return validate_preflight(execution_root(root, record), record)
+    contract = (notes or {}).get("contract")
+    allowed_paths = None
+    if isinstance(contract, dict) and "allowed_paths" in contract:
+        declared = contract["allowed_paths"]
+        allowed_paths = declared if isinstance(declared, list) and all(
+            isinstance(rule, str) and rule.strip() for rule in declared
+        ) else []
+    return validate_preflight(execution_root(root, record), record, allowed_paths=allowed_paths)
 
 
 def execution_root(root, record):
@@ -201,8 +217,9 @@ def _blueprint_pilot_blocker(db, ticket, project_id):
     if not identity.startswith(prefix) or identity == prefix + "base-template":
         return None
 
+    post_pilot = identity not in {prefix + "about", prefix + "features"}
     required = ["base-template"]
-    if identity not in {prefix + "about", prefix + "features"}:
+    if post_pilot:
         required.extend(("about", "features"))
     lane = db.get(KanbanLane, ticket.lane_id)
     board = db.get(KanbanBoard, lane.board_id) if lane else None
@@ -213,6 +230,7 @@ def _blueprint_pilot_blocker(db, ticket, project_id):
     rows = db.query(KanbanTicket, KanbanLane.name).join(
         KanbanLane, KanbanLane.id == KanbanTicket.lane_id,
     ).filter(KanbanLane.board_id == board.id, KanbanTicket.source_external_id.in_(identities)).all()
+    pilot_ids = set()
     for source, key in identities.items():
         matches = [(card, name) for card, name in rows if card.source_external_id == source]
         if len(matches) != 1:
@@ -222,4 +240,38 @@ def _blueprint_pilot_blocker(db, ticket, project_id):
             return f"PMC blueprint pilot ticket #{pilot.id} no longer matches this project."
         if not is_complete_lane_name(name):
             return f"PMC blueprint is waiting for pilot ticket #{pilot.id} ({key}) to reach accepted Complete."
+        pilot_ids.add(pilot.id)
+    if post_pilot:
+        return _blueprint_report_blocker(db, board, project_id, pilot_ids)
     return None
+
+
+def _blueprint_report_blocker(db, board, project_id, pilot_ids):
+    from distr.core.db.kanban import KanbanLane, KanbanTicket, KanbanTicketFile
+    from distr.core.kanban.ticket_context_notes import structured_ticket_notes
+
+    programs = db.query(KanbanTicket).join(KanbanLane, KanbanLane.id == KanbanTicket.lane_id).filter(
+        KanbanLane.board_id == board.id,
+        KanbanTicket.source_external_id == "pmc-blueprint-program",
+        KanbanTicket.merged_into_ticket_id.is_(None),
+    ).all()
+    if len(programs) != 1 or (programs[0].linked_project_id or board.default_project_id) != project_id:
+        return "PMC blueprint needs its program ticket on this board to record the build pilot report."
+
+    program = programs[0]
+    pending = f"PMC blueprint is waiting for the build pilot report on program ticket #{program.id}."
+    report = (structured_ticket_notes(program.context_notes) or {}).get("build_pilot_report")
+    if not isinstance(report, dict):
+        return pending
+    ids, attachment_id = report.get("pilot_ticket_ids"), report.get("attachment_id")
+    if (not isinstance(ids, list) or any(type(value) is not int for value in ids)
+            or len(ids) != len(pilot_ids) or set(ids) != pilot_ids or type(attachment_id) is not int):
+        return pending
+    attachment = db.get(KanbanTicketFile, attachment_id)
+    if not attachment or attachment.ticket_id != program.id:
+        return pending
+    path = Path(attachment.file_path)
+    try:
+        return None if path.is_file() and path.stat().st_size > 0 else pending
+    except OSError:
+        return pending

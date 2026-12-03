@@ -1848,9 +1848,19 @@ textarea:focus-visible {
 
 .skin-hooks-editor { grid-template-columns: minmax(0, 1fr) 224px; }
 .skin-hooks-editor td:first-child { overflow-wrap: anywhere; }
+.skin-toolbar-callout--oracle { min-width: min(100%, 9rem); }
 
 @media (max-width: 639px) {
-    .skin-editor-toolbar > :first-child { flex-basis: 100%; }
+    .skin-toolbar-callout--oracle { flex-basis: 100%; }
+    .skin-toolbar-callout--player {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto auto;
+        width: 100%;
+    }
+    .skin-toolbar-callout--player .settings-toggle { grid-column: 1 / -1; }
+    .skin-toolbar-callout--player > span[aria-hidden="true"] { display: none; }
+    .skin-toolbar-callout--player .voice-player-size { width: 100%; min-width: 0; }
+    .skin-toolbar-callout--player #voice_player_size_value { width: auto; }
     .skin-hooks-editor { grid-template-columns: minmax(0, 1fr); }
     .skin-oracle-editor { flex-direction: column; }
     .audio-device-layout { flex-direction: column; }

@@ -308,6 +308,14 @@ def tool_execution_block_reason(
         return ide_reason
     name = str(tool_name or "").strip().lower()
     action = _action_name(args)
+    if name in {"text_editing", "file_operations"} and action in {"delete", "force_delete"}:
+        from distr.core.agent.tool_relevance import mail_delete_request
+
+        if mail_delete_request(user_text):
+            return (
+                "Blocked mailbox delete through a desktop editing tool. "
+                "Identify the exact email and use its mailbox connector. For Mailshot, use tensology_workspace delete_mail."
+            )
     reply_reason = reply_tool_block_reason(owner, name, action, args, user_text)
     if reply_reason:
         return reply_reason

@@ -106,6 +106,20 @@ def rerun_closeout(directory, packet):
 
             for gate, check in zip(review_gates.GATES, (review_gates._g2, review_gates._g3, review_gates._g4)):
                 stopped_at = gate
+                if (gate == "G2" and candidate.get("head_commit") == candidate.get("base_commit")
+                        and candidate.get("proof", {}).get("working_candidate")):
+                    repository, files = validation._check_working_candidate(scratch, candidate)
+                    try:
+                        observed = review_gates._criteria(
+                            scratch, candidate, {"repo": str(repository)}, working_files=files,
+                        )
+                    finally:
+                        preserve_observations()
+                    results[gate] = "blocked"
+                    raise validation.ValidationBlocked(
+                        f"G2: independent local criteria returned {observed}. "
+                        "The uncommitted candidate still needs its formal change and landing evidence."
+                    )
                 if gate == "G4":
                     try:
                         verified = review_gates._criteria(scratch, candidate, replay)

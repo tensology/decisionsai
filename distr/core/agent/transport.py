@@ -1724,6 +1724,10 @@ class HotSwappableLocalAudioTransport(LocalAudioTransport):
         self._aec_filter = aec_filter
         self._output_device_name = _normalize_output_device_name(output_device_name)
 
+    def set_voice_processing(self, enabled: bool) -> None:
+        if self._aec_filter is not None:
+            self._aec_filter.set_voice_processing(enabled)
+
     def input(self) -> HotSwappableLocalAudioInputTransport:
         if not self._input:
             self._input = HotSwappableLocalAudioInputTransport(self._pyaudio, self._params)

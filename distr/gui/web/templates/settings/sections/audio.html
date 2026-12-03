@@ -41,6 +41,23 @@
                         </select>
                     </div>
                 </div>
+
+                <div class="mt-6">
+                    <label for="audio_backend" class="block text-sm font-medium text-[#ececf1] mb-2">Audio engine</label>
+                    <select id="audio_backend" name="audio_backend"
+                            class="w-full bg-[#1a1f3a] border border-white/20 rounded-md px-4 py-2 text-white
+                                    focus:outline-none focus:border-[#f97316] transition-colors
+                                    hover:border-white/40 cursor-pointer">
+                        <option value="auto">Automatic (recommended)</option>
+                        <option value="sdapm">Standard output — untouched sound</option>
+                        <option value="vpio">Apple voice processing — echo cancelling</option>
+                    </select>
+                    <p class="mt-2 text-xs text-gray-400">
+                        Automatic uses Apple's voice-processing path only in continuous mode.
+                        Push-to-talk uses the standard output path, so playback is not band-limited
+                        or treated as a call. Takes effect on the next agent session.
+                    </p>
+                </div>
             </div>
         </div>
 

@@ -129,14 +129,19 @@ class Settings(Base):
     selected_oracle = Column(String, default='0.gif')
     default_oracle_background = Column(String, nullable=True)
 
-    sphere_size = Column(Integer, default=120)
+    sphere_size = Column(Integer, default=100)
     # Voice player pill sizing: proportion of the avatar width, an absolute
     # width used when unlocked, and whether it tracks the avatar.
-    voice_player_proportion = Column(Float, default=1.9)
-    voice_player_px = Column(Integer, default=0)
+    voice_player_proportion = Column(Float, default=2.4)
+    voice_player_px = Column(Integer, default=240)
     voice_player_locked = Column(Boolean, default=True)
     # Visualisation chosen by clicking the pill ('mutating' = rotation).
     voice_player_style = Column(String, default='voice_note')
+    # Whether the pill runs the rotation rather than a pinned visualisation.
+    voice_player_rotation = Column(Boolean, default=True)
+    # "Force Audio Processing (AEC)": 'auto' follows the voice mode,
+    # 'on'/'off' pin it either way.
+    voice_processing_mode = Column(String, default='auto')
 
     consent_given = Column(Boolean, default=False)
     
@@ -911,6 +916,8 @@ try:
                 ("voice_player_px", "INTEGER DEFAULT 0"),
                 ("voice_player_locked", "BOOLEAN DEFAULT 1"),
                 ("voice_player_style", "VARCHAR DEFAULT 'voice_note'"),
+                ("voice_player_rotation", "BOOLEAN DEFAULT 1"),
+                ("voice_processing_mode", "VARCHAR DEFAULT 'auto'"),
                 ("orchestrator_debug_enabled", "BOOLEAN DEFAULT 0"),
                 ("planning_dev_server_url", "VARCHAR DEFAULT ''"),
                 # Google Gemini provider
@@ -1225,7 +1232,7 @@ def init_db():
                 oracle_position='Middle Right',
                 selected_oracle='0.gif',
                 startup_listening_state='remember',
-                sphere_size=120,
+                sphere_size=100,
                 input_device=None,
                 output_device=None,
                 play_output='System Default',

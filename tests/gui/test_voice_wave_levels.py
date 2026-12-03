@@ -28,15 +28,17 @@ def test_default_voice_note_keeps_levels_that_arrive_before_play(app):
     wave.stop()
 
 
-def test_new_player_starts_on_voice_note_after_manual_selection(app):
+def test_new_player_restores_the_last_clicked_style(app, monkeypatch):
+    """The chosen visualisation is remembered across player windows."""
+    from distr.core import appearance
     from distr.gui.player import PlayerWindow
 
-    first = PlayerWindow()
-    assert first.voice_wave.style_key == "voice_note"
-    assert first.voice_wave.cycle_style() == "silk"
-    assert first.voice_wave.style_key == "silk"
-    second = PlayerWindow()
-    assert second.voice_wave.style_key == "voice_note"
+    monkeypatch.setattr(appearance, "player_style", lambda: "silk")
+    monkeypatch.setattr(appearance, "player_rotation", lambda: False)
+
+    player = PlayerWindow()
+    assert player.voice_wave.style_key == "silk"
+    assert player.voice_wave.is_rotating is False
 
 
 def test_measured_speech_does_not_restart_synthetic_motion_during_a_gap(app):
@@ -174,6 +176,41 @@ def test_wave_has_no_hover_tooltip(app):
     assert wave.toolTip() == ""
 
 
+@pytest.fixture(autouse=True)
+def _isolated_player_signals(monkeypatch):
+    """PlayerWindow connects to the Qt signal singleton at construction.
+
+    Another GUI module can have torn the real singleton down first, so give it a
+    stub with the same surface.
+    """
+    from types import SimpleNamespace
+
+    import distr.gui.player as player_module
+
+    class _Signal:
+        def connect(self, *args, **kwargs):
+            return None
+
+        def disconnect(self, *args, **kwargs):
+            return None
+
+        def emit(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(
+        player_module,
+        "signal_manager",
+        SimpleNamespace(
+            show_player_window=_Signal(),
+            hide_player_window=_Signal(),
+            reset_player_window=_Signal(),
+            player_play=_Signal(),
+            player_pause=_Signal(),
+            player_stop=_Signal(),
+        ),
+    )
+
+
 def test_click_cycles_and_double_click_restores_rotation(app):
     from PyQt6.QtCore import QPoint, Qt
     from PyQt6.QtTest import QTest
@@ -243,3 +280,112 @@ def test_stopping_cancels_an_unresolved_click(app):
     wave.stop()
     assert not wave._click_timer.isActive()
     assert wave.style_key == "voice_note"
+
+
+def test_click_blends_between_weave_styles(app):
+    """A click interpolates between styles painted by the weave renderer."""
+    from distr.gui.voice_wave import CLICK_MORPH_SECONDS, STYLES
+
+    silk = next(index for index, style in enumerate(STYLES) if style.key == "silk")
+    wave = VoiceWaveDisplay(style_index=silk)
+    wave.setFixedSize(300, 60)
+    wave.start()
+
+    target = wave.cycle_style()
+    # The choice switches at once (so it is remembered and pinned)...
+    assert wave.style_key == target
+    assert wave._pinned is True
+    # ...while what is drawn is still the previous look, easing across.
+    assert wave._click_morph is not None
+    assert wave.active_style().key != target
+
+    wave.advance(CLICK_MORPH_SECONDS / 2)
+    midway = wave.active_style()
+    assert wave._click_morph is not None
+    assert midway.key != target
+
+    for _ in range(int(CLICK_MORPH_SECONDS * 30) + 2):
+        wave.advance(1 / 30)
+    assert wave._click_morph is None
+    assert wave.active_style().key == target
+    wave.stop()
+
+
+def test_click_between_renderers_paints_speech_without_an_error(app, caplog):
+    wave = VoiceWaveDisplay()
+    wave.setFixedSize(300, 60)
+    wave.push_levels([0.8] * 32, [(0.6, 0.8, 0.5)] * 32)
+    wave.advance(0.3)
+
+    assert wave.cycle_style() == "silk"
+    # Geometry is never empty mid-blend, which is what crashed the paint before.
+    assert wave.active_style().weave_k
+    # Crossing renderers now dissolves instead of cutting.
+    assert wave._click_morph is not None
+    assert not wave.grab().isNull()
+
+    # Paint both directions all the way through the blend.
+    for _ in range(40):
+        wave.advance(1 / 30)
+        assert not wave.grab().isNull()
+
+    assert wave.cycle_style(-1) == "voice_note"
+    assert wave._click_morph is not None
+    for _ in range(40):
+        wave.advance(1 / 30)
+        assert not wave.grab().isNull()
+    assert "[VoiceWave] paint failed" not in caplog.text
+    wave.stop()
+
+
+def test_repeated_clicks_step_through_the_list_while_blending(app):
+    from distr.gui.voice_wave import CLICK_MORPH_SECONDS, PICKER_KEYS
+
+    wave = VoiceWaveDisplay()
+    wave.setFixedSize(300, 60)
+    wave.start()
+    wave.set_style_by_key("silk")
+
+    start = wave.style_key
+    position = PICKER_KEYS.index(start)
+    for step in range(1, 4):
+        target = wave.cycle_style()
+        assert target == PICKER_KEYS[(position + step) % len(PICKER_KEYS)]
+        wave.advance(CLICK_MORPH_SECONDS / 3)   # click again mid-blend
+    wave.advance(CLICK_MORPH_SECONDS * 2)
+    assert wave.style_key == PICKER_KEYS[(position + 3) % len(PICKER_KEYS)]
+    wave.stop()
+
+
+def test_clicking_through_every_style_paints_without_error(app):
+    """Regression: blending into a style with no carrier geometry crashed the
+    paint event and took the whole application down with it."""
+    from distr.gui.voice_wave import CLICK_MORPH_SECONDS, PICKER_KEYS
+
+    wave = VoiceWaveDisplay()
+    wave.setFixedSize(300, 60)
+    wave.start()
+
+    for _ in range(len(PICKER_KEYS) + 2):
+        wave.cycle_style()
+        for _ in range(int(CLICK_MORPH_SECONDS * 10) + 2):
+            wave.advance(1 / 30)
+            wave.grab()          # this is the call that used to raise
+    wave.stop()
+
+
+def test_morph_never_carries_empty_carrier_geometry(app):
+    from distr.gui.voice_wave import CLICK_MORPH_SECONDS, MORPH_FREQUENCIES, PICKER_KEYS
+
+    wave = VoiceWaveDisplay()
+    wave.setFixedSize(300, 60)
+    wave.start()
+
+    for _ in range(len(PICKER_KEYS)):
+        wave.cycle_style()
+        for _ in range(int(CLICK_MORPH_SECONDS * 30)):
+            wave.advance(1 / 30)
+            painted = wave.active_style()
+            if painted.shape == "weave":
+                assert painted.weave_k, painted.key
+    wave.stop()

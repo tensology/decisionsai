@@ -159,6 +159,36 @@ def _ingest_results(db, directory, packet, row, blockers):
     return criteria
 
 
+def read_previous_owned_packet(db, row, path):
+    """Return a replaceable packet while protecting legacy and owner-edited evidence."""
+    if path.is_symlink():
+        raise validation.CanonicalPacketConflict("The existing validation packet is a symlink.")
+    if not path.exists():
+        return None
+    previous_raw = path.read_bytes()
+    prior_sessions = db.query(ProjectExecutionSession).filter(
+        ProjectExecutionSession.ticket_id == row.ticket_id, ProjectExecutionSession.id < row.id,
+    ).order_by(ProjectExecutionSession.id.desc())
+    for previous in prior_sessions:
+        prior_owner = _json(previous.input_packet).get("canonical_packet")
+        if (isinstance(prior_owner, dict) and prior_owner.get("session_id") == previous.id
+                and prior_owner.get("file") == "validation.json"):
+            break
+    else:
+        from .legacy_packet_recovery import read_legacy_packet_recovery
+
+        recovery = read_legacy_packet_recovery(db, db.get(KanbanTicket, row.ticket_id), row.project_id, path, previous_raw)
+        if recovery:
+            return None, previous_raw, recovery
+        raise validation.CanonicalPacketConflict("The existing validation packet has no authenticated execution owner.")
+    if (previous.completed_at is None
+            or previous.status not in {"failed", "blocked", "cancelled", "interrupted", "completed"}):
+        raise validation.CanonicalPacketConflict("The existing validation packet belongs to an active execution.")
+    if prior_owner.get("sha256") != hashlib.sha256(previous_raw).hexdigest():
+        raise validation.CanonicalPacketConflict("The existing validation packet differs from its recorded execution.")
+    return previous.id, previous_raw, None
+
+
 def initialize_packet(db, row):
     inputs = _json(row.input_packet)
     if not inputs.get("canonical_launch"):
@@ -166,27 +196,16 @@ def initialize_packet(db, row):
     directory = validation.ticket_evidence_dir(row.ticket_id)
     path = directory / "validation.json"
     captured = read_canonical_launch(db, row.id)
-    previous_raw, previous = None, None
-    if path.is_symlink():
-        return
-    if path.exists():
-        previous_raw = path.read_bytes()
-        prior_sessions = db.query(ProjectExecutionSession).filter(
-            ProjectExecutionSession.ticket_id == row.ticket_id, ProjectExecutionSession.id < row.id,
-        ).order_by(ProjectExecutionSession.id.desc())
-        previous = next((prior for prior in prior_sessions
-                         if isinstance(_json(prior.input_packet).get("canonical_packet"), dict)
-                         and _json(prior.input_packet)["canonical_packet"].get("session_id") == prior.id), None)
-        prior_owner = _json(previous.input_packet).get("canonical_packet") if previous else None
-        if (not isinstance(prior_owner, dict) or prior_owner.get("session_id") != previous.id or
-                prior_owner.get("file") != "validation.json" or previous.completed_at is None or
-                prior_owner.get("sha256") != hashlib.sha256(previous_raw).hexdigest() or
-                previous.status not in {"failed", "blocked", "cancelled", "interrupted", "completed"}):
-            return
+    previous = read_previous_owned_packet(db, row, path)
+    previous_raw = None
+    recovery = None
+    if previous is not None:
+        previous_id, previous_raw, recovery = previous
+    if previous is not None and recovery is None:
         prior_packet = json.loads(previous_raw)
         if (prior_packet.get("source") != captured["source"] or prior_packet.get("project_id") != row.project_id or
-                prior_packet.get("launch", {}).get("session_id") != previous.id):
-            return
+                prior_packet.get("launch", {}).get("session_id") != previous_id):
+            raise validation.CanonicalPacketConflict("The existing validation packet belongs to a different request.")
     packet = {
         "schema_version": 2, "ticket_id": row.ticket_id, "project_id": row.project_id,
         "board_id": captured["board_id"], "base_commit": captured["baseline"]["head_commit"],
@@ -200,15 +219,17 @@ def initialize_packet(db, row):
     _literal_check(directory, packet)
     if previous_raw is not None:
         packet["previous_packet"] = _artifact(directory, "previous", previous_raw)
+    if recovery:
+        packet["previous_packet_recovery"] = recovery
     raw = json.dumps(packet, ensure_ascii=False).encode()
     if previous_raw is None:
         try:
             with path.open("xb") as stream:
                 stream.write(raw)
-        except FileExistsError:
-            return
+        except FileExistsError as exc:
+            raise validation.CanonicalPacketConflict("A validation packet appeared during launch.") from exc
     elif not _replace_owned(path, raw, hashlib.sha256(previous_raw).hexdigest()):
-        return
+        raise validation.CanonicalPacketConflict("The existing validation packet changed during launch.")
     inputs["canonical_packet"] = {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(),
                                   "session_id": row.id}
     row.input_packet = json.dumps(inputs, ensure_ascii=False)

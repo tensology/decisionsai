@@ -13,6 +13,8 @@ import json
 import re
 from typing import Any
 
+from distr.core.project_cli_backends.model_policy import is_retired_model_error
+
 
 VALID_MODES = {"auto", "pinned"}
 VALID_PREFERENCES = {"free", "balanced", "performance"}
@@ -130,6 +132,8 @@ def _counts_as_model_health_failure(error: str) -> bool:
     )
     if any(marker in lowered for marker in non_route_markers):
         return False
+    if is_retired_model_error(error):
+        return True
     route_failure_markers = (
         "401",
         "402",

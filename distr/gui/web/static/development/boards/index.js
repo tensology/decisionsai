@@ -17,6 +17,7 @@ export function createBoards({ context, actions, el }) {
         noteMode: 'text',
         runningTicketActions: new Set(),
         workflowDraftRequest: null,
+        legacyRecoveryRequest: null,
         ticketThreadRequest: null,
         planSourceRequest: null
     };
@@ -898,6 +899,89 @@ export function createBoards({ context, actions, el }) {
         }
     }
 
+    async function loadLegacyTicketRecovery(ticket, prepare = null) {
+        if (!ticket?.ticket_id) return;
+        const boardKey = context.selectedBoardKey;
+        const panel = el('kanban-ticket-legacy-recovery');
+        const request = {};
+        state.legacyRecoveryRequest = request;
+        const current = () => state.legacyRecoveryRequest === request && context.selectedBoardKey === boardKey
+            && el('kanban-ticket-dialog').open && currentKanbanDialogTicket()?.key === ticket.key;
+        const status = el('kanban-ticket-legacy-status');
+        const refresh = el('kanban-ticket-legacy-refresh');
+        const approve = el('kanban-ticket-legacy-prepare');
+        const thread = el('kanban-ticket-legacy-thread');
+        const refreshing = document.activeElement === refresh;
+        const path = `/tickets/tickets/${ticket.ticket_id}/validation`;
+        refresh.disabled = approve.disabled = true;
+        try {
+            if (prepare) {
+                await actions.api(`${path}/prepare-fresh-run`, {
+                    method: 'POST',
+                    headers: { 'X-Decisions-Actor': 'user', 'X-Decisions-User-Action': 'click' },
+                    body: prepare,
+                });
+            }
+            const result = await actions.api(path);
+            if (!current()) return;
+            const recovery = result?.validation?.legacy_recovery;
+            panel.hidden = !recovery;
+            if (!recovery) return;
+            const waiting = !recovery.prepared && !recovery.turn_id;
+            el('kanban-ticket-legacy-command-field').hidden = !waiting;
+            el('kanban-ticket-legacy-command').textContent = recovery.approval_text || '';
+            el('kanban-ticket-legacy-copy').classList.toggle('hidden', !waiting);
+            thread.href = `/development/threads/${Number(recovery.source_chat_id)}/`;
+            thread.classList.toggle('hidden', !waiting);
+            refresh.classList.toggle('hidden', !waiting);
+            approve.classList.toggle('hidden', waiting || recovery.prepared);
+            approve.onclick = () => loadLegacyTicketRecovery(ticket, {
+                turn_id: recovery.turn_id, packet_sha256: recovery.packet_sha256,
+            });
+            status.setAttribute('role', 'status');
+            status.textContent = recovery.prepared
+                ? 'Recovery prepared. The old packet will be preserved when a fresh run starts.'
+                : waiting
+                    ? 'Post the approval text in the linked thread, then check for approval here.'
+                    : 'The linked approval matches this packet. Preparing recovery keeps the old evidence and leaves the ticket in its current lane.';
+            if (prepare && recovery.prepared) panel.querySelector('summary').focus({ preventScroll: true });
+            if (refreshing && !waiting && !recovery.prepared) {
+                approve.disabled = false;
+                approve.focus({ preventScroll: true });
+            }
+        } catch (error) {
+            if (current() && !panel.hidden) {
+                status.setAttribute('role', 'alert');
+                status.textContent = error.message || 'Could not check legacy QA evidence.';
+                refresh.classList.remove('hidden');
+                if (prepare && error.status === 409) {
+                    approve.classList.add('hidden');
+                    refresh.disabled = false;
+                    refresh.focus({ preventScroll: true });
+                }
+            }
+        } finally {
+            if (current()) refresh.disabled = approve.disabled = false;
+        }
+    }
+
+    async function copyLegacyApproval() {
+        const command = el('kanban-ticket-legacy-command');
+        const status = el('kanban-ticket-legacy-status');
+        try {
+            await navigator.clipboard.writeText(command.textContent);
+            status.textContent = 'Approval text copied. Post it in the linked thread.';
+        } catch (_) {
+            command.focus();
+            const range = document.createRange();
+            range.selectNodeContents(command);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            status.textContent = 'Approval text selected. Copy it and post it in the linked thread.';
+        }
+    }
+
     function openKanbanTicketDialog(ticketKey, laneId) {
         const board = actions.boardByKey(context.selectedBoardKey);
         if (!board) return;
@@ -954,6 +1038,11 @@ export function createBoards({ context, actions, el }) {
         sourceLink.classList.toggle('hidden', !ticket?.external_url);
         sourceLink.href = ticket?.external_url || '#';
         const localExisting = Boolean(ticket && board.provider === 'decisions');
+        state.legacyRecoveryRequest = null;
+        const recovery = el('kanban-ticket-legacy-recovery');
+        recovery.hidden = true;
+        recovery.open = false;
+        el('kanban-ticket-legacy-prepare').onclick = null;
         const workflowDraft = el('kanban-ticket-workflow-draft');
         state.workflowDraftRequest = null;
         workflowDraft.open = false;
@@ -968,6 +1057,7 @@ export function createBoards({ context, actions, el }) {
         const detail = context.boardDetails[board.key] || {};
         el('kanban-ticket-run-agent').classList.toggle('hidden', !localExisting || !(raw.linked_project_id || detail.default_project_id || board.project_id));
         el('kanban-ticket-dialog').showModal();
+        if (localExisting) void loadLegacyTicketRecovery(ticket);
         void showTicketPlanSources(board, ticket);
         if (!externalExisting || externalEditable) window.setTimeout(() => el('kanban-ticket-title').focus(), 0);
     }
@@ -1410,6 +1500,8 @@ export function createBoards({ context, actions, el }) {
         el('ticket-context-menu').addEventListener('click', runTicketContextMenuAction);
         el('kanban-ticket-form').addEventListener('submit', saveKanbanTicket);
         el('kanban-ticket-workflow-draft').addEventListener('toggle', loadTicketWorkflowDraft);
+        el('kanban-ticket-legacy-refresh').addEventListener('click', () => loadLegacyTicketRecovery(currentKanbanDialogTicket()));
+        el('kanban-ticket-legacy-copy').addEventListener('click', copyLegacyApproval);
         el('kanban-ticket-workflow-draft-retry').addEventListener('click', (event) => {
             if (event.currentTarget.getAttribute('aria-disabled') !== 'true') loadTicketWorkflowDraft();
         });

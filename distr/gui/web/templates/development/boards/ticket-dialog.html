@@ -18,6 +18,19 @@
                     <label>Title<input id="kanban-ticket-title" type="text" autocomplete="off" required></label>
                     <label id="kanban-ticket-complexity-field">Complexity<select id="kanban-ticket-complexity"><option value="trivial">Trivial</option><option value="simple">Simple</option><option value="moderate">Moderate</option><option value="complex">Complex</option><option value="very_complex">Very complex</option></select></label>
                     <label>Description<textarea id="kanban-ticket-description" rows="7"></textarea></label>
+                    <details id="kanban-ticket-legacy-recovery" class="kanban-ticket-workflow-draft" hidden>
+                        <summary>Legacy QA evidence</summary>
+                        <p id="kanban-ticket-legacy-status" role="status"></p>
+                        <div id="kanban-ticket-legacy-command-field" hidden>
+                            <code id="kanban-ticket-legacy-command" tabindex="0" aria-label="Approval text"></code>
+                        </div>
+                        <div class="kanban-ticket-workflow-draft-actions">
+                            <button type="button" class="secondary-button hidden" id="kanban-ticket-legacy-copy">Copy approval text</button>
+                            <a class="secondary-button hidden" id="kanban-ticket-legacy-thread">Open linked thread</a>
+                            <button type="button" class="secondary-button hidden" id="kanban-ticket-legacy-refresh">Check for approval</button>
+                            <button type="button" class="primary-button hidden" id="kanban-ticket-legacy-prepare">Prepare fresh run</button>
+                        </div>
+                    </details>
                     <details id="kanban-ticket-workflow-draft" class="kanban-ticket-workflow-draft" hidden>
                         <summary>Workflow review</summary>
                         <p id="kanban-ticket-workflow-draft-status" role="status"></p>

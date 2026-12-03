@@ -117,3 +117,19 @@ def test_player_style_round_trip(state):
     # Unknown/blank values fall back to the rotation.
     appearance.set_player_style("")
     assert appearance.player_style() == "voice_note"
+
+
+def test_player_rotation_mode_round_trips(state):
+    assert appearance.player_rotation() is True
+    appearance.set_player_style("flip", rotating=False)
+    assert appearance.player_style() == "flip"
+    assert appearance.player_rotation() is False
+    appearance.set_player_style("mutating", rotating=True)
+    assert appearance.player_rotation() is True
+
+
+def test_setting_a_style_without_the_mode_leaves_it_alone(state):
+    appearance.set_player_style("silk", rotating=False)
+    appearance.set_player_style("serpent")
+    assert appearance.player_style() == "serpent"
+    assert appearance.player_rotation() is False

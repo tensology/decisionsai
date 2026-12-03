@@ -16,7 +16,7 @@ def test_cron_save_round_trip(page: Page, width, tmp_path):
     install_plan(page)
     page.add_init_script("""sessionStorage.setItem('decisions_automations_view', 'list');
         sessionStorage.setItem('decisions_automations_status_filter', 'all');
-        window.WebSocket = class { static OPEN = 1; readyState = 1; };""")
+        window.WebSocket = class extends EventTarget { static OPEN = 1; readyState = 1; };""")
     row = {
         "id": "auto_9", "name": "Support monitor", "status": "paused",
         "automation_type": "tool_action", "instruction": "", "preset_id": "",

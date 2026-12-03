@@ -29,7 +29,7 @@ def test_best_match_prefers_topic_over_recency_and_never_crosses_scope():
     wrong_conversation = dict(previous, source_thread_id='other', thread_id=21)
     wrong_channel = dict(previous, source='gmail', thread_id=22)
     ranked = rank_followups(question, [other, wrong_project, wrong_conversation, wrong_channel, previous])
-    assert [row['thread_id'] for row in ranked] == [12, 15]
+    assert [row['thread_id'] for row in ranked] == [12]
     assert rank_followups(source(title='Add stock export', description='Implement a CSV stock export', message_ids=['new']), [other]) == []
 
 
@@ -49,6 +49,12 @@ def test_description_overlap_alone_cannot_attach_unrelated_work():
                            description='The client wants the mobile API to notify recipients.',
                            message_ids=['notification'])
     assert rank_followups(notifications, [otp]) == []
+
+    mixed_summary = dict(notifications, description=(
+        'Following up on earlier mobile changes, including account flows and OTP codes. '
+        'The client now wants the mobile API to notify recipients.'
+    ), evidence=[{'direction': 'inbound', 'body': 'Can we send a weekly push notification?'}])
+    assert rank_followups(mixed_summary, [otp]) == []
 
     # Shared source context is stronger evidence than words in the descriptions.
     referenced = dict(notifications, source_context_message_ids=['original'])
@@ -192,6 +198,39 @@ def test_foreign_customer_owner_rejected_before_local_thread_mutation(monkeypatc
     with pytest.raises(ValueError, match='owning machine'):
         proposals.create_proposal_thread({'id': 'tensology:992', 'project_id': 7})
     client.post.assert_not_called()
+
+
+def test_server_amendment_cannot_execute_on_a_different_source_linked_thread(work, monkeypatch):
+    from distr.core import tensology_client
+    from distr.core.db import Chat, get_session
+    from distr.core.db.kanban import KanbanLane, KanbanTicket
+    from distr.core.kanban.proposal_tickets import ensure_linked_project_board
+
+    delivery_chat_id, original = work
+    project_id = original["project_id"]
+    with get_session() as db:
+        board = ensure_linked_project_board(db, project_id)
+        backlog = db.query(KanbanLane).filter_by(board_id=board.id, name="Backlog").one()
+        owner = Chat(title="Investigate Personal Perks application error", project_id=project_id)
+        db.add(owner)
+        db.flush()
+        owner_id = owner.id
+        db.add(KanbanTicket(lane_id=backlog.id, title=owner.title, linked_project_id=project_id,
+                           source_chat_id=owner_id, source_external_id="tensology:146"))
+    append = Mock(side_effect=AssertionError("This proposal belongs to a different thread."))
+    monkeypatch.setattr(followups, "append_followup", append)
+    claimed = {"id": 1179, "incoming_followups": [{"id": 146, "dispatched": True}]}
+
+    with pytest.raises(ValueError, match=f"#146.*#{owner_id}"):
+        followups.append_ticket_followups(claimed, delivery_chat_id, project_id)
+    append.assert_not_called()
+    assert "tensology:146" not in proposals._accepted_proposal_keys(include_terminal=True)
+
+    project_route = Mock(side_effect=AssertionError("An ownership conflict must stop before routing."))
+    monkeypatch.setattr(tensology_client, "_tensology_project_route", project_route)
+    with pytest.raises(ValueError, match=f"#146.*#{owner_id}"):
+        tensology_client._create_tensology_thread(claimed, {"id": project_id})
+    project_route.assert_not_called()
 
 
 def test_auto_accept_uses_existing_thread_and_never_repeats_snapshot(work, monkeypatch):
