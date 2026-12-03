@@ -21,20 +21,21 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 ### Added
 
+- **Live visualizations in the Player.** The visualizer reacts to the audio as DecisionsAI speaks. Click it to cycle through styles. To turn it on or off for a skin, open that skin in **Preferences → Skins** and use the **Voice player** switch.
 - Added an **Echo Cancellation (AEC)** switch below **Hands-Free Mode** in the Oracle and tray menus. The switch overrides the current listening mode.
-- **[MailShot](https://github.com/tensology/mailshot)** is a Gmail-style webmail app you can run on your own server. It syncs incoming mail from an IMAP mailbox, sends through SMTP, and gives you a browser interface for reading, composing, searching, and organising email. The DecisionsAI connector can move an email to MailShot’s recoverable Bin and checks that the move succeeded.
+- **[MailShot](https://github.com/tensology/mailshot)** is a Gmail-style webmail app you can run on your own server. It syncs incoming mail from an IMAP mailbox, sends through SMTP, and gives you a browser interface for reading, composing, searching, and organising email. With the DecisionsAI connector, you can search for email, read messages or entire threads, download attachments, create and list drafts, send with your approval, and delete messages.
 - Development can prepare fresh validation for a legacy ticket when its original evidence is missing and link reviewers to the execution thread.
 
 ### Changed
 
-- New installations start with the Oracle at 100 px and the voice player's width set to 2.4 times the Oracle size. The ratio starts locked so the player scales with the Oracle. The player shows live voice activity and remembers the selected visualisation.
+- New installations start with the Oracle at 100 px and the voice player's width set to 2.4 times the Oracle size. The ratio starts locked so the player scales with the Oracle.
 - On macOS, switching to push-to-talk selects standard audio. Switching to continuous mode selects Apple voice processing. Both microphone capture and speaker playback switch live, including during a spoken reply.
 - Ticket dispatch checks the selected backend and model against saved execution qualification before launching work. Workflow validation and closeout preserve evidence for the ticket under review.
 
 ### Fixed
 
 - Starting text-to-speech keeps the current audio path selected. The desktop also streams Fish Audio replies with improved sentence handling.
-- Email deletion requests no longer fall through to keyboard editing. The MailShot connector surfaces permission errors and fails if the target move is unconfirmed.
+- Email deletion requests now use the mail connector, and MailShot errors are shown to the user.
 - Incoming follow-ups stay attached to the owning ticket thread, and finished workflows update their linked automation history.
 - Automation schedules are easier to edit on narrow screens.
 
