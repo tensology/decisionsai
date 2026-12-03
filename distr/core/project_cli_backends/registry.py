@@ -391,16 +391,27 @@ def _confirm_ticket_execution_started(task: ProjectTask, process) -> bool:
     """A spawned, live worker and a running timer are the evidence for In Progress."""
     if process.returncode is not None or not task.execution_session_id:
         return False
-    from distr.core.kanban.ticket_work_thread import start_ticket_run_time
-    if not task.chat_id or not start_ticket_run_time(task.chat_id):
-        return False
-    if not task.ticket_id:
-        return True
-    from distr.core.db import get_session
-    from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
-    with get_session() as db:
-        move_ticket_to_delivery_lane(db, task.ticket_id, "In Progress")
-        db.commit()
+    if getattr(task, "canonical_launch", False):
+        from distr.core.kanban.project_execution import confirm_canonical_cli_start
+
+        if not confirm_canonical_cli_start(
+            task.execution_session_id, project_id=task.project_id,
+            ticket_id=task.ticket_id, chat_id=task.chat_id,
+        ):
+            return False
+    else:
+        from distr.core.kanban.ticket_work_thread import start_ticket_run_time
+
+        if not task.chat_id or not start_ticket_run_time(task.chat_id):
+            return False
+        if not task.ticket_id:
+            return True
+        from distr.core.db import get_session
+        from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+
+        with get_session() as db:
+            move_ticket_to_delivery_lane(db, task.ticket_id, "In Progress")
+            db.commit()
     from distr.core.initiative.job_progress import report
     report(f"ticket:{task.ticket_id}", "picked_up",
            f"Ticket #{task.ticket_id} is working on its execution session; its timer is running.")
@@ -2311,6 +2322,9 @@ class OneShotCliBackend(ProjectCliBackend):
         """Return the compact result handed to validation and the next step."""
         return _compact_cli_output(output)
 
+    def _terminal_error(self, output: str) -> str:
+        return ""
+
     def _usage_from_output(self, output: str) -> dict[str, Any]:
         """Return normalized usage when a one-shot CLI exposes it."""
         return {}
@@ -2536,7 +2550,8 @@ class OneShotCliBackend(ProjectCliBackend):
                 tokens_out=tokens_out,
                 usage=usage,
             )
-        if rc == 0:
+        terminal_error = self._terminal_error(output)
+        if rc == 0 and not terminal_error:
             return BackendTaskResult(
                 True,
                 self.id,
@@ -2552,7 +2567,7 @@ class OneShotCliBackend(ProjectCliBackend):
             self.id,
             self.id,
             output=compact_output,
-            error=compact_output or f"{self.name} exited with code {rc}",
+            error=terminal_error or compact_output or f"{self.name} exited with code {rc}",
             session_id=task.audit_id,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
@@ -3030,6 +3045,30 @@ class CodexBackend(OneShotCliBackend):
     setup_instructions = (
         "Install and authenticate Codex CLI, then make sure the codex command is on PATH."
     )
+
+    def _terminal_error(self, output: str) -> str:
+        events, _ = self._protocol_events(output, flush=True)
+        for event in reversed(events):
+            if event.get("type") == "turn.completed":
+                return ""
+            if event.get("type") != "turn.failed":
+                continue
+            error = event.get("error")
+            if not isinstance(error, dict):
+                return "Codex reported a failed turn."
+            message = str(error.get("message") or "").strip()
+            try:
+                payload = json.loads(message)
+            except json.JSONDecodeError:
+                payload = None
+            provider_error = payload.get("error") if isinstance(payload, dict) else None
+            if isinstance(provider_error, dict):
+                error = provider_error
+                message = str(error.get("message") or message).strip()
+            if error.get("code") == "model_not_found":
+                message += " Choose a model available to the signed-in Codex account."
+            return _compact_cli_output(message.strip() or "Codex reported a failed turn.")
+        return ""
 
     def setup_status(self) -> BackendStatus:
         status = super().setup_status()
@@ -3910,6 +3949,13 @@ async def run_project_task(
         # fix2: record *why* the workflow chose this route (e.g. the inherited
         # thread composer route), not just that it was passed explicitly.
         selection_reason = routed_reason
+    if backend_id == "codex" and task.model in ("", "auto", "default") and not task.adapter_options.get("proposal_only"):
+        from .catalog_probe import codex_automatic_model_override
+
+        verified_default = await asyncio.to_thread(codex_automatic_model_override, task.folder)
+        if verified_default:
+            task.model = selected_model = verified_default
+            selection_reason += "; Codex account default replaced an unavailable CLI default"
     git_status_before = _git_status_short(task.folder)
     read_only_expected = bool(task.adapter_options.get("read_only_expected"))
     mutation_expected = bool(task.adapter_options.get("mutation_expected"))
@@ -3988,6 +4034,7 @@ async def run_project_task(
     from distr.core.kanban.canonical_launch import worker_contract_context
     captured_context = worker_contract_context(execution_session_id)
     if captured_context:
+        task.canonical_launch = True
         task.instruction = captured_context + "\n\nCurrent execution instruction:\n" + task.instruction
 
     active_scope_stopped = False

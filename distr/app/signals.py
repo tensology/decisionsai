@@ -18,6 +18,36 @@ logger = logging.getLogger(__name__)
 
 
 class SignalBridgeMixin:
+    def _interrupt_tts_for_hotkey(self, reason: str) -> bool:
+        """Stop a playing reply the moment a voice hotkey is pressed.
+
+        The agent's own barge-in needs microphone audio first, which lags a
+        hotkey press by hundreds of milliseconds. This reuses the stop button's
+        path instead: hide the player immediately, then tell the agent to flush
+        the output buffer.
+
+        Returns True when an interruption was requested.
+        """
+        playing = False
+        try:
+            player = getattr(self, 'player_window', None)
+            playing = bool(
+                getattr(self, '_tts_active_sessions', 0) > 0
+                or (player is not None and player.isVisible())
+                or (hasattr(self, '_player_is_on_screen') and self._player_is_on_screen())
+            )
+        except Exception:
+            playing = getattr(self, '_tts_active_sessions', 0) > 0
+        if not playing:
+            return False
+        logger.info("[HOTKEY] Interrupting TTS (%s)", reason)
+        try:
+            signal_manager.interrupt_tts.emit()
+        except Exception as exc:
+            logger.debug("interrupt_tts emit failed: %s", exc)
+            return False
+        return True
+
     """Bridges Qt signals from the GUI to the agent subprocess via command queue."""
 
     def _chat_id_exists(self, chat_id) -> bool:
@@ -299,28 +329,37 @@ class SignalBridgeMixin:
         except (TypeError, RuntimeError):
             pass  # Signals weren't connected, that's fine
         
-        # Push-to-talk signals
-        signal_manager.push_to_talk_start.connect(
-            lambda: self._send_command_to_agent('push_to_talk_start', {})
-        )
+        # Push-to-talk signals. A hotkey press must silence the voice instantly:
+        # waiting for the agent's barge-in leaves the reply talking over you.
+        def on_push_to_talk_start():
+            self._interrupt_tts_for_hotkey("push_to_talk_start")
+            self._send_command_to_agent('push_to_talk_start', {})
+
+        signal_manager.push_to_talk_start.connect(on_push_to_talk_start)
         signal_manager.push_to_talk_stop.connect(
             lambda: self._send_command_to_agent('push_to_talk_stop', {})
         )
 
         # Hold-to-dictate hotkey — same STT capture path as PTT (agent subprocess cannot receive Qt emits from GUI)
-        signal_manager.dictation_hotkey_pressed.connect(
-            lambda: self._send_command_to_agent('dictation_hotkey_pressed', {})
-        )
+        def on_dictation_hotkey_pressed():
+            self._interrupt_tts_for_hotkey("dictation_hotkey_pressed")
+            self._send_command_to_agent('dictation_hotkey_pressed', {})
+
+        signal_manager.dictation_hotkey_pressed.connect(on_dictation_hotkey_pressed)
         signal_manager.dictation_hotkey_released.connect(
             lambda: self._send_command_to_agent('dictation_hotkey_released', {})
         )
-        signal_manager.ticket_dictation_hotkey_pressed.connect(
-            lambda: self._send_command_to_agent('ticket_dictation_hotkey_pressed', {})
-        )
+        def on_ticket_dictation_hotkey_pressed():
+            self._interrupt_tts_for_hotkey("ticket_dictation_hotkey_pressed")
+            self._send_command_to_agent('ticket_dictation_hotkey_pressed', {})
+
+        signal_manager.ticket_dictation_hotkey_pressed.connect(on_ticket_dictation_hotkey_pressed)
         signal_manager.ticket_dictation_hotkey_released.connect(
             lambda: self._send_command_to_agent('ticket_dictation_hotkey_released', {})
         )
         logger.info("Connected dictation and ticket dictation hotkeys to agent command queue")
+
+
 
         # Interrupt TTS signal - when agent is dead, hide player locally (command won't reach agent)
         signal_manager.interrupt_tts.connect(self._on_interrupt_tts)
@@ -560,6 +599,10 @@ class SignalBridgeMixin:
                 self.action_playback_service.play_recording_file(recording_filename)
         signal_manager.play_recording_file.connect(on_play_recording_file)
         logger.info("Connected play_recording_file signal to action playback service")
+
+        # Skin switch flips take effect on the utterance that is already playing
+        signal_manager.skin_config_updated.connect(self._on_skin_config_updated_live)
+        logger.info("Connected skin_config_updated signal to live voice-player toggling")
 
         # Notify web chat UI (WebSocket) when a chat is updated (e.g. from PTT/voice)
         def on_chat_updated_notify_web(chat_id):

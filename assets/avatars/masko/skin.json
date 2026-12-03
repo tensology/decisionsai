@@ -112,7 +112,7 @@
     "tts_response": {
       "animation": "needs-attention.webm",
       "show_player": false,
-      "show_chat_bubble": true,
+      "show_chat_bubble": false,
       "glow": false,
       "glow_color": [
         0,

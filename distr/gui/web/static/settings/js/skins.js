@@ -163,6 +163,13 @@ function _applyPingPongToVideo(vid, isPingPong) {
     vid.playbackRate = 1;
 }
 
+function bindSkinVoicePlayerSwitch() {
+    var cb = document.getElementById('skin_voice_player_checkbox');
+    if (!cb || cb._vpBound) return;
+    cb._vpBound = true;
+    cb.addEventListener('change', function() { saveSkinVoicePlayer(this.checked); });
+}
+
 async function loadSkinsSettings() {
     try {
         var responses = await Promise.all([
@@ -271,6 +278,8 @@ async function _saveSkinEditorState(showToast) {
             }
             _loadedSkinScale = stagedScale;
         }
+
+        if (typeof loadVoicePlayerPrefs === 'function') await loadVoicePlayerPrefs();
 
         if (showToast && typeof showNotification === 'function') showNotification('Skin settings saved', 'success');
         return {
@@ -766,6 +775,8 @@ async function loadOracleEditor(folderName) {
         }
 
         previewOracleGif(cur);
+        _syncVoicePlayerSwitch();
+        await loadVoicePlayerPrefs();
     } catch (e) { console.error('Error loading oracle editor:', e); }
 }
 
@@ -880,6 +891,8 @@ async function loadAvatarEditor(folderName, displayName) {
         _editingSkinConfig = await r[0].json();
         _skinFiles = (await r[1].json()).files || [];
         renderAvatarHooksTable();
+        _syncVoicePlayerSwitch();
+        await loadVoicePlayerPrefs();
         _selectedHook = 'idle'; highlightHookRow('idle');
         var idleAnim = (_editingSkinConfig.events && _editingSkinConfig.events.idle) ? _editingSkinConfig.events.idle.animation : null;
         if (idleAnim) previewAnimation(idleAnim);
@@ -1003,6 +1016,174 @@ function clearPreview() {
 }
 
 // ---------------------------------------------------------------------------
+// Voice player switch (per skin) + player size controls (global)
+// ---------------------------------------------------------------------------
+
+var _voicePlayerPrefs = null;
+
+function _paintLockIcon(locked) {
+    var btn = document.getElementById('voice_player_lock');
+    var shackle = document.getElementById('voice_player_lock_shackle');
+    if (btn) {
+        btn.setAttribute('aria-pressed', locked ? 'true' : 'false');
+        btn.title = locked
+            ? 'Locked: the player keeps the proportion you set when the avatar is resized'
+            : 'Unlocked: the player keeps its own size when the avatar is resized';
+        btn.classList.toggle('bg-[#10a37f]/20', locked);
+        btn.classList.toggle('border-[#10a37f]', locked);
+    }
+    if (shackle) {
+        // Open shackle when unlocked.
+        shackle.setAttribute('d', locked
+            ? 'M8.5 10.5V8a3.5 3.5 0 1 1 7 0v2.5'
+            : 'M8.5 10.5V8a3.5 3.5 0 0 1 6.2-2.4');
+    }
+}
+
+function _stagedAvatarPx() {
+    // The avatar slider is staged until Save, so the player readout must use
+    // the size being edited, not the one still saved.
+    var el = document.getElementById('skins_oracle_size');
+    var scale = el ? parseInt(el.value, 10) : NaN;
+    if (!scale || isNaN(scale)) scale = 9;
+    return scale * 20;
+}
+
+function _visiblePlayerPx(prefs) {
+    var px = prefs.player_px || 300;
+    if (prefs.locked) {
+        px = Math.round((prefs.proportion || 1.9) * _stagedAvatarPx());
+        px = Math.max(180, Math.min(760, px));
+    }
+    return px;
+}
+
+function _paintVoicePlayerPrefs(prefs) {
+    if (!prefs) return;
+    _voicePlayerPrefs = prefs;
+    var px = _visiblePlayerPx(prefs);
+    px = Math.round(px / 20) * 20;
+    var slider = document.getElementById('voice_player_size');
+    var value = document.getElementById('voice_player_size_value');
+    if (slider) slider.value = String(px);
+    if (value) value.textContent = px + 'px';
+    _paintLockIcon(!!prefs.locked);
+}
+
+function _refreshVoicePlayerSizeIfLocked() {
+    if (!_voicePlayerPrefs || !_voicePlayerPrefs.locked) return;
+    _paintVoicePlayerPrefs(_voicePlayerPrefs);
+}
+
+async function loadVoicePlayerPrefs() {
+    try {
+        var resp = await fetch('/api/skins/voice-player/prefs');
+        if (!resp.ok) throw new Error('Failed to load player size');
+        _paintVoicePlayerPrefs(await resp.json());
+    } catch (e) { console.error(e); }
+}
+
+async function saveVoicePlayerPrefs(patch) {
+    try {
+        var resp = await fetch('/api/skins/voice-player/prefs', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch)
+        });
+        if (!resp.ok) { var err = await resp.json(); throw new Error(err.detail || 'Failed'); }
+        _paintVoicePlayerPrefs(await resp.json());
+    } catch (e) {
+        console.error(e);
+        if (typeof showNotification === 'function') showNotification(e.message, 'error');
+    }
+}
+
+function bindVoicePlayerSizeControls() {
+    var slider = document.getElementById('voice_player_size');
+    var lock = document.getElementById('voice_player_lock');
+    if (slider && !slider._vpBound) {
+        slider._vpBound = true;
+        slider.addEventListener('input', function() {
+            var value = document.getElementById('voice_player_size_value');
+            if (value) value.textContent = this.value + 'px';
+        });
+        slider.addEventListener('change', function() {
+            var px = parseInt(this.value, 10) || 300;
+            var locked = _voicePlayerPrefs ? !!_voicePlayerPrefs.locked : true;
+            var patch = { px: px };
+            if (locked) {
+                // Locked means "keep this proportion": derive it from the size
+                // the user just chose against the avatar being edited.
+                patch.proportion = px / Math.max(1, _stagedAvatarPx());
+            }
+            saveVoicePlayerPrefs(patch);
+        });
+    }
+    if (lock && !lock._vpBound) {
+        lock._vpBound = true;
+        lock.addEventListener('click', function() {
+            var prefs = _voicePlayerPrefs || {};
+            var nowLocked = !prefs.locked;
+            var patch = { locked: nowLocked };
+            if (nowLocked) {
+                // Locking captures the current size as the proportion to keep.
+                patch.proportion = (prefs.player_px || 300) / Math.max(1, _stagedAvatarPx());
+            } else {
+                // Unlocking pins the pill at the size currently on screen.
+                var slider = document.getElementById('voice_player_size');
+                patch.px = (slider && parseInt(slider.value, 10)) || prefs.player_px || 300;
+            }
+            saveVoicePlayerPrefs(patch);
+        });
+    }
+}
+
+function _syncVoicePlayerSwitch() {
+    var cb = document.getElementById('skin_voice_player_checkbox');
+    if (!cb) return;
+    var events = (_editingSkinConfig && _editingSkinConfig.events) || {};
+    var resp = events.tts_response || events.talking || {};
+    cb.checked = !!resp.show_player;
+}
+
+async function saveSkinVoicePlayer(enabled) {
+    if (!_editingSkin || !_editingSkinConfig) return;
+    var events = JSON.parse(JSON.stringify(_editingSkinConfig.events || {}));
+    var source = events.tts_response || events.talking || events.idle || {};
+    events.tts_response = Object.assign({
+        animation: source.animation || 'idle.webm',
+        playback: source.playback || 'loop',
+        show_chat_bubble: !!source.show_chat_bubble,
+        glow: !!source.glow,
+        glow_color: source.glow_color || [0, 0, 0],
+        glow_speed: source.glow_speed || 1000,
+        glow_style: source.glow_style || 'breathing',
+        tray_icon: source.tray_icon || 'default'
+    }, events.tts_response || {});
+    events.tts_response.show_player = !!enabled;
+    var payload = {
+        type: _editingSkinConfig.type,
+        name: _editingSkinConfig.name,
+        rendering: _editingSkinConfig.rendering,
+        events: events,
+        transitions: _editingSkinConfig.transitions || {}
+    };
+    try {
+        var resp = await fetch('/api/skins/' + encodeURIComponent(_editingSkin) + '/config', {
+            method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+        });
+        if (!resp.ok) {
+            var err = await resp.json();
+            throw new Error(err.detail || 'Failed to save voice player switch');
+        }
+        _editingSkinConfig.events = events;
+    } catch (e) {
+        console.error(e);
+        var cb = document.getElementById('skin_voice_player_checkbox');
+        if (cb) cb.checked = !enabled;
+        if (typeof showNotification === 'function') showNotification(e.message, 'error');
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Save avatar config
 // ---------------------------------------------------------------------------
 
@@ -1054,6 +1235,7 @@ function setupSkinsSliders() {
             var scale = parseInt(this.value, 10) || _selectedSkinScale;
             _selectedSkinScale = scale;
             updateSkinsOracleSizeLabel(scale);
+            _refreshVoicePlayerSizeIfLocked();
             if ((_selectedSkin || _loadedSkin) === _loadedSkin) {
                 fetch('/api/oracle/size', {
                     method: 'POST',
@@ -1080,7 +1262,8 @@ function _initSkins() {
     var grid = document.getElementById('skins_grid');
     if (!grid || grid.dataset.initialized === '1') return;
     grid.dataset.initialized = '1';
-    loadSkinsSettings(); setupSkinsSliders();
+    loadSkinsSettings(); setupSkinsSliders(); bindSkinVoicePlayerSwitch();
+    bindVoicePlayerSizeControls(); loadVoicePlayerPrefs();
     var saveBtn = document.getElementById('skin_detail_save');
     if (saveBtn) saveBtn.addEventListener('click', function() { _saveSkinEditorState(true); });
     var loadBtn = document.getElementById('skin_detail_load');

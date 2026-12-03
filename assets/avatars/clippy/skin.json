@@ -16,7 +16,8 @@
     ],
     "chroma_threshold": 35,
     "unfocused_opacity_enabled": false,
-    "unfocused_opacity": 0.5
+    "unfocused_opacity": 0.5,
+    "default_size_px": 180
   },
   "events": {
     "idle": {
@@ -111,8 +112,8 @@
     },
     "tts_response": {
       "animation": "thinking.webm",
-      "show_player": false,
-      "show_chat_bubble": true,
+      "show_player": true,
+      "show_chat_bubble": false,
       "glow": false,
       "glow_color": [
         0,

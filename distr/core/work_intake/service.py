@@ -63,7 +63,11 @@ _PROJECT_WORK_RE = re.compile(
     + _WORK_VERB + r"\b",
     re.I,
 )
-_START_TICKET_RE = re.compile(r"^(?:please\s+|now\s+)?(?:run|start|execute|go\s+(?:on|ahead\s+on))\s+(.+)", re.I)
+_START_TICKET_RE = re.compile(
+    r"^(?:please\s+|now\s+|go[.!]\s+(?=(?:run|start|execute)\s+(?:ticket|task)\s*#?\d+\b))?"
+    r"(?:run|start|execute|go\s+(?:on|ahead\s+on))\s+(.+)",
+    re.I,
+)
 # Work phrased as an idiom, symptom, or "<Project>: <verb>" rather than a
 # leading verb. These must route exactly like "Fix X".
 _WORK_INTENT_ANY_RE = re.compile(

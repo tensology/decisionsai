@@ -36,9 +36,25 @@ def request_ticket(monkeypatch):
     engine.dispose()
 
 
-@pytest.mark.parametrize(("origin", "cancelled"), [("cli", False), ("proactive_orchestrator", False), ("cli", True)])
-def test_run_project_task_records_backend_handoff(monkeypatch, origin, cancelled):
+@pytest.mark.parametrize(
+    ("origin", "cancelled", "model_override"),
+    [("cli", False, None), ("proactive_orchestrator", False, None),
+     ("cli", True, None), ("cli", False, "explicit-model")],
+)
+def test_run_project_task_records_backend_handoff(monkeypatch, origin, cancelled, model_override):
     from distr.core.project_cli_backends import registry
+
+    selected_model = model_override or "available-default"
+    probes = []
+
+    def resolve_default(folder):
+        probes.append(folder)
+        return "available-default"
+
+    monkeypatch.setattr(
+        "distr.core.project_cli_backends.catalog_probe.codex_automatic_model_override",
+        resolve_default,
+    )
 
     class FakeBackend:
         id = "codex"
@@ -48,6 +64,7 @@ def test_run_project_task_records_backend_handoff(monkeypatch, origin, cancelled
             return SimpleNamespace(ready=True)
 
         async def send_task(self, task, on_event=None):
+            assert task.model == selected_model
             assert getattr(task, "handoff_event_id", None) == 111
             assert task.instruction.startswith("Captured canonical criteria and flags\n")
             if on_event:
@@ -97,6 +114,7 @@ def test_run_project_task_records_backend_handoff(monkeypatch, origin, cancelled
             ticket_id=7,
             chat_id=8,
             backend_id_override="codex",
+            model_override=model_override,
             board_id_override=9,
             origin=origin,
             on_event=forwarded.append,
@@ -105,6 +123,10 @@ def test_run_project_task_records_backend_handoff(monkeypatch, origin, cancelled
         )
     )
 
+    assert probes == ([] if model_override else ["/tmp/demo"])
+    assert sessions[0]["selected_model"] == selected_model
+    assert sessions[0]["input_packet"]["model"] == selected_model
+    assert ("unavailable CLI default" in sessions[0]["selection_reason"]) == (model_override is None)
     if cancelled:
         assert result.success is False and result.execution_session_id == 77
         assert not result.output

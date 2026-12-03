@@ -11,6 +11,10 @@ Two reads of each page (headless Firefox, same viewports), reported separately s
 - ``colour``     mean colour distance on a coarse grid. Reported, not part of ``layout``: colour belongs to the base template.
 
 ``layout`` = mean(boxes, ink, structure, height); for a drawn stencil, mean(ink, structure, height). All values are 0..1.
+
+Opt-in layout-only scoring measures DOM box overlap without reading images.
+Structure-only scoring reports the screenshot composition metric by itself.
+Use this module as a command with a capture directory to report all three.
 """
 from __future__ import annotations
 
@@ -129,11 +133,21 @@ def ink_score(real_png: str, made_png: str) -> tuple[float, float]:
     return strict, near
 
 
-def score(real_read: dict[str, Any], made_read: dict[str, Any], real_png: str, made_png: str, stencil: bool = False) -> dict[str, float]:
+def score(
+    real_read: dict[str, Any], made_read: dict[str, Any], real_png: str, made_png: str,
+    stencil: bool = False, *, mode: str = "combined",
+) -> dict[str, float]:
     """``layout`` = mean of ``ink`` (strict), ``structure`` and ``height``, plus ``boxes`` when both sides are real DOM
     (a drawn stencil has no content elements to compare). ``ink_near`` is reported on its own, never averaged in."""
-    boxes = None if stencil else boxes_score(real_read, made_read)
+    if mode == "layout-only":
+        return {"layout_only": round(boxes_score(real_read, made_read, stencil=stencil), 3)}
+    if mode not in {"combined", "structure-only"}:
+        raise ValueError(f"Unknown render scoring mode: {mode!r}")
     structure = structure_score(real_png, made_png, _dark(real_read), False if stencil else _dark(made_read))
+    if mode == "structure-only":
+        return {"structure_only": round(structure, 3)}
+
+    boxes = None if stencil else boxes_score(real_read, made_read)
     ink, ink_near = ink_score(real_png, made_png)
     rh, mh = real_read.get("ph") or 1, made_read.get("ph") or 1
     height = float(min(rh, mh) / max(rh, mh))
@@ -143,3 +157,60 @@ def score(real_read: dict[str, Any], made_read: dict[str, Any], real_png: str, m
     if boxes is not None:
         out = {"boxes": round(boxes, 3), **out}
     return out
+
+
+def main() -> None:
+    import argparse
+    import json
+    from pathlib import Path
+    from statistics import mean
+
+    parser = argparse.ArgumentParser(description="Score paired desktop captures and stencils.")
+    parser.add_argument("capture_directory", type=Path, help="Directory containing real/, stencil/, and probes/")
+    parser.add_argument("--page", help="Score one capture using its filename without the extension")
+    args = parser.parse_args()
+    root = args.capture_directory
+    if args.page and (Path(args.page).name != args.page or args.page in {".", ".."}):
+        parser.error("--page must be a capture name")
+
+    real_pages = {path.stem for path in (root / "real").glob("*.png")}
+    stencil_pages = {path.stem for path in (root / "stencil").glob("*.png")}
+    # Underscore-prefixed renders are shared templates rather than route captures.
+    pages = {args.page} if args.page else {page for page in real_pages | stencil_pages if not page.startswith("_")}
+    if not pages:
+        parser.error("no desktop captures found")
+
+    def read_probe(path: Path) -> dict[str, Any]:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        payload = saved.get("probe", saved)
+        return payload["desktop"]
+
+    reports = {}
+    components = ("layout", "ink", "ink_near", "structure", "height", "colour")
+    for page in sorted(pages):
+        if page not in real_pages or page not in stencil_pages:
+            parser.error(f"{page}: both real and stencil screenshots are required")
+        try:
+            real = read_probe(root / "probes" / f"real-{page}.json")
+            made = read_probe(root / "probes" / f"{page}.json")
+            if not real.get("records") or not made.get("records"):
+                parser.error(f"{page}: both layout probes must contain DOM records")
+            real_png = str(root / "real" / f"{page}.png")
+            made_png = str(root / "stencil" / f"{page}.png")
+            legacy = score(real, made, real_png, made_png, stencil=True)
+            layout = score(real, made, real_png, made_png, stencil=True, mode="layout-only")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            parser.error(f"{page}: {exc}")
+        reports[page] = {
+            "legacy": legacy,
+            "combined": mean(legacy[key] for key in components),
+            **layout,
+            "structure_only": legacy["structure"],
+        }
+    means = {key: mean(row[key] for row in reports.values())
+             for key in ("combined", "layout_only", "structure_only")}
+    print(json.dumps({"means": means, "pages": reports}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

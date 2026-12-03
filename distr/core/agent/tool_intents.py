@@ -366,6 +366,20 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "resize_avatar",
+        (
+            r"\b(avatar|oracle|globe|character|skin)\b.{0,40}\b(bigger|larger|smaller|shrink|grow|resize|scale|size)\b",
+            r"\b(bigger|larger|smaller|shrink|grow|resize)\b.{0,40}\b(avatar|oracle|globe|character)\b",
+        ),
+    ),
+    (
+        "voice_player",
+        (
+            r"\b(voice\s*player|voice\s*wave|waveform|the\s+player|player\s+pill)\b",
+            r"\b(voice\s*player|waveform)\b.{0,40}\b(on|off|enable|disable|show|hide|bigger|smaller|size|lock|unlock)\b",
+        ),
+    ),
+    (
         "exit_app",
         (
             r"\b(exit|quit|close)\s+(?:the\s+)?(?:app|application|decisionsai)\b",

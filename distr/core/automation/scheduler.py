@@ -49,7 +49,12 @@ def ensure_automation_schema() -> None:
 
 def reconcile_automation_startup_state() -> dict[str, int]:
     """Finish migrations and close runs whose worker died with the prior process."""
-    from distr.core.automation.store import migrate_legacy_automation_workflows, utc_now
+    from distr.core.automation.store import (
+        ACTIVE_DEVELOPMENT_AUTOMATION_RUN_STATUSES,
+        migrate_legacy_automation_workflows,
+        sync_development_automation_run_results,
+        utc_now,
+    )
     from distr.core.db import get_session
     from distr.core.db.automation import AutomationRun
     from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
@@ -60,10 +65,18 @@ def reconcile_automation_startup_state() -> dict[str, int]:
     with get_session() as session:
         rows = (
             session.query(AutomationRun)
-            .filter(AutomationRun.status.in_(["running", "waiting", "dispatched", "initializing", "queued", "dispatching"]))
+            .filter(AutomationRun.status.in_((*ACTIVE_DEVELOPMENT_AUTOMATION_RUN_STATUSES, "dispatching")))
             .all()
         )
         legacy_attempts = session.query(AutoWorkflowRun).filter(AutoWorkflowRun.status == "dispatching").all()
+        with session.no_autoflush:
+            synced = sync_development_automation_run_results(
+                session, (row for row in rows if row.status != "dispatching"),
+            )
+        rows = [
+            row for row in rows
+            if row.status in ACTIVE_DEVELOPMENT_AUTOMATION_RUN_STATUSES or row.status == "dispatching"
+        ]
         for row in [*rows, *legacy_attempts]:
             data: dict[str, Any]
             try:
@@ -87,7 +100,7 @@ def reconcile_automation_startup_state() -> dict[str, int]:
             row.status = "failed"
             row.completed_at = now
             recovered += 1
-        if recovered:
+        if recovered or synced:
             session.commit()
     return {"migrated": migrated, "recovered_runs": recovered}
 
@@ -276,7 +289,7 @@ def run_scheduled_automation(
     if not isinstance(result, dict):
         result = {"status": "unknown", "summary": "Dispatch returned no acknowledgement. Review before retrying."}
     # "held": Initiative skipped this occurrence on purpose (ignored project/client); the schedule continues.
-    accepted = result.get("status") in {"running", "queued", "dispatched", "completed", "waiting", "held"}
+    accepted = result.get("status") in {"started", "running", "queued", "dispatched", "completed", "waiting", "held"}
     with get_session() as session:
         if session.get_bind().dialect.name == "sqlite":
             session.execute(text("BEGIN IMMEDIATE"))

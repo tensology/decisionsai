@@ -78,6 +78,7 @@ def create_ticket_cli_dispatch_run(
     board_id: int | None,
     ide_mode: bool,
     backend_id: str,
+    board_user_request: bool = False,
 ) -> int:
     """Create a workflow run so IDE plugin bridge URLs resolve for kanban ticket pushes."""
     from distr.core.db.workflow import AutoWorkflowRun
@@ -87,6 +88,8 @@ def create_ticket_cli_dispatch_run(
         "ticket_dispatch": True,
         "dispatch_backend": backend_id,
     }
+    if board_user_request:
+        run_data["board_user_request"] = True
     if ide_mode:
         run_data["waiting_kind"] = "ide_handoff"
         run_data["ide_handoff_pending"] = True
@@ -102,3 +105,74 @@ def create_ticket_cli_dispatch_run(
     session.add(run)
     session.flush()
     return int(run.id)
+
+
+def close_unstarted_ticket_cli_dispatch(
+    session: Session, run_id: int, *, status: str, reason: str,
+) -> bool:
+    """Close a provisional run that never acquired an execution session."""
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.time import utc_now_naive
+    from distr.core.db.workflow import AutoWorkflowStep
+    from distr.core.workflow.runtime_contract import lock_step_result_run
+
+    run = lock_step_result_run(session, run_id)
+    if run is None or run.completed_at is not None or run.status not in {"running", "waiting"}:
+        return False
+    data = json.loads(run.run_data or "{}")
+    if not data.get("ticket_dispatch") or session.query(ProjectExecutionSession.id).filter_by(run_id=run.id).first():
+        return False
+
+    data["terminal_warning"] = reason
+    data.pop("waiting_kind", None)
+    data.pop("ide_handoff_pending", None)
+    run.run_data = json.dumps(data)
+    run.status = status
+    run.completed_at = utc_now_naive()
+    step = session.get(AutoWorkflowStep, run.current_step_id) if run.current_step_id else None
+    if step and step.workflow_id == run.workflow_id and step.status in {"running", "waiting"}:
+        step.status = status
+    return True
+
+
+def close_finished_ticket_cli_dispatch(session: Session, execution) -> None:
+    """Settle the synthetic dispatch run alongside its final direct CLI session."""
+    if execution.origin != "kanban_ticket" or execution.route_type != "project_cli" or not execution.run_id:
+        return
+
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.workflow import AutoWorkflowStep
+    from distr.core.workflow.runtime_contract import lock_step_result_run
+
+    run = lock_step_result_run(session, execution.run_id)
+    if (
+        run is None or run.completed_at is not None or run.status not in {"running", "waiting"}
+        or (run.ticket_id, run.workflow_id, run.current_step_id)
+        != (execution.ticket_id, execution.workflow_id, execution.step_id)
+    ):
+        return
+    try:
+        data = json.loads(run.run_data or "{}")
+    except ValueError:
+        return
+    if not isinstance(data, dict) or data.get("ticket_dispatch") is not True or data.get("project_id") != execution.project_id:
+        return
+    sibling = session.query(ProjectExecutionSession.id).filter(
+        ProjectExecutionSession.run_id == run.id,
+        ProjectExecutionSession.id != execution.id,
+        ProjectExecutionSession.completed_at.is_(None),
+        ProjectExecutionSession.status.in_(("queued", "initializing", "running", "waiting", "paused", "needs_input")),
+    ).first()
+    if sibling:
+        return
+
+    data["execution_session_id"] = execution.id
+    data["worker_status"] = execution.status
+    if execution.error:
+        data["terminal_warning"] = execution.error
+    run.run_data = json.dumps(data)
+    run.status = "failed" if execution.status == "blocked" else execution.status
+    run.completed_at = execution.completed_at
+    step = session.get(AutoWorkflowStep, execution.step_id) if execution.step_id else None
+    if step and step.workflow_id == run.workflow_id and step.status in {"running", "waiting"}:
+        step.status = run.status

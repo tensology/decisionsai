@@ -598,6 +598,8 @@ TOOL_REGISTRY = {
     "MemoryEditTool":          ("system.memory_tools", "MemoryEditTool"),
     "InstallMCPServerTool":    ("system.self_improvement_tools", "InstallMCPServerTool"),
     "InstallSkillTool":        ("system.self_improvement_tools", "InstallSkillTool"),
+    "AvatarSizeTool":          ("system.voice_visuals", "AvatarSizeTool"),
+    "VoicePlayerTool":         ("system.voice_visuals", "VoicePlayerTool"),
     "ExitAppTool":             ("system.exit_app", "ExitAppTool"),
     "RestartAppTool":          ("system.restart_app", "RestartAppTool"),
     "WakeUpTool":              ("system.wake_up", "WakeUpTool"),

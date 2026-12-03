@@ -212,6 +212,16 @@ def allocate_development_request(
             intake_action="direct_override",
         )
 
+    from distr.core.intent_scope import requests_read_only_run
+
+    if requests_read_only_run(text):
+        reason = "This read-only request will run as one Development turn."
+        return result(
+            signals=["handled_directly", "read_only"],
+            reason=reason,
+            visible_reason=reason,
+        )
+
     from distr.core.work_intake import WorkIntake, WorkIntakeAction
     from distr.core.work_intake.service import OrchestratorIntakeService
 

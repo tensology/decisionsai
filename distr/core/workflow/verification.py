@@ -363,9 +363,11 @@ def _run_verification(
     validation_routes: list[dict[str, Any]] | None = None,
 ) -> bool:
     """
-    Run the configured validation for a step. Returns True if passed.
-    If validation_type is 'none', uses the caller's passed flag.
+    Validate the result of a successful step. An execution failure stays failed.
     """
+    if not caller_passed:
+        return False
+
     vtype = (step.validation_type or "none").strip().lower()
     raw_config = getattr(step, "config", None)
     if isinstance(raw_config, str):

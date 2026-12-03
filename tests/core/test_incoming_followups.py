@@ -42,6 +42,19 @@ def test_ambiguous_followup_uses_most_recent_best_match():
     assert rank_followups(question, candidates)[0]['thread_id'] == 1
 
 
+def test_description_overlap_alone_cannot_attach_unrelated_work():
+    otp = source(thread_id=12, title='Use OTP codes instead of links',
+                 description='The client wants the mobile API to keep the existing account flows.')
+    notifications = source(title='Weekly baby-stage push notifications',
+                           description='The client wants the mobile API to notify recipients.',
+                           message_ids=['notification'])
+    assert rank_followups(notifications, [otp]) == []
+
+    # Shared source context is stronger evidence than words in the descriptions.
+    referenced = dict(notifications, source_context_message_ids=['original'])
+    assert rank_followups(referenced, [otp])[0]['match_reason'] == 'source context'
+
+
 @pytest.fixture
 def work():
     from distr.core.db import Chat, get_session

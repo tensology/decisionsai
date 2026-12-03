@@ -8,8 +8,10 @@ import queue
 import subprocess
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from distr.core.project_cli_backends import get_backend, normalize_backend_id
@@ -425,6 +427,33 @@ def models_for_cli_backend(backend_id: str, settings: dict | None = None) -> dic
     with _MODEL_RESULT_CACHE_LOCK:
         _MODEL_RESULT_CACHE[cache_key] = (now, _clone_model_result(result))
     return result
+
+
+def codex_automatic_model_override(project_folder: str) -> str:
+    """Replace a stale CLI default only when the signed-in catalog proves it unavailable."""
+    config_dir = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        if project_folder:
+            folder = Path(project_folder).resolve()
+            if any((path / ".codex" / "config.toml").is_file() for path in (folder, *folder.parents)
+                   if path / ".codex" != config_dir):
+                return ""
+        with (config_dir / "config.toml").open("rb") as config_file:
+            config = tomllib.load(config_file)
+    except (OSError, ValueError):
+        return ""
+    configured = config.get("model")
+    if (not isinstance(configured, str) or not configured or config.get("profile")
+            or config.get("model_provider") not in (None, "openai")):
+        return ""
+
+    catalog = models_for_cli_backend("codex")
+    if catalog["source"] != "codex-app-server":
+        return ""
+    models = catalog["models"]
+    if any(model["id"] == configured for model in models):
+        return ""
+    return next((model["id"] for model in models if model.get("is_default")), "")
 
 
 def backend_capability_contract(backend_id: str) -> list[dict[str, Any]]:

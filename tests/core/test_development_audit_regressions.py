@@ -310,6 +310,58 @@ def test_restart_pauses_unacknowledged_first_class_and_legacy_dispatches(automat
     assert reconcile_automation_startup_state()["recovered_runs"] == 0
 
 
+@pytest.fixture
+def development_harness_module():
+    from distr.core.workflow import development_harness
+
+    return development_harness
+
+
+def test_startup_preserves_exact_terminal_development_automation_results(
+    development_harness_module, automation_db, monkeypatch,
+):
+    from distr.core.automation.scheduler import reconcile_automation_startup_state
+    from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
+
+    monkeypatch.setattr("distr.core.automation.store.migrate_legacy_automation_workflows", lambda: 0)
+    monkeypatch.setattr(
+        development_harness_module,
+        "development_execution_state",
+        lambda chat_id: {"job_id": "current-job", "status": "completed_noop", "summary": "Worker finished."},
+    )
+    with automation_db() as db:
+        automation = Automation(name="Linked Development", status="active", schedule_enabled=True)
+        workflow = AutoWorkflow(name="Linked workflow")
+        db.add_all([automation, workflow])
+        db.flush()
+        child = AutoWorkflowRun(
+            workflow_id=workflow.id, status="completed", run_data=json.dumps({"summary": "Workflow finished."})
+        )
+        db.add(child)
+        db.flush()
+        direct = {"execution_mode": "development_harness", "chat_id": 42}
+        cases = [
+            ("running", {**direct, "development_run_id": "current-job"}),
+            ("started", {**direct, "development_run_id": "other-job"}),
+            ("running", {**direct, "development_workflow_id": workflow.id, "development_run_id": child.id}),
+            ("running", {**direct, "development_workflow_id": workflow.id + 1, "development_run_id": child.id}),
+        ]
+        for status, data in cases:
+            db.add(AutomationRun(automation_id=automation.id, status=status, run_data=json.dumps(data)))
+        db.commit()
+
+    assert reconcile_automation_startup_state()["recovered_runs"] == 2
+    with automation_db() as db:
+        rows = db.query(AutomationRun).order_by(AutomationRun.id).all()
+        assert [row.status for row in rows] == ["completed", "failed", "completed", "failed"]
+        assert json.loads(rows[0].run_data)["summary"] == "Worker finished."
+        assert json.loads(rows[2].run_data)["summary"] == "Workflow finished."
+        assert all(row.completed_at is not None for row in rows)
+        assert all(json.loads(rows[i].run_data)["recovered_on_startup"] for i in (1, 3))
+        assert db.query(Automation).one().schedule_enabled
+    assert reconcile_automation_startup_state()["recovered_runs"] == 0
+
+
 def test_dispatch_acknowledgement_preserves_a_concurrent_schedule_edit(automation_db, monkeypatch):
     from distr.core.automation.scheduler import run_scheduled_automation
     from distr.core.automation.store import utc_now
@@ -326,3 +378,31 @@ def test_dispatch_acknowledgement_preserves_a_concurrent_schedule_edit(automatio
     assert run_scheduled_automation({"record_id": identity})
     with automation_db() as db:
         assert db.get(Automation, identity).next_run_at == edited_due
+
+
+def test_started_workflow_acknowledgement_keeps_schedule_active(automation_db, monkeypatch):
+    from distr.core.automation.scheduler import run_scheduled_automation
+    from distr.core.automation.store import utc_now
+
+    due_at = utc_now() - timedelta(minutes=1)
+    with automation_db() as db:
+        row = Automation(
+            name="Linked workflow monitor", status="active", schedule_enabled=True,
+            schedule_preset="daily", schedule_time="23:58", next_run_at=due_at,
+        )
+        db.add(row)
+        db.commit()
+        identity = row.id
+
+    monkeypatch.setattr(
+        "distr.core.automation_orchestrator.dispatch_automation_to_current_chat",
+        lambda *args, **kwargs: {"status": "started", "workflow_run_id": 204},
+    )
+
+    assert run_scheduled_automation({"record_id": identity})
+    with automation_db() as db:
+        row = db.get(Automation, identity)
+        assert row.status == "active"
+        assert row.schedule_enabled
+        assert row.next_run_at > due_at
+        assert db.query(AutomationRun).one().status == "dispatch_accepted"

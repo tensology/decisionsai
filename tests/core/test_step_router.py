@@ -546,6 +546,26 @@ class TestResumeFromFeedback:
 class TestRouteIntegration:
     @patch("distr.core.workflow.router.increment_workflow_updated")
     @patch("distr.core.workflow.router.get_session")
+    def test_failed_execution_follows_fail_route_even_with_matching_text(self, mock_get_session, mock_ws):
+        step = _make_step(id=1, on_pass_goto=2, on_fail_goto=3)
+        step.validation_type = "text_match"
+        step.validation_prompt = "expected evidence"
+        run = _make_run(id=10)
+        failed_step = _make_step(id=3)
+        db = MagicMock()
+        mock_get_session.return_value.__enter__ = MagicMock(return_value=db)
+        mock_get_session.return_value.__exit__ = MagicMock(return_value=False)
+        db.get.return_value = run
+        db.query.return_value.filter.return_value.first.side_effect = [step, run, run, failed_step]
+
+        decision = StepRouter().route(1, "Could not produce expected evidence.", False, 10)
+
+        assert decision["action"] == "next_step"
+        assert decision["step_id"] == 3
+        assert step.status == "failed"
+
+    @patch("distr.core.workflow.router.increment_workflow_updated")
+    @patch("distr.core.workflow.router.get_session")
     @patch("distr.core.workflow.router._run_verification", return_value=True)
     def test_route_to_next_step(self, mock_verify, mock_get_session, mock_ws):
         step = _make_step(id=1, on_pass_goto=2)

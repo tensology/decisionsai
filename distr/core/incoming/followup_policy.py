@@ -1,7 +1,7 @@
 """Portable incoming follow-up policy, kept identical in Tensology and DecisionsAI."""
 import re
 
-POLICY_VERSION = 'incoming-followup-v1'
+POLICY_VERSION = 'incoming-followup-v2'
 _FOLLOWUP = re.compile(r'\b(any idea|how (?:did|has|this|that)|why (?:did|does|is|was|has)|following up|follow[ -]?up|still (?:not|broken|wrong)|happened|same (?:issue|problem)|thanks.{0,30}\bbut)\b', re.I)
 _STOP = set('the a an this that it is was are be to of and in on for with please investigate check request customer reply update about how why did has any idea happened from not still'.split())
 
@@ -13,10 +13,12 @@ def _tokens(text):
 def rank_followups(proposal, candidates):
     """Rank related work in the exact project and source conversation.
 
-    Conversation identity alone never merges unrelated work. Topic overlap or
-    explicit follow-up language is required; best score then recency wins.
+    Unreferenced topic matches need overlap that includes a title term.
+    Explicit follow-ups and shared source context retain their existing ranking.
     """
-    text = ' '.join(str(proposal.get(k) or '') for k in ('title', 'description'))
+    title = str(proposal.get('title') or '')
+    title_terms = _tokens(title)
+    text = f"{title} {proposal.get('description') or ''}"
     bodies = ' '.join(str(row.get('body') or '') for row in proposal.get('evidence') or []
                       if isinstance(row, dict) and not row.get('context_only') and row.get('direction') != 'outbound')
     followup = bool(_FOLLOWUP.search(text + ' ' + bodies))
@@ -30,9 +32,12 @@ def rank_followups(proposal, candidates):
                 or candidate.get('source_thread_id') != proposal['source_thread_id']):
             continue
         previous = set(map(str, candidate.get('message_ids') or []))
-        overlap = len(tokens & _tokens(str(candidate.get('title') or '') + ' ' + str(candidate.get('description') or '')))
+        candidate_title = str(candidate.get('title') or '')
+        candidate_terms = _tokens(f"{candidate_title} {candidate.get('description') or ''}")
+        overlap = len(tokens & candidate_terms)
         references = len(context & previous)
-        if not followup and overlap < 2:
+        title_overlap = title_terms & candidate_terms or tokens & _tokens(candidate_title)
+        if not followup and (overlap < 2 or (not references and not title_overlap)):
             continue
         score = references * 100 + overlap * 10 + int(followup)
         out.append({**candidate, 'match_score': score, 'match_policy': POLICY_VERSION,

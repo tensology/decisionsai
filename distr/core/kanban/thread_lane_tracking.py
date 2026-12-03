@@ -204,6 +204,7 @@ def _advance(
 
     from distr.core.db.kanban import KanbanLane, KanbanTicket
     from distr.core.db.time import utc_now_naive
+    from distr.core.kanban.canonical_launch import has_canonical_contract
     from distr.core.kanban.lane_history import record_lane_change
 
     if session_provider is None:
@@ -219,7 +220,8 @@ def _advance(
 
         kind = _lane_kind(current.name)
         if phase == "started":
-            if kind != "start":
+            # The worker records the transition once its execution and timer are live.
+            if kind != "start" or has_canonical_contract(ticket):
                 return None
             wanted = ("in_progress",)
         else:

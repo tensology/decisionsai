@@ -40,6 +40,7 @@ For a focused interface task, choose the specialist that matches the job. Open
 | Explore visual direction for a new marketing site | `design-taste-frontend` (Taste Skill) |
 | Repair a generic-looking screen while preserving its product, brand, and interaction model | `unslop` |
 | Measure design tokens from an approved reference site | `extract-design` (Design Extract) |
+| Check browser support, native web patterns, or fallbacks for a frontend change | `modern-web-guidance` |
 | Exercise a rendered flow from a terminal | `playwright-cli` |
 
 ## 0. Order of authority
@@ -86,6 +87,8 @@ Each rule cites the evidence theme. `n` = count of Paul's chat turns matching th
   padding (wrapper inside card inside section, each with `p-6`).
 - No dead vertical space: no empty hero, no spacer divs, no `min-h-screen` centring of small content
   inside an app shell.
+- Keep operational tab panels flush with their tab strip or one small token below it. Verify the
+  rendered gap at phone, tablet and desktop widths so parent and child spacing do not stack.
 
 **Remove, don't add** ("remove/get rid of/take out/hide …" n=110, the largest single correction; MemPalace `inconsistent_styling`, `hierarchy_unclear`)
 - Every element must earn its place. No welcome banners, stat cards that restate the table, decorative
@@ -106,8 +109,12 @@ Each rule cites the evidence theme. `n` = count of Paul's chat turns matching th
 **Alignment and centring** ("vertically/horizontally centred / not centred" n=52; "align" commits n=31)
 - Use flex/grid with `items-center` for every row that mixes icon, text, button, avatar. Modals are
   centred vertically and horizontally in the viewport. Section edges share one content frame.
-- Check at 390, 768 and 1280 (plus 1440 for wide layouts) that headings, icons and controls line up on a common edge; mobile text in cards
-  that was centred on desktop stays deliberately aligned (do not let it drift).
+- Check at 390, 768 and 1280 (plus 1440 for wide layouts) that headings, icons and controls line up on a common edge; review phone text alignment independently of desktop.
+- Compare left and center alignment on a rendered phone with real copy. A short marketing
+  introduction, confirmation, or empty-state message can read better centered when the wrapped
+  lines look balanced. If the heading and paragraph read as one block, compare them together.
+  Keep a shared starting edge for text people scan alongside forms, lists or operational controls.
+  Check the choice at both a narrow and a wider phone width with representative copy.
 
 **Consistency across pages** ("consistent/inconsistent/same as/standardised" n=48; "Unify…" commits)
 - Same component, same look, same behaviour everywhere: one button set, one input style, one modal,
@@ -146,6 +153,8 @@ Each rule cites the evidence theme. `n` = count of Paul's chat turns matching th
 - Group by meaning: identify information and action groups before changing layout; keep one semantic
   unit in one row when space permits; put title, relevant status and immediate action in one header
   row; at compact widths reflow whole groups instead of stacking every child.
+- A row per action is a layout defect when related controls fit side by side. Check dialogs, drawers
+  and page toolbars at phone widths. Keep readable labels and full touch targets when grouping the row.
 - Icons sit inline with the title, label or action they support. Never give a lone icon its own row
   unless it is the primary illustration or empty-state content.
 - Rows stay clean: reveal the one immediate row action on hover or focus (always reachable by keyboard

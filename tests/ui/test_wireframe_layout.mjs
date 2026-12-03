@@ -39,6 +39,20 @@ test('phone overrides must be known layout keys', () => {
     assert.deepEqual(errors(parseWireframe(`${head}\n  stack\n    box w=50% at768="w:100%;gap:-"`)), []);
 });
 
+test('layout text supports numeric font weights and responsive typography', () => {
+    const dsl = `${head}\n  stack\n    heading "Typography" fs=32 fw=650 lh=40 at768="fs:24;fw:500;lh:32"`;
+    const result = renderWireframe(dsl, 'Typography', undefined, [], { standalone: true });
+    assert.deepEqual(errors(result), []);
+    assert.match(result.html, /height:40px;background:repeating-linear-gradient/);
+    assert.match(result.html, /height:32px!important;background:repeating-linear-gradient/);
+    const lineCountOnly = renderWireframe(`${head}\n  stack\n    text "Harbour" fw=400 lh=26 lines=2 at768="lines:1"`);
+    assert.match(lineCountOnly.html, /height:26px!important;background:repeating-linear-gradient/);
+    for (const weight of ['0', '1001', '500.5', 'bold']) {
+        assert.ok(errors(parseWireframe(`${head}\n  stack\n    text "Invalid" fw=${weight}`)).length);
+        assert.ok(errors(parseWireframe(`${head}\n  stack\n    text "Invalid" at768="fw:${weight}"`)).length);
+    }
+});
+
 test('desktop-only nodes are hidden on phones and mobile-only nodes are not drawn on the artboard', () => {
     const dsl = [head, '  stack', '    text "Menu" show=desktop', '    text "Burger" show=mobile'].join('\n');
     const result = renderWireframe(dsl, 'Shop', undefined, [], { standalone: true });

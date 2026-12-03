@@ -95,6 +95,45 @@ def test_liveness_and_identical_tool_calls_do_not_reset_progress():
     assert stopped["last_tool"]["arguments"] == "[REDACTED]"
 
 
+def test_pi_parallel_tools_share_one_round_and_each_tool_is_tracked():
+    watch = ProgressWatch(RunLimits(300, 2, 1800), 0, {})
+    watch.observe({"type": "turn_start"}, 1)
+    for call_id in ("read", "grep", "ls"):
+        watch.observe({"type": "tool_execution_start", "toolCallId": call_id, "toolName": call_id}, 2)
+    assert watch.rounds == 1
+    assert set(watch.inflight) == {"read", "grep", "ls"}
+    assert watch.stop(3) is None
+    for call_id in ("read", "grep", "ls"):
+        watch.observe({"type": "tool_execution_end", "toolCallId": call_id}, 4)
+    watch.observe({"type": "turn_end"}, 5)
+    assert not watch.inflight
+
+    # A model-only turn consumes no tool round.
+    watch.observe({"type": "turn_start"}, 6)
+    watch.observe({"type": "turn_end"}, 7)
+    watch.observe({"type": "turn_start"}, 8)
+    watch.observe({"type": "tool_execution_start", "toolCallId": "verify", "toolName": "exec"}, 9)
+    assert watch.rounds == 2
+    assert watch.stop(10) is None
+    watch.observe({"type": "tool_execution_end", "toolCallId": "verify"}, 11)
+    watch.observe({"type": "turn_end"}, 12)
+
+    watch.observe({"type": "turn_start"}, 13)
+    watch.observe({"type": "tool_execution_start", "toolCallId": "extra", "toolName": "read"}, 14)
+    watch.observe({"type": "tool_execution_start", "toolCallId": "extra2", "toolName": "grep"}, 14)
+    assert not watch.inflight
+    assert watch.stop(15)["round_count"] == {"used": 2, "max": 2}
+    assert watch.stop(15)["run_status"] == "round_limit"
+
+
+def test_tool_events_without_turn_boundaries_still_consume_rounds_individually():
+    watch = ProgressWatch(RunLimits(300, 1, 1800), 0, {})
+    watch.observe({"type": "tool_execution_start", "toolCallId": "first", "toolName": "read"}, 1)
+    watch.observe({"type": "tool_execution_end", "toolCallId": "first"}, 2)
+    watch.observe({"type": "tool_execution_start", "toolCallId": "second", "toolName": "read"}, 3)
+    assert watch.stop(4)["run_status"] == "round_limit"
+
+
 def test_new_files_and_test_results_keep_work_alive_past_the_old_wall_clock():
     watch = ProgressWatch(RunLimits(300, 80, 1800), 0, {})
     for index in range(1, 6):

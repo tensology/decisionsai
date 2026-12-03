@@ -210,11 +210,18 @@ def _check_launch(directory, packet):
     _require(all(session.get(key) == packet.get(key) for key in ("ticket_id", "board_id", "project_id")),
              "The linked session belongs to another ticket, board or project.")
     turn_id, thread_id = session.get("turn_id"), session.get("chat_id")
-    _require(all(type(value) is int and value > 0 for value in (turn_id, thread_id)),
-             "The linked session has no Development thread or user turn.")
-    same_turn = [row for row in sessions if row["chat_id"] == thread_id and row["turn_id"] == turn_id]
-    _require(launch.get("single_dispatch") is True and len(same_turn) == 1,
-             "The Development turn did not have exactly one execution session.")
+    _require(type(thread_id) is int and thread_id > 0, "The linked session has no Development thread.")
+    if type(turn_id) is int and turn_id > 0:
+        dispatches = [row for row in sessions if row["chat_id"] == thread_id and row["turn_id"] == turn_id]
+    else:
+        run_id = session.get("run_id")
+        _require(type(run_id) is int and run_id > 0, "The linked session has no user turn or human board dispatch.")
+        captured = _check_trusted_launch(directory, packet)
+        _require(captured.get("board_dispatch_run_id") == run_id,
+                 "The linked session has no matching human board dispatch.")
+        dispatches = [row for row in sessions if row.get("run_id") == run_id]
+    _require(launch.get("single_dispatch") is True and len(dispatches) == 1,
+             "The user request did not have exactly one execution session.")
     sample = receipt["observed_start"]
     seconds = sample["timer_seconds"]
     delta = launch.get("timer_delta_seconds")
@@ -238,10 +245,15 @@ def _check_launch(directory, packet):
 def _check_trusted_launch(directory, packet):
     """The execution row, rather than the worker packet, owns the initial contract."""
     from distr.core.db import get_session
+    from distr.core.db.kanban import ProjectExecutionSession
     from distr.core.kanban.canonical_launch import read_canonical_launch
 
     with get_session() as db:
         captured = read_canonical_launch(db, packet["launch"]["session_id"])
+        board_run_id = captured.get("board_dispatch_run_id")
+        if board_run_id:
+            executions = db.query(ProjectExecutionSession.id).filter_by(run_id=board_run_id).all()
+            _require(len(executions) == 1, "The human board dispatch has more than one execution session.")
     _require(isinstance(captured, dict) and all(captured.get(key) == packet.get(key)
              for key in ("ticket_id", "board_id", "project_id")),
              "The packet has no matching application-owned launch capture.")
@@ -267,6 +279,7 @@ def _check_trusted_launch(directory, packet):
     _require(all(line in contract["constraints"] for line in literals
                  if re.search(r"\b(?:never|must|only|do not)\b", line, re.I)),
              "Non-negotiable constraints must be copied verbatim into the contract.")
+    return captured
 
 
 def _authenticated_checker(directory, packet):
@@ -488,9 +501,52 @@ def _checker_run(directory, reference, checker, *, artifact=None):
     return receipt
 
 
+def _check_working_candidate(directory, packet):
+    """Verify stop-time working evidence against the checkout without granting QA credit."""
+    from distr.core.db import get_session
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.kanban.canonical_launch import _git, read_canonical_launch, working_candidate
+    from distr.core.secret_redaction import redact_stop_report
+
+    session_id = packet["launch"]["session_id"]
+    with get_session() as db:
+        row = db.get(ProjectExecutionSession, session_id)
+        owner = json.loads(row.input_packet or "{}").get("canonical_packet") if row else None
+        _require(isinstance(owner, dict) and owner.get("session_id") == session_id
+                 and owner.get("file") == "validation.json" and row.completed_at,
+                 "Local candidate evidence needs its application-owned finished execution.")
+        recorded = _artifact(directory, owner).read_bytes()
+        _require(json.loads(recorded) == packet, "Local candidate evidence belongs to a different packet.")
+        launch = read_canonical_launch(db, session_id)
+    _require(all(launch[key] == packet.get(key) for key in ("ticket_id", "board_id", "project_id")),
+             "The local candidate does not match the captured ticket, board and project.")
+    proof = packet["proof"]
+    candidate = _read_json(_artifact(directory, proof["working_candidate"]))
+    _require(candidate.get("session_id") == session_id and all(candidate.get(key) == proof.get(key)
+             for key in ("working_diff", "status_after")),
+             "The local candidate has different diff or status references.")
+    try:
+        root = Path(launch["execution_root"]).resolve(strict=True)
+        observed = working_candidate(root, launch["baseline"], launch["contract"].get("allowed_paths"))
+        current = {
+            "working_diff": _git(root, "diff", "HEAD", "--binary", "--no-ext-diff"),
+            "status_after": _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"),
+        }
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise EvidenceMissing("The local candidate repository is unavailable for re-verification.") from exc
+    _require(observed and all(candidate.get(key) == value for key, value in observed.items()),
+             "The uncommitted candidate path, contents or mode changed after worker stop.")
+    for key, value in current.items():
+        _require(_artifact(directory, proof[key]).read_bytes() == redact_stop_report(value.decode()).encode(),
+                 "The uncommitted candidate diff or repository status changed after worker stop.")
+
+
 def _g2(directory, packet):
     contract = packet["contract"]
     proof = packet["proof"]
+    if packet.get("base_commit") == packet.get("head_commit") and proof.get("working_candidate"):
+        _check_working_candidate(directory, packet)
+        raise EvidenceMissing("The uncommitted candidate matches its recorded evidence. Independent replay is still required.")
     _require(all(_commit(packet.get(key)) for key in ("base_commit", "head_commit")) and
              packet["base_commit"] != packet["head_commit"] and _words(packet.get("branch")),
              "An exact base, distinct head and branch are required.")
@@ -979,12 +1035,20 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
             notes = {}
         contract = notes.get("contract", {}) if isinstance(notes, dict) else {}
         policy = notes.get("requested_execution_policy", {}) if isinstance(notes, dict) else {}
+        source = notes.get("source_request", {}) if isinstance(notes, dict) else {}
         contract = contract if isinstance(contract, dict) else {}
         policy = policy if isinstance(policy, dict) else {}
-        text = "\n".join(str(getattr(ticket, key, "") or "") for key in ("title", "description"))
+        original_request = source.get("source_request_quote") if isinstance(source, dict) else None
+        # Evidence and progress notes are appended to the description.
+        # They cannot change the scope of the original request.
+        request_text = original_request if _words(original_request) else getattr(ticket, "title", "")
         implementation = any(contract.get(key) is True or notes.get(key) is True
                              for key in ("defect", "code_change")) if isinstance(notes, dict) else False
-        if not implementation and (contract.get("read_only") is True or policy.get("read_only") is True or requests_read_only_run(text)):
+        if not implementation and (
+            contract.get("read_only") is True
+            or policy.get("read_only") is True
+            or requests_read_only_run(request_text)
+        ):
             return
         raise ValidationBlocked("G1: Implementation close-out requires a canonical evidence packet.")
     if result["state"] == "accepted_with_failure":

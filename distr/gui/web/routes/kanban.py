@@ -6639,8 +6639,16 @@ source: kanban_ticket_{t.id}
             raise HTTPException(400, "No project linked to this ticket or its board")
 
         from distr.core.db.projects import Project
-        project = orm_get_by_id(s, Project,project_id)
-        if not project or not project.folder_location:
+        project = orm_get_by_id(s, Project, project_id)
+        if project is None:
+            raise HTTPException(
+                400, f"Linked project #{project_id} no longer exists. Relink the ticket or its board to an existing project.",
+            )
+        if project.deleted_at is not None:
+            raise HTTPException(
+                400, f"Linked project #{project_id} has been removed from active work. Restore or relink the project before dispatch.",
+            )
+        if not project.folder_location:
             raise HTTPException(400, "Project has no folder location set")
 
         folder = project.folder_location
@@ -6753,7 +6761,8 @@ source: kanban_ticket_{t.id}
                 return JSONResponse({'success':False, 'status':'blocked', 'error':str(exc), 'detail':str(exc)}, status_code=409)
             ctx = _resolve_ticket_cli_context(s, ticket_id)
             from distr.core.kanban.lane_history import request_is_browser_ui
-            if request_is_browser_ui(request):
+            board_user_request = request_is_browser_ui(request)
+            if board_user_request:
                 from distr.core.work_intake.service import record_ui_ticket_request
                 record_ui_ticket_request(ctx["ticket"], "/tickets/tickets/{ticket_id}/send-to-cli")
                 s.commit()
@@ -6781,6 +6790,7 @@ source: kanban_ticket_{t.id}
         # Create audit trail + dispatch run (bridge URLs for IDE plugin callbacks)
         from distr.core.db.workflow import AutoWorkflow, AutoWorkflowStep
         from distr.core.kanban.ticket_cli_memory import (
+            close_unstarted_ticket_cli_dispatch,
             create_ticket_cli_dispatch_run,
             enrich_kanban_ticket_cli_instruction,
         )
@@ -6814,6 +6824,7 @@ source: kanban_ticket_{t.id}
                     board_id=board_id,
                     ide_mode=ide_mode,
                     backend_id=backend_for_run or "cursor",
+                    board_user_request=board_user_request,
                 )
                 instruction = enrich_kanban_ticket_cli_instruction(
                     s,
@@ -6825,9 +6836,11 @@ source: kanban_ticket_{t.id}
                     linked_workflow_id=int(linked_wf) if linked_wf else None,
                 )
                 step.instruction = instruction[:500]
+                created_audit_id, created_step_id = int(audit.id), int(step.id)
                 s.commit()
-                audit_id, step_id = int(audit.id), int(step.id)
+                audit_id, step_id = created_audit_id, created_step_id
         except Exception:
+            run_id = None
             logger.debug("send_ticket_to_cli: dispatch run setup failed", exc_info=True)
             try:
                 from distr.core.workspace_memory.lifecycle import hook_ensure_workspace
@@ -6840,7 +6853,23 @@ source: kanban_ticket_{t.id}
                 pass
 
         from distr.core.db.projects import Project
-        from distr.core.project_cli_backends.registry import run_project_task
+        from distr.core.kanban.canonical_launch import has_canonical_contract
+        from distr.core.project_cli_backends.registry import get_project_backend_id, run_project_task
+
+        def close_unstarted_dispatch(status: str, reason: str) -> None:
+            if run_id is None:
+                return
+            try:
+                with get_session() as s:
+                    closed = close_unstarted_ticket_cli_dispatch(s, run_id, status=status, reason=reason)
+                    if closed:
+                        s.commit()
+                if closed:
+                    from distr.gui.web.workflow_events import increment_workflow_updated
+
+                    increment_workflow_updated()
+            except Exception:
+                logger.exception("Could not close unstarted ticket dispatch %s", run_id)
 
         try:
             with get_session() as s:
@@ -6849,6 +6878,8 @@ source: kanban_ticket_{t.id}
                     raise HTTPException(400, "Project no longer exists")
                 ctx = _resolve_ticket_cli_context(s, ticket_id, include_instruction=False)
                 route = _resolve_ticket_execution_route(s, ctx)
+                canonical_ticket = has_canonical_contract(ctx["ticket"])
+                default_backend = get_project_backend_id(project)
             backend_override = (payload.backend_id or "").strip() or route.get("backend")
             model_override = (payload.model or "").strip() or route.get("model", "")
             if (model_override or "").lower() in ("", "auto"):
@@ -6863,13 +6894,13 @@ source: kanban_ticket_{t.id}
                 or route.get("codex_service_tier")
                 or None
             )
-            # A manually triggered direct CLI run is still tracked work. Make
-            # the state observable before waiting on model startup/execution.
-            with get_session() as s:
-                from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+            waits_for_worker = canonical_ticket and not is_ide_backend(backend_override or default_backend)
+            from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
 
-                move_ticket_to_delivery_lane(s, tid, "In Progress")
-                s.commit()
+            if not waits_for_worker:
+                with get_session() as s:
+                    move_ticket_to_delivery_lane(s, tid, "In Progress")
+                    s.commit()
             # The ticket's Development thread owns this run: the run carries its chat id and the
             # thread timer counts it, pausing (with a time entry) when the run ends.
             from distr.core.kanban.ticket_work_thread import (
@@ -6879,7 +6910,7 @@ source: kanban_ticket_{t.id}
             )
 
             thread_id = ensure_ticket_work_thread(tid)
-            if thread_id:
+            if thread_id and not waits_for_worker:
                 start_ticket_run_time(thread_id)
             try:
                 with get_session() as s:
@@ -6909,13 +6940,11 @@ source: kanban_ticket_{t.id}
                         },
                     )
             finally:
-                if thread_id:
+                if thread_id and not waits_for_worker:
                     finish_ticket_run_time(thread_id)
-            if result.success:
+            if result.success and not result.waits_for_human:
                 try:
                     with get_session() as s:
-                        from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
-
                         move_ticket_to_delivery_lane(s, tid, "QA")
                         s.commit()
                 except ValueError:
@@ -6924,17 +6953,41 @@ source: kanban_ticket_{t.id}
                     logger.info("Ticket %s changed lanes during direct CLI execution", tid)
         except Exception as e:
             logger.error(f"Failed to send ticket to project backend: {e}")
-            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+            close_unstarted_dispatch("failed", str(e))
+            return JSONResponse({
+                "success": False, "status": "failed", "message": str(e), "error": str(e),
+                "audit_id": audit_id, "run_id": run_id,
+            }, status_code=500)
+
+        error = result.error
+        if result.waits_for_human:
+            status = "needs_input"
+            message = result.error or (
+                f"Ticket #{tid} is waiting for the backend handoff to finish."
+                if result.success else result.output or f"Ticket #{tid} needs input before it can proceed."
+            )
+            if not result.success:
+                error = message
+        elif result.success:
+            status = "completed"
+            message = f"Ticket #{tid} ran on the project backend for '{project_name}'. Check the execution trail for its result."
+        else:
+            status = "failed"
+            message = error = result.error or f"Ticket #{tid} failed on the project backend. Check its execution trail."
+
+        if not result.success and not result.execution_session_id:
+            close_unstarted_dispatch("cancelled" if result.waits_for_human else "failed", message)
 
         return JSONResponse({
             "success": result.success,
-            "message": f"Ticket #{tid} sent to the project backend for '{project_name}'. Check the ticket execution trail for progress.",
+            "status": status,
+            "message": message,
             "audit_id": audit_id,
             "run_id": run_id,
             "execution_session_id": result.execution_session_id,
             "backend_id": result.backend_id,
             "engine": result.engine,
-            "error": result.error,
+            "error": error,
         })
 
     # ── WhatsApp ↔ Board Integration ──

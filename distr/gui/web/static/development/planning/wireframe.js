@@ -11,7 +11,7 @@ const LIMIT = { source: 200000, nodes: 5000, depth: 32, expanded: 10000, label: 
 const containers = new Set('screen template slot content main nav sidebar header hero footer section stack row grid card form list item table menu tabs tab modal dialog alert toast draglist box'.split(' '));
 const leaves = 'field input textarea select dropdown option checkbox radio toggle slider date calendar button link column badge avatar image divider spacer chart progress text heading'.split(' ');
 const types = new Set([...containers, ...leaves]);
-const common = 'id label width height gap padding bind binding requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top left fill line radius shadow lines tw fs lh bold ta tone approx clip rep show at768'.split(' ');
+const common = 'id label width height gap padding bind binding requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top left fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep show at768'.split(' ');
 const attributes = {
     screen: 'device uses route layer method layout vw ph bg note breakpoint', template: 'uses', slot: 'name', content: 'name',
     grid: 'columns', row: '', sidebar: '', header: '', hero: '', footer: '', section: '', input: 'type name value placeholder required min max step',
@@ -621,12 +621,12 @@ const PREVIEW_ROUTE_HASH = 'sha256-Rw4JOvKRX8OTjSnFYUTAK7NOPRcP3lf/c3nafkfNne8='
 // Layout rules (DSL v2). A screen with layout=v2 is a layout-faithful stencil of a real
 // page: containers carry flow/columns/tracks/gap/align rules, nodes carry widths, margins,
 // positions and repeat counts, and text and images are grey blocks. The browser lays it out
-// with real flex/grid, so it matches the page it was read from. Colours and typography are not
-// here; the base template owns them.
+// with real flex/grid, so it matches the page it was read from. The base template sets
+// the design defaults. Text geometry may specify fs (size), lh (line height) and fw (weight).
 //   at768="key:value;..." overrides a node at the screen breakpoint (key:- unsets it);
 //   show=desktop|mobile|auth|guest records when a node is visible.
 // Every value is checked against a strict grammar before it reaches CSS.
-const LAYOUT_ATTRS = 'w h grow span maxw minh ratio mar pad flow columns tracks gap rgap cgap wrap justify align self pos top left fill line radius shadow lines tw fs lh bold ta tone approx clip rep show at768'.split(' ');
+const LAYOUT_ATTRS = 'w h grow span maxw minh ratio mar pad flow columns tracks gap rgap cgap wrap justify align self pos top left fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep show at768'.split(' ');
 const LAYOUT_BREAKPOINT = 768;
 const LAYOUT_FILLS = { none: 'transparent', white: '#ffffff', light: '#f1f3f7', mid: '#e0e4ec', dark: '#5c6574', accent: '#98a2b3', image: '#d9dee6' };
 const LAYOUT_BARS = { '': '#bcc3cf', muted: '#d5dae2', light: 'rgba(255,255,255,.8)', 'muted-light': 'rgba(255,255,255,.5)' };
@@ -663,6 +663,7 @@ function layoutValueError(key, value) {
         case 'lines': return /^(?:[1-9]|[1-5]\d|60)$/.test(value) ? '' : bad;
         case 'tw': return /^\d{1,3}(?:\.\d)?$/.test(value) && Number(value) >= 1 && Number(value) <= 100 ? '' : bad;
         case 'fs': case 'lh': return /^\d{1,3}$/.test(value) && Number(value) >= 6 && Number(value) <= 200 ? '' : bad;
+        case 'fw': return /^(?:[1-9]\d{0,2}|1000)$/.test(value) ? '' : bad;
         case 'rep': return /^[1-9]\d{0,2}$/.test(value) && Number(value) <= 200 ? '' : bad;
         case 'line': return /^(?!.*(.).*\1)[trbl]{1,4}$/.test(value) ? '' : bad;
         case 'wrap': case 'shadow': case 'bold': case 'approx': case 'clip': return ['true', 'false'].includes(value) ? '' : bad;
@@ -773,8 +774,12 @@ function layoutDeclarations(node, props, parentFlow, leaf) {
 function leafInner(node, props, surface = '') {
     const type = node.type;
     const fs = Number(props.fs || 14), lh = Number(props.lh || Math.round(fs * 1.4));
-    const bar = Math.max(4, Math.round(fs * (type === 'heading' || props.bold === 'true' ? .62 : .5)));
-    const gap = Math.max(0, Math.round((lh - bar) / 2));
+    // Grey bars approximate the visual density of the configured font weight.
+    const thickness = props.fw ? .5 + (Number(props.fw) - 400) * .0004
+        : type === 'heading' || props.bold === 'true' ? .62 : .5;
+    const bar = Math.max(4, Math.round(fs * thickness));
+    const ink = props.fw ? Math.min(bar, lh) : bar;
+    const gap = Math.max(0, Math.round((lh - ink) / 2));
     // Bars read against the surface they sit on: light on a dark or accent fill, grey elsewhere.
     const onDark = surface === 'dark' || surface === 'accent';
     const tone = onDark ? (props.tone === 'muted' ? 'muted-light' : 'light') : (props.tone === 'light' ? '' : props.tone || '');
@@ -783,7 +788,7 @@ function leafInner(node, props, surface = '') {
         const lines = Number(props.lines || 1);
         const width = props.tw ? `${props.tw}%` : '100%';
         const auto = props.ta === 'center' ? 'margin-inline:auto;' : props.ta === 'right' ? 'margin-left:auto;' : '';
-        const rule = `repeating-linear-gradient(to bottom,transparent 0,transparent ${gap}px,${color} ${gap}px,${color} ${gap + bar}px,transparent ${gap + bar}px,transparent ${lh}px)`;
+        const rule = `repeating-linear-gradient(to bottom,transparent 0,transparent ${gap}px,${color} ${gap}px,${color} ${gap + ink}px,transparent ${gap + ink}px,transparent ${lh}px)`;
         return { style: props.h ? 'display:flex;align-items:center;' : '', inner: `<i style="display:block;flex:none;width:${width};height:${lines * lh}px;background:${rule};border-radius:2px;${auto}"></i>` };
     }
     if (type === 'button') {
@@ -838,7 +843,7 @@ function layoutRender(page, { responsive, prefix, themed = false, standalone = f
         const extra = leaf ? leafInner(node, base, here) : { style: '', inner: '' };
         const outline = SEMANTIC_OUTLINE.has(node.type) && !base.fill && !base.line && !isRoot ? 'outline:1px dashed #e3e7ee;outline-offset:-1px;' : '';
         const heading = themed && node.type === 'heading' && !node.projectShell && shown(node);
-        const typeRules = props => `--stencil-size:${props.fs || 14}px;--stencil-leading:${props.lh || Math.round((props.fs || 14) * 1.4)}px;--stencil-lines:${props.lines || 1};--stencil-align:${props.ta || 'left'};--stencil-weight:${props.bold === 'true' ? 700 : 400}`;
+        const typeRules = props => `--stencil-size:${props.fs || 14}px;--stencil-leading:${props.lh || Math.round((props.fs || 14) * 1.4)}px;--stencil-lines:${props.lines || 1};--stencil-align:${props.ta || 'left'};--stencil-weight:${props.fw || (props.bold === 'true' ? 700 : 400)}`;
         let css = `.${name}{${declText(decls)};${extra.style}${outline}${heading ? typeRules(base) : ''}}`;
         if (over) {
             const next = layoutDeclarations(node, isRoot ? { ...merged, w: undefined, mar: undefined, pos: undefined } : merged, parentFlow, leaf);
@@ -848,10 +853,17 @@ function layoutRender(page, { responsive, prefix, themed = false, standalone = f
             }
             if (Object.keys(delta).length) css += `${compact}{.${name}{${declText(delta)}}}`;
             if (heading) css += `${compact}{.${name}{${typeRules(merged)}}}`;
-            if (leaf && (merged.lines !== base.lines || merged.tw !== base.tw)) {
-                // Text bars are drawn from lines/tw, so redraw them for phone width too.
+            const weightedTextChanges = (base.fw || merged.fw) && ['text', 'heading', 'link'].includes(node.type)
+                && ['fs', 'lh', 'fw', 'bold', 'lines'].some(key => merged[key] !== base[key]);
+            if (leaf && (merged.lines !== base.lines || merged.tw !== base.tw || weightedTextChanges)) {
+                // Redraw text bars when the narrow layout changes their geometry.
                 const phone = leafInner(node, merged, here);
-                css += `${compact}{.${name}{${phone.style}}.${name}>i{${phone.inner.match(/style="([^"]*)"/)?.[1] || ''}}}`;
+                let barStyle = phone.inner.match(/style="([^"]*)"/)?.[1] || '';
+                if (weightedTextChanges) {
+                    // Dimensions and gradient in the desktop inline style win over normal rules.
+                    barStyle = barStyle.replace(/(^|;)((?:height|background):[^;]+)/g, '$1$2!important');
+                }
+                css += `${compact}{.${name}{${phone.style}}.${name}>i{${barStyle}}}`;
             }
         }
         if (responsive && show === 'desktop') css += `${compact}{.${name}{display:none!important}}`;

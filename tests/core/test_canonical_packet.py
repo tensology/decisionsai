@@ -11,8 +11,17 @@ from distr.core.kanban import canonical_packet, project_execution, validation
 from tests.core.test_canonical_launch import launch, start
 
 
-@pytest.mark.parametrize("via_workflow", [False, True])
-def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monkeypatch, via_workflow):
+@pytest.mark.parametrize(("route_type", "origin", "via_workflow", "launch_request"), [
+    ("native_turn", "development", False, "turn"),
+    ("native_turn", "development", True, "turn"),
+    ("project_cli", "development", True, "turn"),
+    ("project_cli", "kanban_ticket", True, "turn"),
+    ("project_cli", "kanban_ticket", True, "board"),
+    ("project_cli", "kanban_ticket", True, "unmarked"),
+])
+def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(
+    launch, monkeypatch, route_type, origin, via_workflow, launch_request,
+):
     from distr.core.workflow import development_control, development_harness
     from distr.core.kanban import lane_history
     from distr.core.work_intake.service import ticket_execution_precondition_error
@@ -47,7 +56,10 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monke
             db.flush()
             workflow_id = workflow.id
             run = AutoWorkflowRun(workflow_id=workflow_id, chat_id=chat_id, ticket_id=ticket.id,
-                                  board_id=launch.board_id, status="running")
+                                  board_id=launch.board_id, status="running", run_data=json.dumps({
+                                      "project_id": launch.project_id, "ticket_dispatch": True,
+                                      "board_user_request": launch_request == "board",
+                                  }))
             db.add(run)
             db.flush()
             run_id = run.id
@@ -55,9 +67,10 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monke
         assert ticket_execution_precondition_error(db, launch.ticket_id,
             chat_id=chat_id, turn_id=launch.turn_id) is None
     session_id = project_execution.create_execution_session(
-        project_id=launch.project_id, ticket_id=launch.ticket_id, origin="development",
-        route_type="native_turn", workflow_id=workflow_id, run_id=run_id,
-        input_packet={"chat_id": chat_id, "turn_id": launch.turn_id, "board_id": launch.board_id},
+        project_id=launch.project_id, ticket_id=launch.ticket_id, origin=origin,
+        route_type=route_type, workflow_id=workflow_id, run_id=run_id,
+        input_packet={"chat_id": chat_id, "board_id": launch.board_id,
+                      **({"turn_id": launch.turn_id} if launch_request == "turn" else {})},
     )
     path = validation.ticket_evidence_dir(launch.ticket_id) / "validation.json"
     initial = json.loads(path.read_bytes())
@@ -67,7 +80,8 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monke
     assert initial["contract"]["request_literals"] == [f"Start ticket #{launch.ticket_id}"]
     assert validation._receipt(path.parent, initial["contract"]["literal_check"], "literals")["quote_in_transcript"] is True
 
-    project_execution.append_execution_event(session_id, "native_worker_started", status="running")
+    worker_event = "native_worker_started" if route_type == "native_turn" else "turn.started"
+    project_execution.append_execution_event(session_id, worker_event, status="running")
     clock[0] += timedelta(seconds=4)
     project_execution.append_execution_event(session_id, "tool_result", status="running")
     clock[0] += timedelta(seconds=6)
@@ -81,10 +95,22 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monke
     assert runtime["observed_start"]["timer_seconds"] == [0, 4]
     assert runtime["timer_entries"][0]["seconds"] == 10
     validation._check_source_turn(path.parent, packet)
-    validation._check_launch(path.parent, packet)
     with monkeypatch.context() as patch:
         patch.setattr("distr.core.db.get_session", launch.provider)
+        if launch_request == "unmarked":
+            with pytest.raises(ValueError, match="no matching human board dispatch"):
+                validation._check_launch(path.parent, packet)
+        else:
+            validation._check_launch(path.parent, packet)
         validation._check_trusted_launch(path.parent, packet)
+        if launch_request == "board":
+            with launch.provider() as db:
+                db.add(ProjectExecutionSession(project_id=launch.project_id, ticket_id=launch.ticket_id,
+                                               run_id=run_id, route_type=route_type, route_backend="pi",
+                                               origin=origin, status="cancelled"))
+                db.commit()
+            with pytest.raises(ValueError, match="more than one execution session"):
+                validation._check_launch(path.parent, packet)
     assert packet["source"] == initial["source"]
     assert packet["proof"]["status_before"]
     assert packet["proof"]["diff"]
@@ -100,7 +126,8 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(launch, monke
         with launch.provider() as db:
             item = db.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one()
             assert item.time_paused
-            assert db.get(AutoWorkflowRun, run_id).status == "running"
+            expected_run_status = "failed" if origin == "kanban_ticket" else "running"
+            assert db.get(AutoWorkflowRun, run_id).status == expected_run_status
             db.add(AutoWorkflowRun(workflow_id=workflow_id, chat_id=chat_id, status="running"))
             db.commit()
         development_control.resume_thread_time(chat_id)
@@ -121,6 +148,56 @@ def test_existing_packet_is_never_replaced_or_adopted(launch):
     assert path.read_bytes() == original
     with launch.provider() as db:
         assert "canonical_packet" not in json.loads(db.get(ProjectExecutionSession, session_id).input_packet)
+
+
+@pytest.mark.parametrize(("drift", "expected"), [
+    (None, None),
+    ("index", "The Git index changed"),
+    ("dirty_file", "Pre-existing dirty files changed"),
+    ("dirty_mode", "Pre-existing dirty files changed"),
+    ("path", "outside the authorized scope"),
+])
+def test_local_candidate_records_untracked_bytes_only_when_scope_is_preserved(launch, monkeypatch, drift, expected):
+    session_id = start(launch)
+    candidate_path = launch.folder / ("other.py" if drift == "path" else "widget.py")
+    candidate_path.write_text("synthetic local candidate\n")
+    launch.git_overrides[("ls-files", "--others", "--exclude-standard", "-z")] = (
+        b"new.py\0" + candidate_path.name.encode() + b"\0"
+    )
+    if drift == "index":
+        launch.git_overrides[("diff", "--cached", "HEAD", "--binary", "--no-ext-diff")] = b"staged"
+    if drift == "dirty_file":
+        (launch.folder / "dirty.py").write_text("changed pre-existing content")
+    if drift == "dirty_mode":
+        (launch.folder / "dirty.py").chmod(0o700)
+
+    project_execution.complete_execution_session(session_id, success=False, error="Local evidence fixture")
+    directory = validation.ticket_evidence_dir(launch.ticket_id)
+    packet = json.loads((directory / "validation.json").read_bytes())
+    if expected:
+        assert "working_candidate" not in packet["proof"]
+        assert any(expected in reason for reason in packet["blockers"])
+    else:
+        candidate_artifact = validation._artifact(directory, packet["proof"]["working_candidate"])
+        candidate = json.loads(candidate_artifact.read_bytes())
+        assert candidate["session_id"] == session_id
+        assert candidate["head_commit"] == packet["base_commit"] == packet["head_commit"]
+        assert candidate["working_diff"] == packet["proof"]["working_diff"]
+        assert candidate["status_after"] == packet["proof"]["status_after"]
+        assert candidate["files"] == {
+            "widget.py": {"sha256": hashlib.sha256(candidate_path.read_bytes()).hexdigest(),
+                          "mode": candidate_path.stat().st_mode},
+        }
+        monkeypatch.setattr("distr.core.db.get_session", launch.provider)
+        with pytest.raises(validation.EvidenceMissing, match="matches its recorded evidence"):
+            validation._g2(directory, packet)
+        candidate_path.write_text("different bytes, same untracked path\n")
+        with pytest.raises(ValueError, match="candidate path, contents or mode changed"):
+            validation._g2(directory, packet)
+        candidate_artifact.write_text("{}")
+        with pytest.raises(validation.EvidenceMissing, match="unreachable or has changed"):
+            validation._g2(directory, packet)
+    assert any("distinct candidate commit" in reason for reason in packet["blockers"])
 
 
 def test_human_packet_edit_blocks_later_targeted_runtime_updates(launch):

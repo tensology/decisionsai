@@ -16,6 +16,72 @@ from distr.core.workflow import development_harness as harness
 from distr.core.workflow.development_threads import rebind_development_thread
 
 
+def test_tensology_mirror_dispatches_and_reports_verified_outcome(intake, monkeypatch):
+    from distr.core import tensology_client as bridge
+    from distr.core.db.kanban import KanbanTicket
+    from distr.gui.web.routes.development.threads import register_routes
+
+    session, _, projects = intake
+    app, router = FastAPI(), APIRouter()
+    register_routes(router, None)
+    app.include_router(router)
+    studio = TestClient(app)
+    calls = []
+
+    def studio_post(path, body, **kwargs):
+        response = studio.post(f"/{path}", json=body)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    class Tensology:
+        def post(self, path, body, **kwargs):
+            calls.append(("claim", path, body))
+            return {**ticket, "decisions_thread_id": body["thread_id"], "execution_status": body["status"]}
+
+        def patch(self, path, body, **kwargs):
+            calls.append(("result", path, body))
+            return {**ticket, "decisions_thread_id": body["thread_id"], "execution_status": body["status"]}
+
+    async def worker(*, chat_id, job_id, **kwargs):
+        harness._update_execution(
+            chat_id, job_id=job_id, status="completed",
+            summary="Fixture complete [DECISIONS_STAGE: done]",
+        )
+
+    ticket = {
+        "id": 159, "reference": "PROJ-175-159", "project_id": 175,
+        "decisions_project_id": projects[0], "title": "Replay a scoped handoff",
+        "description": "Inspect configuration and report the observed value.",
+    }
+    monkeypatch.setattr(bridge, "_local_api_post", studio_post)
+    monkeypatch.setattr(bridge, "_remember_tensology_tickets", lambda rows: None)
+    monkeypatch.setattr("distr.core.tensology_notify.notify_tensology_ticket_incoming", lambda **kw: None)
+    monkeypatch.setattr("distr.core.incoming.telegram_updates.queue_execution_update", lambda *a: None)
+    monkeypatch.setattr(harness, "_run_execution", worker)
+
+    remote = Tensology()
+    before = set(threading.enumerate())
+    assert bridge._process_tensology_ticket(remote, ticket)
+    _, path, claim = calls[0]
+    assert path == "tickets/159/execution"
+    assert claim["status"] == "development"
+    chat_id = int(claim["thread_id"])
+    _join_new_workers(chat_id, before)
+    assert bridge._process_tensology_ticket(
+        remote, {**ticket, "decisions_thread_id": str(chat_id), "execution_status": "development"},
+    )
+    assert [(action, body["status"]) for action, _, body in calls] == [("claim", "development"), ("result", "done")]
+
+    with session() as db:
+        mirror = db.query(KanbanTicket).filter_by(external_id=ticket["reference"]).one()
+        assert mirror.source_chat_id == chat_id
+        assert mirror.linked_project_id == projects[0]
+        mirror.external_id = "PROJ-175-160"
+        db.commit()
+    with pytest.raises(harness.DevelopmentScopeChanged):
+        harness._project_and_scope(chat_id)
+
+
 def test_overlapping_starts_keep_the_original_worker_and_allow_other_projects(intake, monkeypatch):
     from distr.gui.web.routes.development.threads import register_routes
     from distr.core.workflow.development_threads import ensure_development_thread

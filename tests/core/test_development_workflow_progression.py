@@ -3,12 +3,15 @@
 import json
 import threading
 
+import pytest
+
 from distr.core.db import Base
 from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun, AutoWorkflowStep, AutoWorkflowStepResult
 from distr.core.workflow.dispatcher import StepDispatcher, _RunContext, _active_runs, _runs_lock
 
 
-def test_development_workflow_step_progression_trace(capfd):
+@pytest.mark.parametrize("execution_succeeds", [True, False], ids=["success", "worker-failure"])
+def test_development_workflow_step_progression_trace(capfd, execution_succeeds):
     """Show Architect -> Execution -> Validation progression with context/result chaining."""
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -66,6 +69,8 @@ def test_development_workflow_step_progression_trace(capfd):
                     name="Execution",
                     action_type="agent_instruction",
                     instruction="Implement the plan and summarize concrete code changes.",
+                    validation_type="text_match",
+                    validation_prompt="Concrete code changes",
                     status="pending",
                 ),
                 AutoWorkflowStep(
@@ -132,8 +137,13 @@ def test_development_workflow_step_progression_trace(capfd):
                 print("\n[TRACE] STEP 2: Execution")
                 print(prompt[:600])
                 assert "Plan complete. Success criteria" in prompt
+                if not execution_succeeds:
+                    return {
+                        "output": "Model does not support this request. No concrete code changes were made.",
+                        "passed": False,
+                    }
                 return {
-                    "output": "Implemented changes. Updated dispatcher context injection and workflow progression tracing.",
+                    "output": "Implemented changes. Updated dispatcher context injection and workflow progression tracing. Concrete code changes verified.",
                     "passed": True,
                 }
 
@@ -169,17 +179,24 @@ def test_development_workflow_step_progression_trace(capfd):
             for st in all_steps:
                 print(f"[TRACE] STEP RESULT: {st.name} -> {st.status}")
 
-            assert run.status == "completed"
-            assert [s.status for s in all_steps] == ["passed", "passed", "passed"]
-            assert len(results) == 3
-
             # Guardrails proving chaining and initial ticket context propagation
             assert "Ticket: Fix check-in pipeline for board Alpha" in captured_prompts["Architect"]
             assert "Plan complete. Success criteria" in captured_prompts["Execution"]
-            assert "Implemented changes. Updated dispatcher context injection" in captured_prompts["Validation"]
+            if execution_succeeds:
+                assert run.status == "completed"
+                assert [step.status for step in all_steps] == ["passed", "passed", "passed"]
+                assert len(results) == 3
+                assert "Implemented changes. Updated dispatcher context injection" in captured_prompts["Validation"]
+            else:
+                assert run.status == "failed"
+                assert [step.status for step in all_steps] == ["passed", "failed", "pending"]
+                assert len(results) == 2
+                assert "Model does not support this request" in all_steps[1].result
+                assert "Validation" not in captured_prompts
 
         out = capfd.readouterr().out
         assert "[TRACE] STEP 1: Architect" in out
         assert "[TRACE] STEP 2: Execution" in out
-        assert "[TRACE] STEP 3: Validation" in out
-        assert "[TRACE] FINAL RUN STATUS: completed" in out
+        expected_status = "completed" if execution_succeeds else "failed"
+        assert ("[TRACE] STEP 3: Validation" in out) == execution_succeeds
+        assert f"[TRACE] FINAL RUN STATUS: {expected_status}" in out

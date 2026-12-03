@@ -1099,7 +1099,10 @@ def _cmd_push_to_talk_start(session, params):
 
     if hasattr(session, 'stt_service') and session.stt_service:
         # Agent PTT must interrupt current speech; dictation only captures for typing.
-        session.stt_service.set_ptt_active(True, queue_interruption=not for_dictation)
+        try:
+            session.stt_service.set_ptt_active(True, queue_interruption=not for_dictation)
+        except Exception as exc:
+            session.logger.warning("PTT: STT interrupt failed (%s); continuing", exc)
     else:
         session.logger.debug("PTT: STT service not yet available - PTT state will be restored when STT starts")
 
@@ -1125,7 +1128,14 @@ def _cmd_push_to_talk_start(session, params):
                 await asyncio.sleep(0.05)
                 _retry_resume()
 
-            asyncio.run_coroutine_threadsafe(_delayed_resume(), target_loop)
+            try:
+                asyncio.run_coroutine_threadsafe(_delayed_resume(), target_loop)
+            except RuntimeError as exc:
+                # Loop already closed (shutdown or hot restart): the retry is an
+                # optimisation, not a requirement. Before this guard it raised and
+                # aborted the whole push_to_talk_start handler, so the reply was
+                # never interrupted.
+                session.logger.debug("PTT: retry resume not scheduled (%s)", exc)
 
     if for_dictation:
         return

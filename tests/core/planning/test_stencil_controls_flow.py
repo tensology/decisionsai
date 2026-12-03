@@ -222,3 +222,19 @@ def test_scores_reward_matching_layout_and_ignore_polarity(tmp_path):
     assert render_score.ink_score(a, a) == (1.0, 1.0)
     short = {"ph": 150, "pw": 400, "records": []}
     assert render_score.score(read, short, a, same, stencil=True)["height"] == 0.5
+
+
+def test_independent_scoring_modes(tmp_path):
+    real = {"pw": 400, "ph": 300, "records": [{"t": "img", "r": [20, 20, 160, 80], "media": True}]}
+    same = {"pw": 400, "ph": 300, "records": [{"t": "i", "r": [20, 20, 160, 80]}]}
+    moved = {"pw": 400, "ph": 300, "records": [{"t": "i", "r": [220, 20, 160, 80]}]}
+    missing = str(tmp_path / "no-screenshot.png")
+    assert render_score.score(real, same, missing, missing, True, mode="layout-only") == {"layout_only": 1.0}
+    assert render_score.score(real, moved, missing, missing, True, mode="layout-only") == {"layout_only": 0.0}
+
+    original = _png(tmp_path / "original.png", [(20, 20, 160, 80)])
+    modified = _png(tmp_path / "modified.png", [(20, 20, 160, 80)], ink=40)
+    combined = render_score.score(real, same, original, modified, stencil=True)
+    assert render_score.score(real, same, original, modified, True, mode="structure-only") == {
+        "structure_only": combined["structure"],
+    }

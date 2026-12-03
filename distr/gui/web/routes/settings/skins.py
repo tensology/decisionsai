@@ -4,6 +4,7 @@ Skins routes — /skins, /skins/select, /skins/{name}/config,
 
 Requirements: 11.1-11.10
 """
+import logging
 import tempfile
 from pathlib import Path
 from urllib.parse import quote
@@ -289,7 +290,82 @@ def register_routes(router, templates):
 
         # Write validated config to disk
         skin_json_path.write_text(to_json(config), encoding="utf-8")
+
+        # Let the running avatar pick the edit up immediately (bypasses a full
+        # skin switch, which would re-render and resize the window).
+        try:
+            from distr.core.signals import signal_manager
+            signal_manager.skin_config_updated.emit(name)
+        except Exception:
+            logging.debug("Skin config update signal skipped", exc_info=True)
+
         return JSONResponse({"success": True, "message": f"Skin '{name}' config updated"})
+
+    @router.get("/skins/voice-player/prefs")
+    @route_handler("get voice player prefs")
+    async def get_voice_player_prefs():
+        """Current player-size controls plus the pill width they imply."""
+        from distr.core.settings import load_settings_from_db
+        from distr.gui.player import pill_width_for_avatar
+
+        settings = load_settings_from_db()
+        avatar_px = int(settings.get("sphere_size", 180) or 180)
+        proportion = float(settings.get("voice_player_proportion", 1.9) or 1.9)
+        fixed_px = int(settings.get("voice_player_px", 0) or 0)
+        locked = bool(settings.get("voice_player_locked", True))
+        width = pill_width_for_avatar(avatar_px, proportion, locked, fixed_px)
+        return JSONResponse({
+            "proportion": proportion,
+            "px": fixed_px,
+            "locked": locked,
+            "avatar_px": avatar_px,
+            "player_px": width,
+            "player_height": int(round(width / 5.0)),
+        })
+
+    @router.post("/skins/voice-player/prefs")
+    @route_handler("update voice player prefs")
+    async def update_voice_player_prefs(data: dict):
+        """Save the player-size controls and re-scale the live pill."""
+        from distr.core.settings import load_settings_from_db, save_settings_to_db
+        from distr.core.signals import signal_manager
+        from distr.gui.player import pill_width_for_avatar
+
+        settings = load_settings_from_db()
+        if "proportion" in data:
+            try:
+                settings["voice_player_proportion"] = max(0.4, min(10.0, float(data["proportion"])))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="proportion must be a number")
+        if "px" in data:
+            try:
+                settings["voice_player_px"] = max(0, int(data["px"]))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="px must be an integer")
+        if "locked" in data:
+            settings["voice_player_locked"] = bool(data["locked"])
+
+        save_settings_to_db(settings)
+
+        avatar_px = int(settings.get("sphere_size", 180) or 180)
+        proportion = float(settings.get("voice_player_proportion", 1.9) or 1.9)
+        fixed_px = int(settings.get("voice_player_px", 0) or 0)
+        locked = bool(settings.get("voice_player_locked", True))
+        width = pill_width_for_avatar(avatar_px, proportion, locked, fixed_px)
+
+        signal_manager.voice_player_scale_changed.emit({
+            "proportion": proportion,
+            "px": fixed_px,
+            "locked": locked,
+        })
+        return JSONResponse({
+            "proportion": proportion,
+            "px": fixed_px,
+            "locked": locked,
+            "avatar_px": avatar_px,
+            "player_px": width,
+            "player_height": int(round(width / 5.0)),
+        })
 
     @router.get("/skins/{name}/files")
     @route_handler("list skin files")

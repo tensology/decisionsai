@@ -11,6 +11,15 @@ const SAFE_COMMANDS = [
 	/^git\s+(?:status|diff)(?:\s+[A-Za-z0-9_./*?=@:+-]+)*$/,
 ];
 
+function inspectionTool(command: string): string | undefined {
+	const [program, ...args] = command.replace(/^rtk(?: proxy)? /, "").split(" ");
+	if (program === "ls") return "ls";
+	if (program === "find" || (program === "rg" && args.includes("--files"))) return "find";
+	if (program === "grep" || program === "rg") return "grep";
+	if (program === "cat" || program === "head" || program === "tail") return "read";
+	return undefined;
+}
+
 function isSafe(command: string): boolean {
 	const normalized = command.trim().replace(/\s+/g, " ");
 	if (!normalized || /[;&|><`$\\\n\r]/.test(normalized)) return false;
@@ -40,6 +49,7 @@ export default function (pi: ExtensionAPI) {
 		description: "Run an allowlisted non-mutating test, lint, type-check, git status, or git diff command in the project root.",
 		promptSnippet: "Run a non-mutating verification command in the current project root",
 		promptGuidelines: [
+			"Inspect the project with read for file contents, grep for matches, find for file paths, and ls for directory listings.",
 			"Use exec only for the exact non-mutating test, lint, type-check, git status, or git diff command needed as evidence.",
 			"The exec tool already runs in the project root; never prefix a command with cd or shell operators.",
 			"When the repository requires a project virtualenv, invoke its bin/python directly with -m pytest; do not activate a shell environment.",
@@ -50,9 +60,13 @@ export default function (pi: ExtensionAPI) {
 		async execute(_toolCallId, params, signal) {
 			const command = String(params.command || "").trim().replace(/\s+/g, " ");
 			if (!isSafe(command)) {
+				const suggestedTool = inspectionTool(command);
+				const nextStep = suggestedTool
+					? `Use the ${suggestedTool} tool directly to inspect a path inside the active project.`
+					: "Use read, grep, find, or ls for inspection. Use exec for an allowlisted verification command without cd or shell operators.";
 				return {
-					content: [{ type: "text", text: "Blocked: command is outside the read-only verification allowlist. Run only the focused test/lint/type-check command without cd or shell operators." }],
-					details: { blocked: true, command },
+					content: [{ type: "text", text: `Blocked: command is outside the read-only verification allowlist. ${nextStep}` }],
+					details: { blocked: true, command, ...(suggestedTool ? { suggestedTool } : {}) },
 				};
 			}
 			const result = await pi.exec("/bin/sh", ["-lc", command], {

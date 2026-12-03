@@ -53,7 +53,9 @@ class WorkspaceMemoryTests(unittest.TestCase):
             write_handoff("projects", 5, body="Session done.", source="test")
             mock_sync.assert_called_once_with(5)
 
-    def test_ticket_bootstrap_writes_scaffold(self):
+    def test_ticket_bootstrap_refreshes_changed_routing_and_preserves_handoff(self):
+        from distr.core.workspace_memory.provision import bootstrap_ticket, ensure_workspace
+
         ticket = type("T", (), {
             "id": 42,
             "title": "Auth demo",
@@ -75,19 +77,37 @@ class WorkspaceMemoryTests(unittest.TestCase):
                 return ticket_query
             return lane_query
 
-        with patch("distr.core.workspace_memory.provision.bootstrap_org"):
-            with patch("distr.core.workspace_memory.provision.bootstrap_board"):
-                with patch("distr.core.workspace_memory.provision.get_session") as mock_session:
-                    session = mock_session.return_value.__enter__.return_value
-                    session.query.side_effect = _query
-                    from distr.core.workspace_memory.provision import bootstrap_ticket
+        with (
+            patch("distr.core.workspace_memory.provision.bootstrap_org"),
+            patch("distr.core.workspace_memory.provision.bootstrap_board"),
+            patch("distr.core.workspace_memory.provision.get_session") as mock_session,
+        ):
+            session = mock_session.return_value.__enter__.return_value
+            session.query.side_effect = _query
+            path = bootstrap_ticket(42, force=True)
+            root = Path(path)
+            router = root / "router.md"
+            handoff = root / "memory" / HANDOFF_FILE
+            self.assertTrue((root / AGENTS_FILE).is_file())
+            self.assertTrue(router.is_file())
+            handoff.write_text("Keep this handoff.\n", encoding="utf-8")
 
-                    path = bootstrap_ticket(42, force=True)
-        root = Path(path)
-        self.assertTrue((root / AGENTS_FILE).is_file())
-        self.assertTrue((root / "router.md").is_file())
+            unchanged = router.stat().st_mtime_ns
+            self.assertEqual(ensure_workspace("tickets", 42), path)
+            self.assertEqual(router.stat().st_mtime_ns, unchanged)
+
+            lane.board_id = 8
+            ticket.linked_project_id = 12
+            ticket.linked_workflow_id = None
+            self.assertEqual(ensure_workspace("tickets", 42), path)
+
         decisions = json.loads((root / "decisions.json").read_text(encoding="utf-8"))
-        self.assertEqual(decisions.get("ticket_id"), 42)
+        self.assertEqual(decisions["ticket_id"], 42)
+        self.assertEqual(decisions["board_id"], 8)
+        self.assertEqual(decisions["linked_project_id"], 12)
+        self.assertIsNone(decisions["linked_workflow_id"])
+        self.assertIn("linked_project_id: 12", router.read_text(encoding="utf-8"))
+        self.assertEqual(handoff.read_text(encoding="utf-8"), "Keep this handoff.\n")
 
     def test_workflow_harness_handoff_package(self):
         wf = type("W", (), {"id": 9, "name": "Ship loop", "context_rules": "Always run tests."})()
