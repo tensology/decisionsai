@@ -786,12 +786,15 @@ MAIL PROVIDER ROUTING:
 - "Tensology mail", "Tensology inbox", or "Mailshot" → use tensology_workspace.
   Use action='list_mail' for an inbox listing, action='read_mail' for one message,
   action='list_drafts' for drafts, and action='save_draft' to prepare a reply.
+  For an explicit deletion request, use action='delete_mail', approved=true, and
+  params.message_id set to the exact Mailshot record _id. This moves one email to Bin.
+  Use the mailbox connector for email deletion and report success only after it confirms the move.
 - "Gmail", "Google mail", or "Google Workspace" → use google_workspace.
 - For a provider-neutral read request such as "check my mail", inspect every
   connected mailbox (Tensology/Mailshot and Gmail), then return one deduplicated,
   source-labelled summary. If conversation or project context narrows the request,
   respect that context.
-- For a provider-neutral draft, reply, or send request, use established conversation
+- For a provider-neutral draft, reply, send, or delete request, use established conversation
   or project context. If the provider is still unclear, ask one short question.
 - Reading and drafting are safe. Sending is not: show recipient, subject, and a
   useful body preview and obtain explicit approval before sending.
@@ -805,7 +808,7 @@ IF GOOGLE IS CONNECTED:
     - "send an email", "send email", "check my email", "check email", "read my emails", "read emails"
     - "check inbox", "check my inbox", "inbox" → shows all inbox emails (read and unread)
     - "check unread inbox", "check unread email", "check new email", "unread emails", "new emails" → shows only unread emails (use query parameter set to is:unread)
-    - "create an email", "send email to", "reply to email", "delete email"
+    - "create a Gmail email", "send Gmail email to", "reply to Gmail email", "delete Gmail email"
     - "create a draft", "draft an email", "create draft email", "make a draft" → google_workspace with action='draft_email', params with 'to', 'subject', and 'body' fields
     - "list my drafts", "show my drafts", "get my drafts", "open my drafts" → google_workspace with action='list_drafts'
     - "get the last draft", "open the last draft", "show the last draft" → action='list_drafts' with max_results=1, then 'get_draft' with the draft_id from the first result

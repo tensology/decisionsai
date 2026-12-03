@@ -185,6 +185,10 @@ def isolated_command(argv, temp):
     temp = Path(temp).resolve()
     env = scratch_environment(temp)
     if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").is_file():
+        program = Path(argv[0]).name
+        if program in {"node", "npm", "npx"}:
+            # Homebrew Node otherwise tries to read host OpenSSL policy outside the sandbox.
+            env["OPENSSL_CONF"] = "/dev/null"
         framework_python = Path(sys.base_prefix) / "Resources/Python.app/Contents/MacOS/Python"
         executable = shutil.which(argv[0]) or argv[0]
         if framework_python.is_file() and Path(executable).resolve() == Path(sys.executable).resolve():
@@ -195,6 +199,8 @@ def isolated_command(argv, temp):
         # Homebrew Python extensions link to libraries outside sys.base_prefix.
         reads = ["/System", "/usr", "/bin", "/sbin", "/Library/Frameworks", "/opt/homebrew/opt", "/opt/homebrew/Cellar",
                  str(Path(sys.prefix).resolve()), str(Path(sys.base_prefix).resolve()), str(temp)]
+        if program in {"npm", "npx"}:
+            reads.append("/opt/homebrew/lib/node_modules/npm")
         rules = "\n".join('(allow file-read* (subpath ' + json.dumps(path) + '))' for path in reads)
         mach_rules = "\n".join('(allow mach-lookup (global-name ' + json.dumps(name) + '))'
                                for name in MACH_LOOKUP_GLOBAL_NAMES)

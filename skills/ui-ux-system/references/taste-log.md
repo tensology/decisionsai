@@ -217,3 +217,9 @@ Record only user corrections, rejections, or requested rework. Do not record inf
 2026-11-24 | Did: Short mobile action buttons hugged the left or right edge and left unused space | Wanted: Center labels in actions and have groups fill the available mobile width with even alignment | Why: Paul called out mobile buttons that did not use the narrow space or line up.
 
 2026-11-30 | Did: Remote Boards showed little beyond Pinned and Boards | Wanted: The desktop Development sidebar's recent work and usable project controls, including startup, Kanban and timers | Why: The phone view needs to support operating projects and threads from the list.
+
+2026-12-03 | Did: Used inconsistent chevron spacing in Player1Sport selects, with separate chevron overlays in some fields | Wanted: One vertically centred chevron close to the right edge with a small inset and a clear gap before the label | Why: Paul asked for more room around the select chevron and explicitly ruled out duplicates.
+
+2026-12-03 | Did: Decisions AI pinned the Echo Cancellation override across listening modes | Wanted: Continuous mode starts with AEC on, push-to-talk starts with AEC off, and the switch beneath Hands-Free Mode can override the current mode | Why: Paul asked for predictable mode defaults and an immediate way to switch AEC off.
+
+2026-12-03 | Did: Verified only the AEC microphone bypass while TTS stayed on the Apple voice-processing output | Wanted: Hot-swap the actual audio path when switching listening modes, including TTS playback | Why: Paul heard the playback path change as soon as TTS began in push-to-talk.

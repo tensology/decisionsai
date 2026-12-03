@@ -627,6 +627,35 @@ def test_failed_text_readiness_blocks_every_higher_capability(tmp_path):
     )
 
 
+def test_obsolete_openrouter_credit_floor_does_not_block_current_preflight(tmp_path):
+    from distr.core.qualification import CertificationStatus, ProviderCertificationStore, record_provider_probe
+
+    path = tmp_path / "certifications.json"
+    store = ProviderCertificationStore(path)
+    model = "vendor/model"
+    legacy_buffer = {
+        "preflight_status": "blocked",
+        "message": "OpenRouter has $0.03 available; this high route requires at least a $0.50 safety buffer.",
+        "available_credit_usd": 0.03,
+        "required_buffer_usd": 0.50,
+        "http_status": None,
+    }
+    for capability in ("text", "project_execution"):
+        record_provider_probe(store, provider="openrouter", model=model, capability=capability,
+                              ready=False, evidence=legacy_buffer)
+    saved = path.read_bytes()
+
+    assert store.get("openrouter", model, "project_execution").status is CertificationStatus.UNKNOWN
+    assert store.blocking_unavailable("openrouter", model, "project_execution") is None
+    assert all(item.status is CertificationStatus.UNKNOWN for item in store.list())
+    assert not store.is_eligible("openrouter", model, required_capabilities=["project_execution"], unattended=True)
+    assert path.read_bytes() == saved
+
+    record_provider_probe(store, provider="openrouter", model=model, capability="text", ready=False,
+                          evidence={**legacy_buffer, "http_status": 401})
+    assert store.blocking_unavailable("openrouter", model, "project_execution").capability == "text"
+
+
 def test_run_evaluation_rejects_silent_fallback_scope_leak_and_missing_heartbeat():
     from distr.core.qualification import evaluate_qualification_run
 

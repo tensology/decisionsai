@@ -1719,11 +1719,9 @@ class AgentSession:
           1. ``DECISIONS_AUDIO_BACKEND`` env var (explicit override)
           2. ``audio_backend`` DB setting (legacy ``mediadevices`` maps to ``auto``
              because ``rtc.MediaDevices`` hits native SIGABRT on dictation)
-          3. ``auto``:
-             - macOS (``darwin``): ``vpio`` (Apple CoreAudio VoiceProcessingIO),
-               falling back to ``sdapm``, then ``portaudio``.
-             - Windows / Linux / Unix: ``sdapm`` (sounddevice + LiveKit WebRTC APM),
-               falling back to ``portaudio``.
+          3. ``auto``: macOS uses the Core Audio helper, which swaps between
+             standard audio and Apple voice processing as AEC changes. Other
+             platforms use sounddevice with WebRTC APM, then PortAudio.
         """
         import os
         import sys
@@ -1744,8 +1742,7 @@ class AgentSession:
             return "vpio" if sys.platform == "darwin" else "sdapm"
         return raw
 
-    # Backends: 'auto' (macOS -> 'vpio' -> 'sdapm' -> 'portaudio';
-    # Windows/Unix -> 'sdapm' -> 'portaudio'), 'vpio', 'sdapm', 'portaudio',
+    # Backends: 'auto', 'vpio', 'sdapm', 'portaudio',
     # 'mediadevices' (env-only, unsupported: native SIGABRT).
 
     def _create_pipeline(self):
@@ -1907,14 +1904,8 @@ class AgentSession:
                     aec_reference_buffer=aec_ref_buf,
                 )
                 aec_filter = self.transport.aec_metrics
-                # Apple voice processing changes the output path; only continuous
-                # mode needs it, so PTT leaves the system sound untouched.
-                try:
-                    self.transport.set_voice_processing(bool(self.is_hands_free))
-                except Exception:
-                    pass
                 self.logger.info(
-                    "Audio backend: vpio (macOS Apple VoiceProcessingIO, pipe_sr=%s out_sr=%s, hardware_aec=True)",
+                    "Audio backend: macOS Core Audio (standard/VoiceProcessingIO hot swap, pipe_sr=%s out_sr=%s)",
                     audio_config['input_sample_rate'],
                     audio_config['output_sample_rate'],
                 )
@@ -2024,6 +2015,10 @@ class AgentSession:
                 aec_filter=aec_filter,
             )
         
+        from .command_handler import _effective_voice_processing, _set_voice_processing
+
+        _set_voice_processing(self, _effective_voice_processing(self, self.is_hands_free))
+
         # Give the STT service access to the AEC reference buffer so it knows
         # when TTS is playing (continuous re-interrupt / metrics).
         audio_timing = AudioTiming()

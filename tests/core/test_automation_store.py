@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+import pytest
+
 from distr.core.automation.store import (
     create_automation,
     delete_all_automations,
@@ -21,6 +23,55 @@ from distr.core.db.kanban import KanbanBoard
 from distr.core.db.projects import Project
 from distr.core.db.workflow import AutoWorkflow, AutoWorkflowStep, DevelopmentWorkItem
 from distr.core.workflow.service import list_workflows
+
+
+@pytest.mark.parametrize("completion_before_history", [True, False])
+def test_linked_workflow_completion_updates_history_without_reading_it(completion_before_history):
+    from distr.core.automation.store import record_automation_run, sync_finished_workflow_automation_run
+    from distr.core.db.workflow import AutoWorkflowRun
+
+    automation = create_automation(
+        name="Linked workflow monitor", automation_type="scheduled_instruction",
+        status="active", instruction="Check a synthetic ledger", preset_id="",
+        schedule={"kind": "daily", "time": "10:00"}, action_config={},
+    )
+    finished_at = datetime(2026, 12, 3, 6, 0, 25)
+    with get_session() as session:
+        workflow = AutoWorkflow(name="Monitor fixture")
+        session.add(workflow)
+        session.flush()
+        record = AutoWorkflowRun(
+            workflow_id=workflow.id,
+            status="failed" if completion_before_history else "running",
+            completed_at=finished_at if completion_before_history else None,
+        )
+        session.add(record)
+        session.flush()
+        workflow_id, run_id = workflow.id, record.id
+        record.run_data = json.dumps({
+            "source_type": "automation",
+            "automation_id": automation["id"],
+            "result_packet": {"summary": f"Workflow run {run_id} finished with status: failed."},
+            "terminal_receipt": {"steps_summary": [
+                {"status": "failed", "result": "Monitor working directory is unavailable."},
+            ]},
+        })
+    history_id = record_automation_run(
+        automation=automation, status="running", summary="Workflow dispatched.",
+        execution_mode="development_harness",
+        schedule_metadata={"development_workflow_id": workflow_id, "development_run_id": run_id},
+    )
+    if not completion_before_history:
+        with get_session() as session:
+            record = session.get(AutoWorkflowRun, run_id)
+            record.status = "failed"
+            record.completed_at = finished_at
+            sync_finished_workflow_automation_run(session, record)
+    with get_session() as session:
+        row = session.get(AutomationRun, history_id)
+        assert row.status == "failed"
+        assert row.completed_at == finished_at
+        assert json.loads(row.run_data)["summary"] == "Monitor working directory is unavailable."
 
 
 def _legacy_automation_workflow(name: str = "Daily plan") -> int:

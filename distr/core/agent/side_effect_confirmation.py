@@ -14,6 +14,8 @@ import json
 import time
 from typing import Any
 
+from distr.core.agent.tool_relevance import MAIL_DELETE_VERBS
+
 # Tool -> verbs that count as the user explicitly asking for it.
 _WORKFLOW_VERBS = (
     r"\b(?:run|re-?run|start|launch|kick\s*off|execute|trigger|continue|resume|restart|retry|"
@@ -64,6 +66,8 @@ def gated_verbs(tool_name: str, arguments: dict[str, Any] | None) -> str:
     if name in HIGH_IMPACT_TOOLS:
         return HIGH_IMPACT_TOOLS[name]
     args = arguments if isinstance(arguments, dict) else {}
+    if name == "tensology_workspace" and _action(args) in {"delete_mail", "delete_email", "trash_mail", "trash_message"}:
+        return MAIL_DELETE_VERBS
     if name in _SEND_TOOLS and _SEND_ACTION_RE.match(_action(args)):
         return _SEND_VERBS
     return ""

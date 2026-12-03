@@ -379,6 +379,7 @@ def _dated_proposal(proposal: dict[str, Any]) -> dict[str, Any]:
 
 
 def _expiry_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    from distr.core.incoming.proposal_sync import followup_owner_conflict
     from distr.core.kanban.proposal_tickets import proposal_thread_link
     payload = _clone_proposals_list_payload(payload)
     accepted = _accepted_proposal_keys()
@@ -394,6 +395,14 @@ def _expiry_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError('Send this follow-up from Tensology to the customer machine that owns its thread.')
             if link := proposal_thread_link(row):
                 row['linked_thread'] = link
+                if row.get('origin') == 'tensology' and (reason := followup_owner_conflict(row, link['chat_id'])):
+                    sync = payload.setdefault('sync', {})
+                    sync['state'] = 'partial'
+                    if reason not in (sync.get('error') or ''):
+                        conflicts = sync.setdefault('conflicts', [])
+                        conflict = {'proposal_id': str(row['id']), 'reason': reason}
+                        if conflict not in conflicts:
+                            conflicts.append(conflict)
             else:
                 from .followups import followup_thread
                 if match := followup_thread(row):

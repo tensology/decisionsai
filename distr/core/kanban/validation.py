@@ -21,11 +21,19 @@ class ValidationBlocked(ValueError):
     """The requested transition has no independent evidence or acceptance."""
 
 
+class CanonicalPacketConflict(ValidationBlocked):
+    """A verified worker cannot start while an existing packet is protected."""
+
+
 class EvidenceMissing(ValueError):
     def __init__(self, message, *, file=None, outcome=None):
         super().__init__(message)
         self.retrieval = {"operation": "read_local_artifact", "file": file,
                           "attempted": file is not None, "outcome": outcome or "reference_missing"}
+
+
+class LocalCandidateNeedsReplay(EvidenceMissing):
+    """An authenticated uncommitted candidate is available for scoped replay."""
 
 
 def render_report(claims):
@@ -508,6 +516,13 @@ def _check_working_candidate(directory, packet):
     from distr.core.kanban.canonical_launch import _git, read_canonical_launch, working_candidate
     from distr.core.secret_redaction import redact_stop_report
 
+    def replay_identity(document):
+        # Independent replay assigns a checker session and receipts in its scratch copy.
+        checker = document.get("checker", {})
+        return {**document, "checker": {
+            key: value for key, value in checker.items() if key not in {"session_id", "runs"}
+        }}
+
     session_id = packet["launch"]["session_id"]
     with get_session() as db:
         row = db.get(ProjectExecutionSession, session_id)
@@ -516,7 +531,8 @@ def _check_working_candidate(directory, packet):
                  and owner.get("file") == "validation.json" and row.completed_at,
                  "Local candidate evidence needs its application-owned finished execution.")
         recorded = _artifact(directory, owner).read_bytes()
-        _require(json.loads(recorded) == packet, "Local candidate evidence belongs to a different packet.")
+        _require(replay_identity(json.loads(recorded)) == replay_identity(packet),
+                 "Local candidate evidence belongs to a different packet.")
         launch = read_canonical_launch(db, session_id)
     _require(all(launch[key] == packet.get(key) for key in ("ticket_id", "board_id", "project_id")),
              "The local candidate does not match the captured ticket, board and project.")
@@ -539,6 +555,7 @@ def _check_working_candidate(directory, packet):
     for key, value in current.items():
         _require(_artifact(directory, proof[key]).read_bytes() == redact_stop_report(value.decode()).encode(),
                  "The uncommitted candidate diff or repository status changed after worker stop.")
+    return root, candidate["files"]
 
 
 def _g2(directory, packet):
@@ -546,7 +563,7 @@ def _g2(directory, packet):
     proof = packet["proof"]
     if packet.get("base_commit") == packet.get("head_commit") and proof.get("working_candidate"):
         _check_working_candidate(directory, packet)
-        raise EvidenceMissing("The uncommitted candidate matches its recorded evidence. Independent replay is still required.")
+        raise LocalCandidateNeedsReplay("The uncommitted candidate matches its recorded evidence. Independent replay is still required.")
     _require(all(_commit(packet.get(key)) for key in ("base_commit", "head_commit")) and
              packet["base_commit"] != packet["head_commit"] and _words(packet.get("branch")),
              "An exact base, distinct head and branch are required.")
@@ -950,6 +967,9 @@ def inspect_ticket_validation(ticket_id, *, board_id=None, project_id=None):
             check(directory, packet)
         except EvidenceMissing as exc:
             gates[gate] = "blocked"
+            if isinstance(exc, LocalCandidateNeedsReplay):
+                return {**_missing_result(result, gate, exc), "local_candidate_replay": True,
+                        "remedy": "Replay the captured local criteria in an isolated checkout."}
             return _missing_result(result, gate, exc)
         except KeyError as exc:
             gates[gate] = "blocked"
@@ -1075,7 +1095,8 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
                         raise
         except (OSError, KeyError, TypeError, ValueError) as exc:
             raise ValidationBlocked(f"Accepted failure still requires trusted launch and scoped action evidence: {exc}") from exc
-    if result["state"] in {"ready_for_qa", "accepted"} or result["stopped_at"] == "G5":
+    replay_local = lane in _QA_NAMES and result.get("local_candidate_replay") is True
+    if result["state"] in {"ready_for_qa", "accepted"} or result["stopped_at"] == "G5" or replay_local:
         from distr.core.kanban.closeout import rerun_closeout
         from distr.core.kanban.judgment import ensure_judgment
 

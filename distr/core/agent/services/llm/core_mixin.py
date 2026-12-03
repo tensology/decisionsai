@@ -275,8 +275,12 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
                     latest_user_text = str(message.get("content") or "")
                     break
             mail_context = f"{latest_user_text} {qnorm}".lower()
+            from distr.core.agent.tool_relevance import TENSOLOGY_MAIL_KEYWORDS, mail_delete_request
+
+            mail_delete_intent = mail_delete_request(mail_context)
             mail_read_intent = (
-                any(token in mail_context for token in ("mail", "email", "inbox"))
+                not mail_delete_intent
+                and any(token in mail_context for token in ("mail", "email", "inbox"))
                 and any(
                     token in mail_context
                     for token in (
@@ -425,8 +429,7 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
             # Deterministic provider-aware mail routing. Explicit Tensology or
             # Mailshot requests must never be swallowed by the legacy Gmail
             # catch-all merely because they also contain "mail" or "inbox".
-            tensology_mail_tokens = ("tensology mail", "tensology inbox", "mailshot")
-            if any(token in mail_context for token in tensology_mail_tokens):
+            if any(token in mail_context for token in TENSOLOGY_MAIL_KEYWORDS):
                 if mail_read_intent:
                     return _execute_mail_reads(("tensology_workspace",))
                 tensology_tool = self._tools_dict.get("tensology_workspace") or _tool_cache.get("tensology_workspace")
@@ -438,6 +441,9 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
                         self._sticky_tool_names = set(getattr(self, "_sticky_tool_names", set()))
                         self._sticky_tool_names.add(tensology_tool.name)
                     msg = (
+                        "Use 'tensology_workspace' with action='delete_mail' for one confirmed Mailshot "
+                        "record ID. Use list_mail with a targeted search if you need to find the ID."
+                        if mail_delete_intent else
                         "Use 'tensology_workspace' for this mailbox request. "
                         "Use action='list_mail' to inspect the inbox and 'read_mail' for one message."
                     )
@@ -459,6 +465,13 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
 
             if mail_read_intent:
                 return _execute_mail_reads(("tensology_workspace", "google_workspace"))
+
+            if mail_delete_intent and not explicit_google_mail:
+                return (
+                    False,
+                    "Resolve the exact message and mailbox from the conversation first. If ambiguous, ask which email to move to Bin.",
+                    False,
+                )
 
             # Explicit Gmail and otherwise-unspecified email retain the existing
             # Google Workspace route for backwards compatibility.

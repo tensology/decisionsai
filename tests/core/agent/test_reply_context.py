@@ -103,6 +103,44 @@ def test_provider_executes_only_the_mailshot_draft_after_the_wrong_tool_call(mon
     assert client.post.call_args.args == ("mail/drafts", MAIL_DRAFT["params"])
 
 
+@pytest.mark.parametrize("provider", ["openai", "ollama"])
+def test_provider_dispatches_mailshot_delete_without_keyboard_delete(monkeypatch, provider):
+    from distr.core.agent.services.llm.openai_compat import OpenAICompatibleLLMService
+    from distr.core.agent.services.llm.providers.ollama import OllamaLLMService
+    from distr.core.agent.tools.integrations.tensology_workspace import TensologyWorkspaceTool
+
+    client = Mock()
+    client.delete.return_value = {"id": "email-test", "bin": True, "deleted": False}
+    monkeypatch.setattr(
+        "distr.core.agent.tools.integrations.tensology_workspace.configured_tensology_client",
+        lambda **_: client,
+    )
+    keyboard = SimpleNamespace(name="text_editing", _run=Mock())
+    service_type = OpenAICompatibleLLMService if provider == "openai" else OllamaLLMService
+    service = service_type.__new__(service_type)
+    service._messages = []
+    service._tools_dict = {MAILSHOT: TensologyWorkspaceTool(), "text_editing": keyboard}
+    service.chat_manager = None
+    service.event_queue = None
+    service._is_telegram_request = False
+    _say(service, "Can you delete that email from Mailshot?")
+
+    async def call(name, args):
+        calls = [{"id": "mailshot-delete", "function": {"name": name, "arguments": json.dumps(args)}}]
+        if provider == "openai":
+            await service._execute_tool_calls_with_chaining(calls)
+            return service._messages[-1]["content"]
+        return (await service._execute_tool_calls(calls))[0]
+
+    assert "Blocked mailbox delete" in asyncio.run(call("text_editing", {"operation": "delete"}))
+    keyboard._run.assert_not_called()
+    args = {"action": "delete_mail", "params": {"message_id": "email-test"}, "approved": True}
+    assert '"bin": true' in asyncio.run(call(MAILSHOT, args))
+    assert "Blocked duplicate mutation" in asyncio.run(call(MAILSHOT, args))
+    client.delete.assert_called_once()
+    assert client.delete.call_args.args == ("mail/messages/email-test",)
+
+
 @pytest.mark.parametrize(("params", "reason"), [
     ({"to": "someone-else@example.org"}, "destination change"),
     ({"to": EMAIL, "inReplyTo": "<unrelated@example.org>"}, "destination change"),

@@ -1,7 +1,7 @@
 """Tests for cross-platform full-duplex audio transports and turn-taking.
 
 Covers:
-- Automatic OS selection (macOS -> vpio, Windows/Linux -> sdapm, fallback -> portaudio)
+- Automatic selection (macOS Core Audio helper, other platforms sounddevice)
 - macOS VoiceProcessingIO transport protocol, instant FLUSH on barge-in, post-cut silence guard
 - Cross-platform SdApmAudioTransport exact 10 ms reverse-stream framing at 44.1/48 kHz,
   lagged correlation metrics, and instant interruption flush
@@ -26,6 +26,7 @@ from distr.core.agent.libs import (
     InterruptionFrame,
     LLMFullResponseStartFrame,
     StartFrame,
+    TTSStartedFrame,
 )
 from distr.core.agent.macos_vpio_transport import (
     MacOsVpioAudioTransport,
@@ -38,7 +39,7 @@ from distr.core.agent.sd_apm_transport import (
 )
 from distr.core.agent.session import AgentSession
 from distr.core.agent.transport import AudioPlaybackState
-from distr.core.audio.echo_canceller import ReferenceBuffer
+from distr.core.audio.echo_canceller import ReferenceBuffer, WebRTCAECFilter
 from distr.core.audio.livekit_aec import LiveKitAECFilter
 
 
@@ -46,7 +47,7 @@ def test_resolve_audio_backend_cross_platform(monkeypatch):
     monkeypatch.delenv("DECISIONS_AUDIO_BACKEND", raising=False)
     sess = object.__new__(AgentSession)
 
-    # macOS auto + legacy 'mediadevices' -> vpio
+    # macOS auto + legacy 'mediadevices' load the Core Audio path-switching helper.
     monkeypatch.setattr(sys, "platform", "darwin")
     sess.settings = {"audio_backend": "auto"}
     assert sess._resolve_audio_backend() == "vpio"
@@ -68,6 +69,38 @@ def test_resolve_audio_backend_cross_platform(monkeypatch):
     # Explicit env override wins everywhere
     monkeypatch.setenv("DECISIONS_AUDIO_BACKEND", "portaudio")
     assert sess._resolve_audio_backend() == "portaudio"
+
+
+def test_sdapm_echo_switch_bypasses_input_and_resumes_processing(monkeypatch):
+    transport = SdApmAudioTransport(vad_enabled=False)
+    calls = []
+    monkeypatch.setattr(transport, "_apm", SimpleNamespace(process_stream=calls.append))
+    pcm = np.arange(160, dtype=np.int16)
+
+    transport.set_voice_processing(False)
+    assert transport._apm_process_near(pcm) == pcm.tobytes()
+    assert calls == []
+    transport.set_voice_processing(True)
+    transport._apm_process_near(pcm)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("backend", ["livekit", "webrtc"])
+def test_portaudio_echo_filters_bypass_and_resume_input(backend):
+    ref = ReferenceBuffer(sample_rate=16000)
+    ref.set_active(True)
+    if backend == "livekit":
+        aec = LiveKitAECFilter(reference_buffer=ref, output_sample_rate=16000)
+    else:
+        aec = WebRTCAECFilter(ref, output_sample_rate=16000, auto_calibrate=False)
+    pcm = np.arange(320, dtype=np.int16).tobytes()
+
+    aec.set_voice_processing(False)
+    assert asyncio.run(aec.filter(pcm)) == pcm
+    assert not aec.last_metrics
+    aec.set_voice_processing(True)
+    assert len(asyncio.run(aec.filter(pcm))) == len(pcm)
+    assert aec.last_metrics
 
 
 def test_sdapm_reverse_stream_feeds_exact_10ms_16k_frames_from_44100hz():
@@ -213,12 +246,21 @@ def test_macos_vpio_output_protocol_and_instant_flush(tmp_path):
         out.push_frame = noop_push
 
         await out.process_frame(LLMFullResponseStartFrame(), None)
-        # Send 100 ms of 44.1 kHz TTS audio -> should resample to 16 kHz and send SPK (0x01)
+        await out.process_frame(TTSStartedFrame(), None)
+        # Send 100 ms of 44.1 kHz TTS. Standard and AEC paths both use 48 kHz packets.
         chunk = (np.ones(4410, dtype=np.int16) * 4000).tobytes()
         await out.process_frame(AudioRawFrame(audio=chunk, sample_rate=44100, num_channels=1), None)
         assert out._state == AudioPlaybackState.PLAYING
         assert ref_buf.is_active is True
-        assert any(t == 0x01 and len(p) > 0 for t, p in sent_packets)
+        assert any(t == 0x01 and abs(len(p) - 9600) <= 4 for t, p in sent_packets)
+        assert all(kind != 0x05 for kind, _ in sent_packets)
+
+        playback_id = transport._playback_id
+        transport.set_voice_processing(True)
+        transport.set_voice_processing(False)
+        assert sent_packets[-2:] == [(0x05, b"\x01"), (0x05, b"\x00")]
+        assert transport._playback_id == playback_id
+        assert out._state == AudioPlaybackState.PLAYING
 
         # Barge-in InterruptionFrame must send FLUSH (0x02) immediately!
         await out.process_frame(InterruptionFrame(), None)
@@ -237,11 +279,13 @@ def test_macos_vpio_output_protocol_and_instant_flush(tmp_path):
 
 def test_macos_vpio_reapplies_continuous_mode_when_the_helper_starts(monkeypatch):
     sent = []
+    launched = []
     helper = SimpleNamespace(
         stdin=SimpleNamespace(write=sent.append), stderr=None, returncode=None, pid=198,
     )
 
     async def start_helper(*args, **kwargs):
+        launched.append(args)
         return helper
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", start_helper)
@@ -255,6 +299,7 @@ def test_macos_vpio_reapplies_continuous_mode_when_the_helper_starts(monkeypatch
 
     asyncio.run(scenario())
 
+    assert launched == [("test-vpio", "--voice-processing")]
     assert struct.pack("<BI", 0x05, 1) + b"\x01" in sent
 
 

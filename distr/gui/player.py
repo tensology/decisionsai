@@ -1,3 +1,4 @@
+from distr.core.appearance_defaults import DEFAULT_PLAYER_LOCKED, DEFAULT_PLAYER_PROPORTION
 from distr.core.paths import ICONS_DIR
 from distr.core.signals import signal_manager
 from distr.gui.voice_wave import VoiceWaveDisplay
@@ -16,7 +17,7 @@ BASE_RADIUS = 30
 REFERENCE_AVATAR_PX = 180
 # Default pill width as a multiple of the avatar width. The user can change this
 # and lock it, so the pill scales with the avatar at the proportion they chose.
-DEFAULT_PROPORTION = 1.9
+DEFAULT_PROPORTION = DEFAULT_PLAYER_PROPORTION
 # Absolute bounds so a small avatar still gets a legible pill and a huge one
 # does not get an absurd slab.
 MIN_PILL_PX = 180
@@ -27,7 +28,7 @@ MAX_UI_SCALE = 2.60
 def pill_width_for_avatar(
     avatar_px: float,
     proportion: float = DEFAULT_PROPORTION,
-    locked: bool = True,
+    locked: bool = DEFAULT_PLAYER_LOCKED,
     fixed_px: int = 0,
 ) -> int:
     """Pill width in pixels for an avatar of ``avatar_px``.
@@ -50,7 +51,7 @@ def pill_scale_for_width(width_px: float) -> float:
 
 
 def pill_scale_for_avatar(avatar_px: float, proportion: float = DEFAULT_PROPORTION,
-                          locked: bool = True, fixed_px: int = 0) -> float:
+                          locked: bool = DEFAULT_PLAYER_LOCKED, fixed_px: int = 0) -> float:
     """Convenience wrapper: avatar size in, UI scale out."""
     width = pill_width_for_avatar(avatar_px, proportion, locked, fixed_px)
     return pill_scale_for_width(width)
@@ -138,8 +139,17 @@ class PlayerWindow(QtWidgets.QWidget):
         signal_manager.player_stop.connect(self.on_player_stop)
 
     def _on_wave_style_changed(self, style_key: str) -> None:
-        """Log the visualisation chosen for this player window."""
-        self.logger.info("[PlayerWindow] Wave style changed by click: %s", style_key)
+        """Remember the visualisation and whether it is rotating or held."""
+        rotating = bool(getattr(self.voice_wave, "is_rotating", False))
+        self.logger.info(
+            "[PlayerWindow] Wave style changed: %s (rotating=%s)", style_key, rotating
+        )
+        try:
+            from distr.core import appearance
+
+            appearance.set_player_style(style_key, rotating=rotating)
+        except Exception:
+            self.logger.debug("[PlayerWindow] Could not persist the wave style", exc_info=True)
 
     def set_oracle_window(self, oracle_window):
         self.oracle_window = oracle_window
@@ -270,6 +280,18 @@ class PlayerWindow(QtWidgets.QWidget):
         self.voice_wave = VoiceWaveDisplay(self.voice_container)
         self.voice_wave.setGeometry(0, 0, self.width(), self.height())
         self.voice_wave.set_ui_scale(self._ui_scale)
+        # Start on the visualisation last chosen, in the mode it was left in:
+        # either the rotation or one fixed look.
+        try:
+            from distr.core import appearance
+
+            if appearance.player_rotation():
+                # Rotation is its own mode, not just the style key.
+                self.voice_wave.restore_rotation()
+            else:
+                self.voice_wave.set_style_by_key(appearance.player_style(), rotating=False)
+        except Exception:
+            self.logger.debug("[PlayerWindow] Could not restore the wave style", exc_info=True)
 
     def setup_stop_button(self):
         self.stop_button = QtWidgets.QPushButton(self.voice_container)

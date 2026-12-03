@@ -447,6 +447,29 @@ def test_thread_receipt_retries_by_source_identity_without_starting_work_again(c
     assert client.post.call_args.args[1] == {'action': 'acknowledge_thread', 'thread_id': 936}
 
 
+def test_thread_receipt_with_conflicting_followup_owner_stays_pending(client, monkeypatch):
+    row = {
+        **remote(),
+        'followup': {'ticket_id': 1184, 'thread_id': '2879'},
+    }
+    proposal = incoming._from_tensology(row)
+    monkeypatch.setattr(sync, '_thread_receipts', lambda: [
+        (3242, {'key': incoming._proposal_handoff_key(proposal)}),
+    ])
+    client.post.return_value = {'status': 'sent_to_decisions'}
+
+    rows, errors = sync.reconcile_decisions([row])
+
+    assert rows[0]['status'] == 'pending'
+    assert errors == ['87: Tensology matched thread #2879, but Decisions recorded thread #3242.']
+    client.post.assert_not_called()
+
+    row['followup']['thread_id'] = '3242'
+    rows, errors = sync.reconcile_decisions([row])
+    assert not errors and rows[0]['status'] == 'sent_to_decisions'
+    assert client.post.call_args.args[1] == {'action': 'acknowledge_thread', 'thread_id': 3242}
+
+
 @pytest.mark.parametrize("damage", [None, "fingerprint", "missing_dismissal"])
 def test_reconciliation_requires_original_merge_dismissal_evidence(client, monkeypatch, damage):
     from distr.core.db import IncomingProposalDismissal, get_session

@@ -1,5 +1,11 @@
 from PyQt6.QtCore import QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, Qt, QPoint, pyqtProperty
 from distr.core.utils import load_settings_from_db, save_settings_to_db, get_screens_hash
+from distr.core.appearance_defaults import (
+    DEFAULT_ORACLE_SIZE_PX,
+    DEFAULT_PLAYER_LOCKED,
+    DEFAULT_PLAYER_PROPORTION,
+    DEFAULT_PLAYER_WIDTH_PX,
+)
 from distr.core.paths import AVATARS_DIR, ORACLE_DIR
 from distr.core.db import get_session, ScreenPosition, Chat
 from distr.core.signals import signal_manager
@@ -101,7 +107,7 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
         
         # Initialize size from settings — normalise legacy slider-scale values
         # (4–10) that were stored before the pixel-value fix.
-        _raw_size = self.settings.get('sphere_size', 120)
+        _raw_size = self.settings.get('sphere_size') or DEFAULT_ORACLE_SIZE_PX
         if _raw_size <= 10:
             _raw_size = _raw_size * 20  # slider-scale → pixels
         self.content_size = max(80, min(400, _raw_size))  # clamp to sane range
@@ -518,9 +524,9 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
         """Player-size controls changed: re-scale and reposition the live pill."""
         if isinstance(prefs, dict):
             self._voice_player_prefs = {
-                "proportion": float(prefs.get("proportion", 1.9) or 1.9),
-                "px": int(prefs.get("px", 0) or 0),
-                "locked": bool(prefs.get("locked", True)),
+                "proportion": float(prefs.get("proportion") or DEFAULT_PLAYER_PROPORTION),
+                "px": int(prefs.get("px", DEFAULT_PLAYER_WIDTH_PX) or 0),
+                "locked": bool(prefs.get("locked", DEFAULT_PLAYER_LOCKED)),
             }
         if getattr(self, "player_window", None) and self.isVisible():
             self.position_player_window()
@@ -1026,12 +1032,12 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
             self._sync_hands_free_menu_state()
             return
         self.is_hands_free = True
+        if persist:
+            self.save_hands_free_state()
         self._sync_hands_free_menu_state()
         if notify_agent:
             signal_manager.hands_free_command_requested.emit(True, False)
         signal_manager.hands_free_mode_changed.emit(True)
-        if persist:
-            self.save_hands_free_state()
         # Fire the hands-free hook — oracle skins will glow, avatar skins won't (glow: false in skin.json)
         self._event_dispatcher.fire_hook("hands_free_listening", trigger="oracle:enable_hands_free")
         # If the agent is mid-think, the mode hook is hidden; light the ambient
@@ -1064,6 +1070,8 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
             notify_agent, persist, clear_pending_restore, _caller,
         )
         self.is_hands_free = False
+        if persist:
+            self.save_hands_free_state()
         self._sync_hands_free_menu_state()
         # Revert the hands-free hook now that the mode is off
         self._event_dispatcher.revert_hook("hands_free_listening", trigger="oracle:disable_hands_free")
@@ -1085,18 +1093,22 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
             # window is completing shutdown. The local mode and glow state are
             # already safe, so do not turn teardown into an application error.
             logging.debug("[ORACLE] signal manager unavailable during hands-free shutdown")
-        if persist:
-            self.save_hands_free_state()
 
     def save_hands_free_state(self):
         """Save the current hands-free state to settings"""
         try:
-            settings = load_settings_from_db()
-            settings['hands_free_mode'] = self.is_hands_free
-            save_settings_to_db(settings)
+            previous = load_settings_from_db() or {}
+            updated = {'hands_free_mode': self.is_hands_free}
+            if bool(previous.get('hands_free_mode')) != self.is_hands_free:
+                updated['voice_processing_mode'] = 'auto'
+            save_settings_to_db(updated)
+            app_settings = getattr(QApplication.instance(), 'settings', None)
+            if isinstance(app_settings, dict):
+                app_settings.update(updated)
             logging.debug(f"Saved hands-free state: {self.is_hands_free}")
         except Exception as e:
             logging.error(f"Error saving hands-free state: {e}")
+        self._refresh_voice_processing_menu_state()
 
     def toggle_hands_free(self):
         """Toggle hands-free mode"""
@@ -1131,8 +1143,8 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
         
         # Disable PTT if Hands-Free is active - VAD handles interruptions in hands-free mode
         if self.is_hands_free:
-            logging.info(
-                "[ORACLE] Push-to-talk ignored - Hands-Free mode is ON "
+            logging.warning(
+                "[ORACLE] Push-to-talk ignored - Hands-Free is ON (VAD handles interruption)"
                 "(right-click oracle → turn Hands-Free OFF to use click-and-hold PTT)"
             )
             return
@@ -1704,7 +1716,7 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
     def _adjust_oracle_size_from_hotkey(self, delta: int):
         """Adjust oracle size by one scale step and emit the existing size signal."""
         settings = load_settings_from_db()
-        current_scale = self._normalize_oracle_scale(settings.get("sphere_size", 9))
+        current_scale = self._normalize_oracle_scale(settings.get("sphere_size", DEFAULT_ORACLE_SIZE_PX))
         new_scale = max(MIN_SKIN_SIZE_SCALE, min(MAX_SKIN_SIZE_SCALE, current_scale + delta))
         if new_scale == current_scale:
             return
@@ -2193,8 +2205,7 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
             oracle_width = self.total_size
             oracle_height = self.total_size
 
-            # Keep the pill in proportion with the avatar: 1.0 is a 180 px
-            # avatar, which is the pill's 300x60 design size.
+            # Use the rendered avatar width, including the skin's padding.
             try:
                 from distr.gui.player import pill_scale_for_avatar
 
@@ -2206,9 +2217,9 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
                     except Exception:
                         stored = self.settings or {}
                     self._voice_player_prefs = {
-                        "proportion": float(stored.get("voice_player_proportion", 1.9) or 1.9),
-                        "px": int(stored.get("voice_player_px", 0) or 0),
-                        "locked": bool(stored.get("voice_player_locked", True)),
+                        "proportion": float(stored.get("voice_player_proportion") or DEFAULT_PLAYER_PROPORTION),
+                        "px": int(stored.get("voice_player_px", DEFAULT_PLAYER_WIDTH_PX) or 0),
+                        "locked": bool(stored.get("voice_player_locked", DEFAULT_PLAYER_LOCKED)),
                     }
                 prefs = self._voice_player_prefs
                 target_scale = pill_scale_for_avatar(

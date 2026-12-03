@@ -4708,17 +4708,59 @@ def create_routes():
 
     @router.get("/tickets/tickets/{ticket_id}/validation")
     async def get_ticket_validation(ticket_id: int):
+        from distr.core.kanban.legacy_packet_recovery import describe_legacy_packet_recovery
+
         with get_session() as s:
             ticket = s.get(KanbanTicket, ticket_id)
             if ticket is None:
                 raise HTTPException(404, "Ticket not found")
             lane = s.get(KanbanLane, ticket.lane_id)
             board = s.get(KanbanBoard, lane.board_id) if lane else None
-            result = inspect_ticket_validation(ticket_id, board_id=board.id if board else None,
-                                               project_id=ticket.linked_project_id or (board.default_project_id if board else None))
+            project_id = ticket.linked_project_id or (board.default_project_id if board else None)
+            result = inspect_ticket_validation(ticket_id, board_id=board.id if board else None, project_id=project_id)
+            if result and board and not board.archived:
+                recovery = describe_legacy_packet_recovery(
+                    s, ticket, board_id=board.id, project_id=project_id, packet_sha256=result.get("packet_sha256"),
+                )
+                if recovery is not None:
+                    result["legacy_recovery"] = recovery
         if result:
             result.pop("acceptance", None)
         return JSONResponse({"ticket_id": ticket_id, "validation": result})
+
+    @router.post("/tickets/tickets/{ticket_id}/validation/prepare-fresh-run")
+    async def prepare_fresh_ticket_validation(ticket_id: int, request: Request):
+        from distr.core.db import Chat
+        from distr.core.kanban.lane_history import request_is_human_board_ui
+        from distr.core.kanban.legacy_packet_recovery import authorize_legacy_packet_recovery
+        from distr.gui.web.routes.dev_approvals import _require_user_click
+
+        _require_user_click(request)
+        if not request_is_human_board_ui(request):
+            raise HTTPException(403, "Recovery must come from the ticket board.")
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            raise HTTPException(422, "A linked owner turn and the reviewed packet digest are required.") from exc
+        if (not isinstance(body, dict) or type(body.get("turn_id")) is not int
+                or not isinstance(body.get("packet_sha256"), str)):
+            raise HTTPException(422, "A linked owner turn and the reviewed packet digest are required.")
+        with get_session() as s:
+            ticket = s.get(KanbanTicket, ticket_id)
+            if ticket is None:
+                raise HTTPException(404, "Ticket not found")
+            board = s.get(KanbanBoard, ticket.lane.board_id) if ticket.lane else None
+            project_id = ticket.linked_project_id or (board.default_project_id if board else None)
+            if not board or board.archived or project_id is None:
+                raise HTTPException(409, "The ticket must have a local board and linked project.")
+            try:
+                result = authorize_legacy_packet_recovery(
+                    s, ticket, board_id=board.id, project_id=project_id,
+                    turn=s.get(Chat, body["turn_id"]), packet_sha256=body["packet_sha256"],
+                )
+            except ValidationBlocked as exc:
+                raise HTTPException(409, str(exc)) from exc
+        return JSONResponse({"success": True, **result})
 
     @router.post("/tickets/tickets/{ticket_id}/validation/accept")
     async def accept_ticket_validation(ticket_id: int, request: Request):
@@ -6751,8 +6793,10 @@ source: kanban_ticket_{t.id}
     async def send_ticket_to_cli(ticket_id: int, payload: Optional[SendToCliRequest] = None, request: Request = None):
         """Send a ticket's instruction to the selected project coding backend."""
 
+        from distr.core.orchestrator_routing import _resolved_model_provider, saved_project_execution_blocker
+        from distr.core.project_cli_backends import normalize_backend_id
+
         payload = payload or SendToCliRequest()
-        route_backend_preview = ""
         with get_session() as s:
             from distr.core.planning.prerequisites import PlanPrerequisiteError, require_plan_prerequisites
             try:
@@ -6760,6 +6804,32 @@ source: kanban_ticket_{t.id}
             except PlanPrerequisiteError as exc:
                 return JSONResponse({'success':False, 'status':'blocked', 'error':str(exc), 'detail':str(exc)}, status_code=409)
             ctx = _resolve_ticket_cli_context(s, ticket_id)
+            try:
+                resolved_route = _resolve_ticket_execution_route(s, ctx)
+            except Exception:
+                logger.debug("Could not resolve ticket route before dispatch", exc_info=True)
+                detail = "Decisions could not resolve a project execution route."
+                return JSONResponse({"success": False, "status": "blocked", "error": detail,
+                                     "detail": detail}, status_code=503)
+            route_backend = str(resolved_route.get("backend") or "").strip()
+            backend_for_run = (payload.backend_id or "").strip() or route_backend
+            selected_backend = normalize_backend_id(backend_for_run)
+            switched_backend = selected_backend != normalize_backend_id(route_backend)
+            if switched_backend:
+                resolved_route = {
+                    **resolved_route,
+                    "backend": selected_backend,
+                    "model": "auto",
+                    "model_provider": _resolved_model_provider(selected_backend, {}),
+                    "codex_reasoning_effort": "",
+                    "codex_service_tier": "",
+                }
+            model_for_run = (payload.model or "").strip() or str(resolved_route.get("model") or "").strip()
+            model_provider = str(resolved_route.get("model_provider") or "")
+            blocker = saved_project_execution_blocker(model_provider, model_for_run)
+            if blocker:
+                return JSONResponse({"success": False, "status": "blocked", "error": blocker,
+                                     "detail": blocker}, status_code=409)
             from distr.core.kanban.lane_history import request_is_browser_ui
             board_user_request = request_is_browser_ui(request)
             if board_user_request:
@@ -6776,15 +6846,9 @@ source: kanban_ticket_{t.id}
             ticket = ctx.get("ticket")
             linked_wf = getattr(ticket, "linked_workflow_id", None) if ticket else None
             instruction = (payload.instruction or "").strip() or ctx["instruction"]
-            try:
-                route_preview = _resolve_ticket_execution_route(s, ctx)
-                route_backend_preview = (route_preview.get("backend") or "").strip()
-            except Exception:
-                route_backend_preview = ""
 
         from distr.core.project_cli_backends.ide_handoff import is_ide_backend
 
-        backend_for_run = (payload.backend_id or "").strip() or route_backend_preview
         ide_mode = is_ide_backend(backend_for_run)
 
         # Create audit trail + dispatch run (bridge URLs for IDE plugin callbacks)
@@ -6854,6 +6918,7 @@ source: kanban_ticket_{t.id}
 
         from distr.core.db.projects import Project
         from distr.core.kanban.canonical_launch import has_canonical_contract
+        from distr.core.kanban.validation import CanonicalPacketConflict, ValidationBlocked
         from distr.core.project_cli_backends.registry import get_project_backend_id, run_project_task
 
         def close_unstarted_dispatch(status: str, reason: str) -> None:
@@ -6877,12 +6942,12 @@ source: kanban_ticket_{t.id}
                 if not project:
                     raise HTTPException(400, "Project no longer exists")
                 ctx = _resolve_ticket_cli_context(s, ticket_id, include_instruction=False)
-                route = _resolve_ticket_execution_route(s, ctx)
+                route = resolved_route
                 canonical_ticket = has_canonical_contract(ctx["ticket"])
                 default_backend = get_project_backend_id(project)
             backend_override = (payload.backend_id or "").strip() or route.get("backend")
-            model_override = (payload.model or "").strip() or route.get("model", "")
-            if (model_override or "").lower() in ("", "auto"):
+            model_override = model_for_run
+            if not switched_backend and model_for_run.lower() in ("", "auto"):
                 model_override = None
             codex_reasoning_effort = (
                 (payload.codex_reasoning_effort or "").strip()
@@ -6933,7 +6998,7 @@ source: kanban_ticket_{t.id}
                         codex_reasoning_effort_override=codex_reasoning_effort,
                         codex_service_tier_override=codex_service_tier,
                         adapter_options={
-                            "model_provider": route.get("model_provider") or "",
+                            "model_provider": model_provider,
                             "required_capabilities": ["code", "files"],
                             "task_intent": (route.get("task_profile") or {}).get("intent") or "implementation",
                             "skills": list(route.get("skills") or []),
@@ -6945,12 +7010,35 @@ source: kanban_ticket_{t.id}
             if result.success and not result.waits_for_human:
                 try:
                     with get_session() as s:
-                        move_ticket_to_delivery_lane(s, tid, "QA")
-                        s.commit()
+                        current_ticket = orm_get_by_id(s, KanbanTicket, tid)
+                        if current_ticket and current_ticket.lane and current_ticket.lane.name != "QA":
+                            move_ticket_to_delivery_lane(s, tid, "QA", raise_on_validation_failure=True)
+                            s.commit()
+                except ValidationBlocked as exc:
+                    detail = f"Ticket #{tid} finished execution. QA is blocked. {exc}"
+                    return JSONResponse({
+                        "success": False,
+                        "execution_success": True,
+                        "status": "blocked",
+                        "message": detail,
+                        "error": detail,
+                        "detail": detail,
+                        "audit_id": audit_id,
+                        "run_id": run_id,
+                        "execution_session_id": result.execution_session_id,
+                        "backend_id": result.backend_id,
+                        "engine": result.engine,
+                    }, status_code=409)
                 except ValueError:
                     # Do not turn a successful worker result into an HTTP 500
                     # if a human moved the card while it was running.
                     logger.info("Ticket %s changed lanes during direct CLI execution", tid)
+        except CanonicalPacketConflict as exc:
+            close_unstarted_dispatch("blocked", str(exc))
+            return JSONResponse({
+                "success": False, "status": "blocked", "message": str(exc), "error": str(exc), "detail": str(exc),
+                "audit_id": audit_id, "run_id": run_id,
+            }, status_code=409)
         except Exception as e:
             logger.error(f"Failed to send ticket to project backend: {e}")
             close_unstarted_dispatch("failed", str(e))

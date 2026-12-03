@@ -664,6 +664,7 @@ class SdApmAudioTransport:
         self._near_accum = np.zeros(0, dtype=np.int16)
         self._out_delay = 0.0
         self._apm_lock = threading.Lock()
+        self._voice_processing_enabled = True
         self._aec_metrics = SdApmAecMetrics()
         self._apm = rtc.AudioProcessingModule(
             echo_cancellation=True,
@@ -678,6 +679,10 @@ class SdApmAudioTransport:
     @property
     def aec_metrics(self) -> SdApmAecMetrics:
         return self._aec_metrics
+
+    def set_voice_processing(self, enabled: bool) -> None:
+        with self._apm_lock:
+            self._voice_processing_enabled = bool(enabled)
 
     # -- APM helpers (called from PortAudio threads, serialized via _apm_lock) --
     def _note_input_delay(self, time_info) -> None:
@@ -702,6 +707,9 @@ class SdApmAudioTransport:
         work = buf[:n_full]
         out = np.empty(n_full, dtype=np.int16)
         with self._apm_lock:
+            if not self._voice_processing_enabled:
+                self._aec_metrics.record_near(work, work)
+                return work.tobytes()
             for i in range(0, n_full, _APM_FRAME_SAMPLES):
                 chunk = work[i:i + _APM_FRAME_SAMPLES]
                 frame = rtc.AudioFrame(

@@ -23,6 +23,7 @@ apply_rubicon_arm64_fix()
 
 import gc
 import sys
+import threading
 import time
 
 # A multiprocessing Manager proxy raises these when the manager process is already gone
@@ -52,6 +53,22 @@ def run_agent_session(settings, input_device=None, output_device=None,
     from distr.app.worker_logging import setup_worker_logging
     setup_worker_logging()
     logger = logging.getLogger(__name__)
+
+    # If the GUI dies without cleaning up (a crash or a segfault), this worker is
+    # orphaned and keeps talking to the speakers with no window left to stop it.
+    # Watch the parent and exit as soon as it is gone.
+    _parent_pid = os.getppid()
+
+    def _watch_parent() -> None:
+        import time as _time
+
+        while True:
+            _time.sleep(2.0)
+            if os.getppid() != _parent_pid:
+                logger.warning("Agent worker exiting: parent process is gone")
+                os._exit(0)
+
+    threading.Thread(target=_watch_parent, name="AgentParentWatchdog", daemon=True).start()
 
     # Initialise screen cache. Truthiness of a Manager proxy calls __len__ and
     # needs the manager process; if it is already gone, exit cleanly (no traceback).

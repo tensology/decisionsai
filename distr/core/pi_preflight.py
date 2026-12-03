@@ -212,7 +212,7 @@ def _probe_ollama_model(model: str, timeout: float = 25.0) -> tuple[bool, str]:
             "model": model,
             "messages": [{"role": "user", "content": "Reply with exactly: ok"}],
             "stream": False,
-            "options": {"num_predict": 8},
+            "options": {"num_predict": 256},
         }
     ).encode("utf-8")
     req = urllib.request.Request(
@@ -243,6 +243,10 @@ def _probe_ollama_model(model: str, timeout: float = 25.0) -> tuple[bool, str]:
     msg = payload.get("message") or {}
     if isinstance(msg, dict) and msg.get("error"):
         return False, _normalize_ollama_error(str(msg["error"]))
+
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        return False, "Ollama completed the model check without returning a text answer."
 
     return True, ""
 

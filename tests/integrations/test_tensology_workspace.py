@@ -1,5 +1,7 @@
 import json
 import asyncio
+import io
+from urllib.error import HTTPError
 from unittest.mock import MagicMock, patch
 
 from distr.core.agent.tools.integrations.tensology_workspace import TensologyWorkspaceTool
@@ -364,6 +366,77 @@ def test_draft_is_written_without_send_approval():
         {"to": ["person@example.com"], "subject": "Hello", "text": "Body"},
         idempotency_key="draft-test",
     )
+
+
+def test_delete_mail_uses_scoped_bin_endpoint_via_normal_agent_schema():
+    from distr.core.agent.services.llm.base_service import BaseLLMService
+
+    tool = TensologyWorkspaceTool()
+    receipt = {"id": "email-example", "bin": True, "deleted": False}
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.read.return_value = json.dumps({"data": receipt}).encode()
+    args = BaseLLMService._normalize_tool_kwargs(tool, {
+        "action": "delete_mail",
+        "params": {"message_id": "email-example"},
+        "approved": True,
+        "idempotency_key": "bin-test",
+    })
+
+    with (
+        patch("distr.core.agent.tools.integrations.tensology_workspace.configured_tensology_client",
+              return_value=TensologyClient("https://example.test", "test-credential")),
+        patch("urllib.request.urlopen", return_value=response) as network,
+    ):
+        assert json.loads(tool.invoke(args)) == receipt
+
+    request = network.call_args.args[0]
+    assert request.get_method() == "DELETE"
+    assert request.full_url == "https://example.test/api/integrations/v1/mail/messages/email-example"
+    assert request.data is None
+    assert request.get_header("Idempotency-key") == "bin-test"
+
+
+def test_delete_mail_rejects_unapproved_ambiguous_and_permanent_requests():
+    fake_client = MagicMock()
+    with patch("distr.core.agent.tools.integrations.tensology_workspace.configured_tensology_client",
+               return_value=fake_client):
+        tool = TensologyWorkspaceTool()
+        assert tool.invoke({
+            "action": "delete_mail", "params": {"message_id": "email-example"},
+        }).startswith("Blocked:")
+        for params in (
+            {}, {"message_id": ["first", "second"]}, {"message_id": "one/two"},
+            {"message_id": "one?permanent=true"}, {"message_id": "one", "permanent": True},
+        ):
+            assert tool.invoke({
+                "action": "delete_mail", "params": params, "approved": True,
+            }).startswith("Error:")
+
+    fake_client.delete.assert_not_called()
+
+
+def test_delete_mail_surfaces_scope_failure_and_requires_matching_receipt():
+    tool = TensologyWorkspaceTool()
+    args = {"action": "delete_mail", "params": {"message_id": "email-example"}, "approved": True}
+    client = TensologyClient("https://example.test", "test-credential")
+    error = HTTPError(
+        "https://example.test/api/integrations/v1/mail/messages/email-example",
+        403, "Forbidden", {},
+        io.BytesIO(b'{"error":{"code":"insufficient_scope","message":"Deleting mail requires mail.manage."}}'),
+    )
+    with (
+        patch("distr.core.agent.tools.integrations.tensology_workspace.configured_tensology_client",
+              return_value=client),
+        patch("urllib.request.urlopen", side_effect=error),
+    ):
+        assert tool.invoke(args).startswith("Error: Could not move Mailshot email to Bin (insufficient_scope)")
+
+    fake_client = MagicMock()
+    fake_client.delete.return_value = {"id": "different-message", "bin": True}
+    with patch("distr.core.agent.tools.integrations.tensology_workspace.configured_tensology_client",
+               return_value=fake_client):
+        assert tool.invoke(args).startswith("Error: Mailshot did not confirm")
 
 
 def test_invoice_creation_stops_before_api_without_explicit_approval():

@@ -874,7 +874,7 @@ class ProjectToolExecutor:
         if any((self.root / item["path"]).resolve() == path for item in provenance["files"]):
             raise ValueError("PMC edit refused: safety settings and DESIGN_STANDARD are read-only during a build.")
         item = next((row for row in self.pmc_preflight["files"]
-                     if (self.root / row["path"]).resolve() == path), None)
+                     if self.root / row["path"] == path), None)
         actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
         if item is None or actual != item["sha256"]:
             raise ValueError("PMC edit refused: missing file preflight or file changed after hash check.")
@@ -883,7 +883,7 @@ class ProjectToolExecutor:
         if self.pmc_preflight is not None:
             import hashlib
             for item in self.pmc_preflight["files"]:
-                if (self.root / item["path"]).resolve() == path:
+                if self.root / item["path"] == path:
                     item["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> ToolObservation:

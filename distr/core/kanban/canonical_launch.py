@@ -6,13 +6,13 @@ import json
 import os
 import subprocess
 from datetime import datetime, timezone
-from fnmatch import fnmatchcase
 from pathlib import Path
 from uuid import uuid4
 
 from distr.core.db import Chat
 from distr.core.db.kanban import ProjectExecutionSession
 from distr.core.secret_redaction import redact_stop_report
+from .ticket_context_notes import path_is_in_ticket_scope
 from .validation import _artifact, ticket_evidence_dir
 
 
@@ -126,8 +126,7 @@ def working_candidate(root, baseline, allowed_paths):
         isinstance(rule, str) and rule.strip() for rule in allowed_paths
     ):
         raise ValueError("The captured contract has no authorized paths for local replay.")
-    if not all(any(fnmatchcase(path, rule) or path.startswith(rule.rstrip("/") + "/")
-                   for rule in allowed_paths) for path in changed):
+    if not all(path_is_in_ticket_scope(path, allowed_paths) for path in changed):
         raise ValueError("The local candidate changes files outside the authorized scope.")
     return {
         "head_commit": baseline["head_commit"],
@@ -224,6 +223,9 @@ def capture_canonical_launch(db, row, ticket, project):
             raise ValueError("Canonical launch cannot reclassify implementation as read-only.")
     contract = redact_stop_report(contract)
     directory = ticket_evidence_dir(ticket.id)
+    from .canonical_packet import read_previous_owned_packet
+
+    read_previous_owned_packet(db, row, directory / "validation.json")
     directory.mkdir(parents=True, exist_ok=True)
     prefix = f"canonical-launch-{row.id}-{uuid4().hex}-"
     source = prior[1]["source"] if prior else _source(db, ticket, notes, directory, prefix)

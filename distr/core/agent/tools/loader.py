@@ -812,7 +812,8 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Google is connected."
     ),
     "TensologyWorkspaceTool": (
-        "Use the configured Tensology API for Mailshot inbox and drafts, customer/project synchronization, "
+        "Use the configured Tensology API to read or draft Mailshot email or move one email to Bin "
+        "(delete_mail), and for customer/project synchronization, "
         "calendar time entries, and invoices. Draft mail by default and require explicit user approval before send."
     ),
     "DelegatedWorkflowTool": (

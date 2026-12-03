@@ -40,6 +40,22 @@ def test_positive_dont_forget_request_is_not_treated_as_no_action() -> None:
     assert not no_action_requested(text)
 
 
+def test_mailshot_delete_requires_a_user_request_and_blocks_keyboard_delete():
+    text = "Can you delete that Ster-Kinekor mail?"
+    owner = _owner(text)
+    call = {"action": "delete_mail", "params": {"message_id": "email-example"}, "approved": True}
+    assert tool_execution_block_reason(owner, "tensology_workspace", call, text) == ""
+    assert tool_execution_block_reason(
+        owner, "text_editing", {"operation": "delete"}, text,
+    ).startswith("Blocked mailbox delete")
+    assert tool_execution_block_reason(
+        owner, "text_editing", {"operation": "delete"}, "Delete the selected text.",
+    ) == ""
+    assert tool_execution_block_reason(
+        owner, "tensology_workspace", call, "Show me the latest Mailshot email.",
+    ).startswith("Needs confirmation")
+
+
 def test_successful_single_mutation_cannot_repeat_in_same_turn() -> None:
     text = "Create the calendar event."
     owner = _owner(text)

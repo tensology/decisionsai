@@ -52,13 +52,31 @@ class ProviderCertification:
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "ProviderCertification":
+        provider = str(value.get("provider") or "").strip().lower()
+        status = CertificationStatus(str(value.get("status") or "unknown"))
+        evidence = dict(value.get("evidence") or {})
+        available = evidence.get("available_credit_usd")
+        buffer = evidence.get("required_buffer_usd")
+        # The OpenRouter preflight no longer uses the former credit floor.
+        # Preserve the record while letting the current preflight check the route.
+        if (
+            provider == "openrouter"
+            and status is CertificationStatus.UNAVAILABLE
+            and evidence.get("preflight_status") == "blocked"
+            and evidence.get("http_status") is None
+            and type(available) in (int, float)
+            and type(buffer) in (int, float)
+            and available < buffer
+            and "safety buffer" in str(evidence.get("message") or "").lower()
+        ):
+            status = CertificationStatus.UNKNOWN
         return cls(
-            provider=str(value.get("provider") or "").strip().lower(),
+            provider=provider,
             model=str(value.get("model") or "auto").strip(),
             capability=str(value.get("capability") or "text").strip().lower(),
-            status=CertificationStatus(str(value.get("status") or "unknown")),
+            status=status,
             checked_at=str(value.get("checked_at") or ""),
-            evidence=dict(value.get("evidence") or {}),
+            evidence=evidence,
         )
 
 

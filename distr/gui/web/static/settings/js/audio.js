@@ -56,6 +56,9 @@ async function loadAudioSettings() {
         const rememberEl = document.getElementById('remember_audio_settings');
         if (rememberEl) rememberEl.checked = settings.remember_audio_settings || false;
 
+        const backendEl = document.getElementById('audio_backend');
+        if (backendEl) backendEl.value = settings.audio_backend || 'auto';
+
         console.log('Audio settings loaded successfully');
     } catch (error) {
         console.error('Error loading audio settings:', error);
@@ -95,12 +98,14 @@ async function saveAudioSettings(options) {
         if (inputVal === 'system_default') inputVal = 'System Default';
         if (outputVal === 'system_default') outputVal = 'System Default';
 
+        const backendEl = document.getElementById('audio_backend');
         const settings = {
             input_device: inputVal,
             output_device: outputVal,
             remember_audio_settings: document.getElementById('remember_audio_settings').checked,
             locked_output: outputVal,
-            locked_input: inputVal
+            locked_input: inputVal,
+            audio_backend: backendEl ? backendEl.value : 'auto'
         };
 
         const response = await fetch('/api/audio', {

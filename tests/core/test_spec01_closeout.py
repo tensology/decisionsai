@@ -334,6 +334,45 @@ def test_legacy_human_start_records_the_stored_turn(execution_store):
         assert source == {"source_request_quote": quote, "source_turn_id": turn_id}
 
 
+def test_legacy_approval_and_dispatch_claim_commit_together(execution_store):
+    from sqlalchemy import event
+    from distr.core.db import Chat
+
+    session, tid = execution_store
+    quote = f"run ticket {tid}"
+    with session() as db:
+        db.get(KanbanTicket, tid).context_notes = "{}"
+        thread = Chat(title="Concurrent start")
+        db.add(thread)
+        db.flush()
+        turn = Chat(parent_id=thread.id, input=quote)
+        db.add(turn)
+        db.flush()
+        chat_id, turn_id = thread.id, turn.id
+
+    competing = []
+
+    def claim_after_commit(_):
+        with session() as contender:
+            competing.append(ticket_execution_precondition_error(
+                contender, tid, claim=True, dispatch_owner="session:second",
+            ))
+
+    with session() as first:
+        event.listen(first, "after_commit", claim_after_commit, once=True)
+        assert ticket_execution_precondition_error(
+            first, tid, chat_id=chat_id, turn_id=turn_id,
+            claim=True, dispatch_owner="session:first",
+        ) is None
+
+    assert len(competing) == 1
+    assert isinstance(competing[0], str) and "already been dispatched" in competing[0]
+    with session() as db:
+        notes = json.loads(db.get(KanbanTicket, tid).context_notes)
+        assert notes["source_request"] == {"source_request_quote": quote, "source_turn_id": turn_id}
+        assert notes["dispatch"]["owner"] == "session:first"
+
+
 def test_ui_ticket_start_records_displayed_ticket_and_runs(execution_store):
     from distr.core.work_intake.service import record_ui_ticket_request
     session, tid = execution_store
@@ -485,6 +524,47 @@ def test_common_boundary_rejects_closed_ticket(execution_store, lane_name):
         ticket = db.get(KanbanTicket, tid)
         db.get(KanbanLane, ticket.lane_id).name = lane_name
         assert "closed" in ticket_execution_precondition_error(db, tid)
+
+
+@pytest.mark.parametrize("state", ["merged", "archived_board", "closed_lane", "cancelled_run"])
+def test_ineligible_ticket_does_not_wait_for_or_record_approval(execution_store, monkeypatch, state):
+    session, tid = execution_store
+    monkeypatch.setattr(
+        "distr.core.work_intake.service._record_human_ticket_start",
+        lambda *a, **kw: pytest.fail("ineligible ticket must not ask for or record approval"),
+    )
+    with session() as db:
+        ticket = db.get(KanbanTicket, tid)
+        ticket.context_notes = "{}"
+        lane = db.get(KanbanLane, ticket.lane_id)
+        if state == "merged":
+            canonical = KanbanTicket(title="Canonical work", lane_id=lane.id)
+            db.add(canonical)
+            db.flush()
+            ticket.merged_into_ticket_id = canonical.id
+            expected = f"Ticket #{tid} was merged into #{canonical.id}."
+        else:
+            if state == "archived_board":
+                db.get(KanbanBoard, lane.board_id).archived = True
+            elif state == "closed_lane":
+                lane.name = "Complete"
+            else:
+                ticket.workflow_status = "cancelled"
+            expected = "The ticket is closed, deprecated or archived."
+        assert ticket_execution_precondition_error(db, tid) == expected
+        assert ticket.context_notes == "{}"
+
+
+def test_design_coverage_does_not_count_merged_duplicates(execution_store):
+    from distr.gui.web.routes.development.open_pencil import _board_tickets
+
+    session, tid = execution_store
+    with session() as db:
+        canonical = db.get(KanbanTicket, tid)
+        lane = db.get(KanbanLane, canonical.lane_id)
+        board_id = lane.board_id
+        db.add(KanbanTicket(title="Misplaced duplicate", lane_id=lane.id, merged_into_ticket_id=tid))
+    assert [ticket["id"] for ticket in _board_tickets(board_id)] == [tid]
 
 
 @pytest.mark.parametrize("alive,timer,expected", [(False, True, False), (True, False, False), (True, True, True)])

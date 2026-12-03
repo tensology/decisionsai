@@ -526,6 +526,16 @@ class MenuTrayMixin:
         self.hands_free_action.triggered.connect(self.toggle_hands_free)
         self.menu.addAction(self.hands_free_action)
 
+        self.voice_processing_action = QAction("Echo Cancellation (AEC)", self.menu)
+        self.voice_processing_action.setToolTip(
+            "On by default in hands-free mode and off in push-to-talk. "
+            "Changing listening mode restores its default."
+        )
+        self.voice_processing_action.setCheckable(True)
+        self.voice_processing_action.triggered.connect(self._toggle_voice_processing_from_menu)
+        self.menu.addAction(self.voice_processing_action)
+        self.menu.aboutToShow.connect(self._refresh_voice_processing_menu_state)
+
         self.menu.addSeparator()
 
         # Stop dictating action (initially hidden, only visible when dictating)
@@ -1631,6 +1641,28 @@ class MenuTrayMixin:
         if not self._check_eula_accepted():
             return
         self.cycle_oracle()
+
+    def _refresh_voice_processing_menu_state(self) -> None:
+        from distr.core.audio.voice_processing import voice_processing_enabled
+
+        action = getattr(self, "voice_processing_action", None)
+        if action is not None:
+            mode = (load_settings_from_db() or {}).get("voice_processing_mode", "auto")
+            action.setChecked(voice_processing_enabled(self.is_hands_free, mode))
+
+    def _toggle_voice_processing_from_menu(self, checked: bool) -> None:
+        if not self._check_eula_accepted():
+            self._refresh_voice_processing_menu_state()
+            return
+        from distr.core.utils import save_settings_to_db
+
+        mode = "on" if checked else "off"
+        save_settings_to_db({"voice_processing_mode": mode})
+        app = QtWidgets.QApplication.instance()
+        if app is not None and hasattr(app, "settings") and isinstance(app.settings, dict):
+            app.settings["voice_processing_mode"] = mode
+        if app is not None and hasattr(app, "_send_command_to_agent"):
+            app._send_command_to_agent("set_voice_processing", {"mode": mode})
 
     def _refresh_voice_player_menu_state(self) -> None:
         """Reflect the active skin's switch and gate the size actions on it."""

@@ -8,6 +8,7 @@ envelope.
 
 from __future__ import annotations
 
+import logging
 import math
 import random
 from collections import deque
@@ -18,6 +19,8 @@ from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from distr.core.agent.tts_level import BATCH_SEC, WINDOW_SEC
+
+logger = logging.getLogger(__name__)
 
 TICK_MS = 16
 
@@ -208,10 +211,10 @@ STYLES: tuple[WaveStyle, ...] = (
         floor=0.16,
         amp_gain=1.9,
         glow=0.35,
-        weave_k=(8.0, 10.5, 13.0),
-        weave_band=0.055,
-        shimmer=0.45,
-        drift=1.9,
+        weave_k=MORPH_FREQUENCIES,
+        weave_band=0.038,
+        shimmer=0.40,
+        drift=2.6,
         harmonics=0.30,
         rest_line=False,
     ),
@@ -278,6 +281,9 @@ DEFAULT_STYLE = next(i for i, style in enumerate(STYLES) if style.key == DEFAULT
 PICKER_KEYS: tuple[str, ...] = (DEFAULT_STYLE_KEY, "silk", "serpent", "smoke", "mutating", "flip")
 # Double click returns to the rotating look.
 ROTATION_KEY = "mutating"
+# A click blends into the next look over this long, so the change is felt rather
+# than seen as a jump.
+CLICK_MORPH_SECONDS = 1.15
 
 
 STYLES_BY_KEY = {style.key: style for style in STYLES}
@@ -343,7 +349,7 @@ def _lerp_body(first: WaveStyle, second: WaveStyle, t: float) -> WaveStyle:
         glow=_lerp(first.glow, second.glow, t),
         reflection=first.reflection,
         rest_line=first.rest_line,
-        weave_k=first.weave_k,
+        weave_k=first.weave_k or second.weave_k,
         weave_band=_lerp(first.weave_band, second.weave_band, t),
         shimmer=_lerp(first.shimmer, second.shimmer, t),
         drift=_lerp(first.drift, second.drift, t),
@@ -452,6 +458,8 @@ class VoiceWaveDisplay(QWidget):
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.timeout.connect(self._on_tick)
+        # (from_style, to_style, progress) while a click blends to a new look.
+        self._click_morph: tuple[WaveStyle, WaveStyle, float] | None = None
         self._click_timer = QTimer(self)
         self._click_timer.setSingleShot(True)
         self._click_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -482,18 +490,35 @@ class VoiceWaveDisplay(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def cycle_style(self, step: int = 1) -> str:
-        """Advance to the next pickable style and keep animating."""
-        order = [style.key for style in STYLES]
-        current = self.active_style().key
-        position = PICKER_KEYS.index(current) if current in PICKER_KEYS else -1
+        """Blend into the next pickable style and settle there."""
+        # While a blend is in flight, advance from its destination so repeated
+        # clicks step through the list one at a time.
+        pending = self._click_morph[1].key if self._click_morph is not None else self._style.key
+        position = PICKER_KEYS.index(pending) if pending in PICKER_KEYS else -1
         target = PICKER_KEYS[(position + step) % len(PICKER_KEYS)]
-        self.set_style(order.index(target))
-        # The click is a decision: hold this look, stop any auto-morphing.
+        return self._start_click_morph(target)
+
+    def _start_click_morph(self, target_key: str) -> str:
+        """Blend the painted look from what is on screen into *target_key*.
+
+        The base style switches immediately, so ``style_key``, pinning and the
+        remembered choice all behave as before; only the drawing eases across, so
+        a click is felt as a morph instead of a jump.
+        """
+        target = STYLES_BY_KEY.get(target_key)
+        order = [style.key for style in STYLES]
+        if target is None or target.key not in order:
+            return self._style.key
+        painted = self.active_style()
+        self.set_style(order.index(target.key), reset_history=False)
         self._pinned = True
+        self._click_morph = (painted, target, 0.0) if painted.key != target.key else None
         if self._running:
             self._timer.start(self._frame_ms)
-        self.style_changed.emit(self._style.key)
-        return self._style.key
+        # Report the destination immediately: the blend is cosmetic, and this is
+        # what gets remembered for the next utterance.
+        self.style_changed.emit(target.key)
+        return target.key
 
     def restore_rotation(self) -> str:
         """Blend from the current effect into the rotation."""
@@ -515,14 +540,24 @@ class VoiceWaveDisplay(QWidget):
         self.style_changed.emit(self._style.key)
         return self._style.key
 
-    def set_style_by_key(self, key: str) -> bool:
-        """Apply a stored style key (no signal, no pinning state change)."""
+    def set_style_by_key(self, key: str, rotating: bool | None = None) -> bool:
+        """Apply a stored style key.
+
+        ``rotating`` restores the mode that was saved with it: True runs the
+        rotation, False holds the look. Omitted, the key decides (only the
+        rotation style keeps rotating).
+        """
         order = [style.key for style in STYLES]
         if key not in order:
             return False
         self.set_style(order.index(key))
-        self._pinned = key != ROTATION_KEY
+        self._pinned = (key != ROTATION_KEY) if rotating is None else (not rotating)
         return True
+
+    @property
+    def is_rotating(self) -> bool:
+        """True while the rotation owns the look (a click blend is transient)."""
+        return bool(self._style.morph_cycle) and not self._pinned
 
     # -- configuration -----------------------------------------------------
     @property
@@ -533,13 +568,19 @@ class VoiceWaveDisplay(QWidget):
     def style_label(self) -> str:
         return self._style.label
 
-    def set_style(self, style_index: int) -> None:
-        """Swap the look in place, keeping the widget usable in a gallery."""
+    def set_style(self, style_index: int, reset_history: bool = True) -> None:
+        """Swap the look in place, keeping the widget usable in a gallery.
+
+        ``reset_history=False`` keeps the level history, so finishing a click
+        morph does not blank the ribbon for a frame.
+        """
         style = STYLES[style_index % len(STYLES)]
         if style.key == self._style.key:
             return
+        same_shape = len(style.layers) == len(self._style.layers)
         self._style = style
-        self._history = self._history_for(style)
+        if reset_history or not same_shape:
+            self._history = self._history_for(style)
         # Clear morph state: a click landing mid-crossfade must not leave the
         # new style half-way into the previous one.
         self._cycle_index = 0
@@ -680,6 +721,11 @@ class VoiceWaveDisplay(QWidget):
             # rate only, never the position, so a morph cannot jolt the trace.
             self._carrier_phase[index] += dt * drift * 1.5 * (1.0 + 0.18 * index)
 
+        if self._click_morph is not None:
+            first, second, progress = self._click_morph
+            progress = min(1.0, progress + dt / CLICK_MORPH_SECONDS)
+            self._click_morph = None if progress >= 1.0 else (first, second, progress)
+
         if self._style.morph_cycle and not self._pinned:
             self._cycle_time += dt
             steps, self._cycle_time = divmod(self._cycle_time, self._style.morph_seconds)
@@ -718,6 +764,17 @@ class VoiceWaveDisplay(QWidget):
 
     def active_style(self) -> WaveStyle:
         """The style to paint: body-morphed into the next one when mutating."""
+        if self._click_morph is not None:
+            first, second, progress = self._click_morph
+            if first.key == second.key:
+                return second
+            if first.shape != second.shape:
+                # A different painter (voice_note vs the weave family): there is
+                # nothing to interpolate, so switch straight away rather than
+                # holding one look for half the blend.
+                return second
+            eased = progress * progress * (3.0 - 2.0 * progress)
+            return _lerp_body(first, second, eased)
         if self._pinned or not self._style.morph_cycle:
             return self._style
         first, second = self._rotation_pair()
@@ -770,6 +827,14 @@ class VoiceWaveDisplay(QWidget):
 
     # -- painting ----------------------------------------------------------
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt casing)
+        try:
+            self._paint(event)
+        except Exception:
+            # An exception escaping a Qt paint event aborts the process (this
+            # crashed the whole app once). Skip the frame and keep running.
+            logger.exception("[VoiceWave] paint failed; skipping frame")
+
+    def _paint(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(
             QPainter.RenderHint.Antialiasing,
@@ -794,27 +859,29 @@ class VoiceWaveDisplay(QWidget):
         cy = height / 2.0
         span = min(height * 0.5 - 5.0, content * 0.155)
 
-        if self._style.morph_cycle and not self._pinned:
+        crossfading = False
+        morph = self._click_morph
+        if morph is not None and morph[0].shape != morph[1].shape:
+            # Different painters (voice_note against a weave): dissolve the two
+            # looks so a click flows into the first visualisation too.
+            first, second, progress = morph
+            crossfading = True
+            self._paint_crossfade(
+                painter, first, second,
+                progress * progress * (3.0 - 2.0 * progress),
+                width, right, content, height, cx, cy, span,
+            )
+        elif self._style.morph_cycle and not self._pinned:
             first, second = self._rotation_pair()
             if first.weave_k == second.weave_k:
                 self._paint_weave(painter, content, height, cx, cy, span, self.active_style())
             else:
                 mix = self._morph_t * self._morph_t * (3.0 - 2.0 * self._morph_t)
-                for style, opacity in ((first, 1.0 - mix), (second, mix)):
-                    if opacity <= 0.0:
-                        continue
-                    painter.save()
-                    painter.setOpacity(opacity)
-                    if style.shape == "voice_note":
-                        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                        voice_left = width - right
-                        voice_width = right - voice_left
-                        voice_span = min(height * 0.5 - 5.0, voice_width * 0.155)
-                        self._paint_voice_note(painter, voice_width, width / 2, cy, voice_span)
-                        self._paint_rest_line(painter, voice_left, right, cy)
-                    else:
-                        self._paint_weave(painter, content, height, cx, cy, span, style)
-                    painter.restore()
+                crossfading = True
+                self._paint_crossfade(
+                    painter, first, second, mix,
+                    width, right, content, height, cx, cy, span,
+                )
         elif self._style.shape == "voice_note":
             self._paint_voice_note(painter, content, cx, cy, span)
         elif self._style.shape == "weave":
@@ -830,9 +897,43 @@ class VoiceWaveDisplay(QWidget):
             if self._style.reflection:
                 self._paint_reflection(painter, content, height, cx, cy, span)
 
-        if self._style.rest_line:
+        if self._style.rest_line and not crossfading:
+            # Mid-blend each look draws its own axis inside the crossfade, at that
+            # look's opacity. Drawing it again here at full strength made the
+            # incoming visualisation appear instantly instead of fading in.
             self._paint_rest_line(painter, left, right, cy)
         painter.end()
+
+    def _paint_crossfade(
+        self,
+        painter: QPainter,
+        first: WaveStyle,
+        second: WaveStyle,
+        mix: float,
+        width: float,
+        right: float,
+        content: float,
+        height: float,
+        cx: float,
+        cy: float,
+        span: float,
+    ) -> None:
+        """Dissolve one look into another when they use different painters."""
+        for style, opacity in ((first, 1.0 - mix), (second, mix)):
+            if opacity <= 0.001:
+                continue
+            painter.save()
+            painter.setOpacity(opacity)
+            if style.shape == "voice_note":
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                voice_left = width - right
+                voice_width = right - voice_left
+                voice_span = min(height * 0.5 - 5.0, voice_width * 0.155)
+                self._paint_voice_note(painter, voice_width, width / 2, cy, voice_span)
+                self._paint_rest_line(painter, voice_left, right, cy)
+            else:
+                self._paint_weave(painter, content, height, cx, cy, span, style)
+            painter.restore()
 
     def _paint_voice_note(self, painter: QPainter, content: float, cx: float, cy: float, span: float) -> None:
         """Paint the GIF's flat axis, asymmetric lobes and bright intersections."""
@@ -1008,8 +1109,9 @@ class VoiceWaveDisplay(QWidget):
         left = cx - content * 0.5
         passes = ((1.0, 1.0),)
 
+        frequencies = style.weave_k or MORPH_FREQUENCIES
         for wave, layer in enumerate(style.layers):
-            frequency = style.weave_k[wave % len(style.weave_k)]
+            frequency = frequencies[wave % len(frequencies)]
             phase = self._weave_phase[wave % len(self._weave_phase)]
             values = self._column_values(self._history[wave], layer.lag)
             colour = QColor(layer.color)

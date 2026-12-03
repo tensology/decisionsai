@@ -1216,12 +1216,15 @@ def test_fresh_process_recovers_only_verified_mixed_merge_media(monkeypatch, mer
         path.write_bytes(b'Changed proposal bytes!')
 
     script = """
-import json, runpy, sys
+import json, os, runpy, sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+fixture_db_dir = os.environ['DECISIONS_DB_DIR']
 runpy.run_path('tests/conftest.py')
+# Keep the subprocess safeguards, but reopen the parent's disposable merge database.
+os.environ['DECISIONS_DB_DIR'] = fixture_db_dir
 from distr.core import tensology_client
 from distr.core.db import Chat, get_session
 from distr.core.incoming import proposals

@@ -1495,6 +1495,16 @@ def _finalize_terminal_run(run_id: int, workflow_id: int, status: str) -> None:
         _record_terminal_receipt(run_id, workflow_id, status)
     )
 
+    try:
+        from distr.core.automation.store import sync_finished_workflow_automation_run
+
+        with get_session() as db:
+            linked_run = db.get(AutoWorkflowRun, run_id)
+            if linked_run is not None:
+                sync_finished_workflow_automation_run(db, linked_run)
+    except Exception:
+        logger.exception("Could not sync automation history for workflow run %s", run_id)
+
     if turn_id is not None:
         _publish_saved_workflow_turn(run_id)
 
@@ -1919,6 +1929,7 @@ def _maybe_auto_start_next_queued_ticket(run_id: int, workflow_id: int) -> bool 
                     .join(KanbanBoard, KanbanLane.board_id == KanbanBoard.id)
                     .filter(
                         KanbanTicket.linked_workflow_id == workflow_id,
+                        KanbanTicket.merged_into_ticket_id.is_(None),
                         or_(position > current_pos,
                             and_(position == current_pos, KanbanTicket.id > run_rec.ticket_id)),
                         KanbanLane.board_id == int(queue_board_id),
@@ -4863,7 +4874,7 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
         )
         errors = self._validate_before_dispatch(step_data)
         if errors:
-            self._fail_step(step_id, f"Validation failed: {errors}")
+            self._fail_step(step_id, f"Validation failed: {errors}", run_id=run_id)
             emit_step_activity(
                 run_id=run_id,
                 step_id=step_id,
@@ -4909,7 +4920,7 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             ]
             if failed_checks:
                 error_text = f"{error_text} {'; '.join(failed_checks)}"
-            self._fail_step(step_id, error_text)
+            self._fail_step(step_id, error_text, run_id=run_id)
             record_workflow_chat_event(
                 run_id,
                 "step_failed",
@@ -5347,7 +5358,9 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
     # ── Execution, step-type handlers, agent ── see step_executor.py
     # ── Post-execution: routing, recording, notifications ── see post_execution.py
 
-    def _set_status(self, step_id: int, status: str, result: Optional[str] = None) -> None:
+    def _set_status(
+        self, step_id: int, status: str, result: Optional[str] = None, *, run_id: int | None = None,
+    ) -> None:
         """Update step status in DB and push websocket notification."""
         with get_session() as db:
             step = db.query(AutoWorkflowStep).filter(AutoWorkflowStep.id == step_id).first()
@@ -5355,9 +5368,18 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
                 step.status = status
                 if result is not None:
                     step.result = result
+                    if run_id is not None:
+                        run = db.get(AutoWorkflowRun, run_id)
+                        if run is not None and run.workflow_id == step.workflow_id:
+                            db.add(AutoWorkflowStepResult(
+                                step_id=step_id, run_id=run_id, agent_response=result, status=status,
+                            ))
                 db.commit()
         increment_workflow_updated()
 
-    def _fail_step(self, step_id: int, error_msg: str) -> None:
+    def _fail_step(self, step_id: int, error_msg: str, *, run_id: int | None = None) -> None:
         """Mark step as failed with error message."""
-        self._set_status(step_id, "failed", result=error_msg)
+        from distr.core.secret_redaction import redact_stop_report
+
+        result = truncate_step_summary(redact_stop_report(error_msg), "failed")
+        self._set_status(step_id, "failed", result=result, run_id=run_id)

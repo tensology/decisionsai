@@ -193,17 +193,19 @@ def current_request_source(chat_id=None, *, session=None) -> dict[str, Any]:
 
 
 def _request_notes(ticket) -> dict[str, Any]:
+    value = getattr(ticket, "context_notes", None) or ""
     try:
-        notes = json.loads(ticket.context_notes or "{}")
+        notes = json.loads(value or "{}")
         if isinstance(notes, dict):
             return notes
     except (ValueError, TypeError):
         pass
-    return {"notes": ticket.context_notes or ""}
+    return {"notes": value}
 
 
 def ticket_request_source(ticket) -> dict[str, Any]:
-    return dict(_request_notes(ticket).get("source_request") or {})
+    source = _request_notes(ticket).get("source_request")
+    return dict(source) if isinstance(source, dict) else {}
 
 
 def record_ticket_request(ticket, quote, turn_id) -> None:
@@ -261,7 +263,9 @@ def _record_human_ticket_start(db, ticket, *, chat_id=None, turn_id=None) -> boo
     record_ticket_request(ticket, quote, source["source_turn_id"])
     from sqlalchemy.orm.attributes import flag_modified
     flag_modified(ticket, "modified_date")
-    db.commit()
+    # The caller may hold a writer lock to claim this dispatch. Keep approval
+    # and its claim in that same transaction.
+    db.flush()
     return True
 
 
@@ -354,17 +358,8 @@ def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_
     ticket = db.get(KanbanTicket, int(ticket_id), with_for_update=claim)
     if ticket is None:
         return "The requested ticket no longer exists."
-    source = ticket_request_source(ticket)
-    if not source:
-        if not _record_human_ticket_start(db, ticket, chat_id=chat_id, turn_id=turn_id):
-            return {"status": "queued", "waiting_for": "paul_go", "ticket_id": int(ticket.id),
-                    "message": f"Queued, waiting on Paul's go for ticket #{ticket.id}."}
-        source = ticket_request_source(ticket)
-    error = (None if source.get("origin") == "ui" and source.get("source_request_quote")
-             and str(source.get("source_turn_id", "")).startswith("ui:")
-             else request_precondition_error(source.get("source_request_quote"), source.get("source_turn_id")))
-    if error:
-        return error
+    if ticket.merged_into_ticket_id:
+        return f"Ticket #{ticket.id} was merged into #{ticket.merged_into_ticket_id}."
     lane = db.get(KanbanLane, ticket.lane_id) if ticket.lane_id else None
     board = db.get(KanbanBoard, lane.board_id) if lane else None
     from distr.core.kanban.lane_history import is_complete_lane_name
@@ -377,9 +372,21 @@ def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_
     authorized_retry = replacing and _turn_authorizes_retry(db, ticket, chat_id, turn_id, dispatch_owner)
     workflow_status = str(ticket.workflow_status or "").lower()
     retrying_closed_run = workflow_status in {"failed", "completed"} and (authorized_retry or failed_retry)
-    if (closed_lane or (board and board.archived) or ticket.merged_into_ticket_id
+    if (closed_lane or (board and board.archived)
             or (workflow_status in CLOSED_WORKFLOW_STATES and not retrying_closed_run)):
         return "The ticket is closed, deprecated or archived."
+    source = ticket_request_source(ticket)
+    if not source:
+        if not _record_human_ticket_start(db, ticket, chat_id=chat_id, turn_id=turn_id):
+            return {"status": "queued", "waiting_for": "paul_go", "ticket_id": int(ticket.id),
+                    "message": f"Queued, waiting on Paul's go for ticket #{ticket.id}."}
+        source = ticket_request_source(ticket)
+        notes = _request_notes(ticket)
+    error = (None if source.get("origin") == "ui" and source.get("source_request_quote")
+             and str(source.get("source_turn_id", "")).startswith("ui:")
+             else request_precondition_error(source.get("source_request_quote"), source.get("source_turn_id")))
+    if error:
+        return error
     from distr.core.db.projects import Project
     from distr.core.workflow.pmc_contract import is_pmc_project, require_single_execution
     project_id = ticket.linked_project_id or (board.default_project_id if board else None)

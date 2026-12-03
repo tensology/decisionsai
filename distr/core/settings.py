@@ -57,11 +57,13 @@ DEFAULT_SETTINGS = {
     'restore_position': True,
     'oracle_visible': True,
     'selected_oracle': 'oracle',
-    'sphere_size': 180,
-        'voice_player_proportion': 1.9,
-        'voice_player_px': 0,
+    'sphere_size': 100,
+        'voice_player_proportion': 2.4,
+        'voice_player_px': 240,
         'voice_player_locked': True,
         'voice_player_style': 'voice_note',
+        'voice_player_rotation': True,
+        'voice_processing_mode': 'auto',
     'playback_speed': 1.0,
     # TTS-time barge-in policy: 'smart' (suppress self-echo, keep user
     # barge-in) | 'always' (legacy energy gate) | 'off' (never interrupt).

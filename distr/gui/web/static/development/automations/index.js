@@ -1680,13 +1680,13 @@ export function createAutomations({ context, actions, el }) {
             <header class="scheduled-editor-head">
                 <button type="button" id="automation-back" class="scheduled-editor-back" aria-label="Back to automations">Back</button>
                 <div class="automation-title">
-                    <h2 id="automation-detail-title">${esc((creating ? 'New Automation' : (automation.name || 'Automation')))}</h2>
+                    <h2 id="automation-detail-title" tabindex="-1">${esc((creating ? 'New Automation' : (automation.name || 'Automation')))}</h2>
                     <p id="automation-detail-meta" class="scheduled-editor-meta">${esc(creating ? 'Not saved yet' : (automationScheduleLabel(automation) + ' · ' + automationProject(automation)))}</p>
                 </div>
                 <div class="scheduled-editor-head-actions">
                     <button type="button" id="automation-run" class="scheduled-editor-secondary" ${creating ? 'disabled' : ''}>Run Now</button>
-                    <button type="submit" class="scheduled-model-save" id="automation-save">Save</button>
                     <button type="button" id="automation-delete" class="scheduled-editor-danger" ${creating ? 'disabled' : ''}>Remove</button>
+                    <button type="submit" class="scheduled-model-save" id="automation-save">Save</button>
                 </div>
             </header>
             <div class="automation-tabs" role="tablist" aria-label="Automation sections">
@@ -1695,6 +1695,9 @@ export function createAutomations({ context, actions, el }) {
             </div>
             <div id="automation-tab-details" class="automation-tab-pane">
                 <div class="automation-fields-row">
+                    <label class="scheduled-edit-field"><span>Name</span>
+                        <input type="text" id="automation-name" value="" autocomplete="off" required placeholder="Daily planning reminder">
+                    </label>
                     <div class="scheduled-edit-field automation-status-field">
                         <span>Status</span>
                         <button type="button" id="automation-status-switch" class="automation-status-switch is-on" role="switch" aria-checked="true" aria-label="Active">
@@ -1702,9 +1705,8 @@ export function createAutomations({ context, actions, el }) {
                             <span class="automation-status-switch-text">Active</span>
                         </button>
                     </div>
-                    <label class="scheduled-edit-field automation-name-field"><span>Name</span>
-                        <input type="text" id="automation-name" value="" autocomplete="off" required placeholder="Daily planning reminder">
-                    </label>
+                </div>
+                <div class="automation-fields-row">
                     <label class="scheduled-edit-field"><span>Schedule</span>
                         <select id="automation-kind" class="automation-schedule-kind">
                             <option value="once">Once</option>
@@ -1718,11 +1720,11 @@ export function createAutomations({ context, actions, el }) {
                     </label>
                     <div id="automation-time-wrap" class="scheduled-edit-field">
                         <label for="automation-time">Time</label>
-                        <input id="automation-time" type="time">
+                        <input id="automation-time" type="time" class="w-full">
                     </div>
                     <div id="automation-once-wrap" class="scheduled-edit-field hidden">
                         <label for="automation-once-at">Run at</label>
-                        <input id="automation-once-at" type="datetime-local">
+                        <input id="automation-once-at" type="datetime-local" class="w-full">
                     </div>
                     <div id="automation-cron-wrap" class="scheduled-edit-field hidden">
                         <label for="automation-cron">Cron expression</label>
@@ -1742,7 +1744,7 @@ export function createAutomations({ context, actions, el }) {
                             </select>
                         </div>
                     </div>
-                    <div id="automation-weekly-days-wrap" class="scheduled-edit-field hidden">
+                    <div id="automation-weekly-days-wrap" class="scheduled-edit-field automation-field-wide hidden">
                         <span>Days</span>
                         <div id="automation-weekly-days" class="automation-weekday-row">
                             <button type="button" class="automation-weekday-btn" data-day="0">Sun</button>
@@ -1754,7 +1756,7 @@ export function createAutomations({ context, actions, el }) {
                             <button type="button" class="automation-weekday-btn" data-day="6">Sat</button>
                         </div>
                     </div>
-                    <div id="automation-monthly-days-wrap" class="scheduled-edit-field hidden">
+                    <div id="automation-monthly-days-wrap" class="scheduled-edit-field automation-field-wide hidden">
                         <span>Days of month</span>
                         <div id="automation-monthly-days" class="automation-monthly-days-wrap">
                             <div id="automation-monthly-badges" class="automation-monthly-badges"></div>
@@ -1772,7 +1774,6 @@ export function createAutomations({ context, actions, el }) {
             <p id="automation-snackbar" class="scheduled-editor-snackbar" role="status" hidden></p>
             <footer class="scheduled-edit-actions">
                 <button type="button" class="scheduled-edit-cancel" id="automation-cancel">Cancel</button>
-                <button type="submit" class="scheduled-model-save" id="automation-save-footer">Save</button>
             </footer>
         </form>`;
         const draft = state.editorDrafts[editorId];
@@ -1783,7 +1784,7 @@ export function createAutomations({ context, actions, el }) {
         bindAutomationEditor(root, editorId);
         setActiveTab(state.editorTab || 'details');
         root.dataset.bound = '1';
-        document.getElementById('automation-name')?.focus();
+        root.querySelector(creating ? '#automation-name' : '#automation-detail-title')?.focus({ preventScroll: true });
         if (!creating) loadEditorRuns(editorId);
     }
 

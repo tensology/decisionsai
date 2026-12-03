@@ -243,6 +243,9 @@ class AudioSettings(BaseModel):
     remember_audio_settings: bool = False
     locked_output: Optional[str] = None
     locked_input: Optional[str] = None
+    # "auto" = VoiceProcessingIO only in continuous mode; "vpio" and "sdapm"
+    # force a specific macOS path.
+    audio_backend: Optional[str] = None
 
 
 class PlayVoiceRequest(BaseModel):

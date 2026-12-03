@@ -27,12 +27,13 @@ def test_dirty_source_is_verified_in_scratch_with_no_secrets_metadata_or_source_
         assert worktree != root and worktree.is_relative_to(temp)
         assert (worktree / "page.txt").read_text() == "actual dirty requested content"
         assert not any((worktree / name).exists() for name in (".env.local", ".git", "db.sqlite3", "node_modules", "outside-link"))
-        (worktree / "page.txt").write_text("child changes scratch only")
+        (worktree / "verification-output.txt").write_text("child produces scratch output")
         return subprocess.CompletedProcess(argv, 0, "verified synthetic working source", "")
     monkeypatch.setattr(runner, "isolated_run", confined)
     process, receipt = pmc_verification.run_verification(root, "npm run build", timeout=10, cancel_event=threading.Event())
     assert process.returncode == 0 and len(calls) == 1
     assert receipt["kind"] == "uncommitted_working_snapshot" and receipt["source_unchanged"] is True
+    assert receipt["snapshot_inputs_unchanged"] is True
     assert len(receipt["snapshot_sha256"]) == 64
     assert (root / "page.txt").read_text() == "actual dirty requested content"
     assert not calls[0][1].exists()
@@ -75,6 +76,40 @@ def test_source_change_during_verification_invalidates_result(preflight, monkeyp
     with pytest.raises(ValueError, match="source changed"):
         pmc_verification.run_verification(root, "npm run build", timeout=10, cancel_event=threading.Event())
     assert (root / "page.txt").read_text() == "another developer edit"
+
+
+def test_original_mode_change_invalidates_verification(preflight, monkeypatch):
+    root, _ = preflight
+    page = root / "page.txt"
+    page.chmod(0o644)
+
+    def concurrent_change(*args, **kwargs):
+        page.chmod(0o755)
+        return subprocess.CompletedProcess([], 0, "synthetic", "")
+
+    monkeypatch.setattr(runner, "isolated_run", concurrent_change)
+    with pytest.raises(ValueError, match="source changed"):
+        pmc_verification.run_verification(root, "npm run build", timeout=10, cancel_event=threading.Event())
+
+
+@pytest.mark.parametrize("change", ["content", "mode", "delete"])
+def test_changed_scratch_input_invalidates_verification(preflight, monkeypatch, change):
+    root, _ = preflight
+    (root / "page.txt").chmod(0o644)
+
+    def altered_input(argv, worktree, temp, **kwargs):
+        page = worktree / "page.txt"
+        if change == "content":
+            page.write_text("the command rewrote a supplied input")
+        elif change == "mode":
+            page.chmod(0o755)
+        else:
+            page.unlink()
+        return subprocess.CompletedProcess(argv, 0, "synthetic", "")
+
+    monkeypatch.setattr(runner, "isolated_run", altered_input)
+    with pytest.raises(ValueError, match="snapshot input changed"):
+        pmc_verification.run_verification(root, "npm run build", timeout=10, cancel_event=threading.Event())
 
 
 def test_cancellation_event_reaches_confined_runner(preflight, monkeypatch):

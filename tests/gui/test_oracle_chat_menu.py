@@ -128,6 +128,7 @@ def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> Non
     assert top_level == [
         "Listening",
         "Hands-Free Mode: OFF",
+        "Echo Cancellation (AEC)",
         "Stop Dictating",
         "Agents",
         "Development",

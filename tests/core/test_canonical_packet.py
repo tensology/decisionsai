@@ -66,6 +66,7 @@ def test_runtime_builds_truthful_launch_packet_and_incomplete_stop(
         db.commit()
         assert ticket_execution_precondition_error(db, launch.ticket_id,
             chat_id=chat_id, turn_id=launch.turn_id) is None
+        db.commit()
     session_id = project_execution.create_execution_session(
         project_id=launch.project_id, ticket_id=launch.ticket_id, origin=origin,
         route_type=route_type, workflow_id=workflow_id, run_id=run_id,
@@ -142,12 +143,72 @@ def test_existing_packet_is_never_replaced_or_adopted(launch):
     path = directory / "validation.json"
     original = b'{"historical_or_human_owned":"preserve exact bytes"}'
     path.write_bytes(original)
-    session_id = start(launch, canonical_packet={"file": "validation.json", "session_id": 1,
-                       "sha256": hashlib.sha256(original).hexdigest()})
-    project_execution.append_execution_event(session_id, "tool_result", status="running")
+    with pytest.raises(ValueError, match="existing validation packet has no authenticated execution owner"):
+        start(launch, canonical_packet={"file": "validation.json", "session_id": 1,
+                                        "sha256": hashlib.sha256(original).hexdigest()})
     assert path.read_bytes() == original
+    assert list(directory.iterdir()) == [path]
     with launch.provider() as db:
-        assert "canonical_packet" not in json.loads(db.get(ProjectExecutionSession, session_id).input_packet)
+        assert not db.query(ProjectExecutionSession).count()
+
+
+def test_human_legacy_recovery_versions_exact_old_packet_on_next_launch(launch, monkeypatch):
+    import platform
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(platform, "processor", platform.machine)
+    from distr.gui.web.routes import dev_approvals, kanban
+
+    directory = validation.ticket_evidence_dir(launch.ticket_id)
+    directory.mkdir(parents=True)
+    path = directory / "validation.json"
+    with launch.provider() as db:
+        prior = ProjectExecutionSession(ticket_id=launch.ticket_id, project_id=launch.project_id,
+                                        status="blocked", completed_at=datetime.now(timezone.utc), input_packet="{}")
+        db.add(prior)
+        db.flush()
+        raw = json.dumps({"ticket_id": launch.ticket_id, "project_id": launch.project_id,
+                          "board_id": launch.board_id, "launch": {"session_id": prior.id}}).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        root_id = db.get(Chat, launch.turn_id).parent_id
+        approval = Chat(parent_id=root_id,
+                        input=f"Preserve validation {digest} and prepare a fresh run for ticket #{launch.ticket_id}")
+        db.add(approval)
+        db.flush()
+        approval_id = approval.id
+        db.commit()
+    path.write_bytes(raw)
+    app = FastAPI()
+    monkeypatch.setattr(kanban, "get_session", launch.provider)
+    monkeypatch.setattr(dev_approvals, "_require_token", lambda request: None)
+    app.include_router(kanban.create_routes(), prefix="/api")
+    with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+        validation_url = f"/api/tickets/tickets/{launch.ticket_id}/validation"
+        url = f"{validation_url}/prepare-fresh-run"
+        click = {"origin": "http://127.0.0.1:8765", "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors",
+                 dev_approvals.USER_ACTION_HEADER: "click", "X-Decisions-Actor": "user"}
+        approved = {"turn_id": approval_id, "packet_sha256": digest}
+        recovery = client.get(validation_url).json()["validation"]["legacy_recovery"]
+        assert recovery["turn_id"] == approval_id and not recovery["prepared"]
+        assert client.post(url, json=approved).status_code == 403
+        assert client.post(url, json={**approved, "packet_sha256": "older"}, headers=click).status_code == 409
+        assert client.post(url, json={**approved, "turn_id": launch.turn_id}, headers=click).status_code == 409
+        for _ in range(2):
+            response = client.post(url, json=approved, headers=click)
+            assert response.status_code == 200, response.text
+        assert client.get(validation_url).json()["validation"]["legacy_recovery"]["prepared"]
+        assert path.read_bytes() == raw
+    path.write_bytes(raw + b" ")
+    with pytest.raises(validation.CanonicalPacketConflict, match="no authenticated execution owner"):
+        start(launch)
+    path.write_bytes(raw)
+    session_id = start(launch, chat_id=root_id, turn_id=approval_id, board_id=launch.board_id)
+    packet = json.loads(path.read_bytes())
+    assert packet["launch"]["session_id"] == session_id and packet["run_status"] == "queued"
+    assert validation._artifact(directory, packet["previous_packet"]).read_bytes() == raw
+    decision = validation._read_json(validation._artifact(directory, packet["previous_packet_recovery"]))
+    assert decision["turn_id"] == approval_id and decision["packet_sha256"] == digest
 
 
 @pytest.mark.parametrize(("drift", "expected"), [
@@ -191,6 +252,13 @@ def test_local_candidate_records_untracked_bytes_only_when_scope_is_preserved(la
         monkeypatch.setattr("distr.core.db.get_session", launch.provider)
         with pytest.raises(validation.EvidenceMissing, match="matches its recorded evidence"):
             validation._g2(directory, packet)
+        independent = json.loads(json.dumps(packet))
+        independent.setdefault("checker", {}).update(session_id="mechanical-123", runs={"G1": {"file": "receipt.json"}})
+        with pytest.raises(validation.EvidenceMissing, match="matches its recorded evidence"):
+            validation._g2(directory, independent)
+        independent["proof"]["working_diff"] = {"file": "unrelated.diff", "sha256": "invalid"}
+        with pytest.raises(ValueError, match="belongs to a different packet"):
+            validation._g2(directory, independent)
         candidate_path.write_text("different bytes, same untracked path\n")
         with pytest.raises(ValueError, match="candidate path, contents or mode changed"):
             validation._g2(directory, packet)
@@ -198,6 +266,50 @@ def test_local_candidate_records_untracked_bytes_only_when_scope_is_preserved(la
         with pytest.raises(validation.EvidenceMissing, match="unreachable or has changed"):
             validation._g2(directory, packet)
     assert any("distinct candidate commit" in reason for reason in packet["blockers"])
+
+
+def test_qa_move_replays_authenticated_local_candidate_and_keeps_g2_blocked(launch, monkeypatch):
+    from distr.core.kanban import closeout
+    from distr.core.mempalace.selfimprove import review_gates
+
+    worker_id = start(launch)
+    (launch.folder / "widget.py").write_text("synthetic local candidate\n")
+    launch.git_overrides[("ls-files", "--others", "--exclude-standard", "-z")] = b"new.py\0widget.py\0"
+    project_execution.complete_execution_session(worker_id, success=True)
+    directory = validation.ticket_evidence_dir(launch.ticket_id)
+    original = (directory / "validation.json").read_bytes()
+    packet = json.loads(original)
+    manifest = validation._read_json(validation._artifact(directory, packet["proof"]["working_candidate"]))
+
+    monkeypatch.setattr("distr.core.db.get_session", launch.provider)
+    monkeypatch.setattr(closeout, "get_session", launch.provider)
+    for name in ("_check_trusted_launch", "_check_source_turn", "_check_launch", "_g1"):
+        monkeypatch.setattr(validation, name, lambda *_args: None)
+    monkeypatch.setattr(review_gates, "_script", lambda *_args, **_kwargs: "pass")
+    invocations = []
+
+    def run(repo, commit, command, _root, _temp, _deadline, environment, kind, *, working_files):
+        invocations.append((repo, commit, command, environment, kind, working_files))
+        return {"command": command, "result": "pass", "exit_code": 0,
+                "completed_at_utc": "2026-12-03T10:00:00+00:00"}
+
+    monkeypatch.setattr(review_gates, "_run_archived", run)
+    readiness = validation.inspect_ticket_validation(launch.ticket_id, board_id=launch.board_id,
+                                                     project_id=launch.project_id)
+    assert readiness["stopped_at"] == "G2" and readiness["local_candidate_replay"] is True
+    with pytest.raises(validation.ValidationBlocked, match="independent local criteria returned pass"):
+        validation.require_validation_lane(launch.ticket_id, "QA", previous_lane="In Progress",
+                                           board_id=launch.board_id, project_id=launch.project_id)
+    assert invocations == [(str(launch.folder.resolve()), packet["base_commit"], "check widget",
+                            "dev", "dev", manifest["files"])]
+    with launch.provider() as db:
+        evidence = db.query(ProjectExecutionSession).filter_by(route_type="validation_mechanical").one()
+        assert evidence.status == "blocked"
+        receipt = json.loads(evidence.output_packet)
+        assert receipt["gates"] == {"G1": "pass", "G2": "blocked"}
+        assert receipt["criteria"]["1"]["candidate_manifest_sha256"] == packet["proof"]["working_candidate"]["sha256"]
+        assert receipt["criteria"]["1"]["result"] == "pass"
+    assert (directory / "validation.json").read_bytes() == original
 
 
 def test_human_packet_edit_blocks_later_targeted_runtime_updates(launch):
@@ -248,10 +360,11 @@ def test_new_run_preserves_a_human_amended_prior_packet(launch):
     packet["human_amendment"] = "Do not replace this reviewed packet"
     amended = json.dumps(packet).encode()
     path.write_bytes(amended)
-    second = start(launch)
+    with pytest.raises(ValueError, match="existing validation packet differs from its recorded execution"):
+        start(launch)
     assert path.read_bytes() == amended
     with launch.provider() as db:
-        assert "canonical_packet" not in json.loads(db.get(ProjectExecutionSession, second).input_packet)
+        assert db.query(ProjectExecutionSession).count() == 1
 
 
 @pytest.mark.parametrize("matching_candidate", [True, False])

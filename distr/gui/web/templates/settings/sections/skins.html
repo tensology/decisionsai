@@ -181,13 +181,13 @@
 
         <!-- Skin Detail Panel (shown when a skin is clicked) -->
         <div id="skin_detail_panel" class="border border-[#565869] rounded-lg p-6 bg-[#1a1f3a] hidden min-h-[340px]">
-            <div class="skin-editor-toolbar mb-4 flex flex-wrap items-center gap-3 sm:flex-nowrap">
+            <div class="skin-editor-toolbar mb-4 flex flex-wrap items-center gap-3">
                 <!-- Size callout: the primary control, in its own block -->
-                <div class="skin-toolbar-callout flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-[#565869] bg-[#0d1117] px-4 py-2">
+                <div class="skin-toolbar-callout skin-toolbar-callout--oracle flex flex-1 items-center gap-3 rounded-lg border border-[#565869] bg-[#0d1117] px-4 py-2">
                     <label for="skins_oracle_size" class="text-sm font-medium text-[#ececf1] whitespace-nowrap">Size</label>
-                    <input type="range" id="skins_oracle_size" min="4" max="16" value="9" step="1"
+                    <input type="range" id="skins_oracle_size" min="4" max="16" value="5" step="1"
                            class="h-1 min-w-0 flex-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
-                    <span id="skins_oracle_size_value" class="text-sm text-[#ececf1] w-12 text-right">180px</span>
+                    <span id="skins_oracle_size_value" class="text-sm text-[#ececf1] w-12 flex-shrink-0 text-right">100px</span>
                 </div>
                 <!-- Voice player callout: switch, then its own size control -->
                 <div class="skin-toolbar-callout skin-toolbar-callout--player flex flex-shrink-0 items-center gap-3 rounded-lg border border-[#565869] bg-[#0d1117] px-4 py-2">
@@ -198,10 +198,10 @@
                     </label>
                     <span class="h-5 w-px bg-[#565869]" aria-hidden="true"></span>
                     <label for="voice_player_size" class="text-sm font-medium text-[#ececf1] whitespace-nowrap">Player size</label>
-                    <input type="range" id="voice_player_size" min="180" max="760" value="300" step="20"
+                    <input type="range" id="voice_player_size" min="180" max="760" value="240" step="20"
                            aria-label="Voice player width in pixels" title="Voice player width"
                            class="voice-player-size w-28 h-1 bg-[#40414f] rounded-lg appearance-none cursor-pointer slider-thumb">
-                    <span id="voice_player_size_value" class="text-sm text-[#ececf1] w-14 text-right">300px</span>
+                    <span id="voice_player_size_value" class="text-sm text-[#ececf1] w-14 text-right">240px</span>
                     <button type="button" id="voice_player_lock" aria-pressed="true"
                             title="Locked: the player keeps the proportion you set when the avatar is resized"
                             class="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md border border-[#565869] text-[#ececf1] transition-colors hover:border-[#7a7c8c]">

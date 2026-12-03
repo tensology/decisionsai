@@ -55,6 +55,7 @@ class LiveKitAECFilter(BaseAudioFilter):
         self._far_read = None
         self._reference_delay_ms = self._clamp(reference_delay_ms)
         self._persist_delay_callback = persist_delay_callback
+        self._enabled = True
 
         self._apm = rtc.AudioProcessingModule(
             echo_cancellation=True,
@@ -101,6 +102,14 @@ class LiveKitAECFilter(BaseAudioFilter):
 
     async def process_frame(self, frame) -> None:
         pass
+
+    def set_voice_processing(self, enabled: bool) -> None:
+        if self._enabled != enabled:
+            self._far_read = None
+            self._last_reverse = np.zeros(0, dtype=np.float32)
+            self._reference_rms = 0.0
+            self._last_metrics.clear()
+        self._enabled = bool(enabled)
 
     @property
     def calibrated(self) -> bool:
@@ -177,6 +186,8 @@ class LiveKitAECFilter(BaseAudioFilter):
     # ------------------------------------------------------------------
 
     async def filter(self, audio: bytes) -> bytes:
+        if not self._enabled:
+            return audio
         # Emit the per-response summary once playback has stopped.
         if self._reverse_seen and (time.monotonic() - self._last_reverse_at) > 0.4:
             self._log_summary()

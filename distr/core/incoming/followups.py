@@ -109,16 +109,39 @@ def append_followup(chat_id, proposal, *, start_work):
     return command
 
 
-def append_ticket_followups(ticket, chat_id, project_id, *, included_in_initial_prompt=False):
-    """The polling and push paths consume the same accepted server amendments."""
-    from .proposals import _HANDOFF_LOCK, _accepted_proposal_keys, _proposal_handoff_key, _record_proposal_handoff
+def _dispatched_ticket_followups(ticket):
     rows = ticket.get('incoming_followups') or (ticket.get('source_metadata') or {}).get('incoming_followups') or []
     for row in rows:
         if not isinstance(row, dict) or row.get('dispatched') is not True:
             continue
         proposal_id = row.get('proposal_id', row.get('id'))
-        if type(proposal_id) is not int:
-            continue
+        if type(proposal_id) is int:
+            yield proposal_id, row
+
+
+def _require_ticket_followup_owner(proposal_id, project_id, chat_id):
+    from .proposals import _existing_proposal_thread
+
+    owner = _existing_proposal_thread({"id": f"tensology:{proposal_id}"}, project_id)
+    if owner is not None and owner != chat_id:
+        target = f"thread #{chat_id}" if chat_id is not None else "a new Decisions thread"
+        raise ValueError(
+            f"Incoming proposal #{proposal_id} already belongs to Decisions thread #{owner}. "
+            f"Tensology sent it as a follow-up to {target}."
+        )
+
+
+def require_unowned_ticket_followups(ticket, project_id):
+    """Reject conflicting amendments before the first Development prompt."""
+    for proposal_id, _ in _dispatched_ticket_followups(ticket):
+        _require_ticket_followup_owner(proposal_id, project_id, chat_id=None)
+
+
+def append_ticket_followups(ticket, chat_id, project_id, *, included_in_initial_prompt=False):
+    """The polling and push paths consume the same accepted server amendments."""
+    from .proposals import _HANDOFF_LOCK, _accepted_proposal_keys, _proposal_handoff_key, _record_proposal_handoff
+
+    for proposal_id, row in _dispatched_ticket_followups(ticket):
         evidence = list(row.get('evidence') or [])
         discussion = next((item for item in ticket.get('discussion') or []
                            if item.get('id') == row.get('discussion_message_id')), None)
@@ -134,5 +157,6 @@ def append_ticket_followups(ticket, chat_id, project_id, *, included_in_initial_
             if _proposal_handoff_key(proposal) in _accepted_proposal_keys(include_terminal=True):
                 continue
             if not included_in_initial_prompt:
+                _require_ticket_followup_owner(proposal_id, project_id, chat_id)
                 append_followup(chat_id, proposal, start_work=True)
             _record_proposal_handoff(chat_id, proposal, project_id=project_id, started=True, followup=True)

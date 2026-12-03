@@ -15,8 +15,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from distr.core.appearance_defaults import (
+    DEFAULT_ORACLE_SIZE_PX,
+    DEFAULT_PLAYER_LOCKED,
+    DEFAULT_PLAYER_PROPORTION,
+    DEFAULT_PLAYER_WIDTH_PX,
+)
 from distr.gui.player import (
-    DEFAULT_PROPORTION,
     MAX_PILL_PX,
     MIN_PILL_PX,
     pill_width_for_avatar,
@@ -51,10 +56,10 @@ def _save(settings: dict) -> None:
 def player_prefs(settings: dict | None = None) -> dict:
     """Current player-size preferences plus the width they imply."""
     data = settings if settings is not None else _load()
-    avatar_px = int(data.get("sphere_size", 180) or 180)
-    proportion = float(data.get("voice_player_proportion", DEFAULT_PROPORTION) or DEFAULT_PROPORTION)
-    fixed_px = int(data.get("voice_player_px", 0) or 0)
-    locked = bool(data.get("voice_player_locked", True))
+    avatar_px = int(data.get("sphere_size") or DEFAULT_ORACLE_SIZE_PX)
+    proportion = float(data.get("voice_player_proportion") or DEFAULT_PLAYER_PROPORTION)
+    fixed_px = int(data.get("voice_player_px", DEFAULT_PLAYER_WIDTH_PX) or 0)
+    locked = bool(data.get("voice_player_locked", DEFAULT_PLAYER_LOCKED))
     width = pill_width_for_avatar(avatar_px, proportion, locked, fixed_px)
     return {
         "proportion": proportion,
@@ -185,12 +190,26 @@ def player_style() -> str:
         return DEFAULT_STYLE_KEY
 
 
-def set_player_style(key: str) -> str:
-    """Remember the visualisation the user clicked on."""
+def set_player_style(key: str, rotating: bool | None = None) -> str:
+    """Remember the visualisation, and whether it is the rotation or a fixed look.
+
+    The rotation and a *pinned* rotation-style look are different states with the
+    same style key, so the mode is stored alongside the key.
+    """
     settings = _load()
     settings["voice_player_style"] = str(key or DEFAULT_STYLE_KEY)
+    if rotating is not None:
+        settings["voice_player_rotation"] = bool(rotating)
     _save(settings)
     return settings["voice_player_style"]
+
+
+def player_rotation() -> bool:
+    """True when the pill should run the rotating cycle rather than a fixed look."""
+    try:
+        return bool(_load().get("voice_player_rotation", True))
+    except Exception:
+        return True
 
 
 # ---------------------------------------------------------------------------

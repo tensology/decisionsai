@@ -1,4 +1,4 @@
-"""Native macOS VoiceProcessingIO full-duplex audio transport for Pipecat.
+"""Native macOS full-duplex audio with a live standard/VoiceProcessingIO swap.
 
 Runs Apple's CoreAudio ``kAudioUnitSubType_VoiceProcessingIO`` AudioUnit inside
 an isolated native helper subprocess (``macos_vpio_helper``).  Apple's OS DSP
@@ -10,14 +10,15 @@ keeping Pipecat as the pipeline and isolating CoreAudio from the Python GIL.
 Protocol (little-endian framing over stdin/stdout):
     Header: [uint8 type][uint32_le payload_len]
     stdout -> Python:
-        0x01 MIC   : 16 kHz mono int16 PCM (640 bytes = 20 ms)
+        0x01 MIC   : 48 kHz mono int16 PCM (1920 bytes = 20 ms)
         0x02 READY : UTF-8 JSON readiness metadata
         0x03 STATS : 3 x float32 LE [buffered_ms, in_rms, out_rms]
     Python -> stdin:
-        0x01 SPK   : 16 kHz mono int16 PCM
+        0x01 SPK   : 48 kHz mono int16 PCM
         0x02 FLUSH : len=0, drop queued speaker audio immediately (< 1 ms)
         0x03 VOL   : float32 LE volume in [0.0, 1.0]
         0x04 QUIT  : len=0, clean shutdown
+        0x05 VOICE_PROCESSING : one byte, 1 uses Apple VoiceProcessingIO, 0 uses standard audio
 """
 
 from __future__ import annotations
@@ -67,7 +68,7 @@ except Exception:  # pragma: no cover
         VADState = None
     VADParams = None
 
-VPIO_SAMPLE_RATE = 16000
+VPIO_SAMPLE_RATE = 48000
 _MSG_AUDIO = 0x01
 _MSG_READY = 0x02
 _MSG_FLUSH = 0x02
@@ -672,6 +673,8 @@ class MacOsVpioAudioTransport:
 
     async def _spawn_helper_locked(self):
         args = [self._helper_bin]
+        if self._voice_processing:
+            args.append("--voice-processing")
         if self._input_device_name and self._input_device_name.lower() != "system default":
             args.extend(["--input-device", self._input_device_name])
         if self._output_device_name and self._output_device_name.lower() != "system default":
@@ -703,7 +706,11 @@ class MacOsVpioAudioTransport:
                 line = await stream.readline()
                 if not line:
                     break
-                logger.debug("macOS VPIO helper stderr: %s", line.decode("utf-8", "replace").rstrip())
+                message = line.decode("utf-8", "replace").rstrip()
+                if message.startswith("vpio_helper: AEC "):
+                    logger.info("%s", message)
+                else:
+                    logger.debug("macOS VPIO helper stderr: %s", message)
         except Exception:
             pass
 
@@ -760,12 +767,7 @@ class MacOsVpioAudioTransport:
         self._write_packet_sync(_MSG_VOL, struct.pack("<f", float(volume)))
 
     def set_voice_processing(self, enabled: bool) -> None:
-        """Enable/disable Apple voice processing (AEC + Voice Isolation).
-
-        Continuous mode needs it; PTT does not, and it changes the output path,
-        so the helper starts bypassed and the app turns it on only while
-        hands-free is active.
-        """
+        """Hot-swap both capture and playback, keeping the target for restarts."""
         self._voice_processing = bool(enabled)
         self._write_packet_sync(_MSG_VOICE_PROCESSING, bytes([1 if enabled else 0]))
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import os
 import threading
 import logging
@@ -41,6 +42,8 @@ logger = logging.getLogger(__name__)
 def _create_native_execution_session(request: TurnRequest) -> int | None:
     if request.metadata.get("source") != "development":
         return None
+    from distr.core.kanban.validation import CanonicalPacketConflict
+
     try:
         from distr.core.kanban.project_execution import create_execution_session
         from distr.core.workflow.run_limits import run_limits_for_scope
@@ -73,6 +76,8 @@ def _create_native_execution_session(request: TurnRequest) -> int | None:
                    if request.metadata.get("pmc_preflight") else {}),
             },
         )
+    except CanonicalPacketConflict:
+        raise
     except Exception:
         logger.debug("Could not create native execution session", exc_info=True)
         return None
@@ -165,11 +170,24 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
             if pmc_preflight is None:
                 with get_session() as db:
                     pmc_preflight = ticket_preflight(db, request.scope.ticket_id, request.scope.project_folder)
-            import copy
-            request.metadata["pmc_preflight"] = copy.deepcopy(pmc_preflight)
             from distr.core.workflow.run_limits import run_limits_for_scope
             native_iterations = run_limits_for_scope(chat_id=request.scope.chat_id, ticket_id=request.scope.ticket_id,
                                                      run_id=request.metadata.get("run_id")).tool_rounds
+
+        tools = ProjectToolExecutor(
+            str(execution_root(request.metadata.get("pmc_source_root") or request.scope.project_folder, pmc_preflight))
+            if pmc_preflight else request.scope.project_folder,
+            read_only=request.autonomy_level == "plan",
+            attachments=list(request.metadata.get("attachments") or []),
+            automation_id=str(request.metadata.get("automation_id") or ""),
+            automation_thread_id=request.scope.chat_id,
+            automation_turn_id=request.scope.turn_id,
+            untrusted_external=bool(request.metadata.get("untrusted_external_input")),
+            pmc_preflight=deepcopy(pmc_preflight),
+        )
+        if tools.pmc_preflight is not None:
+            # The executor updates its file hashes after edits. Keep the verified launch snapshot.
+            request.metadata["pmc_preflight"] = deepcopy(tools.pmc_preflight)
 
         return NativeTurnRuntime(
             max_iterations=native_iterations,
@@ -179,17 +197,7 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
                 settings=load_settings_from_db(),
                 reasoning_effort=str(request.route.adapter_options.get("reasoning_effort") or ""),
             ),
-            tools=ProjectToolExecutor(
-                str(execution_root(request.metadata.get("pmc_source_root") or request.scope.project_folder, pmc_preflight))
-                if pmc_preflight else request.scope.project_folder,
-                read_only=request.autonomy_level == "plan",
-                attachments=list(request.metadata.get("attachments") or []),
-                automation_id=str(request.metadata.get("automation_id") or ""),
-                automation_thread_id=request.scope.chat_id,
-                automation_turn_id=request.scope.turn_id,
-                untrusted_external=bool(request.metadata.get("untrusted_external_input")),
-                pmc_preflight=pmc_preflight,
-            ),
+            tools=tools,
         )
     raise ValueError(f"Unknown Decisions turn runtime: {runtime_id}")
 
@@ -392,7 +400,13 @@ async def execute_turn(
             completed = RecoveryJournal.load(
                 resume_session_id, scope=request.scope, turn_id=request.metadata.get("resume_turn_id"),
             ) if resume_session_id else {}
-            execution_session_id = _create_native_execution_session(request)
+            from distr.core.kanban.validation import CanonicalPacketConflict
+
+            try:
+                execution_session_id = _create_native_execution_session(request)
+            except CanonicalPacketConflict as exc:
+                return TurnResult(False, selected, request.route.backend_id, request.route.model,
+                                  error=str(exc), status="blocked")
             from distr.core.kanban.canonical_launch import worker_contract_context
             captured_context = worker_contract_context(execution_session_id) if execution_session_id else ""
             request = replace(request, metadata={**request.metadata, "canonical_contract_context": captured_context})

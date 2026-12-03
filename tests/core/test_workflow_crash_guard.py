@@ -480,6 +480,42 @@ def test_controlled_restart_fault_targets_only_explicit_qualification_run(monkey
         ]
 
 
+def test_missing_working_directory_preserves_failure_in_run_receipt(
+    monkeypatch, tmp_path, dispatch_run,
+):
+    from distr.core.db.workflow import AutoWorkflowStepResult
+    from distr.core.workflow import dispatcher as workflow_dispatcher
+
+    workflow_id, step_id, run_id = dispatch_run("running")
+    missing = tmp_path / "missing-monitor-directory"
+    monkeypatch.setattr(workflow_dispatcher, "record_workflow_chat_event", Mock())
+    monkeypatch.setattr(workflow_dispatcher, "emit_step_activity", Mock())
+    dispatcher = StepDispatcher()
+    dispatcher._load_step = Mock(return_value={
+        "id": step_id,
+        "name": "Worker",
+        "workflow_id": workflow_id,
+        "position": 0,
+        "action_type": "run_command",
+        "config": {"command": "echo should not execute", "working_directory": str(missing)},
+    })
+    dispatcher._set_run_phase = Mock()
+    dispatcher._validate_before_dispatch = Mock(return_value=[])
+    dispatcher._execute = Mock()
+
+    result = dispatcher.run_in_workflow(step_id, run_id)
+
+    dispatcher._execute.assert_not_called()
+    assert str(missing) in result["error"]
+    with workflow_dispatcher.get_session() as db:
+        recorded = db.query(AutoWorkflowStepResult).filter_by(run_id=run_id, step_id=step_id).one()
+        assert recorded.status == "failed"
+        assert str(missing) in recorded.agent_response
+    receipt, *_ = workflow_dispatcher._record_terminal_receipt(run_id, workflow_id, "failed")
+    assert receipt["completed_step_count"] == 0
+    assert str(missing) in receipt["steps_summary"][0]["result"]
+
+
 def test_unexpected_backend_exception_becomes_failed_step_result(monkeypatch, dispatch_run):
     workflow_id, step_id, run_id = dispatch_run("running")
     monkeypatch.setattr("distr.core.workflow.dispatcher.build_step_preflight", lambda *_args, **_kwargs: {"ok": True, "summary": "ready"})

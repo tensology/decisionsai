@@ -166,7 +166,7 @@ def test_completed_successor_prevents_replay_after_queue_changes(tmp_path, monke
 
 @pytest.mark.parametrize("tied_positions", [False, True])
 @pytest.mark.parametrize("change_project_before_hydration", [False, True])
-def test_implicit_queue_skips_completed_and_cancelled_tickets(
+def test_implicit_queue_skips_completed_cancelled_and_merged_tickets(
     tmp_path, monkeypatch, tied_positions, change_project_before_hydration,
 ):
     from sqlalchemy import create_engine
@@ -195,11 +195,12 @@ def test_implicit_queue_skips_completed_and_cancelled_tickets(
                          workflow_queue_position=0 if tied_positions else index, workflow_status=status)
             for index, (target_lane, status) in enumerate([
                 (lane, "completed"), (lane, "completed"), (lane, "cancelled"),
-                (complete_lane, None), (lane, None),
+                (complete_lane, None), (lane, None), (lane, None),
             ])
         ]
         db.add_all(tickets)
         db.flush()
+        tickets[-2].merged_into_ticket_id = tickets[0].id
         run = AutoWorkflowRun(workflow_id=workflow.id, ticket_id=tickets[0].id,
                               board_id=board.id, status="completed")
         db.add(run)
@@ -235,6 +236,11 @@ def test_implicit_queue_skips_completed_and_cancelled_tickets(
 
     dispatch.assert_called_once()
     assert dispatch.call_args.kwargs["ticket_id"] == tickets[-1].id
+    archived = dispatcher.start_workflow_run(
+        workflow.id, ticket_id=tickets[-2].id, board_id=board.id,
+        run_metadata={"source_type": "workflow_queue", "auto_queued_from_run_id": run.id},
+    )
+    assert "merged into another ticket" in archived["error"]
     with sessions.begin() as db:
         selected_ticket = db.get(KanbanTicket, tickets[-1].id)
         if tied_positions:
@@ -347,7 +353,7 @@ def test_stale_implicit_queue_selection_cannot_launch(tmp_path, monkeypatch, cha
     engine.dispose()
 
 
-@pytest.mark.parametrize("change", ["board", "project", "workflow", "completed", "cancelled", "done-lane",
+@pytest.mark.parametrize("change", ["board", "project", "workflow", "completed", "cancelled", "done-lane", "merged",
                                      "during-preparation", "completed-during-preparation", None])
 def test_explicit_group_successor_keeps_selection_scope(tmp_path, monkeypatch, change):
     from sqlalchemy import create_engine
@@ -417,6 +423,8 @@ def test_explicit_group_successor_keeps_selection_scope(tmp_path, monkeypatch, c
             ticket.workflow_status = change
         elif change == "done-lane":
             ticket.lane_id = done_lane.id
+        elif change == "merged":
+            ticket.merged_into_ticket_id = first.id
     dispatch.reset_mock()
     late = change in ("during-preparation", "completed-during-preparation")
     if late:
@@ -454,6 +462,8 @@ def test_explicit_group_successor_keeps_selection_scope(tmp_path, monkeypatch, c
         assert dispatch.call_args.kwargs["board_id"] == second_board.id
         assert dispatch.call_args.kwargs["run_metadata"]["project_id"] == str(second_project.id)
     worker.assert_not_called()
+    if change == "merged":
+        assert "merged" in audit.call_args.kwargs["reason"]
     if change in ("completed", "cancelled", "done-lane", "completed-during-preparation"):
         assert "finished or been cancelled" in audit.call_args.kwargs["reason"]
         if change == "done-lane":

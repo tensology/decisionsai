@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -51,6 +52,43 @@ def test_pmc_ticket_with_legacy_notes_reports_missing_preflight(preflight, notes
     db = SimpleNamespace(get=lambda *args: SimpleNamespace(context_notes=notes))
     with pytest.raises(ValueError, match="PMC preflight missing"):
         contract.ticket_preflight(db, 12, preflight[0])
+
+
+@pytest.mark.parametrize("allowed_paths,accepted", [
+    (["frontend/page.txt"], True),
+    (["frontend/"], True),
+    (["frontend/*.txt"], True),
+    (["front/"], False),
+    ([], False),
+    ("frontend/", False),
+    (None, False),
+])
+def test_pmc_ticket_enforces_contract_paths_before_hashing(preflight, allowed_paths, accepted):
+    root, record = preflight
+    (root / "frontend").mkdir()
+    (root / "page.txt").rename(root / "frontend/page.txt")
+    record["files"][0]["path"] = "frontend/page.txt"
+    if not accepted:
+        record["files"][0]["sha256"] = "wrong hash"
+    notes = json.dumps({"pmc_preflight": record, "contract": {"allowed_paths": allowed_paths}})
+    db = SimpleNamespace(get=lambda *args: SimpleNamespace(context_notes=notes))
+    if accepted:
+        assert contract.ticket_preflight(db, 12, root)["files"][0]["path"] == "frontend/page.txt"
+    else:
+        with pytest.raises(ValueError, match="outside the ticket's allowed paths"):
+            contract.ticket_preflight(db, 12, root)
+
+
+def test_pmc_edit_refuses_receipt_redirected_after_preflight(preflight):
+    root, record = preflight
+    tools = ProjectToolExecutor(str(root), pmc_preflight=record)
+    original = root / "page.txt"
+    redirected = root / "other.txt"
+    original.rename(redirected)
+    original.symlink_to(redirected)
+    result = asyncio.run(tools.execute("replace_text", {"path": "page.txt", "old_text": "before", "new_text": "lost"}))
+    assert result.status == "error" and "missing file preflight" in result.error
+    assert redirected.read_text() == "before"
 
 
 def test_pmc_clean_tracked_base_is_backup(preflight):

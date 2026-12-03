@@ -653,12 +653,16 @@ def _apply_mode_vad_params(session):
 def _cmd_set_hands_free(session, params):
     enabled = params.get('enabled', False)
     llm = getattr(session, 'llm_service', None)
+    settings = getattr(session, 'settings', None)
     if params.get('dictation'):
         # The worker may already have finished dictation or started another one
         # by the time the temporary mode event returns from the GUI process.
         if llm is None or llm._is_hands_free != enabled:
             return
     elif llm is not None and getattr(llm, '_is_dictating', False) is True:
+        if getattr(llm, '_hands_free_before_dictation', False) != enabled and settings is not None:
+            settings['voice_processing_mode'] = 'auto'
+            _set_voice_processing(session, bool(session.is_hands_free))
         llm._hands_free_before_dictation = enabled
         return
 
@@ -681,21 +685,61 @@ def _cmd_set_hands_free(session, params):
         session.s2s_service.set_hands_free(enabled)
     _apply_mode_vad_params(session)
     _sync_audio_input_power(session, "set_hands_free")
-    # Apple voice processing (AEC + Voice Isolation) is only needed for
-    # continuous mode; PTT leaves the output path untouched.
-    _set_voice_processing(session, enabled)
+    if old_value != enabled and not params.get('dictation') and settings is not None:
+        settings['voice_processing_mode'] = 'auto'
+    _set_voice_processing(session, _effective_voice_processing(session, enabled))
     session.logger.debug("All services updated - audio input power synced to active voice mode")
+
+
+def _effective_voice_processing(session, hands_free: bool) -> bool:
+    from distr.core.audio.voice_processing import voice_processing_enabled
+
+    mode = (getattr(session, 'settings', None) or {}).get('voice_processing_mode', 'auto')
+    return voice_processing_enabled(hands_free, mode)
+
+
+def _cmd_set_voice_processing(session, params):
+    """Apply the AEC override for the current listening mode."""
+    params = params or {}
+    if 'mode' in params:
+        mode = str(params.get('mode') or 'auto').lower()
+    elif 'enabled' in params:
+        mode = 'on' if params.get('enabled') else 'off'
+    else:
+        mode = 'auto'
+    if mode not in ('auto', 'on', 'off'):
+        mode = 'auto'
+    try:
+        if session.settings is not None:
+            session.settings['voice_processing_mode'] = mode
+    except Exception:
+        pass
+    hands_free = bool(getattr(session, 'is_hands_free', False))
+    effective = _effective_voice_processing(session, hands_free)
+    session.logger.warning(
+        "AEC switch: mode=%s (hands_free=%s) -> audio processing %s",
+        mode, hands_free, "ON" if effective else "OFF",
+    )
+    _set_voice_processing(session, effective)
 
 
 def _set_voice_processing(session, enabled: bool) -> None:
     transport = getattr(session, "transport", None)
     if transport is None or not hasattr(transport, "set_voice_processing"):
         return
-    try:
-        transport.set_voice_processing(bool(enabled))
-        session.logger.info("Voice processing (AEC/Voice Isolation) %s", "on" if enabled else "off")
-    except Exception:
-        session.logger.debug("Could not toggle voice processing", exc_info=True)
+    def apply():
+        try:
+            transport.set_voice_processing(bool(enabled))
+        except Exception:
+            session.logger.warning("Could not toggle voice processing", exc_info=True)
+
+    # Commands run on a worker thread. The VPIO subprocess pipe is owned by
+    # the audio event loop and must be written on that loop.
+    loop = getattr(session, "_main_loop", None)
+    if loop is not None and loop.is_running():
+        loop.call_soon_threadsafe(apply)
+    else:
+        apply()
 
 
 def _cmd_resume_after_wake(session, params):
@@ -2212,6 +2256,7 @@ _COMMAND_MAP = {
     # Mode
     'set_listening': _cmd_set_listening,
     'set_hands_free': _cmd_set_hands_free,
+    'set_voice_processing': _cmd_set_voice_processing,
     'resume_after_wake': _cmd_resume_after_wake,
     'set_dictating': _cmd_set_dictating,
     'set_speaker_enabled': _cmd_set_speaker_enabled,

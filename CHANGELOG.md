@@ -17,6 +17,27 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 
 ## [Unreleased]
 
+## [2.9.7] - 2026-12-03
+
+### Added
+
+- Added an **Echo Cancellation (AEC)** switch below **Hands-Free Mode** in the Oracle and tray menus. The switch overrides the current listening mode.
+- The Mailshot connector can move one identified email to the recoverable Bin and confirms the move through Mailshot before reporting success.
+- Development can prepare fresh validation for a legacy ticket when its original evidence is missing and link reviewers to the execution thread.
+
+### Changed
+
+- New installations start with the Oracle at 100 px and the voice player's width set to 2.4 times the Oracle size. The ratio starts locked so the player scales with the Oracle. The player shows live voice activity and remembers the selected visualisation.
+- On macOS, switching to push-to-talk selects standard audio. Switching to continuous mode selects Apple voice processing. Both microphone capture and speaker playback switch live, including during a spoken reply.
+- Ticket dispatch checks the selected backend and model against saved execution qualification before launching work. Workflow validation and closeout preserve evidence for the ticket under review.
+
+### Fixed
+
+- Starting text-to-speech keeps the current audio path selected. The desktop also streams Fish Audio replies with improved sentence handling.
+- Email deletion requests no longer fall through to keyboard editing. The Mailshot connector surfaces permission errors and fails if the target move is unconfirmed.
+- Incoming follow-ups stay attached to the owning ticket thread, and finished workflows update their linked automation history.
+- Automation schedules are easier to edit on narrow screens.
+
 ## [2.9.6] - 2026-11-24
 
 ### New Features

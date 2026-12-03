@@ -843,6 +843,27 @@ def test_native_service_persists_direct_execution_identity_and_events(monkeypatc
     assert result.evidence["canonical_evidence"] == {"criteria": {}}
 
 
+def test_native_service_stops_before_worker_for_validation_packet_conflict(monkeypatch, native_service_store):
+    from distr.core.kanban.validation import CanonicalPacketConflict
+
+    issue = "The existing validation packet has no authenticated execution owner."
+
+    def refuse(_request):
+        raise CanonicalPacketConflict(issue)
+
+    class NativeWorker:
+        async def execute(self, **_kwargs):
+            pytest.fail("A worker must not execute after a packet conflict.")
+
+    monkeypatch.setattr(turn_service, "select_turn_runtime_id", lambda request, runtime_id="": "native")
+    monkeypatch.setattr(turn_service, "get_turn_runtime", lambda runtime_id, request=None: NativeWorker())
+    monkeypatch.setattr(turn_service, "_create_native_execution_session", refuse)
+    request = replace(_request(), metadata={"source": "development"})
+    result = asyncio.run(turn_service.execute_turn(request))
+    assert not result.success and result.status == "blocked"
+    assert result.error == issue and result.execution_session_id is None
+
+
 def test_native_provider_failure_before_mutation_uses_cli_fallback(monkeypatch, native_service_store):
     events = []
 

@@ -2,8 +2,9 @@
 var _skinsList = [];
 var _selectedSkin = null;
 var _loadedSkin = null;
-var _loadedSkinScale = 9;
-var _selectedSkinScale = 9;
+var _defaultSkinScale = 5;
+var _loadedSkinScale = _defaultSkinScale;
+var _selectedSkinScale = _defaultSkinScale;
 var _editingSkin = null;
 var _editingSkinConfig = null;
 var _skinFiles = [];
@@ -187,8 +188,8 @@ async function loadSkinsSettings() {
         }
         _selectedSkin = data.selected_skin || 'oracle';
         _loadedSkin = data.selected_skin || 'oracle';
-        var rawSize = data.sphere_size !== undefined ? data.sphere_size : 180;
-        var scale = rawSize > 16 ? Math.max(4, Math.min(16, Math.round(rawSize / 20))) : Math.max(4, Math.min(16, parseInt(rawSize, 10) || 9));
+        var rawSize = data.sphere_size ?? _defaultSkinScale * 20;
+        var scale = rawSize > 16 ? Math.max(4, Math.min(16, Math.round(rawSize / 20))) : Math.max(4, Math.min(16, parseInt(rawSize, 10) || _defaultSkinScale));
         _loadedSkinScale = scale;
         _selectedSkinScale = scale;
         var slider = document.getElementById('skins_oracle_size');
@@ -1045,14 +1046,14 @@ function _stagedAvatarPx() {
     // the size being edited, not the one still saved.
     var el = document.getElementById('skins_oracle_size');
     var scale = el ? parseInt(el.value, 10) : NaN;
-    if (!scale || isNaN(scale)) scale = 9;
+    if (!scale || isNaN(scale)) scale = _defaultSkinScale;
     return scale * 20;
 }
 
 function _visiblePlayerPx(prefs) {
     var px = prefs.player_px || 300;
     if (prefs.locked) {
-        px = Math.round((prefs.proportion || 1.9) * _stagedAvatarPx());
+        px = Math.round(prefs.proportion * _stagedAvatarPx());
         px = Math.max(180, Math.min(760, px));
     }
     return px;

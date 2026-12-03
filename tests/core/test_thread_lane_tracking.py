@@ -16,6 +16,7 @@ from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, KanbanTi
 from distr.core.db.time import utc_now_naive
 from distr.core.db.workflow import DevelopmentCommand, DevelopmentWorkItem
 from distr.core.kanban import thread_lane_tracking as tracking
+from distr.core.kanban.validation import require_validation_lane
 
 
 @pytest.fixture()
@@ -304,7 +305,110 @@ def test_project_cli_session_does_not_start_canonical_timer_before_worker(db, mo
     assert _lane_of(session, ticket) == "Backlog"
 
 
-@pytest.mark.parametrize("outcome", ["failed", "needs_approval", "handoff", "exception", "exception_after_start"])
+@pytest.mark.parametrize("model_override", [None, "fixture-model"])
+def test_direct_cli_rejects_unavailable_route_before_dispatch(db, monkeypatch, model_override):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.projects import Project
+    from distr.core.db.workflow import AutoWorkflowRun
+    from distr.core.project_cli_backends.base import BackendTaskResult
+    from distr.core.qualification import CertificationStatus
+    from distr.gui.web.routes import kanban
+
+    session, provider, _published = db
+    session.add(Project(id=7, name="Pizza House", folder_location="/tmp"))
+    _board_row, lanes = _board(session)
+    chat, ticket = _thread(
+        session, lanes["Backlog"],
+        context_notes='{"contract":{"defect":true,"visual":false,"high_risk":false,"read_only":false}}',
+    )
+    monkeypatch.setattr(kanban, "get_session", provider)
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.ensure_ticket_work_thread", lambda _: chat.id)
+    monkeypatch.setattr("distr.core.kanban.ticket_cli_memory.enrich_kanban_ticket_cli_instruction",
+                        lambda *_args, **kwargs: kwargs["base_instruction"])
+    monkeypatch.setattr("distr.core.planning.prerequisites.require_plan_prerequisites", lambda *_args, **_: None)
+    monkeypatch.setattr("distr.core.orchestrator_routing.resolve_execution_route", lambda **_: SimpleNamespace(
+        to_route_dict=lambda: {"backend": "pi", "model_provider": "fixture-provider", "model": "fixture-model"},
+    ))
+    monkeypatch.setattr("distr.core.qualification.ProviderCertificationStore", lambda: SimpleNamespace(
+        blocking_unavailable=lambda *args: SimpleNamespace(status=CertificationStatus.UNAVAILABLE),
+    ))
+
+    worker_calls = []
+
+    async def no_worker(*_args, **_kwargs):
+        worker_calls.append(True)
+        return BackendTaskResult(False, "pi", "fixture", error="Unexpected launch.")
+
+    monkeypatch.setattr("distr.core.project_cli_backends.registry.run_project_task", no_worker)
+    app = FastAPI()
+    app.include_router(kanban.create_routes())
+    with TestClient(app) as client:
+        response = client.post(f"/tickets/tickets/{ticket.id}/send-to-cli", json={
+            "instruction": "Fixture", "model": model_override,
+        })
+
+    assert response.status_code == 409, response.text
+    assert worker_calls == []
+    assert response.json()["status"] == "blocked"
+    assert "fixture-provider/fixture-model" in response.json()["detail"]
+    with provider() as check:
+        assert check.query(AutoWorkflowRun).count() == 0
+        assert check.query(ProjectExecutionSession).count() == 0
+    assert _lane_of(session, ticket) == "Backlog"
+
+
+@pytest.mark.parametrize("requested_model,expected_model", [(None, "auto"), ("gpt-5.4", "gpt-5.4")])
+def test_direct_cli_backend_override_does_not_inherit_unrelated_model(db, monkeypatch, requested_model, expected_model):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from distr.core.db.projects import Project
+    from distr.core.project_cli_backends.base import BackendTaskResult
+    from distr.gui.web.routes import kanban
+
+    session, provider, _published = db
+    session.add(Project(id=7, name="Pizza House", folder_location="/tmp", coding_backend_model="pi-project-model"))
+    _board_row, lanes = _board(session)
+    chat, ticket = _thread(session, lanes["Backlog"],
+                           context_notes='{"contract":{"defect":true,"visual":false,"high_risk":false,"read_only":false}}')
+    monkeypatch.setattr(kanban, "get_session", provider)
+    monkeypatch.setattr("distr.core.planning.prerequisites.require_plan_prerequisites", lambda *_args, **_: None)
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.ensure_ticket_work_thread", lambda _: chat.id)
+    monkeypatch.setattr("distr.core.kanban.ticket_cli_memory.enrich_kanban_ticket_cli_instruction",
+                        lambda *_args, **kwargs: kwargs["base_instruction"])
+    monkeypatch.setattr("distr.core.orchestrator_routing.resolve_execution_route", lambda **_: SimpleNamespace(
+        to_route_dict=lambda: {"backend": "pi", "model_provider": "openrouter", "model": "vendor/pi-model"},
+    ))
+    monkeypatch.setattr("distr.core.orchestrator_routing.saved_project_execution_blocker", lambda *_: "")
+    worker_args = []
+
+    async def inspect_worker(*_args, **kwargs):
+        worker_args.append(kwargs)
+        return BackendTaskResult(True, "codex", "fixture", waits_for_human=True)
+
+    monkeypatch.setattr("distr.core.project_cli_backends.registry.run_project_task", inspect_worker)
+    app = FastAPI()
+    app.include_router(kanban.create_routes())
+    with TestClient(app) as client:
+        response = client.post(f"/tickets/tickets/{ticket.id}/send-to-cli", json={
+            "instruction": "Fixture", "backend_id": "codex", "model": requested_model,
+        })
+
+    assert response.status_code == 200, response.text
+    sent, = worker_args
+    assert sent["backend_id_override"] == "codex"
+    assert sent["model_override"] == expected_model
+    assert sent["adapter_options"]["model_provider"] == "openai"
+
+
+@pytest.mark.parametrize("outcome", ["failed", "needs_approval", "handoff", "exception", "exception_after_start", "packet_conflict"])
 def test_direct_cli_nonterminal_or_failed_outcome_does_not_advance_ticket(db, monkeypatch, outcome):
     import json
     from types import SimpleNamespace
@@ -315,6 +419,7 @@ def test_direct_cli_nonterminal_or_failed_outcome_does_not_advance_ticket(db, mo
     from distr.core.db.kanban import ProjectExecutionSession
     from distr.core.db.projects import Project
     from distr.core.db.workflow import AutoWorkflowRun, AutoWorkflowStep
+    from distr.core.kanban.validation import CanonicalPacketConflict
     from distr.core.project_cli_backends.base import BackendTaskResult
     from distr.gui.web.routes import kanban
 
@@ -341,6 +446,8 @@ def test_direct_cli_nonterminal_or_failed_outcome_does_not_advance_ticket(db, mo
                 execution.commit()
         if outcome in {"exception", "exception_after_start"}:
             raise RuntimeError(issue)
+        if outcome == "packet_conflict":
+            raise CanonicalPacketConflict(issue)
         return BackendTaskResult(
             False, "pi", "fixture", output=issue if outcome == "needs_approval" else "",
             error=issue if outcome == "failed" else "", waits_for_human=outcome == "needs_approval",
@@ -362,10 +469,12 @@ def test_direct_cli_nonterminal_or_failed_outcome_does_not_advance_ticket(db, mo
     with TestClient(app) as client:
         response = client.post(f"/tickets/tickets/{ticket_id}/send-to-cli", json={"instruction": "Fixture"})
 
-    assert response.status_code == (500 if outcome.startswith("exception") else 200)
+    expected_http = {"exception": 500, "exception_after_start": 500, "packet_conflict": 409}
+    assert response.status_code == expected_http.get(outcome, 200)
     payload = response.json()
     assert payload["success"] is (outcome == "handoff")
-    assert payload["status"] == ("needs_input" if outcome in {"needs_approval", "handoff"} else "failed")
+    expected_status = {"needs_approval": "needs_input", "handoff": "needs_input", "packet_conflict": "blocked"}
+    assert payload["status"] == expected_status.get(outcome, "failed")
     if outcome == "handoff":
         assert "waiting for the backend handoff" in payload["message"]
         assert payload["error"] == ""
@@ -380,7 +489,7 @@ def test_direct_cli_nonterminal_or_failed_outcome_does_not_advance_ticket(db, mo
             assert run.status == step.status == "running"
             assert run.completed_at is None
         else:
-            expected = "cancelled" if outcome == "needs_approval" else "failed"
+            expected = {"needs_approval": "cancelled", "packet_conflict": "blocked"}.get(outcome, "failed")
             assert run.status == step.status == expected
             assert run.completed_at is not None
             assert json.loads(run.run_data)["terminal_warning"] == issue
@@ -388,8 +497,12 @@ def test_direct_cli_nonterminal_or_failed_outcome_does_not_advance_ticket(db, mo
     assert session.query(KanbanTicketLaneHistory).count() == 0
 
 
-@pytest.mark.parametrize("browser_request", [True, False])
-def test_direct_cli_tracks_one_worker_from_backlog_to_qa(db, monkeypatch, browser_request):
+@pytest.mark.parametrize(("browser_request", "qa_blocker"), [
+    (True, ""),
+    (False, ""),
+    (True, "G1: Implementation close-out requires a canonical evidence packet."),
+])
+def test_direct_cli_tracks_one_worker_from_backlog_to_qa(db, monkeypatch, browser_request, qa_blocker):
     import json
     from types import SimpleNamespace
 
@@ -437,6 +550,9 @@ def test_direct_cli_tracks_one_worker_from_backlog_to_qa(db, monkeypatch, browse
     monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", lambda **_: None)
     monkeypatch.setattr("distr.core.initiative.job_progress.report", lambda *_args, **_: None)
     monkeypatch.setattr("distr.gui.web.workflow_events.increment_workflow_updated", lambda: None)
+    if qa_blocker:
+        monkeypatch.setattr("distr.core.kanban.validation.require_validation_lane", require_validation_lane)
+        monkeypatch.setattr("distr.core.kanban.validation.inspect_ticket_validation", lambda *_args, **_: None)
 
     async def simulate_worker(project, instruction, **dispatch):
         nonlocal now
@@ -481,9 +597,15 @@ def test_direct_cli_tracks_one_worker_from_backlog_to_qa(db, monkeypatch, browse
     with TestClient(app) as client:
         response = client.post(f"/tickets/tickets/{ticket_id}/send-to-cli", json={"instruction": "Fixture"},
                                headers=headers if browser_request else {})
-    assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["success"] and payload["status"] == "completed"
+    if qa_blocker:
+        assert response.status_code == 409, response.text
+        assert not payload["success"] and payload["status"] == "blocked"
+        assert payload["execution_success"]
+        assert qa_blocker in payload["detail"]
+    else:
+        assert response.status_code == 200, response.text
+        assert payload["success"] and payload["status"] == "completed"
 
     with provider() as check:
         execution = check.get(ProjectExecutionSession, payload["execution_session_id"])
@@ -493,16 +615,17 @@ def test_direct_cli_tracks_one_worker_from_backlog_to_qa(db, monkeypatch, browse
         transitions = check.query(KanbanTicketLaneHistory).filter_by(ticket_id=ticket_id).order_by(
             KanbanTicketLaneHistory.id,
         ).all()
-        assert [(row.from_lane, row.to_lane) for row in transitions] == [
-            ("Backlog", "In Progress"), ("In Progress", "QA"),
-        ]
+        expected_transitions = [("Backlog", "In Progress")]
+        if not qa_blocker:
+            expected_transitions.append(("In Progress", "QA"))
+        assert [(row.from_lane, row.to_lane) for row in transitions] == expected_transitions
         assert execution.started_at <= transitions[0].created_at <= execution.completed_at
         assert entry.started_at <= transitions[0].created_at <= entry.ended_at == execution.completed_at
         assert execution.completed_at == run.completed_at
         assert execution.status == run.status == "completed"
         assert bool(json.loads(run.run_data).get("board_user_request")) is browser_request
         assert item.time_paused and item.time_started_at is None and item.time_accumulated_seconds == 4
-        assert check.get(KanbanTicket, ticket_id).lane_id == lanes["QA"].id
+        assert check.get(KanbanTicket, ticket_id).lane_id == lanes["In Progress" if qa_blocker else "QA"].id
 
 
 @pytest.mark.parametrize(

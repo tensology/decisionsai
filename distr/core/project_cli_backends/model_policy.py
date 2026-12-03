@@ -12,8 +12,26 @@ from typing import Any
 _RETIRED_MODELS: set[tuple[str, str]] = set()
 
 
+def is_retired_model_error(error: str, *, status_code=None) -> bool:
+    text = str(error).strip()
+    if status_code == 410 or re.search(
+        r"\b(?:HTTP|status|Error code:)\s*410\b|\bmodel[ _-]+not[ _-]+found\b", text, re.I
+    ):
+        return True
+    # Pi can return the numeric HTTP code and the provider problem document
+    # without an "HTTP" prefix. Require the structured status as confirmation.
+    status, _, body = text.partition(" ")
+    if status != "410":
+        return False
+    try:
+        problem, _ = json.JSONDecoder().raw_decode(body.lstrip())
+    except ValueError:
+        return False
+    return isinstance(problem, dict) and problem.get("status") == 410
+
+
 def record_retired_model(provider: str, model: str, error: str, *, status_code=None) -> bool:
-    if status_code != 410 and not re.search(r"\b(?:HTTP|status|Error code:)\s*410\b|\bmodel[ _-]+not[ _-]+found\b", str(error), re.I):
+    if not is_retired_model_error(error, status_code=status_code):
         return False
     _RETIRED_MODELS.add((provider.lower(), model))
     return True

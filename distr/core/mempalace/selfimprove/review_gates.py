@@ -7,9 +7,11 @@ canonical evidence packet. Missing execution evidence is reported blocked.
 import argparse
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -24,6 +26,7 @@ from distr.core.kanban import validation
 GATES = ("G2", "G3", "G4")
 SCRIPTS = Path(__file__).resolve().parents[4] / "scripts"
 CHECKERS = {"anthropic", "codex", "deepseek", "google", "ollama", "openai", "openrouter", "owner"}
+MAX_REPLAY_BYTES = 512 * 1024 * 1024
 
 
 def _trusted_repository(packet):
@@ -153,7 +156,43 @@ def _g2(directory, packet, replay):
     return _script("enforce_3_revert_test.py", args, 1200, directory=directory, packet=packet, gate="G2")
 
 
-def _run_archived(repo, commit, command_text, root, temp, deadline, environment, environment_kind):
+def _overlay_working_files(repo, root, files, deadline):
+    """Apply only the verified content and modes to a private checkout archive."""
+    available = MAX_REPLAY_BYTES
+    repo, root = Path(repo).resolve(), root.resolve()
+    for name, evidence in files.items():
+        relative = Path(name)
+        source, destination = repo / relative, root / relative
+        if (not relative.parts or relative.is_absolute() or ".." in relative.parts
+                or source.parent.resolve() != source.parent
+                or destination.parent.resolve() != destination.parent
+                or destination.is_symlink() or time.monotonic() >= deadline):
+            raise OSError("The working candidate has an unsafe path or exceeded its replay bound.")
+        digest, mode = evidence["sha256"], evidence["mode"]
+        if digest is None:
+            if source.exists() or source.is_symlink() or not destination.is_file():
+                raise OSError("The working candidate deletion could not be reproduced.")
+            destination.unlink()
+            continue
+        try:
+            descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as exc:
+            raise OSError("The working candidate file is no longer readable.") from exc
+        with os.fdopen(descriptor, "rb") as stream:
+            observed = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(observed.st_mode) or observed.st_mode != mode
+                    or stat.S_IMODE(mode) & 0o7000 or observed.st_size > available):
+                raise OSError("The working candidate mode or size changed.")
+            data = stream.read(observed.st_size + 1)
+        if len(data) != observed.st_size or hashlib.sha256(data).hexdigest() != digest:
+            raise OSError("The working candidate content changed.")
+        available -= len(data)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        destination.chmod(stat.S_IMODE(mode))
+
+
+def _run_archived(repo, commit, command_text, root, temp, deadline, environment, environment_kind, *, working_files=None):
     from scripts.enforce_3_revert_test import isolated_run
 
     remaining = deadline - time.monotonic()
@@ -162,7 +201,7 @@ def _run_archived(repo, commit, command_text, root, temp, deadline, environment,
     with TemporaryFile(dir=temp) as archive:
         subprocess.run(["git", "-C", repo, "archive", "--format=tar", commit],
                        stdout=archive, stderr=subprocess.DEVNULL, check=True, timeout=min(90, remaining))
-        if archive.tell() > 512 * 1024 * 1024:
+        if archive.tell() > MAX_REPLAY_BYTES:
             raise OSError("Archived criterion execution is unavailable or exceeded its bound.")
         archive.seek(0)
         with tarfile.open(fileobj=archive, mode="r|") as contents:
@@ -170,9 +209,21 @@ def _run_archived(repo, commit, command_text, root, temp, deadline, environment,
             for member in contents:
                 total += member.size
                 members += 1
-                if time.monotonic() >= deadline or total > 512 * 1024 * 1024 or members > 100000:
+                if time.monotonic() >= deadline or total > MAX_REPLAY_BYTES or members > 100000:
                     raise OSError("Archived criterion execution is unavailable or exceeded its bound.")
                 contents.extract(member, root, filter="data")
+    if working_files is not None:
+        _overlay_working_files(repo, root, working_files, deadline)
+    argv = shlex.split(command_text)
+    checkout = root.resolve()
+    cwd = checkout
+    if argv and argv[0] == "cd":
+        if len(argv) < 4 or argv[2] != "&&" or Path(argv[1]).is_absolute():
+            raise OSError("Replay requires a relative archived working directory followed by one command.")
+        cwd = (checkout / argv[1]).resolve()
+        if not cwd.is_relative_to(checkout) or not cwd.is_dir():
+            raise OSError("The replay working directory is outside or missing from the archived checkout.")
+        argv = argv[3:]
     started = datetime.now(timezone.utc).isoformat()
     configuration = {}
     for file in root.rglob("*"):
@@ -188,12 +239,12 @@ def _run_archived(repo, commit, command_text, root, temp, deadline, environment,
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise OSError("Archived criterion execution is unavailable or exceeded its bound.")
-        run = isolated_run(shlex.split(command_text), root, root.parent, timeout=remaining, capture=True)
+        run = isolated_run(argv, cwd, root.parent, timeout=remaining, capture=True)
     except (OSError, subprocess.SubprocessError):
         raise OSError("Archived criterion execution is unavailable or exceeded its bound.")
     return {"check": "reproduction_replay", "commit": commit, "head_commit": commit,
             "environment": environment, "environment_kind": environment_kind,
-            "command": command_text, "exit_code": run.returncode,
+            "command": command_text, "working_directory": str(cwd.relative_to(checkout)), "exit_code": run.returncode,
             "started_at_utc": started, "completed_at_utc": datetime.now(timezone.utc).isoformat(),
             "configuration_sha256": configuration, "confinement": "os_scratch_only",
             "environment_source": "captured_contract", "stdout": run.stdout, "stderr": run.stderr,
@@ -232,7 +283,7 @@ def _reproduce(directory, packet, replay):
     return "pass" if results == [1, 0] else "blocked" if any(code not in (0, 1) for code in results) else "fail"
 
 
-def _criteria(directory, packet, replay):
+def _criteria(directory, packet, replay, *, working_files=None):
     """Independently execute every captured acceptance command against the candidate."""
     from distr.core.secret_redaction import redact_stop_report
 
@@ -254,8 +305,11 @@ def _criteria(directory, packet, replay):
                 return "blocked"
             root = temp / str(index) / "repo"
             root.mkdir(parents=True)
+            overlay = {"working_files": working_files} if working_files is not None else {}
             outcome = _run_archived(replay["repo"], packet["head_commit"], command, root, temp, deadline,
-                                    environment, kind)
+                                    environment, kind, **overlay)
+            if working_files is not None:
+                outcome["candidate_manifest_sha256"] = packet["proof"]["working_candidate"]["sha256"]
             outcome.update(check="criterion", criterion_id=str(criterion_id),
                            timestamp_utc=outcome["completed_at_utc"])
             raw = json.dumps(redact_stop_report(outcome)).encode()
