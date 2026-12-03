@@ -936,6 +936,9 @@ def record_ticket_workflow_elapsed(
             run_data = {}
         if run_data.get("time_recorded_to_ticket"):
             return ticket.time_spent
+        # The initial briefing clears this marker before dispatching the first step.
+        if run_data.get("pending_first_step_id"):
+            return ticket.time_spent
 
         started = run.started_at
         ended = run.completed_at or utc_now_naive()

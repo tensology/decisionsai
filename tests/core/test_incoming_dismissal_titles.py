@@ -117,6 +117,20 @@ def test_remote_decision_uses_event_title():
     assert _row('tensology:4343')[0] == 'Upstream title'
 
 
+@pytest.mark.parametrize('status, visible', [('dismissed', True), ('sent_to_decisions', False), ('approved', False)])
+def test_remote_decision_separates_duplicate_suppression_from_dismissal_history(status, visible):
+    proposal = {**_wa('remote@g.us', 'remote'), 'id': 'tensology:4244'}
+    assert proposals_mod.record_remote_proposal_decision({
+        'request_id': 4244, 'status': status, 'source': 'whatsapp',
+        'thread_id': 'remote@g.us', 'message_ids': ['remote-m1'], 'title': proposal['title'],
+    })
+
+    assert _row('tensology:4244') is not None
+    assert proposals_mod._undismissed_proposals([proposal]) == []
+    history = _client().get('/workflows/studio/incoming/proposals/dismissed').json()['dismissed']
+    assert any(entry['key'] == 'tensology:4244' for entry in history) is visible
+
+
 def test_merge_path_stores_titles_for_both_originals(monkeypatch):
     from distr.core.db import Chat, get_session
     from distr.core.db.projects import Project

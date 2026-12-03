@@ -17,6 +17,8 @@ from distr.core.db.kanban import KanbanTicket, ProjectExecutionEvent, ProjectExe
 from distr.core.db.time import utc_now_naive
 from distr.core.secret_redaction import redact_stop_report
 
+from .ticket_cli_memory import close_finished_ticket_cli_dispatch
+
 logger = logging.getLogger(__name__)
 
 
@@ -94,7 +96,7 @@ def create_execution_session(
             ticket = session.get(KanbanTicket, int(ticket_id))
             if ticket is None:
                 raise ValueError("PMC execution ticket no longer exists.")
-            error = require_single_execution(session, ticket, int(project_id))
+            error = require_single_execution(session, ticket, int(project_id), local_verification=local_verification)
             if error:
                 raise ValueError(error)
         if local_verification:
@@ -180,7 +182,7 @@ def create_execution_session(
             increment_workflow_updated()
         except Exception:
             pass
-        waits_for_worker = route_type == "native_turn" and "canonical_launch" in safe_input_packet
+        waits_for_worker = route_type in {"native_turn", "project_cli"} and "canonical_launch" in safe_input_packet
         if (origin != "development" or run_id) and not (waits_for_worker or local_verification):
             _start_thread_timer(int(row.id))
         return int(row.id)
@@ -255,19 +257,34 @@ def append_execution_event(
     return True
 
 
+def confirm_canonical_cli_start(session_id, *, project_id, ticket_id, chat_id):
+    """Bind a spawned canonical CLI process to the reserved Development thread."""
+    with get_session() as session:
+        row = _execution_session_for_write(session, session_id)
+        if (row is None or row.route_type != "project_cli" or row.project_id != project_id
+                or row.ticket_id != ticket_id or not chat_id):
+            return False
+        packet = _loads(row.input_packet)
+        if not isinstance(packet, dict) or not packet.get("canonical_launch") or packet.get("chat_id") != chat_id:
+            return False
+        started = _record_development_worker_start(session, row)
+        if started:
+            session.commit()
+        return bool(started)
+
+
 def _record_development_worker_start(session, row):
     """Start timing and publish In Progress from a confirmed worker event."""
-    if row.origin != "development" or row.completed_at or row.status != "running":
+    if row.completed_at or row.status != "running":
         return
     packet = _loads(row.input_packet)
     if not isinstance(packet, dict):
         return
-    canonical_workflow = row.run_id and row.route_type == "native_turn" and packet.get("canonical_launch")
-    if row.run_id and not canonical_workflow:
+    canonical_worker = row.route_type in {"native_turn", "project_cli"} and bool(packet.get("canonical_launch"))
+    kanban_cli = row.origin == "kanban_ticket" and row.route_type == "project_cli" and canonical_worker
+    if row.origin != "development" and not kanban_cli:
         return
-    if session.query(ProjectExecutionEvent.id).filter_by(
-        session_id=row.id, event_type="development_worker_started",
-    ).first():
+    if row.run_id and not canonical_worker:
         return
     chat_id = packet.get("chat_id")
     if type(chat_id) is not int:
@@ -290,20 +307,26 @@ def _record_development_worker_start(session, row):
         ).limit(1).scalar()
         if latest_id != row.id:
             return
+    if session.query(ProjectExecutionEvent.id).filter_by(
+        session_id=row.id, event_type="development_worker_started",
+    ).first():
+        return True
     start_thread_time(session, timer, utc_now_naive())
     session.add(ProjectExecutionEvent(
         session_id=row.id, event_type="development_worker_started", status="running",
         message="The Development worker and thread timer are running.",
     ))
-    start_lanes = {"Backlog", "QA"} if canonical_workflow else {"Backlog"}
+    start_lanes = {"Backlog", "QA"} if canonical_worker else {"Backlog"}
     if (ticket is not None and ticket.lane and ticket.lane.name in start_lanes
+            and not packet.get("read_only_expected")
             and packet.get("work_mode") != "audit" and packet.get("autonomy_level") != "plan"):
         move_ticket_to_delivery_lane(
             session, row.ticket_id, "In Progress",
             reason="The linked Development worker started and its timer is running.",
         )
-        if canonical_workflow:
+        if row.run_id:
             ticket.workflow_status = "running"
+    return True
 
 
 
@@ -432,6 +455,7 @@ def complete_execution_session(
             message=message,
             payload=_json_dumps(safe_output_packet),
         ))
+        close_finished_ticket_cli_dispatch(session, row)
         session.commit()
         try:
             from distr.core.orchestration_events import emit_orchestration_event
@@ -519,6 +543,7 @@ def cancel_execution_session(session_id: int | None, *, reason: str = "Stopped b
             message=safe_reason,
             payload=_json_dumps({}),
         ))
+        close_finished_ticket_cli_dispatch(session, row)
         session.commit()
     _settle_thread_timer(int(session_id), now)
     from .canonical_packet import finish_packet
@@ -758,7 +783,7 @@ def _settle_thread_timer(session_id: int, finished_at) -> None:
         finished_worker_run_id = None
         with get_session() as session:
             row = session.get(ProjectExecutionSession, session_id)
-            if row and row.run_id and row.route_type == "native_turn" and row.completed_at:
+            if row and row.run_id and row.route_type in {"native_turn", "project_cli"} and row.completed_at:
                 inputs = _loads(row.input_packet)
                 if isinstance(inputs, dict) and inputs.get("canonical_launch") and session.query(
                     ProjectExecutionEvent.id,

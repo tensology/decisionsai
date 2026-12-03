@@ -29,6 +29,7 @@ class ProgressWatch:
         self.last_test = None
         self.rounds = 0
         self.round_limit_reached = False
+        self.turn_has_tool = None
         self.folder = None
         self.recorded_stop = None
         self.cancellation_event = threading.Event()
@@ -93,13 +94,22 @@ class ProgressWatch:
 
     def observe(self, event, now):
         event_type = event.get("type")
-        if event_type in ("tool_execution_start", "tool_execution_end"):
+        if event_type == "turn_start":
+            self.turn_has_tool = False
+        elif event_type == "turn_end":
+            self.turn_has_tool = None
+        elif event_type in ("tool_execution_start", "tool_execution_end"):
             start = event_type.endswith("_start")
             tool = str(event.get("toolName") or event.get("tool_name") or "")
             call_id = str(event.get("toolCallId") or event.get("call_id") or tool or "anonymous")
             arguments = event.get("args") or event.get("arguments") or {}
             status = event.get("isError") or event.get("is_error")
-            self._tool(start, tool, call_id, arguments, status, event.get("result"), now)
+            # Pi brackets a model turn and all its tool calls. Streams without
+            # those boundaries keep the per-call accounting.
+            count_round = self.turn_has_tool is not True
+            if start and self.turn_has_tool is not None and call_id not in self.inflight:
+                self.turn_has_tool = True
+            self._tool(start, tool, call_id, arguments, status, event.get("result"), now, count_round=count_round)
         elif event_type in ("item.started", "item.completed"):
             item = event.get("item")
             if not isinstance(item, dict):
@@ -126,6 +136,8 @@ class ProgressWatch:
 
     def _tool(self, start, name, key, args, failed, result, now, *, count_round=True):
         if start:
+            if self.round_limit_reached:
+                return
             if count_round and key not in self.inflight:
                 if self.rounds >= self.limits.tool_rounds:
                     self.round_limit_reached = True

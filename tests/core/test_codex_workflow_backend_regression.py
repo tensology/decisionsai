@@ -19,6 +19,42 @@ from distr.core.project_cli_backends.base import BackendTaskResult
 from distr.core.project_cli_backends.harness import HarnessHandle, HarnessStatus
 
 
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_codex_reports_terminal_model_rejection(tmp_path, monkeypatch, exit_code):
+    from distr.core.project_cli_backends import registry
+
+    rejection = {
+        "type": "error",
+        "error": {
+            "code": "model_not_found",
+            "message": "The selected model is not supported by this Codex account.",
+        },
+    }
+    worker = tmp_path / "codex"
+    worker.write_text(
+        "#!/bin/sh\n"
+        "printf '%s\\n' 'Unrelated startup warning' "
+        f"""'{json.dumps({"type": "turn.failed", "error": {"message": json.dumps(rejection)}})}'\n"""
+        f"exit {exit_code}\n"
+    )
+    worker.chmod(0o700)
+    backend = registry.CodexBackend()
+    monkeypatch.setattr(backend, "setup_status", lambda: MagicMock(ready=True, path=str(worker)))
+    result = asyncio.run(backend.send_task(registry.ProjectTask(
+        project_id=1,
+        project_name="Fixture",
+        folder=str(tmp_path),
+        instruction="Fixture",
+        model="unavailable",
+    )))
+
+    assert not result.success
+    assert result.error == (
+        "The selected model is not supported by this Codex account. "
+        "Choose a model available to the signed-in Codex account."
+    )
+
+
 def _make_factory(*, expire_on_commit=True):
     # Import model modules before create_all so all tables are registered.
     import distr.core.db.kanban  # noqa: F401
@@ -341,6 +377,7 @@ def test_workflow_ticket_routes_to_codex_backend_and_advances_to_validation(tmp_
     patches = [
         patch("distr.core.mempalace.hub.call_tool", return_value={}),
         patch("distr.core.db.get_session", get_session),
+        patch("distr.core.planning.prerequisites.get_session", get_session),
         patch("distr.core.workflow.dispatcher.get_session", get_session),
         patch("distr.core.workflow.development_control.get_session", get_session),
         patch("distr.core.workflow.step_executor.get_session", get_session),

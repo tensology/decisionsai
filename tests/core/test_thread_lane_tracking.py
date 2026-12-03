@@ -258,6 +258,299 @@ def test_cli_pane_submit_starts_work_for_its_own_thread_only(db):
     assert tracking.track_cli_pane_submit(7, "pty-1", _load_tabs=loader, _session_provider=provider) == "In Progress"
 
 
+def test_cli_pane_submit_waits_for_verified_worker_on_canonical_ticket(db):
+    session, provider, published = db
+    _board_row, lanes = _board(session)
+    chat, ticket = _thread(
+        session,
+        lanes["Backlog"],
+        context_notes='{"contract":{"defect":true,"visual":false,"high_risk":false,"read_only":false}}',
+    )
+    tabs = {"tabs": [{"tab_id": f"thread-{chat.id}", "process_id": "pty-1"}]}
+
+    assert tracking.track_cli_pane_submit(7, "pty-1", _load_tabs=lambda _: tabs, _session_provider=provider) is None
+    assert _lane_of(session, ticket) == "Backlog"
+    assert session.query(KanbanTicketLaneHistory).count() == 0
+    assert published == []
+
+
+@pytest.mark.parametrize("canonical", [True, False])
+def test_project_cli_session_does_not_start_canonical_timer_before_worker(db, monkeypatch, canonical):
+    from distr.core.db.projects import Project
+    from distr.core.kanban import project_execution
+
+    session, provider, _published = db
+    session.add(Project(id=7, name="Pizza House", folder_location="/tmp"))
+    _board_row, lanes = _board(session)
+    _chat, ticket = _thread(session, lanes["Backlog"])
+    timer_starts = []
+    monkeypatch.setattr(project_execution, "get_session", provider)
+    monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
+    monkeypatch.setattr(project_execution, "_start_thread_timer", timer_starts.append)
+    monkeypatch.setattr("distr.core.orchestrator.resolve_board_id_for_ticket", lambda _: None)
+    monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", lambda **_: None)
+    monkeypatch.setattr("distr.gui.web.workflow_events.increment_workflow_updated", lambda: None)
+    monkeypatch.setattr(
+        "distr.core.kanban.canonical_launch.capture_canonical_launch",
+        lambda *_args: {"file": "launch.json", "sha256": "fixture"} if canonical else None,
+    )
+    monkeypatch.setattr("distr.core.kanban.canonical_packet.initialize_packet", lambda *_args: None)
+
+    session_id = project_execution.create_execution_session(
+        project_id=7, ticket_id=ticket.id, origin="kanban_ticket",
+    )
+
+    assert timer_starts == ([] if canonical else [session_id])
+    assert _lane_of(session, ticket) == "Backlog"
+
+
+@pytest.mark.parametrize("outcome", ["failed", "needs_approval", "handoff", "exception", "exception_after_start"])
+def test_direct_cli_nonterminal_or_failed_outcome_does_not_advance_ticket(db, monkeypatch, outcome):
+    import json
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.projects import Project
+    from distr.core.db.workflow import AutoWorkflowRun, AutoWorkflowStep
+    from distr.core.project_cli_backends.base import BackendTaskResult
+    from distr.gui.web.routes import kanban
+
+    session, provider, _published = db
+    session.add(Project(id=7, name="Pizza House", folder_location="/tmp"))
+    _board_row, lanes = _board(session)
+    chat, ticket = _thread(
+        session, lanes["Backlog"],
+        context_notes='{"contract":{"defect":true,"visual":false,"high_risk":false,"read_only":false}}',
+    )
+    chat_id, ticket_id = chat.id, ticket.id
+    issue = "Waiting for owner approval." if outcome == "needs_approval" else "Worker could not start."
+
+    async def refuse(*_args, **kwargs):
+        assert kwargs["chat_id"] == chat_id
+        if outcome == "handoff":
+            return BackendTaskResult(True, "pi", "fixture", waits_for_human=True, execution_session_id=55)
+        if outcome == "exception_after_start":
+            with provider() as execution:
+                execution.add(ProjectExecutionSession(
+                    ticket_id=ticket_id, project_id=7, run_id=kwargs["run_id"],
+                    route_type="project_cli", status="running",
+                ))
+                execution.commit()
+        if outcome in {"exception", "exception_after_start"}:
+            raise RuntimeError(issue)
+        return BackendTaskResult(
+            False, "pi", "fixture", output=issue if outcome == "needs_approval" else "",
+            error=issue if outcome == "failed" else "", waits_for_human=outcome == "needs_approval",
+        )
+
+    monkeypatch.setattr(kanban, "get_session", provider)
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.ensure_ticket_work_thread", lambda _: chat_id)
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.start_ticket_run_time",
+                        lambda _: pytest.fail("The route started a timer before the worker."))
+    monkeypatch.setattr("distr.core.kanban.ticket_cli_memory.enrich_kanban_ticket_cli_instruction",
+                        lambda *_args, **kwargs: kwargs["base_instruction"])
+    monkeypatch.setattr("distr.core.planning.prerequisites.require_plan_prerequisites", lambda *_args, **_: None)
+    monkeypatch.setattr("distr.core.orchestrator_routing.resolve_execution_route",
+                        lambda **_: SimpleNamespace(to_route_dict=lambda: {"backend": "pi"}))
+    monkeypatch.setattr("distr.core.project_cli_backends.registry.run_project_task", refuse)
+
+    app = FastAPI()
+    app.include_router(kanban.create_routes())
+    with TestClient(app) as client:
+        response = client.post(f"/tickets/tickets/{ticket_id}/send-to-cli", json={"instruction": "Fixture"})
+
+    assert response.status_code == (500 if outcome.startswith("exception") else 200)
+    payload = response.json()
+    assert payload["success"] is (outcome == "handoff")
+    assert payload["status"] == ("needs_input" if outcome in {"needs_approval", "handoff"} else "failed")
+    if outcome == "handoff":
+        assert "waiting for the backend handoff" in payload["message"]
+        assert payload["error"] == ""
+        assert payload["execution_session_id"] == 55
+    else:
+        assert payload["error"] == payload["message"] == issue
+        assert payload.get("execution_session_id") is None
+    with provider() as check:
+        run = check.get(AutoWorkflowRun, payload["run_id"])
+        step = check.get(AutoWorkflowStep, run.current_step_id)
+        if outcome in {"handoff", "exception_after_start"}:
+            assert run.status == step.status == "running"
+            assert run.completed_at is None
+        else:
+            expected = "cancelled" if outcome == "needs_approval" else "failed"
+            assert run.status == step.status == expected
+            assert run.completed_at is not None
+            assert json.loads(run.run_data)["terminal_warning"] == issue
+    assert _lane_of(session, ticket) == "Backlog"
+    assert session.query(KanbanTicketLaneHistory).count() == 0
+
+
+@pytest.mark.parametrize("browser_request", [True, False])
+def test_direct_cli_tracks_one_worker_from_backlog_to_qa(db, monkeypatch, browser_request):
+    import json
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.projects import Project
+    from distr.core.db.workflow import AutoWorkflowRun, DevelopmentTimeEntry
+    from distr.core.kanban import project_execution
+    from distr.core.project_cli_backends import registry
+    from distr.core.project_cli_backends.base import BackendTaskResult, ProjectTask
+    from distr.core.workflow import development_control, development_harness
+    from distr.gui.web.routes import kanban
+
+    session, provider, _published = db
+    session.add(Project(id=7, name="Pizza House", folder_location="/tmp"))
+    _board_row, lanes = _board(session)
+    chat, ticket = _thread(
+        session, lanes["Backlog"],
+        context_notes='{"contract":{"defect":true,"visual":false,"high_risk":false,"read_only":false}}',
+    )
+    chat_id, ticket_id = chat.id, ticket.id
+    now = utc_now_naive()
+    monkeypatch.setattr("distr.core.db.get_session", provider)
+    monkeypatch.setattr(kanban, "get_session", provider)
+    monkeypatch.setattr(project_execution, "get_session", provider)
+    monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
+    monkeypatch.setattr(project_execution, "_record_ticket_outcome", lambda *_: None)
+    monkeypatch.setattr(project_execution, "utc_now_naive", lambda: now)
+    monkeypatch.setattr(development_control, "utc_now_naive", lambda: now)
+    monkeypatch.setattr("distr.core.kanban.lane_history.utc_now_naive", lambda: now)
+    monkeypatch.setattr(development_harness, "development_execution_active", lambda _: False)
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.ensure_ticket_work_thread", lambda _: chat_id)
+    monkeypatch.setattr("distr.core.kanban.ticket_cli_memory.enrich_kanban_ticket_cli_instruction",
+                        lambda *_args, **kwargs: kwargs["base_instruction"])
+    monkeypatch.setattr("distr.core.kanban.canonical_launch.capture_canonical_launch",
+                        lambda *_: {"file": "launch.json", "sha256": "fixture"})
+    monkeypatch.setattr("distr.core.kanban.canonical_packet.initialize_packet", lambda *_: None)
+    monkeypatch.setattr("distr.core.kanban.canonical_packet.finish_packet", lambda *_: None)
+    monkeypatch.setattr("distr.core.planning.prerequisites.require_plan_prerequisites", lambda *_args, **_: None)
+    monkeypatch.setattr("distr.core.orchestrator_routing.resolve_execution_route",
+                        lambda **_: SimpleNamespace(to_route_dict=lambda: {"backend": "pi"}))
+    monkeypatch.setattr("distr.core.orchestrator.resolve_board_id_for_ticket", lambda _: None)
+    monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", lambda **_: None)
+    monkeypatch.setattr("distr.core.initiative.job_progress.report", lambda *_args, **_: None)
+    monkeypatch.setattr("distr.gui.web.workflow_events.increment_workflow_updated", lambda: None)
+
+    async def simulate_worker(project, instruction, **dispatch):
+        nonlocal now
+        scope = {key: dispatch[key] for key in ("ticket_id", "workflow_id", "run_id", "step_id", "origin")}
+        assert dispatch["chat_id"] == chat_id
+        execution_id = project_execution.create_execution_session(
+            project_id=project.id, route_backend="pi",
+            input_packet={"chat_id": chat_id, "board_id": _board_row.id}, **scope,
+        )
+        with provider() as check:
+            now = check.get(ProjectExecutionSession, execution_id).started_at
+            assert check.get(KanbanTicket, ticket_id).lane_id == lanes["Backlog"].id
+            assert check.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one().time_started_at is None
+
+        now += timedelta(seconds=1)
+        assert project_execution.append_execution_event(execution_id, "executor_start", status="running")
+        task = ProjectTask(
+            project_id=project.id, project_name=project.name, folder=project.folder_location,
+            chat_id=chat_id, instruction=instruction, execution_session_id=execution_id, **scope,
+        )
+        task.canonical_launch = True
+        task.chat_id = chat_id + 1000
+        monkeypatch.setattr("distr.core.kanban.ticket_work_thread.start_ticket_run_time", lambda _: True)
+        assert not registry._confirm_ticket_execution_started(task, SimpleNamespace(returncode=None))
+        with provider() as check:
+            assert check.get(KanbanTicket, ticket_id).lane_id == lanes["Backlog"].id
+            assert check.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one().time_started_at is None
+        task.chat_id = chat_id
+        assert registry._confirm_ticket_execution_started(task, SimpleNamespace(returncode=None))
+        with provider() as check:
+            assert check.get(KanbanTicket, ticket_id).lane_id == lanes["In Progress"].id
+            assert check.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one().time_started_at == now
+
+        now += timedelta(seconds=4)
+        project_execution.complete_execution_session(execution_id, success=True)
+        return BackendTaskResult(True, "pi", "fixture", execution_session_id=execution_id)
+
+    monkeypatch.setattr(registry, "run_project_task", simulate_worker)
+    app = FastAPI()
+    app.include_router(kanban.create_routes())
+    headers = {"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors"}
+    with TestClient(app) as client:
+        response = client.post(f"/tickets/tickets/{ticket_id}/send-to-cli", json={"instruction": "Fixture"},
+                               headers=headers if browser_request else {})
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["success"] and payload["status"] == "completed"
+
+    with provider() as check:
+        execution = check.get(ProjectExecutionSession, payload["execution_session_id"])
+        run = check.get(AutoWorkflowRun, payload["run_id"])
+        item = check.query(DevelopmentWorkItem).filter_by(chat_id=chat_id).one()
+        entry = check.query(DevelopmentTimeEntry).filter_by(chat_id=chat_id).one()
+        transitions = check.query(KanbanTicketLaneHistory).filter_by(ticket_id=ticket_id).order_by(
+            KanbanTicketLaneHistory.id,
+        ).all()
+        assert [(row.from_lane, row.to_lane) for row in transitions] == [
+            ("Backlog", "In Progress"), ("In Progress", "QA"),
+        ]
+        assert execution.started_at <= transitions[0].created_at <= execution.completed_at
+        assert entry.started_at <= transitions[0].created_at <= entry.ended_at == execution.completed_at
+        assert execution.completed_at == run.completed_at
+        assert execution.status == run.status == "completed"
+        assert bool(json.loads(run.run_data).get("board_user_request")) is browser_request
+        assert item.time_paused and item.time_started_at is None and item.time_accumulated_seconds == 4
+        assert check.get(KanbanTicket, ticket_id).lane_id == lanes["QA"].id
+
+
+@pytest.mark.parametrize(
+    ("project_state", "detail"),
+    [
+        ("missing", "Linked project #7 no longer exists. Relink the ticket or its board to an existing project."),
+        ("removed", "Linked project #7 has been removed from active work. Restore or relink the project before dispatch."),
+        ("no_folder", "Project has no folder location set"),
+    ],
+)
+def test_cli_preview_and_dispatch_explain_unavailable_project(db, monkeypatch, project_state, detail):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from distr.core.db.projects import Project
+    from distr.core.db.workflow import AutoWorkflowRun
+    from distr.gui.web.routes import kanban
+
+    session, provider, _published = db
+    if project_state != "missing":
+        session.add(Project(
+            id=7, name="Pizza House",
+            folder_location="/tmp" if project_state == "removed" else None,
+            deleted_at=utc_now_naive() if project_state == "removed" else None,
+        ))
+    _board_row, lanes = _board(session)
+    _chat, ticket = _thread(session, lanes["Backlog"])
+    monkeypatch.setattr(kanban, "get_session", provider)
+    monkeypatch.setattr("distr.core.planning.prerequisites.require_plan_prerequisites", lambda *_args, **_: None)
+    monkeypatch.setattr(
+        "distr.core.project_cli_backends.registry.run_project_task",
+        lambda *_args, **_: pytest.fail("Unavailable projects cannot start workers."),
+    )
+    app = FastAPI()
+    app.include_router(kanban.create_routes())
+    with TestClient(app) as client:
+        base = f"/tickets/tickets/{ticket.id}"
+        for invoke in (
+            lambda: client.get(base + "/cli-context", params={"preview": 1}),
+            lambda: client.post(base + "/send-to-cli", json={"instruction": "Fixture"}),
+        ):
+            response = invoke()
+            assert response.status_code == 400
+            assert response.json()["detail"] == detail
+    assert session.query(AutoWorkflowRun).count() == 0
+    assert _lane_of(session, ticket) == "Backlog"
+
+
 def test_shared_cli_pane_process_is_ambiguous():
     tabs = {"tabs": [
         {"tab_id": "thread-1", "process_id": "pty-1"},
@@ -272,7 +565,12 @@ def test_shared_cli_pane_process_is_ambiguous():
     ("native_worker_started", "linked"),
     ("native_worker_started", "audit"),
     ("turn_start", "different_board"),
+    ("native_worker_started", "legacy_qa"),
+    ("native_worker_started", "canonical_standalone"),
+    ("native_worker_started", "canonical_standalone_audit"),
     ("native_worker_started", "canonical_workflow"),
+    ("turn.started", "canonical_development_cli"),
+    ("turn.started", "canonical_kanban_cli"),
 ])
 def test_confirmed_worker_starts_timer_before_moving_ticket(db, monkeypatch, worker_event, scope):
     from distr.core.kanban import canonical_launch, canonical_packet, project_execution
@@ -281,8 +579,11 @@ def test_confirmed_worker_starts_timer_before_moving_ticket(db, monkeypatch, wor
 
     session, provider, _published = db
     board, lanes = _board(session)
-    canonical = scope == "canonical_workflow"
-    source_lane = "QA" if canonical else "Backlog"
+    canonical = scope.startswith("canonical_")
+    kanban_cli = scope == "canonical_kanban_cli"
+    cli = scope in {"canonical_development_cli", "canonical_kanban_cli"}
+    audit = scope in {"audit", "canonical_standalone_audit"}
+    source_lane = "QA" if canonical or scope == "legacy_qa" else "Backlog"
     chat, ticket = _thread(session, lanes[source_lane])
     monkeypatch.setattr(project_execution, "get_session", provider)
     monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
@@ -294,12 +595,12 @@ def test_confirmed_worker_starts_timer_before_moving_ticket(db, monkeypatch, wor
 
     session_id = project_execution.create_execution_session(
         project_id=board.default_project_id, ticket_id=ticket.id,
-        route_type="native_turn" if canonical else "project_cli", route_backend="pi",
-        run_id=32 if canonical else None,
-        origin="development", input_packet={
+        route_type="native_turn" if canonical and not cli else "project_cli", route_backend="pi",
+        run_id=32 if scope in {"canonical_workflow", "canonical_development_cli", "canonical_kanban_cli"} else None,
+        origin="kanban_ticket" if kanban_cli else "development", input_packet={
             "chat_id": chat.id, "board_id": board.id + (scope == "different_board"), "turn_id": 29,
-            "read_only_expected": scope == "audit",
-            "work_mode": "audit" if scope == "audit" else "implementation",
+            "read_only_expected": audit,
+            "work_mode": "audit" if audit else "implementation",
         },
     )
     assert _lane_of(session, ticket) == source_lane
@@ -309,7 +610,7 @@ def test_confirmed_worker_starts_timer_before_moving_ticket(db, monkeypatch, wor
     assert session.query(DevelopmentWorkItem).filter_by(chat_id=chat.id).one().time_paused
 
     assert project_execution.append_execution_event(session_id, worker_event, status="running")
-    starts_ticket = scope in {"linked", "canonical_workflow"}
+    starts_ticket = scope in {"linked", "canonical_standalone", "canonical_workflow"} or cli
     assert _lane_of(session, ticket) == ("In Progress" if starts_ticket else source_lane)
     timer = session.query(DevelopmentWorkItem).filter_by(chat_id=chat.id).one()
     if scope == "different_board":
@@ -320,7 +621,7 @@ def test_confirmed_worker_starts_timer_before_moving_ticket(db, monkeypatch, wor
         move = session.query(KanbanTicketLaneHistory).filter_by(ticket_id=ticket.id).one()
         assert session.get(ProjectExecutionSession, session_id).started_at <= move.created_at
         assert timer.time_started_at <= move.created_at
-    if canonical:
+    if scope == "canonical_workflow" or cli:
         assert ticket.workflow_status == "running"
     timer.time_paused = True
     session.commit()

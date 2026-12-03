@@ -8,7 +8,7 @@ from typing import Any
 
 from distr.core.db import get_session
 
-from .paths import AGENTS_FILE, companion_root, org_companion_root
+from .paths import AGENTS_FILE, CONTEXT_FILE, DECISIONS_FILE, ROUTER_FILE, companion_root, org_companion_root
 from .pickup_handoff import write_active, write_handoff
 from .references import sync_entity_references
 from .router import org_router_path, parent_router_for_board, parent_router_for_project, parent_router_for_workflow
@@ -70,13 +70,14 @@ def ensure_workspace(
     if entity_type == "runs":
         kwargs = run_kwargs or {}
         return bootstrap_run(int(entity_id), force=force, **kwargs)
+    if entity_type == "tickets":
+        return bootstrap_ticket(int(entity_id), force=force)
     if not force and _scaffold_exists(entity_type, entity_id):
         return str(companion_root(entity_type, entity_id))  # type: ignore[arg-type]
     handlers = {
         "boards": lambda: bootstrap_board(int(entity_id), force=True),
         "projects": lambda: bootstrap_project(int(entity_id), force=True),
         "workflows": lambda: bootstrap_workflow(int(entity_id), force=True),
-        "tickets": lambda: bootstrap_ticket(int(entity_id), force=True),
     }
     handler = handlers.get(entity_type)
     if not handler:
@@ -478,9 +479,6 @@ def bootstrap_run(
 
 
 def bootstrap_ticket(ticket_id: int, *, force: bool = False) -> str:
-    bootstrap_org()
-    if not force and _scaffold_exists("tickets", ticket_id):
-        return str(companion_root("tickets", ticket_id))
     from distr.core.db.kanban import KanbanLane, KanbanTicket
 
     with get_session() as session:
@@ -495,6 +493,23 @@ def bootstrap_ticket(ticket_id: int, *, force: bool = False) -> str:
         description = ticket.description or ""
         context_notes = ticket.context_notes or ""
 
+    decisions = {
+        "entity_type": "ticket",
+        "ticket_id": ticket_id,
+        "board_id": board_id,
+        "linked_project_id": linked_project_id,
+        "linked_workflow_id": linked_workflow_id,
+    }
+    root = companion_root("tickets", ticket_id)
+    if not force and all((root / name).is_file() for name in (AGENTS_FILE, ROUTER_FILE, CONTEXT_FILE)):
+        try:
+            cached = json.loads((root / DECISIONS_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cached = None
+        if isinstance(cached, dict) and decisions == {key: cached[key] for key in decisions if key in cached}:
+            return str(root)
+
+    bootstrap_org()
     if board_id:
         try:
             bootstrap_board(int(board_id))
@@ -519,13 +534,7 @@ def bootstrap_ticket(ticket_id: int, *, force: bool = False) -> str:
             description=description,
             context_notes=context_notes,
         ),
-        decisions={
-            "entity_type": "ticket",
-            "ticket_id": ticket_id,
-            "board_id": board_id,
-            "linked_project_id": linked_project_id,
-            "linked_workflow_id": linked_workflow_id,
-        },
+        decisions=decisions,
     )
     return path
 

@@ -6,70 +6,230 @@
     "border": false,
     "shadow": false,
     "glow_on_hold": false,
+    "image_scale": 1,
+    "image_offset_x": 0,
+    "image_offset_y": 0,
     "chroma_key": [
       0,
       255,
       0
     ],
     "chroma_threshold": 47,
+    "unfocused_opacity_enabled": false,
+    "unfocused_opacity": 0.5,
     "default_size_px": 280
   },
   "events": {
     "idle": {
-      "animation": "idle.webm"
+      "animation": "idle.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
     },
     "hands_free_listening": {
       "animation": "hands-free-listening.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     },
     "ptt_active": {
       "animation": "ptt-active.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     },
     "dictation": {
-      "animation": "dictation.webm"
+      "animation": "dictation.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "loop"
     },
     "ticket_dictation": {
       "animation": "ticket-dictation.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     },
     "recording_action": {
       "animation": "recording-action.webm",
-      "playback": "pingpong",
-      "tray_icon": "recording"
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "recording",
+      "playback": "pingpong"
     },
     "file_drop_success": {
       "animation": "file-drop-success.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     },
     "tts_response": {
       "animation": "tts-response.webm",
-      "playback": "pingpong",
-      "show_player": true
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
+      "playback": "pingpong"
     },
     "talking": {
       "animation": "talking.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     },
     "running_action": {
       "animation": "running-action.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     },
     "running_step_runner": {
       "animation": "running-step-runner.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     },
     "snippet_copied": {
       "animation": "snippet-copied.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     },
     "thinking": {
       "animation": "thinking.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     },
     "needs_attention": {
       "animation": "needs-attention.webm",
+      "show_player": false,
+      "show_chat_bubble": false,
+      "glow": false,
+      "glow_color": [
+        0,
+        0,
+        0
+      ],
+      "glow_speed": 1000,
+      "glow_style": "breathing",
+      "tray_icon": "default",
       "playback": "pingpong"
     }
-  }
+  },
+  "transitions": {}
 }

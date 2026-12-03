@@ -13,7 +13,7 @@ from distr.core.db.time import utc_now_naive
 from distr.core.db.workflow import DevelopmentTimeEntry, DevelopmentWorkItem
 from distr.core.secret_redaction import redact_stop_report
 from . import validation
-from .canonical_launch import read_canonical_launch
+from .canonical_launch import read_canonical_launch, working_candidate
 
 
 def _json(value):
@@ -261,6 +261,7 @@ def refresh_packet(db, row, *, finished=False):
         scope = _json(execution.input_packet)
         sessions.append({"id": execution.id, "ticket_id": execution.ticket_id, "project_id": execution.project_id,
                          "board_id": captured["board_id"], "chat_id": scope.get("chat_id"), "turn_id": scope.get("turn_id"),
+                         "run_id": execution.run_id,
                          "started_at": _stamp(execution.started_at), "completed_at": _stamp(execution.completed_at)})
     history = [{"id": change.id, "from_lane": change.from_lane, "to_lane": change.to_lane,
                 "created_at": _stamp(change.created_at)} for change in db.query(KanbanTicketLaneHistory).filter_by(
@@ -270,9 +271,13 @@ def refresh_packet(db, row, *, finished=False):
                for entry in db.query(DevelopmentTimeEntry).filter_by(chat_id=chat_id).order_by(DevelopmentTimeEntry.id)] if chat_id else []
     live = [sample for sample in packet["runtime_observations"] if sample["running"] and sample["lane"] == "In Progress"]
     runtime = {"ticket_id": row.ticket_id, "sessions": sessions, "lane_changes": history, "timer_entries": entries}
+    board_run_id = captured.get("board_dispatch_run_id")
+    if board_run_id and not (type(turn_id) is int and turn_id > 0):
+        dispatches = [entry for entry in sessions if entry["run_id"] == board_run_id]
+    else:
+        dispatches = [entry for entry in sessions if entry["chat_id"] == chat_id and entry["turn_id"] == turn_id]
     packet["launch"].update({"lane_history": _artifact(directory, "lanes", {"changes": history}),
-                              "single_dispatch": len([entry for entry in sessions if entry["chat_id"] == chat_id
-                                                      and entry["turn_id"] == turn_id]) == 1})
+                              "single_dispatch": len(dispatches) == 1})
     if len(live) >= 2 and live[-1]["timer_seconds"] > live[0]["timer_seconds"]:
         runtime["observed_start"] = {"session_id": row.id, "thread_id": chat_id, "lane": "In Progress",
                                      "timer_seconds": [live[0]["timer_seconds"], live[-1]["timer_seconds"]]}
@@ -307,6 +312,14 @@ def refresh_packet(db, row, *, finished=False):
                                       "status_before": captured["baseline"]["status"],
                                       "status_after": _artifact(directory, "status", redact_stop_report(status.decode()).encode())})
             if head == packet["base_commit"] and not packet["contract"]["read_only"]:
+                try:
+                    candidate = working_candidate(Path(root), captured["baseline"], captured["contract"].get("allowed_paths"))
+                    if candidate:
+                        candidate.update({"session_id": row.id, "working_diff": packet["proof"]["working_diff"],
+                                          "status_after": packet["proof"]["status_after"]})
+                        packet["proof"]["working_candidate"] = _artifact(directory, "working-candidate", candidate)
+                except ValueError as error:
+                    blockers.append(f"Local candidate evidence unavailable: {error}")
                 blockers.append("G2 candidate replay is BLOCKED until authorized owner landing supplies a distinct candidate commit; working-tree differences are retained separately.")
         except (OSError, subprocess.SubprocessError, KeyError):
             blockers.append("The candidate HEAD, diff or final repository status could not be captured.")

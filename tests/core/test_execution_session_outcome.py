@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import contextlib
+import json
 
+import pytest
 import distr.core.db.kanban  # noqa: F401
 import distr.core.db.projects  # noqa: F401
 import distr.core.db.workflow  # noqa: F401
@@ -9,6 +11,7 @@ from distr.core.db import Base
 from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
 from distr.core.db.projects import Project
 from distr.core.kanban.project_execution import (
+    cancel_execution_session,
     complete_execution_session,
     create_execution_session,
     execution_activity_message,
@@ -100,3 +103,77 @@ def test_complete_execution_session_stores_plain_failure_on_the_event(monkeypatc
         assert "Project execution session failed." not in event.message
         assert "quota or billing" in event.message.lower() or "credits" in event.message.lower()
         assert "Settings" in event.message
+
+
+@pytest.mark.parametrize(
+    ("route", "origin", "outcome", "other_owner", "expected"),
+    [
+        ("project_cli", "kanban_ticket", "completed", None, "completed"),
+        ("project_cli", "kanban_ticket", "failed", None, "failed"),
+        ("project_cli", "kanban_ticket", "blocked", None, "failed"),
+        ("project_cli", "kanban_ticket", "cancelled", None, "cancelled"),
+        ("project_cli", "workflow", "completed", None, "running"),
+        ("ide_bridge", "kanban_ticket", "completed", None, "running"),
+        ("project_cli", "kanban_ticket", "completed", "sibling", "running"),
+        ("project_cli", "kanban_ticket", "completed", "other_ticket", "running"),
+    ],
+)
+def test_execution_only_settles_matching_direct_cli_dispatch_before_timer(
+    monkeypatch, route, origin, outcome, other_owner, expected,
+):
+    from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun, AutoWorkflowStep
+    from distr.core.kanban import project_execution
+    from distr.core.kanban.ticket_cli_memory import create_ticket_cli_dispatch_run
+
+    factory = _factory()
+    monkeypatch.setattr(project_execution, "get_session", lambda: _session_ctx(factory))
+    monkeypatch.setattr(project_execution, "ensure_project_execution_tables", lambda: None)
+    monkeypatch.setattr(project_execution, "_record_ticket_outcome", lambda *_: None)
+    monkeypatch.setattr(project_execution, "_record_direct_stop", lambda *_: None)
+    monkeypatch.setattr("distr.core.orchestration_events.emit_orchestration_event", lambda **_: None)
+    monkeypatch.setattr("distr.core.kanban.canonical_packet.finish_packet", lambda *_: None)
+    monkeypatch.setattr("distr.gui.web.workflow_events.increment_workflow_updated", lambda: None)
+
+    with _session_ctx(factory) as session:
+        workflow = AutoWorkflow(name="Fixture dispatch", workflow_type="project_cli", status="in_progress")
+        session.add(workflow)
+        session.flush()
+        step = AutoWorkflowStep(workflow_id=workflow.id, status="running")
+        session.add(step)
+        session.flush()
+        run_id = create_ticket_cli_dispatch_run(
+            session, audit_workflow_id=workflow.id, step_id=step.id, ticket_id=77,
+            project_id=7, board_id=None, ide_mode=False, backend_id="pi",
+        )
+        execution = ProjectExecutionSession(
+            ticket_id=78 if other_owner == "other_ticket" else 77, project_id=7, run_id=run_id, workflow_id=workflow.id,
+            step_id=step.id, route_type=route, origin=origin, status="running",
+        )
+        session.add(execution)
+        if other_owner == "sibling":
+            session.add(ProjectExecutionSession(
+                ticket_id=77, project_id=7, run_id=run_id, workflow_id=workflow.id,
+                step_id=step.id, route_type=route, origin=origin, status="running",
+            ))
+        session.flush()
+        identity, step_id = execution.id, step.id
+
+    observations = []
+
+    def inspect_before_timer(session_id, finished_at):
+        with _session_ctx(factory) as session:
+            run = session.get(AutoWorkflowRun, run_id)
+            step = session.get(AutoWorkflowStep, step_id)
+            execution = session.get(ProjectExecutionSession, session_id)
+            observations.append((execution.status, run.status, step.status, run.completed_at))
+            if expected != "running":
+                assert run.completed_at == finished_at
+                assert json.loads(run.run_data)["worker_status"] == outcome
+
+    monkeypatch.setattr(project_execution, "_settle_thread_timer", inspect_before_timer)
+    if outcome == "cancelled":
+        cancel_execution_session(identity)
+    else:
+        complete_execution_session(identity, success=outcome == "completed", status=outcome)
+    assert len(observations) == 1
+    assert observations[0][:3] == (outcome, expected, expected)

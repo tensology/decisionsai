@@ -286,6 +286,7 @@ def execution_store(monkeypatch, tmp_path):
     ("Just commenting: fix the banner someday", "17"),
     ("What would happen if we fix the banner?", "17"),
     ("If you take a look at the banner, you could fix it", "17"),
+    ("Go. Start ticket #449 now. Actually, don't start it yet.", "17"),
 ])
 def test_request_precondition_rejects_missing_and_conversation(quote, turn):
     assert request_precondition_error(quote, turn)
@@ -301,7 +302,12 @@ def test_request_precondition_preserves_verbatim_source(execution_store):
         assert request_precondition_error(quote, "17") is None
 
 
-@pytest.mark.parametrize("quote", ["run ticket 362", "start the PMC footer ticket", "go on 335"])
+@pytest.mark.parametrize("quote", [
+    "run ticket 362",
+    "start the PMC footer ticket",
+    "go on 335",
+    "Go. Start ticket #449 now. I approve the work. Fix the registration form. Keep changes local.",
+])
 def test_plain_imperative_start_is_a_request(quote):
     assert request_precondition_error(quote, "human-turn") is None
 

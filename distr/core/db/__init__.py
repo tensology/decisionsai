@@ -130,6 +130,13 @@ class Settings(Base):
     default_oracle_background = Column(String, nullable=True)
 
     sphere_size = Column(Integer, default=120)
+    # Voice player pill sizing: proportion of the avatar width, an absolute
+    # width used when unlocked, and whether it tracks the avatar.
+    voice_player_proportion = Column(Float, default=1.9)
+    voice_player_px = Column(Integer, default=0)
+    voice_player_locked = Column(Boolean, default=True)
+    # Visualisation chosen by clicking the pill ('mutating' = rotation).
+    voice_player_style = Column(String, default='voice_note')
 
     consent_given = Column(Boolean, default=False)
     
@@ -900,6 +907,10 @@ try:
                 ("initiative_interrupt_threshold", "FLOAT DEFAULT 0.85"),
                 ("initiative_visual_capture_seconds", "INTEGER DEFAULT 900"),
                 ("incoming_proposals_auto_accept_projects", "VARCHAR DEFAULT '[]'"),
+                ("voice_player_proportion", "FLOAT DEFAULT 1.9"),
+                ("voice_player_px", "INTEGER DEFAULT 0"),
+                ("voice_player_locked", "BOOLEAN DEFAULT 1"),
+                ("voice_player_style", "VARCHAR DEFAULT 'voice_note'"),
                 ("orchestrator_debug_enabled", "BOOLEAN DEFAULT 0"),
                 ("planning_dev_server_url", "VARCHAR DEFAULT ''"),
                 # Google Gemini provider

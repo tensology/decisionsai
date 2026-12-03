@@ -742,23 +742,33 @@ def record_automation_run(
         return run.id
 
 
+ACTIVE_DEVELOPMENT_AUTOMATION_RUN_STATUSES = ("running", "waiting", "dispatched", "initializing", "queued", "started")
+
+
 def _sync_development_automation_runs(session, automation_id: int) -> None:
     """Project Development completion into Automation run history."""
     active_rows = (
         session.query(AutomationRun)
         .filter(
             AutomationRun.automation_id == int(automation_id),
-            AutomationRun.status.in_(["running", "waiting", "dispatched", "initializing", "queued"]),
+            AutomationRun.status.in_(ACTIVE_DEVELOPMENT_AUTOMATION_RUN_STATUSES),
         )
         .all()
     )
+    sync_development_automation_run_results(session, active_rows)
+
+
+def sync_development_automation_run_results(session, active_rows) -> int:
+    """Apply terminal results only to their linked Automation run rows."""
     terminal = {"completed", "failed", "cancelled", "stopped", "skipped"}
+    synced = 0
     for row in active_rows:
         data = json_config(row.run_data)
         if data.get("execution_mode") != "development_harness":
             continue
         next_status = ""
         summary = ""
+        completed_at = None
         development_run_id = data.get("development_run_id")
         workflow_id = data.get("development_workflow_id")
         if workflow_id is not None and development_run_id is not None:
@@ -766,11 +776,13 @@ def _sync_development_automation_runs(session, automation_id: int) -> None:
                 linked = session.get(AutoWorkflowRun, int(development_run_id))
             except (TypeError, ValueError):
                 linked = None
-            if linked is not None:
+            if linked is not None and str(linked.workflow_id) == str(workflow_id):
                 next_status = str(linked.status or "").lower()
+                completed_at = linked.completed_at
                 linked_data = json_config(linked.run_data)
-                summary = str(linked_data.get("summary") or linked_data.get("message") or "").strip()
-        elif data.get("chat_id"):
+                result = json_config(linked_data.get("result_packet"))
+                summary = str(linked_data.get("summary") or linked_data.get("message") or result.get("summary") or "").strip()
+        elif workflow_id is None and development_run_id and data.get("chat_id"):
             try:
                 from distr.core.workflow.development_harness import development_execution_state
 
@@ -788,11 +800,13 @@ def _sync_development_automation_runs(session, automation_id: int) -> None:
         if next_status not in terminal:
             continue
         row.status = "cancelled" if next_status == "stopped" else next_status
-        row.completed_at = utc_now()
+        row.completed_at = completed_at or utc_now()
         if summary:
             data["summary"] = summary
             data["message"] = summary
             row.run_data = json.dumps(data, ensure_ascii=False, default=str)
+        synced += 1
+    return synced
 
 
 def list_automation_runs(public: str | int, *, limit: int = 50) -> list[dict[str, Any]]:

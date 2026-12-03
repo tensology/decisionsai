@@ -525,7 +525,7 @@ def test_linked_development_automation_dispatches_to_harness_not_chat_agent(monk
     messages = []
     monkeypatch.setattr(
         "distr.core.workflow.work_dispatch.dispatch_work_item",
-        lambda *, workflow_id, **kwargs: dispatched.append((workflow_id, kwargs)) or {"run_id": 991, "status": "running", "chat_id": kwargs.get("chat_id")},
+        lambda *, workflow_id, **kwargs: dispatched.append((workflow_id, kwargs)) or {"run_id": 991, "status": "started", "chat_id": kwargs.get("chat_id")},
     )
     monkeypatch.setattr(
         "distr.core.chat.ChatService.add_user_message",
@@ -564,6 +564,7 @@ def test_linked_development_automation_dispatches_to_harness_not_chat_agent(monk
     assert run_resp.status_code == 200
     run = run_resp.json()["run"]
     assert run["workflow_run_id"] == 991
+    assert run["status"] == "running"
     assert messages == [(owned_chat_id, "Run the Development verification suite and repair regressions.")]
     assert dispatched == [
         (
@@ -598,6 +599,57 @@ def test_linked_development_automation_dispatches_to_harness_not_chat_agent(monk
         data = json.loads(recorded.run_data)
         assert data["execution_mode"] == "development_harness"
         assert data["development_run_id"] == 991
+
+
+def test_automation_history_reconciles_started_linked_workflows():
+    import json
+    from datetime import datetime
+
+    from distr.core.automation.store import create_automation
+    from distr.core.db import get_session
+    from distr.core.db.automation import AutomationRun
+    from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
+    from distr.gui.web.routes.automations import create_routes
+
+    automation = create_automation(
+        name="Linked workflow history", instruction="Check the ledger.",
+        automation_type="scheduled_instruction", status="active", preset_id="",
+        schedule={"kind": "daily", "time": "22:30"}, action_config={},
+    )
+    finished_at = datetime(2026, 12, 2, 8, 36, 8)
+    with get_session() as session:
+        workflow = AutoWorkflow(name="Reconcile test ledger")
+        session.add(workflow)
+        session.flush()
+        linked = AutoWorkflowRun(
+            workflow_id=workflow.id, status="completed", completed_at=finished_at,
+            run_data=json.dumps({"result_packet": {"summary": "Read-only checks passed."}}),
+        )
+        session.add(linked)
+        session.flush()
+        recorded = AutomationRun(
+            automation_id=automation["record_id"], status="started",
+            run_data=json.dumps({
+                "execution_mode": "development_harness",
+                "development_workflow_id": workflow.id,
+                "development_run_id": linked.id,
+                "summary": "Development automation dispatched to its linked thread.",
+            }),
+        )
+        session.add(recorded)
+        session.commit()
+        recorded_id = recorded.id
+
+    app = FastAPI()
+    app.include_router(create_routes(), prefix="/api")
+    response = TestClient(app).get(f'/api/automations/{automation["id"]}/runs')
+    assert response.status_code == 200
+    run = response.json()["runs"][0]
+    assert run["status"] == "completed"
+    assert run["completed_at"] == "2026-12-02T08:36:08Z"
+    assert run["summary"] == "Read-only checks passed."
+    with get_session() as session:
+        assert session.get(AutomationRun, recorded_id).status == "completed"
 
 
 def test_scheduled_automation_dispatches_to_independent_thread_not_workflow_agent(monkeypatch):

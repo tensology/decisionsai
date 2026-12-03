@@ -112,9 +112,23 @@ def main(argv: list[str] | None = None) -> int:
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
+    # Uvicorn starts outside pytest, so pytest's storage guard cannot protect it.
+    env.pop("DECISIONSAI_INTERNAL_API_TOKEN", None)
     env.update(
         {
+            "DECISIONS_TEST_MODE": "1",
             "DECISIONS_DATA_DIR": str(data_dir),
+            "DECISIONS_DB_DIR": str(data_dir / "db"),
+            "DECISIONS_MODELS_DIR": str(data_dir / "models"),
+            "DECISIONS_SECRETS_DIR": str(data_dir / "secrets"),
+            "DECISIONS_EVIDENCE_DIR": str(data_dir / "evidence"),
+            "DECISIONS_TMP_DIR": str(data_dir / "tmp"),
+            "DECISIONS_RECORDINGS_DIR": str(data_dir / "recordings"),
+            "DECISIONS_AGENT_RESTART_LOG": str(data_dir / "agent_death.log"),
+            "DECISIONS_LIFECYCLE_LOG": str(data_dir / "runtime_lifecycle.jsonl"),
+            "DECISIONS_ENABLE_REPO_PROJECTION": "0",
+            "DECISIONS_API_BASE": base_url,
+            "DECISIONSAI_INTERNAL_TOKEN_FILE": str(data_dir / "internal_api_token"),
             "DECISIONS_AI_SKIP_MODEL_PREFETCH": "1",
             "DECISIONS_SKIP_UI_SCREEN_CAPTURE": "1",
             "WORKFLOW_E2E_BASE_URL": base_url,

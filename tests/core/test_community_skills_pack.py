@@ -39,7 +39,10 @@ def test_ui_specialists_are_discoverable_through_the_shared_harness(tmp_path, mo
     for harness in (".codex", ".claude", ".cursor"):
         skills = tmp_path / harness / "skills"
         ui_router = (skills / "ui-ux-system" / "SKILL.md").read_text(encoding="utf-8")
-        for skill_id in ("impeccable", "design-taste-frontend", "unslop", "extract-design", "playwright-cli"):
+        for skill_id in (
+            "impeccable", "design-taste-frontend", "unslop",
+            "extract-design", "modern-web-guidance", "playwright-cli",
+        ):
             assert f"`{skill_id}`" in ui_router
             skill_md = skills / skill_id / "SKILL.md"
             assert skill_md.resolve().parent == skill_directory_for_id(skill_id)
@@ -74,7 +77,7 @@ def test_ui_specialists_are_available_when_only_grok_is_installed(tmp_path, monk
     ensure_community_skills_pack_setup(home=tmp_path)
 
     skills = tmp_path / ".cursor" / "skills"
-    for skill_id in ("ui-ux-system", "unslop", "extract-design", "playwright-cli"):
+    for skill_id in ("ui-ux-system", "unslop", "extract-design", "modern-web-guidance", "playwright-cli"):
         assert (skills / skill_id / "SKILL.md").is_file()
 
 

@@ -46,6 +46,13 @@ def test_pmc_no_preflight_refuses(preflight):
         contract.validate_preflight(preflight[0], None)
 
 
+@pytest.mark.parametrize("notes", ["Earlier status note", "[]", "null"])
+def test_pmc_ticket_with_legacy_notes_reports_missing_preflight(preflight, notes):
+    db = SimpleNamespace(get=lambda *args: SimpleNamespace(context_notes=notes))
+    with pytest.raises(ValueError, match="PMC preflight missing"):
+        contract.ticket_preflight(db, 12, preflight[0])
+
+
 def test_pmc_clean_tracked_base_is_backup(preflight):
     root, record = preflight
     assert contract.validate_preflight(root, record) == record
@@ -66,10 +73,10 @@ def test_pmc_high_risk_requires_matching_backup(preflight):
         contract.validate_preflight(root, record)
 
 
-def test_pmc_dirty_requires_clean_worktree(preflight, monkeypatch):
+def test_pmc_dirty_requires_clean_checkout(preflight, monkeypatch):
     root, record = preflight
     monkeypatch.setattr(contract, "_git", lambda *args: " M page.txt")
-    with pytest.raises(ValueError, match="dirty tree requires a clean worktree"):
+    with pytest.raises(ValueError, match="existing checkout has uncommitted changes"):
         contract.validate_preflight(root, record)
 
 
@@ -101,10 +108,11 @@ def test_pmc_worker_cannot_commit_push_or_deploy(preflight, command):
 
 def test_pmc_only_one_active_ticket_per_build():
     db = Mock()
+    ticket = SimpleNamespace(id=2, source_external_id=None)
     db.query.return_value.filter.return_value.first.return_value = (10,)
-    assert "active ticket execution" in contract.require_single_execution(db, SimpleNamespace(id=2), 3)
+    assert "active ticket execution" in contract.require_single_execution(db, ticket, 3)
     db.query.return_value.filter.return_value.first.return_value = None
-    assert contract.require_single_execution(db, SimpleNamespace(id=2), 3) is None
+    assert contract.require_single_execution(db, ticket, 3) is None
 
 
 def test_pmc_session_reservation_admits_only_one_ticket_in_memory(monkeypatch):
@@ -291,34 +299,18 @@ def test_pmc_cli_fallback_cannot_bypass_checked_tools(preflight):
         get_turn_runtime("cli_harness", request=request)
 
 
-def test_pmc_dirty_ticket_gets_detached_clean_worktree(preflight, monkeypatch, tmp_path):
+def test_pmc_dirty_ticket_stops_without_creating_a_worktree(preflight, monkeypatch):
     import json
+
     root, record = preflight
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    calls = []
-    def git(path, *args):
-        calls.append((Path(path), args))
-        if args[0] == "status":
-            return " M page.txt" if Path(path) == root else ""
-        if args[0] == "worktree":
-            worktree = Path(args[3])
-            worktree.mkdir()
-            (worktree / "page.txt").write_text("tracked base")
-            for name in ("manage.py", "settings.py", "DESIGN_STANDARD.md"):
-                (worktree / name).write_bytes((root / name).read_bytes())
-        if args[0] == "rev-parse":
-            return str(root / ".git")
-        return ""
-    from pathlib import Path
+    git = Mock(return_value=" M page.txt")
     monkeypatch.setattr(contract, "_git", git)
-    monkeypatch.setattr(contract.tempfile, "mkdtemp", lambda **kwargs: str(scratch))
     db = SimpleNamespace(get=lambda *args: SimpleNamespace(context_notes=json.dumps({"pmc_preflight": record})))
-    prepared = contract.ticket_preflight(db, 12, root)
-    assert prepared["worktree_root"] == str(scratch / "worktree")
-    assert prepared["files"][0]["sha256"] == hashlib.sha256(b"tracked base").hexdigest()
+    with pytest.raises(ValueError, match="existing checkout has uncommitted changes"):
+        contract.ticket_preflight(db, 12, root)
+    git.assert_called_once_with(root, "status", "--porcelain")
+    assert not (root.parent / ".pmc-build-worktrees").exists()
     assert (root / "page.txt").read_text() == "before"
-    assert any(args[:3] == ("worktree", "add", "--detach") for _, args in calls)
 
 
 def test_pmc_worker_assertions_cannot_override_real_settings(preflight):

@@ -58,6 +58,45 @@ def test_triage_does_not_transmit_single_value_credential(source):
     assert "FixturePassword42" not in prompt and "source-credential" in prompt
 
 
+def test_django_debug_mail_keeps_diagnosis_and_omits_request_data(monkeypatch):
+    from distr.core.incoming import mail_attachments
+
+    body = (
+        "Request Method: GET\r\n"
+        "Request URL: https://fixture.test/api/products/?opaque=fixture-query-value\r\n"
+        "Django Version: 5.1\r\n\r\n"
+        "Traceback (most recent call last):\r\n"
+        '  File "catalogue/views.py", line 12, in list_products\r\n    return page()\r\n'
+        "Exception Type: ValueError at /api/products/\r\n"
+        "Exception Value: Invalid catalogue page\r\n\r\n"
+        "Request information:\r\n"
+        "META: fixture-private-request-value\r\n"
+        "Settings:\r\n"
+        "DATABASES = fixture-private-settings-value\r\n"
+    )
+    conversation = {
+        "source": "gmail", "thread_id": "fixture-thread", "participant": "Fixture",
+        "label": "[Django] ERROR", "items": [{"source_message_id": "fixture-mail", "text": body}],
+    }
+    monkeypatch.setattr(mail_attachments, "collect_conversation_attachments", lambda conversation: [])
+    proposal = proposals._proposal_from_triage(conversation, {"id": 1, "name": "Fixture"}, {
+        "title": "Investigate catalogue error", "description": "Inspect the linked traceback.",
+    })
+    assert conversation["items"][0]["text"] == body
+    for copy in (
+        proposal["evidence"][0]["body"],
+        proposals.proposal_snapshot_json(proposal),
+        sc.proposal_evidence_prompt(proposal),
+        json.dumps(proposals._triage_prompt(conversation, [])),
+    ):
+        assert "ValueError" in copy and "catalogue/views.py" in copy and "/api/products/" in copy
+        assert "fixture-private" not in copy and "fixture-query-value" not in copy
+        assert "fixture-mail" in copy or copy == proposal["evidence"][0]["body"]
+
+    ordinary = "Please update the help page.\n\nSettings:\nDefault filters"
+    assert sc.safe_source_body(ordinary) == ordinary
+
+
 def test_failed_proposal_resumes_same_thread_without_duplicate_dispatch(monkeypatch, tmp_path):
     from distr.core.workflow import development_harness as harness
     from distr.core.db.workflow import DevelopmentWorkItem

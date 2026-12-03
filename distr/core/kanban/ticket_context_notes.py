@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
@@ -37,6 +38,15 @@ def get_registered_ticket_for_chat(chat_id: int) -> Optional[int]:
     return int(value) if value else None
 
 
+def structured_ticket_notes(text: str | None) -> dict | None:
+    """Read structured notes while accepting tickets with plain-text notes."""
+    try:
+        value = json.loads(text or "")
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def append_ticket_context_note(
     session,
     ticket_id: int,
@@ -57,13 +67,19 @@ def append_ticket_context_note(
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     line = f"{stamp} [{source}] {compact}"
     existing = (getattr(ticket, "context_notes", None) or "").strip()
-    combined = f"{existing}\n{line}".strip() if existing else line
+    structured = structured_ticket_notes(existing)
+    previous = structured.get("orchestrator_notes", "") if structured is not None else existing
+    combined = f"{previous}\n{line}" if previous else line
     if len(combined) > _MAX_TOTAL_CHARS:
         lines = combined.splitlines()
         while lines and len("\n".join(lines)) > _MAX_TOTAL_CHARS:
             lines.pop(0)
         combined = "\n".join(lines)
-    ticket.context_notes = combined
+    if structured is not None:
+        structured["orchestrator_notes"] = combined
+        ticket.context_notes = json.dumps(structured, ensure_ascii=False)
+    else:
+        ticket.context_notes = combined
     return True
 
 

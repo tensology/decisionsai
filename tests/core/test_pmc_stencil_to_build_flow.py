@@ -109,6 +109,42 @@ def synthetic_plan(tmp_path, monkeypatch):
         engine.dispose()
 
 
+def test_legacy_blueprint_waits_for_owner_complete_on_pilot_cards(synthetic_plan):
+    site = synthetic_plan
+    with site.session() as db:
+        base = KanbanTicket(lane_id=3, linked_project_id=1, title="Base",
+                            source_external_id="pmc-blueprint:base-template", workflow_status="completed")
+        about = KanbanTicket(lane_id=1, linked_project_id=1, title="About",
+                             source_external_id="pmc-blueprint:about")
+        features = KanbanTicket(lane_id=1, linked_project_id=1, title="Features",
+                                source_external_id="pmc-blueprint:features")
+        home = KanbanTicket(lane_id=1, linked_project_id=1, title="Home",
+                            source_external_id="pmc-blueprint:home")
+        unrelated = KanbanTicket(lane_id=1, linked_project_id=1, title="Ordinary work")
+        db.add_all([base, about, features, home, unrelated])
+        db.commit()
+
+        assert pmc_contract.require_single_execution(db, base, 1) is None
+        assert pmc_contract.require_single_execution(db, unrelated, 1) is None
+        assert f"#{base.id}" in (pmc_contract.require_single_execution(db, about, 1) or "")
+        assert pmc_contract.require_single_execution(db, about, 1, local_verification=True) is None
+        with pytest.raises(ValueError, match="accepted Complete"):
+            site.execution.create_execution_session(project_id=1, ticket_id=about.id)
+
+        base.lane_id = 4
+        db.flush()
+        assert pmc_contract.require_single_execution(db, about, 1) is None
+        assert pmc_contract.require_single_execution(db, features, 1) is None
+        about.lane_id = 4
+        features.lane_id = 3
+        db.flush()
+        assert f"#{features.id}" in (pmc_contract.require_single_execution(db, home, 1) or "")
+        features.lane_id = 4
+        db.flush()
+        assert pmc_contract.require_single_execution(db, home, 1) is None
+        assert db.query(ProjectExecutionSession).count() == 0
+
+
 def test_pmc_stencil_to_reserved_build_and_complete(synthetic_plan):
     from distr.core.kanban import lifecycle, ticket_work_thread
     from distr.core.project_cli_backends import registry

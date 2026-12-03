@@ -26,6 +26,11 @@ class SignalManager(QObject):
     change_oracle = pyqtSignal()
     change_oracle_previous = pyqtSignal()
     direct_oracle_change = pyqtSignal(str)
+    # A skin's skin.json was edited in Settings > Skins; the active avatar
+    # should re-read it without forcing a full skin switch.
+    skin_config_updated = pyqtSignal(str)
+    # Player-size controls changed: {"proportion", "px", "locked"}.
+    voice_player_scale_changed = pyqtSignal(dict)
     oracle_position_changed = pyqtSignal(str)  # Emits position name (e.g., "Top Left")
     oracle_size_changed = pyqtSignal(int)
 

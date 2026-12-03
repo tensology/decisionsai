@@ -2245,6 +2245,29 @@ def test_unavailable_llm_judge_preserves_explicit_success(monkeypatch):
     assert not _run_verification(step, "Status: failed", False)
 
 
+@pytest.mark.parametrize("validation_type", ["llm_judgment", "text_match", "rule_based"])
+def test_validation_cannot_promote_failed_execution(monkeypatch, validation_type):
+    judge_calls = []
+
+    def passing_judge(**kwargs):
+        judge_calls.append(kwargs)
+        return {"passed": True, "rationale": "Expected text found."}
+
+    monkeypatch.setattr(
+        "distr.core.orchestrator_validator.run_orchestrator_validator_judgment",
+        passing_judge,
+    )
+    step = SimpleNamespace(
+        id=1,
+        validation_type=validation_type,
+        validation_prompt="contains: expected evidence" if validation_type == "rule_based" else "expected evidence",
+    )
+    result = "Status: failed. Could not produce expected evidence."
+
+    assert not _run_verification(step, result, False)
+    assert judge_calls == []
+
+
 def test_llm_judge_rejects_worker_that_declares_unresolved_correction(monkeypatch):
     monkeypatch.setattr(
         "distr.core.orchestrator_validator.run_orchestrator_validator_judgment",

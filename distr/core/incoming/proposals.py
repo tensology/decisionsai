@@ -888,6 +888,7 @@ def _parse_triage(raw: str) -> dict[str, Any] | None:
 def _proposal_from_triage(conversation: dict[str, Any], project: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
     from distr.core.incoming.mail_attachments import collect_conversation_attachments
     from distr.core.incoming.media import list_proposal_attachment_manifest
+    from distr.core.incoming.source_context import sanitize_django_debug_report
 
     rows = sorted(conversation["items"], key=lambda row: str(row.get("created_at") or ""))
     picked = data.get('supporting_context_message_ids')
@@ -924,13 +925,13 @@ def _proposal_from_triage(conversation: dict[str, Any], project: dict[str, Any],
         "source_context_message_ids": [str(row.get('source_message_id')) for row in rows if row.get('source_message_id') and (row.get('from_me') or row.get('direction') == 'outbound')],
         "can_push_to_thread": True,
         "evidence": [{'id': str(row.get('source_message_id') or ''), 'sent_at': str((row.get('source_sent_at') if conversation['source'] == 'whatsapp' else row.get('created_at')) or ''),
-                      'body': str(row.get('text') or ''), 'sender_name': str(row.get('sender') or ''),
+                      'body': sanitize_django_debug_report(str(row.get('text') or '')), 'sender_name': str(row.get('sender') or ''),
                       'direction': str(row.get('direction') or '')} for row in rows if row.get('source_message_id')],
     }
     if context_ids:
         known = {row['id'] for row in proposal['evidence']}
         retained = [history[value] for value in context_ids if value in history and value not in known]
-        proposal['evidence'].extend({'id': str(row['id']), 'body': str(row.get('body') or ''),
+        proposal['evidence'].extend({'id': str(row['id']), 'body': sanitize_django_debug_report(str(row.get('body') or '')),
                                     'direction': row.get('direction') or '', 'context_only': True} for row in retained)
         proposal['source_context_message_ids'] = list(dict.fromkeys([
             *proposal['source_context_message_ids'], *[str(row['id']) for row in retained]]))
@@ -2022,8 +2023,9 @@ def _resolve_dismissal_text(proposal: dict[str, Any], keys: list[str], db) -> tu
     return title, summary
 
 
-def _persist_proposal_dismissal(proposal: dict[str, Any]) -> str:
-    """Write the durable local dismissal receipt. Shared by UI, Telegram, and Tensology WS."""
+def _persist_proposal_dismissal(proposal: dict[str, Any], *, hide_history: bool = False) -> str:
+    """Suppress local duplicates, optionally keeping the receipt out of dismissal history."""
+    from sqlalchemy import text as sa_text
     from distr.core.db import IncomingProposalDismissal, IncomingProposalRestoration, get_session
 
     key = _proposal_handoff_key(proposal)
@@ -2064,11 +2066,17 @@ def _persist_proposal_dismissal(proposal: dict[str, Any]) -> str:
                     title=title,
                     summary=summary,
                 ))
+        if hide_history:
+            columns = {row[1] for row in db.execute(sa_text('PRAGMA table_info(incoming_proposal_dismissals)'))}
+            if 'history_hidden' in columns:
+                db.flush()
+                for receipt_key in {key, tensology_key} - {None}:
+                    db.execute(sa_text('UPDATE incoming_proposal_dismissals SET history_hidden=1 WHERE key=:key'),
+                               {'key': receipt_key})
         db.commit()
         try:
             snapshot = proposal_brief_json(proposal)
             if snapshot and _dismissal_snapshot_column_exists(db):
-                from sqlalchemy import text as sa_text
                 for receipt_key in {key, tensology_key} - {None}:
                     # A thin caller (e.g. a remote decision without a title) must not
                     # replace a richer snapshot written by an earlier dismissal.
@@ -2112,16 +2120,11 @@ def record_remote_proposal_decision(event: dict[str, Any]) -> bool:
         "message_ids": [str(v) for v in message_ids if v],
         "title": str(event.get("title") or ""),
     }
-    if status == "dismissed":
-        key = _persist_proposal_dismissal(proposal)
-        drop_cached_proposals(keys={key, proposal["id"], proposal["dedupe_key"]}, request_ids=[tid])
-        return True
-    if status in {"sent_to_decisions", "approved"}:
-        # Treat as covered so local triage does not recreate the same snapshot.
-        key = _persist_proposal_dismissal(proposal)
-        drop_cached_proposals(keys={key, proposal["id"], proposal["dedupe_key"]}, request_ids=[tid])
-        return True
-    return False
+    if status not in {"dismissed", "sent_to_decisions", "approved"}:
+        return False
+    key = _persist_proposal_dismissal(proposal, hide_history=status != "dismissed")
+    drop_cached_proposals(keys={key, proposal["id"], proposal["dedupe_key"]}, request_ids=[tid])
+    return True
 
 
 def dismiss_proposal(proposal: dict[str, Any]) -> bool:

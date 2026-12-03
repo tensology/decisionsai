@@ -421,6 +421,59 @@ def create_app() -> FastAPI:
     # Jinja2 resolves {% extends "base.html" %} from the root.
     page_templates = Jinja2Templates(directory=str(templates_dir))
 
+    def _compute_static_version() -> str:
+        """Content token for cache-busting web assets.
+
+        Versioned static URLs are served ``immutable`` for a year, so the query
+        key must change whenever a file changes. Deriving it from mtimes removes
+        the hand-maintained ``?v=`` tokens that silently leave browsers running
+        stale JS after an edit.
+        """
+        import hashlib
+
+        digest = hashlib.sha1()
+        extensions = {".js", ".css", ".html"}
+        for base in (static_dir, templates_dir):
+            for root, dirs, files in os.walk(base):
+                dirs[:] = [d for d in dirs if d not in {"node_modules", "__pycache__", ".git"}]
+                for name in sorted(files):
+                    if Path(name).suffix.lower() not in extensions:
+                        continue
+                    path = Path(root) / name
+                    try:
+                        stat = path.stat()
+                    except OSError:
+                        continue
+                    digest.update(f"{path}:{int(stat.st_mtime)}:{stat.st_size}".encode())
+        return digest.hexdigest()[:12]
+
+    class _StaticVersionToken:
+        """Cache-busting token, refreshed at most once per second.
+
+        Recomputed from mtimes rather than frozen at startup, so editing a JS
+        file and reloading the page picks the change up without a restart.
+        Versioned static URLs are served immutable for a year, so a stale token
+        means a stale browser. Renderable as a plain value in templates.
+        """
+
+        def __init__(self) -> None:
+            self._at = 0.0
+            self._value = ""
+
+        def __str__(self) -> str:
+            import time as _time
+
+            now = _time.time()
+            if not self._value or now - self._at > 1.0:
+                self._value = _compute_static_version()
+                self._at = now
+            return self._value
+
+        def __html__(self) -> str:
+            return str(self)
+
+    page_templates.env.globals["static_v"] = _StaticVersionToken()
+
     # Settings page (tabbed: general, audio, thirdparty, llms, advanced, logs)
     @app.get("/settings", response_class=HTMLResponse)
     async def settings_page_no_slash(request: Request):

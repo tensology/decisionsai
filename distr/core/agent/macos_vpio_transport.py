@@ -52,6 +52,7 @@ from distr.core.agent.libs import (
     VADUserStartedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
 )
+from distr.core.agent.tts_level import TtsLevelTap
 from distr.core.agent.transport import AudioPlaybackState
 from distr.core.audio.stream_resampler import LinearStreamResampler
 
@@ -358,6 +359,7 @@ class MacOsVpioOutputTransport(FrameProcessor):
         # Monotonic time at which everything written so far should have played,
         # accounting for underruns (gaps between sentences).
         self._play_watermark = 0.0
+        self._level_tap = TtsLevelTap(self._emit)
 
     def set_volume(self, volume: float):
         self._volume = max(0.0, min(1.0, float(volume)))
@@ -443,6 +445,7 @@ class MacOsVpioOutputTransport(FrameProcessor):
 
     def _flush_now(self):
         t = self._transport
+        self._level_tap.discard()
         t._send_flush_sync()
         t._buffered_ms = 0.0
         if self._finish_task is not None and not self._finish_task.done():
@@ -558,6 +561,7 @@ class MacOsVpioOutputTransport(FrameProcessor):
             if t._ref_buf is not None:
                 t._ref_buf.set_active(True)
             self._emit("tts_started", {"source": "transport", "backend": "macos_vpio", "playback_id": t._playback_id})
+        self._level_tap.feed(data, VPIO_SAMPLE_RATE)
 
     def _schedule_finish(self, idle_timeout: float = 0.0):
         if self._finish_task is not None and not self._finish_task.done():
@@ -598,6 +602,7 @@ class MacOsVpioOutputTransport(FrameProcessor):
             self._total_out_secs = 0.0
             self._play_watermark = 0.0
             self._state = AudioPlaybackState.IDLE
+            self._level_tap.flush()
             self._emit("playback_finished", {"playback_id": self._transport._playback_id})
         except asyncio.CancelledError:
             pass

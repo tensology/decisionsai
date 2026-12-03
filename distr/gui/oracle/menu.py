@@ -738,11 +738,25 @@ class MenuTrayMixin:
         self.skin_increase_size_action = QAction("Increase Size", self.skin_submenu)
         self.skin_increase_size_action.triggered.connect(self._skin_increase_size_from_menu)
         self.skin_submenu.addAction(self.skin_increase_size_action)
+
+        # --- Voice player: visibility switch plus its own size controls. ---
+        self.skin_submenu.addSeparator()
+        self.voice_player_action = QAction("Voice Player", self.skin_submenu)
+        self.voice_player_action.setCheckable(True)
+        self.voice_player_action.triggered.connect(self._toggle_voice_player_from_menu)
+        self.skin_submenu.addAction(self.voice_player_action)
+        self.voice_player_increase_action = QAction("Increase Size", self.skin_submenu)
+        self.voice_player_increase_action.triggered.connect(self._voice_player_increase_size_from_menu)
+        self.skin_submenu.addAction(self.voice_player_increase_action)
+        self.voice_player_decrease_action = QAction("Decrease Size", self.skin_submenu)
+        self.voice_player_decrease_action.triggered.connect(self._voice_player_decrease_size_from_menu)
+        self.skin_submenu.addAction(self.voice_player_decrease_action)
         self._skin_list_separator = self.skin_submenu.addSeparator()
         self._skin_menu_actions: list[QAction] = []
         self._skins_action_group = QActionGroup(self.skin_submenu)
         self._skins_action_group.setExclusive(True)
         self.skin_submenu.aboutToShow.connect(self._update_skin_submenu_items)
+        self.skin_submenu.aboutToShow.connect(self._refresh_voice_player_menu_state)
 
         self.preferences_submenu = QtWidgets.QMenu("Preferences", self.menu)
         self.preferences_menu_action = self.menu.addMenu(self.preferences_submenu)
@@ -1617,6 +1631,53 @@ class MenuTrayMixin:
         if not self._check_eula_accepted():
             return
         self.cycle_oracle()
+
+    def _refresh_voice_player_menu_state(self) -> None:
+        """Reflect the active skin's switch and gate the size actions on it."""
+        try:
+            from distr.core import appearance
+
+            enabled = bool(appearance.player_enabled_for_skin())
+            self.voice_player_action.setChecked(enabled)
+            self.voice_player_increase_action.setEnabled(enabled)
+            self.voice_player_decrease_action.setEnabled(enabled)
+            # Labels stay as plain "Increase Size" / "Decrease Size", matching
+            # the avatar entries. The current width is not read into the menu.
+        except Exception as error:
+            logging.debug("voice player menu refresh failed: %s", error)
+
+    def _toggle_voice_player_from_menu(self) -> None:
+        if not self._check_eula_accepted():
+            return
+        try:
+            from distr.core import appearance
+
+            appearance.set_player_enabled(bool(self.voice_player_action.isChecked()))
+            self._refresh_voice_player_menu_state()
+        except Exception as error:
+            logging.warning("voice player toggle from menu failed: %s", error)
+
+    def _voice_player_increase_size_from_menu(self) -> None:
+        if not self._check_eula_accepted():
+            return
+        try:
+            from distr.core import appearance
+
+            appearance.increase_player_size()
+            self._refresh_voice_player_menu_state()
+        except Exception as error:
+            logging.warning("voice player size increase failed: %s", error)
+
+    def _voice_player_decrease_size_from_menu(self) -> None:
+        if not self._check_eula_accepted():
+            return
+        try:
+            from distr.core import appearance
+
+            appearance.decrease_player_size()
+            self._refresh_voice_player_menu_state()
+        except Exception as error:
+            logging.warning("voice player size decrease failed: %s", error)
 
     def _skin_decrease_size_from_menu(self) -> None:
         if not self._check_eula_accepted():

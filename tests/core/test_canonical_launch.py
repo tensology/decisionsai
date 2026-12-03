@@ -37,6 +37,7 @@ def launch(tmp_path, monkeypatch):
     (folder / "dirty.py").write_text("original dirty content\n")
     (folder / "new.py").write_text("untracked content\n")
     commands = []
+    git_overrides = {}
 
     def read_only_git(command, **kwargs):
         commands.append(command)
@@ -46,11 +47,14 @@ def launch(tmp_path, monkeypatch):
             ("rev-parse", "--abbrev-ref", "HEAD"): b"main\n",
             ("status", "--porcelain=v1", "-z", "--untracked-files=all"): b" M dirty.py\0?? new.py\0",
             ("diff", "HEAD", "--binary", "--no-ext-diff"): b"synthetic dirty diff\n",
-            ("diff", "HEAD", "--name-only", "-z", "--no-ext-diff"): b"dirty.py\0",
+            ("diff", "HEAD", "--name-only", "-z", "--no-ext-diff", "--no-renames"): b"dirty.py\0",
+            ("diff", "--cached", "HEAD", "--binary", "--no-ext-diff"): b"",
+            ("diff", "--cached", "HEAD", "--name-only", "-z", "--no-ext-diff", "--no-renames"): b"",
             ("ls-files", "--others", "--exclude-standard", "-z"): b"new.py\0",
             ("diff", "--binary", "--no-ext-diff", "a" * 40, "a" * 40, "--"): b"",
         }
-        stdout = outputs[tuple(operation)]
+        key = tuple(operation)
+        stdout = git_overrides[key] if key in git_overrides else outputs[key]
         return SimpleNamespace(stdout=stdout.decode() if kwargs.get("text") else stdout)
 
     monkeypatch.setattr(capture.subprocess, "run", read_only_git)
@@ -75,7 +79,8 @@ def launch(tmp_path, monkeypatch):
         db.add(ticket)
         db.commit()
         values = SimpleNamespace(provider=provider, project_id=project.id, ticket_id=ticket.id,
-                                 turn_id=turn.id, board_id=board.id, folder=folder, commands=commands)
+                                 turn_id=turn.id, board_id=board.id, folder=folder, commands=commands,
+                                 git_overrides=git_overrides)
     yield values
     engine.dispose()
 
@@ -97,7 +102,11 @@ def test_session_boundary_captures_persisted_source_contract_and_scope(launch):
         name: hashlib.sha256((launch.folder / name).read_bytes()).hexdigest()
         for name in ("dirty.py", "new.py")
     }
-    assert len(launch.commands) == 5
+    assert captured["baseline"]["index_diff_sha256"] == hashlib.sha256(b"").hexdigest()
+    assert set(captured["baseline"]["file_modes"]) == {"dirty.py", "new.py"}
+    assert all(command[1] == "--no-optional-locks"
+               and command[4] in {"rev-parse", "status", "diff", "ls-files"}
+               for command in launch.commands)
 
 
 @pytest.mark.parametrize("flag,value", [("defect", False), ("visual", False), ("high_risk", False), ("read_only", True)])
