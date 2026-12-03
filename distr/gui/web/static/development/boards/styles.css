@@ -106,6 +106,11 @@ button.kanban-run-status:focus-visible { box-shadow: 0 0 0 1px var(--studio-acce
 .kanban-ticket-workflow-draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .kanban-ticket-workflow-draft-actions a:not(.hidden) { display: inline-flex; align-items: center; text-decoration: none; }
 .kanban-ticket-workflow-draft button[aria-disabled="true"] { opacity: .65; }
+#kanban-ticket-legacy-command-field { margin-bottom: 8px; }
+#kanban-ticket-legacy-command { display: block; padding: 8px; border: 1px solid var(--studio-line); border-radius: 8px; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+    #kanban-ticket-legacy-recovery :is(summary, button, a) { min-height: 44px; }
+}
 .kanban-ticket-plan-sources { margin: 0 var(--ticket-modal-pane-pad) 12px; padding: 10px 12px; border: 1px solid var(--studio-line); border-radius: 8px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .kanban-ticket-plan-sources p { margin: 0; }
 .kanban-ticket-plan-sources ul { margin: 6px 0; padding-inline-start: 1.4em; }

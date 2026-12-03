@@ -345,6 +345,21 @@ def test_intercept_tool_calls_rewrites_tensology_mail_to_tensology_workspace():
     assert rewritten["arguments"]["action"] == "list_mail"
 
 
+def test_delete_mailshot_is_exposed_and_keeps_its_mutation_intent(monkeypatch):
+    retriever = SimpleNamespace(retrieve=lambda *_: ["request_tool"])
+    monkeypatch.setattr("distr.core.agent.tool_retriever.get_tool_retriever", lambda: retriever)
+    core = _CoreHarness()
+    explicit = core._get_filtered_tools("Delete the newsletter from Mailshot inbox")
+    assert {tool.name for tool in explicit} == {"request_tool", "tensology_workspace"}
+    follow_up = core._get_filtered_tools("You didn't delete that mail.")
+    assert "tensology_workspace" in {tool.name for tool in follow_up}
+
+    ollama = _OllamaHarness()
+    calls = [{"function": {"name": "request_tool", "arguments": {"text": "Mailshot"}}}]
+    ollama._intercept_tool_calls(calls, "Delete the newsletter from Mailshot inbox")
+    assert calls[0]["function"]["name"] == "request_tool"
+
+
 def test_intercept_tool_calls_checks_both_mailboxes_for_generic_read():
     h = _OllamaHarness()
     tool_calls = [{"function": {"name": "request_tool", "arguments": {"text": "mail"}}}]

@@ -257,8 +257,8 @@ class TensologyClient:
             idempotency_key=f'tensology-ticket-{int(ticket_id)}-claim-{new_id}-from-{dead_id or "unclaimed"}',
         )
 
-    def delete(self, path: str) -> Any:
-        return self._request("DELETE", path)
+    def delete(self, path: str, *, idempotency_key: str | None = None) -> Any:
+        return self._request("DELETE", path, idempotency_key=idempotency_key)
 
 
 def configured_tensology_client(source: str = "decisionsai") -> TensologyClient:
@@ -1196,10 +1196,12 @@ def _imported_development_thread_title(ticket: dict[str, Any], project: dict[str
 
 
 def _create_tensology_thread(ticket: dict[str, Any], project: dict[str, Any]) -> tuple[int, dict[str, str]]:
+    from distr.core.incoming.followups import require_unowned_ticket_followups
     from distr.core.workflow.execution_mode import proposal_execution_scope, choose_proposal_execution_mode
 
     if (ticket.get('source_metadata') or {}).get('incoming_proposal_id') and not ticket.get('incoming_proposal'):
         raise TensologyApiError('The originating proposal pack is missing. Refresh the ticket before starting work.', code='proposal_pack_missing')
+    require_unowned_ticket_followups(ticket, int(project["id"]))
     complexity = choose_proposal_execution_mode(ticket)["complexity"]
     # Raises TensologyRouteError before anything is created when the route is unset or local.
     route = _tensology_project_route(project)

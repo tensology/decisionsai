@@ -1,5 +1,6 @@
 """Offline command confinement and before/after replay, no git writes or network."""
 import io
+import hashlib
 import json
 import re
 import subprocess
@@ -51,6 +52,20 @@ def test_no_unconfined_fallback(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "unsupported")
     with pytest.raises(OSError, match="confinement"):
         runner.isolated_command([sys.executable], tmp_path)
+
+
+@pytest.mark.parametrize("program", ["node", "npm", "/opt/homebrew/bin/npx"])
+def test_macos_node_does_not_read_host_openssl_configuration(tmp_path, monkeypatch, program):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(runner.Path, "is_file", lambda path: str(path) == "/usr/bin/sandbox-exec")
+    monkeypatch.setenv("OPENSSL_CONF", "/live-state/openssl.cnf")
+    args, env = runner.isolated_command([program, "--version"], tmp_path)
+    assert args[3:] == [program, "--version"]
+    assert env["OPENSSL_CONF"] == "/dev/null"
+    assert "/live-state" not in args[2]
+    assert ('(subpath "/opt/homebrew/lib/node_modules/npm")' in args[2]) == (program != "node")
+    assert '(subpath "/opt/homebrew/lib/node_modules")' not in args[2]
+    assert "process-fork" not in args[2] and "(allow network" not in args[2]
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS framework Python launcher")
@@ -185,6 +200,102 @@ def test_each_captured_criterion_has_independent_bounded_process_evidence(tmp_pa
         assert "synthetic-secret" not in raw
         receipt = json.loads(raw)
         assert receipt["criterion_id"] == key and receipt["check"] == "criterion"
+
+
+@pytest.mark.parametrize("subdirectory", ["frontend", "../outside", "linked", "/"])
+def test_archived_replay_resolves_only_contained_working_directories(tmp_path, monkeypatch, subdirectory):
+    root = tmp_path / "archive"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    archive_bytes = io.BytesIO()
+    with tarfile.open(fileobj=archive_bytes, mode="w") as archive:
+        frontend = tarfile.TarInfo("frontend")
+        frontend.type = tarfile.DIRTYPE
+        archive.addfile(frontend)
+    (root / "linked").symlink_to(outside, target_is_directory=True)
+
+    def archive(_argv, **kwargs):
+        kwargs["stdout"].write(archive_bytes.getvalue())
+
+    executions = []
+
+    def execute(argv, cwd, temp, **_kwargs):
+        executions.append((argv, cwd, temp))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(review_gates.subprocess, "run", archive)
+    monkeypatch.setattr(runner, "isolated_run", execute)
+    command = f"cd {subdirectory} && npm run build"
+
+    def replay():
+        return review_gates._run_archived("/repo", "a" * 40, command, root, tmp_path,
+                                          review_gates.time.monotonic() + 10, "dev", "dev")
+
+    if subdirectory == "frontend":
+        receipt = replay()
+        assert executions == [(["npm", "run", "build"], root / "frontend", tmp_path)]
+        assert receipt["command"] == command and receipt["working_directory"] == "frontend"
+    else:
+        with pytest.raises(OSError, match="working directory"):
+            replay()
+        assert executions == []
+
+
+@pytest.mark.parametrize("drift", [None, "content", "mode", "symlink"])
+def test_archived_replay_overlays_only_authenticated_working_files(tmp_path, monkeypatch, drift):
+    live = tmp_path / "working"
+    live.mkdir()
+    target = live / "approved.py"
+    target.write_bytes(b"verified candidate")
+    (live / "unrelated.py").write_bytes(b"outside ticket scope")
+    files = {
+        "approved.py": {"sha256": hashlib.sha256(target.read_bytes()).hexdigest(), "mode": target.stat().st_mode},
+        "removed.py": {"sha256": None, "mode": None},
+    }
+    if drift == "content":
+        target.write_bytes(b"replacement candidate")
+    elif drift == "mode":
+        target.chmod(0o700)
+    elif drift == "symlink":
+        target.unlink()
+        target.symlink_to(live / "unrelated.py")
+
+    archived = io.BytesIO()
+    with tarfile.open(fileobj=archived, mode="w") as archive:
+        for name in ("approved.py", "removed.py"):
+            baseline = b"baseline"
+            info = tarfile.TarInfo(name)
+            info.size = len(baseline)
+            archive.addfile(info, io.BytesIO(baseline))
+    monkeypatch.setattr(review_gates.subprocess, "run",
+                        lambda argv, **kwargs: kwargs["stdout"].write(archived.getvalue()))
+    observed = []
+
+    def execute(argv, cwd, temp, **_kwargs):
+        observed.append(argv)
+        assert (cwd / "approved.py").read_bytes() == b"verified candidate"
+        assert not (cwd / "removed.py").exists()
+        assert not (cwd / "unrelated.py").exists()
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(runner, "isolated_run", execute)
+    checkout = tmp_path / "archive"
+    checkout.mkdir()
+
+    def replay():
+        return review_gates._run_archived(str(live), "a" * 40, "verify candidate", checkout, tmp_path,
+                                          review_gates.time.monotonic() + 10, "dev", "dev",
+                                          working_files=files)
+
+    if drift:
+        with pytest.raises(OSError, match="working candidate"):
+            replay()
+        assert observed == []
+    else:
+        assert replay()["result"] == "pass"
+        assert observed == [["verify", "candidate"]]
+        assert target.read_bytes() == b"verified candidate"
 
 
 def test_landing_read_endpoint_must_match_captured_contract(tmp_path, monkeypatch):

@@ -1,4 +1,4 @@
-"""Verify an immutable copy of dirty PMC source with OS-enforced confinement."""
+"""Verify a scratch copy of dirty PMC source with OS-enforced confinement."""
 import hashlib
 import json
 import os
@@ -53,12 +53,13 @@ def _snapshot(root, destination=None, *, deadline=None):
                 total += len(raw)
                 if len(raw) > 8 * 1024 * 1024 or total > 64 * 1024 * 1024 or len(manifest) >= 5000:
                     raise ValueError("PMC verification source exceeds its bounded snapshot size.")
-                manifest[str(relative)] = hashlib.sha256(raw).hexdigest()
+                permissions = current.st_mode & 0o777
+                manifest[str(relative)] = {"sha256": hashlib.sha256(raw).hexdigest(), "mode": permissions}
                 if destination is not None:
                     target = destination / relative
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(raw)
-                    target.chmod(current.st_mode & 0o777)
+                    target.chmod(permissions)
     descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         copy(root, descriptor)
@@ -96,9 +97,15 @@ def run_verification(root, command, *, timeout, cancel_event, working_directory=
             after, _ = _snapshot(root, deadline=deadline)
             if manifest != after:
                 raise ValueError("PMC source changed during verification; the snapshot result is stale.")
-        receipt = {"kind": "uncommitted_working_snapshot", "snapshot_sha256": digest, "source_unchanged": manifest == after,
-                   "file_count": len(manifest), "omitted_entries": omitted, "confinement": "os_scratch_only",
-                   "limitations": "Scratch source verification only; secrets, databases, runtime data, vendor dependencies and generated output omitted. No committed, deployed or live result is proved."}
         if cancel_event.is_set():
             raise ValueError("PMC verification was cancelled; completion is unverified.")
+        scratch_after, _ = _snapshot(scratch, deadline=deadline)
+        if any(scratch_after.get(path) != fingerprint for path, fingerprint in manifest.items()):
+            raise ValueError("A PMC snapshot input changed during verification; the result is unverified.")
+        if cancel_event.is_set():
+            raise ValueError("PMC verification was cancelled; completion is unverified.")
+        receipt = {"kind": "uncommitted_working_snapshot", "snapshot_sha256": digest, "source_unchanged": manifest == after,
+                   "snapshot_inputs_unchanged": True,
+                   "file_count": len(manifest), "omitted_entries": omitted, "confinement": "os_scratch_only",
+                   "limitations": "Scratch source verification only; secrets, databases, runtime data, vendor dependencies and generated output omitted. No committed, deployed or live result is proved."}
         return process, receipt

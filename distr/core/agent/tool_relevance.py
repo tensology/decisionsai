@@ -95,7 +95,11 @@ CONVERSATION_GROUP = IntentGroup(
     ),
 )
 
-TENSOLOGY_MAIL_KEYWORDS = ("tensology mail", "tensology inbox", "mailshot")
+TENSOLOGY_MAIL_KEYWORDS = ("tensology mail", "tensology inbox", "mailshot", "mail shot")
+MAIL_DELETE_VERBS = (
+    r"\b(?:delete|remove|trash|bin)\s+(?!tool\b|button\b|option\b)"
+    r"|\bmove\b[^.!?]{0,120}\bto\s+(?:the\s+)?(?:bin|trash)\b"
+)
 GMAIL_KEYWORDS = ("gmail", "email", "inbox", "google workspace")
 CALENDAR_KEYWORDS = (
     "google calendar", "gcal", "calendar event", "calendar events", "event creation",
@@ -113,6 +117,13 @@ def _has(text: str, words: Iterable[str]) -> bool:
     return any(word in text for word in words)
 
 
+def mail_delete_request(text: str) -> bool:
+    return bool(
+        re.search(MAIL_DELETE_VERBS, text, re.IGNORECASE)
+        and re.search(r"\b(?:e-?mails?|mails?|mail\s*shot|gmail|inbox)\b", text, re.IGNORECASE)
+    )
+
+
 def intent_groups_for_text(text: str) -> list[str]:
     """Names of the intent groups a request belongs to (ordered, no duplicates)."""
     qlow = (text or "").lower()
@@ -123,14 +134,16 @@ def intent_groups_for_text(text: str) -> list[str]:
         groups.append("conversation")
     explicit_tensology_mail = _has(qlow, TENSOLOGY_MAIL_KEYWORDS)
     explicit_google_mail = _has(qlow, ("gmail", "google mail", "google workspace"))
+    mail_delete = mail_delete_request(qlow)
     generic_mail_read = (
-        _has(qlow, ("mail", "email", "inbox"))
+        not mail_delete
+        and _has(qlow, ("mail", "email", "inbox"))
         and _has(qlow, ("check", "read", "show", "list", "new", "unread", "inbox"))
         and not _has(qlow, ("send", "draft", "reply", "write"))
     )
     if explicit_tensology_mail:
         groups.append("tensology_mail")
-    if generic_mail_read and not explicit_tensology_mail and not explicit_google_mail:
+    if (generic_mail_read or mail_delete) and not explicit_tensology_mail and not explicit_google_mail:
         groups.append("any_mail")
     workspace_keywords = GMAIL_KEYWORDS + CALENDAR_KEYWORDS
     if not explicit_tensology_mail and not generic_mail_read and _has(qlow, workspace_keywords):

@@ -17,7 +17,14 @@ def candidates(monkeypatch):
     ]}
 
 
-@pytest.mark.parametrize("error", ["HTTP 410 Gone", "status 410", "Error code: 410", "model not found", "model_not_found"])
+@pytest.mark.parametrize("error", [
+    "HTTP 410 Gone",
+    "status 410",
+    "Error code: 410",
+    '410 {"type":"about:blank","title":"Gone","status":410,"detail":"Model retired."}',
+    "model not found",
+    "model_not_found",
+])
 def test_retired_worker_falls_back_and_is_excluded(candidates, error):
     task = SimpleNamespace(model="model-a", adapter_options={"model_provider": "fake"})
     calls = []
@@ -61,6 +68,7 @@ def test_retired_exception_falls_back(candidates):
 
 @pytest.mark.parametrize(("error", "output"), [
     ("Test failed at line 410", ""),
+    ('410 {"failed_assertions":410}', ""),
     ("", "model not found"),
     ("worker failed", "HTTP 410 Gone"),
 ])

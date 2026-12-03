@@ -432,6 +432,10 @@ class OllamaResponseMixin:
 
             # 6. Provider-aware mail guard. Explicit Tensology/Mailshot intent
             # wins over the generic Gmail fallback.
+            from distr.core.agent.tool_relevance import mail_delete_request
+
+            if name == 'request_tool' and mail_delete_request(user_lower):
+                continue
             tensology_mail_intent = any(
                 k in user_lower for k in ['tensology mail', 'tensology inbox', 'mailshot']
             )

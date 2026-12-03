@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from distr.core.db import Base, Chat
 from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionSession
@@ -15,7 +16,7 @@ from distr.core.kanban import canonical_launch as capture, project_execution
 
 @pytest.fixture
 def launch(tmp_path, monkeypatch):
-    engine = create_engine("sqlite:///:memory:")
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
 
@@ -141,6 +142,9 @@ def test_rerun_retains_original_request_and_can_raise_risk(launch):
         notes["source_request"] = {"source_request_quote": "replaced", "source_turn_id": 999999}
         ticket.context_notes = json.dumps(notes)
         db.commit()
+    with pytest.raises(ValueError, match="existing validation packet belongs to an active execution"):
+        start(launch)
+    project_execution.complete_execution_session(first, success=False, error="Synthetic first stop")
     second = start(launch)
     with launch.provider() as db:
         before, after = (capture.read_canonical_launch(db, sid) for sid in (first, second))

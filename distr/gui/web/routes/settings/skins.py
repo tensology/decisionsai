@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from distr.core.appearance_defaults import DEFAULT_ORACLE_SIZE_PX
 from distr.core.skin_config import MAX_SKIN_SIZE_SCALE, MIN_SKIN_SIZE_SCALE
 
 from ._shared import route_handler, SkinSelectRequest
@@ -99,7 +100,7 @@ def register_routes(router, templates):
         settings = load_settings_from_db()
         from distr.core.services.settings_service import active_oracle_background
         selected = settings.get("selected_oracle", "oracle") or "oracle"
-        sphere_size = settings.get("sphere_size", 180)
+        sphere_size = settings.get("sphere_size", DEFAULT_ORACLE_SIZE_PX)
 
         return JSONResponse({
             "skins": skins,
@@ -305,31 +306,19 @@ def register_routes(router, templates):
     @route_handler("get voice player prefs")
     async def get_voice_player_prefs():
         """Current player-size controls plus the pill width they imply."""
-        from distr.core.settings import load_settings_from_db
-        from distr.gui.player import pill_width_for_avatar
+        from distr.core.appearance import player_prefs
 
-        settings = load_settings_from_db()
-        avatar_px = int(settings.get("sphere_size", 180) or 180)
-        proportion = float(settings.get("voice_player_proportion", 1.9) or 1.9)
-        fixed_px = int(settings.get("voice_player_px", 0) or 0)
-        locked = bool(settings.get("voice_player_locked", True))
-        width = pill_width_for_avatar(avatar_px, proportion, locked, fixed_px)
-        return JSONResponse({
-            "proportion": proportion,
-            "px": fixed_px,
-            "locked": locked,
-            "avatar_px": avatar_px,
-            "player_px": width,
-            "player_height": int(round(width / 5.0)),
-        })
+        prefs = player_prefs()
+        del prefs["step_px"]
+        return JSONResponse(prefs)
 
     @router.post("/skins/voice-player/prefs")
     @route_handler("update voice player prefs")
     async def update_voice_player_prefs(data: dict):
         """Save the player-size controls and re-scale the live pill."""
+        from distr.core.appearance import player_prefs
         from distr.core.settings import load_settings_from_db, save_settings_to_db
         from distr.core.signals import signal_manager
-        from distr.gui.player import pill_width_for_avatar
 
         settings = load_settings_from_db()
         if "proportion" in data:
@@ -347,25 +336,14 @@ def register_routes(router, templates):
 
         save_settings_to_db(settings)
 
-        avatar_px = int(settings.get("sphere_size", 180) or 180)
-        proportion = float(settings.get("voice_player_proportion", 1.9) or 1.9)
-        fixed_px = int(settings.get("voice_player_px", 0) or 0)
-        locked = bool(settings.get("voice_player_locked", True))
-        width = pill_width_for_avatar(avatar_px, proportion, locked, fixed_px)
-
+        prefs = player_prefs(settings)
         signal_manager.voice_player_scale_changed.emit({
-            "proportion": proportion,
-            "px": fixed_px,
-            "locked": locked,
+            "proportion": prefs["proportion"],
+            "px": prefs["px"],
+            "locked": prefs["locked"],
         })
-        return JSONResponse({
-            "proportion": proportion,
-            "px": fixed_px,
-            "locked": locked,
-            "avatar_px": avatar_px,
-            "player_px": width,
-            "player_height": int(round(width / 5.0)),
-        })
+        del prefs["step_px"]
+        return JSONResponse(prefs)
 
     @router.get("/skins/{name}/files")
     @route_handler("list skin files")

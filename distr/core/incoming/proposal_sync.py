@@ -452,6 +452,16 @@ def _thread_receipts():
                 if isinstance(receipt := _chat_params(params).get('incoming_proposal_handoff'), dict)]
 
 
+def followup_owner_conflict(proposal: dict[str, Any], chat_id: int) -> str:
+    followup = proposal.get("followup")
+    if not isinstance(followup, dict):
+        return ""
+    owner = str(followup.get("thread_id") or "").strip()
+    if owner.isdecimal() and int(owner) > 0 and int(owner) != chat_id:
+        return f"Tensology matched thread #{owner}, but Decisions recorded thread #{chat_id}."
+    return ""
+
+
 def reconcile_decisions(remote_rows):
     """Retry durable local decisions, and import decisions missed while offline."""
     from . import proposals as incoming
@@ -497,6 +507,10 @@ def reconcile_decisions(remote_rows):
             if match:
                 thread_id = chat_id
                 break
+        if thread_id and (conflict := followup_owner_conflict(row, thread_id)):
+            errors.append(f"{row['id']}: {conflict}")
+            rows.append(row)
+            continue
         action = 'acknowledge_thread' if thread_id else ('dismiss' if not incoming._undismissed_proposals([shaped]) else None)
         if action:
             try:

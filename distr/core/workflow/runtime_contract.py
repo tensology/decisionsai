@@ -8,6 +8,8 @@ need project-specific branching in the UI or dispatcher.
 from __future__ import annotations
 
 import json
+import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -308,6 +310,28 @@ def _check(name: str, ok: bool, message: str, **extra: Any) -> dict[str, Any]:
     return {"name": name, "ok": bool(ok), "message": message, **extra}
 
 
+def _literal_python_script(command: str, cwd: Path | None) -> Path | None:
+    """Find the script for a simple Python command with a known working directory."""
+    if any(character in command for character in "\n\r\\$;&|<>()*?[]{}`~!#"):
+        return None
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return None
+    if not argv or not re.fullmatch(r"python(?:[23](?:\.\d+)?)?", Path(argv[0]).name):
+        return None
+    for arg in argv[1:]:
+        if arg in {"-B", "-E", "-I", "-O", "-OO", "-P", "-s", "-S", "-u", "-v"}:
+            continue
+        if arg.startswith("-") or not arg.endswith(".py"):
+            return None
+        script = Path(arg)
+        if script.is_absolute():
+            return script
+        return cwd / script if cwd is not None else None
+    return None
+
+
 def build_step_preflight(step_data: dict[str, Any], run_id: int | None) -> dict[str, Any]:
     """Return route/tool readiness checks for a step without executing it."""
     action_type = str(step_data.get("action_type") or "agent_instruction").strip()
@@ -318,9 +342,18 @@ def build_step_preflight(step_data: dict[str, Any], run_id: int | None) -> dict[
         command = str(config.get("command") or step_data.get("code") or step_data.get("instruction") or "").strip()
         checks.append(_check("command", bool(command), "Command configured." if command else "No command configured."))
         cwd = str(config.get("working_directory") or "").strip()
-        if cwd:
-            path = Path(cwd).expanduser()
-            checks.append(_check("working_directory", path.is_dir(), f"Working directory: {path}"))
+        directory = Path(cwd).expanduser() if cwd else None
+        directory_exists = directory is None or directory.is_dir()
+        if directory is not None:
+            checks.append(_check("working_directory", directory_exists, f"Working directory: {directory}"))
+        if directory_exists:
+            # Relative paths are reliable only with an explicit, literal cwd.
+            explicit_cwd = directory if cwd.startswith("/") else None
+            script = _literal_python_script(command, explicit_cwd)
+            if script is not None:
+                present = script.is_file()
+                message = f"Python script: {script}" if present else f"Python script not found: {script}"
+                checks.append(_check("python_script", present, message))
 
     elif action_type in {"execute_code", "playwright", "browser_use"}:
         has_code_or_instruction = bool(

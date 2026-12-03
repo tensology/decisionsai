@@ -13,14 +13,14 @@ import { rememberBoardThread, boardLastThread, rememberBoardSection, boardLastSe
 
 import { createSidebar } from './sidebar/index.js?v=20261125-jira-badge';
 
-import { createAutomations } from './automations/index.js?v=20261113-calendar-page1';
+import { createAutomations } from './automations/index.js?v=20261203-automation-editor';
 
 import { createIncoming } from './incoming/index.js?v=20261118-message-copy';
 import { fileDropZoneHtml, proposalThreadToast } from './shared/ticket-modal.js?v=20261111-thread-recovery';
 
 import { createWorkflows } from './workflows/index.js?v=20261120-wfplan';
 
-import { createBoards } from './boards/index.js?v=20261123-menu-consistency';
+import { createBoards } from './boards/index.js?v=20261203-legacy-qa';
 
 import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261110-startup-only1';
 

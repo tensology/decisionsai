@@ -714,6 +714,13 @@ def record_automation_run(
                 run_data=json.dumps(run_data, ensure_ascii=False, default=str),
             )
             session.add(run)
+            if (execution_mode == "development_harness"
+                    and status in ACTIVE_DEVELOPMENT_AUTOMATION_RUN_STATUSES
+                    and run_data.get("development_workflow_id") is not None):
+                # Acquire the writer transaction before observing linked completion:
+                # a terminal workflow can finish before this history row is inserted.
+                session.flush()
+                sync_development_automation_run_results(session, (run,))
             auto_row = session.query(Automation).filter(Automation.id == int(record_id)).first()
             if auto_row:
                 auto_row.last_run_at = now
@@ -758,6 +765,19 @@ def _sync_development_automation_runs(session, automation_id: int) -> None:
     sync_development_automation_run_results(session, active_rows)
 
 
+def sync_finished_workflow_automation_run(session, workflow_run: AutoWorkflowRun) -> None:
+    """Publish the terminal result to its existing first-class Automation history."""
+    data = json_config(workflow_run.run_data)
+    if data.get("source_type") != "automation":
+        return
+    try:
+        kind, record_id = parse_public_id(data.get("automation_id"))
+    except AutomationStoreError:
+        return
+    if kind == "auto":
+        _sync_development_automation_runs(session, record_id)
+
+
 def sync_development_automation_run_results(session, active_rows) -> int:
     """Apply terminal results only to their linked Automation run rows."""
     terminal = {"completed", "failed", "cancelled", "stopped", "skipped"}
@@ -782,6 +802,17 @@ def sync_development_automation_run_results(session, active_rows) -> int:
                 linked_data = json_config(linked.run_data)
                 result = json_config(linked_data.get("result_packet"))
                 summary = str(linked_data.get("summary") or linked_data.get("message") or result.get("summary") or "").strip()
+                if next_status == "failed" and summary in {"", f"Workflow run {linked.id} finished with status: failed."}:
+                    steps = json_config(linked_data.get("terminal_receipt")).get("steps_summary")
+                    if isinstance(steps, list):
+                        for step in reversed(steps):
+                            if isinstance(step, dict) and step.get("status") == "failed":
+                                detail = str(step.get("result") or "").strip()
+                                if detail:
+                                    from distr.core.secret_redaction import redact_stop_report
+
+                                    summary = redact_stop_report(detail)
+                                    break
         elif workflow_id is None and development_run_id and data.get("chat_id"):
             try:
                 from distr.core.workflow.development_harness import development_execution_state

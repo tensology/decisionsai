@@ -16,7 +16,7 @@ from sqlalchemy.orm import sessionmaker
 
 from distr.core import db as database
 from distr.core.db import Base, Chat
-from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionSession
+from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, KanbanTicketFile, ProjectExecutionSession
 from distr.core.db.projects import Project
 from distr.core.db.time import utc_now_naive
 from distr.core.db.workflow import DevelopmentTimeEntry, DevelopmentWorkItem, PlanItem, PlanWorkspace
@@ -109,6 +109,37 @@ def synthetic_plan(tmp_path, monkeypatch):
         engine.dispose()
 
 
+def test_native_runtime_preserves_verified_preflight_at_launch(synthetic_plan, monkeypatch):
+    from distr.core.turn_runtime.contracts import ModelRoute, TurnRequest, TurnScope
+    from distr.core.turn_runtime.service import get_turn_runtime
+
+    site = synthetic_plan
+    monkeypatch.setattr("distr.core.settings.load_settings_from_db", lambda: {})
+    monkeypatch.setattr("distr.core.turn_runtime.model_registry.create_native_model_adapter", lambda **_: object())
+    original = hashlib.sha256((site.root / "home.html").read_bytes()).hexdigest()
+    preflight = {
+        "payfast_sandbox": True, "enoad_auto_submit": False, "database_backups": False,
+        "design_standard_sections": list(range(1, 10)),
+        "files": [{"path": "home.html", "sha256": original}],
+    }
+    request = TurnRequest(
+        instruction="Build the synthetic home page.",
+        project=SimpleNamespace(name="Synthetic PMC"),
+        route=ModelRoute(provider="ollama", model="synthetic-local"),
+        scope=TurnScope(chat_id=1, project_id=1, project_folder=str(site.root)),
+        metadata={"pmc_preflight": preflight},
+    )
+    runtime = get_turn_runtime("native", request=request)
+    recorded = request.metadata["pmc_preflight"]
+    assert recorded["runtime_provenance"] == pmc_contract.runtime_provenance(site.root)
+    assert "runtime_provenance" not in preflight
+    result = asyncio.run(runtime._tools.execute(
+        "write_file", {"path": "home.html", "content": "Built home", "overwrite": True},
+    ))
+    assert result.status == "success"
+    assert recorded["files"][0]["sha256"] == original
+
+
 def test_legacy_blueprint_waits_for_owner_complete_on_pilot_cards(synthetic_plan):
     site = synthetic_plan
     with site.session() as db:
@@ -120,8 +151,10 @@ def test_legacy_blueprint_waits_for_owner_complete_on_pilot_cards(synthetic_plan
                                 source_external_id="pmc-blueprint:features")
         home = KanbanTicket(lane_id=1, linked_project_id=1, title="Home",
                             source_external_id="pmc-blueprint:home")
+        program = KanbanTicket(lane_id=3, linked_project_id=1, title="Blueprint program",
+                               source_external_id="pmc-blueprint-program")
         unrelated = KanbanTicket(lane_id=1, linked_project_id=1, title="Ordinary work")
-        db.add_all([base, about, features, home, unrelated])
+        db.add_all([base, about, features, home, program, unrelated])
         db.commit()
 
         assert pmc_contract.require_single_execution(db, base, 1) is None
@@ -140,7 +173,29 @@ def test_legacy_blueprint_waits_for_owner_complete_on_pilot_cards(synthetic_plan
         db.flush()
         assert f"#{features.id}" in (pmc_contract.require_single_execution(db, home, 1) or "")
         features.lane_id = 4
+        db.commit()
+        assert "build pilot report" in (pmc_contract.require_single_execution(db, home, 1) or "")
+        with pytest.raises(ValueError, match="build pilot report"):
+            site.execution.create_execution_session(project_id=1, ticket_id=home.id)
+        assert pmc_contract.require_single_execution(db, home, 1, local_verification=True) is None
+
+        path = site.root / "Build pilot report.md"
+        report_file = KanbanTicketFile(ticket_id=program.id, filename=path.name, file_path=str(path))
+        db.add(report_file)
         db.flush()
+        report = {"attachment_id": report_file.id, "pilot_ticket_ids": [base.id, about.id]}
+        program.context_notes = json.dumps({"build_pilot_report": report})
+        path.write_text("Synthetic report for the completed pilot.")
+        assert "build pilot report" in (pmc_contract.require_single_execution(db, home, 1) or "")
+
+        report["pilot_ticket_ids"].append(features.id)
+        program.context_notes = json.dumps({"build_pilot_report": report})
+        report_file.ticket_id = home.id
+        assert "build pilot report" in (pmc_contract.require_single_execution(db, home, 1) or "")
+        report_file.ticket_id = program.id
+        path.unlink()
+        assert "build pilot report" in (pmc_contract.require_single_execution(db, home, 1) or "")
+        path.write_text("Synthetic report for the completed pilot.")
         assert pmc_contract.require_single_execution(db, home, 1) is None
         assert db.query(ProjectExecutionSession).count() == 0
 

@@ -7,6 +7,7 @@ import logging
 import re
 import threading
 from datetime import datetime
+from fnmatch import fnmatchcase
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,12 @@ def structured_ticket_notes(text: str | None) -> dict | None:
     except json.JSONDecodeError:
         return None
     return value if isinstance(value, dict) else None
+
+
+def path_is_in_ticket_scope(path: str, allowed_paths: list[str]) -> bool:
+    """Match a repository-relative path against file, directory or glob rules."""
+    return any(fnmatchcase(path, rule) or path.startswith(rule.rstrip("/") + "/")
+               for rule in allowed_paths)
 
 
 def append_ticket_context_note(

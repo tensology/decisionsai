@@ -42,7 +42,7 @@ class OpenPencilLinkInspectRequest(BaseModel):
 
 
 def _board_tickets(board_id: int | None) -> list[dict]:
-    """Read-only ticket titles/descriptions for gap matching. Empty when no board."""
+    """Read-only canonical ticket titles/descriptions for gap matching."""
     if board_id is None:
         return []
     from distr.core.db import get_session
@@ -52,7 +52,7 @@ def _board_tickets(board_id: int | None) -> list[dict]:
         rows = (
             db.query(KanbanTicket.id, KanbanTicket.title, KanbanTicket.description)
             .join(KanbanLane, KanbanLane.id == KanbanTicket.lane_id)
-            .filter(KanbanLane.board_id == int(board_id))
+            .filter(KanbanLane.board_id == int(board_id), KanbanTicket.merged_into_ticket_id.is_(None))
             .all()
         )
     return [{"id": r[0], "title": r[1], "description": r[2]} for r in rows]

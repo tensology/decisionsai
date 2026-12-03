@@ -97,6 +97,47 @@ def test_build_step_preflight_reports_missing_command():
     assert result["checks"][0]["ok"] is False
 
 
+def test_command_preflight_checks_literal_python_script(tmp_path):
+    from distr.core.workflow.runtime_contract import build_step_preflight
+
+    script = tmp_path / "export fixture.py"
+    config = {
+        "working_directory": str(tmp_path),
+        "command": '/tools/bin/python3.12 -B "export fixture.py" --preview',
+    }
+    missing = build_step_preflight({"action_type": "run_command", "config": config}, None)
+    assert missing["ok"] is False
+    assert missing["checks"][-1] == {
+        "name": "python_script", "ok": False, "message": f"Python script not found: {script}",
+    }
+
+    script.touch()
+    present = build_step_preflight({"action_type": "run_command", "config": config}, None)
+    assert present["ok"] is True
+    assert present["checks"][-1]["name"] == "python_script"
+
+    absolute_config = {"command": f'python -B "{tmp_path / "missing.py"}"'}
+    absolute = build_step_preflight({"action_type": "run_command", "config": absolute_config}, None)
+    assert absolute["checks"][-1]["name"] == "python_script"
+    assert absolute["ok"] is False
+
+
+def test_command_preflight_leaves_shell_expressions_and_modules_to_runtime(tmp_path):
+    from distr.core.workflow.runtime_contract import build_step_preflight
+
+    for command in (
+        "python -m pytest missing.py",
+        "python -c 'print(1)' missing.py",
+        "python missing.py || true",
+        "python \"$SCRIPT.py\"",
+        "python *.py",
+    ):
+        config = {"working_directory": str(tmp_path), "command": command}
+        result = build_step_preflight({"action_type": "run_command", "config": config}, None)
+        assert result["ok"] is True
+        assert [check["name"] for check in result["checks"]] == ["command", "working_directory"]
+
+
 def test_current_step_activity_filters_run_noise_and_other_steps(monkeypatch):
     from distr.core.workflow.runtime_contract import current_step_activity
 

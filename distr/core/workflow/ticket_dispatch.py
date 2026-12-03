@@ -9,6 +9,7 @@ from distr.core.db import get_session
 from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
 from distr.core.db.projects import Project
 from distr.core.kanban.lifecycle import DELIVERY_DONE_LANE
+from distr.core.kanban.ticket_merge import is_merged_duplicate
 from distr.core.kanban.ticket_policy import normalize_ticket_complexity
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,8 @@ def implicit_queue_ticket_error(ticket: KanbanTicket | None, workflow_id: int,
                                 board_id: int | None, project_id: int | str | None) -> str | None:
     if ticket is None or ticket.linked_workflow_id != workflow_id:
         return "The queued ticket is no longer linked to this workflow."
+    if is_merged_duplicate(ticket):
+        return "The queued ticket was merged into another ticket."
     lane = ticket.lane
     if board_id is None or lane is None or lane.board_id != board_id:
         return "The queued ticket is no longer on this board."
@@ -54,6 +57,8 @@ def ticket_group_scope_error(
 ) -> str | None:
     if ticket is None:
         return f"Queued ticket #{ref['ticket_id']} was not found."
+    if is_merged_duplicate(ticket):
+        return f"Queued ticket #{ticket.id} was merged into another ticket."
     if ticket.linked_workflow_id not in (None, workflow_id):
         return f"Queued ticket #{ticket.id} is now linked to a different workflow."
     lane = ticket.lane

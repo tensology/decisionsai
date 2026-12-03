@@ -72,6 +72,66 @@ def resolve_board_for_ticket(session: Any, ticket: Any | None) -> Any | None:
     return None
 
 
+def _project_execution_certification(store, provider: str, model: str):
+    return (store.blocking_unavailable(provider, model or "auto", "project_execution")
+            or store.get(provider, model or "auto", "project_execution"))
+
+
+def saved_project_execution_blocker(provider: str, model: str) -> str:
+    """Return the blocker for an exact model route without probing the provider."""
+    from distr.core.qualification import CertificationStatus, ProviderCertificationStore
+
+    if not provider or not model or model.casefold() == "auto":
+        return ""
+    certification = _project_execution_certification(ProviderCertificationStore(), provider, model)
+    if certification.status in {CertificationStatus.UNAVAILABLE, CertificationStatus.LIMITED}:
+        return f"{provider}/{model} is {certification.status.value} for project execution."
+    return ""
+
+
+def configured_route_readiness(route: dict[str, Any], ready_backends: set[str]) -> tuple[str, str]:
+    """Describe saved route health without probing a provider or changing policy."""
+    from distr.core.project_cli_backends import normalize_backend_id
+    from distr.core.qualification import CertificationStatus, ProviderCertificationStore
+
+    backend = normalize_backend_id(route["backend"])
+    if backend not in ready_backends:
+        return "blocked", f"The {backend} executor is unavailable."
+    model = route["model"]
+    provider = route["model_provider"]
+    # Provider discovery for a Pi route with no explicit provider may perform
+    # a network request. Leave those routes unverified on this summary surface.
+    if backend == "pi" and not provider:
+        return "unverified", "Pi has no explicit model provider for this check."
+    provider = _resolved_model_provider(backend, route)
+    store = ProviderCertificationStore()
+    status = _project_execution_certification(store, provider, model).status
+    if status is CertificationStatus.CERTIFIED:
+        return "ready", f"{provider}/{model} is certified for project execution."
+    if status not in {CertificationStatus.UNAVAILABLE, CertificationStatus.LIMITED}:
+        return "unverified", f"{provider}/{model} has no project execution certification."
+
+    fallback_backend = normalize_backend_id(route["fallback_backend"] or backend)
+    fallback_model = route["fallback_model"]
+    fallback_provider = route["fallback_model_provider"]
+    reason = f"{provider}/{model} is {status.value} for project execution."
+    if not fallback_model:
+        return "blocked", f"{reason} No distinct fallback model is configured."
+    if fallback_backend not in ready_backends:
+        return "blocked", f"{reason} The {fallback_backend} fallback executor is unavailable."
+    if fallback_backend == "pi" and not fallback_provider:
+        return "unverified", f"{reason} The Pi fallback has no explicit model provider for this check."
+    fallback_provider = _resolved_model_provider(fallback_backend, {"model_provider": fallback_provider})
+    if (fallback_provider, fallback_model) == (provider, model):
+        return "blocked", f"{reason} No distinct fallback model is configured."
+    fallback_status = _project_execution_certification(store, fallback_provider, fallback_model).status
+    if fallback_status is CertificationStatus.CERTIFIED:
+        return "fallback_ready", f"{reason} Fallback {fallback_provider}/{fallback_model} is certified."
+    if fallback_status in {CertificationStatus.UNAVAILABLE, CertificationStatus.LIMITED}:
+        return "blocked", f"{reason} Fallback {fallback_provider}/{fallback_model} is {fallback_status.value}."
+    return "unverified", f"{reason} Fallback {fallback_provider}/{fallback_model} is unverified."
+
+
 def _ticket_text(ticket: Any | None) -> str:
     if ticket is None:
         return ""
@@ -143,12 +203,16 @@ def _infer_harness_category(text: str) -> str | None:
 
 def _task_intent(text: str, intake_profile: dict[str, Any]) -> str:
     """Return a vendor-neutral task intent used by per-step Auto routing."""
+    from distr.core.workflow.builtin import deploy_intent
+
     lowered = (text or "").lower()
-    if any(term in lowered for term in ("deploy", "release", "publish", "ship")):
+    if deploy_intent(text):
         return "deployment"
     if any(term in lowered for term in ("review", "audit", "validate", "verify", "qa")):
         return "review"
-    if any(term in lowered for term in ("plan", "scope", "requirements", "architecture", "design")):
+    if any(term in lowered for term in ("plan", "requirements", "architecture", "design")) or re.search(
+        r"\bscope\b(?!\s+to\b)", lowered
+    ):
         return "planning"
     if intake_profile.get("ui_heavy"):
         return "ui_implementation"
@@ -346,6 +410,7 @@ def resolve_execution_route(
     from distr.core.harness.intake import classify_intake
     from distr.core.project_cli_backends import get_backend, normalize_backend_id
     from distr.core.skills.catalog import filter_known_skill_ids, infer_skills_for_ticket
+    from distr.core.work_intake.service import ticket_request_source
     from distr.core.orchestrator import (
         build_learned_rules_context,
         build_visual_taste_context,
@@ -358,6 +423,9 @@ def resolve_execution_route(
 
     ticket_text = _ticket_text(ticket)
     intake_profile = classify_intake(ticket_text)
+    request_quote = ticket_request_source(ticket).get("source_request_quote")
+    intent_text = request_quote.strip() if isinstance(request_quote, str) else ""
+    intent_profile = classify_intake(intent_text) if intent_text else intake_profile
     level = normalize_ticket_complexity(
         complexity or (getattr(ticket, "complexity", None) if ticket else None)
     )
@@ -498,9 +566,7 @@ def resolve_execution_route(
         certification_store = ProviderCertificationStore()
 
         def _route_blocked(provider: str, model_name: str) -> Any:
-            cert = certification_store.get(provider, model_name or "auto", "project_execution")
-            blocking = certification_store.blocking_unavailable(provider, model_name or "auto", "project_execution")
-            cert = blocking if blocking is not None else cert
+            cert = _project_execution_certification(certification_store, provider, model_name)
             if cert.status in {CertificationStatus.LIMITED, CertificationStatus.UNAVAILABLE}:
                 return cert
             return None
@@ -509,12 +575,19 @@ def resolve_execution_route(
         if certification is not None:
             configured_model = str(baseline.get("fallback_model") or "").strip()
             configured_backend = normalize_backend_id(baseline.get("fallback_backend") or backend_id)
-            configured_provider = str(baseline.get("fallback_model_provider") or "").strip().lower()
-            if configured_model and (configured_provider, configured_model) != (model_provider, model) \
-                    and _route_blocked(configured_provider or configured_backend, configured_model) is None:
+            configured_provider = _resolved_model_provider(configured_backend, {
+                "model": configured_model,
+                "model_provider": baseline.get("fallback_model_provider"),
+            })
+            if (
+                configured_model
+                and (configured_provider, configured_model) != (model_provider, model)
+                and get_backend(configured_backend).setup_status().ready
+                and _route_blocked(configured_provider, configured_model) is None
+            ):
                 backend_id = configured_backend
                 model = configured_model
-                model_provider = configured_provider or configured_backend
+                model_provider = configured_provider
                 source_hint = "fallback"
                 rationale = (
                     f"{rationale} (configured fallback: {certification.provider}/{certification.model} "
@@ -563,7 +636,7 @@ def resolve_execution_route(
         policy_route=dict(baseline),
         override_route=override_payload,
         skills=filter_known_skill_ids(skills),
-        task_intent=_task_intent(ticket_text, intake_profile),
+        task_intent=_task_intent(intent_text or ticket_text, intent_profile),
         risk_flags=list(intake_profile.get("risk_flags") or []),
         ui_heavy=bool(intake_profile.get("ui_heavy")),
     )

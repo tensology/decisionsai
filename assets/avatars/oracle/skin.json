@@ -5,6 +5,7 @@
     "shape": "round",
     "border": true,
     "shadow": true,
+    "default_size_px": 100,
     "glow_on_hold": true,
     "image_scale": 1.55,
     "image_offset_x": 0,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import subprocess
 import uuid
 from pathlib import Path
@@ -17,7 +18,7 @@ from distr.core.tensology_client import TensologyApiError, configured_tensology_
 class TensologyWorkspaceInput(BaseModel):
     action: Literal[
         "capabilities", "list_mail", "read_mail", "read_latest_mail", "download_mail_attachment",
-        "list_drafts", "save_draft", "send_mail",
+        "list_drafts", "save_draft", "send_mail", "delete_mail",
         "list_customers", "list_projects", "sync_project", "list_time_entries",
         "create_time_entry", "update_time_entry", "list_invoices", "get_invoice",
         "create_invoice", "update_invoice",
@@ -28,7 +29,7 @@ class TensologyWorkspaceInput(BaseModel):
     approved: bool = Field(
         default=False,
         description=(
-            "For send_mail and invoice changes only. True only after the user explicitly approved the exact action."
+            "For send_mail, delete_mail, and invoice changes. True only after the user explicitly requested or approved the exact action."
         ),
     )
     idempotency_key: str = Field(default="", description="Stable retry key for mutations; generated when omitted.")
@@ -43,6 +44,9 @@ class TensologyWorkspaceTool(BaseTool):
         "explicitly instructed sending the exact content or approved a recipient, subject, and body preview; "
         "otherwise save a draft and ask. Use read_latest_mail for the complete body of the newest matching message; "
         "set params.include_thread=true when the user asks for the complete conversation thread. "
+        "For an explicit request to delete a Mailshot email, use delete_mail with approved=true and "
+        "params.message_id set to the exact Mailshot record _id from list_mail or read_mail. This moves "
+        "one email to Bin. If several messages or mailboxes fit, ask which one. Report success only when bin=true. "
         "For a reply draft, set params.inReplyTo to the original message's Message-ID returned by read_mail. "
         "Use download_mail_attachment to save a Mailshot attachment locally (params: message_id, attachment_id, "
         "optional filename and destination_dir; default is ~/Downloads)."
@@ -60,6 +64,9 @@ class TensologyWorkspaceTool(BaseTool):
         "draft_email": "save_draft",
         "create_draft": "save_draft",
         "send_email": "send_mail",
+        "delete_email": "delete_mail",
+        "trash_mail": "delete_mail",
+        "trash_message": "delete_mail",
         "download_attachment": "download_mail_attachment",
         "download_email_attachment": "download_mail_attachment",
         "download_mailshot_attachment": "download_mail_attachment",
@@ -79,9 +86,9 @@ class TensologyWorkspaceTool(BaseTool):
     def _run(self, action: str, params: dict | None = None, approved: bool = False, idempotency_key: str = "") -> str:
         action = self._canonical_action(action)
         params = dict(params or {})
-        client = configured_tensology_client(source=str(params.pop("source", "decisionsai")))
         mutation_key = idempotency_key or f"decisionsai-{uuid.uuid4()}"
         try:
+            client = configured_tensology_client(source=str(params.pop("source", "decisionsai")))
             if action == "capabilities":
                 result = client.get("capabilities")
             elif action == "list_mail":
@@ -141,6 +148,17 @@ class TensologyWorkspaceTool(BaseTool):
                 if not approved:
                     return "Approval required: show the recipient, subject, and message preview, then ask whether to send it."
                 result = client.post("mail/send", params, idempotency_key=mutation_key, approved=True)
+            elif action == "delete_mail":
+                message_id = params.get("message_id")
+                if params.keys() != {"message_id"} or not isinstance(message_id, str) or not re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", message_id
+                ):
+                    return "Error: delete_mail needs exactly one Mailshot record ID in params.message_id."
+                if not approved:
+                    return "Blocked: confirm which Mailshot email to move to Bin and obtain the user's approval."
+                result = client.delete(f"mail/messages/{message_id}", idempotency_key=mutation_key)
+                if not isinstance(result, dict) or result.get("id") != message_id or result.get("bin") is not True:
+                    return "Error: Mailshot did not confirm that this email moved to Bin."
             elif action == "list_customers":
                 result = client.get("customers", params)
             elif action == "list_projects":
@@ -237,6 +255,8 @@ class TensologyWorkspaceTool(BaseTool):
         except KeyError as exc:
             return f"Missing required parameter: {exc.args[0]}"
         except TensologyApiError as exc:
+            if action == "delete_mail":
+                return f"Error: Could not move Mailshot email to Bin ({exc.code}): {exc}"
             return f"Tensology error ({exc.code}): {exc}"
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return f"Repository context error: {exc}"

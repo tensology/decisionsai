@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/cba7775e-f61e-4625-aefd-76417e72ca33
   <a href="CHANGELOG.md"><strong>Changelog</strong></a>
 </p>
 
-**Current source version: 2.9.6.** Agents can turn a chat request into a tracked Development ticket. This release also updates continuous voice, read-aloud playback, and per-chat agents. See the [changelog](CHANGELOG.md) for details.
+**Current source version: 2.9.7.** On macOS, push-to-talk uses standard audio and continuous mode uses Apple voice processing. The Oracle can switch audio paths during a spoken reply. See the [changelog](CHANGELOG.md) for details.
 
 ## What it is
 

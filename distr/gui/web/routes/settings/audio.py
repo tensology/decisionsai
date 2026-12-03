@@ -20,6 +20,7 @@ def register_routes(router, templates):
             "remember_audio_settings": settings.get("lock_sound", False),
             "locked_output": settings.get("locked_output"),
             "locked_input": settings.get("locked_input"),
+            "audio_backend": settings.get("audio_backend", "auto"),
         })
 
     @router.post("/audio")

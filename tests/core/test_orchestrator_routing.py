@@ -53,6 +53,43 @@ def test_harness_category_treats_preserved_frontend_as_backend_constraint():
     ) == "api"
 
 
+def test_route_takes_task_intent_from_recorded_request_not_followup_notes(monkeypatch):
+    from distr.core.orchestrator_routing import resolve_execution_route
+
+    ticket = _ticket(
+        title="Fix missing CAPTCHA",
+        description="Created from a Development thread. Production release and deployment checks are pending.",
+    )
+    ticket.context_notes = json.dumps({
+        "source_request": {
+            "source_turn_id": 123,
+            "source_request_quote": "Fix the CAPTCHA on the registration screen. Keep changes local and do not deploy.",
+        },
+    })
+    monkeypatch.setattr("distr.core.project_cli_backends.get_backend", _backend_ready)
+    monkeypatch.setattr(
+        "distr.core.kanban.ticket_policy.resolve_ticket_cli_route",
+        lambda *args, **kwargs: {"backend": "codex", "model": "auto", "complexity": "medium"},
+    )
+
+    route = resolve_execution_route(
+        project=_project(), ticket=ticket, board=_board(), allow_orchestrator_override=False, emit_event=False,
+    )
+
+    assert route.task_intent == "ui_implementation"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Implement the fix and do not commit, push, or deploy.", "implementation"),
+    ("Implement the approved fix. Scope to the profile view and use targeted tests.", "implementation"),
+    ("Deploy the release to development.", "deployment"),
+])
+def test_deployment_intent_respects_explicit_scope(text, expected):
+    from distr.core.orchestrator_routing import _task_intent
+
+    assert _task_intent(text, {}) == expected
+
+
 @patch("distr.core.settings.load_settings_from_db", return_value={})
 @patch(
     "distr.core.project_cli_backends.models_catalog.pi_cli_models",
@@ -310,6 +347,49 @@ def test_certified_bad_pin_without_usable_fallback_keeps_the_configured_model(
     assert decision.model == "synthetic-codex-pin"
     assert "kept configured model" in decision.rationale
     mock_free_route.assert_not_called()
+
+
+@pytest.mark.parametrize(("executor_ready", "fallback_status", "uses_fallback"), [
+    (True, "certified", True),
+    (True, "unavailable", False),
+    (False, "certified", False),
+])
+def test_native_fallback_requires_usable_executor_and_provider(monkeypatch, executor_ready, fallback_status, uses_fallback):
+    from distr.core.orchestrator_routing import configured_route_readiness, resolve_execution_route
+    from distr.core.qualification import CertificationStatus, ProviderCertificationStore
+
+    route = {
+        "backend": "pi",
+        "model": "synthetic/retired",
+        "model_provider": "openrouter",
+        "fallback_backend": "codex",
+        "fallback_model": "synthetic-codex",
+        "fallback_model_provider": "",
+        "complexity": "medium",
+    }
+    ready_backends = {"pi", "codex"} if executor_ready else {"pi"}
+
+    def backend(backend_id):
+        return SimpleNamespace(setup_status=lambda: SimpleNamespace(ready=backend_id in ready_backends))
+
+    def get_certification(_store, provider, model, _capability):
+        statuses = {("openrouter", "synthetic/retired"): "unavailable", ("openai", "synthetic-codex"): fallback_status}
+        return SimpleNamespace(provider=provider, model=model,
+                               status=CertificationStatus(statuses.get((provider, model), "unknown")))
+
+    monkeypatch.setattr("distr.core.project_cli_backends.get_backend", backend)
+    monkeypatch.setattr("distr.core.kanban.ticket_policy.resolve_ticket_cli_route", lambda *_a, **_k: route)
+    monkeypatch.setattr(ProviderCertificationStore, "blocking_unavailable", lambda *_: None)
+    monkeypatch.setattr(ProviderCertificationStore, "get", get_certification)
+
+    decision = resolve_execution_route(project=_project(), ticket=_ticket(), board=None, emit_event=False,
+                                       allow_orchestrator_override=False)
+    readiness, _detail = configured_route_readiness(route, ready_backends)
+
+    assert (decision.backend_id, decision.model_provider, decision.model) == (
+        ("codex", "openai", "synthetic-codex") if uses_fallback else ("pi", "openrouter", "synthetic/retired")
+    )
+    assert readiness == ("fallback_ready" if uses_fallback else "blocked")
 
 
 def test_readiness_probe_exception_keeps_configured_model(monkeypatch):

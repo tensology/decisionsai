@@ -877,6 +877,12 @@ def save_audio_settings(data) -> None:
     settings["lock_sound"] = data.remember_audio_settings
     settings["locked_output"] = data.output_device if data.remember_audio_settings else None
     settings["locked_input"] = data.input_device if data.remember_audio_settings else None
+    backend = getattr(data, "audio_backend", None)
+    if backend:
+        allowed = {"auto", "vpio", "sdapm", "portaudio"}
+        if backend not in allowed:
+            raise ValueError(f"audio_backend must be one of {sorted(allowed)}")
+        settings["audio_backend"] = backend
     save_settings_to_db(settings)
 
     _safe_emit(_signal("audio_devices_changed"),

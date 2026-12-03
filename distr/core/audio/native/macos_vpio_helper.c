@@ -1,10 +1,8 @@
 /*
- * macos_vpio_helper.c — Native macOS VoiceProcessingIO full-duplex audio bridge.
+ * macos_vpio_helper.c — Native macOS full-duplex audio bridge.
  *
- * Uses Apple's CoreAudio kAudioUnitSubType_VoiceProcessingIO AudioUnit so
- * echo cancellation, MacBook mic-array beamforming, and Voice Isolation run
- * inside CoreAudio at the hardware HAL boundary with exact render/capture
- * sample alignment.
+ * Uses VoiceProcessingIO when AEC is on and standard Audio Queues when off.
+ * Both paths share the same playback and capture rings and PCM format.
  *
  * Build:
  *   clang -O2 -Wall -Wextra -framework AudioToolbox -framework CoreAudio \
@@ -15,15 +13,16 @@
  *   Header: [uint8 type][uint32_le payload_len]
  *
  *   stdout (helper -> parent):
- *     0x01 MIC   : 16 kHz mono int16 PCM (640 bytes = 20 ms)
+ *     0x01 MIC   : 48 kHz mono int16 PCM (1920 bytes = 20 ms)
  *     0x02 READY : UTF-8 JSON readiness metadata
  *     0x03 STATS : 3 x float32 LE [buffered_ms, in_rms, out_rms]
  *
  *   stdin (parent -> helper):
- *     0x01 SPK   : 16 kHz mono int16 PCM to play through VoiceProcessingIO
- *     0x02 FLUSH : len=0, immediately drop all queued playback audio
+ *     0x01 SPK   : 48 kHz mono int16 PCM
+ *     0x02 FLUSH : len=0, drop audio that has not reached the output device
  *     0x03 VOL   : float32 LE volume in [0.0, 1.0]
  *     0x04 QUIT  : len=0, stop AudioUnit and exit cleanly
+ *     0x05 AEC   : one byte, 1 selects VoiceProcessingIO, 0 selects standard I/O
  */
 
 #include <AudioToolbox/AudioToolbox.h>
@@ -40,10 +39,12 @@
 #include <string.h>
 #include <unistd.h>
 
-#define SAMPLE_RATE         16000
+#define SAMPLE_RATE         48000
 #define CHANNELS            1
-#define FRAME_SAMPLES       320                 /* 20 ms @ 16 kHz */
-#define FRAME_BYTES         (FRAME_SAMPLES * 2) /* 640 bytes */
+#define FRAME_SAMPLES       (SAMPLE_RATE / 50)  /* 20 ms */
+#define FRAME_BYTES         (FRAME_SAMPLES * 2)
+#define QUEUE_BYTES         (FRAME_BYTES / 2)   /* 10 ms */
+#define QUEUE_BUFFERS       3
 #define CAP_RING_SAMPLES    (SAMPLE_RATE * 2)   /* 2s capture SPSC ring */
 #define PLAY_RING_SAMPLES   (SAMPLE_RATE * 16)  /* 16s playback SPSC ring */
 #define MAX_IO_FRAMES       4096
@@ -67,7 +68,14 @@ typedef struct {
 } DecisionsOtherAudioDuckingConfig;
 
 static AudioUnit g_au = NULL;
+static AudioQueueRef g_input_queue = NULL;
+static AudioQueueRef g_output_queue = NULL;
+static pthread_mutex_t g_io_lock = PTHREAD_MUTEX_INITIALIZER;
+static const char *g_input_device = NULL;
+static const char *g_output_device = NULL;
+static bool g_voice_processing = false;
 static atomic_bool g_running = true;
+static atomic_bool g_queue_running = false;
 
 /* Playback SPSC ring buffer (stdin thread writes, render callback reads) */
 static int16_t g_play_ring[PLAY_RING_SAMPLES];
@@ -148,26 +156,7 @@ static bool send_packet(uint8_t type, const void *payload, uint32_t len) {
     return true;
 }
 
-/* CoreAudio Render Callback (Bus 0: speaker output) — REAL-TIME THREAD */
-static OSStatus render_callback(
-    void *inRefCon,
-    AudioUnitRenderActionFlags *ioActionFlags,
-    const AudioTimeStamp *inTimeStamp,
-    UInt32 inBusNumber,
-    UInt32 inNumberFrames,
-    AudioBufferList *ioData
-) {
-    (void)inRefCon;
-    (void)ioActionFlags;
-    (void)inTimeStamp;
-    (void)inBusNumber;
-
-    if (ioData == NULL || ioData->mNumberBuffers == 0) {
-        return noErr;
-    }
-
-    int16_t *out = (int16_t *)ioData->mBuffers[0].mData;
-    uint32_t frames = inNumberFrames;
+static void render_samples(int16_t *out, uint32_t frames) {
     float vol = load_volume();
 
     uint64_t r = atomic_load_explicit(&g_play_read, memory_order_relaxed);
@@ -192,17 +181,54 @@ static OSStatus render_callback(
         memset(out + to_read, 0, (size_t)(frames - to_read) * sizeof(int16_t));
     }
 
-    if (to_read > 0) {
-        atomic_store_explicit(&g_play_read, r + to_read, memory_order_release);
+    if (to_read > 0 && !atomic_compare_exchange_strong_explicit(
+            &g_play_read, &r, r + to_read, memory_order_release, memory_order_relaxed)) {
+        // A flush advanced the cursor during this callback. Drop this block too.
+        memset(out, 0, (size_t)frames * sizeof(int16_t));
+        sum_sq = 0.0;
     }
 
     double rms = (frames > 0) ? sqrt(sum_sq / (double)frames) : 0.0;
     uint32_t scaled_rms = (uint32_t)(rms * 10000.0);
     atomic_store_explicit(&g_out_rms_scaled, scaled_rms, memory_order_relaxed);
+}
+
+static OSStatus render_callback(
+    void *ref, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *stamp,
+    UInt32 bus, UInt32 frames, AudioBufferList *data
+) {
+    (void)ref;
+    (void)flags;
+    (void)stamp;
+    (void)bus;
+    if (data && data->mNumberBuffers > 0 && data->mBuffers[0].mData) {
+        render_samples(data->mBuffers[0].mData, frames);
+    }
     return noErr;
 }
 
-/* CoreAudio Input Callback (Bus 1: AEC-cleaned microphone) — REAL-TIME THREAD */
+static void capture_samples(const int16_t *samples, UInt32 frames) {
+    uint64_t w = atomic_load_explicit(&g_cap_write, memory_order_relaxed);
+    uint64_t r = atomic_load_explicit(&g_cap_read, memory_order_acquire);
+    uint64_t free_space = (w >= r && (w - r) < CAP_RING_SAMPLES)
+                              ? (CAP_RING_SAMPLES - (w - r))
+                              : 0;
+    uint32_t to_write = (free_space < frames) ? (uint32_t)free_space : frames;
+
+    double sum_sq = 0.0;
+    for (uint32_t i = 0; i < to_write; i++) {
+        int16_t sample = samples[i];
+        g_cap_ring[(w + i) % CAP_RING_SAMPLES] = sample;
+        double f = (double)sample / 32768.0;
+        sum_sq += f * f;
+    }
+    if (to_write > 0) {
+        atomic_store_explicit(&g_cap_write, w + to_write, memory_order_release);
+    }
+    double rms = (to_write > 0) ? sqrt(sum_sq / (double)to_write) : 0.0;
+    atomic_store_explicit(&g_in_rms_scaled, (uint32_t)(rms * 10000.0), memory_order_relaxed);
+}
+
 static OSStatus input_callback(
     void *inRefCon,
     AudioUnitRenderActionFlags *ioActionFlags,
@@ -236,27 +262,7 @@ static OSStatus input_callback(
         return err;
     }
 
-    uint64_t w = atomic_load_explicit(&g_cap_write, memory_order_relaxed);
-    uint64_t r = atomic_load_explicit(&g_cap_read, memory_order_acquire);
-    uint64_t free_space = (w >= r && (w - r) < CAP_RING_SAMPLES)
-                              ? (CAP_RING_SAMPLES - (w - r))
-                              : 0;
-    uint32_t to_write = (free_space < inNumberFrames) ? (uint32_t)free_space : inNumberFrames;
-
-    double sum_sq = 0.0;
-    for (uint32_t i = 0; i < to_write; i++) {
-        int16_t sample = g_render_scratch[i];
-        g_cap_ring[(w + i) % CAP_RING_SAMPLES] = sample;
-        double f = (double)sample / 32768.0;
-        sum_sq += f * f;
-    }
-    if (to_write > 0) {
-        atomic_store_explicit(&g_cap_write, w + to_write, memory_order_release);
-    }
-
-    double rms = (to_write > 0) ? sqrt(sum_sq / (double)to_write) : 0.0;
-    uint32_t scaled_rms = (uint32_t)(rms * 10000.0);
-    atomic_store_explicit(&g_in_rms_scaled, scaled_rms, memory_order_relaxed);
+    capture_samples(g_render_scratch, inNumberFrames);
     return noErr;
 }
 
@@ -325,6 +331,8 @@ static AudioDeviceID find_device_by_name(const char *wanted, bool is_input) {
     free(devices);
     return found;
 }
+
+static void switch_audio_path(bool voice_processing);
 
 static void *stdin_thread_main(void *arg) {
     (void)arg;
@@ -395,12 +403,8 @@ static void *stdin_thread_main(void *arg) {
             memcpy(&v, payload, sizeof(v));
             store_volume(v);
         } else if (type == MSG_VOICE_PROCESSING) {
-            /* payload[0] = 1 enables Apple voice processing (AEC + Voice
-             * Isolation); 0 bypasses it so the output sounds normal. */
-            UInt32 bypass = (len >= 1 && payload[0]) ? 0 : 1;
-            if (g_au != NULL) {
-                AudioUnitSetProperty(g_au, kAUVoiceIOProperty_BypassVoiceProcessing,
-                                     kAudioUnitScope_Global, 0, &bypass, sizeof(bypass));
+            if (len == 1) {
+                switch_audio_path(payload[0] != 0);
             }
         } else if (type == MSG_QUIT) {
             atomic_store_explicit(&g_running, false, memory_order_release);
@@ -417,21 +421,20 @@ static void handle_sig(int sig) {
     atomic_store_explicit(&g_running, false, memory_order_release);
 }
 
-int main(int argc, char **argv) {
-    const char *in_dev_name = NULL;
-    const char *out_dev_name = NULL;
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--input-device") == 0 && i + 1 < argc) {
-            in_dev_name = argv[++i];
-        } else if (strcmp(argv[i], "--output-device") == 0 && i + 1 < argc) {
-            out_dev_name = argv[++i];
-        }
-    }
+static AudioStreamBasicDescription pcm_format(void) {
+    return (AudioStreamBasicDescription){
+        .mSampleRate = SAMPLE_RATE,
+        .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+        .mFramesPerPacket = 1,
+        .mChannelsPerFrame = CHANNELS,
+        .mBitsPerChannel = 16,
+        .mBytesPerPacket = sizeof(int16_t),
+        .mBytesPerFrame = sizeof(int16_t),
+    };
+}
 
-    signal(SIGPIPE, SIG_IGN);
-    signal(SIGTERM, handle_sig);
-    signal(SIGINT, handle_sig);
-
+static bool start_voice_io(void) {
     AudioComponentDescription desc;
     memset(&desc, 0, sizeof(desc));
     desc.componentType = kAudioUnitType_Output;
@@ -441,13 +444,13 @@ int main(int argc, char **argv) {
     AudioComponent comp = AudioComponentFindNext(NULL, &desc);
     if (!comp) {
         fprintf(stderr, "vpio_helper: VoiceProcessingIO component not found\n");
-        return 1;
+        return false;
     }
 
     OSStatus err = AudioComponentInstanceNew(comp, &g_au);
     if (err != noErr) {
         fprintf(stderr, "vpio_helper: AudioComponentInstanceNew failed (%d)\n", (int)err);
-        return 1;
+        return false;
     }
 
     UInt32 enable_io = 1;
@@ -455,66 +458,50 @@ int main(int argc, char **argv) {
                                kAudioUnitScope_Input, 1, &enable_io, sizeof(enable_io));
     if (err != noErr) {
         fprintf(stderr, "vpio_helper: EnableIO input failed (%d)\n", (int)err);
-        return 1;
+        return false;
     }
     err = AudioUnitSetProperty(g_au, kAudioOutputUnitProperty_EnableIO,
                                kAudioUnitScope_Output, 0, &enable_io, sizeof(enable_io));
     if (err != noErr) {
         fprintf(stderr, "vpio_helper: EnableIO output failed (%d)\n", (int)err);
-        return 1;
+        return false;
     }
 
     /* Optional device selection (best-effort; falls back to system default on error) */
-    AudioDeviceID out_id = find_device_by_name(out_dev_name, false);
+    AudioDeviceID out_id = find_device_by_name(g_output_device, false);
     if (out_id != kAudioObjectUnknown) {
         OSStatus derr = AudioUnitSetProperty(g_au, kAudioOutputUnitProperty_CurrentDevice,
                                              kAudioUnitScope_Global, 0, &out_id, sizeof(out_id));
         if (derr != noErr) {
             fprintf(stderr, "vpio_helper: output device '%s' rejected (%d), using default\n",
-                    out_dev_name, (int)derr);
+                    g_output_device, (int)derr);
         }
     }
-    AudioDeviceID in_id = find_device_by_name(in_dev_name, true);
+    AudioDeviceID in_id = find_device_by_name(g_input_device, true);
     if (in_id != kAudioObjectUnknown && in_id != out_id) {
         OSStatus derr = AudioUnitSetProperty(g_au, kAudioOutputUnitProperty_CurrentDevice,
                                              kAudioUnitScope_Global, 1, &in_id, sizeof(in_id));
         if (derr != noErr) {
             fprintf(stderr, "vpio_helper: input device '%s' rejected (%d), using default\n",
-                    in_dev_name, (int)derr);
+                    g_input_device, (int)derr);
         }
     }
 
-    /* 16 kHz mono signed 16-bit PCM on both capture output and playback input */
-    AudioStreamBasicDescription fmt;
-    memset(&fmt, 0, sizeof(fmt));
-    fmt.mSampleRate = (Float64)SAMPLE_RATE;
-    fmt.mFormatID = kAudioFormatLinearPCM;
-    fmt.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
-    fmt.mFramesPerPacket = 1;
-    fmt.mChannelsPerFrame = CHANNELS;
-    fmt.mBitsPerChannel = 16;
-    fmt.mBytesPerPacket = CHANNELS * 2;
-    fmt.mBytesPerFrame = CHANNELS * 2;
+    AudioStreamBasicDescription fmt = pcm_format();
 
     err = AudioUnitSetProperty(g_au, kAudioUnitProperty_StreamFormat,
                                kAudioUnitScope_Output, 1, &fmt, sizeof(fmt));
     if (err != noErr) {
         fprintf(stderr, "vpio_helper: set capture format failed (%d)\n", (int)err);
-        return 1;
+        return false;
     }
     err = AudioUnitSetProperty(g_au, kAudioUnitProperty_StreamFormat,
                                kAudioUnitScope_Input, 0, &fmt, sizeof(fmt));
     if (err != noErr) {
         fprintf(stderr, "vpio_helper: set playback format failed (%d)\n", (int)err);
-        return 1;
+        return false;
     }
 
-    /* Apple voice processing (AEC + Voice Isolation) changes the output path,
-     * so it starts BYPASSED. The app turns it on only while continuous mode is
-     * active (MSG_VOICE_PROCESSING), keeping normal audio untouched for PTT. */
-    UInt32 bypass = 1;
-    AudioUnitSetProperty(g_au, kAUVoiceIOProperty_BypassVoiceProcessing,
-                         kAudioUnitScope_Global, 0, &bypass, sizeof(bypass));
     UInt32 mute_out = 0;
     AudioUnitSetProperty(g_au, kAUVoiceIOProperty_MuteOutput,
                          kAudioUnitScope_Global, 0, &mute_out, sizeof(mute_out));
@@ -531,7 +518,7 @@ int main(int argc, char **argv) {
                                kAudioUnitScope_Global, 0, &in_cb, sizeof(in_cb));
     if (err != noErr) {
         fprintf(stderr, "vpio_helper: SetInputCallback failed (%d)\n", (int)err);
-        return 1;
+        return false;
     }
 
     AURenderCallbackStruct out_cb = { render_callback, NULL };
@@ -539,24 +526,178 @@ int main(int argc, char **argv) {
                                kAudioUnitScope_Input, 0, &out_cb, sizeof(out_cb));
     if (err != noErr) {
         fprintf(stderr, "vpio_helper: SetRenderCallback failed (%d)\n", (int)err);
-        return 1;
+        return false;
     }
 
     err = AudioUnitInitialize(g_au);
     if (err != noErr) {
         fprintf(stderr, "vpio_helper: AudioUnitInitialize failed (%d)\n", (int)err);
-        return 1;
+        return false;
     }
 
     err = AudioOutputUnitStart(g_au);
     if (err != noErr) {
         fprintf(stderr, "vpio_helper: AudioOutputUnitStart failed (%d)\n", (int)err);
+        return false;
+    }
+    return true;
+}
+
+static void standard_input_callback(
+    void *ref, AudioQueueRef queue, AudioQueueBufferRef buffer,
+    const AudioTimeStamp *stamp, UInt32 packets, const AudioStreamPacketDescription *descriptions
+) {
+    (void)ref;
+    (void)stamp;
+    (void)packets;
+    (void)descriptions;
+    if (atomic_load_explicit(&g_queue_running, memory_order_relaxed)) {
+        capture_samples(buffer->mAudioData, buffer->mAudioDataByteSize / sizeof(int16_t));
+        AudioQueueEnqueueBuffer(queue, buffer, 0, NULL);
+    }
+}
+
+static void standard_output_callback(void *ref, AudioQueueRef queue, AudioQueueBufferRef buffer) {
+    (void)ref;
+    if (atomic_load_explicit(&g_queue_running, memory_order_relaxed)) {
+        render_samples(buffer->mAudioData, QUEUE_BYTES / sizeof(int16_t));
+        buffer->mAudioDataByteSize = QUEUE_BYTES;
+        AudioQueueEnqueueBuffer(queue, buffer, 0, NULL);
+    }
+}
+
+static void select_queue_device(AudioQueueRef queue, const char *name, bool input) {
+    AudioDeviceID id = find_device_by_name(name, input);
+    if (id == kAudioObjectUnknown) {
+        return;
+    }
+    AudioObjectPropertyAddress prop = {
+        kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain,
+    };
+    CFStringRef uid = NULL;
+    UInt32 size = sizeof(uid);
+    if (AudioObjectGetPropertyData(id, &prop, 0, NULL, &size, &uid) == noErr && uid) {
+        OSStatus err = AudioQueueSetProperty(queue, kAudioQueueProperty_CurrentDevice, &uid, size);
+        if (err != noErr) {
+            fprintf(stderr, "vpio_helper: standard audio device '%s' rejected (%d), using default\n",
+                    name, (int)err);
+        }
+        CFRelease(uid);
+    }
+}
+
+static bool prime_standard_queue(AudioQueueRef queue, bool output) {
+    for (int i = 0; i < QUEUE_BUFFERS; i++) {
+        AudioQueueBufferRef buffer;
+        if (AudioQueueAllocateBuffer(queue, QUEUE_BYTES, &buffer) != noErr) {
+            return false;
+        }
+        if (output) {
+            memset(buffer->mAudioData, 0, QUEUE_BYTES);
+            buffer->mAudioDataByteSize = QUEUE_BYTES;
+        }
+        if (AudioQueueEnqueueBuffer(queue, buffer, 0, NULL) != noErr) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool start_standard_io(void) {
+    AudioStreamBasicDescription fmt = pcm_format();
+    OSStatus err = AudioQueueNewInput(
+        &fmt, standard_input_callback, NULL, NULL, NULL, 0, &g_input_queue);
+    if (err != noErr) {
+        fprintf(stderr, "vpio_helper: standard capture could not open (%d)\n", (int)err);
+        return false;
+    }
+    err = AudioQueueNewOutput(
+        &fmt, standard_output_callback, NULL, NULL, NULL, 0, &g_output_queue);
+    if (err != noErr) {
+        fprintf(stderr, "vpio_helper: standard playback could not open (%d)\n", (int)err);
+        return false;
+    }
+    select_queue_device(g_input_queue, g_input_device, true);
+    select_queue_device(g_output_queue, g_output_device, false);
+    if (!prime_standard_queue(g_input_queue, false) || !prime_standard_queue(g_output_queue, true)) {
+        fprintf(stderr, "vpio_helper: standard audio queues could not be primed\n");
+        return false;
+    }
+    atomic_store_explicit(&g_queue_running, true, memory_order_relaxed);
+    err = AudioQueueStart(g_input_queue, NULL);
+    if (err == noErr) {
+        err = AudioQueueStart(g_output_queue, NULL);
+    }
+    if (err != noErr) {
+        fprintf(stderr, "vpio_helper: standard audio queues could not start (%d)\n", (int)err);
+    }
+    return err == noErr;
+}
+
+static void stop_audio_path(void) {
+    atomic_store_explicit(&g_queue_running, false, memory_order_relaxed);
+    if (g_input_queue) {
+        AudioQueueDispose(g_input_queue, true);
+        g_input_queue = NULL;
+    }
+    if (g_output_queue) {
+        AudioQueueDispose(g_output_queue, true);
+        g_output_queue = NULL;
+    }
+    if (g_au) {
+        AudioOutputUnitStop(g_au);
         AudioUnitUninitialize(g_au);
         AudioComponentInstanceDispose(g_au);
+        g_au = NULL;
+    }
+}
+
+static bool start_audio_path(bool voice_processing) {
+    bool started = voice_processing ? start_voice_io() : start_standard_io();
+    if (started) {
+        g_voice_processing = voice_processing;
+        fprintf(stderr, "vpio_helper: AEC %s, audio path=%s\n",
+                voice_processing ? "ON" : "OFF",
+                voice_processing ? "apple_voice_processing" : "standard");
+    } else {
+        stop_audio_path();
+    }
+    return started;
+}
+
+static void switch_audio_path(bool voice_processing) {
+    pthread_mutex_lock(&g_io_lock);
+    if (g_voice_processing != voice_processing && atomic_load_explicit(&g_running, memory_order_relaxed)) {
+        bool previous = g_voice_processing;
+        stop_audio_path();
+        if (!start_audio_path(voice_processing)) {
+            fprintf(stderr, "vpio_helper: AEC audio path switch failed, restoring the previous path\n");
+            if (!start_audio_path(previous)) {
+                atomic_store_explicit(&g_running, false, memory_order_release);
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_io_lock);
+}
+
+int main(int argc, char **argv) {
+    bool voice_processing = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--input-device") == 0 && i + 1 < argc) {
+            g_input_device = argv[++i];
+        } else if (strcmp(argv[i], "--output-device") == 0 && i + 1 < argc) {
+            g_output_device = argv[++i];
+        } else if (strcmp(argv[i], "--voice-processing") == 0) {
+            voice_processing = true;
+        }
+    }
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGTERM, handle_sig);
+    signal(SIGINT, handle_sig);
+    if (!start_audio_path(voice_processing)) {
         return 1;
     }
-
-    const char *ready_json = "{\"status\":\"ready\",\"sample_rate\":16000,\"aec\":\"apple_vpio\"}";
+    const char *ready_json = "{\"status\":\"ready\",\"sample_rate\":48000}";
     if (!send_packet(MSG_READY, ready_json, (uint32_t)strlen(ready_json))) {
         atomic_store_explicit(&g_running, false, memory_order_release);
     }
@@ -602,9 +743,9 @@ int main(int argc, char **argv) {
         }
     }
 
-    AudioOutputUnitStop(g_au);
-    AudioUnitUninitialize(g_au);
-    AudioComponentInstanceDispose(g_au);
+    pthread_mutex_lock(&g_io_lock);
+    stop_audio_path();
+    pthread_mutex_unlock(&g_io_lock);
     pthread_detach(stdin_tid);
     return 0;
 }
