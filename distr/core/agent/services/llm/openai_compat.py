@@ -429,6 +429,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
         """
         import time as _time
 
+        from distr.core.project_cli_backends.progress_watch import ProgressStopped, ProgressWatch
+
         _t0 = _time.time()
         end_frame_sent = False
         full_content = ""
@@ -438,6 +440,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
         # are still running (e.g. a barge-in during a blocking tool call), we
         # must not push another spoken response.
         my_generation = self._response_generation
+        remote_request_id = (
+            getattr(self, "_external_request_id", None)
+            if getattr(self, "_external_surface", None) == "remote" else None
+        )
 
         self._cancelled = False
         self._active_chat_stream_id = None
@@ -461,8 +467,6 @@ class OpenAICompatibleLLMService(BaseLLMService):
             await self._push_pipeline_frame(LLMFullResponseStartFrame())
             current_chat_id = self._resolve_stream_chat_id()
             from distr.core.workflow.run_limits import run_limits_for_chat
-
-            from distr.core.project_cli_backends.progress_watch import ProgressWatch
 
             limits = await asyncio.to_thread(run_limits_for_chat, current_chat_id)
             watch = await asyncio.to_thread(ProgressWatch.for_chat, limits, current_chat_id)
@@ -667,13 +671,20 @@ class OpenAICompatibleLLMService(BaseLLMService):
             elif full_content and full_content.strip():
                 self._save_assistant_message(full_content)
 
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as stop:
             if "watch" in locals():
                 await watch.record_stop("interrupted", current_chat_id)
             logger.warning("%s: _generate_response cancelled (%.3fs)", self.SERVICE_NAME, _time.time() - _t0)
-            # Don't emit telegram response for cancelled tasks —
-            # a new generation is about to start and will handle its own telegram state.
-            # But DO stop the typing indicator so Telegram doesn't get stuck.
+            full_content = follow_up_content = ""
+            if (
+                isinstance(stop, ProgressStopped)
+                and stop.report.get("run_status") in {"stale", "wedged_tool", "run_cap", "round_limit"}
+                and my_generation == self._response_generation
+                and not self._cancelled
+                and remote_request_id
+                and remote_request_id == getattr(self, "_external_request_id", None)
+            ):
+                follow_up_content = "This request stopped before I could verify a result."
             if self.event_queue:
                 self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
             return

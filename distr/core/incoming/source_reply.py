@@ -1004,6 +1004,8 @@ def act_on_draft(chat_id, draft_id, action, text='', *, sender=None):
             raise ValueError('This reply has already been handled. Refresh before retrying.')
         db.commit()
     if action == 'cancel' or draft.get('already_sent'):
+        if action == 'cancel':
+            _settle_external_reply_surfaces(chat_id, draft_id, approved=False)
         return draft
     try:
         def recheck():
@@ -1031,7 +1033,35 @@ def act_on_draft(chat_id, draft_id, action, text='', *, sender=None):
         _finish_send(draft_id, 'unconfirmed')
         raise RuntimeError('Send was not confirmed. Check the source before sending again; your text is retained.') from None
     _finish_send(draft_id, 'sent')
+    _settle_external_reply_surfaces(chat_id, draft_id, approved=True)
     return {**draft, 'status': 'sent'}
+
+
+def _settle_external_reply_surfaces(chat_id, draft_id, *, approved: bool) -> None:
+    """Keep Telegram cards and paired remote surfaces in sync when a reply draft is resolved."""
+    import logging
+
+    _log = logging.getLogger(__name__)
+    try:
+        from distr.core.initiative import outcome_flow
+
+        outcome_flow.settle_source_reply_flows(str(draft_id), approved=approved)
+    except Exception:
+        _log.debug("Could not settle Telegram cards for source reply draft %s", draft_id, exc_info=True)
+    try:
+        from distr.core.integrations.telegram.remote_chat_events import forward_topic_event
+
+        forward_topic_event(
+            "source_replies",
+            {
+                "event": "source_reply_resolved",
+                "chat_id": int(chat_id),
+                "draft_id": str(draft_id),
+                "status": "sent" if approved else "cancelled",
+            },
+        )
+    except Exception:
+        _log.debug("Could not broadcast source reply settlement for %s", draft_id, exc_info=True)
 
 
 def _finish_send(draft_id, status, *, draft=None):

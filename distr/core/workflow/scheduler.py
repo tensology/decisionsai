@@ -127,9 +127,11 @@ def once_run_at_for_datetime_local_input(stored: str, timezone_name: str = "") -
 
 def get_minimum_schedule_interval_seconds(*, subminute_only: bool = False) -> Optional[int]:
     """Return the smallest active interval schedule in seconds, if any."""
+    from distr.core.db.automation import Automation
+
     minimum: int | None = None
     with get_session() as session:
-        rows = (
+        wf_rows = (
             session.query(AutoWorkflow.schedule_time)
             .filter(
                 AutoWorkflow.schedule_enabled == True,  # noqa: E712
@@ -137,7 +139,16 @@ def get_minimum_schedule_interval_seconds(*, subminute_only: bool = False) -> Op
             )
             .all()
         )
-    for (schedule_time,) in rows:
+        auto_rows = (
+            session.query(Automation.schedule_time)
+            .filter(
+                Automation.schedule_enabled == True,  # noqa: E712
+                Automation.automation_type != "channel_intake",
+                Automation.schedule_preset == "interval",
+            )
+            .all()
+        )
+    for (schedule_time,) in [*wf_rows, *auto_rows]:
         parsed = parse_interval_schedule(schedule_time)
         if not parsed:
             continue
@@ -150,10 +161,12 @@ def get_minimum_schedule_interval_seconds(*, subminute_only: bool = False) -> Op
 
 
 def get_seconds_until_next_due_workflow() -> Optional[float]:
-    """Seconds until the next enabled scheduled workflow is due, or None if none."""
+    """Seconds until the next enabled scheduled workflow or automation is due, or None if none."""
+    from distr.core.db.automation import Automation
+
     now = datetime.utcnow()
     with get_session() as session:
-        next_at = (
+        next_wf = (
             session.query(func.min(AutoWorkflow.next_run_at))
             .filter(
                 AutoWorkflow.schedule_enabled == True,  # noqa: E712
@@ -162,9 +175,19 @@ def get_seconds_until_next_due_workflow() -> Optional[float]:
             )
             .scalar()
         )
-    if next_at is None:
+        next_auto = (
+            session.query(func.min(Automation.next_run_at))
+            .filter(
+                Automation.schedule_enabled == True,  # noqa: E712
+                Automation.automation_type != "channel_intake",
+                Automation.next_run_at.isnot(None),
+            )
+            .scalar()
+        )
+    candidates = [dt for dt in (next_wf, next_auto) if dt is not None]
+    if not candidates:
         return None
-    return (next_at - now).total_seconds()
+    return (min(candidates) - now).total_seconds()
 
 
 def get_workflow_scheduler_interval_ms() -> int:

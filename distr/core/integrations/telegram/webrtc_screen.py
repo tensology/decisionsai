@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
-FPS = 20
+FPS = 15
 # Send up to the display's native (Retina) pixels so text stays sharp when zoomed on a phone.
 MAX_WIDTH = 2560
 MAX_HEIGHT = 1600
@@ -33,6 +33,7 @@ ENCODER_BITRATES = {
     "h264": {"MIN_BITRATE": 2_000_000, "DEFAULT_BITRATE": 6_000_000, "MAX_BITRATE": 12_000_000},
     "vpx": {"MIN_BITRATE": 1_500_000, "DEFAULT_BITRATE": 5_000_000, "MAX_BITRATE": 10_000_000},
 }
+DEFAULT_STREAM_AUDIO = False
 STUN_URLS = ["stun:stun.l.google.com:19302"]
 ALLOWED_ICE_HOSTS = frozenset({"decisions.tensology.com", "stun.l.google.com"})
 ALLOWED_ICE_SCHEMES = frozenset({"stun", "turn", "turns"})

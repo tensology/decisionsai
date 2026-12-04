@@ -83,6 +83,13 @@ def register_routes(router, templates):
 
         return await _outline_call(save)
 
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/outlines/conformance-check",
+                 dependencies=[Depends(require_internal_token_dependency)])
+    async def plan_outline_conformance_check(workspace_id: int, data: PlanOutlineSource):
+        from distr.core.planning.design_conformance import audit_outline_conformance
+
+        return JSONResponse(await asyncio.to_thread(audit_outline_conformance, data.content))
+
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/attachments/{asset_id}/preview-info")
     async def plan_pdf_info(workspace_id: int, asset_id: int):
         from distr.core.planning.assets import pdf_preview_info
@@ -411,6 +418,225 @@ def register_routes(router, templates):
         try:
             from distr.core.planning.service import build_approved_tickets
             return JSONResponse(await asyncio.to_thread(build_approved_tickets, workspace_id))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/build-sitemap-tickets")
+    async def workflow_studio_build_sitemap_delta_tickets(workspace_id: int, payload: dict):
+        """Create Backlog tickets only for 'new' (green) and 'updating' (yellow) sitemap pages."""
+        try:
+            from distr.core.db import get_session
+            from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+            from distr.core.db.workflow import PlanWorkspace
+
+            pages = payload.get("pages") if isinstance(payload, dict) else None
+            if not isinstance(pages, list):
+                return JSONResponse({"detail": "pages list is required"}, status_code=422)
+
+            def _materialize():
+                with get_session() as db:
+                    ws = db.get(PlanWorkspace, int(workspace_id))
+                    if not ws:
+                        raise LookupError("Plan workspace not found.")
+                    board_id = int(str(ws.board_key or "").split(":")[-1]) if ":" in str(ws.board_key or "") else None
+                    board = db.get(KanbanBoard, board_id) if board_id else None
+                    if not board:
+                        raise ValueError("Plan workspace is not linked to a Decisions Kanban board.")
+                    lanes = (
+                        db.query(KanbanLane)
+                        .filter(KanbanLane.board_id == board.id)
+                        .order_by(KanbanLane.position.asc(), KanbanLane.id.asc())
+                        .all()
+                    )
+                    backlog = next((l for l in lanes if "backlog" in str(l.name or "").lower()), lanes[0] if lanes else None)
+                    if not backlog:
+                        raise ValueError("Board has no Backlog lane.")
+
+                    created, skipped = [], []
+                    for page in pages:
+                        change_state = str(page.get("changeState") or page.get("change_state") or "unchanged").lower()
+                        if change_state not in {"new", "updating"}:
+                            continue
+                        route = str(page.get("route") or "").strip()
+                        label = str(page.get("label") or route or "Page").strip()
+                        ext_id = f"plan-page:{workspace_id}:{route or label}"
+                        existing = (
+                            db.query(KanbanTicket)
+                            .filter(
+                                KanbanTicket.source_provider == "plan_sitemap",
+                                KanbanTicket.source_external_id == ext_id,
+                                KanbanTicket.merged_into_ticket_id.is_(None),
+                            )
+                            .first()
+                        )
+                        if existing:
+                            skipped.append({"id": existing.id, "title": existing.title, "route": route})
+                            continue
+                        prefix = "Build new page" if change_state == "new" else "Update page"
+                        ticket = KanbanTicket(
+                            lane_id=backlog.id,
+                            linked_project_id=ws.project_id or board.default_project_id,
+                            title=f"{prefix}: {label}"[:200],
+                            description=f"Change state: {change_state}\nRoute: {route}\nGenerated from Planning sitemap delta.",
+                            source_provider="plan_sitemap",
+                            source_external_id=ext_id,
+                        )
+                        db.add(ticket)
+                        db.flush()
+                        created.append({"id": ticket.id, "title": ticket.title, "route": route, "change_state": change_state})
+                    db.commit()
+                    return {"success": True, "created": created, "skipped": skipped, "backlog_lane_id": backlog.id}
+
+            return JSONResponse(await asyncio.to_thread(_materialize))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+
+    @router.get("/workflows/studio/boards/{board_id}/watchdog/status")
+    async def workflow_studio_board_watchdog_status(board_id: int, max_concurrent: int = 3):
+        try:
+            from distr.core.kanban.project_watchdog import watchdog_status
+
+            return JSONResponse(await asyncio.to_thread(watchdog_status, board_id, max_concurrent))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+
+    @router.post("/workflows/studio/boards/{board_id}/watchdog/tick")
+    async def workflow_studio_board_watchdog_tick(board_id: int, max_concurrent: int = 3):
+        try:
+            from distr.core.kanban.project_watchdog import watchdog_tick
+
+            return JSONResponse(await asyncio.to_thread(watchdog_tick, board_id, max_concurrent))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+
+    @router.post("/workflows/studio/boards/{board_id}/lanes/{lane_id}/archive-all")
+    async def workflow_studio_board_lane_archive_all(board_id: int, lane_id: int):
+        """Archive all non-archived tickets in the given lane (e.g. Complete/Done)."""
+        try:
+            from distr.core.db import get_session
+            from distr.core.db.kanban import KanbanLane, KanbanTicket
+
+            def _archive():
+                with get_session() as db:
+                    lane = db.get(KanbanLane, int(lane_id))
+                    if not lane or int(lane.board_id) != int(board_id):
+                        raise LookupError("Lane not found on board.")
+                    rows = (
+                        db.query(KanbanTicket)
+                        .filter(
+                            KanbanTicket.lane_id == int(lane_id),
+                            KanbanTicket.merged_into_ticket_id.is_(None),
+                        )
+                        .all()
+                    )
+                    count = 0
+                    for ticket in rows:
+                        if not getattr(ticket, "archived", False):
+                            ticket.archived = True
+                            count += 1
+                    db.commit()
+                    return {"success": True, "board_id": int(board_id), "lane_id": int(lane_id), "archived_count": count}
+
+            return JSONResponse(await asyncio.to_thread(_archive))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+
+    def _workspace_project_root(workspace_id: int):
+        from distr.core.db import get_session
+        from distr.core.db.projects import Project
+        from distr.core.db.workflow import PlanWorkspace
+
+        with get_session() as db:
+            ws = db.get(PlanWorkspace, int(workspace_id))
+            if not ws:
+                raise LookupError("Plan workspace not found.")
+            proj = db.get(Project, ws.project_id) if ws.project_id else None
+            root = getattr(proj, "local_path", None) or getattr(proj, "path", None) or getattr(proj, "root_path", None)
+            if not root:
+                raise ValueError("Plan workspace has no linked project folder path.")
+            board_id = int(str(ws.board_key or "").split(":")[-1]) if ":" in str(ws.board_key or "") else None
+            return str(root), board_id, ws.project_id
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/folder/sitemap")
+    async def workflow_studio_folder_read_sitemap(workspace_id: int):
+        try:
+            from distr.core.planning.folder_store import read_folder_plan
+
+            def _run():
+                root, _, _ = _workspace_project_root(workspace_id)
+                return read_folder_plan(root)
+
+            return JSONResponse(await asyncio.to_thread(_run))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/folder/fetch-sitemap")
+    async def workflow_studio_folder_fetch_sitemap(workspace_id: int):
+        try:
+            from distr.core.planning.folder_store import fetch_and_write_sitemap
+
+            def _run():
+                root, _, _ = _workspace_project_root(workspace_id)
+                return fetch_and_write_sitemap(root)
+
+            return JSONResponse(await asyncio.to_thread(_run))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+
+    @router.delete("/workflows/studio/plan-workspaces/{workspace_id}/folder/sitemap")
+    async def workflow_studio_folder_clear_sitemap(workspace_id: int):
+        try:
+            from distr.core.planning.folder_store import clear_folder_sitemap
+
+            def _run():
+                root, _, _ = _workspace_project_root(workspace_id)
+                return clear_folder_sitemap(root)
+
+            return JSONResponse(await asyncio.to_thread(_run))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/folder/build-tickets")
+    async def workflow_studio_folder_build_tickets(workspace_id: int, payload: dict | None = None):
+        try:
+            from distr.core.planning.folder_store import write_markdown_tickets
+
+            pages = payload.get("pages") if isinstance(payload, dict) else None
+
+            def _run():
+                root, _, _ = _workspace_project_root(workspace_id)
+                return write_markdown_tickets(root, pages=pages)
+
+            return JSONResponse(await asyncio.to_thread(_run))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/folder/import-tickets")
+    async def workflow_studio_folder_import_tickets(workspace_id: int):
+        try:
+            from distr.core.planning.folder_store import import_markdown_tickets_to_board
+
+            def _run():
+                root, board_id, project_id = _workspace_project_root(workspace_id)
+                if not board_id:
+                    raise ValueError("Plan workspace is not linked to a Kanban board.")
+                return import_markdown_tickets_to_board(root, board_id=board_id, project_id=project_id)
+
+            return JSONResponse(await asyncio.to_thread(_run))
         except LookupError as e:
             return JSONResponse({"detail": str(e)}, status_code=404)
         except ValueError as e:

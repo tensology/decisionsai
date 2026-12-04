@@ -710,7 +710,7 @@ export function createAutomations({ context, actions, el }) {
         }));
         calendar.classList.toggle('cal-has-timegrid', state.calendarMode !== 'month');
         const scroller = calendar.querySelector('[data-cal-scroll]');
-        if (scroller) scroller.scrollTop = previousScroll ?? Math.max(0, (new Date().getHours() - 2) * HOUR_PX);
+        if (scroller) scroller.scrollTop = previousScroll ?? Math.max(0, (new Date().getHours() - 2) * HOUR_PX - 16);
         ensureNowTimer();
         closeCalendarMenu();
         const triggers = visibleAutomations().filter(isMessageTriggered);

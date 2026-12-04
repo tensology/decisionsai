@@ -240,6 +240,11 @@ VAD_BARGEIN_CONSECUTIVE_MAX = 14
 # VAD_START_SECS; min_volume is now explicit. Echo is handled by the STT gate.
 HANDS_FREE_VAD_CONFIDENCE_MIN = 0.6
 HANDS_FREE_VAD_START_SECS = VAD_START_SECS
+# Turn-end patience for hands-free only. Pipecat's default is 0.8 s, which cut a
+# thinking-aloud sentence into one LLM turn per pause (logged 2026-12-03: five
+# fragments over 40 s, each answered as a fresh user message). 1.5 s keeps a
+# short breath inside one turn; PTT and dictation keep the 0.8 s default.
+HANDS_FREE_VAD_STOP_SECS = 1.5
 HANDS_FREE_VAD_MIN_VOLUME = 0.6
 # Barge-in echo gate (hands-free, TTS playing): mean AEC-residual RMS over the
 # last N 20 ms frames must clear the adaptive echo-floor threshold.

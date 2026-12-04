@@ -99,7 +99,7 @@
 .reports-day-top em { font-style: normal; color: var(--studio-text); font-weight: 700; font-variant-numeric: tabular-nums; }
 .reports-day-chips { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: hidden; }
 .reports-day small { font-size: 10px; color: var(--studio-muted); }
-.reports-chip { font-size: 10px; line-height: 1.25; padding: 0 4px; border-left: 3px solid var(--c); border-radius: 2px; background: rgba(0, 0, 0, .18); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reports-chip { font-size: 10px; line-height: 1.25; padding: 1px 5px; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--c) 16%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reports-timegrid { --gutter: 42px; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
 .reports-col-heads { display: grid; grid-template-columns: var(--gutter) repeat(var(--days), minmax(0, 1fr)); gap: 2px; margin-bottom: 4px; flex: 0 0 auto; }
 .reports-col-head { border: 0; background: transparent; color: var(--studio-text); font-size: 12px; cursor: pointer; text-align: left; padding: 0 4px; }
@@ -110,14 +110,28 @@
 .reports-col-body { position: relative; border-left: 1px solid var(--studio-line-soft); background-image: repeating-linear-gradient(to bottom, var(--studio-line-soft) 0 1px, transparent 1px var(--hour, 28px)); }
 .reports-now-line { position: absolute; inset-inline: 0; border-top: 2px solid #facc15; z-index: 2; pointer-events: none; }
 .reports-col.is-outside .reports-col-body { opacity: .35; }
-.reports-block { position: absolute; box-sizing: border-box; padding: 2px 5px; border-radius: 3px; border-left: 3px solid var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); font-size: 12px; line-height: 1.3; overflow: hidden; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; color: var(--studio-text); }
+.reports-block { position: absolute; box-sizing: border-box; padding: 4px 7px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); background: color-mix(in srgb, var(--c) 18%, transparent); font-size: 12px; line-height: 1.3; overflow: hidden; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; color: var(--studio-text); }
 .reports-block b, .reports-block span { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .reports-block span { color: var(--studio-muted); }
 .reports-block.is-overflow { background: transparent; border: 1px dashed var(--studio-line); color: var(--studio-muted); font-weight: 600; }
 .reports-day-shell { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(280px, 1.25fr) minmax(240px, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px 12px; }
 .reports-day-side { grid-column: 1; grid-row: 1; min-height: 0; min-width: 0; overflow: auto; }
 .reports-day-shell .reports-timegrid { grid-column: 2; grid-row: 1; flex: none; height: 100%; min-height: 0; }
-.reports-timegrid > .reports-hour-zoom { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; align-self: start; flex: 0 0 auto; font-size: 12px; color: var(--studio-muted); }
+.reports-timegrid > .reports-hour-zoom {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 4px 10px;
+    align-self: flex-end;
+    flex: 0 0 auto;
+    border: 1px solid var(--studio-line, rgba(255,255,255,.12));
+    border-radius: 999px;
+    background: rgba(255,255,255,.04);
+    box-shadow: 0 2px 10px rgba(0,0,0,.22);
+    font-size: 12px;
+    color: var(--studio-muted);
+}
 .reports-day-project + .reports-day-project { margin-top: 12px; }
 .reports-day-project h3 { align-items: center; text-align: center; font-weight: 600; }
 .reports-day-project h3::before, .reports-day-project h3::after { content: ""; flex: 1; border-top: 1px solid var(--studio-line); }
@@ -257,4 +271,53 @@ body.reports-modal-open { overflow: hidden; }
 @media (max-width: 640px) {
     .reports-project-legend-row { min-height: 44px; }
     .reports-manage-projects { min-height: 44px; }
+}
+
+
+/* Ensure datetime picker popovers always render above the Time Entry modal */
+.dtp-popover,
+.datetime-picker-popover,
+.flatpickr-calendar,
+[data-datetime-popover] {
+    z-index: 1200 !important;
+}
+
+
+/* Centered Last built in the main toolbar row, compact Build report next to Manage, and block resize handle */
+.reports-toolbar-row > .reports-built {
+    flex: 1 1 auto;
+    text-align: center;
+    font-size: 11px;
+    color: var(--studio-muted);
+    white-space: nowrap;
+}
+.reports-pie-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 10px;
+}
+.reports-pie-footer .reports-manage-projects {
+    margin-top: 0;
+}
+.reports-block-resize {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 6px;
+    cursor: ns-resize;
+    border-radius: 0 0 6px 6px;
+}
+.reports-block-resize:hover {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+/* Distinct border around the calendar grid window */
+.reports-timegrid-scroll {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.14);
 }

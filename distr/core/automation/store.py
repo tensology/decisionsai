@@ -435,20 +435,19 @@ def list_due_automations() -> list[dict[str, Any]]:
                 Automation.next_run_at.isnot(None),
                 Automation.next_run_at <= now,
             )
-            # Dispatch in scheduled order. Without this, a catch-up tick fired
-            # every overdue automation at once in id order, so the 07:00 video and
-            # the 07:03 flyer both went out in the same minute.
-            .order_by(Automation.schedule_time.asc(), Automation.id.asc())
+            # Dispatch in actual chronological due order across once/daily/interval/cron.
+            .order_by(Automation.next_run_at.asc(), Automation.id.asc())
             .all()
         )
         due: list[dict[str, Any]] = []
+        active_statuses = (*ACTIVE_DEVELOPMENT_AUTOMATION_RUN_STATUSES, "dispatching")
         for row in rows:
             _sync_development_automation_runs(session, row.id)
             active = (
                 session.query(AutomationRun)
                 .filter(
                     AutomationRun.automation_id == row.id,
-                    AutomationRun.status.in_(["running", "waiting", "dispatched"]),
+                    AutomationRun.status.in_(active_statuses),
                 )
                 .first()
             )

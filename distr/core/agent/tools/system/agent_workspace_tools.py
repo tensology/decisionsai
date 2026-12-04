@@ -268,15 +268,27 @@ class DevelopmentOverviewTool(BaseTool):
 
 
 class MessageAgentInput(BaseModel):
-    agent: str = Field(description="The other agent's name (or id).")
-    message: str = Field(description="What to say or ask.")
+    agent: str = Field(default="", description="The other agent's name (or id). Required for a single message.")
+    message: str = Field(default="", description="What to say or ask. Required for a single message.")
+    group_id: Optional[int] = Field(
+        default=None,
+        description="Optional agent group chat id so the exchange happens inside that shared group.",
+    )
+    tasks: Optional[list[dict[str, Any]]] = Field(
+        default=None,
+        description=(
+            "Optional list of parallel delegations [{'agent': '<name>', 'message': '<task>'}] "
+            "to run multiple peer agents concurrently."
+        ),
+    )
 
 
 class MessageAgentTool(BaseTool):
     name: str = "message_agent"
-    description: str = ("Send a message to another Decisions agent (by name) and get its reply. The exchange is "
-                        "saved in your shared thread with that agent. Use when the user asks you to ask, tell, check "
-                        "with or delegate to another agent.")
+    description: str = ("Send a message to another Decisions agent (by name), post inside a shared group (with group_id), "
+                        "or fan out multiple independent tasks concurrently across several peer agents (with tasks=[...]). "
+                        "Exchanges are saved in the shared thread. Use when the user asks you to ask, tell, check with, "
+                        "or delegate work to one or more other agents.")
     args_schema: type[BaseModel] = MessageAgentInput
     event_queue: Optional[Any] = Field(default=None, exclude=True)
 
@@ -294,14 +306,33 @@ class MessageAgentTool(BaseTool):
         except Exception:
             pass
 
-    def _run(self, agent: str = "", message: str = "", **_: Any) -> str:
-        from distr.core.agent_groups import GroupError, current_agent_id, message_agent
+    def _run(
+        self,
+        agent: str = "",
+        message: str = "",
+        group_id: Optional[int] = None,
+        tasks: Optional[list[dict[str, Any]]] = None,
+        **_: Any,
+    ) -> str:
+        from distr.core.agent_groups import GroupError, current_agent_id, dispatch_agents, message_agent
 
         sender = current_agent_id()
         if not sender:
             return "No current agent to send from."
+        if tasks:
+            try:
+                results = dispatch_agents(sender, tasks, group_id=group_id, emit=self._emit)
+            except GroupError as exc:
+                return str(exc)
+            lines = []
+            for res in results:
+                if res.get("error"):
+                    lines.append(f"- {res['agent_name']} could not reply: {res['reply']}")
+                else:
+                    lines.append(f"- {res['agent_name']} replied: {res['reply']}")
+            return "\n".join(lines)
         try:
-            result = message_agent(sender, agent, message, emit=self._emit)
+            result = message_agent(sender, agent, message, group_id=group_id, emit=self._emit)
         except GroupError as exc:
             return str(exc)
         if result["error"]:

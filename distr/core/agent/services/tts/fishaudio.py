@@ -174,7 +174,7 @@ class FishAudioTTSService(OpenAITTSService):
 
         loop = asyncio.get_running_loop()
         self._prepared_socket = loop.create_task(open_live_reply_socket(self._fishaudio_api_key, self.model))
-        self._prepared_socket_timeout = loop.call_later(5.0, self._discard_prepared_socket)
+        self._prepared_socket_timeout = loop.call_later(10.0, self._discard_prepared_socket)
 
     def _take_prepared_socket(self) -> asyncio.Task | None:
         task, self._prepared_socket = self._prepared_socket, None

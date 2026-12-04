@@ -550,3 +550,75 @@ async def start_project_startup_terminals_async(
         failed,
     )
     return result
+
+
+def restart_project_startup_terminals(
+    project_id: int,
+    *,
+    commands: Optional[list[str]] = None,
+    announce: bool = True,
+    startup_instructions: Optional[str] = None,
+    start_time_tracker: Optional[bool] = None,
+) -> ProjectTerminalActionResult:
+    """Stop any running startup terminals for the project, then start them again."""
+    stop_result = stop_project_startup_terminals(project_id, announce=False)
+    if not stop_result.success:
+        if announce:
+            announce_project_terminal_feedback(stop_result.speak_message)
+        return stop_result
+    start_result = start_project_startup_terminals(
+        project_id,
+        commands=commands,
+        announce=False,
+        startup_instructions=startup_instructions,
+        start_time_tracker=start_time_tracker,
+    )
+    start_result.stopped = stop_result.stopped
+    if start_result.success:
+        start_result.action = "restarted"
+        noun = "terminal" if start_result.started == 1 else "terminals"
+        speak = (
+            f"Restarted {start_result.started} startup {noun} for {start_result.project_name} "
+            f"(stopped {stop_result.stopped})."
+        )
+        start_result.message = speak
+        start_result.speak_message = speak
+    if announce:
+        announce_project_terminal_feedback(start_result.speak_message)
+    return start_result
+
+
+async def restart_project_startup_terminals_async(
+    project_id: int,
+    *,
+    commands: Optional[list[str]] = None,
+    announce: bool = True,
+    startup_instructions: Optional[str] = None,
+    start_time_tracker: Optional[bool] = None,
+) -> ProjectTerminalActionResult:
+    """Async variant of restart_project_startup_terminals for FastAPI routes."""
+    stop_result = stop_project_startup_terminals(project_id, announce=False)
+    if not stop_result.success:
+        if announce:
+            announce_project_terminal_feedback(stop_result.speak_message)
+        return stop_result
+    start_result = await start_project_startup_terminals_async(
+        project_id,
+        commands=commands,
+        announce=False,
+        startup_instructions=startup_instructions,
+        start_time_tracker=start_time_tracker,
+    )
+    start_result.stopped = stop_result.stopped
+    if start_result.success:
+        start_result.action = "restarted"
+        noun = "terminal" if start_result.started == 1 else "terminals"
+        speak = (
+            f"Restarted {start_result.started} startup {noun} for {start_result.project_name} "
+            f"(stopped {stop_result.stopped})."
+        )
+        start_result.message = speak
+        start_result.speak_message = speak
+    if announce:
+        announce_project_terminal_feedback(start_result.speak_message)
+    return start_result

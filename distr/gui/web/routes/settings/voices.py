@@ -86,7 +86,8 @@ def _tts_provider_eligible_for_dropdown(
 def register_routes(router, templates):
 
     _voices_cache: dict = {}       # provider_id -> (voices_list, timestamp)
-    _voices_cache_ttl = 30.0       # seconds before re-fetching
+    _voices_cache_ttl = 300.0      # seconds before re-fetching (invalidated on writes)
+    _voices_locks: dict[str, asyncio.Lock] = {}
 
     def _invalidate_voices_cache(provider_id: str | None = None) -> None:
         if provider_id:
@@ -151,14 +152,24 @@ def register_routes(router, templates):
         }
 
     async def _get_voices_for_provider(provider_id: str):
-        """Fetch voice list for a provider. Includes custom voices from DB."""
-        # Return cached result if still fresh
+        """Fetch voice list for a provider with single-flight coalescing and timeout."""
         import time as _time
         cached = _voices_cache.get(provider_id)
         if cached and (_time.time() - cached[1]) < _voices_cache_ttl:
             logger.debug("Voices cache hit for %s (age: %.1fs)", provider_id, _time.time() - cached[1])
             return cached[0]
 
+        lock = _voices_locks.setdefault(provider_id, asyncio.Lock())
+        async with lock:
+            # Re-check after acquiring lock so concurrent callers reuse the single fetch.
+            cached = _voices_cache.get(provider_id)
+            if cached and (_time.time() - cached[1]) < _voices_cache_ttl:
+                return cached[0]
+            stale_voices = cached[0] if cached else None
+            return await _fetch_voices_for_provider_unlocked(provider_id, stale_voices)
+
+    async def _fetch_voices_for_provider_unlocked(provider_id: str, stale_voices=None):
+        import time as _time
         voices = []
         try:
             if provider_id == "kokoro":
@@ -174,7 +185,10 @@ def register_routes(router, templates):
                         client = ElevenLabs(api_key=api_key)
                         return [_elevenlabs_api_voice_entry(v) for v in client.voices.get_all().voices]
 
-                    voices = await asyncio.get_running_loop().run_in_executor(None, _el_voices)
+                    voices = await asyncio.wait_for(
+                        asyncio.get_running_loop().run_in_executor(None, _el_voices),
+                        timeout=3.5,
+                    )
             elif provider_id == "openai":
                 from distr.core.settings import load_settings_from_db
                 _oa_settings = load_settings_from_db()
@@ -190,11 +204,16 @@ def register_routes(router, templates):
                 voices = [dict(v) for v in PIXAZO_VOICES]
             elif provider_id == "fishaudio":
                 from distr.core.agent.services.tts.registry import tts_registry
-                voices = await asyncio.get_running_loop().run_in_executor(
-                    None, tts_registry.get("fishaudio").get_voices
+                voices = await asyncio.wait_for(
+                    asyncio.get_running_loop().run_in_executor(
+                        None, tts_registry.get("fishaudio").get_voices
+                    ),
+                    timeout=3.5,
                 )
         except Exception as e:
             logger.warning("Could not load voices for %s: %s", provider_id, e)
+            if stale_voices is not None:
+                return stale_voices
 
         # Append custom voices from DB (status=ready)
         # For ElevenLabs: API cloned voices are already marked custom above.

@@ -140,7 +140,24 @@ select option {
     margin: 0.625rem 0.75rem;
 }
 
-@media (max-width: 860px) {
+@media (min-width: 641px) and (max-width: 860px) {
+    .settings-shell {
+        gap: 1rem;
+    }
+
+    #settings-sidebar,
+    .settings-sidebar {
+        width: 11.5rem;
+        min-width: 11.5rem;
+    }
+
+    .settings-content {
+        min-width: 0;
+        padding: 1.25rem;
+    }
+}
+
+@media (max-width: 640px) {
     .settings-shell {
         flex-direction: column;
         gap: 1rem;

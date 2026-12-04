@@ -149,7 +149,15 @@ class WhisperSTTService(BaseSTTService):
         if not self._ptt_buffer_accumulator:
             logger.warning("STT: _process_ptt_buffer_immediate() called but buffer is empty")
             return
-        
+
+        # Pre-warm TTS streaming socket immediately on PTT release (overlaps TLS handshake with Whisper + LLM)
+        prepare_reply = getattr(getattr(self, "_tts_service", None), "prepare_reply_connection", None)
+        if not self._is_dictating and callable(prepare_reply):
+            try:
+                prepare_reply()
+            except Exception as exc:
+                logger.debug("STT: PTT TTS pre-warm skipped: %s", exc)
+
         # Extract ALL accumulated audio chunks
         audio_bytes = b"".join(self._ptt_buffer_accumulator)
         chunk_count = len(self._ptt_buffer_accumulator)
@@ -223,6 +231,33 @@ class WhisperSTTService(BaseSTTService):
         else:
             logger.error("STT: audio_bytes is empty after extraction!")
     
+    @staticmethod
+    def _trim_silence_for_stt(audio_np: np.ndarray, sample_rate: int = 16000) -> np.ndarray:
+        """Trim dead leading/trailing silence while preserving 150ms speech margins and >=1s floor."""
+        if audio_np is None or len(audio_np) <= sample_rate:
+            return audio_np
+        # Fast 20ms frame peak scan (pure NumPy, <0.2ms on 10s audio).
+        frame_len = max(1, int(sample_rate * 0.02))
+        n_frames = len(audio_np) // frame_len
+        if n_frames <= 60:
+            return audio_np
+        trimmed = audio_np[: n_frames * frame_len].reshape(n_frames, frame_len)
+        peaks = np.max(np.abs(trimmed), axis=1)
+        active = np.flatnonzero(peaks >= 0.008)
+        if active.size == 0:
+            return audio_np
+        pad_frames = 8  # ~160ms safety margin on each side
+        start_idx = max(0, int(active[0]) - pad_frames) * frame_len
+        end_idx = min(len(audio_np), (int(active[-1]) + 1 + pad_frames) * frame_len)
+        sliced = audio_np[start_idx:end_idx]
+        if len(sliced) < sample_rate:
+            # Keep at least 1.0s so Whisper never sees a tiny clipped slice.
+            return audio_np
+        # Only trim when we actually save >= 300ms of dead air.
+        if len(audio_np) - len(sliced) < int(sample_rate * 0.3):
+            return audio_np
+        return sliced
+
     async def run_stt(self, audio: bytes):
         """Process audio bytes and yield transcription frames"""
         # Reset cancellation flag for new transcription
@@ -248,6 +283,7 @@ class WhisperSTTService(BaseSTTService):
             return
 
         audio_np = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0
+        audio_np = self._trim_silence_for_stt(audio_np, sample_rate=sample_rate)
         loop = asyncio.get_running_loop()
         try:
             # Run in executor to avoid blocking the event loop

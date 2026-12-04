@@ -868,6 +868,15 @@ def dispatch_automation_to_current_chat(
                 "automation_run_id": None,
                 "event_ids": [],
             }
+    if tool_name and not has_untrusted_external_input and automation.get("optional_workflow_id") is None:
+        return _dispatch_tool_bound_automation(
+            automation,
+            manual=manual,
+            schedule_metadata=schedule_metadata,
+            chat_id=chat_id,
+            speak=speak,
+            emit_event=event_fn,
+        )
     if _development_chat_id(automation) and (
         has_untrusted_external_input
         or not tool_name

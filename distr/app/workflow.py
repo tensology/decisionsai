@@ -94,21 +94,32 @@ class WorkflowOrchestrationMixin:
             due_automations = get_due_automations()
             if due_automations:
                 logger.debug("Automation scheduler tick: %d automation(s) due", len(due_automations))
-            for index, automation in enumerate(due_automations):
-                if index:
-                    # Space catch-up dispatches. A burst used to post every overdue
-                    # item within the same second, so a 07:00 video and a 07:03
-                    # flyer could reach WhatsApp Status out of their set order.
-                    time.sleep(2.0)
+            event_queue = getattr(self, "agent_event_queue", None)
+
+            def _dispatch_one_automation(item):
                 logger.info(
                     "Automation scheduler: firing %s (%s)",
-                    automation.get("id"),
-                    (automation.get("schedule") or {}).get("kind"),
+                    item.get("id"),
+                    (item.get("schedule") or {}).get("kind"),
                 )
-                run_scheduled_automation(
-                    automation,
-                    event_queue=getattr(self, "agent_event_queue", None),
-                )
+                run_scheduled_automation(item, event_queue=event_queue)
+
+            timer_obj = getattr(self, "workflow_scheduler_timer", None)
+            use_nonblocking_stagger = False
+            if len(due_automations) > 1 and timer_obj is not None:
+                try:
+                    from PyQt6.QtCore import QCoreApplication, QTimer as _QtTimer
+
+                    use_nonblocking_stagger = QCoreApplication.instance() is not None
+                except Exception:
+                    use_nonblocking_stagger = False
+
+            for index, automation in enumerate(due_automations):
+                if index and use_nonblocking_stagger:
+                    # Space catch-up dispatches without blocking the Qt GUI thread.
+                    _QtTimer.singleShot(index * 2000, timer_obj, lambda item=automation: _dispatch_one_automation(item))
+                else:
+                    _dispatch_one_automation(automation)
             try:
                 from distr.core.workflow.thread_lifecycle import sweep_thread_states
 

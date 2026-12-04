@@ -46,7 +46,16 @@ def proposal_review_document() -> str:
     """Assemble the same checked-in Development UI for an opaque-origin frame."""
     return development_review_document(
         "Development proposal review", styles=("incoming/styles.css",),
-        scripts=("shared/ticket-modal.js", "incoming/index.js", "incoming/review-frame.js"), media=True,
+        scripts=(
+            "shared/ticket-modal.js",
+            "incoming/sorting.js",
+            "incoming/attachments.js",
+            "incoming/email-sanitize.js",
+            "incoming/file-preview.js",
+            "incoming/dismissed.js",
+            "incoming/index.js",
+            "incoming/review-frame.js",
+        ), media=True,
     )
 
 

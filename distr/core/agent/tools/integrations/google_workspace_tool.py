@@ -110,7 +110,7 @@ class GoogleWorkspaceInput(BaseModel):
     """Input schema for Google Workspace tool."""
 
     action: str = Field(
-        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event', 'create_calendar_events_batch', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
+        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event', 'create_calendar_events_batch', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
     )
     params: Optional[Dict[str, Any]] = Field(
         default=None,
@@ -158,6 +158,8 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 "- 'check_inbox': Check Gmail inbox - shows all inbox emails by default (params: max_results, query). Default query is 'in:inbox' to show all emails. Use 'is:unread' to show only unread emails. Each email includes a Message ID — use this ID with read_email.\n"
         "- 'find_and_read_email': Search Gmail by the identifying words the user gave and read the full body of the most recent match in one action (params: query, optional max_results). Prefer this when the user names an email by person, subject, topic, or its relationship to a calendar event. Never reuse the first unrelated inbox item.\n"
         "- 'read_email' or 'get_email': Read full email by Message ID from check_inbox. Includes attachment list with attachment_id values. (params: message_id)\n"
+        "- 'get_email_thread': Read all messages in a Gmail thread chronologically (params: thread_id, or message_id to resolve its thread).\n"
+        "- 'gmail_to_ticket': Convert a Gmail message or thread into a tracked DecisionsAI work intake / ticket in one step (params: thread_id or message_id or query; optional board_hint/board_name, project_hint/project_name, force_ticket=true).\n"
         "- 'download_email_attachment': Download one Gmail attachment to disk (default ~/Downloads). (params: message_id, attachment_id, filename; or message_id + filename to match). Optional destination_dir.\n"
         "- 'download_email_attachments': Download every attachment on an email to disk (default ~/Downloads). (params: message_id, optional destination_dir)\n"
         "- 'send_email': Send email (params: to, subject, body, body_type, cc, bcc)\n"
@@ -511,6 +513,107 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 result += self._format_attachments_section(email.get('attachments') or [])
                 result += f"\nBody:\n{email.get('body', '')}\n"
                 return result
+
+            elif action == 'get_email_thread':
+                thread_id = str(params.get('thread_id') or '').strip()
+                message_id = str(params.get('message_id') or params.get('id') or params.get('email_id') or '').strip()
+                if not thread_id and message_id:
+                    email = self.connector.get_email(message_id)
+                    if not email:
+                        return "Error: Could not retrieve email to resolve thread_id."
+                    thread_id = str(email.get('thread_id') or email.get('threadId') or '').strip()
+                if not thread_id:
+                    return "Error: thread_id (or message_id) is required for get_email_thread."
+                messages = self.connector.get_email_thread(thread_id)
+                if messages is None:
+                    return "Error: Could not retrieve Gmail thread."
+                if not messages:
+                    return f"Gmail thread {thread_id} has no messages."
+                lines = [f"Thread ID: {thread_id}", f"Messages: {len(messages)}", ""]
+                for idx, msg in enumerate(messages, 1):
+                    lines.append(f"--- Message {idx} ---")
+                    lines.append(f"Message ID: {msg.get('id', '')}")
+                    lines.append(f"From: {msg.get('from', 'Unknown')}")
+                    if msg.get("to"):
+                        lines.append(f"To: {msg.get('to')}")
+                    lines.append(f"Subject: {msg.get('subject', 'No Subject')}")
+                    lines.append(f"Date: {msg.get('date', '')}")
+                    att = self._format_attachments_section(msg.get('attachments') or [])
+                    if att:
+                        lines.append(att.strip())
+                    lines.append(f"Body:\n{msg.get('body', '')}\n")
+                return "\n".join(lines)
+
+            elif action == 'gmail_to_ticket':
+                from distr.core.incoming.service import ingest_gmail_as_work
+
+                thread_id = str(params.get('thread_id') or '').strip()
+                message_id = str(params.get('message_id') or params.get('id') or params.get('email_id') or '').strip()
+                query = str(params.get('query') or '').strip()
+                board_hint = str(params.get('board_hint') or params.get('board_name') or '').strip()
+                project_hint = str(params.get('project_hint') or params.get('project_name') or '').strip()
+                force_ticket = bool(params.get('force_ticket', True))
+
+                if not thread_id and not message_id and query:
+                    found = self.connector.check_inbox(max_results=1, query=query) or []
+                    if found:
+                        message_id = str(found[0].get('id') or '').strip()
+                        thread_id = str(found[0].get('thread_id') or found[0].get('threadId') or '').strip()
+
+                messages = []
+                if thread_id:
+                    messages = self.connector.get_email_thread(thread_id) or []
+                if not messages and message_id:
+                    single = self.connector.get_email(message_id)
+                    if single:
+                        resolved_tid = str(single.get('thread_id') or single.get('threadId') or '').strip()
+                        if resolved_tid:
+                            thread_id = resolved_tid
+                            messages = self.connector.get_email_thread(resolved_tid) or [single]
+                        else:
+                            messages = [single]
+                if not messages:
+                    return "Error: Could not find a matching Gmail message or thread. Provide thread_id, message_id, or query."
+
+                latest = messages[-1]
+                subject = str(latest.get('subject') or messages[0].get('subject') or 'Incoming Gmail thread').strip()
+                sender = str(latest.get('from') or messages[0].get('from') or '').strip()
+                msg_id = str(latest.get('id') or message_id or '').strip()
+                combined_parts = []
+                all_attachments = []
+                for msg in messages:
+                    who = str(msg.get('from') or 'Unknown').strip()
+                    when = str(msg.get('date') or '').strip()
+                    body_text = str(msg.get('body') or msg.get('snippet') or '').strip()
+                    header = f"From: {who}" + (f" ({when})" if when else "")
+                    combined_parts.append(f"{header}\n{body_text}".strip())
+                    for att in (msg.get('attachments') or []):
+                        if isinstance(att, dict):
+                            all_attachments.append(att)
+                combined_body = "\n\n---\n\n".join(part for part in combined_parts if part)
+                outcome = ingest_gmail_as_work(
+                    subject=subject,
+                    body=combined_body,
+                    message_id=msg_id,
+                    thread_id=thread_id,
+                    sender=sender,
+                    board_hint=board_hint,
+                    project_hint=project_hint,
+                    force_ticket=force_ticket,
+                    attachments=all_attachments or None,
+                )
+                return json.dumps(
+                    {
+                        "action": "gmail_to_ticket",
+                        "thread_id": thread_id,
+                        "message_id": msg_id,
+                        "message_count": len(messages),
+                        "subject": subject,
+                        "result": outcome,
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                )
 
             elif action == 'download_email_attachment':
                 message_id = params.get('message_id') or params.get('id') or params.get('email_id')
@@ -997,7 +1100,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 return f"Document created successfully (ID: {doc_id})" if doc_id else "Error: Failed to create document"
             
             else:
-                return f"Error: Unknown action '{action}'. Available actions: connection_status, check_inbox, find_and_read_email, read_email, get_email, send_email, draft_email, list_drafts, get_draft, list_emails_by_type, reply_email, delete_email, download_email_attachment, download_email_attachments, list_drive_folders, list_drive_files, read_drive_file, upload_to_drive, read_pdf, create_calendar_event, update_calendar_event, delete_calendar_event, create_calendar_events_batch, get_calendar_events, get_schedule_tomorrow, get_schedule_this_week, create_doc_from_markdown"
+                return f"Error: Unknown action '{action}'. Available actions: connection_status, check_inbox, find_and_read_email, read_email, get_email, get_email_thread, gmail_to_ticket, send_email, draft_email, list_drafts, get_draft, list_emails_by_type, reply_email, delete_email, download_email_attachment, download_email_attachments, list_drive_folders, list_drive_files, read_drive_file, upload_to_drive, read_pdf, create_calendar_event, update_calendar_event, delete_calendar_event, create_calendar_events_batch, get_calendar_events, get_schedule_tomorrow, get_schedule_this_week, create_doc_from_markdown"
         
         except Exception as e:
             logger.error(f"Error executing Google Workspace action: {e}", exc_info=True)

@@ -66,7 +66,7 @@ _SUGGESTIONS = {
 }
 
 _FILE_HINTS = {
-    "wrong_or_fallback_dispatch": ["distr/core/workflow/dispatcher.py", "distr/core/agent/services/llm/openai_compat.py"],
+    "wrong_or_fallback_dispatch": ["distr/core/workflow/dispatcher", "distr/core/agent/services/llm/openai_compat.py"],
     "work_outside_ticket_thread_timer": ["distr/core/kanban/ticket_work_thread.py", "distr/core/kanban/lane_history.py"],
     "skipped_approval_gate": ["distr/core/initiative/pi_write_proposals.py", "distr/core/initiative/approval_notice.py"],
     "unclear_or_needless_asks": ["distr/core/agent/session.py", "distr/core/agent/services/llm/prompt.py"],

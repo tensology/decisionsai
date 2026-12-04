@@ -30,7 +30,8 @@ class DevelopmentControlInput(BaseModel):
             "Action: list_threads, get_thread, create_thread, send_instruction, fork_thread, "
             "archive_thread, delete_thread, thread_state, set_thread_state, run_status, run_control, list_workflows, list_automations, "
             "get_automation, create_automation, update_automation, pause_automation, resume_automation, "
-            "run_automation, delete_automation, import_automations, check_incoming, or list_reports."
+            "run_automation, delete_automation, import_automations, check_incoming, list_proposals, "
+            "accept_proposal, dismiss_proposal, or list_reports."
         ),
     )
     thread_id: Optional[int] = None
@@ -41,6 +42,8 @@ class DevelopmentControlInput(BaseModel):
     title: str = ""
     instruction: str = ""
     automation_id: Optional[str] = None
+    proposal_id: str = ""
+    start_work: bool = Field(default=False, description="accept_proposal: start Development execution immediately after opening the proposal thread.")
     schedule: dict[str, Any] = Field(default_factory=dict)
     status: str = ""
     provider: str = ""
@@ -566,6 +569,48 @@ class DevelopmentControlTool(BaseTool):
                 from distr.core.incoming.service import list_development_incoming
 
                 return self._json({"surface": "development", **list_development_incoming(limit=limit)})
+            if action == "list_proposals":
+                from distr.core.incoming.proposals import list_incoming_proposals
+
+                return self._json({"surface": "development", **list_incoming_proposals(limit=limit)})
+            if action in {"accept_proposal", "dismiss_proposal"}:
+                from distr.core.incoming.proposals import (
+                    create_proposal_thread,
+                    dismiss_proposal,
+                    list_incoming_proposals,
+                )
+
+                target_id = str(kwargs.get("proposal_id") or "").strip()
+                if not target_id:
+                    raise ValueError(f"An explicit proposal_id is required for {action}.")
+                listing = list_incoming_proposals(limit=200, refresh_local=False)
+                proposals = listing.get("proposals") or []
+                match = next(
+                    (row for row in proposals if str(row.get("id") or "").strip() == target_id),
+                    None,
+                )
+                if match is None:
+                    listing = list_incoming_proposals(limit=200, refresh_local=True)
+                    proposals = listing.get("proposals") or []
+                    match = next(
+                        (row for row in proposals if str(row.get("id") or "").strip() == target_id),
+                        None,
+                    )
+                if match is None:
+                    raise LookupError(f"Proposal {target_id!r} was not found.")
+                if action == "accept_proposal":
+                    result = create_proposal_thread(
+                        match,
+                        start_work=bool(kwargs.get("start_work", False)),
+                    )
+                    return self._json({"surface": "development", "action": "accepted", **result})
+                dismissed = bool(dismiss_proposal(match))
+                return self._json({
+                    "surface": "development",
+                    "action": "dismissed",
+                    "proposal_id": target_id,
+                    "dismissed": dismissed,
+                })
             if action == "list_reports":
                 return self._json(self._list_reports(limit))
             return self._json({"error": f"Unknown Development action: {action}"})

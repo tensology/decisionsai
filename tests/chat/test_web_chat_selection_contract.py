@@ -71,7 +71,8 @@ def _chat_css_source() -> str:
 
 
 def _chat_routes_source() -> str:
-    return CHAT_ROUTES.read_text(encoding="utf-8")
+    chat_dir = CHAT_ROUTES.parent / "chat"
+    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(chat_dir.glob("*.py")))
 
 
 def test_sidebar_click_views_chat_without_loading_agent():
@@ -556,7 +557,10 @@ def test_voice_stream_start_repairs_missing_user_transcript_from_chat_state():
         1,
     )[0]
 
-    assert "fetch(`${API_BASE}/agent-conversations/${chatId}`)" in repair_block
+    assert (
+        "fetch(`${API_BASE}/agent-conversations/${chatId}`)" in repair_block
+        or "fetch(_chatDetailUrl(chatId))" in repair_block
+    )
     assert "mergeChatUpdatedDuringStream(data.messages || []);" in repair_block
     assert "repairMissingUserMessageForStream(msg.chat_id);" in start_block
 

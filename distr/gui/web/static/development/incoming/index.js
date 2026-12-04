@@ -1,113 +1,46 @@
+import {
+    compareIncomingMessagesNewestFirst,
+    incomingConversationLabel,
+    proposalSourceStartTime,
+    compareIncomingProposalsNewestFirst,
+} from './sorting.js';
+import {
+    attachmentFileKind,
+    fileTypeIconSvg,
+    formatAttachmentBytes,
+    formatAttachmentDuration,
+    attachmentMimeBase,
+    isAudioAttachment,
+    isImageAttachment,
+    proposalAttachmentLabel,
+    proposalAttachmentMetaLine,
+    normalizeProposalTask,
+    stripTranscriptionPrefix,
+    loadProposalTaskDone,
+    mailAttachmentBarHtml as renderMailAttachmentBarHtml,
+} from './attachments.js';
+import {
+    mailMessageCardHtml as renderMailMessageCardHtml,
+    mailReplySubject,
+    mailChannelFromReader,
+} from './email-sanitize.js';
+import { createFilePreviewController } from './file-preview.js';
+import { createDismissedController } from './dismissed.js';
+
+export {
+    compareIncomingMessagesNewestFirst,
+    incomingConversationLabel,
+    proposalSourceStartTime,
+    compareIncomingProposalsNewestFirst,
+    attachmentFileKind,
+    fileTypeIconSvg,
+};
+
 const QUICK_REPLY_PATH = '/workflows/studio/incoming/mail/reply';
 const QUICK_REPLY_UNKNOWN = 'Send was not confirmed. Check the original conversation before sending again.';
 const quickReplyStorageKey = key => `decisions.incoming.quick-reply.v1:${key}`;
 
-export function compareIncomingMessagesNewestFirst(left, right) {
-    const time = (item) => Date.parse(item.created_at || '') || 0;
-    const difference = time(right) - time(left);
-    if (difference) return difference;
-    // A batch arrives newest first, so local database ids may run backwards.
-    // Use the relay's original sequence when both messages retain it.
-    const leftSequence = Number(left.source_sequence);
-    const rightSequence = Number(right.source_sequence);
-    if (left.source === 'whatsapp' && right.source === 'whatsapp'
-        && leftSequence > 0 && rightSequence > 0) return rightSequence - leftSequence;
-    return Number(right.database_id || 0) - Number(left.database_id || 0);
-}
-
-export function incomingConversationLabel(conversation) {
-    const messages = conversation.messages || [];
-    const latest = messages[0] || {};
-    const linked = messages.find((item) => item.link_id || item.board_id || item.links?.length);
-    const synthetic = conversation.syntheticLinks || [];
-    const group = (linked?.chat_type || latest.chat_type) === 'group' || String(conversation.threadId || '').endsWith('@g.us');
-    // An outbound private message names us, not the person we are talking to.
-    const contact = conversation.source === 'whatsapp' && !group && !linked && !synthetic.length
-        ? messages.find((item) => !item.from_me)
-        : null;
-    return linked?.conversation_label || synthetic[0]?.label
-        || contact?.conversation_label || contact?.sender
-        || latest.conversation_label || latest.thread_label || latest.sender || conversation.threadId;
-}
-
-export function proposalSourceStartTime(proposal) {
-    const supplied = Date.parse(proposal.source_started_at || '');
-    if (Number.isFinite(supplied)) return supplied;
-    const values = proposal.message_ids?.length ? proposal.message_ids : proposal.source_message_ids;
-    const ids = values?.length ? new Set(values.map(String)) : null;
-    const dates = (proposal.evidence || []).filter(row => ids === null || ids.has(String(row.id)))
-        .map(row => Date.parse(row.sent_at || '')).filter(Number.isFinite);
-    return dates.length ? Math.min(...dates) : null;
-}
-
-export function compareIncomingProposalsNewestFirst(left, right) {
-    const first = proposalSourceStartTime(left);
-    const second = proposalSourceStartTime(right);
-    if (first === null && second !== null) return 1;
-    if (first !== null && second === null) return -1;
-    if (first !== null && second !== null && first !== second) return second - first;
-    const leftId = String(left.id || left.dedupe_key || '');
-    const rightId = String(right.id || right.dedupe_key || '');
-    return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
-}
-
 // Owns incoming rendering, interactions, and private view state.
-// 2026-11-11 attachment icons: one shared file-type icon for the Gmail/Mailshot attachment bar and the preview title.
-const FILE_TYPE_STYLES = {
-    pdf: ['PDF', '#e5484d'],
-    word: ['DOC', '#2b6fd6'],
-    sheet: ['XLS', '#1f9d55'],
-    slides: ['PPT', '#e8702a'],
-    image: ['IMG', '#8b5cf6'],
-    audio: ['AUD', '#d946ef'],
-    video: ['VID', '#0ea5e9'],
-    archive: ['ZIP', '#b7791f'],
-    code: ['CODE', '#0d9488'],
-    text: ['TXT', '#64748b'],
-    file: ['FILE', '#6b7280'],
-};
-const FILE_TYPE_EXTENSIONS = {
-    word: ['doc', 'docx', 'docm', 'dot', 'dotx', 'odt', 'rtf', 'pages'],
-    sheet: ['xls', 'xlsx', 'xlsm', 'xlsb', 'ods', 'csv', 'tsv', 'numbers'],
-    slides: ['ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'odp', 'key'],
-    image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'bmp', 'tif', 'tiff', 'svg', 'ico'],
-    audio: ['mp3', 'm4a', 'wav', 'ogg', 'oga', 'opus', 'aac', 'flac', 'amr', 'weba'],
-    video: ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', '3gp', 'wmv'],
-    archive: ['zip', '7z', 'rar', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst'],
-    code: ['js', 'mjs', 'ts', 'tsx', 'jsx', 'py', 'rb', 'php', 'java', 'kt', 'swift', 'go', 'rs', 'c', 'h', 'cpp', 'cs', 'sh', 'sql', 'html', 'htm', 'css', 'xml', 'json', 'yaml', 'yml', 'toml', 'ini'],
-    text: ['txt', 'md', 'log', 'eml', 'vcf', 'ics'],
-};
-
-export function attachmentFileKind(item) {
-    const mime = String(item?.mime_type || item?.type || '').toLowerCase().split(';', 1)[0].trim();
-    const name = String(item?.filename || item?.name || '').toLowerCase().trim();
-    const ext = (name.match(/\.([a-z0-9]+)$/) || ['', ''])[1];
-    const byExt = (kind) => FILE_TYPE_EXTENSIONS[kind].includes(ext);
-    if (mime === 'application/pdf' || ext === 'pdf') return 'pdf';
-    if (/msword|wordprocessingml|opendocument\.text|\/rtf$/.test(mime) || byExt('word')) return 'word';
-    if (/ms-excel|spreadsheetml|opendocument\.spreadsheet|^text\/(csv|tab-separated-values)$/.test(mime) || byExt('sheet')) return 'sheet';
-    if (/ms-powerpoint|presentationml|opendocument\.presentation/.test(mime) || byExt('slides')) return 'slides';
-    if (mime.startsWith('image/') || byExt('image')) return 'image';
-    if (mime.startsWith('audio/') || byExt('audio')) return 'audio';
-    if (mime.startsWith('video/') || byExt('video')) return 'video';
-    if (/zip|x-7z|x-rar|vnd\.rar|x-tar|gzip|x-bzip|x-xz/.test(mime) || byExt('archive')) return 'archive';
-    if (/javascript|json|xml|x-python|x-sh|typescript|^text\/(html|css|x-)/.test(mime) || byExt('code')) return 'code';
-    if (mime.startsWith('text/') || byExt('text')) return 'text';
-    return 'file';
-}
-
-export function fileTypeIconSvg(kind, size = 28) {
-    const key = Object.prototype.hasOwnProperty.call(FILE_TYPE_STYLES, kind) ? kind : 'file';
-    const [label, color] = FILE_TYPE_STYLES[key];
-    const height = Number(size) || 28;
-    const width = Math.round(height * 24 / 28);
-    return `<svg class="file-type-icon file-type-${key}" data-file-kind="${key}" width="${width}" height="${height}" viewBox="0 0 24 28" aria-hidden="true" focusable="false">`
-        + '<path d="M3.5 1h11.5l6.5 6.5V25.5a1.5 1.5 0 0 1-1.5 1.5h-16.5A1.5 1.5 0 0 1 2 25.5v-23A1.5 1.5 0 0 1 3.5 1z" fill="#f8fafc" stroke="#cbd5e1"/>'
-        + '<path d="M15 1v5a1.5 1.5 0 0 0 1.5 1.5h5" fill="#e2e8f0" stroke="#cbd5e1"/>'
-        + `<rect x="0.5" y="14.5" width="20" height="8.5" rx="1.75" fill="${color}"/>`
-        + `<text x="10.5" y="20.6" text-anchor="middle" font-family="Quicksand, system-ui, sans-serif" font-size="${label.length > 3 ? 5.2 : 6}" font-weight="700" fill="#fff">${label}</text></svg>`;
-}
-
 export function createIncoming({ context, actions, el, shared: { fileDropZoneHtml, proposalThreadToast } }) {
     let dismissExpiredBusy = false;
     const proposalMutations = new Set();
@@ -523,129 +456,12 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             .join('');
     }
 
-    function parseCssPx(value) {
-        const raw = String(value || '').trim();
-        if (!raw) return NaN;
-        const match = raw.match(/^(\d+(?:\.\d+)?)\s*px$/i) || raw.match(/^(\d+(?:\.\d+)?)$/);
-        return match ? Number(match[1]) : NaN;
-    }
-
-    function isDeclaredTrackingPixel(img) {
-        const dims = [];
-        for (const attr of ['width', 'height']) {
-            const n = parseCssPx(img.getAttribute(attr));
-            if (Number.isFinite(n)) dims.push(n);
-        }
-        const style = String(img.getAttribute('style') || '');
-        for (const prop of ['width', 'height']) {
-            const match = style.match(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i'));
-            const n = match ? parseCssPx(match[1]) : NaN;
-            if (Number.isFinite(n)) dims.push(n);
-        }
-        return dims.some((n) => n <= 3);
-    }
-
-    function sanitizeEmailHtml(html) {
-        const template = document.createElement('template');
-        template.innerHTML = String(html || '');
-        const blocked = new Set(['script', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'form']);
-        const dropNodes = [];
-        // 2026-11-12 nov11-audit-4: the preview frame inherits the app CSP (font-src/style-src 'self'), so
-        // remote web fonts and remote @import sheets in email <style> blocks can never load there and only
-        // log CSP errors. Drop just those rules; the text already falls back to the next font in the stack.
-        const remoteUrl = /url\(\s*['"]?\s*(?:https?:)?\/\//i;
-        template.content.querySelectorAll('style').forEach((style) => {
-            const css = String(style.textContent || '');
-            const cleaned = css
-                .replace(/@font-face\s*\{[^}]*\}/gi, (rule) => (remoteUrl.test(rule) ? '' : rule))
-                .replace(/@import\s+(?:url\(\s*)?['"]?\s*(?:https?:)?\/\/[^;]*;?/gi, '');
-            if (cleaned !== css) style.textContent = cleaned;
-        });
-        template.content.querySelectorAll('*').forEach((node) => {
-            const tag = node.tagName.toLowerCase();
-            if (blocked.has(tag)) {
-                node.remove();
-                return;
-            }
-            if (tag === 'img' && isDeclaredTrackingPixel(node)) {
-                dropNodes.push(node);
-                return;
-            }
-            [...node.attributes].forEach((attr) => {
-                const name = attr.name.toLowerCase();
-                const value = String(attr.value || '');
-                if (name.startsWith('on') || name === 'srcdoc') {
-                    node.removeAttribute(attr.name);
-                    return;
-                }
-                if ((name === 'href' || name === 'xlink:href') && /^\s*javascript:/i.test(value)) {
-                    node.removeAttribute(attr.name);
-                    return;
-                }
-                if (name === 'src' || name === 'poster' || name === 'background') {
-                    const remote = /^\s*https?:/i.test(value) || /^\s*\/\//.test(value);
-                    if (!remote) return;
-                    // Allow real remote <img src="https://...">; strip other remote media attrs.
-                    // Tracking pixels are removed by declared size (above) or natural size on load.
-                    if (tag === 'img' && name === 'src') return;
-                    node.removeAttribute(attr.name);
-                }
-            });
-            if (tag === 'a') {
-                node.setAttribute('target', '_blank');
-                node.setAttribute('rel', 'noopener noreferrer');
-            }
-        });
-        dropNodes.forEach((node) => node.remove());
-        return template.innerHTML;
-    }
-
-    function mailBodyHtml(item) {
-        const htmlBody = String(item.html_body || '').trim();
-        const plain = String(item.text || item.snippet || '').trim() || 'No message text';
-        if (htmlBody) {
-            const cidMap = {};
-            (item.attachments || []).forEach((attachment) => {
-                const cid = String(attachment.content_id || attachment.cid || '').replace(/^<|>$/g, '');
-                const url = attachment.preview_url || attachment.url || '';
-                if (cid && url) cidMap[cid.toLowerCase()] = url;
-            });
-            let rewritten = htmlBody.replace(/cid:([^"'\s>]+)/gi, (_, raw) => {
-                const key = String(raw || '').replace(/^<|>$/g, '').toLowerCase();
-                return cidMap[key] || 'about:blank';
-            });
-            rewritten = sanitizeEmailHtml(rewritten);
-            // Same app font as the rest of the UI (Quicksand); the iframe does not inherit it.
-            const doc = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><link rel="stylesheet" href="/static/vendor/quicksand.css"><style>
-                html,body{margin:0;padding:0;background:#fff;color:#111827;}
-                body{font:14px/1.55 Quicksand,sans-serif;word-break:break-word;}
-                img{max-width:100%;height:auto;}
-                a{color:#1d4ed8;}
-                pre,code{white-space:pre-wrap;word-break:break-word;}
-            </style></head><body>${rewritten}</body></html>`;
-            return `<iframe class="incoming-mail-html-frame" title="Email body" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" srcdoc="${actions.escapeHtml(doc)}"></iframe>`;
-        }
-        return `<div class="incoming-gmail-body incoming-gmail-body-plain">${actions.escapeHtml(plain)}</div>`;
-    }
-
     function mailMessageCardHtml(item) {
-        const from = item.sender || 'Unknown sender';
-        const when = actions.formatDateTime(item.created_at);
-        const to = item.recipient
-            ? `<div class="incoming-mail-header-row"><span class="incoming-mail-header-label">To</span><span>${actions.escapeHtml(item.recipient)}</span></div>`
-            : '';
-        return `<section class="incoming-gmail-message" data-incoming-msg="${actions.escapeHtml(incomingItemKey(item))}" data-mail-key="${actions.escapeHtml(item.key || '')}" data-mail-id="${actions.escapeHtml(item.source_message_id || '')}" data-mail-sender="${actions.escapeHtml(from)}" data-mail-subject="${actions.escapeHtml(item.subject || '')}"><header class="incoming-mail-headers"><div class="incoming-mail-header-row"><span class="incoming-mail-header-label">From</span><strong>${actions.escapeHtml(from)}</strong></div>${to}<div class="incoming-mail-header-row"><span class="incoming-mail-header-label">Date</span><time>${actions.escapeHtml(when)}</time></div></header>${mailBodyHtml(item)}</section>`;
-    }
-
-    function mailReplySubject(conversation) {
-        const label = String(conversation?.label || '').trim();
-        if (!label) return 'Re:';
-        return /^re:/i.test(label) ? label : `Re: ${label}`;
-    }
-
-    function mailChannelFromReader(root) {
-        if (root?.id === 'incoming-mailshot-reader' || root?.closest?.('#incoming-panel-mailshot')) return 'mailshot';
-        return 'gmail';
+        return renderMailMessageCardHtml(item, {
+            escapeHtml: actions.escapeHtml,
+            formatDateTime: actions.formatDateTime,
+            incomingItemKey,
+        });
     }
 
     function incomingConversationRowHtml(conversation) {
@@ -1012,69 +828,8 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
     }
 
 
-    function collectConversationMailAttachments(conversation) {
-        const seen = new Set();
-        const out = [];
-        for (const message of (conversation?.messages || [])) {
-            for (const attachment of (message.attachments || [])) {
-                if (!attachment || typeof attachment !== 'object') continue;
-                const key = [
-                    attachment.attachment_id || '',
-                    attachment.content_id || '',
-                    attachment.filename || attachment.name || '',
-                    message.source_message_id || message.id || '',
-                ].join('|');
-                if (seen.has(key)) continue;
-                seen.add(key);
-                out.push({
-                    ...attachment,
-                    message_id: attachment.message_id || message.source_message_id || '',
-                    preview_url: attachment.preview_url || '',
-                });
-            }
-        }
-        return out;
-    }
-
-    function mailAttachmentPreviewUrl(attachment) {
-        if (attachment?.preview_url) return String(attachment.preview_url);
-        const mid = String(attachment?.message_id || '').trim();
-        const aid = String(attachment?.attachment_id || '').trim();
-        const cid = String(attachment?.content_id || '').replace(/^<|>$/g, '').trim();
-        if (!mid || (!aid && !cid)) return '';
-        const params = new URLSearchParams({ message_id: mid });
-        if (aid) params.set('attachment_id', aid);
-        if (cid) params.set('content_id', cid);
-        const provider = String(attachment?.provider || '').trim().toLowerCase();
-        if (provider) params.set('provider', provider);
-        else if (mid.startsWith('email-')) params.set('provider', 'mailshot');
-        return `/api/workflows/studio/incoming/mail/attachment?${params.toString()}`;
-    }
-
     function mailAttachmentBarHtml(conversation) {
-        const attachments = collectConversationMailAttachments(conversation);
-        if (!attachments.length) return '';
-        const items = attachments.map((attachment) => {
-            const name = String(attachment.filename || attachment.name || 'Attachment');
-            const mime = String(attachment.mime_type || attachment.type || '');
-            const url = mailAttachmentPreviewUrl(attachment);
-            const label = proposalAttachmentLabel({ name, mime_type: mime, kind: attachment.kind || '' });
-            const isImage = mime.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(name);
-            const payload = actions.escapeHtml(JSON.stringify({
-                url,
-                name: label,
-                filename: name,
-                mime_type: mime,
-                caption: '',
-            }));
-            const thumb = (url && isImage)
-                ? `<img class="incoming-mail-attach-thumb" src="${actions.escapeHtml(url)}" alt="" loading="lazy">`
-                : `<span class="incoming-mail-attach-icon" aria-hidden="true">${fileTypeIconSvg(attachmentFileKind({ mime_type: mime, filename: name }))}</span>`;
-            const disabled = url ? '' : ' disabled';
-            return `<button type="button" class="incoming-mail-attach-chip"${disabled} data-file-preview="${payload}" title="${actions.escapeHtml(name)}">${thumb}<span class="incoming-mail-attach-name">${actions.escapeHtml(name)}</span></button>`;
-        }).join('');
-        // Up to three rows of full-name chips; more columns scroll horizontally.
-        return `<div class="incoming-mail-attachment-bar" aria-label="Attachments"><div class="incoming-mail-attachment-bar-track" style="--attach-rows:${Math.min(attachments.length, 3)}">${items}</div></div>`;
+        return renderMailAttachmentBarHtml(conversation, actions.escapeHtml);
     }
 
     function restoreQuickReply(key) {
@@ -1854,102 +1609,6 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         return '';
     }
 
-    function formatAttachmentBytes(value) {
-        const size = Number(value) || 0;
-        if (size <= 0) return '';
-        if (size < 1024) return `${size} B`;
-        if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10 * 1024 ? 1 : 0)} KB`;
-        return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-    }
-
-    function formatAttachmentDuration(seconds) {
-        const total = Math.round(Number(seconds) || 0);
-        if (!total || total < 0) return '';
-        const mins = Math.floor(total / 60);
-        const secs = total % 60;
-        return mins > 0 ? `${mins}:${String(secs).padStart(2, '0')}` : `${secs}s`;
-    }
-
-    function attachmentMimeBase(value) {
-        return String(value || '').split(';', 1)[0].trim().toLowerCase();
-    }
-
-    function isAudioAttachment(item) {
-        const mime = attachmentMimeBase(item?.mime_type);
-        const kind = String(item?.kind || '').toLowerCase();
-        const name = String(item?.name || '');
-        return mime.startsWith('audio/') || ['audio', 'voice', 'ptt'].includes(kind) || /\.(oga|ogg|opus|mp3|m4a|wav|aac)$/i.test(name);
-    }
-
-    function isImageAttachment(item) {
-        const mime = attachmentMimeBase(item?.mime_type);
-        const kind = String(item?.kind || '').toLowerCase();
-        return mime.startsWith('image/') || ['image', 'photo', 'sticker'].includes(kind);
-    }
-
-    function proposalAttachmentLabel(item) {
-        const kind = String(item?.kind || '').toLowerCase();
-        const mime = attachmentMimeBase(item?.mime_type);
-        const name = String(item?.name || '').trim();
-        if (['voice', 'ptt'].includes(kind) || (mime.startsWith('audio/') && /voice|ptt|whatsapp_voice/i.test(name))) return 'Voice note';
-        if (mime.startsWith('audio/') || kind === 'audio') return 'Audio';
-        if (isImageAttachment(item)) return 'Image';
-        if (mime === 'application/pdf' || /\.pdf$/i.test(name)) return 'PDF';
-        if (name) {
-            const base = name.replace(/^whatsapp[_-]/i, '').replace(/[_-]+/g, ' ').replace(/\.[a-z0-9]+$/i, '');
-            if (base && base.length <= 48) return base.replace(/\b\w/g, (ch) => ch.toUpperCase());
-        }
-        return name || 'Attachment';
-    }
-
-    function proposalAttachmentMetaLine(item) {
-        const parts = [];
-        const duration = formatAttachmentDuration(item?.duration ?? item?.media_duration);
-        const size = formatAttachmentBytes(item?.size);
-        if (duration) parts.push(duration);
-        if (size) parts.push(size);
-        const mime = attachmentMimeBase(item?.mime_type);
-        if (mime && !mime.startsWith('audio/')) parts.push(mime);
-        else if (mime.startsWith('audio/') && !duration) parts.push(mime.split('/')[1] || 'audio');
-        return parts.join(' · ');
-    }
-
-    function normalizeProposalTask(item, index) {
-        if (item && typeof item === 'object' && !Array.isArray(item)) {
-            const title = String(item.title || item.name || item.task || item.summary || '').trim();
-            const description = String(item.description || item.details || item.detail || item.body || '').trim();
-            const acceptance = item.acceptance_criteria || item.acceptance || item.done_when || item.criteria || '';
-            const acceptanceText = Array.isArray(acceptance)
-                ? acceptance.map((row) => String(row || '').trim()).filter(Boolean).join('\n')
-                : String(acceptance || '').trim();
-            const status = String(item.status || item.state || '').trim() || 'To do';
-            const estimate = item.estimate || item.estimated_minutes || item.minutes || '';
-            return {
-                number: index + 1,
-                title: title || `Task ${index + 1}`,
-                description,
-                acceptance: acceptanceText,
-                status,
-                estimate: estimate === '' || estimate == null ? '' : String(estimate),
-                rich: Boolean(title || description || acceptanceText || item.status),
-            };
-        }
-        const title = String(item || '').trim();
-        return {
-            number: index + 1,
-            title: title || `Task ${index + 1}`,
-            description: '',
-            acceptance: '',
-            status: 'To do',
-            estimate: '',
-            rich: false,
-        };
-    }
-
-    function stripTranscriptionPrefix(text) {
-        return String(text || '').replace(/^\[(?:Transcription|Transcript)\]\s*/i, '').trim();
-    }
-
     function proposalAttachmentTranscript(proposal, attachment) {
         const direct = stripTranscriptionPrefix(attachment?.transcript || attachment?.caption || '');
         if (direct) return direct;
@@ -1963,11 +1622,6 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         });
         if (!hit) return '';
         return stripTranscriptionPrefix(hit.text || hit.snippet || '');
-    }
-
-    function loadProposalTaskDone(proposal) {
-        const indexes = proposal?.task_completed_indexes;
-        return new Set(Array.isArray(indexes) ? indexes.filter((n) => Number.isInteger(n) && n >= 0 && n < (proposal.tasks || []).length) : []);
     }
 
     function proposalTasksHtml(proposal) {
@@ -2074,146 +1728,7 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         return `${imageBlock}${fileBlock}` || '<p class="proposal-empty">No attachments on this proposal.</p>';
     }
 
-    const mediaTranscriptions = new Map();
-
-    function closeFilePreview() {
-        const overlay = document.getElementById('incoming-file-preview-modal');
-        if (!overlay) return;
-        overlay.querySelectorAll('audio, video').forEach(player => {
-            player.pause();
-            player.removeAttribute('src');
-            player.load();
-        });
-        overlay.remove();
-        if (overlay._releaseFileUrl) overlay._releaseFileUrl();
-        document.body.style.overflow = overlay._previousOverflow || '';
-        document.removeEventListener('keydown', onFilePreviewKey, true);
-        if (overlay._returnFocus?.isConnected) overlay._returnFocus.focus({ preventScroll: true });
-    }
-
-    function onFilePreviewKey(event) {
-        const overlay = document.getElementById('incoming-file-preview-modal');
-        if (!overlay) return;
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            closeFilePreview();
-        }
-        if (event.key === 'Tab') {
-            const nodes = [...overlay.querySelectorAll('button, a[href], audio, video, iframe, [tabindex="0"]')]
-                .filter(node => !node.hidden && !node.disabled && node.getClientRects().length);
-            const first = nodes[0], last = nodes[nodes.length - 1];
-            if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-            else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-        }
-    }
-
-    function openFilePreview(meta) {
-        if (!meta?.url) return;
-        const returnFocus = document.activeElement;
-        closeFilePreview();
-        const mime = String(meta.mime_type || '').toLowerCase();
-        const filename = meta.filename || meta.name || 'Attachment';
-        const name = meta.display_name || meta.name || 'Attachment';
-        let body, playable = false, isPdf = false;
-        if (mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|avif)$/i.test(filename) || isImageAttachment({ mime_type: mime, name: filename })) {
-            body = `<img class="file-preview-image" src="${actions.escapeHtml(meta.url)}" alt="${actions.escapeHtml(filename)}">`;
-        } else if (mime.startsWith('audio/') || isAudioAttachment({ mime_type: mime, name: filename, kind: meta.kind })) {
-            playable = true;
-            body = `<audio class="file-preview-audio" controls autoplay preload="metadata" src="${actions.escapeHtml(meta.url)}"></audio>`;
-        } else if (mime.startsWith('video/') || /\.(mp4|webm|mov|3gp)$/i.test(filename)) {
-            playable = true;
-            body = `<video class="file-preview-image" controls autoplay playsinline preload="metadata" src="${actions.escapeHtml(meta.url)}"></video>`;
-        } else if (mime === 'application/pdf' || /\.pdf$/i.test(filename)) {
-            // 2026-11-11: the embedded PDF viewer has its own download, so no footer button or generic "PDF" title.
-            isPdf = true;
-            body = `<iframe class="file-preview-frame" title="${actions.escapeHtml(filename)}" src="${actions.escapeHtml(meta.url)}"></iframe>`;
-        } else if (mime.startsWith('text/') || mime === 'application/json' || /\.(txt|md|csv|json|log)$/i.test(filename)) {
-            body = '<pre class="file-preview-text" data-file-preview-text>Loading...</pre>';
-        } else {
-            body = '<p class="file-preview-other">Preview is not available for this file type. Download the original to open it.</p>';
-        }
-        const overlay = document.createElement('div');
-        overlay.className = 'proposal-modal-overlay file-preview-overlay';
-        overlay.id = 'incoming-file-preview-modal';
-        overlay._previousOverflow = document.body.style.overflow;
-        overlay._returnFocus = returnFocus;
-        overlay._releaseFileUrl = meta.releaseUrl;
-        // Title: file-type icon plus the complete file name (wraps, never truncated).
-        const titleIcon = fileTypeIconSvg(attachmentFileKind({ mime_type: mime, filename }), 24);
-        overlay.innerHTML = `<div class="proposal-modal file-preview-modal${playable ? ' has-transcript' : ''}" role="dialog" aria-modal="true" aria-label="${actions.escapeHtml(name)}">
-            <header><div class="proposal-modal-title"><h3 class="file-preview-title" title="${actions.escapeHtml(filename)}">${titleIcon}<span class="file-preview-title-name">${actions.escapeHtml(filename)}</span></h3>${meta.caption ? `<p class="proposal-modal-desc">${actions.escapeHtml(meta.caption)}</p>` : ''}</div><button type="button" class="proposal-modal-close" aria-label="Close" data-file-preview-close>×</button></header>
-            <div class="proposal-modal-body file-preview-body">${body}
-                <p class="file-preview-error hidden" data-media-error role="alert">This media could not be played. Download the original to open it in another player.</p>
-                ${playable ? '<section class="file-preview-transcript" aria-label="Transcript"><h4>Transcript</h4><div data-media-transcript role="status" aria-live="polite"></div><button class="proposal-btn ghost hidden" type="button" data-transcript-retry>Retry transcription</button></section>' : ''}
-            </div>
-            ${isPdf ? '' : `<footer><a class="proposal-btn ghost" href="${actions.escapeHtml(meta.url)}" download="${actions.escapeHtml(filename)}">Download</a></footer>`}
-        </div>`;
-        document.body.style.overflow = 'hidden';
-        document.body.appendChild(overlay);
-        overlay.addEventListener('click', event => { if (event.target === overlay) closeFilePreview(); });
-        overlay.querySelector('[data-file-preview-close]').addEventListener('click', closeFilePreview);
-        document.addEventListener('keydown', onFilePreviewKey, true);
-        overlay.querySelector('[data-file-preview-close]').focus({ preventScroll: true });
-        const player = overlay.querySelector('audio, video');
-        overlay.querySelector('img')?.addEventListener('error', () => { const notice = overlay.querySelector('[data-media-error]'); notice.textContent = 'The image could not be loaded. Download the original to open it.'; notice.classList.remove('hidden'); });
-        player?.addEventListener('error', () => overlay.querySelector('[data-media-error]').classList.remove('hidden'));
-        if (player) player.play().catch(() => { /* Native controls remain available if autoplay is blocked. */ });
-        const transcriptNode = overlay.querySelector('[data-media-transcript]');
-        const retry = overlay.querySelector('[data-transcript-retry]');
-        const showTranscript = data => {
-            if (!overlay.isConnected) return;
-            transcriptNode.textContent = data.transcript || 'No speech detected.';
-            retry.classList.add('hidden');
-        };
-        const generateTranscript = async () => {
-            transcriptNode.textContent = 'Transcribing...';
-            retry.classList.add('hidden');
-            try {
-                if (!mediaTranscriptions.has(meta.url)) {
-                    mediaTranscriptions.set(meta.url, actions.api(meta.transcription_url.replace(/^\/api/, ''), { method: 'POST', body: {} })
-                        .catch(error => { mediaTranscriptions.delete(meta.url); throw error; }));
-                }
-                const data = await mediaTranscriptions.get(meta.url);
-                document.querySelectorAll('[data-thread-file-preview]').forEach(button => {
-                    const item = JSON.parse(button.dataset.threadFilePreview);
-                    if (item.url !== meta.url) return;
-                    Object.assign(item, { transcript: data.transcript, transcript_status: data.status });
-                    button.dataset.threadFilePreview = JSON.stringify(item);
-                    const tip = `${item.name}\n\nTranscript:\n${data.transcript || 'No speech detected.'}`;
-                    button.title = tip;
-                    button.dataset.tooltip = tip;
-                });
-                showTranscript(data);
-            } catch (_) {
-                if (!overlay.isConnected) return;
-                transcriptNode.textContent = 'Transcription could not be completed.';
-                retry.classList.remove('hidden');
-            }
-        };
-        if (playable) {
-            if (meta.transcript || meta.transcript_status === 'empty') showTranscript(meta);
-            else if (meta.transcription_url) generateTranscript();
-            else transcriptNode.textContent = 'No transcript available.';
-            retry.addEventListener('click', generateTranscript);
-        }
-        const textNode = overlay.querySelector('[data-file-preview-text]');
-        if (textNode) fetch(meta.url).then(response => {
-            if (!response.ok) {
-                const url = new URL(meta.url, window.location.href);
-                const linkedProposal = url.pathname.startsWith('/api/workflows/studio/incoming/proposals/files/')
-                    && url.searchParams.has('review_key');
-                if (linkedProposal && response.status === 404) {
-                    overlay.querySelector('footer')?.classList.add('hidden');
-                    textNode.setAttribute('role', 'status');
-                    return 'This attachment is no longer available on the linked proposal. Reopen the proposal to check its files.';
-                }
-                return 'Could not load the file.';
-            }
-            return response.text();
-        }).then(text => { textNode.textContent = text; })
-            .catch(() => { textNode.textContent = 'Could not load the file.'; });
-    }
+    const { closeFilePreview, openFilePreview } = createFilePreviewController({ actions });
 
     function bindProposalTaskToggles(root, getReviewed, onSaved) {
         if (!root) return;
@@ -2770,7 +2285,7 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             renderIncomingWorkspace();
             const key = result?.key || (result?.receipt_keys || [])[0];
             if (key) {
-                undoDismissed.set(key, { proposal, index });
+                rememberDismissed(key, { proposal, index });
                 if (!bulk) showUndoSnackbar({ key, proposal, index, upstream: Boolean(result?.upstream_dismissed) });
             }
             if (!el('incoming-dismissed-panel')?.classList.contains('hidden')) loadDismissedList();
@@ -2809,154 +2324,21 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
     }
 
     // Undo for dismissals: one snackbar at a time; older dismissals stay reachable
-    // through "Recently dismissed". Rows kept here so Undo restores position.
-    const UNDO_MS = 10_000;
-    const undoDismissed = new Map();
-    const locallyRestored = new Set();
-    let undoTimer = null;
-    let undoCurrent = null;
-    function undoSnackbarNode() {
-        let node = document.getElementById('incoming-undo-snackbar');
-        if (node) return node;
-        node = document.createElement('div');
-        node.id = 'incoming-undo-snackbar';
-        node.className = 'incoming-undo-snackbar hidden';
-        node.setAttribute('role', 'status');
-        node.setAttribute('aria-live', 'polite');
-        node.innerHTML = '<span class="incoming-undo-message" data-incoming-undo-message></span>'
-            + '<button type="button" class="proposal-btn primary" data-incoming-undo>Undo</button>'
-            + '<button type="button" class="incoming-undo-close" data-incoming-undo-close aria-label="Close">&times;</button>';
-        node.querySelector('[data-incoming-undo]').addEventListener('click', () => {
-            if (undoCurrent) restoreDismissed(undoCurrent.key);
-        });
-        node.querySelector('[data-incoming-undo-close]').addEventListener('click', hideUndoSnackbar);
-        // Do not yank the snackbar from under keyboard / pointer users.
-        node.addEventListener('focusin', () => clearTimeout(undoTimer));
-        node.addEventListener('mouseenter', () => clearTimeout(undoTimer));
-        node.addEventListener('focusout', armUndoTimer);
-        node.addEventListener('mouseleave', armUndoTimer);
-        node.addEventListener('keydown', (event) => { if (event.key === 'Escape') hideUndoSnackbar(); });
-        document.body.appendChild(node);
-        return node;
-    }
-    function armUndoTimer() {
-        clearTimeout(undoTimer);
-        undoTimer = setTimeout(hideUndoSnackbar, UNDO_MS);
-    }
-    function showUndoSnackbar(entry) {
-        const node = undoSnackbarNode();
-        undoCurrent = entry;
-        const title = entry.proposal?.title || 'Proposal';
-        node.querySelector('[data-incoming-undo-message]').textContent = `Dismissed “${title}”`;
-        node.querySelector('[data-incoming-undo]').disabled = false;
-        node.classList.remove('hidden');
-        armUndoTimer();
-    }
-    function hideUndoSnackbar() {
-        clearTimeout(undoTimer);
-        undoCurrent = null;
-        document.getElementById('incoming-undo-snackbar')?.classList.add('hidden');
-    }
-    async function restoreDismissed(key, button) {
-        if (dismissExpiredBusy) return;
-        const restoreHadFocus = button === document.activeElement;
-        if (button) button.disabled = true;
-        const undoButton = document.querySelector('#incoming-undo-snackbar [data-incoming-undo]');
-        if (undoCurrent?.key === key && undoButton) undoButton.disabled = true;
-        try {
-            const result = await actions.api('/workflows/studio/incoming/proposals/restore', { method: 'POST', body: { key } });
-            locallyRestored.add(key);
-            setTimeout(() => locallyRestored.delete(key), 5_000);
-            const kept = undoDismissed.get(key);
-            undoDismissed.delete(key);
-            if (undoCurrent?.key === key) hideUndoSnackbar();
-            const restoredProposal = result?.proposal || kept?.proposal;
-            if (restoredProposal) {
-                const rows = (state.incomingProposals || []).filter((row) => String(row.id) !== String(restoredProposal.id));
-                const at = kept?.index >= 0 ? Math.min(kept.index, rows.length) : 0;
-                rows.splice(at, 0, restoredProposal);
-                state.incomingProposals = rows;
-                renderIncomingWorkspace();
-            } else {
-                // Not in this page's memory: reconcile from the (invalidated) server list.
-                state.incomingLoadedAt = 0;
-                refreshIncomingData();
-            }
-            if (result?.pending_retriage) {
-                actions.toast('The running server could not return the restored proposal. The restore update needs to be loaded.', 'error');
-            } else if (result?.upstream_dismissed) {
-                actions.toast('Restored here. It may still be dismissed on Tensology.');
-            } else if (result?.restored === false) {
-                actions.toast('That proposal was already restored.');
-            } else {
-                actions.toast('Proposal restored.');
-            }
-            if (!el('incoming-dismissed-panel')?.classList.contains('hidden')) await loadDismissedList();
-            if (restoreHadFocus) el('incoming-dismissed-toggle')?.focus();
-        } catch (error) {
-            actions.toast(error.message || 'Could not restore the proposal.', 'error');
-            if (button) button.disabled = false;
-            if (undoButton) undoButton.disabled = false;
-        }
-    }
-    function dismissedRowHtml(row, canDelete = false) {
-        const when = row.created_at ? new Date(row.created_at) : null;
-        const label = row.title || `${row.source || 'Proposal'} · ${row.conversation_key || row.key}`;
-        return `<li class="incoming-dismissed-row">
-            <div class="incoming-dismissed-text"${row.summary ? ` title="${actions.escapeHtml(row.summary)}"` : ''}><strong>${actions.escapeHtml(label)}</strong>
-            <small>${when && !isNaN(when) ? actions.escapeHtml(when.toLocaleString()) : ''}${row.title_recovered ? '' : ' · Title not stored (dismissed before titles were saved)'}${row.upstream_dismissed ? ' · Tensology' : ''}</small></div>
-            <div class="incoming-dismissed-actions"><button type="button" class="proposal-btn ghost" data-incoming-restore="${actions.escapeHtml(row.key)}" aria-label="Restore ${actions.escapeHtml(label)}">Restore</button>
-            ${canDelete ? `<button type="button" class="proposal-btn ghost" data-incoming-hide-dismissed="${actions.escapeHtml(row.key)}" aria-label="Delete ${actions.escapeHtml(label)} from history" title="Remove from history and keep this proposal dismissed">Delete</button>` : ''}</div>
-        </li>`;
-    }
-    async function hideDismissed(key, button) {
-        const hadFocus = button === document.activeElement;
-        button.disabled = true;
-        const row = button.closest('.incoming-dismissed-row');
-        const next = row?.nextElementSibling?.querySelector('button') || row?.previousElementSibling?.querySelector('button');
-        try {
-            await actions.api('/workflows/studio/incoming/proposals/dismissed', { method: 'DELETE', body: { key } });
-            row?.remove();
-            if (hadFocus) (next || el('incoming-dismissed-toggle'))?.focus();
-            if (!el('incoming-dismissed-panel')?.querySelector('.incoming-dismissed-row')) {
-                await loadDismissedList();
-            }
-            actions.toast('Removed from history. The proposal remains dismissed.');
-        } catch (error) {
-            button.disabled = false;
-            button.focus();
-            actions.toast(error.message || 'Could not remove the entry from history.', 'error');
-        }
-    }
-    async function loadDismissedList() {
-        const panel = el('incoming-dismissed-panel');
-        if (!panel) return;
-        panel.innerHTML = '<p class="incoming-dismissed-status" role="status">Loading…</p>';
-        try {
-            const result = await actions.api('/workflows/studio/incoming/proposals/dismissed?limit=20');
-            const rows = result?.dismissed || [];
-            panel.innerHTML = rows.length
-                ? `<ul class="incoming-dismissed-list" aria-label="Recently dismissed proposals">${rows.map((row) => dismissedRowHtml(row, result.history_delete === true)).join('')}</ul>`
-                : '<p class="incoming-dismissed-status" role="status">Nothing dismissed recently.</p>';
-            panel.querySelectorAll('[data-incoming-restore]').forEach((b) =>
-                b.addEventListener('click', () => restoreDismissed(b.dataset.incomingRestore, b))
-            );
-            panel.querySelectorAll('[data-incoming-hide-dismissed]').forEach((b) =>
-                b.addEventListener('click', () => hideDismissed(b.dataset.incomingHideDismissed, b))
-            );
-        } catch (error) {
-            panel.innerHTML = `<p class="incoming-dismissed-status" role="status">${actions.escapeHtml(error.message || 'Could not load dismissed proposals.')}</p>`;
-        }
-    }
-    function toggleDismissedPanel(force) {
-        const panel = el('incoming-dismissed-panel');
-        const toggle = el('incoming-dismissed-toggle');
-        if (!panel || !toggle) return;
-        const open = typeof force === 'boolean' ? force : panel.classList.contains('hidden');
-        panel.classList.toggle('hidden', !open);
-        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        if (open) loadDismissedList();
-    }
+    // through "Recently dismissed". Rows kept in dismissed.js so Undo restores position.
+    const {
+        rememberDismissed,
+        hasLocallyRestored,
+        showUndoSnackbar,
+        loadDismissedList,
+        toggleDismissedPanel,
+    } = createDismissedController({
+        state,
+        actions,
+        el,
+        isBusy: () => dismissExpiredBusy,
+        renderIncomingWorkspace: () => renderIncomingWorkspace(),
+        refreshIncomingData: (options) => refreshIncomingData(options),
+    });
 
     async function pushProposalToThread(proposalId, button, reviewed = null) {
         if (button?.disabled || dismissExpiredBusy || proposalMutations.size) return;
@@ -3734,7 +3116,7 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             // drop the card locally and skip a full Tensology refetch.
             if (status === 'restored') {
                 // Our own Undo already re-inserted the row; others reconcile softly.
-                if (locallyRestored.size) return;
+                if (hasLocallyRestored()) return;
                 state.incomingLoadedAt = 0;
                 if (context.workspaceMode === 'incoming') refreshIncomingData();
                 return;

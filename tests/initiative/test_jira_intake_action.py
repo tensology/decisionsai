@@ -44,7 +44,7 @@ def test_initiative_jira_intake_stages_batch(monkeypatch):
         lambda *a, **k: None,
     )
 
-    result = run_jira_intake_from_initiative({"issue_keys": ["ACME-1", "ACME-2"]})
+    result = run_jira_intake_from_initiative({"board_id": 7, "issue_keys": ["ACME-1", "ACME-2"]})
     assert result["success"] is True
     assert called["keys"] == ["ACME-1", "ACME-2"]
     assert called["board_id"] == 7

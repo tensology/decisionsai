@@ -267,6 +267,8 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             r"\b(rename|move|delete|remove|list|show|create|copy)\s+.+\b(file|folder|directory|downloads|desktop|documents)\b",
             r"\bwhat\s+files\s+are\s+on\b",
+            r"\b(?:find|locate|look\s+for|search\s+for)\b.{0,140}\b(?:hard\s+drives?|external\s+drives?|mounted\s+volumes?|local\s+files?|my\s+(?:desktop|downloads|documents|computer))\b",
+            r"\b(?:hard\s+drives?|external\s+drives?|mounted\s+volumes?|local\s+files?|my\s+(?:desktop|downloads|documents|computer))\b.{0,140}\b(?:find|locate|look\s+for|search\s+for)\b",
         ),
     ),
     (

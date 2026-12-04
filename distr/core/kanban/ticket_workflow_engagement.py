@@ -952,11 +952,33 @@ def record_ticket_workflow_elapsed(
         if elapsed_seconds <= 0:
             return ticket.time_spent
 
-        ticket.time_spent = add_time_spent_seconds(ticket.time_spent, elapsed_seconds)
+        linked_chat_id = ticket.source_chat_id or run_data.get("chat_id")
+        has_work_item = False
+        if linked_chat_id is not None:
+            from distr.core.db.workflow import DevelopmentWorkItem
+
+            has_work_item = (
+                db.query(DevelopmentWorkItem.id)
+                .filter(DevelopmentWorkItem.chat_id == int(linked_chat_id))
+                .first()
+                is not None
+            )
+
+        if not has_work_item:
+            ticket.time_spent = add_time_spent_seconds(ticket.time_spent, elapsed_seconds)
         run_data["time_recorded_to_ticket"] = True
         run_data["elapsed_seconds_recorded"] = elapsed_seconds
         run.run_data = json.dumps(run_data)
         db.commit()
+
+        if has_work_item and linked_chat_id is not None:
+            try:
+                from distr.core.workflow.development_control import settle_finished_thread_time
+
+                settle_finished_thread_time(int(linked_chat_id))
+            except Exception:
+                logger.debug("Could not settle Development thread time for ticket %s", ticket_id, exc_info=True)
+            db.refresh(ticket)
 
         elapsed_label = format_time_tracking_seconds(elapsed_seconds)
         try:

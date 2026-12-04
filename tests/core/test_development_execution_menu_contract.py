@@ -17,7 +17,11 @@ def test_workflows_execution_menu_exposes_open_ticket_respond_and_kind_routed_ca
 
 
 def test_kanban_execution_menu_exposes_open_ticket_respond_and_kind_routed_cancel():
-    source = (ROOT / "distr/gui/web/static/kanban/js/kanban.js").read_text(encoding="utf-8")
+    source = (
+        (ROOT / "distr/gui/web/static/kanban/js/kanban.js").read_text(encoding="utf-8")
+        + "\n"
+        + (ROOT / "distr/gui/web/static/kanban/js/kanban_run_popover.js").read_text(encoding="utf-8")
+    )
     template = (ROOT / "distr/gui/web/templates/kanban/kanban.html").read_text(encoding="utf-8")
 
     assert 'aria-label="Execution actions"' in source
@@ -33,7 +37,11 @@ def test_kanban_execution_menu_exposes_open_ticket_respond_and_kind_routed_cance
 
 def test_kanban_list_rows_surface_active_execution_badges():
     ticket_source = (ROOT / "distr/gui/web/static/kanban/js/kanban_ticket.js").read_text(encoding="utf-8")
-    kanban_source = (ROOT / "distr/gui/web/static/kanban/js/kanban.js").read_text(encoding="utf-8")
+    kanban_source = (
+        (ROOT / "distr/gui/web/static/kanban/js/kanban.js").read_text(encoding="utf-8")
+        + "\n"
+        + (ROOT / "distr/gui/web/static/kanban/js/kanban_run_popover.js").read_text(encoding="utf-8")
+    )
 
     assert 'workflowStatusBadgeHtml' in ticket_source
     list_block = ticket_source.split("function createTicketListRow", 1)[1].split("return row;", 1)[0]
@@ -54,7 +62,7 @@ def test_kanban_reapplies_active_execution_badges_after_every_board_render():
 
 
 def test_kanban_updates_every_retained_ticket_view_and_guards_stale_popovers():
-    kanban_source = (ROOT / "distr/gui/web/static/kanban/js/kanban.js").read_text(encoding="utf-8")
+    kanban_source = (ROOT / "distr/gui/web/static/kanban/js/kanban_run_popover.js").read_text(encoding="utf-8")
 
     status_block = kanban_source.split("function setTicketWorkflowStatusOnCard", 1)[1].split(
         "function openSendWorkflowModal", 1

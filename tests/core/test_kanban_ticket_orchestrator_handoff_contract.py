@@ -26,8 +26,13 @@ def test_ticket_engagement_records_activity_not_user_message():
     assert "web_load_chat_in_agent_requested" not in py
 
 
+def _read_kanban_routes() -> str:
+    paths = sorted((ROOT / "distr/gui/web/routes/kanban").glob("*.py"))
+    return "\n".join(p.read_text(encoding="utf-8") for p in paths)
+
+
 def test_engage_route_activates_board_and_project_before_dispatch():
-    py = KANBAN_PY.read_text(encoding="utf-8")
+    py = _read_kanban_routes()
     assert "activate_engagement_context" in py
     assert "emit_ticket_engagement_memory_event" in py
     assert "local_board_id" in py
@@ -36,7 +41,7 @@ def test_engage_route_activates_board_and_project_before_dispatch():
 
 def test_orchestrator_engagement_imports_jira_attachments_into_prompt():
     engagement = ENGAGEMENT_PY.read_text(encoding="utf-8")
-    kanban = KANBAN_PY.read_text(encoding="utf-8")
+    kanban = _read_kanban_routes()
     assert "attachment_markdown" in engagement
     assert "Attachments (imported to project folder)" in engagement
     assert "document_extractor" in engagement

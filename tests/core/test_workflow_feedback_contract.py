@@ -31,8 +31,14 @@ def test_workflow_feedback_message_describes_continue_decision():
     assert "next step outcome" in payload["next_action"]
 
 
+def _workflows_js() -> str:
+    wf_dir = ROOT / "distr/gui/web/static/workflows/js"
+    parts = [wf_dir / "workflows.js", *sorted(wf_dir.glob("wf_*.js"))]
+    return "\n".join(p.read_text(encoding="utf-8") for p in parts)
+
+
 def test_workflow_js_preserves_structured_error_context():
-    js = (ROOT / "distr/gui/web/static/workflows/js/workflows.js").read_text(encoding="utf-8")
+    js = _workflows_js()
 
     assert "function workflowFeedbackText" in js
     assert "function workflowErrorText" in js
@@ -42,7 +48,7 @@ def test_workflow_js_preserves_structured_error_context():
 
 
 def test_workflow_run_all_dispatches_an_explicit_ticket_group():
-    js = (ROOT / "distr/gui/web/static/workflows/js/workflows.js").read_text(encoding="utf-8")
+    js = _workflows_js()
 
     assert "function startWorkflowTicketGroup" in js
     assert 'openWorkflowRunPreview(first.id, queue.map(function (ticket)' in js
@@ -55,13 +61,13 @@ def test_workflow_run_all_dispatches_an_explicit_ticket_group():
 
 
 def test_workflow_state_reads_bypass_browser_cache():
-    js = (ROOT / "distr/gui/web/static/workflows/js/workflows.js").read_text(encoding="utf-8")
+    js = _workflows_js()
 
     assert 'cache: method === "GET" ? "no-store" : "default"' in js
 
 
 def test_workflow_js_exposes_ui_taste_feedback_controls():
-    js = (ROOT / "distr/gui/web/static/workflows/js/workflows.js").read_text(encoding="utf-8")
+    js = _workflows_js()
 
     assert "function renderUiTasteControls" in js
     assert "function submitUiTasteFeedback" in js
@@ -80,7 +86,7 @@ def test_workflow_js_exposes_ui_taste_feedback_controls():
 
 
 def test_workflow_step_editor_exposes_visual_baseline_config():
-    js = (ROOT / "distr/gui/web/static/workflows/js/workflows.js").read_text(encoding="utf-8")
+    js = _workflows_js()
 
     assert "sf-ui-capture" in js
     assert "sf-visual-baseline-name" in js
@@ -93,7 +99,7 @@ def test_workflow_step_editor_exposes_visual_baseline_config():
 
 def test_workflow_config_modal_exposes_run_policy_and_context_rules():
     html = (ROOT / "distr/gui/web/templates/workflows/workflows.html").read_text(encoding="utf-8")
-    js = (ROOT / "distr/gui/web/static/workflows/js/workflows.js").read_text(encoding="utf-8")
+    js = _workflows_js()
 
     assert "Global workflow configuration" in html
     assert 'data-wf-config-tab="run-policy"' in html
@@ -138,4 +144,7 @@ def test_workflow_config_modal_exposes_run_policy_and_context_rules():
     assert 'id="wf-steering-memory-body"' in html
     assert "function loadWorkflowSteeringMemory" in js
     assert "function renderSteeringMemory" in js
-    assert '"/runs/" + workflowMemoryRunId + "/steering-memory"' in js
+    assert (
+        '"/runs/" + workflowMemoryRunId + "/steering-memory"' in js
+        or '"/runs/" + __wf.workflowMemoryRunId + "/steering-memory"' in js
+    )

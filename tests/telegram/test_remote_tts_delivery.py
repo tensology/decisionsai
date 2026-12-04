@@ -149,6 +149,59 @@ def test_resolve_remote_delivery_context_drops_stale_command_routes():
     assert manager._pending_remote_agent_response is None
 
 
+def test_late_exact_remote_reply_survives_an_untagged_message(monkeypatch):
+    from distr.core.integrations.telegram.remote_control import TelegramRemoteControlMixin
+
+    manager = DummyManager()
+    monkeypatch.setattr(time, "time", lambda: 1000.0)
+    TelegramRemoteControlMixin._mark_remote_agent_response_context(manager, "late", "transcribe_file")
+    monkeypatch.setattr(time, "time", lambda: 2810.0)
+
+    assert resolve_remote_delivery_context(manager, {"origin_surface": "telegram"}, consume_pending=True) is None
+    assert resolve_remote_delivery_context(
+        manager, {"origin_surface": "remote", "origin_request_id": "mismatch"},
+    ) is None
+    reply = resolve_remote_delivery_context(
+        manager, {"origin_surface": "remote", "origin_request_id": "late"}, consume_pending=True,
+    )
+    assert reply["request_id"] == "late"
+    assert not manager._pending_remote_agent_responses
+
+
+def test_only_current_remote_request_can_use_the_extended_window(monkeypatch):
+    from distr.core.integrations.telegram.remote_control import TelegramRemoteControlMixin
+    from distr.core.integrations.telegram.remote_tts_delivery import REMOTE_EXACT_REPLY_MAX_AGE_S
+
+    manager = DummyManager()
+    mark = TelegramRemoteControlMixin._mark_remote_agent_response_context
+    monkeypatch.setattr(time, "time", lambda: 1000.0)
+    mark(manager, "superseded", "transcribe_file")
+    mark(manager, "current", "transcribe_file")
+    monkeypatch.setattr(time, "time", lambda: 2810.0)
+    assert resolve_remote_delivery_context(
+        manager, {"origin_surface": "remote", "origin_request_id": "superseded"},
+    ) is None
+    monkeypatch.setattr(time, "time", lambda: 1001.0 + REMOTE_EXACT_REPLY_MAX_AGE_S)
+    assert resolve_remote_delivery_context(
+        manager, {"origin_surface": "remote", "origin_request_id": "current"},
+    ) is None
+    assert not manager._pending_remote_agent_responses
+
+
+def test_remote_command_that_presses_enter_keeps_the_short_window(monkeypatch):
+    from distr.core.integrations.telegram.remote_control import TelegramRemoteControlMixin
+
+    manager = DummyManager()
+    monkeypatch.setattr(time, "time", lambda: 1000.0)
+    TelegramRemoteControlMixin._mark_remote_agent_response_context(
+        manager, "approval", "transcribe_file", press_enter=True,
+    )
+    monkeypatch.setattr(time, "time", lambda: 1200.0)
+    assert resolve_remote_delivery_context(
+        manager, {"origin_surface": "remote", "origin_request_id": "approval"},
+    ) is None
+
+
 def test_recent_remote_presence_does_not_steal_ordinary_telegram_response():
     reset_notification_activity()
     manager = DummyManager()

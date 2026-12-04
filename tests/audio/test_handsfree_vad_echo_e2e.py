@@ -62,6 +62,18 @@ def test_vad_params_slider_keeps_start_secs_and_ptt_unchanged():
     assert hf.start_secs == VAD_START_SECS and hf.confidence == 0.8 and hf.min_volume == 0.6
 
 
+def test_hands_free_holds_the_turn_longer_than_ptt():
+    """Continuous mode must not end the turn at Pipecat's 0.8 s default."""
+    from distr.core.agent.constants import HANDS_FREE_VAD_STOP_SECS
+    from distr.core.agent.vad_params import build_vad_params, vad_param_values
+
+    assert "stop_secs" not in vad_param_values(50, hands_free=False)  # PTT keeps the default
+    hf = build_vad_params(50, hands_free=True)
+    ptt = build_vad_params(50, hands_free=False)
+    assert hf.stop_secs == HANDS_FREE_VAD_STOP_SECS >= 1.3
+    assert ptt.stop_secs < HANDS_FREE_VAD_STOP_SECS
+
+
 def test_echo_gate_is_hands_free_only():
     from distr.core.audio.echo_canceller import ReferenceBuffer
     ref = ReferenceBuffer(sample_rate=24000)

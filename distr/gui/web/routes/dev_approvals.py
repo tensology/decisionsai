@@ -215,6 +215,44 @@ def _expire(session, row) -> None:
         _update_card(row)
 
 
+def _notify_dev_approval_request(row: Any) -> None:
+    """Alert the user's active surface (Desktop / Remote / Telegram) once when a Development approval card opens."""
+    if not row or row.status != "pending":
+        return
+    try:
+        from distr.core.initiative.approval_notice import ask_once
+
+        summary = str(row.summary or f"{row.tool} {row.action}").strip()
+        short_summary = summary[:200]
+        written = (
+            f"Permission required in Development ({row.tool} {row.action}): {short_summary}. "
+            "Open the Development thread in Decisions to approve or deny."
+        )
+        spoken = f"Permission needed in Development: {short_summary}. Open the thread to approve or deny."
+        ask_once(
+            key=f"dev_approval:{row.request_id}",
+            text=written,
+            voice=spoken,
+            data={
+                "request_id": row.request_id,
+                "chat_id": row.chat_id,
+                "tool": row.tool,
+                "action": row.action,
+            },
+        )
+    except Exception:
+        pass
+
+
+def _forget_dev_approval_notice(request_id: str) -> None:
+    try:
+        from distr.core.initiative.approval_notice import forget_ask
+
+        forget_ask(f"dev_approval:{request_id}")
+    except Exception:
+        pass
+
+
 def _post_card(row: Any) -> Optional[str]:
     if not row.chat_id:
         return None
@@ -296,6 +334,7 @@ async def create_request(request: Request):
         session.commit()
         row.event_id = _post_card(row)
         session.commit()
+        _notify_dev_approval_request(row)
         return JSONResponse(_view(row), headers=_NO_STORE)
 
 
@@ -396,6 +435,7 @@ async def approve(request_id: str, request: Request):
             session.commit()
             _PENDING_HANDOUT[row.request_id] = approval_id
             _update_card(row)
+            _forget_dev_approval_notice(row.request_id)
             return JSONResponse(_view(row), headers=_NO_STORE)
     try:
         from distr.core.workflow.reply_delivery import execute_approved_workflow_reply
@@ -444,4 +484,5 @@ async def deny(request_id: str, request: Request):
             row.decided_date = _now()
             session.commit()
             _update_card(row)
+            _forget_dev_approval_notice(row.request_id)
         return JSONResponse(_view(row), headers=_NO_STORE)

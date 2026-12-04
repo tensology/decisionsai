@@ -7,8 +7,17 @@
     #actions-workspace { height: calc(100dvh - 4rem); }
     #action-back { display: none; }
     #action-detail-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    @media (max-width: 1023px) {
-        #actions-workspace { padding: 12px; gap: 0; min-height: 0; }
+    @media (min-width: 760px) and (max-width: 1023px) {
+        #actions-workspace { padding: 16px; gap: 16px; min-height: 0; }
+        #actions-sidebar { width: 240px; min-width: 240px; }
+        .action-detail-header { padding: 14px 16px; gap: 10px; }
+        .action-detail-body { padding: 16px; }
+        .action-fields-row { flex-direction: column; gap: 12px; }
+        #detail-triggers-input { width: 100%; min-width: 0; }
+        .action-item { overflow-wrap: anywhere; }
+    }
+    @media (max-width: 759px) {
+        #actions-workspace { height: calc(100dvh - 3.5rem); padding: 12px; gap: 0; min-height: 0; }
         #actions-sidebar { width: 100%; min-width: 0; }
         #actions-workspace[data-view="list"] #actions-editor,
         #actions-workspace[data-view="detail"] #actions-sidebar { display: none; }
@@ -25,9 +34,6 @@
         #actions-workspace input, #actions-workspace textarea { font-size: 16px; min-height: 44px; }
         #actions-search { min-height: 44px; }
         #actions-workspace button:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }
-    }
-    @media (max-width: 759px) {
-        #actions-workspace { height: calc(100dvh - 3.5rem); }
     }
 </style>
 <div id="actions-workspace" data-view="list" class="w-full px-6 py-4 flex gap-6 h-[calc(100vh-4rem)]">

@@ -7,6 +7,9 @@ WORKFLOWS_JS = ROOT / "distr/gui/web/static/workflows/js/workflows.js"
 
 
 def read(path: Path) -> str:
+    if path == WORKFLOWS_JS:
+        parts = [WORKFLOWS_JS, *sorted(WORKFLOWS_JS.parent.glob("wf_*.js"))]
+        return "\n".join(p.read_text(encoding="utf-8") for p in parts)
     return path.read_text(encoding="utf-8")
 
 

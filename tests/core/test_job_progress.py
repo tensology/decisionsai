@@ -237,6 +237,15 @@ def test_plain_answer_and_desktop_turns_create_no_status_message(sinks):
     assert sinks.sent == [] and sinks.pushed == []
 
 
+def test_remote_chat_progress_never_falls_back_to_telegram(sinks):
+    for remote_active in (False, True):
+        sinks.remote = remote_active
+        sinks.remote_ok = False
+        jp.on_remote_chat_turn_event(_turn("tool_started", turn=2472 + int(remote_active)))
+    assert len(sinks.pushed) == 1
+    assert sinks.sent == [] and sinks.edited == []
+
+
 # --- orchestrator ledger ------------------------------------------------------------------
 
 def _ev(source, etype, legacy="", status="", summary="", ticket=257, run=190, step=None):

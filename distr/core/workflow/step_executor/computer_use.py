@@ -1,0 +1,568 @@
+"""ComputerUseStepMixin methods for StepExecutorMixin."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import platform
+import re
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from distr.core.db import get_session
+from distr.core.db.workflow import (
+    AutoWorkflow,
+    AutoWorkflowRun,
+    AutoWorkflowStep,
+    AutoWorkflowStepResult,
+)
+from distr.core.kanban.result_packet import summarize_packet_for_step_context
+
+from ._runtime import se as _se
+
+logger = logging.getLogger("distr.core.workflow.step_executor")
+from .helpers import (
+    _agent_result_passed,
+    _computer_use_cancelled,
+    _consume_qualification_fault,
+    _dict_or_empty,
+    _exclude_proven_unhealthy_retry_candidates,
+    _is_interpreter_shutdown_error,
+    _planning_handoff_contract_complete,
+    _project_python_runtime_hint,
+    _read_only_ticket_requires_test_runtime,
+    _requested_execution_is_read_only,
+    _result_reports_needs_input,
+    _route_required_capabilities,
+    _route_selection_reason_safe,
+    _ticket_requires_read_only_execution,
+    _worker_result_safety_issue,
+    _workflow_run_cancelled,
+    capture_ui_screenshot,
+)
+
+
+class ComputerUseStepMixin:
+    _CU_KEYWORDS = (
+        "click", "type ", "type in", "press ", "scroll", "drag",
+        "open app", "launch app", "navigate to", "go to url",
+        "fill in", "fill out", "submit form", "log in", "login",
+        "screenshot", "screen", "window", "button", "checkbox",
+        "on screen", "on my screen", "in the app", "in the browser",
+    )
+    _CU_DECIDE_PROMPT = """\
+You are a GUI automation agent. Your goal is: {goal}
+
+Previous actions ({n} so far):
+{history}
+
+Look at the current screenshot and decide the single next action.
+Prefer OS window ops (list/focus/launch/set_bounds) over clicking title bars or dragging windows.
+
+Respond with ONLY a JSON object — no text before or after it:
+
+If you need to see open windows:
+  {{"type":"list_windows","description":"listing windows"}}
+
+If you need to bring a window forward:
+  {{"type":"focus","pid":123,"description":"focus Terminal"}}
+  {{"type":"focus","process_name":"Terminal","description":"focus Terminal"}}
+
+If you need to open an app:
+  {{"type":"launch","executable":"TextEdit","description":"open TextEdit"}}
+
+If you need to move, resize, or snap a window:
+  {{"type":"set_bounds","process_name":"Terminal","snap":"left","description":"snap Terminal left"}}
+  {{"type":"set_bounds","pid":123,"x":0,"y":0,"w":800,"h":600,"description":"place window"}}
+
+If you need to wait for a UI element:
+  {{"type":"wait","name":"Save","timeout":10000,"description":"wait for Save"}}
+
+If you need to click something:
+  {{"type":"click","description":"what you're clicking","norm_x":0.5,"norm_y":0.3}}
+
+If you need to type text:
+  {{"type":"type","text":"the text to type","description":"typing into X"}}
+
+If you need to press keys:
+  {{"type":"keys","keys":"cmd,s","description":"save the file"}}
+
+If you need to scroll:
+  {{"type":"scroll","direction":"down","norm_x":0.5,"norm_y":0.5,"description":"scrolling the list"}}
+
+If the goal is fully achieved:
+  {{"type":"finished","reason":"brief description of what was accomplished"}}
+
+If you genuinely cannot proceed (error, wrong app, blocked):
+  {{"type":"stuck","reason":"what is wrong and why you cannot continue"}}
+
+IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
+"""
+
+    def _run_computer_use(
+        self,
+        step_data: Dict[str, Any],
+        config: dict,
+        run_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Autonomous vision-action loop for the computer_use step type.
+
+        Unlike agent_instruction (which burns orchestration LLM tokens on every
+        micro-decision), this handler owns the loop itself:
+
+          screenshot → configured vision model decides → sidecar executes → repeat
+
+        The orchestration model is only called when the loop escalates.
+        """
+        goal = (config.get("goal") or step_data.get("instruction") or "").strip()
+        if not goal:
+            return {"output": "No goal provided for computer_use step.", "passed": False}
+
+        max_iter = min(int(config.get("max_iterations", 15)), 25)
+        stuck_threshold = int(config.get("stuck_threshold", 3))
+        escalate = bool(config.get("escalate_on_ambiguity", True))
+        resize_w = int(config.get("screenshot_resize_width", 1280))
+
+        iteration_log: List[Dict[str, Any]] = []
+        consecutive_stuck = 0
+        repeated_action_result_count = 0
+        previous_action_result_fingerprint = ""
+        chat_id = config.get("_chat_id")
+        turn_id = config.get("_turn_id")
+        execution_id = f"run:{run_id}" if run_id is not None else f"chat:{chat_id}/turn:{turn_id}"
+
+        logger.info("ComputerUse[%s]: starting — goal=%r max_iter=%d", execution_id, goal[:80], max_iter)
+
+        for i in range(max_iter):
+            if _se()._computer_use_cancelled(run_id=run_id, chat_id=chat_id, turn_id=turn_id):
+                return {
+                    "output": self._cu_format_summary(
+                        goal,
+                        iteration_log,
+                        "Cancelled before the next computer-use action.",
+                    ),
+                    "passed": False,
+                }
+
+            # ── 1. Capture + resize screenshot ──────────────────────────────
+            screenshot_b64 = self._cu_capture_screenshot(resize_w)
+            if not screenshot_b64:
+                return {"output": "Failed to capture screenshot — is the sidecar running?", "passed": False}
+
+            # ── 2. Ask vision model what to do next ─────────────────────────
+            action = self._cu_decide_action(goal, screenshot_b64, iteration_log, i)
+
+            action_type = action.get("type", "unknown")
+            logger.info("ComputerUse[%s]: iter %d action=%s desc=%r",
+                        execution_id, i + 1, action_type, action.get("description", "")[:60])
+
+            if _se()._computer_use_cancelled(run_id=run_id, chat_id=chat_id, turn_id=turn_id):
+                return {
+                    "output": self._cu_format_summary(
+                        goal,
+                        iteration_log,
+                        "Cancelled before executing the next computer-use action.",
+                    ),
+                    "passed": False,
+                }
+
+            action_event_id = None
+            if chat_id:
+                try:
+                    from distr.core.agent.tool_audit import record_tool_start
+
+                    action_event_id = record_tool_start(
+                        int(chat_id),
+                        f"computer_use_step__{action_type}",
+                        instruction_hint=(
+                            f"Computer use step {i + 1}: "
+                            f"{action.get('description') or action.get('reason') or action_type}"
+                        ),
+                        routing_path="computer_use",
+                        metadata={"iteration": i + 1, "action_type": action_type},
+                    )
+                except Exception:
+                    logger.debug("ComputerUse: could not record action start", exc_info=True)
+
+            # ── 3. Check terminal states ─────────────────────────────────────
+            if action_type == "finished":
+                summary = self._cu_format_summary(goal, iteration_log, action.get("reason", "Goal achieved."))
+                if action_event_id:
+                    from distr.core.chat_turns import finish_tool
+
+                    finish_tool(action_event_id, success=True, summary=action.get("reason", "Goal achieved."), detail=summary)
+                return {"output": summary, "passed": True}
+
+            if action_type == "stuck":
+                consecutive_stuck += 1
+                iteration_log.append({"i": i + 1, "type": "stuck", "description": action.get("reason", "")})
+                if action_event_id:
+                    from distr.core.chat_turns import finish_tool
+
+                    finish_tool(
+                        action_event_id,
+                        success=False,
+                        summary=action.get("reason", "Computer use is stuck."),
+                        detail=action.get("reason", "Computer use is stuck."),
+                    )
+                if consecutive_stuck >= stuck_threshold:
+                    if escalate:
+                        escalation = self._cu_escalate(goal, screenshot_b64, iteration_log, step_data, run_id)
+                        if escalation:
+                            return escalation
+                    return {
+                        "output": self._cu_format_summary(
+                            goal, iteration_log,
+                            f"Stuck after {i + 1} iterations: {action.get('reason', '')}",
+                        ),
+                        "passed": False,
+                    }
+                continue
+            else:
+                consecutive_stuck = 0
+
+            # ── 4. Execute the action via sidecar ────────────────────────────
+            exec_result = self._cu_execute_action(action)
+            iteration_log.append({
+                "i": i + 1,
+                "type": action_type,
+                "description": action.get("description", ""),
+                "result": exec_result[:200],
+            })
+            if action_event_id:
+                from distr.core.agent.tool_audit import classify_tool_result_status
+                from distr.core.chat_turns import finish_tool
+
+                action_status = classify_tool_result_status(exec_result)
+                finish_tool(
+                    action_event_id,
+                    success=action_status not in {"failed", "error", "cancelled"},
+                    summary=exec_result[:1200],
+                    detail=exec_result,
+                )
+
+            cosmetic_action_fields = {
+                "description",
+                "reason",
+                "summary",
+                "thought",
+                "rationale",
+                "explanation",
+            }
+            executable_action = {
+                key: value
+                for key, value in action.items()
+                if key not in cosmetic_action_fields
+            }
+            action_result_fingerprint = json.dumps(
+                {"action": executable_action, "result": exec_result},
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            )
+            if action_result_fingerprint == previous_action_result_fingerprint:
+                repeated_action_result_count += 1
+            else:
+                previous_action_result_fingerprint = action_result_fingerprint
+                repeated_action_result_count = 1
+            if repeated_action_result_count >= stuck_threshold:
+                return {
+                    "output": self._cu_format_summary(
+                        goal,
+                        iteration_log,
+                        (
+                            "Stopped after the same action and result repeated "
+                            f"{repeated_action_result_count} times without progress."
+                        ),
+                    ),
+                    "passed": False,
+                }
+
+            import time as _time
+            _time.sleep(0.4)  # Let the UI settle before next screenshot
+
+        return {
+            "output": self._cu_format_summary(
+                goal, iteration_log,
+                f"Reached max iterations ({max_iter}) without completing goal.",
+            ),
+            "passed": False,
+        }
+
+    def _cu_capture_screenshot(self, max_width: int = 1280) -> Optional[str]:
+        """Capture the screen and return a base64 JPEG resized to max_width."""
+        try:
+            from distr.core.agent.tools.input.sidecar_http import call_sidecar_tool
+            result = call_sidecar_tool("capture_screen", {}, timeout=15)
+            raw_b64 = result.get("data", "")
+            if not raw_b64:
+                return None
+
+            import base64, io
+            from PIL import Image
+            raw = base64.b64decode(raw_b64)
+            img = Image.open(io.BytesIO(raw)).convert("RGB")
+            w, h = img.size
+            if w > max_width:
+                scale = max_width / w
+                img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=80)
+            return base64.b64encode(buf.getvalue()).decode()
+        except Exception as exc:
+            logger.error("ComputerUse: screenshot failed: %s", exc)
+            return None
+
+    def _cu_decide_action(
+        self,
+        goal: str,
+        screenshot_b64: str,
+        iteration_log: List[Dict[str, Any]],
+        iteration: int,
+    ) -> Dict[str, Any]:
+        """Ask the vision model to decide the next action. Returns a dict."""
+        history = "\n".join(
+            f"  {e['i']}. {e['type']}: {e.get('description', '')} → {e.get('result', '')[:80]}"
+            for e in iteration_log[-6:]  # last 6 entries to stay within context
+        ) or "  (none yet)"
+
+        prompt = self._CU_DECIDE_PROMPT.format(
+            goal=goal, n=iteration, history=history,
+        )
+
+        try:
+            from distr.core.settings import load_settings_from_db
+            from distr.core.llm_factory import resolve_computer_use_config
+            from distr.core.agent.tools.vision.vision_api import resolve_vision_llm_config
+            from distr.core.agent.tools.vision.screenshot_analyzer import ScreenshotAnalyzerTool
+
+            settings = load_settings_from_db()
+            configured_provider, configured_model = resolve_computer_use_config(settings)
+            fallback_provider, fallback_model = resolve_vision_llm_config(settings)
+            provider = configured_provider or fallback_provider
+            model = configured_model or fallback_model
+            if not provider or not model:
+                return {
+                    "type": "stuck",
+                    "reason": "No Computer Use or vision provider/model is configured.",
+                }
+
+            logger.info(
+                "ComputerUse: deciding action with configured model %s/%s",
+                provider,
+                model,
+            )
+            analyzer = ScreenshotAnalyzerTool()
+            content = analyzer._call_vision_api(
+                provider.strip().lower(),
+                model,
+                [screenshot_b64],
+                prompt,
+                True,
+                image_mimes=["image/jpeg"],
+            )
+            if content.startswith("Error:") and configured_provider and (
+                fallback_provider.strip().lower(), fallback_model
+            ) != (configured_provider.strip().lower(), configured_model):
+                logger.warning(
+                    "ComputerUse: configured model failed, falling back to vision %s/%s: %s",
+                    fallback_provider,
+                    fallback_model,
+                    content[:180],
+                )
+                content = analyzer._call_vision_api(
+                    fallback_provider.strip().lower(),
+                    fallback_model,
+                    [screenshot_b64],
+                    prompt,
+                    True,
+                    image_mimes=["image/jpeg"],
+                )
+            if content.startswith("Error:"):
+                return {"type": "stuck", "reason": content}
+            content = content.strip()
+
+            # Extract JSON from response (model may wrap it in markdown)
+            m = re.search(r'\{.*\}', content, re.DOTALL)
+            if m:
+                return json.loads(m.group())
+            return {"type": "stuck", "reason": f"Vision model returned non-JSON: {content[:200]}"}
+        except Exception as exc:
+            logger.error("ComputerUse: vision decision failed: %s", exc)
+            return {"type": "stuck", "reason": f"Vision API error: {exc}"}
+
+    def _cu_execute_action(self, action: Dict[str, Any]) -> str:
+        """Execute a single computer-use action via the sidecar HTTP API."""
+        try:
+            from distr.core.agent.tools.input.sidecar_http import call_sidecar_tool
+            from distr.core.agent.tools.input.window_ops import format_window_list, resolve_window_pid
+
+            action_type = action.get("type", "")
+
+            if action_type == "list_windows":
+                result = call_sidecar_tool("list_windows", {}, timeout=15)
+                return format_window_list(result.get("windows") or [])
+
+            elif action_type == "focus":
+                pid, window = resolve_window_pid(
+                    action.get("pid"),
+                    action.get("process_name") or "",
+                    action.get("title") or "",
+                    action.get("app_name") or "",
+                )
+                result = call_sidecar_tool("focus_window", {"pid": pid}, timeout=10)
+                label = window.get("process_name") or window.get("title") or pid
+                return f"Focused pid={pid} ({label}): {result.get('success', False)}"
+
+            elif action_type == "launch":
+                executable = (action.get("executable") or action.get("app_name") or "").strip()
+                if not executable:
+                    return "Launch failed: executable is required"
+                result = call_sidecar_tool("launch_app", {"executable": executable}, timeout=15)
+                return f"Launched {executable}: {result.get('success', False)}"
+
+            elif action_type == "set_bounds":
+                pid, window = resolve_window_pid(
+                    action.get("pid"),
+                    action.get("process_name") or "",
+                    action.get("title") or "",
+                    action.get("app_name") or "",
+                )
+                params: Dict[str, Any] = {"pid": pid}
+                snap = (action.get("snap") or "").strip().lower()
+                if snap:
+                    params["snap"] = snap
+                else:
+                    params["x"] = int(action.get("x") or 0)
+                    params["y"] = int(action.get("y") or 0)
+                    params["w"] = int(action.get("w") or 0)
+                    params["h"] = int(action.get("h") or 0)
+                result = call_sidecar_tool("set_window_bounds", params, timeout=10)
+                label = window.get("process_name") or window.get("title") or pid
+                return (
+                    f"Moved {label} pid={pid} to "
+                    f"({result.get('x')},{result.get('y')} {result.get('w')}x{result.get('h')}): "
+                    f"{result.get('success', False)}"
+                )
+
+            elif action_type == "wait":
+                wait_params: Dict[str, Any] = {
+                    "timeout": int(action.get("timeout") or 10000),
+                    "interval": int(action.get("interval") or 500),
+                }
+                if action.get("name"):
+                    wait_params["name"] = action["name"]
+                if action.get("control_type"):
+                    wait_params["control_type"] = action["control_type"]
+                if action.get("app_name"):
+                    wait_params["app_name"] = action["app_name"]
+                result = call_sidecar_tool(
+                    "wait_for_element",
+                    wait_params,
+                    timeout=int(wait_params["timeout"] / 1000) + 5,
+                )
+                if result.get("found"):
+                    return f"Found {result.get('match_count', 0)} element(s) matching {action.get('name')!r}"
+                return f"Element not found: {action.get('name')!r}"
+
+            elif action_type == "click":
+                result = call_sidecar_tool("click_at", {
+                    "norm_x": action.get("norm_x", 0.5),
+                    "norm_y": action.get("norm_y", 0.5),
+                    "action": "click",
+                }, timeout=10)
+                return f"Clicked at ({action.get('norm_x'):.2f}, {action.get('norm_y'):.2f}): {result.get('success', False)}"
+
+            elif action_type == "type":
+                result = call_sidecar_tool("type_clipboard", {
+                    "text": action.get("text", ""),
+                }, timeout=15)
+                return f"Typed {len(action.get('text',''))} chars: {result.get('success', False)}"
+
+            elif action_type == "keys":
+                result = call_sidecar_tool("press_keys", {
+                    "keys": action.get("keys", ""),
+                }, timeout=10)
+                return f"Pressed {action.get('keys')}: {result.get('success', False)}"
+
+            elif action_type == "scroll":
+                params = {
+                    "direction": action.get("direction", "down"),
+                    "amount": int(action.get("amount", 3)),
+                }
+                if "norm_x" in action:
+                    params["norm_x"] = action["norm_x"]
+                    params["norm_y"] = action.get("norm_y", 0.5)
+                result = call_sidecar_tool("scroll", params, timeout=10)
+                return f"Scrolled {action.get('direction')}: {result.get('success', False)}"
+
+            else:
+                return f"Unknown action type: {action_type}"
+        except Exception as exc:
+            logger.error("ComputerUse: action execution failed: %s", exc)
+            return f"Execution error: {exc}"
+
+    def _cu_escalate(
+        self,
+        goal: str,
+        screenshot_b64: str,
+        iteration_log: List[Dict[str, Any]],
+        step_data: Dict[str, Any],
+        run_id: Optional[int],
+    ) -> Optional[Dict[str, Any]]:
+        """Escalate to the orchestration LLM when the vision loop is stuck.
+
+        Builds a rich prompt summarising what has been tried and asks the main
+        model for guidance or a corrective action, then re-enters the loop.
+        """
+        logger.info("ComputerUse[%s]: escalating to orchestration model", run_id)
+        history_text = "\n".join(
+            f"  {e['i']}. {e['type']}: {e.get('description', '')} → {e.get('result', '')[:120]}"
+            for e in iteration_log
+        )
+        escalation_instruction = (
+            f"A computer-use automation step is stuck trying to achieve this goal:\n"
+            f"  {goal}\n\n"
+            f"Actions taken so far:\n{history_text}\n\n"
+            f"Look at the current screen state and tell me: what should happen next? "
+            f"Either provide a specific action instruction or explain what is blocking progress."
+        )
+        try:
+            from distr.core.workflow_agent import WorkflowAgent
+            import concurrent.futures
+            agent = WorkflowAgent()
+
+            def _run():
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    return loop.run_until_complete(agent.execute(escalation_instruction))
+                finally:
+                    loop.close()
+                    agent.shutdown()
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                guidance = pool.submit(_run).result(timeout=120)
+
+            if guidance:
+                iteration_log.append({"i": "ESC", "type": "escalation", "description": guidance[:300]})
+                # Don't return yet — let the caller decide based on guidance content
+                logger.info("ComputerUse: orchestration guidance: %s", guidance[:200])
+        except Exception as exc:
+            logger.error("ComputerUse: escalation failed: %s", exc)
+
+        return None  # Caller will handle the stuck return
+
+    @staticmethod
+    def _cu_format_summary(goal: str, iteration_log: List[Dict[str, Any]], final_status: str) -> str:
+        """Format a human-readable run summary for the step result."""
+        lines = [f"Goal: {goal}", f"Status: {final_status}", "", "Steps taken:"]
+        for e in iteration_log:
+            desc = e.get("description", "")
+            result = e.get("result", "")
+            lines.append(f"  {e['i']}. [{e['type']}] {desc}" + (f" → {result}" if result else ""))
+        return "\n".join(lines)

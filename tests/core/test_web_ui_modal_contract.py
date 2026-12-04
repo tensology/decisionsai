@@ -139,7 +139,7 @@ def test_development_workflows_live_in_the_thread_not_board_or_composer():
     composer = read("distr/gui/web/templates/development/threads/composer.html")
     transcript = read("distr/gui/web/static/development/threads/transcript/index.js")
     styles = read("distr/gui/web/static/development/threads/styles.css")
-    kanban = read("distr/gui/web/routes/kanban.py")
+    kanban = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "distr/gui/web/routes/kanban").glob("*.py")))
     run_tool = read("distr/core/agent/tools/step_runner/workflow_tools.py")
 
     assert "board-link-workflow" not in board
@@ -158,7 +158,10 @@ def test_development_model_menu_is_harness_first():
     dialog = read("distr/gui/web/templates/development/threads/model-dialog.html")
     composer = read("distr/gui/web/static/development/threads/composer/index.js")
     threads = read("distr/core/workflow/development_threads.py")
-    harness = read("distr/core/workflow/development_harness.py")
+    harness = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "distr/core/workflow/development_harness").glob("*.py"))
+    )
     assessment = read("distr/gui/web/routes/development/threads.py")
 
     assert 'data-model-pane="harness"' in dialog

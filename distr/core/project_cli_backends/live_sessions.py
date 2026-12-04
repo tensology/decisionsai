@@ -15,6 +15,7 @@ class LiveProjectCliSession:
     backend_id: str
     workflow_id: int | None = None
     board_id: int | None = None
+    chat_id: int | None = None
     replay_buffer: deque = field(default_factory=lambda: deque(maxlen=80))
     assistant_buffer: str = ""
     running_count: int = 0
@@ -29,7 +30,7 @@ class LiveProjectCliSession:
 
 
 _LOCK = threading.RLock()
-_SESSIONS: dict[tuple[int, str, int | None], LiveProjectCliSession] = {}
+_SESSIONS: dict[tuple[int, str, int | None, int | None], LiveProjectCliSession] = {}
 
 
 def _normalize_board_id(board_id: int | None) -> int | None:
@@ -41,8 +42,18 @@ def _normalize_board_id(board_id: int | None) -> int | None:
         return None
 
 
-def _key(project_id: int, backend_id: str, board_id: int | None = None) -> tuple[int, str, int | None]:
-    return int(project_id), str(backend_id or "").strip(), _normalize_board_id(board_id)
+def _key(
+    project_id: int,
+    backend_id: str,
+    board_id: int | None = None,
+    chat_id: int | None = None,
+) -> tuple[int, str, int | None, int | None]:
+    return (
+        int(project_id),
+        str(backend_id or "").strip(),
+        _normalize_board_id(board_id),
+        _normalize_board_id(chat_id),
+    )
 
 
 def _project_backend_matches(project_id: int, backend_id: str) -> tuple[int, str]:
@@ -54,34 +65,37 @@ def _find_session_unlocked(
     backend_id: str,
     *,
     board_id: int | None = None,
+    chat_id: int | None = None,
     create: bool = True,
 ) -> LiveProjectCliSession | None:
-    exact_key = _key(project_id, backend_id, board_id)
+    exact_key = _key(project_id, backend_id, board_id, chat_id)
     session = _SESSIONS.get(exact_key)
     if session:
         return session
 
     normalized_board_id = _normalize_board_id(board_id)
-    legacy_key = _key(project_id, backend_id, None)
-    legacy = _SESSIONS.get(legacy_key)
-    if normalized_board_id is not None and legacy and legacy is not session:
-        legacy_board_id = _normalize_board_id(getattr(legacy, "board_id", None))
-        if legacy_board_id in (None, normalized_board_id):
-            if create:
-                _SESSIONS.pop(legacy_key, None)
-                legacy.board_id = normalized_board_id
-                _SESSIONS[exact_key] = legacy
-            return legacy
+    normalized_chat_id = _normalize_board_id(chat_id)
+    if normalized_chat_id is None:
+        legacy_key = _key(project_id, backend_id, None, None)
+        legacy = _SESSIONS.get(legacy_key)
+        if normalized_board_id is not None and legacy and legacy is not session:
+            legacy_board_id = _normalize_board_id(getattr(legacy, "board_id", None))
+            if legacy_board_id in (None, normalized_board_id):
+                if create:
+                    _SESSIONS.pop(legacy_key, None)
+                    legacy.board_id = normalized_board_id
+                    _SESSIONS[exact_key] = legacy
+                return legacy
 
-    if normalized_board_id is None and not create:
-        matches = [
-            existing
-            for (pid, bid, _sid), existing in _SESSIONS.items()
-            if (pid, bid) == _project_backend_matches(project_id, backend_id)
-        ]
-        if len(matches) == 1:
-            return matches[0]
-        return None
+        if normalized_board_id is None and not create:
+            matches = [
+                existing
+                for (pid, bid, _sid, _cid), existing in _SESSIONS.items()
+                if (pid, bid) == _project_backend_matches(project_id, backend_id)
+            ]
+            if len(matches) == 1:
+                return matches[0]
+            return None
 
     if not create:
         return None
@@ -90,6 +104,7 @@ def _find_session_unlocked(
         project_id=int(project_id),
         backend_id=str(backend_id or "").strip(),
         board_id=normalized_board_id,
+        chat_id=normalized_chat_id,
     )
     _SESSIONS[exact_key] = session
     return session
@@ -100,10 +115,11 @@ def get_live_session(
     backend_id: str,
     *,
     board_id: int | None = None,
+    chat_id: int | None = None,
     create: bool = True,
 ) -> LiveProjectCliSession | None:
     with _LOCK:
-        return _find_session_unlocked(project_id, backend_id, board_id=board_id, create=create)
+        return _find_session_unlocked(project_id, backend_id, board_id=board_id, chat_id=chat_id, create=create)
 
 
 def register_live_session_listener(project_id: int, backend_id: str, listener: Any, *, board_id: int | None = None) -> None:
@@ -171,7 +187,7 @@ def any_live_session_running(project_id: int, *, exclude_backend_id: str = "", b
     exclude_backend_id = str(exclude_backend_id or "").strip()
     normalized_board_id = _normalize_board_id(board_id)
     with _LOCK:
-        for (pid, backend_id, session_board_id), session in _SESSIONS.items():
+        for (pid, backend_id, session_board_id, _chat_id), session in _SESSIONS.items():
             if pid != project_id:
                 continue
             if exclude_backend_id and backend_id == exclude_backend_id:

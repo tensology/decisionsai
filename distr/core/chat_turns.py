@@ -208,6 +208,25 @@ def _broadcast(payload: dict[str, Any]) -> None:
         logger.debug("Turn event persisted without live broadcast", exc_info=True)
 
 
+def _report_turn_progress(payload: dict[str, Any], source_platform: str) -> None:
+    from distr.core.initiative import job_progress
+    from distr.core.signals import get_agent_event_queue
+
+    if source_platform != "remote":
+        job_progress.on_chat_turn_event(payload)
+        return
+
+    event_type = payload["event_type"]
+    if event_type not in job_progress.REMOTE_CHAT_PROGRESS:
+        return
+    progress = {key: payload[key] for key in ("chat_id", "turn_id", "event_type")}
+    queue = get_agent_event_queue()
+    if queue is None:
+        job_progress.on_remote_chat_turn_event(progress)
+    else:
+        queue.put(("remote_chat_turn_progress", progress), block=False)
+
+
 def create_event(
     chat_id: int,
     event_type: str,
@@ -305,6 +324,11 @@ def create_event(
                             root.modified_date = notice.modified_date
                             session.flush()
                             notice_id = notice.id
+                turn = session.get(Chat, resolved_turn_id)
+                try:
+                    source = json.loads(turn.params or "{}").get("source_platform", "")
+                except (AttributeError, TypeError, json.JSONDecodeError):
+                    source = ""
                 session.commit()
                 session.refresh(row)
                 payload = _event_payload(row)
@@ -318,9 +342,7 @@ def create_event(
             if broadcast:
                 _broadcast(payload)
             try:
-                from distr.core.initiative.job_progress import on_chat_turn_event
-
-                on_chat_turn_event(payload)
+                _report_turn_progress(payload, source)
             except Exception:
                 logger.debug("Job progress narration skipped", exc_info=True)
             return payload

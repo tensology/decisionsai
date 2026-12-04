@@ -656,7 +656,50 @@ export function createPlanConversation(host, root) {
         // outstanding pages, asks when a decision is open, and creates or reuses tickets on this project's board.
         const buildActions = document.createElement('span');
         buildActions.className = 'plan-header-actions';
-        buildActions.innerHTML = `<button type="button" class="header-button primary" id="plan-build">Build tickets</button>`;
+        buildActions.innerHTML = `<button type="button" class="header-button" id="plan-fetch-sitemap" title="Extract sitemap and page pencils into project planning/ folder">Fetch sitemap</button><button type="button" class="header-button" id="plan-clear-sitemap" title="Clear sitemap and page pencils in project planning/ folder">Clear</button><button type="button" class="header-button" id="plan-import-tickets" title="Import Markdown tickets from project planning/tickets/ into Backlog">Import tickets</button><button type="button" class="header-button primary" id="plan-build">Build tickets</button>`;
+        buildActions.querySelector('#plan-fetch-sitemap')?.addEventListener('click', async (event) => {
+            const btn = event.currentTarget;
+            if (!state.workspace?.id) return;
+            btn.disabled = true;
+            btn.textContent = 'Fetching...';
+            try {
+                const res = await actions.api(`/workflows/studio/plan-workspaces/${state.workspace.id}/folder/fetch-sitemap`, { method: 'POST' });
+                actions.showToast?.(`Sitemap saved to planning/ (${res.page_count} pages, ${res.base_template_count} base templates).`);
+            } catch (err) {
+                actions.showToast?.(err?.message || 'Failed to fetch sitemap.');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Fetch sitemap';
+            }
+        });
+        buildActions.querySelector('#plan-clear-sitemap')?.addEventListener('click', async (event) => {
+            const btn = event.currentTarget;
+            if (!state.workspace?.id) return;
+            btn.disabled = true;
+            try {
+                const res = await actions.api(`/workflows/studio/plan-workspaces/${state.workspace.id}/folder/sitemap`, { method: 'DELETE' });
+                actions.showToast?.(`Cleared ${res.removed_files || 0} planning files.`);
+            } catch (err) {
+                actions.showToast?.(err?.message || 'Failed to clear sitemap.');
+            } finally {
+                btn.disabled = false;
+            }
+        });
+        buildActions.querySelector('#plan-import-tickets')?.addEventListener('click', async (event) => {
+            const btn = event.currentTarget;
+            if (!state.workspace?.id) return;
+            btn.disabled = true;
+            btn.textContent = 'Importing...';
+            try {
+                const res = await actions.api(`/workflows/studio/plan-workspaces/${state.workspace.id}/folder/import-tickets`, { method: 'POST' });
+                actions.showToast?.(`Imported ${res.imported?.length || 0} tickets (${res.skipped?.length || 0} already in Backlog).`);
+            } catch (err) {
+                actions.showToast?.(err?.message || 'Failed to import tickets.');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Import tickets';
+            }
+        });
         (bar || root.querySelector('.plan-detail-header'))?.append(buildActions);
         document.getElementById('plan-build').onclick = () => { closePlanMenu(); build(session); };
         placePlanHeaderEnd();
@@ -1080,6 +1123,7 @@ export function createPlanConversation(host, root) {
         el.className = quiet ? 'plan-sitemap-node plan-sitemap-node-quiet' : 'plan-sitemap-node';
         el.dataset.kind = node.kind || 'page';
         el.dataset.status = node.status || '';
+        el.dataset.changeState = node.changeState || 'unchanged';
         el.dataset.access = access;
         appendAccessMark(el, access);
         if (!quiet) {
@@ -1223,6 +1267,7 @@ export function createPlanConversation(host, root) {
             el.className = 'plan-sitemap-node';
             el.dataset.kind = node.kind;
             el.dataset.status = node.status;
+            el.dataset.changeState = node.changeState || 'unchanged';
             el.style.left = `${node.x}px`;
             el.style.top = `${node.y}px`;
             const name = document.createElement('strong');

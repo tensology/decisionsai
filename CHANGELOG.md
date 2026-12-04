@@ -15,7 +15,22 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - For project work, connect a folder, open **Planning**, and describe what you want to build.
 - To use DecisionsAI from your phone, link Telegram under **Settings → Advanced**, then send `remote` to the DecisionsAI bot.
 
-## [Unreleased]
+## [2.9.8] - 2026-12-04
+
+### Added
+- **Thread Diff Viewer drawer**: Click any changed file in a thread's work table to open a slide-over diff viewer with Unified and Split views, file navigation, and copy support.
+- **Sticky Thread Info Bar & Multi-Subagent Management**: Added a sticky top bar in Development threads with expandable pills for Overview, Terminals, Artifacts, Subagents (with spawn/stop/remove controls), Background Tasks, and Plugins.
+- **File-backed Planning (`<project>/planning/`)**: Added on-disk storage for `sitemap.json`, `pages/*.wire`, and `tickets/*.md`, with Fetch Sitemap, Clear, and deduplicated Markdown Ticket Import buttons in the Planning toolbar.
+- **Planning Sitemap Diffing, Design Conformance Gate & Project Watchdog**: Added yellow (updating) and green (new) sitemap borders, deterministic design/CRUD conformance rules, scoped sitemap ticket building, and a 3-at-a-time project Kanban watchdog (`Backlog -> In Progress -> QA`).
+- **Kanban Complete "Archive all"**: Added an Archive all button to Complete/Done column headers to archive completed tickets from the board and sidebar.
+- **Reports Upgrades**: Added stale-while-revalidate caching, Claude Code and Antigravity session collectors, last-invoice-date billing window anchoring, drag-to-move and bottom-edge resize on calendar blocks, far-right calendar zoom pill (`Ctrl`+wheel and `+`/`-`), top-right `Sync` button, and backup-first Tensology time-entry reconciliation.
+- **Remote WebRTC**: Tuned default WebRTC resolution (1920x1200 @ 15 FPS) and bitrates for lower CPU/uplink usage, and added an **Enable sound streaming** toggle (default off) in remote settings.
+
+### Fixed
+- In continuous (hands-free) mode, a pause no longer ends the turn at the VAD's 0.8 second default. Pauses under 1.5 seconds stay inside the same sentence, so the agent stops replying to half a thought.
+- Switching between continuous and push-to-talk works when you ask for it out loud, including phrasing like "switch continuous mode to push to talk" and requests starting with "Okay" or "So".
+- Filtered the Development sidebar's expandable **Automations** bucket to show only actual automation threads (excluding incoming proposals, orchestrator runs, and ad-hoc workflows).
+- Cleaned up Reports Time Entry modals (removed jargon metadata, fixed datepicker z-index, removed left-border stripes, deduplicated card descriptions, and enforced an 18-minute minimum block floor).
 
 ## [2.9.7] - 2026-12-03
 

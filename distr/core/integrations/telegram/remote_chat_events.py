@@ -27,7 +27,7 @@ CHAT_EVENTS = frozenset({
     "message_added",
     "transcription_progress",
 })
-APP_TOPICS = frozenset({"time_entries"})
+APP_TOPICS = frozenset({"time_entries", "approvals", "source_replies"})
 REMOTE_ACTIVE_WINDOW_SECONDS = 60.0
 TOKEN_FLUSH_SECONDS = 0.3
 MAX_CONTENT_CHARS = 4000

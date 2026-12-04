@@ -691,10 +691,17 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         )
 
         def _sync_workflow_scheduler_timer():
-            previous_ms = self.workflow_scheduler_timer.interval()
-            interval_ms = apply_workflow_scheduler_timer_interval(self.workflow_scheduler_timer)
-            if interval_ms != previous_ms:
-                logger.info("Workflow scheduler poll interval set to %d ms", interval_ms)
+            def _apply_on_timer_thread():
+                previous_ms = self.workflow_scheduler_timer.interval()
+                interval_ms = apply_workflow_scheduler_timer_interval(self.workflow_scheduler_timer)
+                if interval_ms != previous_ms:
+                    logger.info("Workflow scheduler poll interval set to %d ms", interval_ms)
+
+            timer = getattr(self, "workflow_scheduler_timer", None)
+            if timer is not None and QThread.currentThread() != timer.thread():
+                QTimer.singleShot(0, timer, _apply_on_timer_thread)
+            else:
+                _apply_on_timer_thread()
 
         register_workflow_updated_callback(_sync_workflow_scheduler_timer)
         scheduler_interval_ms = apply_workflow_scheduler_timer_interval(self.workflow_scheduler_timer)

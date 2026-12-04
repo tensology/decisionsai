@@ -12,8 +12,9 @@ import re
 import secrets
 import time
 from typing import Any, Callable, Iterable, Optional
+from urllib.parse import urlsplit
 
-from sqlalchemy import text
+from sqlalchemy import or_, text
 
 from distr.core.db import engine, get_session
 
@@ -188,6 +189,59 @@ def jira_domain_from_account(acct: dict[str, Any]) -> str:
     if server_url:
         return server_url.replace("https://", "").replace("http://", "").split("/")[0]
     return ""
+
+
+def resolve_automatic_jira_routes(
+    keys: list[str], account: dict[str, Any],
+) -> tuple[dict[int, list[str]], list[str], list[str]]:
+    """Skip existing issues and route new ones using same-site Jira board history."""
+    from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+
+    try:
+        host = urlsplit(f"https://{jira_domain_from_account(account)}").hostname
+    except ValueError:
+        host = None
+    if not host:
+        return {}, [], list(dict.fromkeys(keys))
+
+    existing: set[str] = set()
+    boards_by_project: dict[str, set[int]] = {}
+    with get_session() as db:
+        rows = (
+            db.query(
+                KanbanTicket.source_external_id, KanbanTicket.external_id,
+                KanbanTicket.source_url, KanbanTicket.external_url,
+                KanbanBoard.id, KanbanBoard.source, KanbanBoard.external_board_id, KanbanBoard.archived,
+            )
+            .select_from(KanbanTicket)
+            .join(KanbanLane, KanbanLane.id == KanbanTicket.lane_id)
+            .join(KanbanBoard, KanbanBoard.id == KanbanLane.board_id)
+            .filter(or_(KanbanTicket.source_provider == "jira", KanbanTicket.external_source == "jira"))
+        )
+        for source_key, external_key, source_url, external_url, board_id, source, external_id, archived in rows:
+            key = str(source_key or external_key or "").strip().upper()
+            try:
+                ticket_host = urlsplit(source_url or external_url or "").hostname
+            except ValueError:
+                continue
+            if not _ISSUE_KEY_RE.fullmatch(key) or ticket_host != host:
+                continue
+            existing.add(key)
+            if source == "jira" and external_id and not archived:
+                boards_by_project.setdefault(key.split("-", 1)[0], set()).add(board_id)
+
+    routes: dict[int, list[str]] = {}
+    skipped, unrouted = [], []
+    for key in dict.fromkeys(keys):
+        if key in existing:
+            skipped.append(key)
+        else:
+            destinations = boards_by_project.get(key.split("-", 1)[0], set())
+            if len(destinations) == 1:
+                routes.setdefault(next(iter(destinations)), []).append(key)
+            else:
+                unrouted.append(key)
+    return routes, skipped, unrouted
 
 
 def load_jira_account() -> dict[str, Any] | None:
@@ -878,6 +932,7 @@ def fetch_mailshot_intake_messages(
                     continue
                 row = hydrate_mailshot_message(client, raw) if hydrate else raw
                 msg = mailshot_message_to_intake_dict(row)
+                msg.setdefault("source", "mailshot")
                 if jira_only and not is_jira_notification_email(
                     from_addr=msg.get("from") or "",
                     subject=msg.get("subject") or "",
@@ -900,21 +955,36 @@ def fetch_mailshot_intake_messages(
     return out
 
 
-def fetch_gmail_intake_messages(*, max_results: int = 20) -> list[dict[str, Any]]:
-    """Optional Gmail fallback when Mailshot has nothing usable."""
+def fetch_gmail_intake_messages(*, max_results: int = 20, jira_only: bool = True) -> list[dict[str, Any]]:
+    """Read Gmail inbox messages for Jira intake (jira_only=True) or general work scanning (jira_only=False)."""
+    rows: list[dict[str, Any]] = []
     try:
         from distr.core.agent.services.integrations.google_workspace import GoogleWorkspaceConnector
 
         connector = GoogleWorkspaceConnector()
-        if not connector.is_connected():
-            return []
-        return connector.check_inbox(
-            max_results=max_results,
-            query='in:inbox newer_than:7d (from:atlassian.net OR from:jira OR subject:jira OR subject:"[JIRA]")',
-        ) or []
+        if connector.is_connected():
+            query = (
+                'in:inbox newer_than:7d (from:atlassian.net OR from:jira OR subject:jira OR subject:"[JIRA]")'
+                if jira_only
+                else "in:inbox newer_than:7d"
+            )
+            fetched = connector.check_inbox(max_results=max_results, query=query) or []
+            rows = [dict(r, source=r.get("source") or "gmail") for r in fetched if isinstance(r, dict)]
     except Exception:
-        logger.info("Gmail unavailable for Jira intake", exc_info=True)
-        return []
+        logger.info("Gmail unavailable for intake", exc_info=True)
+
+    if not rows and not jira_only:
+        try:
+            from distr.core.incoming.proposal_sync import proposal_authority
+            from distr.core.incoming.service import _load_canonical_gmail_inbox
+            from distr.core.settings import load_settings_from_db
+
+            if proposal_authority(load_settings_from_db()):
+                canonical_rows, _status = _load_canonical_gmail_inbox(max_results)
+                rows = [dict(r, source=r.get("source") or "gmail") for r in (canonical_rows or []) if isinstance(r, dict)]
+        except Exception:
+            logger.debug("Canonical Tensology Gmail intake fallback unavailable", exc_info=True)
+    return rows
 
 
 def load_intake_email_messages() -> dict[str, Any]:

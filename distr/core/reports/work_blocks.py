@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 SAST = ZoneInfo("Africa/Johannesburg")
 GAP_SECONDS = 20 * 60
+MIN_BLOCK_SECONDS = 18 * 60
 MAX_BLOCK_SECONDS = 6 * 60 * 60
 
 
@@ -110,6 +111,61 @@ def scoped_blocks(intervals: list[dict], *, project_id=None, gap_seconds: int = 
         block["span_seconds"] = int((block["end"] - block["start"]).total_seconds())
     blocks.sort(key=lambda block: (block["start"], str(block["project_id"]), block["scope"]))
     return blocks
+
+
+def reconcile_adjacent_project_blocks(
+    blocks: list[dict],
+    *,
+    gap_seconds: int = GAP_SECONDS,
+    max_block_seconds: int = MAX_BLOCK_SECONDS,
+) -> list[dict]:
+    """Collate adjacent or overlapping blocks for the same project on the same day.
+
+    Eliminates fragmented 2-minute slivers when consecutive work for the same
+    project came from different turns, sessions, or agent refs. Deduplicates
+    descriptions so the same line is never repeated on a calendar card.
+    """
+    if len(blocks) <= 1:
+        return blocks
+    by_proj_day: dict[tuple, list[dict]] = defaultdict(list)
+    for b in blocks:
+        by_proj_day[(b.get("project_id"), b.get("day"))].append(b)
+
+    merged: list[dict] = []
+    for (_, _), group in by_proj_day.items():
+        group.sort(key=lambda b: (b["start"], b["end"]))
+        cur: dict | None = None
+        for b in group:
+            if cur is not None:
+                gap = (b["start"] - cur["end"]).total_seconds()
+                span = (max(cur["end"], b["end"]) - cur["start"]).total_seconds()
+                if gap <= gap_seconds and span <= max_block_seconds:
+                    cur["end"] = max(cur["end"], b["end"])
+                    cur["active_seconds"] = int(cur.get("active_seconds", 0)) + int(b.get("active_seconds", 0))
+                    cur["span_seconds"] = int((cur["end"] - cur["start"]).total_seconds())
+                    for ref in b.get("refs") or []:
+                        if ref and ref not in cur["refs"]:
+                            cur["refs"].append(ref)
+                    seen_desc = {d.strip().lower() for d in cur["descriptions"] if d}
+                    for desc in b.get("descriptions") or []:
+                        clean = " ".join(str(desc or "").split())
+                        if clean and clean.lower() not in seen_desc:
+                            seen_desc.add(clean.lower())
+                            cur["descriptions"].append(clean)
+                    continue
+            cur = {
+                **b,
+                "refs": list(b.get("refs") or []),
+                "descriptions": list(dict.fromkeys(" ".join(str(d or "").split()) for d in (b.get("descriptions") or []) if d)),
+            }
+            merged.append(cur)
+    for block in merged:
+        if (block["end"] - block["start"]).total_seconds() < MIN_BLOCK_SECONDS:
+            block["end"] = block["start"] + timedelta(seconds=MIN_BLOCK_SECONDS)
+            block["span_seconds"] = MIN_BLOCK_SECONDS
+            block["active_seconds"] = max(int(block.get("active_seconds", 0)), MIN_BLOCK_SECONDS)
+    merged.sort(key=lambda block: (block["start"], str(block["project_id"]), block["scope"]))
+    return merged
 
 
 def event_integrity(event: dict, proof: dict | None) -> dict:

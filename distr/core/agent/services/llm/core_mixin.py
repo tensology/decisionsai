@@ -1583,6 +1583,10 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
             if getattr(self, "chat_manager", None):
                 current_chat_id = self.chat_manager.get_current_chat()
                 if current_chat_id:
+                    if (text or "").strip():
+                        from distr.core.project_routing import auto_activate_project_from_message
+
+                        auto_activate_project_from_message(text.strip(), chat_id=int(current_chat_id))
                     from distr.core.chat_manager import bind_active_chat_turn
                     from distr.core.chat_turns import resolve_active_chat_turn_row_id
 
@@ -1599,6 +1603,9 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
         if not current_chat_id:
             logger.debug("_ensure_user_message_persisted: No current chat, not auto-creating")
             return None
+        from distr.core.project_routing import auto_activate_project_from_message
+
+        auto_activate_project_from_message(text.strip(), chat_id=int(current_chat_id))
         src = getattr(self, "_external_surface", None)
         if not src and getattr(self, "_is_telegram_request", False):
             src = "telegram"

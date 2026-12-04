@@ -4,7 +4,7 @@
 {% block title %}Agents{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="{{ base_path }}/static/css/chat.css?v={{ app_version or 'dev' }}-20261123-agent-oracle-preview">
+<link rel="stylesheet" href="{{ base_path }}/static/css/chat.css?v={{ app_version or 'dev' }}-20261204-tablet-consistency">
 <link rel="stylesheet" href="/static/shared/css/mermaid_viewer.css?v=20261028-responsive">
 {% endblock %}
 
@@ -549,7 +549,10 @@
 <script src="/settings/static/js/s2s_locks.js"></script>
 <script src="/settings/static/js/llms.js"></script>
 <script src="{{ base_path }}/static/js/chat-images.js?v=20261022-oracleimg"></script>
+<script src="{{ base_path }}/static/js/chat-tts-player.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-usage-benchmark.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-custom-voice.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-groups.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="/static/shared/js/provider_model_info.js"></script>
 {% endblock %}

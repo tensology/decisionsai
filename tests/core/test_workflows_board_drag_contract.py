@@ -57,7 +57,7 @@ def test_workflows_board_drag_uses_direct_grip_mouse_handlers():
 
 def test_workflows_websocket_handler_is_typed_once():
     workflows_py = DEVELOPMENT_WORKFLOWS_PY.read_text(encoding="utf-8")
-    chat_py = CHAT_PY.read_text(encoding="utf-8")
+    chat_py = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "distr/gui/web/routes/chat").glob("*.py")))
 
     assert '@router.websocket("/workflows/ws")' in workflows_py
     assert '@router.websocket("/ws/workflows")' in workflows_py
@@ -113,9 +113,14 @@ def test_workflow_create_modal_is_compact_with_large_description():
     assert 'id="wf-create-btn"' in html
 
 
+def _read_workflows_js() -> str:
+    parts = [WORKFLOWS_JS, *sorted(WORKFLOWS_JS.parent.glob("wf_*.js"))]
+    return "\n".join(p.read_text(encoding="utf-8") for p in parts)
+
+
 def test_workflow_loop_ui_has_ring_and_list_views():
     html = WORKFLOWS_HTML.read_text(encoding="utf-8")
-    js = WORKFLOWS_JS.read_text(encoding="utf-8")
+    js = _read_workflows_js()
     ring_js = (ROOT / "distr/gui/web/static/workflows/js/ring_view.js").read_text(encoding="utf-8")
 
     assert 'id="wf-loop-ring-view"' in html
@@ -238,7 +243,7 @@ def test_workflow_queue_row_exposes_loop_then_play_with_visible_loop_ticket_cont
 
 def test_loop_mission_control_keeps_tickets_visible_but_binds_execution_to_active_run():
     html = WORKFLOWS_HTML.read_text(encoding="utf-8")
-    js = WORKFLOWS_JS.read_text(encoding="utf-8")
+    js = _read_workflows_js()
 
     assert 'data-loop-view="list">Timeline</button>' in html
     assert 'id="wf-loop-list-view" class="wf-loop-view"' in html

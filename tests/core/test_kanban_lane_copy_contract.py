@@ -36,7 +36,8 @@ def test_lane_headers_expose_copy_all_action_on_external_boards():
 
 
 def test_bulk_copy_lane_api_exists():
-    py = KANBAN_PY.read_text(encoding="utf-8")
+    kanban_paths = sorted((ROOT / "distr/gui/web/routes/kanban").glob("*.py"))
+    py = "\n".join(p.read_text(encoding="utf-8") for p in kanban_paths)
 
     assert "class BulkCopyLaneToBoard" in py
     assert '"/tickets/tickets/bulk-copy-to-board"' in py

@@ -168,7 +168,7 @@ export function createBoards({ context, actions, el }) {
                 const tickets = lane.tickets || lane.cards || [];
                 const laneId = lane.id || lane.key || lane.name;
                 return `<section class="development-kanban-lane" data-kanban-lane="${actions.escapeHtml(laneId)}">
-                <header><strong>${actions.escapeHtml(lane.name || lane.title || 'Untitled lane')}</strong><span>${tickets.length}</span>${kanbanNewTicketButton(lane, lanes)}</header>
+                <header><strong>${actions.escapeHtml(lane.name || lane.title || 'Untitled lane')}</strong><span>${tickets.length}</span>${isCompleteLaneName(lane.name || lane.title) && tickets.length ? `<button type="button" class="kanban-lane-archive-all" data-kanban-archive-all="${actions.escapeHtml(laneId)}" title="Archive all completed tickets">Archive all</button>` : ''}${kanbanNewTicketButton(lane, lanes)}</header>
                 <div class="development-kanban-card-list" data-kanban-dropzone="${actions.escapeHtml(laneId)}">${tickets.map((ticket) => kanbanCardHtml(board, lane, ticket, 'board')).join('')}</div>
             </section>`;
             })
@@ -390,6 +390,29 @@ export function createBoards({ context, actions, el }) {
             button.addEventListener('click', (event) => {
                 event.stopPropagation();
                 openKanbanTicketDialog('', button.dataset.kanbanNewTicket);
+            })
+        );
+        lanesNode.querySelectorAll('[data-kanban-archive-all]').forEach((button) =>
+            button.addEventListener('click', async (event) => {
+                event.stopPropagation();
+                const laneId = button.dataset.kanbanArchiveAll;
+                const board = selectedBoard?.();
+                const boardId = Number(board?.local_id || board?.id || 0);
+                if (!boardId || !laneId || button.disabled) return;
+                button.disabled = true;
+                button.textContent = 'Archiving...';
+                try {
+                    const res = await actions.api(`/workflows/studio/boards/${boardId}/lanes/${encodeURIComponent(laneId)}/archive-all`, { method: 'POST' });
+                    delete state.archivedBoardDetails[board.key];
+                    await actions.loadBoardDetail?.(board.key, { force: true });
+                    await actions.renderSidebar?.();
+                    renderKanbanWorkspace();
+                    actions.showToast?.(`Archived ${res.archived_count || 0} completed tickets.`);
+                } catch (err) {
+                    actions.showToast?.(err?.message || 'Could not archive completed tickets.');
+                    button.disabled = false;
+                    button.textContent = 'Archive all';
+                }
             })
         );
         lanesNode.querySelectorAll('[data-kanban-dropzone]').forEach((zone) => {

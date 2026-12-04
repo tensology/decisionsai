@@ -191,6 +191,10 @@ class EventHandlerMixin:
         # --- Agent-to-agent progress (the other agent replying while we wait) ---
         elif event == 'agent_reply_progress':
             signal_manager.agent_reply_progress.emit(dict(data) if isinstance(data, dict) else {})
+        elif event == 'remote_chat_turn_progress':
+            from distr.core.initiative.job_progress import on_remote_chat_turn_event
+
+            on_remote_chat_turn_event(data)
 
         # --- Chat stream ---
         elif event in ('chat_stream_started', 'chat_stream_token',

@@ -31,6 +31,11 @@ class _Queue:
         ("switch back to continuous mode please", True),
         ("switch to continuous", True),
         ("go hands free", True),
+        # 2026-12-03: these phrasings used to fail with "Changing mode requires a
+        # direct user request" because the parser demanded the word "from".
+        ("Okay, can you switch continuous mode to push to talk?", False),
+        ("can you switch continuous to push to talk", False),
+        ("So, switch it over to continuous mode", True),
     ],
 )
 def test_mode_switch_resolves_the_target_direction(text, expected_enabled):
@@ -51,6 +56,16 @@ def test_explicit_action_still_wins():
     tool = ModeControlTool(event_queue=queue)
     tool._run(action="ptt", text="switch to continuous")
     assert queue.events[-1][1] is False
+
+
+def test_spoken_request_with_filler_and_no_from_switches():
+    """The exact utterance that failed seven times on 2026-12-03."""
+    queue = _Queue()
+    tool = ModeControlTool(event_queue=queue)
+
+    result = tool._run(last_user_message="Okay, can you switch continuous mode to push to talk?")
+
+    assert queue.events == [("hands_free_mode_changed", False)], result
 
 
 @pytest.mark.parametrize(

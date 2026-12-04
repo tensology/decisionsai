@@ -17,6 +17,8 @@ ACTIONS = ROOT / "distr/gui/web/routes/settings/actions.py"
 
 
 def _src(path: Path) -> str:
+    if path == CHAT_PY:
+        return "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "distr/gui/web/routes/chat").glob("*.py")))
     return path.read_text(encoding="utf-8")
 
 
