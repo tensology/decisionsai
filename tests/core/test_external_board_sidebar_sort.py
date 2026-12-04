@@ -19,7 +19,8 @@ def test_external_board_sidebar_sort_contract_is_wired_in_ui():
 
     root = Path(__file__).resolve().parents[2]
     js = (root / "distr/gui/web/static/kanban/js/kanban.js").read_text(encoding="utf-8")
-    py = (root / "distr/gui/web/routes/kanban.py").read_text(encoding="utf-8")
+    kanban_paths = sorted((root / "distr/gui/web/routes/kanban").glob("*.py"))
+    py = "\n".join(p.read_text(encoding="utf-8") for p in kanban_paths)
 
     assert "function sortExternalBoardsForSidebar" in js
     assert "touchExternalBoardActivity" in js

@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 class TerminalOverviewInput(BaseModel):
     action: str = Field(
         default="status",
-        description="Explicit action: list, status, read, save, start, or stop.",
+        description="Explicit action: list, status, read, save, start, stop, or restart.",
     )
     project_id: Optional[int] = Field(default=None, description="Exact project id.")
     project_name: Optional[str] = Field(
@@ -38,15 +38,14 @@ class TerminalOverviewTool(BaseTool):
     """Get the current state of a project's terminal session — last command and output."""
 
     name: str = "terminal_overview"
-    description: str = """Get an overview of what's happening in a project's terminal session.
+    description: str = """Inspect and control project startup terminals (list, status, read output, save startup commands, start, stop, or restart).
 Use this when the user asks:
-- "What's happening in the terminal?"
-- "What did the last command output?"
-- "What's the status of the project terminal?"
-- "What's running in the terminal?"
-- "Read out the terminal"
+- "Start / stop / restart the terminals for <project>"
+- "What's happening in the terminal?" or "What's running in the terminal?"
+- "What did the last command output?" or "Read out the terminal"
+- "List project terminals" or "Save startup commands for <project>"
 
-Returns the last command sent and its output, plus the project name.
+Actions: list, status, read, save, start, stop, restart.
 If no project is specified, uses the currently active project.
 """
     args_schema: type[BaseModel] = TerminalOverviewInput
@@ -65,6 +64,9 @@ If no project is specified, uses the currently active project.
             "terminal overview", "terminal status", "what's in the terminal",
             "terminal output", "read the terminal", "read out",
             "what's running", "what happened", "terminal say",
+            "start terminal", "start terminals", "stop terminal", "stop terminals",
+            "restart terminal", "restart terminals", "project terminal", "project terminals",
+            "startup terminal", "startup terminals", "dev server",
         ]
 
     def _run(
@@ -80,6 +82,7 @@ If no project is specified, uses the currently active project.
         from distr.core.db.projects import Project
         from distr.core.project_startup_terminals import (
             parse_startup_command_lines,
+            restart_project_startup_terminals,
             start_project_startup_terminals,
             stop_project_startup_terminals,
         )
@@ -152,8 +155,15 @@ If no project is specified, uses the currently active project.
         if normalized_action == "stop":
             result = stop_project_startup_terminals(int(project_id), announce=False)
             return json.dumps({"surface": "development", **asdict(result)}, ensure_ascii=False, default=str)
+        if normalized_action == "restart":
+            result = restart_project_startup_terminals(
+                int(project_id),
+                announce=False,
+                startup_instructions=startup_instructions,
+            )
+            return json.dumps({"surface": "development", **asdict(result)}, ensure_ascii=False, default=str)
         if normalized_action not in {"status", "read"}:
-            return "Error: action must be list, status, read, save, start, or stop."
+            return "Error: action must be list, status, read, save, start, stop, or restart."
 
         sessions = get_startup_sessions_for_project(int(project_id), purpose="startup")
         payload = {

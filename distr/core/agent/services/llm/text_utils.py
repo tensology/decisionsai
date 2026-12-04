@@ -522,9 +522,52 @@ def spoken_task_summary(
     return ""
 
 
-def spoken_result_summary(value: str, *, max_len: int = 170) -> str:
-    """Compress CLI/backend result text for voice without model-list noise."""
-    clean = clean_text_for_tts(str(value or ""), spoken_prose=True)
+_SPOKEN_BOILERPLATE_LEAD_RE = re.compile(
+    r"(?is)^(?:\s*\d{1,3}%\s+done\.\s*)?"
+    r"(?:Checks were skipped:\s*(?:no checks were required for this request,\s*and no checks ran\.?|[^.\n]{0,160}none applied[^.\n]{0,80}\.?)\s*)*"
+    r"(?:Here's what the agent reported,\s*which I haven't confirmed myself yet:\s*)?"
+)
+_SPOKEN_PROGRESS_SPLIT_RE = re.compile(r"(?=(?:^|\s)\d{1,3}%\s+done\.)", re.IGNORECASE)
+_SPOKEN_START_NARRATION_RE = re.compile(
+    r"(?i)^(?:i'm starting|i am starting|starting today's|reading the automation memory|"
+    r"checking whether|memory read|confirming the local suite|cluster is up)\b"
+)
+
+
+def spoken_result_summary(value: str, *, max_len: int = 240) -> str:
+    """Compress CLI/backend result text for voice without boilerplate or mid-turn chatter."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    # Preserve leading percentage if present before stripping harness boilerplate.
+    lead_pct_match = re.match(r"^\s*(\d{1,3}%\s+done\.)\s*", raw, flags=re.IGNORECASE)
+    lead_pct = lead_pct_match.group(1) if lead_pct_match else ""
+    stripped = _SPOKEN_BOILERPLATE_LEAD_RE.sub("", raw).strip()
+    if stripped:
+        # If the agent appended multiple progress updates in one transcript,
+        # speak the latest milestone rather than start-of-turn narration.
+        milestones = [
+            chunk.strip()
+            for chunk in _SPOKEN_PROGRESS_SPLIT_RE.split(stripped)
+            if chunk and chunk.strip()
+        ]
+        if len(milestones) > 1:
+            final_chunk = milestones[-1]
+            # Strip duplicate leading % from final_chunk if we already carry lead_pct.
+            final_chunk = re.sub(r"^\d{1,3}%\s+done\.\s*", "", final_chunk, flags=re.IGNORECASE).strip()
+            if final_chunk:
+                stripped = final_chunk
+        else:
+            # Drop leading "I'm starting..." / "Reading the automation memory..." paragraphs
+            # when a concluding paragraph follows.
+            paragraphs = [p.strip() for p in re.split(r"\n{2,}", stripped) if p.strip()]
+            if len(paragraphs) > 1:
+                non_preamble = [p for p in paragraphs if not _SPOKEN_START_NARRATION_RE.match(p)]
+                if non_preamble:
+                    stripped = non_preamble[-1]
+        raw = f"{lead_pct} {stripped}".strip() if lead_pct and not re.match(r"^\d{1,3}%\s+done\.", stripped, re.I) else stripped
+
+    clean = clean_text_for_tts(raw, spoken_prose=True)
     clean = re.sub(r"\s+", " ", clean).strip()
     if not clean:
         return ""

@@ -14,7 +14,7 @@ from pathlib import Path
 from distr.core.reports.projection_store import ProjectionStoreError
 from distr.core.reports.time_window import window_bounds
 
-_ID_RE = re.compile(r"^(execution|automation|workflow|time|chat|pi_local|codex_local):([A-Za-z0-9_-]{1,128})$")
+_ID_RE = re.compile(r"^(execution|automation|workflow|time|chat|pi_local|codex_local|claude_local|antigravity_local):([A-Za-z0-9_-]{1,128})$")
 _TOOL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 _COMPLETIONS = frozenset({
     "tool_completed",
@@ -223,7 +223,64 @@ def _provider_session(ref: str, ident: str, lo: datetime, hi: datetime, *, root,
     )
 
 
-def read_work_evidence(get_session, *, start, end, ids: list[str], pi_root=None, codex_root=None) -> dict:
+def _transcript_session(ref: str, ident: str, lo, hi, *, root: Path, kind: str) -> dict:
+    """Read a Claude Code or Antigravity JSONL transcript session for work evidence."""
+    import hashlib
+    import json
+
+    target: Path | None = None
+    if kind == "antigravity":
+        candidate = root / ident / ".system_generated" / "logs" / "transcript.jsonl"
+        if candidate.is_file():
+            target = candidate
+    elif kind == "claude":
+        if root.is_dir():
+            for match in root.rglob(f"*{ident}*.jsonl"):
+                if match.is_file():
+                    target = match
+                    break
+
+    if target is None or not target.is_file():
+        return _item(ref, project_id=None, provenance=f"{kind}_local", started=lo, ended=lo, outcome="missing")
+
+    raw = target.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    timestamps: list[str] = []
+    for line in raw.decode("utf-8", errors="ignore").splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        ts = obj.get("timestamp") or obj.get("created_at") or obj.get("time")
+        if isinstance(ts, str) and ts:
+            timestamps.append(ts)
+    started = timestamps[0] if timestamps else lo
+    ended = timestamps[-1] if timestamps else hi
+    return _item(
+        ref,
+        project_id=None,
+        provenance=f"{kind}_local",
+        started=started,
+        ended=ended,
+        outcome="completed",
+        source_sha256=digest,
+        session_root=str(root),
+    )
+
+
+def read_work_evidence(
+    get_session,
+    *,
+    start,
+    end,
+    ids: list[str],
+    pi_root=None,
+    codex_root=None,
+    claude_root=None,
+    antigravity_root=None,
+) -> dict:
     if not isinstance(ids, list) or not ids or len(ids) > _MAX_IDS:
         raise ProjectionStoreError(400, "invalid_id", "ids must list 1 to 50 explicit refs")
     parsed = []
@@ -236,6 +293,10 @@ def read_work_evidence(get_session, *, start, end, ids: list[str], pi_root=None,
         pi_root = home / ".pi" / "agent" / "sessions"
     if codex_root is None:
         codex_root = home / ".codex" / "sessions"
+    if claude_root is None:
+        claude_root = home / ".claude" / "projects"
+    if antigravity_root is None:
+        antigravity_root = home / ".gemini" / "antigravity" / "brain"
     lo, hi = window_bounds(start, end)
     items = []
     with get_session() as db:
@@ -251,6 +312,10 @@ def read_work_evidence(get_session, *, start, end, ids: list[str], pi_root=None,
                 items.append(_timer(db, ref, ident, lo, hi))
             elif kind == "pi_local":
                 items.append(_provider_session(ref, ident, lo, hi, root=pi_root, kind="pi", get_session=get_session))
+            elif kind == "claude_local":
+                items.append(_transcript_session(ref, ident, lo, hi, root=Path(claude_root), kind="claude"))
+            elif kind == "antigravity_local":
+                items.append(_transcript_session(ref, ident, lo, hi, root=Path(antigravity_root), kind="antigravity"))
             else:
                 items.append(_provider_session(ref, ident, lo, hi, root=codex_root, kind="codex", get_session=get_session))
     return {"start": start.isoformat(), "end": end.isoformat(), "count": len(items), "items": items}

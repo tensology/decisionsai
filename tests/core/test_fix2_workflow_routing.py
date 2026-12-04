@@ -221,7 +221,7 @@ def test_describe_exit_signal():
 def test_pi_spawn_uses_new_session():
     import inspect
 
-    assert "start_new_session=True" in inspect.getsource(reg)
+    assert "start_new_session=True" in inspect.getsource(reg.PiBackend)
 
 
 # --- A: Codex sandbox callbacks --------------------------------------------

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from queue import Queue
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -98,6 +99,50 @@ def test_schema_and_ordered_start_to_terminal_update(monkeypatch):
     state = chat_turns.get_turns(root_id)
     assert state["active_turn"] is None
     assert state["turns"][0]["status"] == "completed"
+
+
+def test_remote_tool_progress_crosses_agent_queue_and_preserves_terminal_audit(monkeypatch):
+    from distr.app.events import EventHandlerMixin
+    from distr.core import signals
+    from distr.core.initiative import job_progress
+
+    _, factory = _factory()
+    root_id, turn_id = _chat(factory)
+    with _ctx(factory) as session:
+        session.get(Chat, turn_id).params = '{"source_platform": "remote"}'
+    monkeypatch.setattr(chat_turns, "get_session", lambda: _ctx(factory))
+    monkeypatch.setattr(chat_turns, "_broadcast", lambda payload: None)
+    events = Queue()
+    monkeypatch.setattr(signals, "get_agent_event_queue", lambda: events)
+    monkeypatch.setattr(job_progress, "enabled", lambda: True)
+    monkeypatch.setattr(job_progress, "_remote_active", lambda: True)
+    monkeypatch.setattr(job_progress, "_log_delivery", Mock())
+    push = Mock(return_value=True)
+    send = Mock()
+    monkeypatch.setattr(job_progress, "_remote_push", push)
+    monkeypatch.setattr(job_progress, "_telegram_send", send)
+    monkeypatch.setattr(job_progress, "_schedule", job_progress.flush)
+    monkeypatch.setattr("distr.core.telegram_run_record.has_run_notice", lambda keys: False)
+    job_progress.reset_for_tests()
+    try:
+        chat_turns.start_tool(root_id, "execute_code", title="Private file details")
+        push.assert_not_called()
+        dispatcher = EventHandlerMixin()
+        dispatcher._dispatch_agent_event(*events.get_nowait())
+        status = push.call_args.args[0]
+        assert status["topic"] == "job_status"
+        assert status["job"] == f"remote-turn:{root_id}:{turn_id}"
+        assert status["latest"] == "Working on your request."
+        assert "Private file details" not in json.dumps(status)
+
+        failure = chat_turns.terminal_turn(root_id, "turn_failed", summary="Synthetic stop")
+        dispatcher._dispatch_agent_event(*events.get_nowait())
+        assert events.empty()
+        assert push.call_args.args[0]["state"] == "failed"
+        assert failure["status"] == "failed"
+        send.assert_not_called()
+    finally:
+        job_progress.reset_for_tests()
 
 
 def test_active_turn_row_identity_is_resolved_for_root_and_child(monkeypatch):

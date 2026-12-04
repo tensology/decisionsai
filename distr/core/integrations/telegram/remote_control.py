@@ -1841,6 +1841,7 @@ class TelegramRemoteControlMixin:
                 "mode": mode,
                 "press_enter": bool(press_enter),
                 "created_at": time.time(),
+                "allow_late_exact_reply": not press_enter,
             }
             pending_queue = list(getattr(self, "_pending_remote_agent_responses", []) or [])
             superseded = [

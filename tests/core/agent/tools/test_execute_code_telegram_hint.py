@@ -40,6 +40,14 @@ def test_active_project_does_not_block_personal_file_tasks():
     assert "only when NO active project" not in description
 
 
+def test_file_search_example_uses_a_scoped_index_and_timeout():
+    description = ExecuteCodeTool.model_fields["description"].default
+
+    assert "'/usr/bin/mdfind', '-onlyin', folder" in description
+    assert "'-name', filename], capture_output=True, text=True, timeout=15" in description
+    assert "os.walk(" not in description
+
+
 def test_helper_desktop_message_does_not_hint():
     assert _should_append_telegram_send_hint(last_user_message="zip my Desktop notes into notes.zip") is False
     assert _user_explicitly_asked_telegram("create a png of the chart") is False

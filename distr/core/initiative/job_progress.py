@@ -99,6 +99,7 @@ class Job:
     dirty: bool = False
     urgent: bool = False
     timer: threading.Timer | None = None
+    remote_only: bool = False
     # Telegram
     token: str = ""
     message_id: int | None = None
@@ -346,7 +347,10 @@ def _log_delivery(key: str, token: str, route: str, operation: str, state: str, 
         logger.debug("job_progress delivery log failed", exc_info=True)
 
 
-def report(job: str, kind: str, text: str = "", *, title: str | None = None, parent: str | None = None) -> bool:
+def report(
+    job: str, kind: str, text: str = "", *, title: str | None = None,
+    parent: str | None = None, remote_only: bool = False,
+) -> bool:
     """Record one step of ``job`` and queue it for Paul. Returns True when a line was added.
 
     ``kind`` is one of :data:`KINDS`. ``parent`` joins this job to an existing one, so a
@@ -374,7 +378,10 @@ def report(job: str, kind: str, text: str = "", *, title: str | None = None, par
                 j = _jobs.pop(key)
                 j = None
             if j is None:
-                j = _jobs[key] = Job(key=key, created=now, updated=now, token=f"{TOKEN_PREFIX}{_token_slug(key)}.{int(now)}")
+                j = _jobs[key] = Job(
+                    key=key, created=now, updated=now, remote_only=remote_only,
+                    token=f"{TOKEN_PREFIX}{_token_slug(key)}.{int(now)}",
+                )
             if j.final_text:
                 return False  # The run record owns the final wording; late ledger events are not new outcomes.
             if title and not j.title:
@@ -476,6 +483,7 @@ def flush(key: str) -> str | None:
         awaiting, sent_at, sent_text = j.awaiting_ack, j.sent_at, j.sent_text
         receipt_token, sent_receipt_token = j.final_receipt_token, j.sent_receipt_token
         state, n_lines = j.state, len(j.lines)
+        remote_only = j.remote_only
     try:
         remote_live = _remote_active()
         remote_delivered = remote_live and _remote_push(payload)
@@ -483,6 +491,8 @@ def flush(key: str) -> str | None:
             logger.info("job_progress: delivered job=%s route=remote state=%s lines=%d", key, state, n_lines)
             _log_delivery(key, token, "remote", "update", state, text)
             return "remote"
+        if remote_only:
+            return None
         if remote_live and not remote_delivered:
             logger.info("job_progress: remote push failed job=%s; falling back to Telegram", key)
         if text == sent_text and receipt_token == sent_receipt_token:
@@ -733,6 +743,31 @@ def _map_orchestration(ev: dict[str, Any], source: str, etype: str, legacy: str,
 # ---------------------------------------------------------------------------
 # Bridge: chat turn (Telegram / remote origin) -> steps
 # ---------------------------------------------------------------------------
+
+REMOTE_CHAT_PROGRESS = {
+    "tool_started": ("step", "Working on your request."),
+    "synthesis_started": ("step", "Preparing the answer."),
+    "turn_completed": ("done", "Finished."),
+    "turn_failed": ("failed", "The request stopped before finishing."),
+    "turn_cancelled": ("failed", "Stopped."),
+}
+
+
+def on_remote_chat_turn_event(payload: dict[str, Any]) -> None:
+    """Show the status of a remote-origin chat turn on the desktop relay."""
+    update = REMOTE_CHAT_PROGRESS.get(payload["event_type"])
+    if update is None:
+        return
+    kind, message = update
+    key = f"remote-turn:{payload['chat_id']}:{payload['turn_id']}"
+    with _LOCK:
+        job = _jobs.get(key)
+        if job is None and payload["event_type"] != "tool_started":
+            return
+        if job is not None and job.state in _TERMINAL_STATES:
+            return
+    report(key, kind, message, remote_only=True)
+
 
 def on_chat_turn_event(p: dict[str, Any]) -> None:
     """Called after ``chat_turns.create_event`` persists an event. Never raises."""

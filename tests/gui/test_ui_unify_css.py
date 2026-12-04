@@ -68,7 +68,10 @@ def test_ticket_and_proposal_modals_share_proportions():
 
 
 def test_email_frame_uses_app_font_and_versions_bumped():
-    js = (STATIC / 'incoming/index.js').read_text()
+    js = "\n".join(
+        p.read_text()
+        for p in sorted((STATIC / 'incoming').glob('*.js'))
+    )
     assert 'href="/static/vendor/quicksand.css"' in js and 'body{font:14px/1.55 Quicksand,sans-serif;' in js
     assert '-apple-system' not in js
     assert re.search(r"\./incoming/index\.js\?v=[0-9]{8}-[\w-]+'", (STATIC / 'app.js').read_text())

@@ -432,6 +432,39 @@ def settle_draft_card(draft_id: str, *, approved: bool) -> None:
         logger.warning("Could not update the Initiative approval card", exc_info=True)
 
 
+def settle_source_reply_flows(draft_id: str, *, approved: bool) -> int:
+    """Retire any Telegram approval/reply cards tied to a SourceReplyDraft handled elsewhere."""
+    settled = 0
+    draft_key = str(draft_id or "").strip()
+    if not draft_key:
+        return 0
+    settle_draft_card(draft_key, approved=approved)
+    try:
+        flows = (_load_state().get("flows") or {}).items()
+        live_statuses = {"awaiting_decision", "continuing", "checking", "confirming", "awaiting_rework"}
+        target_status = "sent" if approved else "cancelled"
+        for key, flow in list(flows):
+            if not isinstance(flow, dict):
+                continue
+            if str(flow.get("draft_id") or "").strip() != draft_key:
+                continue
+            if str(flow.get("status") or "").strip().lower() not in live_statuses:
+                continue
+            client = str(flow.get("client") or "the client").strip()
+            src = str(flow.get("source") or "the original channel").strip()
+            card_text = (
+                f"Sent to {client} on {src}."
+                if approved
+                else CANCELLED_REPLACED_TEXT
+            )
+            saved = save_flow(key, status=target_status)
+            _edit_flow_cards(key, saved or flow, text=card_text)
+            settled += 1
+    except Exception:
+        logger.warning("Could not settle Telegram cards for source reply draft %s", draft_key, exc_info=True)
+    return settled
+
+
 def _render_draft_decision(flow: dict[str, Any]) -> None:
     decision = flow.get("draft_decision")
     if not decision or not flow.get("telegram_message_ids"):

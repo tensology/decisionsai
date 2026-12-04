@@ -127,10 +127,13 @@ def run_jira_intake_from_initiative(
     *,
     settings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Stage collated Jira notification keys onto the in-use board and Telegram-digest them."""
+    """Stage Jira notification keys on their Jira boards or an explicit destination."""
     from distr.core.db import get_session
-    from distr.core.db.kanban import KanbanBoard
-    from distr.core.kanban.jira_intake import run_jira_morning_intake
+    from distr.core.kanban.jira_intake import (
+        load_jira_account,
+        resolve_automatic_jira_routes,
+        run_jira_morning_intake,
+    )
     from distr.core.kanban.ticket_audit import append_ticket_audit_entry
 
     settings = settings or {}
@@ -138,62 +141,54 @@ def run_jira_intake_from_initiative(
     if not isinstance(keys, list):
         keys = []
     keys = [str(k).strip().upper() for k in keys if str(k).strip()]
-    board_id = int(payload.get("board_id") or 0)
-    if not board_id:
-        with get_session() as session:
-            board = (
-                session.query(KanbanBoard)
-                .filter(KanbanBoard.in_use.is_(True), KanbanBoard.archived.is_(False))
-                .order_by(KanbanBoard.id.desc())
-                .first()
-            )
-            if not board:
-                board = (
-                    session.query(KanbanBoard)
-                    .filter(KanbanBoard.archived.is_(False), KanbanBoard.source == "database")
-                    .order_by(KanbanBoard.id.desc())
-                    .first()
-                )
-            board_id = int(board.id) if board else 0
-    if not board_id:
-        raise ValueError("No local Ticket Board is available for Jira intake")
     if not keys:
         return {"success": True, "message": "No new Jira keys to stage", "created": []}
 
-    result = run_jira_morning_intake(
-        board_id=board_id,
-        keys=keys,
-        notify=True,
-    )
-    created = result.get("created") or []
+    board_id = int(payload.get("board_id") or 0)
+    if board_id:
+        batches = {board_id: run_jira_morning_intake(board_id=board_id, keys=keys, notify=True)}
+        skipped, unrouted = [], []
+    else:
+        account = load_jira_account()
+        routes, skipped, unrouted = (
+            resolve_automatic_jira_routes(keys, account) if account else ({}, [], keys)
+        )
+        batches = {
+            destination: run_jira_morning_intake(
+                board_id=destination, keys=issue_keys, acct=account, notify=True,
+            )
+            for destination, issue_keys in routes.items()
+        }
+    created = [row for batch in batches.values() for row in batch.get("created", [])]
+    skipped.extend(key for batch in batches.values() for key in batch.get("skipped", []))
     if created:
         with get_session() as session:
-            for row in created:
-                append_ticket_audit_entry(
-                    session,
-                    ticket_id=int(row["id"]),
-                    run_id=None,
-                    step_id=None,
-                    step_result_id=None,
-                    execution_lane="initiative",
-                    status="completed",
-                    final_verdict="jira_intake_staged",
-                    summary=f"Staged from Jira intake {row.get('external_id') or row.get('key')}",
-                    details=f"board_id={board_id}; keys={keys}",
-                )
+            for destination, batch in batches.items():
+                for row in batch.get("created", []):
+                    append_ticket_audit_entry(
+                        session,
+                        ticket_id=int(row["id"]),
+                        run_id=None,
+                        step_id=None,
+                        step_result_id=None,
+                        execution_lane="initiative",
+                        status="completed",
+                        final_verdict="jira_intake_staged",
+                        summary=f"Staged from Jira intake {row.get('external_id') or row.get('key')}",
+                        details=f"board_id={destination}; keys={batch.get('keys', keys)}",
+                    )
             session.commit()
-    count = len(created)
-    message = (
-        f"Staged {count} Jira ticket(s) and sent a Telegram digest."
-        if count
-        else f"Jira intake found nothing new to stage ({result.get('reason')})."
-    )
+    message = f"Staged {len(created)} Jira ticket(s)." if created else "No Jira tickets were staged."
+    if unrouted:
+        message += f" Jira keys needing a board: {', '.join(unrouted)}."
     return {
         "success": True,
         "message": message,
-        "board_id": board_id,
+        "board_id": board_id or None,
         "created": created,
-        "result": result,
+        "skipped": skipped,
+        "unrouted": unrouted,
+        "result": batches[board_id] if board_id else {"batches": batches},
     }
 
 

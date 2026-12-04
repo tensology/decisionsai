@@ -13,11 +13,13 @@ from distr.core.integrations.telegram.remote_audio_stream import (
     iter_remote_pcm_messages,
     remote_audio_stopped_message,
 )
+from distr.core.workflow.run_limits import RUN_HARD_CEILING_DEPLOY_S
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_REMOTE_ACTIVE_WINDOW_S = 300.0
 DEFAULT_REMOTE_CONTEXT_MAX_AGE_S = 180.0
+REMOTE_EXACT_REPLY_MAX_AGE_S = RUN_HARD_CEILING_DEPLOY_S + DEFAULT_REMOTE_CONTEXT_MAX_AGE_S
 
 
 def _pending_remote_contexts(manager: Any) -> list[dict]:
@@ -171,15 +173,30 @@ def resolve_remote_delivery_context(
         or payload.get("explicit_notification_intent")
     )
 
+    requested_id = str(
+        payload.get("origin_request_id")
+        or payload.get("external_request_id")
+        or ""
+    ).strip()
+    explicit_remote_reply = bool(requested_id and payload.get("origin_surface") == "remote")
     now = time.time()
     pending_queue = []
+    eligible = []
     stale_request_ids = []
     for ctx in _pending_remote_contexts(manager):
         created_at = float(ctx.get("created_at", 0) or 0)
-        if created_at and now - created_at > DEFAULT_REMOTE_CONTEXT_MAX_AGE_S:
-            stale_request_ids.append(str(ctx.get("request_id") or ""))
+        context_id = str(ctx.get("request_id") or "")
+        stale = created_at and now - created_at > DEFAULT_REMOTE_CONTEXT_MAX_AGE_S
+        if stale and (
+            not ctx.get("allow_late_exact_reply") or now - created_at > REMOTE_EXACT_REPLY_MAX_AGE_S
+        ):
+            stale_request_ids.append(context_id)
             continue
         pending_queue.append(ctx)
+        # Keep the route for the original pending request after the normal
+        # routing window, but never use it for an uncorrelated message.
+        if not stale or (explicit_remote_reply and context_id == requested_id):
+            eligible.append(ctx)
     if stale_request_ids:
         _store_pending_remote_contexts(manager, pending_queue)
         logger.warning(
@@ -187,31 +204,21 @@ def resolve_remote_delivery_context(
             len(stale_request_ids),
             ", ".join(value for value in stale_request_ids if value) or "unknown",
         )
-    requested_id = str(
-        payload.get("origin_request_id")
-        or payload.get("external_request_id")
-        or ""
-    ).strip()
-    pending_index = 0
     if requested_id:
-        matching_indexes = [
-            index
-            for index, ctx in enumerate(pending_queue)
-            if str(ctx.get("request_id") or "") == requested_id
-        ]
-        if not matching_indexes:
+        pending = next(
+            (ctx for ctx in eligible if str(ctx.get("request_id") or "") == requested_id), None
+        )
+        if pending is None:
             return None
-        pending_index = matching_indexes[0]
-    pending = pending_queue[pending_index] if pending_queue else None
+    else:
+        pending = eligible[0] if eligible else None
     if isinstance(pending, dict) and pending.get("request_id"):
         if proactive:
             if is_remote_delivery_available(manager):
                 return build_synthetic_remote_context(payload)
             return None
         if consume_pending:
-            remaining = [
-                ctx for index, ctx in enumerate(pending_queue) if index != pending_index
-            ]
+            remaining = [ctx for ctx in pending_queue if ctx is not pending]
             _store_pending_remote_contexts(manager, remaining)
             logger.info(
                 "[REMOTE TTS] Consumed remote context: request_id=%s source=%s mode=%s remaining=%s",

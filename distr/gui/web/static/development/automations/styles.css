@@ -521,18 +521,26 @@
     .scheduled-row.readonly .scheduled-cell.actions::before { content: none; }
 }
 @media (max-width: 980px) {
-    .scheduled-calendar-toolbar { flex-wrap: wrap; }
-    .scheduled-calendar-nav { flex-wrap: wrap; }
-    .scheduled-view-controls { flex-wrap: wrap; width: 100%; }
-    .scheduled-view-controls button, .scheduled-calendar-toolbar button, .scheduled-row.readonly button { min-height: 44px; }
-    .scheduled-calendar-nav > strong { flex: 1 1 100%; }
+    .scheduled-calendar-toolbar { flex-wrap: wrap; gap: 8px 10px; }
+    .scheduled-calendar-nav { flex-wrap: nowrap; }
+    .scheduled-view-controls { flex-wrap: wrap; width: auto; }
+    .scheduled-view-controls button, .scheduled-calendar-toolbar button, .scheduled-row.readonly button { min-height: 36px; }
     .scheduled-row.readonly .scheduled-cell.actions { gap: 8px; }
     .cal-timegrid { height: 100%; min-height: 0; }
-}
-@media (max-width: 980px) {
     #scheduled-workspace .scheduled-calendar { overflow-x: auto; }
-    .cal-timegrid.week { min-width: 896px; }
-    .scheduled-calendar-weekdays, .scheduled-calendar-month { min-width: 700px; }
+    .cal-timegrid.week { min-width: 680px; }
+    .cal-tg-head, .cal-tg-allday { grid-template-columns: 48px repeat(var(--cal-cols), minmax(0, 1fr)); }
+    .cal-tg-times { width: 48px; }
+    .cal-tg-lines, .cal-tg-cols { inset: 0 0 0 48px; }
+    .cal-tg-dayhead { padding: 6px 4px; gap: 4px; }
+    .cal-tg-dayhead strong { font-size: 14px; }
+    .scheduled-calendar-weekdays, .scheduled-calendar-month { min-width: 680px; }
+}
+@media (max-width: 640px) {
+    .scheduled-calendar-nav { flex-wrap: wrap; }
+    .scheduled-view-controls { width: 100%; }
+    .scheduled-view-controls button, .scheduled-calendar-toolbar button, .scheduled-row.readonly button { min-height: 44px; }
+    .scheduled-calendar-nav > strong { flex: 1 1 100%; }
 }
 /* 2026-10-22 uiclean: calendar toolbar: nav sits right beside Status (filter's margin-right:auto centred it). */
 .scheduled-calendar-toolbar:not(.list-mode) > .scheduled-status-filter { margin-right: 0; }

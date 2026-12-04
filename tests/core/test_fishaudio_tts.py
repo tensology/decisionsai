@@ -191,7 +191,10 @@ def test_thirdparty_js_lists_fishaudio():
     assert "iconPath: '/assets/img/providers/fishaudio.png'" in thirdparty_js
     assert "iconPath: '/assets/img/providers/tensology.png'" in thirdparty_js
     assert "general.js" in settings_html
-    chat_js = (root / "distr/gui/web/static/chat/js/chat.js").read_text(encoding="utf-8")
+    chat_js = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((root / "distr/gui/web/static/chat/js").glob("chat*.js"))
+    )
     assert "'fishaudio'" in chat_js
     assert "fishaudio-voices" in chat_js
 

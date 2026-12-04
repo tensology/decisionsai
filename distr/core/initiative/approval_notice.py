@@ -279,7 +279,19 @@ def workflow_wait_ask(*, waiting_kind: str, ticket_id: Any = None, ticket_title:
         return compose_ask(f"start work on {label}{where}", why="it is ready to go", surface=surface)
     if kind == "route_approval":
         return compose_ask(f"change how {label}{where} is run", why="the planned route needs your okay", surface=surface)
-    if kind in {"", "feedback", "step_review"}:
+    if kind == "feedback":
+        return compose_ask(
+            f"continue {label}{where}",
+            why=(f"it paused at {step} waiting for your input" if step else "it paused waiting for your input"),
+            surface=surface,
+        )
+    if kind == "step_review":
+        return compose_ask(
+            f"continue {label}{where}",
+            why=(f"it paused at {step} for your review" if step else "it paused for your review"),
+            surface=surface,
+        )
+    if kind == "":
         return None
     return None
 

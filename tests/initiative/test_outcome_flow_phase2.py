@@ -519,7 +519,9 @@ def test_service_start_persists_assist_as_standard(monkeypatch):
     InitiativeService(telegram_manager=MagicMock(telegram_user_id=None), chat_manager=MagicMock())
     assert saved == [{"initiative_level": "operate"}]
     assert InitiativeService._get_level({"initiative_level": "assist"}) == "operate"
-    assert 'level == "assist"' not in (REPO / "distr/core/initiative/service.py").read_text()
+    assert 'level == "assist"' not in "\n".join(
+        p.read_text() for p in sorted((REPO / "distr/core/initiative/service").glob("*.py"))
+    )
 
 
 # ============================ RECOMMENDATIONS ==============================

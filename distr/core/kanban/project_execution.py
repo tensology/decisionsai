@@ -99,6 +99,25 @@ def create_execution_session(
             error = require_single_execution(session, ticket, int(project_id), local_verification=local_verification)
             if error:
                 raise ValueError(error)
+        elif project and not local_verification:
+            # Generalize single-writer workspace safety beyond PMC: allow parallel
+            # work in distinct git worktrees or read-only runs, block competing
+            # mutating writers targeting the same working directory.
+            from distr.core.workflow.execution_lease import require_workspace_write_lease
+
+            connection = session.connection()
+            if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            lease_error = require_workspace_write_lease(
+                session,
+                project_id=int(project_id),
+                input_packet=safe_input_packet,
+                route_type=route_type,
+                ticket_id=ticket_id,
+                run_id=run_id,
+            )
+            if lease_error:
+                raise ValueError(lease_error)
         if local_verification:
             if route_type != "local_browser_verification" or origin != "development" or not ticket_id or run_id:
                 raise ValueError("Local verification requires a standalone Development ticket.")

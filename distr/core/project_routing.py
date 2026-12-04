@@ -70,3 +70,57 @@ def infer_ticket_project(db, request, *, explicit=None, repo_path=None, source_c
     if flag:
         logger.warning("Ticket project routing: current=%s selected=%s reason=%s low_confidence=%s", current.id if current else None, result["project_id"], reason, low)
     return result
+
+
+def auto_activate_project_from_message(
+    user_text: str,
+    *,
+    chat_id: int | None = None,
+) -> dict | None:
+    """Silently activate a uniquely, explicitly named project during conversation.
+
+    Only switches when the message unambiguously names one project (explicit match,
+    never low-confidence keyword guesses) so background context, the linked Kanban
+    board, terminals, and tickets stay aligned with what the user is talking about.
+    """
+    text = str(user_text or "").strip()
+    if not text or len(text) < 3:
+        return None
+    # Skip internal harness/automation prompts so background runs never hijack active project.
+    if text.startswith(("[DECISIONS DEVELOPMENT THREAD]", "This is a DecisionsAI automation run.", "Run the linked workflow.")):
+        return None
+    try:
+        from distr.core.db import get_session
+        from distr.core.workflow.development_threads import is_development_thread
+
+        with get_session() as db:
+            if chat_id and is_development_thread(db, int(chat_id)):
+                return None
+            inferred = infer_ticket_project(db, text, source_chat_id=chat_id)
+            if inferred.get("reason") != "explicit" or inferred.get("low_confidence"):
+                return None
+            project_id = inferred.get("project_id")
+            if not project_id:
+                return None
+            from distr.core.kanban.scope import active_project
+
+            current = active_project(db)
+            if current is not None and int(current.id) == int(project_id):
+                return {"project_id": int(project_id), "switched": False}
+        from distr.core.agent.services.rag.project import activate_project
+
+        result = activate_project(int(project_id))
+        if isinstance(result, dict) and result.get("success"):
+            logger.info(
+                "Auto-activated project %s (%s) from conversation message",
+                project_id,
+                result.get("project_name") or "",
+            )
+            return {
+                "project_id": int(project_id),
+                "project_name": result.get("project_name") or "",
+                "switched": True,
+            }
+    except Exception:
+        logger.debug("Background project auto-activation skipped", exc_info=True)
+    return None

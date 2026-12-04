@@ -345,7 +345,8 @@ def build_step_preflight(step_data: dict[str, Any], run_id: int | None) -> dict[
         directory = Path(cwd).expanduser() if cwd else None
         directory_exists = directory is None or directory.is_dir()
         if directory is not None:
-            checks.append(_check("working_directory", directory_exists, f"Working directory: {directory}"))
+            dir_msg = f"Working directory: {directory}" if directory_exists else f"Working directory not found: {directory}"
+            checks.append(_check("working_directory", directory_exists, dir_msg))
         if directory_exists:
             # Relative paths are reliable only with an explicit, literal cwd.
             explicit_cwd = directory if cwd.startswith("/") else None

@@ -1730,3 +1730,14 @@ button.plan-doc-add:hover { color: var(--studio-text); }
 .iface-panel-stencil ul { margin: 0; padding: 0; list-style: none; }
 .iface-panel-stencil li { padding: 2px 0; font-size: 12px; }
 .iface-node .iface-shot { min-height: 72px; }
+
+
+/* Sitemap change-state borders: normal = unchanged/built, yellow = updating, green = new */
+.plan-sitemap-node[data-change-state="updating"] {
+    border-color: #eab308;
+    box-shadow: 0 0 0 1px rgba(234, 179, 8, 0.35);
+}
+.plan-sitemap-node[data-change-state="new"] {
+    border-color: #22c55e;
+    box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.35);
+}

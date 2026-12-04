@@ -158,12 +158,15 @@ def agent_instructions(chat_id):
         text = f"Your agent name is {agent.name}.\nYour assigned role:\n{agent.role}" if agent.role else f"Your agent name is {agent.name}."
         agent_id = agent.id
     try:
-        from distr.core.agent_groups import peer_summary
+        from distr.core.agent_groups import group_summary, peer_summary
         from distr.core.memory.files import agent_memory_snippet
 
         peers = peer_summary(agent_id)
         if peers:
             text += ("\nOther agents you can reach with the message_agent tool:\n" + peers)
+        groups = group_summary(agent_id)
+        if groups:
+            text += ("\nAgent groups you belong to (pass group_id to message_agent to reply inside a group):\n" + groups)
         private = agent_memory_snippet(agent_id)
         if private:
             text += "\nYour private memory (only you see this):\n" + private

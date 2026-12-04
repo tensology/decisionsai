@@ -339,23 +339,33 @@ let ttsPlaybackButton = null;
 /** Filename for download: tts_<timestamp>.mp3, set when loading blob */
 let ttsPlayerDownloadFilename = 'tts.wav';
 
-// Cached TTS providers from backend (populated on first use)
+// Cached TTS providers from backend (populated on first use, coalesced across callers)
 let _ttsProviders = null;
+let _ttsProvidersPromise = null;
 
 async function _ensureTTSProviders() {
     if (_ttsProviders) return _ttsProviders;
+    if (_ttsProvidersPromise) return _ttsProvidersPromise;
+    _ttsProvidersPromise = (async () => {
+        try {
+            const resp = await fetch('/api/tts/providers', { cache: 'no-store' });
+            if (resp.ok) _ttsProviders = await resp.json();
+        } catch (e) {
+            console.error('Failed to load TTS providers:', e);
+        }
+        if (!_ttsProviders) _ttsProviders = [];
+        return _ttsProviders;
+    })();
     try {
-        const resp = await fetch('/api/tts/providers', { cache: 'no-store' });
-        if (resp.ok) _ttsProviders = await resp.json();
-    } catch (e) {
-        console.error('Failed to load TTS providers:', e);
+        return await _ttsProvidersPromise;
+    } finally {
+        _ttsProvidersPromise = null;
     }
-    if (!_ttsProviders) _ttsProviders = [];
-    return _ttsProviders;
 }
 
 function invalidateTTSProvidersCache() {
     _ttsProviders = null;
+    _ttsProvidersPromise = null;
 }
 
 /** Voice provider options from GET /api/tts/providers — same registry as Settings → General. */
@@ -560,7 +570,7 @@ async function createDefaultChat() {
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
     setupEventListeners();
-    initTTSPlayer();
+    if (typeof initTTSPlayer === 'function') initTTSPlayer();
     _ensureTTSProviders();
     loadDefaultSettings();
     loadAssistantAvatarSkin();
@@ -723,7 +733,7 @@ function setupEventListeners() {
     if (chatConfigVoiceProvider) {
         chatConfigVoiceProvider.addEventListener('change', async () => {
             await reloadChatVoiceModels('chatConfig', chatConfigVoiceProvider.value);
-            updateChatVoiceButtons('chatConfig');
+            if (typeof updateChatVoiceButtons === 'function') updateChatVoiceButtons('chatConfig');
         });
     }
 
@@ -979,7 +989,7 @@ function startChatWebSocket(force) {
                 if (msg.type === 'chat_updated' && msg.chat_id === currentChatId) {
                     if (streamingChatId === currentChatId && _agentStreamWaiters.has(Number(currentChatId))) {
                         // Fallback: stream_finished never fired (e.g. legacy provider). Fetch and render, then resolve.
-                        fetch(`${API_BASE}/agent-conversations/${currentChatId}`).then(r => r.json()).then(data => {
+                        fetch(_chatDetailUrl(currentChatId)).then(r => r.json()).then(data => {
                             const wrap = document.getElementById('streamingAssistantMessage');
                             if (wrap) {
                                 const textEl = document.getElementById('streamingAssistantText');
@@ -1018,7 +1028,7 @@ function startChatWebSocket(force) {
                         return;
                     }
                     if (streamingChatId === currentChatId) {
-                        fetch(`${API_BASE}/agent-conversations/${currentChatId}`).then(r => r.json()).then(data => {
+                        fetch(_chatDetailUrl(currentChatId)).then(r => r.json()).then(data => {
                             mergeChatUpdatedDuringStream(data.messages || []);
                             updateChatSettingsDisplay({
                                 title: data.title || 'New conversation',
@@ -1036,7 +1046,7 @@ function startChatWebSocket(force) {
                         return;
                     }
                     if (isStreaming && streamingChatId !== currentChatId) {
-                        fetch(`${API_BASE}/agent-conversations/${currentChatId}`).then(r => r.json()).then(data => {
+                        fetch(_chatDetailUrl(currentChatId)).then(r => r.json()).then(data => {
                             mergeChatUpdatedDuringStream(data.messages || []);
                             updateChatSettingsDisplay({
                                 title: data.title || 'New conversation',
@@ -1050,8 +1060,11 @@ function startChatWebSocket(force) {
                         }).catch(() => {});
                         return;
                     }
-                    fetch(`${API_BASE}/agent-conversations/${currentChatId}`).then(r => r.json()).then(data => {
+                    fetch(_chatDetailUrl(currentChatId)).then(r => r.json()).then(data => {
+                        _chatHasMoreMessages = Boolean(data.has_more_messages);
+                        _chatTotalMessages = Number(data.total_messages || (data.messages || []).length || 0);
                         renderMessages(data.messages || [], true);
+                        renderLoadEarlierMessagesControl(currentChatId);
                         updateChatSettingsDisplay({
                             title: data.title || 'New conversation',
                             agent_name: data.agent_name,
@@ -1112,7 +1125,10 @@ function startChatWebSocket(force) {
 function recoverTurnState(chatId) {
     const requested = Number(chatId);
     if (!requested) return;
-    fetch(`${API_BASE}/agent-conversations/${requested}`)
+    if (requested === Number(_lastChatLoadedId) && (Date.now() - _lastChatLoadedAt) < 4000) {
+        return;
+    }
+    fetch(`${API_BASE}/agent-conversations/${requested}?limit=20`)
         .then(response => response.ok ? response.json() : null)
         .then(data => {
             if (!data || Number(currentChatId) !== requested) return;
@@ -1747,7 +1763,7 @@ function mergeChatUpdatedDuringStream(messages) {
 
 function repairMissingUserMessageForStream(chatId) {
     if (!chatMessages || chatId !== currentChatId) return;
-    fetch(`${API_BASE}/agent-conversations/${chatId}`)
+    fetch(_chatDetailUrl(chatId))
         .then(r => r.json())
         .then(data => {
             if (chatId !== currentChatId) return;
@@ -1860,7 +1876,7 @@ function handleChatEventStreamFinished(msg) {
     } else {
         // Streaming element was destroyed (e.g. by polling race) - fetch final state from DB
         const chatId = currentChatId;
-        fetch(`${API_BASE}/agent-conversations/${chatId}`).then(r => r.json()).then(data => {
+        fetch(_chatDetailUrl(chatId)).then(r => r.json()).then(data => {
             if (currentChatId === chatId) {
                 const messages = data.messages || [];
                 const lastAssistant = messages.filter(m => m.role === 'assistant').pop();
@@ -2362,53 +2378,64 @@ async function acknowledgeChatRead(chatId, replyId) {
     finally { if (sidebarReadRequest === key) sidebarReadRequest = null; }
 }
 
-window.addEventListener('focus', () => loadChats());
+let _loadChatsInFlight = null;
+let _loadChatsLastAt = 0;
+
+window.addEventListener('focus', () => {
+    if (Date.now() - _loadChatsLastAt > 1500) loadChats();
+});
 document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') loadChats();
+    if (document.visibilityState === 'visible' && Date.now() - _loadChatsLastAt > 1500) loadChats();
 });
 
 // Load Chats (from database via settings API; returns { chats, last_chat_id, agent_current_chat_id } for restore on refresh)
 async function loadChats() {
+    if (_loadChatsInFlight) return _loadChatsInFlight;
     const sequence = ++sidebarLoadSequence;
-    try {
-        if (sidebarSkins === null) {
-            try {
-                const skinsResponse = await fetch('/api/skins');
-                if (skinsResponse.ok) sidebarSkins = (await skinsResponse.json()).skins || [];
-            } catch (e) { console.warn('Chat avatars unavailable:', e); }
-        }
-        const response = await fetch(`${API_BASE}/agent-conversations`);
-        if (!response.ok) throw new Error('Failed to load chats');
-        const data = await response.json();
-        const rows = data.chats !== undefined ? data.chats : (Array.isArray(data) ? data : []);
-        const chats = rows.filter((chat) => chat.development !== true);
-        data.chats = chats;
-        let nextPrimary = primaryAgentData;
+    _loadChatsLastAt = Date.now();
+    _loadChatsInFlight = (async () => {
         try {
-            const primaryResponse = await fetch(`${API_BASE}/agents/primary`);
-            if (primaryResponse.ok) nextPrimary = (await primaryResponse.json()).primary_agent || null;
-        } catch (error) { console.warn('Primary agent unavailable:', error); }
-        if (sequence !== sidebarLoadSequence) return data;
-        primaryAgentData = nextPrimary;
-        const primaryRow = chats.find(chat => chat.id === primaryAgentData?.main_conversation_id);
-        primaryAgentUnread = Boolean(primaryRow?.unread);
-        renderPrimaryAgent();
-        refreshPrimaryAgentActivity();
-        renderChatList(sortAgentChats(chats));
-        applyChatsData(data);
-        const viewed = chats.find(chat => chat.id === currentChatId);
-        if (viewed && (viewedChatSkin !== (viewed.skin_name || null)
-            || viewedOracleBackground !== (viewed.oracle_background || null))) {
-            setViewedChatAppearance(viewed);
-            void loadAssistantAvatarSkin(true);
+            const skinsReq = sidebarSkins === null
+                ? fetch('/api/skins').then(r => r.ok ? r.json() : null).catch(() => null)
+                : Promise.resolve(null);
+            const chatsReq = fetch(`${API_BASE}/agent-conversations`);
+            const primaryReq = fetch(`${API_BASE}/agents/primary`).then(r => r.ok ? r.json() : null).catch(() => null);
+
+            const [skinsData, response, primaryJson] = await Promise.all([skinsReq, chatsReq, primaryReq]);
+            if (skinsData && Array.isArray(skinsData.skins)) {
+                sidebarSkins = skinsData.skins;
+            }
+            if (!response.ok) throw new Error('Failed to load chats');
+            const data = await response.json();
+            const rows = data.chats !== undefined ? data.chats : (Array.isArray(data) ? data : []);
+            const chats = rows.filter((chat) => chat.development !== true);
+            data.chats = chats;
+            const nextPrimary = primaryJson ? (primaryJson.primary_agent || null) : primaryAgentData;
+            if (sequence !== sidebarLoadSequence) return data;
+            primaryAgentData = nextPrimary;
+            const primaryRow = chats.find(chat => chat.id === primaryAgentData?.main_conversation_id);
+            primaryAgentUnread = Boolean(primaryRow?.unread);
+            renderPrimaryAgent();
+            refreshPrimaryAgentActivity();
+            renderChatList(sortAgentChats(chats));
+            applyChatsData(data);
+            const viewed = chats.find(chat => chat.id === currentChatId);
+            if (viewed && (viewedChatSkin !== (viewed.skin_name || null)
+                || viewedOracleBackground !== (viewed.oracle_background || null))) {
+                setViewedChatAppearance(viewed);
+                void loadAssistantAvatarSkin(true);
+            }
+            if (viewed?.unread) acknowledgeChatRead(viewed.id, viewed.latest_reply_id);
+            return data;
+        } catch (error) {
+            console.error('Error loading chats:', error);
+            if (sequence === sidebarLoadSequence && !chatList.querySelector('.chat-item')) renderChatList([]);
+            return { chats: [], last_chat_id: null, agent_current_chat_id: null };
+        } finally {
+            _loadChatsInFlight = null;
         }
-        if (viewed?.unread) acknowledgeChatRead(viewed.id, viewed.latest_reply_id);
-        return data;
-    } catch (error) {
-        console.error('Error loading chats:', error);
-        if (sequence === sidebarLoadSequence && !chatList.querySelector('.chat-item')) renderChatList([]);
-        return { chats: [], last_chat_id: null, agent_current_chat_id: null };
-    }
+    })();
+    return _loadChatsInFlight;
 }
 
 // Persist loaded chat ID to DB (Settings.last_chat_id) so refresh restores it (same as native)
@@ -2579,7 +2606,7 @@ function createChatItem(chat) {
     div.addEventListener('click', (e) => {
         // Lock immediately, before the single-vs-double-click delay, so a typed
         // message cannot submit against the previously selected chat.
-        if (currentChatId !== chat.id) closeTTSPlayer();
+        if (currentChatId !== chat.id && typeof closeTTSPlayer === 'function') closeTTSPlayer();
         currentChatId = chat.id;
         showChatView(false);
         updateLoadButtonVisibility();
@@ -2747,11 +2774,62 @@ async function createNewChat() {
     }
 }
 
+const INITIAL_CHAT_MESSAGE_LIMIT = 80;
+let _chatHasMoreMessages = false;
+let _chatTotalMessages = 0;
+let _lastChatLoadedId = null;
+let _lastChatLoadedAt = 0;
+
+function _chatDetailUrl(chatId, includeFullHistory = false) {
+    if (includeFullHistory || (!_chatHasMoreMessages && _renderedMessageCount > INITIAL_CHAT_MESSAGE_LIMIT)) {
+        return `${API_BASE}/agent-conversations/${chatId}`;
+    }
+    return `${API_BASE}/agent-conversations/${chatId}?limit=${INITIAL_CHAT_MESSAGE_LIMIT}`;
+}
+
+function renderLoadEarlierMessagesControl(chatId) {
+    const existing = document.getElementById('loadEarlierMessagesBar');
+    if (existing) existing.remove();
+    if (!_chatHasMoreMessages || !chatMessages) return;
+    const olderCount = Math.max(0, (_chatTotalMessages || 0) - _renderedMessageCount);
+    const bar = document.createElement('div');
+    bar.id = 'loadEarlierMessagesBar';
+    bar.style.cssText = 'display:flex;justify-content:center;padding:8px 0 12px;';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-secondary btn-sm';
+    btn.textContent = olderCount > 0 ? `Load earlier messages (${olderCount} older)` : 'Load earlier messages';
+    btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        btn.textContent = 'Loading earlier messages…';
+        try {
+            const prevHeight = chatMessages.scrollHeight;
+            const prevTop = chatMessages.scrollTop;
+            const resp = await fetch(`${API_BASE}/agent-conversations/${chatId}`);
+            if (!resp.ok) throw new Error('Failed to load full history');
+            const fullData = await resp.json();
+            if (currentChatId !== chatId) return;
+            _chatHasMoreMessages = false;
+            _chatTotalMessages = Array.isArray(fullData.messages) ? fullData.messages.length : 0;
+            renderMessages(fullData.messages, false, true);
+            renderTurnState(fullData.active_turn, fullData.turns || []);
+            const delta = chatMessages.scrollHeight - prevHeight;
+            chatMessages.scrollTop = Math.max(0, prevTop + delta);
+        } catch (err) {
+            console.error('Error loading earlier messages:', err);
+            btn.disabled = false;
+            btn.textContent = 'Load earlier messages';
+        }
+    });
+    bar.appendChild(btn);
+    chatMessages.insertBefore(bar, chatMessages.firstChild);
+}
+
 // Select Chat: show messages and UI for this chat, but do NOT load into agent.
 // Called on single click. Use loadChat() to also hot-swap the agent.
 async function selectChat(chatId) {
     const seq = ++_selectSeq;
-    if (currentChatId !== chatId) closeTTSPlayer();
+    if (currentChatId !== chatId && typeof closeTTSPlayer === 'function') closeTTSPlayer();
     currentChatId = chatId;
     // Lock the composer during the async chat fetch. Until the selected chat's
     // messages arrive, it is not safe to submit against the previous chat.
@@ -2763,16 +2841,23 @@ async function selectChat(chatId) {
     const staleActivity = document.getElementById('streamingAssistantActivity');
     if (staleActivity) staleActivity.remove();
     _renderedMessageCount = 0;
+    _chatHasMoreMessages = false;
+    _chatTotalMessages = 0;
     updateActiveChat();
     try {
-        const response = await fetch(`${API_BASE}/agent-conversations/${chatId}`);
+        const response = await fetch(`${API_BASE}/agent-conversations/${chatId}?limit=${INITIAL_CHAT_MESSAGE_LIMIT}`);
         const data = await response.json();
         // Discard if a newer selectChat/loadChat has already taken over
         if (seq !== _selectSeq) return;
         setViewedChatAppearance(data);
-        await loadAssistantAvatarSkin(true);
-        if (seq !== _selectSeq) return;
+        // Do not block initial message rendering on avatar skin metadata fetch.
+        void loadAssistantAvatarSkin(true);
+        _chatHasMoreMessages = Boolean(data.has_more_messages);
+        _chatTotalMessages = Number(data.total_messages || (data.messages || []).length || 0);
+        _lastChatLoadedId = Number(chatId);
+        _lastChatLoadedAt = Date.now();
         renderMessages(data.messages, false, true);
+        renderLoadEarlierMessagesControl(chatId);
         renderTurnState(data.active_turn, data.turns || []);
         restoreLiveChatState(chatId, data.messages);
         acknowledgeChatRead(chatId, data.latest_reply_id);
@@ -2787,8 +2872,8 @@ async function selectChat(chatId) {
         showChatView(loadedChatId === chatId);
         updateLoadButtonVisibility();
         startChatWebSocket();
-        setTimeout(() => { chatMessages.scrollTop = chatMessages.scrollHeight; }, 300);
-        await saveLastChatId(chatId);
+        requestAnimationFrame(() => { chatMessages.scrollTop = chatMessages.scrollHeight; });
+        void saveLastChatId(chatId);
         scheduleRefreshChatHeaderStats();
         syncKanbanSourceChatContext();
     } catch (error) {
@@ -2818,17 +2903,21 @@ async function loadChat(chatId, options = {}) {
     if (staleActivity) staleActivity.remove();
     _renderedMessageCount = 0;
     updateActiveChat();
-    closeTTSPlayer();
+    if (typeof closeTTSPlayer === 'function') closeTTSPlayer();
     // Lock sidebar so user can't click another chat while this one is loading into agent
     chatList.classList.add('chat-list--locked');
     try {
-        const response = await fetch(`${API_BASE}/agent-conversations/${chatId}`);
+        const response = await fetch(`${API_BASE}/agent-conversations/${chatId}?limit=${INITIAL_CHAT_MESSAGE_LIMIT}`);
         const data = await response.json();
         if (seq !== _selectSeq) return; // superseded by another navigation
         setViewedChatAppearance(data);
-        await loadAssistantAvatarSkin(true);
-        if (seq !== _selectSeq) return;
+        void loadAssistantAvatarSkin(true);
+        _chatHasMoreMessages = Boolean(data.has_more_messages);
+        _chatTotalMessages = Number(data.total_messages || (data.messages || []).length || 0);
+        _lastChatLoadedId = Number(chatId);
+        _lastChatLoadedAt = Date.now();
         renderMessages(data.messages, false, true);
+        renderLoadEarlierMessagesControl(chatId);
         renderTurnState(data.active_turn, data.turns || []);
         restoreLiveChatState(chatId, data.messages);
         acknowledgeChatRead(chatId, data.latest_reply_id);
@@ -3011,7 +3100,7 @@ function setViewOnlyChrome(isViewOnly) {
 
 function showEmptyState() {
     setViewedChatAppearance();
-    closeTTSPlayer();
+    if (typeof closeTTSPlayer === 'function') closeTTSPlayer();
     stopChatWebSocket();
     document.body.classList.remove('chat-has-active-thread');
     emptyState.style.display = 'flex';
@@ -3110,7 +3199,7 @@ async function loadEmptyStateDropdowns() {
             if (opt) voiceModelEl.value = defaultVoice;
             else if (voiceModelEl.options[0] && voiceModelEl.options[0].value) voiceModelEl.selectedIndex = 0;
         } else if (voiceModelEl.options[0] && voiceModelEl.options[0].value) voiceModelEl.selectedIndex = 0;
-        updateChatVoiceButtons('emptyState');
+        if (typeof updateChatVoiceButtons === 'function') updateChatVoiceButtons('emptyState');
         await applyChatS2sLocksForModelSelect(llmModelEl);
     } catch (e) {
         console.error('Error loading empty-state dropdowns:', e);
@@ -3644,13 +3733,17 @@ function renderMessages(messages, preserveOnEmpty, replaceConversation = false) 
     _optimisticUserMessages.clear();
     _lastStreamFinalizedPlain = null;
     const toRender = dedupeConsecutiveDuplicateAssistants(messages);
+    const fragment = document.createDocumentFragment();
+    const mounted = [];
     toRender.forEach(message => {
         const messageDiv = createMessageElement(message);
         if (messageDiv) {
-            chatMessages.appendChild(messageDiv);
-            finalizeMessageElementMount(messageDiv, message);
+            fragment.appendChild(messageDiv);
+            mounted.push([messageDiv, message]);
         }
     });
+    chatMessages.appendChild(fragment);
+    mounted.forEach(([messageDiv, message]) => finalizeMessageElementMount(messageDiv, message));
     if (preservedTranscriptionEl) {
         chatMessages.appendChild(preservedTranscriptionEl);
         _ensureTranscriptionPreviewPlacement();
@@ -3937,7 +4030,7 @@ function handleChatTurnEvent(msg) {
 }
 
 function refreshTurnStateAfterResponse(chatId) {
-    fetch(`${API_BASE}/agent-conversations/${Number(chatId)}`)
+    fetch(`${API_BASE}/agent-conversations/${Number(chatId)}?limit=20`)
         .then(response => response.ok ? response.json() : null)
         .then(data => {
             if (data && Number(currentChatId) === Number(chatId)) {
@@ -3947,186 +4040,7 @@ function refreshTurnStateAfterResponse(chatId) {
         .catch(() => {});
 }
 
-function formatTime(seconds) {
-    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-    const m = Math.floor(seconds / 60);
-    const s = Math.floor(seconds % 60);
-    return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
-function initTTSPlayer() {
-    if (!ttsPlayerAudio || !ttsPlayerCard) return;
-    const audio = ttsPlayerAudio;
-
-    function updateTimeDisplay() {
-        const current = audio.currentTime;
-        const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
-        if (ttsPlayerTime) ttsPlayerTime.textContent = `${formatTime(current)} / ${formatTime(duration)}`;
-        if (ttsPlayerSeek) {
-            const pct = duration > 0 ? (current / duration) * 100 : 0;
-            ttsPlayerSeek.value = String(pct);
-        }
-    }
-
-    function showPlayPause(playing) {
-        if (ttsPlayerPlay) ttsPlayerPlay.style.display = playing ? 'none' : 'flex';
-        if (ttsPlayerPause) ttsPlayerPause.style.display = playing ? 'flex' : 'none';
-    }
-
-    audio.addEventListener('loadedmetadata', () => {
-        updateTimeDisplay();
-        if (ttsPlayerSeek) ttsPlayerSeek.max = 100;
-    });
-    audio.addEventListener('timeupdate', updateTimeDisplay);
-    audio.addEventListener('play', () => showPlayPause(!audio.paused));
-    audio.addEventListener('pause', () => showPlayPause(!audio.paused));
-    audio.addEventListener('ended', () => {
-        showPlayPause(false);
-        audio.currentTime = 0;
-        updateTimeDisplay();
-    });
-    audio.addEventListener('error', () => showPlayPause(false));
-
-    if (ttsPlayerPlay) {
-        ttsPlayerPlay.addEventListener('click', () => {
-            if (!audio.src) return;
-            audio.playbackRate = ttsPlayerSpeed ? parseFloat(ttsPlayerSpeed.value) : 1;
-            audio.play().catch(() => {});
-        });
-    }
-    if (ttsPlayerPause) {
-        ttsPlayerPause.addEventListener('click', () => {
-            audio.pause();
-            showPlayPause(false);
-        });
-    }
-    if (ttsPlayerStop) {
-        ttsPlayerStop.addEventListener('click', () => {
-            ttsPlaybackRequest?.abort();
-            audio.pause();
-            audio.currentTime = 0;
-            showPlayPause(false);
-            updateTimeDisplay();
-        });
-    }
-    if (ttsPlayerSeek) {
-        ttsPlayerSeek.addEventListener('input', () => {
-            const pct = parseFloat(ttsPlayerSeek.value);
-            const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
-            audio.currentTime = (pct / 100) * duration;
-        });
-    }
-    if (ttsPlayerSpeed) {
-        ttsPlayerSpeed.addEventListener('change', () => {
-            audio.playbackRate = parseFloat(ttsPlayerSpeed.value);
-        });
-    }
-    if (ttsPlayerDownload) {
-        ttsPlayerDownload.addEventListener('click', () => {
-            if (!ttsPlayerBlob) return;
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(ttsPlayerBlob);
-            a.download = ttsPlayerDownloadFilename;
-            a.click();
-            URL.revokeObjectURL(a.href);
-        });
-    }
-    if (ttsPlayerClose) {
-        ttsPlayerClose.addEventListener('click', () => {
-            const trigger = ttsPlaybackButton;
-            closeTTSPlayer();
-            if (trigger?.isConnected) trigger.focus({ preventScroll: true });
-        });
-    }
-}
-
-function getTTSDownloadFilename() {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    const h = String(now.getHours()).padStart(2, '0');
-    const min = String(now.getMinutes()).padStart(2, '0');
-    const s = String(now.getSeconds()).padStart(2, '0');
-    return `tts_${y}${m}${d}${h}${min}${s}.mp3`;
-}
-
-function closeTTSPlayer() {
-    ttsPlaybackRequest?.abort();
-    ttsPlaybackRequest = null;
-    ttsPlaybackButton = null;
-    if (ttsPlayerCard) ttsPlayerCard.hidden = true;
-    if (ttsPlayerAudio?.hasAttribute('src')) {
-        ttsPlayerAudio.pause();
-        ttsPlayerAudio.removeAttribute('src');
-        ttsPlayerAudio.load();
-    }
-    if (ttsPlayerObjectURL) URL.revokeObjectURL(ttsPlayerObjectURL);
-    ttsPlayerObjectURL = null;
-    ttsPlayerBlob = null;
-}
-
-/** Show the audio player and start playback. */
-function loadTTSIntoPlayer(blob) {
-    if (!ttsPlayerCard || !ttsPlayerAudio) return;
-    if (ttsPlayerObjectURL) {
-        ttsPlayerAudio.pause();
-        URL.revokeObjectURL(ttsPlayerObjectURL);
-    }
-    ttsPlayerBlob = blob;
-    ttsPlayerDownloadFilename = getTTSDownloadFilename();
-    ttsPlayerObjectURL = URL.createObjectURL(blob);
-    ttsPlayerAudio.src = ttsPlayerObjectURL;
-    ttsPlayerAudio.playbackRate = ttsPlayerSpeed ? parseFloat(ttsPlayerSpeed.value) : 1;
-    if (ttsPlayerPlay) ttsPlayerPlay.style.display = 'flex';
-    if (ttsPlayerPause) ttsPlayerPause.style.display = 'none';
-    ttsPlayerTime.textContent = '0:00 / 0:00';
-    ttsPlayerSeek.value = '0';
-    ttsPlayerCard.hidden = false;
-    ttsPlayerCard.focus({ preventScroll: true });
-    ttsPlayerAudio.play().catch(() => {});
-}
-
-/** Generate browser playback for the selected message. */
-async function playTTS(button) {
-    const messageEl = button.closest('.message');
-    const textEl = messageEl ? messageEl.querySelector('.message-text') : null;
-    const text = textEl ? textEl.textContent.trim() : '';
-    if (!text) return;
-    ttsPlaybackRequest?.abort();
-    const request = new AbortController();
-    ttsPlaybackRequest = request;
-    const chatId = currentChatId;
-    const originalLabel = button.textContent;
-    button.textContent = '…';
-    button.disabled = true;
-    try {
-        const payload = { text, speed: 1.0, format: 'mp3' };
-        if (chatId != null) payload.chat_id = chatId;
-        const response = await fetch(`${API_BASE}/agent-conversations/tts/generate`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-            signal: request.signal
-        });
-        if (!response.ok) {
-            const err = await response.json().catch(() => ({}));
-            throw new Error(err.detail || err.error || response.statusText);
-        }
-        const blob = await response.blob();
-        if (request.signal.aborted || currentChatId !== chatId) return;
-        ttsPlaybackButton = button;
-        loadTTSIntoPlayer(blob);
-    } catch (e) {
-        if (request.signal.aborted || currentChatId !== chatId) return;
-        console.error('TTS error:', e);
-        alert('Could not generate TTS: ' + (e.message || 'Please try again.'));
-    } finally {
-        if (ttsPlaybackRequest === request) ttsPlaybackRequest = null;
-        button.textContent = originalLabel;
-        button.disabled = false;
-    }
-}
+// TTS Audio Player bar lives in chat-tts-player.js.
 
 function _formatTimestamp(ts) {
     if (!ts) return '';
@@ -4947,12 +4861,13 @@ async function pollUntilAgentResponse(abortSignal) {
             if (pollDone || (abortSignal && abortSignal.aborted)) return;
             // Self-cancel if chat has changed
             if (_streamToken !== myToken) { done(); reject(new DOMException('Aborted', 'AbortError')); return; }
-            const r = await fetch(`${API_BASE}/agent-conversations/${myChatId}`).catch(() => null);
+            const r = await fetch(_chatDetailUrl(myChatId)).catch(() => null);
             if (!r || !r.ok) return;
             const data = await r.json();
             if (currentChatId === myChatId) renderTurnState(data.active_turn, data.turns || []);
             const messages = (data.messages || []);
-            const has_new = messages.length > adjustedInitialCount;
+            const effectiveCount = Number(data.total_messages ?? messages.length);
+            const has_new = effectiveCount > adjustedInitialCount || messages.length > adjustedInitialCount;
             const last_is_assistant = messages.length && messages[messages.length - 1].role === 'assistant';
             if (has_new && last_is_assistant) {
                 // WebSocket stream_finished may have finalized the assistant row already; don't append again.
@@ -4992,7 +4907,7 @@ async function pollUntilAgentResponse(abortSignal) {
             if (pollDone) return;
             finish();
             if (currentChatId !== myChatId) return;
-            const r = await fetch(`${API_BASE}/agent-conversations/${myChatId}`).catch(() => null);
+            const r = await fetch(_chatDetailUrl(myChatId)).catch(() => null);
             if (r && r.ok) {
                 const d = await r.json();
                 renderTurnState(d.active_turn, d.turns || []);
@@ -5054,12 +4969,13 @@ async function sendToAgentAndPoll(message, abortSignal) {
         pollInterval = setInterval(async () => {
             if (pollDone || (abortSignal && abortSignal.aborted)) return;
             if (_streamToken !== myToken) { done(); reject(new DOMException('Aborted', 'AbortError')); return; }
-            const r = await fetch(`${API_BASE}/agent-conversations/${myChatId}`).catch(() => null);
+            const r = await fetch(_chatDetailUrl(myChatId)).catch(() => null);
             if (!r || !r.ok) return;
             const data = await r.json();
             if (currentChatId === myChatId) renderTurnState(data.active_turn, data.turns || []);
             const messages = (data.messages || []);
-            const has_new = messages.length > adjustedInitialCount;
+            const effectiveCount = Number(data.total_messages ?? messages.length);
+            const has_new = effectiveCount > adjustedInitialCount || messages.length > adjustedInitialCount;
             const last_is_assistant = messages.length && messages[messages.length - 1].role === 'assistant';
             if (has_new && last_is_assistant) {
                 const domN = countPersistedDomMessages();
@@ -5098,7 +5014,7 @@ async function sendToAgentAndPoll(message, abortSignal) {
             if (pollDone) return;
             finish();
             if (currentChatId !== myChatId) return;
-            const r = await fetch(`${API_BASE}/agent-conversations/${myChatId}`).catch(() => null);
+            const r = await fetch(_chatDetailUrl(myChatId)).catch(() => null);
             if (r && r.ok) {
                 const d = await r.json();
                 renderTurnState(d.active_turn, d.turns || []);
@@ -5679,7 +5595,7 @@ async function loadDefaultSettings() {
             } else if (voiceModelSelect && voiceModelSelect.options[0] && voiceModelSelect.options[0].value) {
                 voiceModelSelect.selectedIndex = 0;
             }
-            updateChatVoiceButtons('modal');
+            if (typeof updateChatVoiceButtons === 'function') updateChatVoiceButtons('modal');
         }
         // Ordinary TTS voice loading above may overwrite the Realtime list.
         // Apply the model-dependent voice set last.
@@ -5950,7 +5866,7 @@ async function openChatConfigModal(chatId) {
         await _ensureTTSProviders();
         const [providersRes, chatRes] = await Promise.all([
             fetch('/api/llms/available-providers'),
-            fetch(`${API_BASE}/agent-conversations/${targetId}`)
+            fetch(`${API_BASE}/agent-conversations/${targetId}?limit=1`)
         ]);
         const providersData = providersRes.ok ? await providersRes.json() : { providers: [] };
         const chatData = chatRes.ok ? await chatRes.json() : currentChatSettings || {};
@@ -5986,7 +5902,7 @@ async function openChatConfigModal(chatId) {
         if (rawVoice && chatConfigVoiceModel && Array.from(chatConfigVoiceModel.options).some(o => o.value === rawVoice)) {
             chatConfigVoiceModel.value = rawVoice;
         }
-        updateChatVoiceButtons('chatConfig');
+        if (typeof updateChatVoiceButtons === 'function') updateChatVoiceButtons('chatConfig');
         const skinsResponse = await fetch('/api/skins');
         if (!skinsResponse.ok) throw new Error('Could not load skins');
         const skinData = await skinsResponse.json();
@@ -6069,143 +5985,7 @@ function formatHeaderSettingsPair(providerLabel, modelLabel) {
     return `${provider} / ${model}`;
 }
 
-function headerUsageProviderId(value) {
-    return String(value || '').trim().toLowerCase().replace(/\s*\(.*?\)\s*/g, '').replace(/\s+/g, '');
-}
-
-function formatHeaderNumber(value) {
-    const n = Number(value);
-    if (!Number.isFinite(n)) return '—';
-    return Math.round(n).toLocaleString();
-}
-
-function formatHeaderUnixDate(value) {
-    const n = Number(value);
-    if (!Number.isFinite(n) || n <= 0) return '—';
-    return new Date(n * 1000).toLocaleString();
-}
-
-function setVoiceUsageHidden(hidden) {
-    if (voiceUsageMeter) voiceUsageMeter.hidden = Boolean(hidden);
-}
-
-function renderVoiceUsageStatus(status) {
-    if (!voiceUsageMeter || !voiceUsageFill || !voiceUsageText) return;
-    if (!status) {
-        setVoiceUsageHidden(true);
-        return;
-    }
-    setVoiceUsageHidden(false);
-    const available = Boolean(status.available);
-    const percent = available ? Math.max(0, Math.min(100, Number(status.percent_used || 0))) : 0;
-    voiceUsageMeter.style.setProperty('--voice-usage-percent', `${percent}%`);
-    voiceUsageMeter.classList.toggle('is-warn', available && percent >= 80);
-    voiceUsageMeter.classList.toggle('is-error', !available || percent >= 95);
-    voiceUsageText.textContent = available ? `${percent}%` : '—';
-
-    const lines = available ? [
-        'ElevenLabs usage',
-        `Status: ${status.status || '—'}`,
-        `Tier: ${status.tier || '—'}`,
-        `Used: ${formatHeaderNumber(status.used)} characters`,
-        `Limit: ${formatHeaderNumber(status.limit)} characters`,
-        `Remaining: ${formatHeaderNumber(status.remaining)} characters`,
-        `Billing period: ${status.billing_period || '—'}`,
-        `Refresh period: ${status.character_refresh_period || '—'}`,
-        `Next reset: ${formatHeaderUnixDate(status.next_reset_unix)}`,
-        `Credit extension: ${status.max_credit_limit_extension ?? '—'}`,
-        `Current overage: ${JSON.stringify(status.current_overage || {})}`
-    ] : [
-        'ElevenLabs usage',
-        status.error || 'Usage unavailable.'
-    ];
-    voiceUsageMeter.setAttribute('data-tooltip', lines.join('\n'));
-}
-
-function contextTooltipText(stats) {
-    const estimated = Number((stats || {}).estimated_tokens || 0);
-    const percent = Math.max(0, Math.min(100, Number((stats || {}).percent_used || 0)));
-    const base = `${percent}% context used (${estimated}/${(stats || {}).context_window || 'unknown'} token limit)`;
-    return _llmUsageTooltip ? `${base}\n\n${_llmUsageTooltip}` : base;
-}
-
-function renderLlmUsageStatus(status) {
-    if (!status) {
-        _llmUsageTooltip = '';
-        return;
-    }
-    if (!status.available) {
-        _llmUsageTooltip = `OpenAI billing\n${status.error || 'Usage unavailable.'}`;
-        return;
-    }
-    const cost = Number(status.period_cost || 0);
-    const currency = (status.currency || 'usd').toUpperCase();
-    _llmUsageTooltip = [
-        'OpenAI billing',
-        `Current period cost: ${currency} ${cost.toFixed(4)}`,
-        `Period start: ${formatHeaderUnixDate(status.period_start_unix)}`,
-        `Period end: ${formatHeaderUnixDate(status.period_end_unix)}`,
-        status.note || ''
-    ].filter(Boolean).join('\n');
-}
-
-async function refreshHeaderUsageStatus(settings) {
-    const voiceProvider = headerUsageProviderId(settings && settings.voice_provider);
-    const llmProvider = headerUsageProviderId(settings && settings.provider);
-    const wantsVoice = voiceProvider === 'elevenlabs';
-    const wantsLlm = llmProvider === 'openai';
-    if (!wantsVoice) renderVoiceUsageStatus(null);
-    if (!wantsLlm) {
-        _llmUsageTooltip = '';
-        if (currentChatSettings && currentChatSettings.context_stats) updateContextRing(currentChatSettings.context_stats);
-    }
-    if (!wantsVoice && !wantsLlm) return;
-
-    const cacheKey = `${voiceProvider}|${llmProvider}`;
-    const now = Date.now();
-    if (_headerUsageCacheKey === cacheKey && now - _headerUsageFetchedAt < 60000) return;
-    _headerUsageCacheKey = cacheKey;
-    _headerUsageFetchedAt = now;
-
-    try {
-        const qs = new URLSearchParams({
-            voice_provider: wantsVoice ? voiceProvider : '',
-            llm_provider: wantsLlm ? llmProvider : ''
-        });
-        const response = await fetch(`${API_BASE}/agent-conversations/usage-status?${qs.toString()}`);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = await response.json();
-        if (wantsVoice) renderVoiceUsageStatus(data.voice);
-        if (wantsLlm) renderLlmUsageStatus(data.llm);
-        if (currentChatSettings && currentChatSettings.context_stats) updateContextRing(currentChatSettings.context_stats);
-    } catch (error) {
-        console.warn('Header usage status failed:', error);
-        if (wantsVoice) renderVoiceUsageStatus({ available: false, error: 'Usage unavailable.' });
-        if (wantsLlm) renderLlmUsageStatus({ available: false, error: 'Billing usage unavailable.' });
-    }
-}
-
-function getCurrentConversationalBenchmarkContext() {
-    const provider = (currentChatSettings && currentChatSettings.provider) ? currentChatSettings.provider : '';
-    const model = (currentChatSettings && currentChatSettings.model_name) ? currentChatSettings.model_name : '';
-    return {
-        provider: provider || '',
-        model: model || ''
-    };
-}
-
-function openChatBenchmarkInfoModal() {
-    const context = getCurrentConversationalBenchmarkContext();
-    if (window.DecisionsBenchmark && typeof window.DecisionsBenchmark.open === 'function') {
-        window.DecisionsBenchmark.open('conversational', {
-            provider: context.provider,
-            model: context.model,
-            compareProvider: context.provider,
-            compareModel: context.model
-        });
-    }
-}
-
+// Provider usage status and benchmark modal live in chat-usage-benchmark.js.
 async function renderHeaderSettingsSummary(settings) {
     if (!settings) return;
     await _ensureTTSProviders();
@@ -6259,7 +6039,7 @@ async function persistChatSettingsPatch(body, { fromModal = true } = {}) {
         if (loadedChatId === currentChatId) {
             await fetch(`${API_BASE}/agent-conversations/${currentChatId}/load-in-agent`, { method: 'POST' }).catch(() => {});
         }
-        const refreshedRes = await fetch(`${API_BASE}/agent-conversations/${currentChatId}`);
+        const refreshedRes = await fetch(`${API_BASE}/agent-conversations/${currentChatId}?limit=1`);
         const refreshed = await refreshedRes.json().catch(() => ({}));
         if (!refreshedRes.ok) {
             throw new Error(refreshed.detail || refreshed.error || 'Failed to reload agent settings');
@@ -6405,8 +6185,8 @@ function updateContextRing(stats) {
     const ringValue = document.getElementById('contextRingValue');
     if (ring) {
         ring.style.setProperty('--context-percent', `${percent}%`);
-        ring.title = contextTooltipText(stats);
-        ring.setAttribute('data-tooltip', contextTooltipText(stats));
+        ring.title = (typeof contextTooltipText === 'function' ? contextTooltipText(stats) : '');
+        ring.setAttribute('data-tooltip', (typeof contextTooltipText === 'function' ? contextTooltipText(stats) : ''));
         ring.classList.toggle('context-ring-warn', percent >= (stats.auto_compact_threshold || 75));
     }
     if (ringValue) ringValue.textContent = `${percent}%`;
@@ -6498,486 +6278,7 @@ function updateChatSettingsDisplay(settings) {
     maybeAutoCompactChat(currentChatSettings);
 }
 
-// ── Custom Voice Management for Chat UI ──────────────────────────────────
-
-const _CHAT_CV_PROVIDERS = new Set(['kokoro', 'elevenlabs', 'coqui', 'supertonic', 'pixazo', 'fishaudio']);
-let _chatCvAudioMode = 'upload';
-let _chatCvRecordedBlob = null;
-let _chatCvMediaRecorder = null;
-let _chatCvRecordStream = null;
-let _chatCvRecordChunks = [];
-let _chatCvRecordTimer = null;
-let _chatCvRecordStartTime = 0;
-let _chatCvRecordAnalyser = null;
-let _chatCvRecordLevelRAF = null;
-let _chatCvPlaybackAudio = null;
-const _CHAT_CV_MAX_SECS = 12;
-
-// Show/hide custom voice buttons (modal, empty-state, and Configure agent forms)
-function updateChatVoiceButtons(context) {
-    const providerEl = getChatVoiceProviderEl(context);
-    const voiceEl = getChatVoiceModelEl(context);
-    const meta = getChatVoiceContextMeta(context);
-    const prefix = meta ? meta.prefix : context;
-    const customBtn = document.getElementById(prefix + 'CustomVoiceBtn');
-    const deleteBtn = document.getElementById(prefix + 'DeleteVoiceBtn');
-    const editBtn = document.getElementById(prefix + 'EditVoiceBtn');
-    if (!providerEl || !voiceEl) return;
-
-    const provider = providerEl.value;
-    const selected = voiceEl.selectedOptions && voiceEl.selectedOptions[0];
-    const supportsCustom = _CHAT_CV_PROVIDERS.has(provider);
-    const isCustomVoice = selected && selected.dataset.custom === '1';
-    const dbId = selected && (selected.dataset.customVoiceId || (/^custom_\d+$/.test(selected.value || '') ? selected.value.split('_')[1] : ''));
-
-    if (customBtn) customBtn.style.display = supportsCustom ? '' : 'none';
-    if (deleteBtn) deleteBtn.style.display = isCustomVoice ? '' : 'none';
-    if (editBtn) editBtn.style.display = dbId ? '' : 'none';
-}
-
-(function() {
-    ['emptyState', 'modal', 'chatConfig'].forEach((context) => {
-        const meta = getChatVoiceContextMeta(context);
-        if (!meta) return;
-        const providerEl = document.getElementById(meta.providerId);
-        const modelEl = document.getElementById(meta.modelId);
-        if (providerEl) providerEl.addEventListener('change', () => updateChatVoiceButtons(context));
-        if (modelEl) modelEl.addEventListener('change', () => updateChatVoiceButtons(context));
-    });
-
-    const origLoadES = window.loadEmptyStateVoiceModels;
-    if (origLoadES) {
-        window.loadEmptyStateVoiceModels = async function(p) {
-            await origLoadES.call(this, p);
-            updateChatVoiceButtons('emptyState');
-        };
-    }
-    const origLoadM = window.loadVoiceModels;
-    if (origLoadM) {
-        window.loadVoiceModels = async function(p) {
-            await origLoadM.call(this, p);
-            updateChatVoiceButtons('modal');
-        };
-    }
-
-    setTimeout(() => {
-        updateChatVoiceButtons('emptyState');
-        updateChatVoiceButtons('modal');
-        updateChatVoiceButtons('chatConfig');
-    }, 500);
-})();
-
-// ── Open / Close / Submit Custom Voice Modal ──
-
-function openChatCustomVoiceModal(context) {
-    const providerEl = getChatVoiceProviderEl(context);
-    const provider = providerEl ? providerEl.value : 'kokoro';
-    if (!_CHAT_CV_PROVIDERS.has(provider)) return;
-
-    document.getElementById('chatCv_provider').value = provider;
-    document.getElementById('chatCv_context').value = context;
-    const providerLabels = { fishaudio: 'Fish Audio', elevenlabs: 'ElevenLabs', pixazo: 'Pixazo', coqui: 'Coqui', supertonic: 'Supertonic', kokoro: 'Kokoro' };
-    document.getElementById('chatCv_providerLabel').textContent = providerLabels[provider] || (provider.charAt(0).toUpperCase() + provider.slice(1));
-    document.getElementById('chatCv_name').value = '';
-    document.getElementById('chatCv_personality').value = '';
-    const promptEl = document.getElementById('chatCv_prompt');
-    if (promptEl) promptEl.value = '';
-    const transcribingEl = document.getElementById('chatCv_transcribing');
-    if (transcribingEl) transcribingEl.classList.add('hidden');
-    document.getElementById('chatCv_error').classList.add('hidden');
-    document.getElementById('chatCv_form').classList.remove('hidden');
-    document.getElementById('chatCv_processing').classList.add('hidden');
-    document.getElementById('chatCv_submitBtn').disabled = true;
-    setChatCvGender('female');
-    setChatCvAudioMode('upload');
-    _chatCvRecordedBlob = null;
-
-    // Show/hide gender row (only for kokoro)
-    document.getElementById('chatCv_genderRow').style.display = (provider === 'kokoro') ? '' : 'none';
-    const audioInput = document.getElementById('chatCv_audio');
-    const help = document.getElementById('chatCv_uploadHelp');
-    const recordBtn = document.getElementById('chatCv_mode_record');
-    if (provider === 'supertonic') {
-        audioInput.accept = '.json';
-        audioInput.multiple = false;
-        if (help) help.textContent = 'Upload a Supertonic Voice Builder .json voice style file.';
-        if (recordBtn) recordBtn.classList.add('hidden');
-    } else {
-        audioInput.accept = '.wav,.mp3,.m4a,.ogg,.flac,.webm';
-        audioInput.multiple = true;
-        if (help) help.textContent = 'Upload audio clips of the voice to clone';
-        if (recordBtn) recordBtn.classList.remove('hidden');
-    }
-
-    const modal = document.getElementById('chatCustomVoiceModal');
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
-    document.getElementById('chatCv_name').focus();
-
-    audioInput.onchange = function() {
-        document.getElementById('chatCv_submitBtn').disabled = !(this.files && this.files.length > 0);
-        if (provider !== 'supertonic' && this.files && this.files.length > 0) {
-            _autoTranscribeChatCustomVoice(this.files[0], provider);
-        }
-    };
-}
-
-function closeChatCustomVoiceModal() {
-    _cleanupChatCvRecording();
-    _chatCvRecordedBlob = null;
-    const modal = document.getElementById('chatCustomVoiceModal');
-    modal.classList.add('hidden');
-    modal.classList.remove('flex');
-}
-
-function setChatCvGender(gender) {
-    document.getElementById('chatCv_gender').value = gender;
-    const f = document.getElementById('chatCv_genderFemale');
-    const m = document.getElementById('chatCv_genderMale');
-    const active = 'px-4 py-1.5 text-sm rounded transition-colors bg-[#10a37f] text-white';
-    const inactive = 'px-4 py-1.5 text-sm rounded transition-colors text-gray-400 hover:text-white';
-    f.className = gender === 'female' ? active : inactive;
-    m.className = gender === 'male' ? active : inactive;
-}
-
-function setChatCvAudioMode(mode) {
-    _chatCvAudioMode = mode;
-    const active = 'px-4 py-1.5 text-sm rounded transition-colors bg-[#10a37f] text-white';
-    const inactive = 'px-4 py-1.5 text-sm rounded transition-colors text-gray-400 hover:text-white';
-    document.getElementById('chatCv_mode_upload').className = mode === 'upload' ? active : inactive;
-    document.getElementById('chatCv_mode_record').className = mode === 'record' ? active : inactive;
-    document.getElementById('chatCv_uploadPanel').classList.toggle('hidden', mode !== 'upload');
-    document.getElementById('chatCv_recordPanel').classList.toggle('hidden', mode !== 'record');
-    if (mode === 'record') { _resetChatCvRecUI(); } else { _cleanupChatCvRecording(); }
-    _updateChatCvSubmit();
-}
-
-function _updateChatCvSubmit() {
-    const btn = document.getElementById('chatCv_submitBtn');
-    if (_chatCvAudioMode === 'record') {
-        btn.disabled = !_chatCvRecordedBlob;
-    } else {
-        const inp = document.getElementById('chatCv_audio');
-        btn.disabled = !(inp.files && inp.files.length > 0);
-    }
-}
-
-function _autoTranscribeChatCustomVoice(file, provider) {
-    const indicator = document.getElementById('chatCv_transcribing');
-    const promptEl = document.getElementById('chatCv_prompt');
-    if (indicator) indicator.classList.remove('hidden');
-    if (promptEl) promptEl.value = '';
-
-    const fd = new FormData();
-    fd.append('audio', file);
-    fd.append('provider', provider || '');
-
-    fetch('/api/custom-voices/transcribe', { method: 'POST', body: fd })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => {
-            if (indicator) indicator.classList.add('hidden');
-            if (ok && data.transcript && promptEl) {
-                promptEl.value = data.transcript;
-            }
-        })
-        .catch(() => {
-            if (indicator) indicator.classList.add('hidden');
-        });
-}
-
-function submitChatCustomVoice(e) {
-    e.preventDefault();
-    const errEl = document.getElementById('chatCv_error');
-    errEl.classList.add('hidden');
-
-    const name = document.getElementById('chatCv_name').value.trim();
-    const provider = document.getElementById('chatCv_provider').value;
-    const context = document.getElementById('chatCv_context').value;
-    const audioInput = document.getElementById('chatCv_audio');
-    const isRecord = _chatCvAudioMode === 'record';
-
-    if (!name) { errEl.textContent = 'Name is required'; errEl.classList.remove('hidden'); return false; }
-    if (provider === 'supertonic' && isRecord) { errEl.textContent = 'Supertonic custom voices require a Voice Builder .json file'; errEl.classList.remove('hidden'); return false; }
-    if (isRecord && !_chatCvRecordedBlob) { errEl.textContent = 'Please record a voice sample'; errEl.classList.remove('hidden'); return false; }
-    if (!isRecord && (!audioInput.files || audioInput.files.length === 0)) { errEl.textContent = 'Audio file required'; errEl.classList.remove('hidden'); return false; }
-    if (provider === 'supertonic' && !Array.from(audioInput.files).some(f => f.name.toLowerCase().endsWith('.json'))) {
-        errEl.textContent = 'Supertonic custom voices require a Voice Builder .json file';
-        errEl.classList.remove('hidden');
-        return false;
-    }
-
-    const fd = new FormData();
-    fd.append('name', name);
-    fd.append('provider', provider);
-    fd.append('system_prompt', (document.getElementById('chatCv_prompt')?.value || '').trim());
-    fd.append('personality', document.getElementById('chatCv_personality').value.trim());
-    fd.append('gender', document.getElementById('chatCv_gender').value || 'female');
-
-    if (isRecord && _chatCvRecordedBlob) {
-        const ext = (_chatCvRecordedBlob.type || '').includes('webm') ? 'webm' : 'ogg';
-        fd.append('audio_0', _chatCvRecordedBlob, 'recording.' + ext);
-    } else {
-        for (let i = 0; i < audioInput.files.length; i++) fd.append('audio_' + i, audioInput.files[i]);
-    }
-
-    document.getElementById('chatCv_submitBtn').disabled = true;
-    document.getElementById('chatCv_form').classList.add('hidden');
-    document.getElementById('chatCv_processing').classList.remove('hidden');
-
-    fetch('/api/custom-voices', { method: 'POST', body: fd })
-        .then(r => r.json().then(data => ({ ok: r.ok, data })))
-        .then(({ ok, data }) => {
-            if (!ok) {
-                document.getElementById('chatCv_form').classList.remove('hidden');
-                document.getElementById('chatCv_processing').classList.add('hidden');
-                document.getElementById('chatCv_submitBtn').disabled = false;
-                errEl.textContent = data.error || 'Failed';
-                errEl.classList.remove('hidden');
-                return;
-            }
-            _pollChatCv(data.id, context, provider);
-        })
-        .catch(err => {
-            document.getElementById('chatCv_form').classList.remove('hidden');
-            document.getElementById('chatCv_processing').classList.add('hidden');
-            document.getElementById('chatCv_submitBtn').disabled = false;
-            errEl.textContent = 'Network error: ' + err.message;
-            errEl.classList.remove('hidden');
-        });
-    return false;
-}
-
-function _pollChatCv(voiceId, context, provider) {
-    const interval = setInterval(async () => {
-        try {
-            const r = await fetch('/api/custom-voices/' + voiceId + '/status');
-            const data = await r.json();
-            if (data.status === 'ready') {
-                clearInterval(interval);
-                closeChatCustomVoiceModal();
-                invalidateTTSProvidersCache();
-                const voiceSelect = getChatVoiceModelEl(context);
-                await reloadChatVoiceModels(context, provider);
-                if (voiceSelect) {
-                    const newId = 'custom_' + voiceId;
-                    const opt = Array.from(voiceSelect.options).find(o => o.value === newId);
-                    if (opt) voiceSelect.value = newId;
-                }
-                updateChatVoiceButtons(context);
-            } else if (data.status === 'failed') {
-                clearInterval(interval);
-                document.getElementById('chatCv_processing').classList.add('hidden');
-                document.getElementById('chatCv_form').classList.remove('hidden');
-                const errEl = document.getElementById('chatCv_error');
-                errEl.textContent = data.error_message || 'Voice cloning failed';
-                errEl.classList.remove('hidden');
-            }
-        } catch (e) { /* keep polling */ }
-    }, 1500);
-}
-
-// ── Delete / Edit Custom Voice ──
-
-async function deleteChatCustomVoice(context) {
-    const voiceEl = getChatVoiceModelEl(context);
-    const providerEl = getChatVoiceProviderEl(context);
-    if (!voiceEl || !providerEl) return;
-    const voiceId = voiceEl.value;
-    const selected = voiceEl.selectedOptions && voiceEl.selectedOptions[0];
-    const selectedIsCustom = selected && (selected.dataset.custom === '1' || (voiceId || '').startsWith('custom_'));
-    if (!selectedIsCustom) {
-        alert('Select a custom voice before deleting.');
-        return;
-    }
-    const dbId = selected.dataset.customVoiceId || (voiceId && voiceId.startsWith('custom_') ? voiceId.split('_')[1] : '');
-    const providerVoiceId = selected.dataset.providerVoiceId || voiceId;
-    const voiceName = voiceEl.options[voiceEl.selectedIndex]?.text || voiceId;
-    const confirmed = await window.DecisionsAPI.confirm({
-        title: "Delete custom voice",
-        message: 'Delete custom voice "' + voiceName + '"? This cannot be undone.',
-        confirmLabel: "Delete",
-        danger: true,
-    });
-    if (!confirmed) return;
-
-    try {
-        const url = dbId
-            ? '/api/custom-voices/' + encodeURIComponent(dbId)
-            : (providerEl.value === 'fishaudio'
-                ? '/api/fishaudio-voices/' + encodeURIComponent(providerVoiceId)
-                : '/api/elevenlabs-voices/' + encodeURIComponent(providerVoiceId));
-        const r = await fetch(url, { method: 'DELETE' });
-        if (!r.ok) {
-            const data = await r.json().catch(() => ({}));
-            throw new Error(data.error || data.detail || 'Delete failed');
-        }
-        const provider = providerEl.value;
-        invalidateTTSProvidersCache();
-        await reloadChatVoiceModels(context, provider);
-        updateChatVoiceButtons(context);
-    } catch (e) {
-        console.error('Delete failed:', e);
-        alert('Delete failed: ' + (e.message || 'Please try again.'));
-    }
-}
-
-async function editChatCustomVoice(context) {
-    const voiceEl = getChatVoiceModelEl(context);
-    if (!voiceEl) return;
-    const voiceId = voiceEl.value;
-    const selected = voiceEl.selectedOptions && voiceEl.selectedOptions[0];
-    if (!selected || selected.dataset.custom !== '1') return;
-    const providerVoiceId = selected.dataset.providerVoiceId || voiceId;
-    let dbId = selected.dataset.customVoiceId || (voiceId && voiceId.startsWith('custom_') ? voiceId.split('_')[1] : '');
-    const voiceName = (selected.textContent || voiceId).replace(/^⭐\s*/, '');
-    let personality = '';
-
-    try {
-        const r = await fetch('/api/custom-voices?provider=' + encodeURIComponent(getChatVoiceProviderEl(context)?.value || ''));
-        const voices = await r.json();
-        const cv = (Array.isArray(voices) ? voices : []).find(v =>
-            (dbId && String(v.id) === String(dbId)) ||
-            v.provider_voice_id === voiceId ||
-            v.provider_voice_id === providerVoiceId ||
-            'custom_' + v.id === voiceId
-        );
-        if (cv) {
-            dbId = String(cv.id);
-            personality = cv.personality || '';
-        }
-    } catch (e) { /* still open if we already have a db id */ }
-
-    if (!dbId) return;
-
-    document.getElementById('chatEditVoicePersonality').value = personality;
-    document.getElementById('chatEditVoiceId').value = dbId;
-    document.getElementById('chatEditVoiceName').textContent = voiceName;
-    document.getElementById('chatEditVoiceError').classList.add('hidden');
-    const modal = document.getElementById('chatEditVoiceModal');
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
-}
-window.editChatCustomVoice = editChatCustomVoice;
-
-function closeChatEditVoiceModal() {
-    const modal = document.getElementById('chatEditVoiceModal');
-    modal.classList.add('hidden');
-    modal.classList.remove('flex');
-}
-
-async function submitChatEditVoice(e) {
-    e.preventDefault();
-    const voiceId = document.getElementById('chatEditVoiceId').value;
-    const personality = document.getElementById('chatEditVoicePersonality').value.trim();
-    const errEl = document.getElementById('chatEditVoiceError');
-    errEl.classList.add('hidden');
-    try {
-        const r = await fetch('/api/custom-voices/' + voiceId, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ personality })
-        });
-        if (!r.ok) throw new Error((await r.json()).error || 'Failed');
-        closeChatEditVoiceModal();
-    } catch (err) {
-        errEl.textContent = err.message;
-        errEl.classList.remove('hidden');
-    }
-    return false;
-}
-
-// ── Recording Logic (mirrors general.js) ──
-
-function _resetChatCvRecUI() {
-    document.getElementById('chatCv_recReady').classList.remove('hidden');
-    document.getElementById('chatCv_recActive').classList.add('hidden');
-    document.getElementById('chatCv_recDone').classList.add('hidden');
-}
-
-function _cleanupChatCvRecording() {
-    if (_chatCvMediaRecorder && _chatCvMediaRecorder.state !== 'inactive') _chatCvMediaRecorder.stop();
-    if (_chatCvRecordStream) { _chatCvRecordStream.getTracks().forEach(t => t.stop()); _chatCvRecordStream = null; }
-    if (_chatCvRecordTimer) { clearInterval(_chatCvRecordTimer); _chatCvRecordTimer = null; }
-    if (_chatCvRecordLevelRAF) { cancelAnimationFrame(_chatCvRecordLevelRAF); _chatCvRecordLevelRAF = null; }
-    if (_chatCvPlaybackAudio) { _chatCvPlaybackAudio.pause(); _chatCvPlaybackAudio = null; }
-    _chatCvMediaRecorder = null;
-    _chatCvRecordChunks = [];
-    _chatCvRecordAnalyser = null;
-}
-
-async function startChatCvRecording() {
-    try {
-        _cleanupChatCvRecording();
-        _chatCvRecordedBlob = null;
-        _chatCvRecordChunks = [];
-        _chatCvRecordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const ctx = new AudioContext();
-        const src = ctx.createMediaStreamSource(_chatCvRecordStream);
-        _chatCvRecordAnalyser = ctx.createAnalyser();
-        _chatCvRecordAnalyser.fftSize = 256;
-        src.connect(_chatCvRecordAnalyser);
-
-        const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
-        _chatCvMediaRecorder = mime ? new MediaRecorder(_chatCvRecordStream, { mimeType: mime }) : new MediaRecorder(_chatCvRecordStream);
-        _chatCvMediaRecorder.ondataavailable = e => { if (e.data.size > 0) _chatCvRecordChunks.push(e.data); };
-        _chatCvMediaRecorder.onstop = () => {
-            _chatCvRecordedBlob = new Blob(_chatCvRecordChunks, { type: _chatCvMediaRecorder.mimeType || 'audio/webm' });
-            if (_chatCvRecordStream) { _chatCvRecordStream.getTracks().forEach(t => t.stop()); _chatCvRecordStream = null; }
-            document.getElementById('chatCv_recActive').classList.add('hidden');
-            document.getElementById('chatCv_recDone').classList.remove('hidden');
-            document.getElementById('chatCv_recDuration').textContent = ((Date.now() - _chatCvRecordStartTime) / 1000).toFixed(1) + 's';
-            _updateChatCvSubmit();
-        };
-        _chatCvMediaRecorder.start(250);
-        _chatCvRecordStartTime = Date.now();
-        document.getElementById('chatCv_recReady').classList.add('hidden');
-        document.getElementById('chatCv_recActive').classList.remove('hidden');
-        document.getElementById('chatCv_recDone').classList.add('hidden');
-        _chatCvRecordTimer = setInterval(() => {
-            const s = Math.floor((Date.now() - _chatCvRecordStartTime) / 1000);
-            document.getElementById('chatCv_recTimer').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-            if ((Date.now() - _chatCvRecordStartTime) / 1000 >= _CHAT_CV_MAX_SECS) stopChatCvRecording();
-        }, 250);
-        _animateChatCvLevel();
-    } catch (err) {
-        const errEl = document.getElementById('chatCv_error');
-        errEl.textContent = 'Microphone access denied: ' + err.message;
-        errEl.classList.remove('hidden');
-    }
-}
-
-function _animateChatCvLevel() {
-    if (!_chatCvRecordAnalyser) return;
-    const data = new Uint8Array(_chatCvRecordAnalyser.frequencyBinCount);
-    _chatCvRecordAnalyser.getByteFrequencyData(data);
-    const avg = data.reduce((a, b) => a + b, 0) / data.length;
-    const el = document.getElementById('chatCv_recLevel');
-    if (el) el.style.width = Math.min(100, (avg / 128) * 100) + '%';
-    _chatCvRecordLevelRAF = requestAnimationFrame(_animateChatCvLevel);
-}
-
-function stopChatCvRecording() {
-    if (_chatCvRecordTimer) { clearInterval(_chatCvRecordTimer); _chatCvRecordTimer = null; }
-    if (_chatCvRecordLevelRAF) { cancelAnimationFrame(_chatCvRecordLevelRAF); _chatCvRecordLevelRAF = null; }
-    if (_chatCvMediaRecorder && _chatCvMediaRecorder.state !== 'inactive') _chatCvMediaRecorder.stop();
-}
-
-function playChatCvRecording() {
-    if (!_chatCvRecordedBlob) return;
-    if (_chatCvPlaybackAudio) { _chatCvPlaybackAudio.pause(); _chatCvPlaybackAudio = null; document.getElementById('chatCv_recPlayBtn').textContent = '▶ Play'; return; }
-    _chatCvPlaybackAudio = new Audio(URL.createObjectURL(_chatCvRecordedBlob));
-    document.getElementById('chatCv_recPlayBtn').textContent = '⏹ Stop';
-    _chatCvPlaybackAudio.onended = () => { _chatCvPlaybackAudio = null; document.getElementById('chatCv_recPlayBtn').textContent = '▶ Play'; };
-    _chatCvPlaybackAudio.play();
-}
-
-function retakeChatCvRecording() {
-    _cleanupChatCvRecording();
-    _chatCvRecordedBlob = null;
-    _resetChatCvRecUI();
-    _updateChatCvSubmit();
-}
-
+// Custom voice management lives in chat-custom-voice.js.
 // 2026-10-22 selthread: select_thread / open_thread tools push ui.thread.select over the
 // events stream. View-only selectChat (never load-in-agent), highlight + scroll, then ack.
 window.addEventListener('decisionsai-event', async (event) => {
@@ -7072,9 +6373,12 @@ async function refreshPrimaryAgentActivity() {
 let primaryRosterPollInFlight = false;
 setInterval(async () => {
     if (document.visibilityState !== 'visible' || !primaryAgentData || primaryRosterPollInFlight) return;
+    if (chatWs && chatWs.readyState === WebSocket.OPEN && Number(currentChatId) === Number(primaryAgentData?.main_conversation_id)) {
+        return;
+    }
     primaryRosterPollInFlight = true;
     try { await loadChats(); } finally { primaryRosterPollInFlight = false; }
-}, 5000);
+}, 15000);
 
 function renderPrimaryAgent() {
     const card = document.getElementById('primaryAgentCard');

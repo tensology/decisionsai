@@ -181,9 +181,14 @@ export function createSidebar({ context, actions, el }) {
 
     // Background sources match the Development hot corner.
     const BACKGROUND_SOURCE_TYPES = new Set(['automation', 'incoming_proposal', 'scheduled', 'initiative', 'orchestrator', 'proactive_orchestrator']);
+    const AUTOMATION_SOURCE_TYPES = new Set(['automation', 'scheduled']);
     function isBackgroundThread(chat) {
         const source = String(chat?.development_source_type || '').toLowerCase();
         return BACKGROUND_SOURCE_TYPES.has(source) || source.includes('workflow');
+    }
+    function isAutomationThread(chat) {
+        const source = String(chat?.development_source_type || '').toLowerCase();
+        return AUTOMATION_SOURCE_TYPES.has(source);
     }
     function byNewest(a, b) {
         return String(b.modified_date || '').localeCompare(String(a.modified_date || '')) || Number(b.id) - Number(a.id);
@@ -215,7 +220,7 @@ export function createSidebar({ context, actions, el }) {
     function renderBackgroundSections() {
         const background = context.chats.filter(isBackgroundThread).sort(byNewest);
         const running = background.filter(chat => actions.threadIsProcessing?.(chat));
-        const automations = background.filter(chat => !chat.pinned);
+        const automations = context.chats.filter(chat => isAutomationThread(chat) && !chat.pinned).sort(byNewest);
         const sections = [
             ['running-automations', 'running-automations-group', running, !state.runningSectionCollapsed],
             ['automation-threads', 'automation-thread-group', automations, state.automationsExpanded]

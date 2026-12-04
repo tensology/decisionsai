@@ -386,8 +386,8 @@ export function createThreadsTranscript({ context, actions, el, token }) {
         const totalsAvailable = files.every((file) => file.line_counts_available !== false);
         const rows = files
             .map(
-                (file) => `<tr class="turn-change-row">
-            <td title="${actions.escapeHtml(file.path || '')}">${actions.escapeHtml(file.path || 'Changed file')}</td>
+                (file) => `<tr class="turn-change-row turn-change-row-clickable" data-turn-change-file="${actions.escapeHtml(file.path || '')}" role="button" tabindex="0" title="View diff for ${actions.escapeHtml(file.path || 'Changed file')}">
+            <td title="${actions.escapeHtml(file.path || '')}"><span class="turn-change-file-path">${actions.escapeHtml(file.path || 'Changed file')}</span></td>
             <td><b>${file.line_counts_available === false ? 'n/a' : `+${Number(file.additions || 0)}`}</b></td>
             <td><i>${file.line_counts_available === false ? 'n/a' : `-${Number(file.deletions || 0)}`}</i></td>
         </tr>`
@@ -908,13 +908,23 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
 
     function completedTurnActivityHtml(turn) {
         const events = Array.isArray(turn?.events) ? turn.events : [];
-        const rows = turnEventRowsHtml(events);
-        if (!rows) return '';
+        const pendingApprovals = events
+            .filter((event) => event?.metadata?.approval_request?.status === 'pending')
+            .map((event) => approvalCardHtml(event.metadata.approval_request))
+            .join('');
+        const remainingEvents = pendingApprovals
+            ? events.filter((event) => event?.metadata?.approval_request?.status !== 'pending')
+            : events;
+        const rows = turnEventRowsHtml(remainingEvents);
+        if (!rows && !pendingApprovals) return '';
         const status = String(turn?.status || '').toLowerCase();
         const failed =
             ['failed', 'cancelled'].includes(status) ||
             events.some((event) => ['tool_failed', 'turn_failed'].includes(String(event?.event_type || '').toLowerCase()));
-        return `<details class="turn-activity-disclosure turn-activity-timeline${failed ? ' failed' : ''}" data-activity-key="${actions.escapeHtml(activityKey(`turn:${turn.turn_id}`))}"><summary>${failed ? 'View activity and errors' : 'View activity'}<span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream">${rows}</div></details>`;
+        const disclosure = rows
+            ? `<details class="turn-activity-disclosure turn-activity-timeline${failed ? ' failed' : ''}" data-activity-key="${actions.escapeHtml(activityKey(`turn:${turn.turn_id}`))}"><summary>${failed ? 'View activity and errors' : 'View activity'}<span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream">${rows}</div></details>`
+            : '';
+        return `${pendingApprovals}${disclosure}`;
     }
 
     function messageHtml(message, index, latestAssistantIndex, turnActivity = null, instruction = '', durableActivityKeys = new Set(), messages = []) {

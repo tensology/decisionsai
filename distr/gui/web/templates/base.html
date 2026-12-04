@@ -31,7 +31,7 @@
             :root { --app-rem-base: 13.75px; }
         }
     </style>
-    <link rel="stylesheet" href="/static/shared/css/base.css?v=20261030-confirm-layer">
+    <link rel="stylesheet" href="/static/shared/css/base.css?v=20261204-tablet-consistency">
     <link rel="stylesheet" href="/static/shared/css/decisions_datetime.css">
     <link rel="stylesheet" href="/static/shared/css/model_popups.css">
     {% block head_styles %}{% endblock %}
@@ -157,7 +157,8 @@
           if (!href) return;
           var tabPath = href.replace(/^https?:\/\/[^/]+/, '').replace(/\/$/, '') || '/';
           var isCalendar = path === '/calendar' || path.startsWith('/calendar/') || path === '/development/calendar' || path.startsWith('/development/calendar/');
-          var isActive = path === tabPath || (tabPath === '/agents' && (path === '/agents' || path.startsWith('/agents/'))) || (tabPath === '/workflows' && (path === '/workflows' || path.startsWith('/workflows/'))) || (tabPath === '/snippets' && (path === '/snippets' || path.startsWith('/snippets/'))) || (tabPath === '/tickets' && (path === '/tickets' || path.startsWith('/tickets/'))) || (tabPath === '/docs' && (path === '/docs' || path.startsWith('/docs/'))) || ((tabPath === '/calendar' || tabPath === '/development/calendar') && isCalendar);
+          var isDevelopment = !isCalendar && (path === '/development' || path.startsWith('/development/'));
+          var isActive = path === tabPath || (tabPath === '/agents' && (path === '/agents' || path.startsWith('/agents/'))) || (tabPath === '/development' && isDevelopment) || (tabPath === '/workflows' && (path === '/workflows' || path.startsWith('/workflows/'))) || (tabPath === '/snippets' && (path === '/snippets' || path.startsWith('/snippets/'))) || (tabPath === '/tickets' && (path === '/tickets' || path.startsWith('/tickets/'))) || (tabPath === '/docs' && (path === '/docs' || path.startsWith('/docs/'))) || ((tabPath === '/calendar' || tabPath === '/development/calendar') && isCalendar);
           tab.classList.toggle('active', isActive);
         });
         // Highlight settings gear icon when on /settings

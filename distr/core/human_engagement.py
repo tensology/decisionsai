@@ -754,10 +754,19 @@ def _speakable_task(task: str) -> str:
     return clean
 
 
+_SPOKEN_UNVERIFIED_HEADER_RE = re.compile(
+    r"(?i)(?:Checks were skipped:\s*(?:no checks were required for this request,\s*and no checks ran\.?|[^.]{0,120}none applied[^.]{0,60}\.?)\s*)*"
+    r"(?:Here's what the agent reported,\s*which I haven't confirmed myself yet:\s*)?"
+)
+
+
 def _complete_spoken_result(result: str) -> str:
     """Keep only complete, speakable sentences from a clipped result summary."""
     clean = _LOG_PARENTHETICAL_RE.sub("", str(result or ""))
     clean = re.sub(r"\s+", " ", clean).strip()
+    stripped = _SPOKEN_UNVERIFIED_HEADER_RE.sub("", clean, count=1).strip()
+    if stripped:
+        clean = stripped
     truncated = bool(re.search(r"(?:\.{3,}|…)$", clean)) or not clean.endswith((".", "!", "?"))
     clean = re.sub(r"[\s.…]+$", "", clean).strip()
     if not clean:

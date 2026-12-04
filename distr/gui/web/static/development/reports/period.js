@@ -41,7 +41,7 @@ export function formatHours(seconds) {
 
 export function formatMoney(value) {
     const n = Number(value);
-    if (!Number.isFinite(n)) return 'Unknown';
+    if (!Number.isFinite(n)) return '-';
     const abs = Math.abs(n);
     if (abs !== 0 && abs < 0.01) return `$${n.toFixed(4)}`;
     return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
@@ -102,7 +102,7 @@ export function firstStartStamp(project, blocks) {
 }
 
 export function firstStartText(info) {
-    if (!info?.stamp) return 'Not in this response';
+    if (!info?.stamp) return '-';
     const when = formatSast(info.stamp);
     if (info.kind === 'returned') return `${when} (earliest returned start; may be period-clipped)`;
     return `${when} (earliest contributing block in this period; not the project's first-ever start)`;
@@ -136,9 +136,9 @@ const WORK_TYPES = [
 ];
 
 function sourceText(source) {
-    if (!source) return 'Not in this response';
+    if (!source) return '-';
     if (source.state === 'data') return formatHours(source.seconds);
-    return STATE_WORD[source.state] || source.state || 'Not in this response';
+    return STATE_WORD[source.state] || source.state || '-';
 }
 
 // Work-record types only. Harness rows (Pi, Codex, Cursor, Claude, executions) stay separate.
@@ -146,7 +146,7 @@ export function workTypeRows(sources) {
     const byKey = new Map((sources || []).map((source) => [source.source, source]));
     return WORK_TYPES.map((group) => {
         const found = group.keys.map((key) => byKey.get(key)).filter(Boolean);
-        if (!found.length) return { label: group.label, text: 'Not in this response' };
+        if (!found.length) return { label: group.label, text: '-' };
         const withData = found.filter((source) => source.state === 'data');
         if (withData.length) {
             const seconds = withData.reduce((sum, source) => sum + Number(source.seconds || 0), 0);
@@ -458,7 +458,7 @@ export function selectReportProjects(data, selected) {
 }
 
 export function formatSlice(seconds) {
-    if (seconds == null || !Number.isFinite(Number(seconds))) return 'Unknown';
+    if (seconds == null || !Number.isFinite(Number(seconds))) return '-';
     const value = Math.max(0, Math.round(Number(seconds)));
     if (value < 60) return `${value}s`;
     return formatHours(value);
@@ -506,7 +506,7 @@ export function displayWorkTitle(block) {
         || /DECISIONS DEVELOPMENT THREAD/i.test(description)
         || /^Work as the active IDE coding agent/i.test(description)
         || /^Pi via Decisions\b/i.test(description);
-    const shown = simplifyWorkTitle(block) && generic ? (source || 'Unknown') : (description || source || 'Unknown');
+    const shown = simplifyWorkTitle(block) && generic ? (source || 'Needs description') : (description || source || 'Needs description');
     return { shown, original: title || source || '' };
 }
 
@@ -837,8 +837,8 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
         const totals = data.totals || {};
         const p = data.period || {};
         const recorded = recordedTotal(data);
-        const globalText = figures.globalClock == null ? 'Not in this response' : formatHours(figures.globalClock);
-        const recordedText = recorded == null ? 'Not in this response' : formatHours(recorded);
+        const globalText = figures.globalClock == null ? '-' : formatHours(figures.globalClock);
+        const recordedText = recorded == null ? '-' : formatHours(recorded);
         const quiet = [
             totals.active_days == null ? '' : `${Number(totals.active_days)} active days`,
             totals.projects == null ? '' : `${Number(totals.projects)} projects`,
@@ -862,7 +862,7 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
         const scope = data.project_ids?.length ? 'Selected projects' : 'All projects';
         const partial = Boolean(costs.partial || costs.truncated);
         const total = partial ? partialAmount(costs.total_cost_usd, true) : formatMoney(costs.total_cost_usd);
-        const rows = (costs.by_project || []).map((row) => `<tr>${td('Project', esc(row.name || 'Unknown'))}${td(`Cost (${scope})`, esc(partialAmount(row.cost_usd, partial)))}${td('Ledger rows', String(row.entries ?? ''))}</tr>`).join('');
+        const rows = (costs.by_project || []).map((row) => `<tr>${td('Project', esc(row.name || 'Unassigned'))}${td(`Cost (${scope})`, esc(partialAmount(row.cost_usd, partial)))}${td('Entries', String(row.entries ?? ''))}</tr>`).join('');
         const table = rows
             ? `<div class="reports-table-scroll"><table><thead><tr><th scope="col">Project</th><th scope="col">Cost (${esc(scope)})</th><th scope="col">Ledger rows</th></tr></thead><tbody>${rows}</tbody></table></div>`
             : '';
@@ -882,11 +882,11 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             const recorded = recordedSeconds(row, data.blocks);
             const start = firstStartText(firstStartStamp(row, data.blocks));
             const costCell = showCost ? td(`Cost (${scope})`, esc(projectCostText(data, row.project_id))) : '';
-            return `<tr>${td('Project', esc(row.name || 'Unknown'))}${costCell}${td('Project clock', esc(formatHours(row.seconds)))}${td('Recorded time', recorded == null ? 'Not in this response' : esc(formatHours(recorded)))}${td('Earliest block start', esc(start))}${td('Active days', String(Number(row.days || 0)))}</tr>`;
+            return `<tr>${td('Project', esc(row.name || 'Unassigned'))}${costCell}${td('Billable time', esc(formatHours(row.seconds)))}${td('Total logged', recorded == null ? '-' : esc(formatHours(recorded)))}${td('First entry', esc(start))}${td('Active days', String(Number(row.days || 0)))}</tr>`;
         }).join('');
         const costHead = showCost ? `<th scope="col">Cost (${esc(scope)})</th>` : '';
         return `<section class="reports-card"><h3>Projects</h3>
-            <div class="reports-table-scroll"><table><thead><tr><th scope="col">Project</th>${costHead}<th scope="col">Project clock</th><th scope="col">Recorded time</th><th scope="col">Earliest block start</th><th scope="col">Active days</th></tr></thead><tbody>${body}</tbody></table></div>
+            <div class="reports-table-scroll"><table><thead><tr><th scope="col">Project</th>${costHead}<th scope="col">Billable time</th><th scope="col">Total logged</th><th scope="col">First entry</th><th scope="col">Active days</th></tr></thead><tbody>${body}</tbody></table></div>
             <p class="reports-note">Project clock merges overlaps inside that project only. Recorded time adds every block in this period, not all-time activity. Earliest block start is the earliest start among blocks that contribute to this period. It is not the project's first-ever start. A value marked "earliest returned start" may be period-clipped.</p>
         </section>`;
     }
@@ -929,7 +929,10 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             <div class="reports-pie">${chart}
             <hr class="reports-pie-rule">
             <ul id="reports-project-legend">${legend}</ul></div>
-            <button type="button" class="reports-manage-projects reports-select-button" data-manage-projects aria-expanded="${managingProjects}" aria-controls="reports-project-legend">Manage</button>`;
+            <div class="reports-pie-footer">
+                <button type="button" class="reports-tab reports-build-inline" data-reports-build-inline>Build report</button>
+                <button type="button" class="reports-manage-projects reports-select-button" data-manage-projects aria-expanded="${managingProjects}" aria-controls="reports-project-legend">Manage</button>
+            </div>`;
     }
 
     function calendarHtml(data) {
@@ -982,7 +985,7 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             ${b.calendar_draft_id ? '<p class="reports-detail-note">Saves as non-billable time.</p>' : ''}
             <p class="reports-calendar-error" role="alert" hidden></p>
             <div class="reports-calendar-actions">
-                <button type="submit" class="primary-button">Save to Tensology</button>
+                <button type="submit" class="primary-button">Save</button>
                 <button type="button" class="secondary-button reports-calendar-delete" data-calendar-delete="${esc(b.id)}">${b.calendar_draft_id ? 'Delete draft' : 'Delete entry'}</button>
             </div>
             <div class="reports-calendar-confirm" data-calendar-confirm hidden>
@@ -1045,7 +1048,6 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             <p class="reports-detail-meta">${meta.join('')}</p>
             ${editor}
             ${assign}
-            <dl class="reports-detail-facts">${facts.map(([k, v]) => `<div${k === 'Reference' ? ' class="reports-detail-reference"' : ''}><dt>${esc(k)}</dt><dd${k === 'Reference' ? ' class="reports-detail-ref"' : ''}>${esc(String(v == null ? '' : v))}</dd></div>`).join('')}</dl>
             ${sourceThread}
             ${descriptionAsOf}
             ${note}
@@ -1213,14 +1215,16 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             if (bar.overflow) label = `+${bar.overflowCount}`;
             else if (height >= 22 && bar.name) {
                 label = `<b>${esc(bar.name)}</b>`;
-                if (height >= 36 && descriptions.length) {
-                    label += descriptions.map((description) => `<span>${esc(description)}</span>`).join('');
+                const uniqueDescs = [...new Set(descriptions.map((d) => String(d || '').trim()).filter(Boolean))];
+                if (height >= 36 && uniqueDescs.length) {
+                    label += uniqueDescs.map((description) => `<span>${esc(description)}</span>`).join('');
                 }
             }
             const cls = bar.overflow ? 'reports-block is-overflow' : 'reports-block';
             const ids = (bar.items || []).map((item) => item.id).filter((id) => id != null);
             const interactive = ids.length ? ` class="${cls} is-interactive" data-block-ids="${esc(ids.join(','))}" role="button" aria-label="${esc(tip.replaceAll('\n', ' '))}" tabindex="0"` : ` class="${cls}"`;
-            return `<div${interactive} style="top:${top}px;height:${height}px;left:calc(${bar.leftPct}% + 2px);width:calc(${bar.widthPct}% - 4px);--c:${projectColor(bar.projectId)}" title="${esc(tip)}">${label}</div>`;
+            const resizeHandle = ids.length ? `<span class="reports-block-resize" data-block-resize="${esc(ids[0])}" title="Drag to resize"></span>` : '';
+            return `<div${interactive} style="top:${top}px;height:${height}px;left:calc(${bar.leftPct}% + 2px);width:calc(${bar.widthPct}% - 4px);--c:${projectColor(bar.projectId)}" title="${esc(tip)}">${label}${resizeHandle}</div>`;
         }).join('');
     }
 
@@ -1262,7 +1266,7 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             if (!groups.has(b.project_id)) groups.set(b.project_id, { name, rows: [] });
             groups.get(b.project_id).rows.push(`<li><button type="button" class="reports-day-item" data-block-id="${esc(b.id)}" title="${esc(full)}">
                 <span class="reports-day-time"><time>${esc(slice.range)}</time><small>${esc(formatSlice(slice.seconds))}</small></span>
-                <span class="reports-day-copy">${esc(titles.shown || 'Unknown')}${timing ? `<small>${esc(timing)}</small>` : ''}${b.calendar_draft_id ? '<small>In progress</small>' : ''}</span>
+                <span class="reports-day-copy">${esc(titles.shown || 'Needs description')}${timing ? `<small>${esc(timing)}</small>` : ''}${b.calendar_draft_id ? '<small>In progress</small>' : ''}</span>
             </button></li>`);
         }
         return groups.size ? [...groups.values()].map(({ name, rows }) => `<section class="reports-day-project">
@@ -1270,7 +1274,133 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
         </section>`).join('') : '<p class="reports-muted">No reviewed work blocks on this day. Short or uncertain activity remains in History.</p>';
     }
 
+    function applyHourZoom(direction) {
+        if (!direction) return;
+        if (state.calView === 'week') state.weekHourPx = stepHourZoom(state.weekHourPx, direction);
+        else if (state.calView === 'day') state.hourPx = stepHourZoom(state.hourPx, direction);
+        else return;
+        savePrefs();
+        render();
+    }
+
+    let zoomListenersBound = false;
+    function bindCalendarZoomShortcuts() {
+        if (zoomListenersBound) return;
+        zoomListenersBound = true;
+        document.addEventListener('pointerdown', (event) => {
+            const resizeEl = event.target?.closest?.('[data-block-resize]');
+            const blockEl = resizeEl ? resizeEl.closest('.reports-block') : event.target?.closest?.('.reports-block.is-interactive');
+            if (!blockEl || event.button !== 0) return;
+            const blockId = resizeEl?.dataset.blockResize || (blockEl.dataset.blockIds || '').split(',')[0];
+            const block = state.data?.blocks?.find((item) => String(item.id) === String(blockId));
+            if (!block || !block.entry_start || !block.entry_end) return;
+
+            const isResize = Boolean(resizeEl);
+            const hourPx = state.calView === 'week' ? state.weekHourPx : state.hourPx;
+            const startY = event.clientY;
+            const origTop = parseFloat(blockEl.style.top || '0');
+            const origHeight = parseFloat(blockEl.style.height || '20');
+            let moved = false;
+
+            const onMove = (moveEvent) => {
+                const dy = moveEvent.clientY - startY;
+                if (Math.abs(dy) < 4 && !moved) return;
+                moved = true;
+                const snapPx = hourPx / 4; // 15-minute snap
+                const snappedDy = Math.round(dy / snapPx) * snapPx;
+                if (isResize) {
+                    blockEl.style.height = `${Math.max(snapPx, origHeight + snappedDy)}px`;
+                } else {
+                    blockEl.style.top = `${Math.max(0, origTop + snappedDy)}px`;
+                }
+            };
+            const onUp = async (upEvent) => {
+                document.removeEventListener('pointermove', onMove);
+                document.removeEventListener('pointerup', onUp);
+                if (!moved) return;
+                const dy = upEvent.clientY - startY;
+                const deltaMins = Math.round(((dy / hourPx) * 60) / 15) * 15;
+                if (!deltaMins) return;
+                const startDate = new Date(block.entry_start);
+                const endDate = new Date(block.entry_end);
+                if (isResize) {
+                    endDate.setMinutes(endDate.getMinutes() + deltaMins);
+                    if (endDate <= startDate) endDate.setTime(startDate.getTime() + 15 * 60000);
+                } else {
+                    startDate.setMinutes(startDate.getMinutes() + deltaMins);
+                    endDate.setMinutes(endDate.getMinutes() + deltaMins);
+                }
+                try {
+                    await api('/workflows/studio/reports/calendar-entry', {
+                        method: 'POST',
+                        body: {
+                            entry_id: block.calendar_event_id || null,
+                            draft_id: block.calendar_draft_id || null,
+                            version: block.calendar_version || null,
+                            original_start: block.entry_start,
+                            original_end: block.entry_end,
+                            title: block.title || 'Work entry',
+                            start_at: startDate.toISOString(),
+                            end_at: endDate.toISOString(),
+                            project_id: block.project_id || null,
+                        },
+                    });
+                    await load({ calendarOnly: true });
+                } catch (_) {
+                    render();
+                }
+            };
+            document.addEventListener('pointermove', onMove);
+            document.addEventListener('pointerup', onUp);
+        });
+        document.getElementById('reports-sync-tensology')?.addEventListener('click', async (event) => {
+            const btn = event.currentTarget;
+            if (btn.disabled) return;
+            btn.disabled = true;
+            btn.textContent = 'Syncing...';
+            try {
+                if ('caches' in window) {
+                    const keys = await caches.keys().catch(() => []);
+                    await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
+                }
+                const params = new URLSearchParams();
+                if (state.period?.start) params.set('start', state.period.start);
+                if (state.period?.end) params.set('end', state.period.end);
+                params.set('calendar_only', 'true');
+                params.set('force_refresh', 'true');
+                const fresh = await api(`/workflows/studio/reports/period?${params.toString()}`);
+                if (fresh) {
+                    state.data = fresh;
+                    render();
+                } else {
+                    await load({ calendarOnly: true });
+                }
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Sync';
+            }
+        });
+        document.addEventListener('wheel', (event) => {
+            if (!event.ctrlKey && !event.metaKey) return;
+            if (!event.target?.closest?.('.reports-timegrid')) return;
+            event.preventDefault();
+            applyHourZoom(event.deltaY < 0 ? 1 : -1);
+        }, { passive: false });
+        document.addEventListener('keydown', (event) => {
+            if (event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
+            if (!document.querySelector('.reports-timegrid')) return;
+            if (event.key === '+' || event.key === '=' || (event.ctrlKey && event.key === '+')) {
+                event.preventDefault();
+                applyHourZoom(1);
+            } else if (event.key === '-' || event.key === '_' || (event.ctrlKey && event.key === '-')) {
+                event.preventDefault();
+                applyHourZoom(-1);
+            }
+        });
+    }
+
     function zoomHtml(level) {
+        bindCalendarZoomShortcuts();
         const index = HOUR_ZOOM_LEVELS.indexOf(level);
         const atMin = index <= 0;
         const atMax = index === HOUR_ZOOM_LEVELS.length - 1;
@@ -1327,6 +1457,10 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             closeBlockDetail();
             return;
         }
+        if (event.target.closest('[data-reports-build-inline]')) {
+            document.getElementById('reports-build')?.click();
+            return;
+        }
         const blockEl = event.target.closest('[data-block-ids],[data-block-id]');
         if (blockEl) {
             openBlockDetail(blockEl.dataset.blockIds ? blockEl.dataset.blockIds.split(',') : [blockEl.dataset.blockId], blockEl);
@@ -1335,11 +1469,7 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
         const zoom = event.target.closest('[data-hour-zoom]');
         if (zoom) {
             if (zoom.disabled) return;
-            const direction = Number(zoom.dataset.hourZoom);
-            if (state.calView === 'week') state.weekHourPx = stepHourZoom(state.weekHourPx, direction);
-            else state.hourPx = stepHourZoom(state.hourPx, direction);
-            savePrefs();
-            render();
+            applyHourZoom(Number(zoom.dataset.hourZoom));
             return;
         }
         if (event.target.closest('[data-show-nonbillable]')) {
@@ -1390,6 +1520,10 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             return;
         }
         if (event.key !== 'Enter' && event.key !== ' ') return;
+        if (event.target.closest('[data-reports-build-inline]')) {
+            document.getElementById('reports-build')?.click();
+            return;
+        }
         const blockEl = event.target.closest('[data-block-ids],[data-block-id]');
         if (!blockEl) return;
         event.preventDefault();
@@ -1417,12 +1551,19 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
         confirmButton.textContent = 'Deleting…';
         errorLine.hidden = true;
         try {
+            const deleteTicket = Boolean(
+                block.ticket_id &&
+                (form.querySelector('[data-calendar-delete-ticket]')?.checked ||
+                 window.confirm(`Also delete the linked ticket (#${block.ticket_id})?`))
+            );
             await api('/workflows/studio/reports/calendar-entry/delete', { method: 'POST', body: {
                 entry_id: block.calendar_event_id || null,
                 draft_id: block.calendar_draft_id || null,
                 version: block.calendar_version || null,
                 original_start: block.entry_start,
                 original_end: block.entry_end,
+                delete_ticket: deleteTicket,
+                ticket_id: block.ticket_id || null,
             }});
             closeBlockDetail();
             await load({ calendarOnly: true });

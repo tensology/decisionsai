@@ -430,6 +430,13 @@ def deactivate_project(project_id: int) -> Dict[str, Any]:
 
         project.in_use = False
         project.modified_date = datetime.utcnow()
+        from sqlalchemy import or_
+        from distr.core.db.kanban import KanbanBoard
+
+        board_filters = [KanbanBoard.default_project_id == project_id]
+        if getattr(project, "kanban_board_id", None) is not None:
+            board_filters.append(KanbanBoard.id == int(project.kanban_board_id))
+        session.query(KanbanBoard).filter(or_(*board_filters)).update({"in_use": False}, synchronize_session=False)
         session.commit()
 
         # Clear from memory

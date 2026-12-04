@@ -617,6 +617,49 @@ def register_routes(router, templates):
             "stopped": result.stopped,
         })
 
+    @router.post("/projects/{project_id}/startup-terminals/restart")
+    async def restart_project_startup_terminals_api(project_id: int, request: Request):
+        """Restart all startup terminals for a project and speak a short confirmation."""
+        from distr.core.project_startup_terminals import restart_project_startup_terminals_async
+        from distr.core.terminal import get_startup_sessions_for_project
+
+        body = {}
+        if request.headers.get("content-type", "").startswith("application/json"):
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+        commands = body.get("commands")
+        if isinstance(commands, list):
+            commands = [str(command).strip() for command in commands if str(command).strip()]
+        else:
+            commands = None
+        startup_instructions = body.get("startup_instructions")
+        if startup_instructions is not None:
+            startup_instructions = str(startup_instructions)
+        start_time_tracker = body.get("start_time_tracker") if "start_time_tracker" in body else None
+        if start_time_tracker is not None:
+            start_time_tracker = bool(start_time_tracker)
+
+        result = await restart_project_startup_terminals_async(
+            project_id,
+            commands=commands,
+            announce=True,
+            startup_instructions=startup_instructions,
+            start_time_tracker=start_time_tracker,
+        )
+        sessions = _attach_process_usage(get_startup_sessions_for_project(project_id, purpose="startup"))
+        return JSONResponse({
+            "success": result.success,
+            "message": result.message,
+            "speak_message": result.speak_message,
+            "action": result.action,
+            "stopped": result.stopped,
+            "started": result.started,
+            "failed": result.failed,
+            "sessions": sessions,
+        })
+
     @router.get("/projects/{project_id}/shell-terminal")
     async def get_project_shell_terminal(project_id: int):
         """Return alive interactive shell terminal sessions for this project."""
@@ -1298,6 +1341,9 @@ def register_routes(router, templates):
         if action == "start":
             from distr.core.project_startup_terminals import start_project_startup_terminals_async
             result = await start_project_startup_terminals_async(project_id, announce=False)
+        elif action == "restart":
+            from distr.core.project_startup_terminals import restart_project_startup_terminals_async
+            result = await restart_project_startup_terminals_async(project_id, announce=False)
         else:
             from distr.core.project_startup_terminals import stop_project_startup_terminals
             result = await asyncio.to_thread(stop_project_startup_terminals, project_id, announce=False)
@@ -1312,3 +1358,7 @@ def register_routes(router, templates):
     @router.post("/threads/{thread_id}/terminal/stop")
     async def stop_thread_terminal(thread_id: int):
         return await _thread_terminal_action(thread_id, "stop")
+
+    @router.post("/threads/{thread_id}/terminal/restart")
+    async def restart_thread_terminal(thread_id: int):
+        return await _thread_terminal_action(thread_id, "restart")

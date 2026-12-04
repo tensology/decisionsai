@@ -3,10 +3,13 @@
 ## Flow map (default)
 
 ```
-List ──[Add X]──▶ Form (modal/drawer/page) ──[Save X]──▶ List, new row highlighted, toast "X added"
-List ──row name──▶ Detail ──[Edit]──▶ same Form prefilled ──[Save changes]──▶ Detail updated, toast "X updated"
-List/Detail ──[Delete]──▶ Confirm dialog ──[Delete X]──▶ List without row, toast "X deleted" (+Undo if soft)
+List (Read page) ──[Add X]──▶ Add page (dedicated route) ──[Save X]──▶ List, new row highlighted, snackbar "X added"
+List (Read page) ──[Edit]───▶ Edit page (dedicated route, prefilled) ──[Save changes]──▶ List/Detail updated, snackbar "X updated"
+List/Detail ───────[Delete]─▶ Confirm pop-up dialog ──[Delete X]──▶ Row removed, snackbar "X deleted" (+Undo if soft)
 ```
+
+- **Strict page separation (Paul's standard)**: CRUD screens use dedicated, scoped pages: a Read/List table page, its own dedicated Add page, and its own dedicated Edit page. Never mash list, add, and edit into one cramped screen or default to modals/drawers for primary CRUD forms unless explicitly requested.
+- **Standard UI polish (mandatory, no slop)**: Every interactive flow includes inline button spinners while saving, clean skeleton/loading states (no giant preloaders), top-center snackbars on save/update/delete, confirmation pop-ups for delete, and subtle purposeful transitions/row highlights.
 
 Write this map (adapted) before coding; count clicks for the main task and remove any that aren't needed.
 

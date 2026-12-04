@@ -497,8 +497,8 @@
 }
 
 @media (max-width: 1023px) {
-    .chat-background-avatar { width: min(160px, 38%); right: 12px; bottom: 12px; opacity: 0.55; }
-    .chat-background-avatar:has(.oracle) { width: min(84px, 22%); }
+    .chat-background-avatar { width: min(120px, 26%); right: 16px; bottom: 10px; opacity: 0.24; }
+    .chat-background-avatar:has(.oracle) { width: min(68px, 16%); opacity: 0.24; }
 }
 
 /* Empty State */
@@ -2600,18 +2600,17 @@
     border-color: rgba(255, 255, 255, 0.16);
 }
 
-@media (max-width: 960px) {
+@media (min-width: 760px) and (max-width: 1023px) {
     .chat-shell {
         padding: 1rem;
     }
-    .chat-shell .app-container {
-        flex-direction: column;
-    }
     .chat-shell .sidebar {
-        width: 100%;
-        min-width: 0;
-        max-height: 38vh;
+        width: 240px;
+        min-width: 220px;
     }
+}
+
+@media (max-width: 960px) {
     .chat-settings-header-row {
         flex-wrap: wrap;
         gap: 8px;
@@ -2628,6 +2627,20 @@
     #headerVoiceGroup {
         max-width: none;
         flex: 1 1 11rem;
+    }
+}
+
+@media (max-width: 759px) {
+    .chat-shell {
+        padding: 0.75rem;
+    }
+    .chat-shell .app-container {
+        flex-direction: column;
+    }
+    .chat-shell .sidebar {
+        width: 100%;
+        min-width: 0;
+        max-height: 38vh;
     }
 }
 

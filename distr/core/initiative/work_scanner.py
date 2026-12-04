@@ -555,11 +555,32 @@ def _scan_whatsapp(scan: dict[str, Any]) -> None:
         )
 
         links = session.query(WhatsAppPhoneLink).all()
-        link_by_phone = {
-            (link.phone_number or "").strip(): link
-            for link in links
-            if (link.phone_number or "").strip()
-        }
+        from distr.core.kanban.whatsapp_jid import is_whatsapp_group_jid, whatsapp_jid_match_keys
+        try:
+            from distr.core.incoming.whatsapp_links import whatsapp_alias_pairs, whatsapp_conversation_aliases
+            alias_pairs = whatsapp_alias_pairs(session)
+            aliases = whatsapp_conversation_aliases(
+                [
+                    {"source": "whatsapp", "source_thread_id": getattr(l, "phone_jid", None), "projects": []}
+                    for l in links
+                    if getattr(l, "phone_jid", None)
+                ],
+                alias_pairs=alias_pairs,
+            )
+        except Exception:
+            aliases = {}
+        link_by_key: dict[str, list[WhatsAppPhoneLink]] = {}
+        for link in links:
+            link_jid = getattr(link, "phone_jid", None)
+            link_phone = getattr(link, "phone_number", None)
+            keys = set(whatsapp_jid_match_keys(link_jid, link_phone))
+            if link_jid:
+                keys.update(aliases.get(link_jid, ()))
+            if (link_phone or "").strip():
+                keys.add((link_phone or "").strip())
+            for key in keys:
+                if key:
+                    link_by_key.setdefault(key, []).append(link)
         board_meta: dict[int, dict[str, Any]] = {}
         for link in links:
             if not link.board_id or link.board_id in board_meta:
@@ -588,7 +609,20 @@ def _scan_whatsapp(scan: dict[str, Any]) -> None:
             if not text and row.media_type:
                 text = f"[{row.media_type} message]"
             phone = row.jid_phone or (row.jid or "").split("@")[0] or "unknown"
-            link = link_by_phone.get(phone)
+            is_group = str(getattr(row, "chat_type", "") or "").lower() == "group" or is_whatsapp_group_jid(row.jid)
+            row_keys = set(whatsapp_jid_match_keys(row.jid, row.jid_phone))
+            row_keys.add(phone)
+            candidates = []
+            for key in row_keys:
+                if key:
+                    candidates.extend(link_by_key.get(key, ()))
+            # Prefer a link whose group/private kind matches and whose board is active.
+            matching_links = [
+                cand for cand in candidates
+                if (not getattr(cand, "phone_jid", None) or is_whatsapp_group_jid(getattr(cand, "phone_jid", None)) == is_group)
+                and cand.board_id in board_meta
+            ]
+            link = matching_links[0] if matching_links else None
             linked_board = board_meta.get(link.board_id) if link else None
             linked_whatsapp_enabled = bool(linked_board)
             if not linked_whatsapp_enabled:
@@ -659,8 +693,7 @@ def _scan_whatsapp(scan: dict[str, Any]) -> None:
             ),
             reverse=True,
         )
-        if grouped_candidates:
-            chosen = grouped_candidates[0]
+        for chosen in grouped_candidates[:5]:
             count = len(chosen["message_ids"])
             board_name = chosen.get("linked_board_name") or ""
             project_name = chosen.get("linked_project_name") or ""
@@ -798,21 +831,23 @@ def _scan_email_uncached(scan: dict[str, Any]) -> None:
     )
 
     messages: list[dict[str, Any]] = []
-    sources_tried: list[str] = []
 
     mailshot_rows = fetch_mailshot_intake_messages(jira_only=False, max_pages=3, hydrate=True)
-    if mailshot_rows:
-        sources_tried.append("mailshot")
-        messages.extend(mailshot_rows)
-    else:
-        # Distinguish "empty inbox" from "not configured" only loosely; caller
-        # still gets jira proposals from whatever we could read.
-        sources_tried.append("mailshot")
+    for row in mailshot_rows or []:
+        if isinstance(row, dict):
+            tagged = dict(row)
+            tagged.setdefault("source", "mailshot")
+            messages.append(tagged)
 
-    gmail_rows = fetch_gmail_intake_messages(max_results=20)
-    if gmail_rows:
-        sources_tried.append("gmail")
-        messages.extend(gmail_rows)
+    try:
+        gmail_rows = fetch_gmail_intake_messages(max_results=20, jira_only=False)
+    except TypeError:
+        gmail_rows = fetch_gmail_intake_messages(max_results=20)
+    for row in gmail_rows or []:
+        if isinstance(row, dict):
+            tagged = dict(row)
+            tagged.setdefault("source", "gmail")
+            messages.append(tagged)
 
     if not messages:
         if not _gmail_connected() and not _tensology_mail_configured():
@@ -860,7 +895,7 @@ def _scan_email_uncached(scan: dict[str, Any]) -> None:
             "labels": msg.get("labels") or [],
             "work_related": _looks_work_related(combined),
             "body": str(msg.get("body") or "")[:2000],
-            "source": msg.get("source") or ("mailshot" if "mailshot" in sources_tried else "gmail"),
+            "source": msg.get("source") or "email",
             "attachments": attachments,
         }
         link = resolve_email_link(item["from"])
@@ -880,42 +915,41 @@ def _scan_email_uncached(scan: dict[str, Any]) -> None:
 
     scan["messages"]["email"] = email_candidates
     if work_like:
-        chosen = work_like[0]
-        related = [
-            row for row in work_like
-            if row.get("linked_board_id") == chosen.get("linked_board_id")
-            and (
-                (chosen.get("thread_id") and row.get("thread_id") == chosen.get("thread_id"))
-                or row.get("sender_email") == chosen.get("sender_email")
-            )
-        ][:8]
-        scan["proposals"].append({
-            "action_type": "message_triage",
-            "description": (
-                f"{len(related)} linked email message(s) from {chosen['sender_email']} look work-related "
-                f"for project '{chosen['linked_project_name']}' on board '{chosen['linked_board_name']}'."
-            ),
-            "payload": {
-                "source": "email",
-                "approval_flow": "linked_intake_create_execute",
-                "message_ids": [m["id"] for m in related if m.get("id")],
-                "thread_ids": [m["thread_id"] for m in related if m.get("thread_id")],
-                "messages": related,
-                "sender_email": chosen["sender_email"],
-                "linked_board_id": chosen["linked_board_id"],
-                "linked_project_id": chosen["linked_project_id"],
-                "linked_board_name": chosen["linked_board_name"],
-                "linked_project_name": chosen["linked_project_name"],
-                "notification_format": "text",
-                "confidence": 0.66,
-                "risk_level": "medium",
-            },
-            "telegram_message": (
-                f"Linked email work arrived from {chosen['sender_email']} for "
-                f"{chosen['linked_project_name']}. Do you want me to compact it into one ticket "
-                "and execute it end to end?"
-            ),
-        })
+        grouped_email: dict[tuple[Any, str], list[dict[str, Any]]] = {}
+        for row in work_like:
+            key = (row.get("linked_board_id"), str(row.get("thread_id") or row.get("sender_email") or ""))
+            grouped_email.setdefault(key, []).append(row)
+        for related_all in list(grouped_email.values())[:5]:
+            chosen = related_all[0]
+            related = related_all[:8]
+            scan["proposals"].append({
+                "action_type": "message_triage",
+                "description": (
+                    f"{len(related)} linked email message(s) from {chosen['sender_email']} look work-related "
+                    f"for project '{chosen['linked_project_name']}' on board '{chosen['linked_board_name']}'."
+                ),
+                "payload": {
+                    "source": "email",
+                    "channel": chosen.get("source") or "email",
+                    "approval_flow": "linked_intake_create_execute",
+                    "message_ids": [m["id"] for m in related if m.get("id")],
+                    "thread_ids": [m["thread_id"] for m in related if m.get("thread_id")],
+                    "messages": related,
+                    "sender_email": chosen["sender_email"],
+                    "linked_board_id": chosen["linked_board_id"],
+                    "linked_project_id": chosen["linked_project_id"],
+                    "linked_board_name": chosen["linked_board_name"],
+                    "linked_project_name": chosen["linked_project_name"],
+                    "notification_format": "text",
+                    "confidence": 0.66,
+                    "risk_level": "medium",
+                },
+                "telegram_message": (
+                    f"Linked email work arrived from {chosen['sender_email']} for "
+                    f"{chosen['linked_project_name']}. Do you want me to compact it into one ticket "
+                    "and execute it end to end?"
+                ),
+            })
 
 
 def _scan_advanced_work_connectors(scan: dict[str, Any], settings: dict[str, Any]) -> None:

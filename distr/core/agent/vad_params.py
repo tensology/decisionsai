@@ -4,6 +4,7 @@ from __future__ import annotations
 from .constants import (
     VAD_CONFIDENCE_MIN, VAD_CONFIDENCE_MAX, VAD_START_SECS,
     HANDS_FREE_VAD_CONFIDENCE_MIN, HANDS_FREE_VAD_START_SECS, HANDS_FREE_VAD_MIN_VOLUME,
+    HANDS_FREE_VAD_STOP_SECS,
 )
 
 
@@ -20,6 +21,7 @@ def vad_param_values(threshold, *, hands_free: bool) -> dict:
     return {
         "confidence": max(confidence, HANDS_FREE_VAD_CONFIDENCE_MIN),
         "start_secs": HANDS_FREE_VAD_START_SECS,
+        "stop_secs": HANDS_FREE_VAD_STOP_SECS,
         "min_volume": HANDS_FREE_VAD_MIN_VOLUME,
     }
 

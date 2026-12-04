@@ -268,6 +268,56 @@ def test_openai_initial_stream_is_supervised_before_any_tool_round(monkeypatch, 
     assert cancelled == ([] if cancel_flag else [True])
 
 
+@pytest.mark.parametrize("origin, superseded", [("remote", False), ("remote", True), ("telegram", False)])
+def test_openai_watchdog_notifies_only_the_active_remote_request(monkeypatch, origin, superseded):
+    from queue import Queue
+
+    from distr.core.agent.services.llm.mixins.telegram import TelegramMixin
+    from distr.core.agent.services.llm.openai_compat import OpenAICompatibleLLMService
+
+    stops = []
+    monkeypatch.setattr(
+        "distr.core.workflow.run_limits.run_limits_for_chat", lambda _: RunLimits(.02, 40, 1800)
+    )
+    monkeypatch.setattr(
+        "distr.core.agent.loop_guard.record_provider_stop", lambda chat, report: stops.append(report)
+    )
+
+    async def ignore(*args):
+        pass
+
+    async def consume(*args):
+        try:
+            await asyncio.sleep(5)
+        finally:
+            if superseded:
+                service._response_generation += 1
+                service._external_request_id = "newer-request"
+
+    service = SimpleNamespace(
+        SERVICE_NAME="Synthetic", _response_generation=1, _speaker_enabled=False,
+        event_queue=Queue(), _messages=[{"role": "user", "content": "Find the synthetic file"}],
+        _is_telegram_request=True, _external_surface=origin, _external_request_id="original-request",
+        _propagate_telegram_flags=lambda: None, _refresh_system_prompt_for_generation=ignore,
+        _check_fast_actions=lambda: None, _push_pipeline_frame=ignore,
+        _resolve_stream_chat_id=lambda: None, _prepare_api_messages=list,
+        _tools_list_for_message=lambda message: [], _iter_stream_with_retry=lambda *args: object(),
+        _consume_stream=consume, _cleanup_generation=lambda *args: False,
+        _voice_delivery_provider_for_event=lambda: None,
+    )
+    service._emit_telegram_response = TelegramMixin._emit_telegram_response.__get__(service)
+    asyncio.run(OpenAICompatibleLLMService._generate_response(service))
+    assert [stop["run_status"] for stop in stops] == ["stale"]
+    remote_replies = [data for event, data in service.event_queue.queue if event == "send_to_telegram"]
+    if origin == "remote" and not superseded:
+        assert len(remote_replies) == 1
+        assert remote_replies[0]["origin_request_id"] == "original-request"
+        assert "stopped before I could verify a result" in remote_replies[0]["text"]
+        assert not remote_replies[0]["is_done"]
+    else:
+        assert remote_replies == []
+
+
 @pytest.mark.parametrize("stage", ["chat", "stream", "cancel_flag"])
 def test_ollama_initial_followup_is_supervised_before_stream_completion(monkeypatch, stage):
     from distr.core.agent.services.llm.mixins.ollama_response import OllamaResponseMixin

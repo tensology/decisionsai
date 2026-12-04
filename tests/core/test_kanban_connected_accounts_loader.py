@@ -5,7 +5,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_load_json_connected_accounts_imports_settings_loader():
-  py = (ROOT / "distr/gui/web/routes/kanban.py").read_text(encoding="utf-8")
+  py = (ROOT / "distr/gui/web/routes/kanban/external_sync.py").read_text(encoding="utf-8")
   start = py.index("def _load_json_connected_accounts")
   block = py[start : start + 400]
   assert "from distr.core.settings import load_settings_from_db" in block

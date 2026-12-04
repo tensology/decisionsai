@@ -71,10 +71,14 @@ def test_voice_only_focused_surface(monkeypatch, surface):
     app._evt_send_to_telegram.assert_not_called()
 
 
-@pytest.mark.parametrize("file", ["distr/core/initiative/approval_notice.py", "distr/core/workflow/run_control.py", "distr/core/initiative/service.py", "distr/core/kanban/ticket_workflow_engagement.py", "distr/core/initiative/outcome_flow.py", "distr/core/automation_subagent.py", "distr/gui/web/routes/development/terminals.py", "distr/core/project_startup_terminals.py"])
+@pytest.mark.parametrize("file", ["distr/core/initiative/approval_notice.py", "distr/core/workflow/run_control.py", "distr/core/initiative/service", "distr/core/kanban/ticket_workflow_engagement.py", "distr/core/initiative/outcome_flow.py", "distr/core/automation_subagent.py", "distr/gui/web/routes/development/terminals.py", "distr/core/project_startup_terminals.py"])
 def test_required_source_background_tag(file):
-    source = Path(file).read_text()
-    assert "background:" + Path(file).stem in source
+    path = Path(file)
+    if path.is_dir():
+        source = "\n".join(p.read_text() for p in sorted(path.glob("*.py")))
+    else:
+        source = path.read_text()
+    assert "background:" + path.stem in source
     assert "signal_manager.speak_text_directly.emit(" not in source
     import ast
     calls = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)
@@ -82,7 +86,7 @@ def test_required_source_background_tag(file):
     for call in calls:
         assert any(keyword.arg == "source" and isinstance(keyword.value, ast.Constant)
                    and str(keyword.value.value).startswith("background:") for keyword in call.keywords)
-    if Path(file).stem == "run_control":
+    if path.stem == "run_control":
         # Stop reports require written delivery, so speech queues are unavailable.
         assert not calls and "enqueue_remote_tts_delivery" not in source
         assert "strict_presence=True" in source
@@ -161,11 +165,18 @@ def test_read_response_user_playback_bypasses_gate(monkeypatch):
 
 def test_chat_user_playback_has_no_background_gate():
     import ast
-    tree = ast.parse(Path("distr/gui/web/routes/chat.py").read_text())
-    handlers = [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and any(
-        isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "speak_spoken_text" for c in ast.walk(n))]
+    chat_sources = sorted(Path("distr/gui/web/routes/chat").glob("*.py"))
+    handlers = []
+    for path in chat_sources:
+        text = path.read_text()
+        tree = ast.parse(text)
+        for n in ast.walk(tree):
+            if isinstance(n, ast.AsyncFunctionDef) and any(
+                isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "speak_spoken_text" for c in ast.walk(n)
+            ):
+                handlers.append((text, n))
     assert handlers
-    for handler in handlers:
-        source = ast.get_source_segment(Path("distr/gui/web/routes/chat.py").read_text(), handler)
+    for text, handler in handlers:
+        source = ast.get_source_segment(text, handler)
         assert "background:" not in source and "speech_turn_gate" not in source
         assert "enqueue_remote_tts_delivery" in source

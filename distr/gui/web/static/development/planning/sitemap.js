@@ -55,6 +55,22 @@ export function wireframeSitemap(documents) {
 const SITEMAP_NODE = { width: 210, height: 176, gapX: 84, gapY: 44 };
 const SITEMAP_EDGE_KINDS = ['parent', 'navigation', 'journey', 'auth', 'redirect', 'success', 'failure'];
 const SITEMAP_STATUSES = ['verified', 'inferred', 'incomplete', 'missing'];
+const SITEMAP_CHANGE_STATES = ['unchanged', 'updating', 'new'];
+
+function resolveChangeState(node, screen) {
+    const explicit = String(node?.change_state || node?.changeState || screen?.attrs?.change_state || '').toLowerCase();
+    if (SITEMAP_CHANGE_STATES.includes(explicit)) return explicit;
+    if (node?.status === 'missing' || (!node?.view && !node?.template && screen)) return 'new';
+    if (
+        node?.has_planned_changes === true ||
+        screen?.attrs?.updated === 'true' ||
+        screen?.attrs?.modified === 'true' ||
+        (screen && node?.status === 'incomplete')
+    ) {
+        return 'updating';
+    }
+    return 'unchanged';
+}
 
 export function sitemapRouteKey(value) {
     if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return '';
@@ -103,11 +119,33 @@ export function connectedSitemap(model, screens = []) {
             view: String(node.view || ''),
             urlName: String(node.url_name || ''),
             status: SITEMAP_STATUSES.includes(node.status) ? node.status : 'incomplete',
+            changeState: resolveChangeState(node, screen),
             auth: node.auth === true,
             clickable: Boolean(screen),
             screenId: screen?.id ? String(screen.id) : '',
         };
     });
+    // Include planned-only screens (not yet in the scanned codebase) as "new" (green border) nodes.
+    const discoveredRoutes = new Set(prepared.map(node => node.route).filter(Boolean));
+    for (const screen of screens || []) {
+        const route = sitemapRouteKey(screen?.attrs?.route);
+        if (!route || discoveredRoutes.has(route)) continue;
+        discoveredRoutes.add(route);
+        prepared.push({
+            id: `planned:${screen.id || route}`,
+            kind: 'page',
+            label: String(screen.label || route || screen.id).slice(0, 80),
+            route,
+            template: '',
+            view: '',
+            urlName: '',
+            status: 'missing',
+            changeState: 'new',
+            auth: screen?.attrs?.auth === 'true',
+            clickable: true,
+            screenId: screen?.id ? String(screen.id) : '',
+        });
+    }
     // Pages without a stencil stay on the canvas. They are not clickable.
     const pages = prepared;
     const ids = new Set(pages.map(node => node.id));

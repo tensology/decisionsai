@@ -1,6 +1,6 @@
 // Owns report loading, filters and cleanup. No dependencies on other feature state.
 // Report + Stats tabs live in ./period.js; History is one work list. Costs stay here.
-import { createPeriodReport } from './period.js?v=20261111-client-message';
+import { createPeriodReport } from './period.js?v=20261204-reports-v4';
 
 // Supported list routes accept limit only. They have no offset or cursor.
 export const HISTORY_RUNS_URL = '/workflows/studio/reports?limit=100';
@@ -12,12 +12,12 @@ const SAST_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 // History and Costs instants are UTC (naive ISO is treated as UTC, ledger epochs are UTC).
 // Shown as 7 Nov 2026, 17:50 SAST. A YYYY-MM-DD day label is already a SAST calendar day.
 export function formatSastWhen(value) {
-    if (value == null || value === '') return 'Unknown';
+    if (value == null || value === '') return '-';
     const text = String(value).trim();
     const dayOnly = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (dayOnly) {
         const month = SAST_MONTHS[Number(dayOnly[2]) - 1];
-        if (!month) return 'Unknown';
+        if (!month) return '-';
         return `${Number(dayOnly[3])} ${month} ${dayOnly[1]}`;
     }
     let date;
@@ -26,7 +26,7 @@ export function formatSastWhen(value) {
     } else {
         date = new Date(`${text}${/[zZ]$|[+-]\d{2}:?\d{2}$/.test(text) ? '' : 'Z'}`);
     }
-    if (Number.isNaN(date.getTime())) return 'Unknown';
+    if (Number.isNaN(date.getTime())) return '-';
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Africa/Johannesburg',
         day: 'numeric',
@@ -36,7 +36,7 @@ export function formatSastWhen(value) {
         minute: '2-digit',
         hourCycle: 'h23'
     }).formatToParts(date).map((part) => [part.type, part.value]));
-    if (!parts.day || !parts.month || !parts.year) return 'Unknown';
+    if (!parts.day || !parts.month || !parts.year) return '-';
     return `${Number(parts.day)} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute} SAST`;
 }
 
@@ -56,7 +56,7 @@ export function providerModelLabel(provider, model) {
 export function historyEndLabel(row) {
     if (row?.ended_at) return formatSastWhen(row.ended_at);
     if (String(row?.status || '').toLowerCase() === 'running') return 'In progress';
-    return 'Unknown';
+    return '-';
 }
 
 export function historyProjectLabel(row) {
@@ -280,7 +280,7 @@ export function createReports({ api, root, escapeHtml, getPinnedProjectIds }) {
     function formatDuration(seconds) {
         if (seconds == null) return 'Not recorded';
         const value = Number(seconds);
-        if (!Number.isFinite(value) || value < 0) return 'Unknown';
+        if (!Number.isFinite(value) || value < 0) return '-';
         if (value < 60) return `${Math.round(value)} s`;
         const minutes = Math.floor(value / 60);
         const rem = Math.round(value % 60);
@@ -303,7 +303,7 @@ export function createReports({ api, root, escapeHtml, getPinnedProjectIds }) {
 
     function known(value) {
         const text = value == null ? '' : String(value).trim();
-        return text ? escapeHtml(text) : 'Unknown';
+        return text ? escapeHtml(text) : '-';
     }
 
     function setTab(next, options = {}) {
@@ -343,7 +343,7 @@ export function createReports({ api, root, escapeHtml, getPinnedProjectIds }) {
             return;
         }
         const body = selected.map((row) => {
-            const description = row.description ? escapeHtml(row.description) : 'Unknown';
+            const description = row.description ? escapeHtml(row.description) : 'Needs description';
             const label = row.chat_id != null && row.description
                 ? `<a href="/development/threads/${Number(row.chat_id)}/">${description}</a>`
                 : description;

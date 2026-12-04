@@ -1,9 +1,30 @@
 import { installTooltipPortal } from '../shared/tooltip_portal.js?v=20261123-sidebar-read';
-import { createReports } from './reports/index.js?v=20261114-reports-cache1';
+import { createReports } from './reports/index.js?v=20261204-reports-clean';
 import { createThreadLiveUpdates } from './threads/live.js?v=20261114-thread-stream1';
 import { createThreadSession } from './threads/session.js?v=20261115-workflow-display';
 import { createCatalogLoader } from './shell/catalog.js';
 import { installNavigationGuard } from './shell/navigation-guard.js';
+import { developmentBoardPath, developmentRoute as parseDevelopmentRoute } from './shell/routing.js';
+import { escapeHtml, safeArtifactUri, apiErrorText, createApiClient, createToastController } from './shell/http.js';
+import {
+    formatSeconds,
+    threadTimeSeconds,
+    timerSnapshot,
+    threadTimeLabel,
+    elapsedLabel,
+    createThreadTimeController,
+} from './shell/time-helpers.js';
+import {
+    normalizeBoards,
+    providerName,
+    systemFileManagerLabel,
+    pickerOptionHtml,
+    boardDisplayMeta,
+    readStoredExternalBoard,
+    writeStoredExternalBoard,
+    clearStoredExternalBoard,
+} from './shell/board-storage.js';
+import { createThreadDialogsController } from './shell/thread-dialogs.js';
 import { catalogModels, providerLabel } from './shared/models.js';
 import { createPlanning } from './planning/index.js?v=20261130-stencil-comparisons';
 import { seedPlanHistory } from './planning/back.js?v=20261102-verify';
@@ -11,9 +32,9 @@ import { planCrumbs, renderPlanCrumbs, clearPlanCrumbs } from './planning/breadc
 import { setOverflowLabel } from './shared/overflow-names.js?v=20261111-overflow-names3';
 import { rememberBoardThread, boardLastThread, rememberBoardSection, boardLastSection, boardViewOptions, boardViewSwitchHtml, projectClickTarget } from './planning/view-switch.js?v=20261111-nav-apply-chrome3';
 
-import { createSidebar } from './sidebar/index.js?v=20261125-jira-badge';
+import { createSidebar } from './sidebar/index.js?v=20261204-automations-filter';
 
-import { createAutomations } from './automations/index.js?v=20261203-automation-editor';
+import { createAutomations } from './automations/index.js?v=20261204-tablet-consistency';
 
 import { createIncoming } from './incoming/index.js?v=20261118-message-copy';
 import { fileDropZoneHtml, proposalThreadToast } from './shared/ticket-modal.js?v=20261111-thread-recovery';
@@ -24,7 +45,9 @@ import { createBoards } from './boards/index.js?v=20261203-legacy-qa';
 
 import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261110-startup-only1';
 
-import { createThreadsTranscript } from './threads/transcript/index.js?v=20261120-ux4';
+import { createThreadsTranscript } from './threads/transcript/index.js?v=20261204-approval-card-visible';
+import { createDiffDrawer } from './threads/diff-drawer.js?v=20261204-diff-drawer';
+import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261204-subagents';
 import { openSourceReply } from './threads/source-reply.js?v=20261112-recipient-select';
 
 import { createThreadsComposer } from './threads/composer/index.js?v=20261112-human-review';
@@ -131,109 +154,8 @@ const developmentModePaths = {
     reports: '/development/reports/'
 };
 
-function developmentBoardPath(boardKey, view) {
-    const [provider, ...identityParts] = String(boardKey || '').split(':');
-    const identity = identityParts.join(':');
-    if (!provider || !identity) return '/development/';
-    return `/development/boards/${encodeURIComponent(provider)}/${encodeURIComponent(identity)}/${view ? `${encodeURIComponent(view)}/` : ''}`;
-}
-
 function developmentRoute() {
-    const url = new URL(window.location.href);
-    const query = url.searchParams;
-    const ticketId = Number(query.get('ticket_id') || 0) || null;
-    const legacyBoard = String(query.get('board') || '');
-    if (query.get('chat')) {
-        const chatId = Number(query.get('chat') || 0);
-        return { kind: 'thread', chatId, path: `/development/threads/${chatId}/` };
-    }
-    if (query.get('new') === '1') return { kind: 'new', path: '/development/new/' };
-    if (legacyBoard) {
-        const legacyView = query.get('edit_board') === '1' ? 'settings' : String(query.get('view') || '');
-        return {
-            kind: 'board',
-            boardKey: legacyBoard,
-            view: legacyView,
-            path: developmentBoardPath(legacyBoard, legacyView)
-        };
-    }
-    const legacyView = String(query.get('view') || '');
-    if (legacyView) {
-        const mode = legacyView === 'automations' ? 'automations' : legacyView === 'automation_rules' ? 'automation_rules' : legacyView;
-        return {
-            kind: 'workspace',
-            mode,
-            path: developmentModePaths[mode] || '/development/'
-        };
-    }
-
-    const parts = url.pathname
-        .split('/')
-        .filter(Boolean)
-        .map((part) => decodeURIComponent(part));
-    if (parts[0] === 'calendar') {
-        const automationId = query.get('automation');
-        const path = automationId
-            ? `/development/calendar/?${new URLSearchParams({ automation: automationId })}`
-            : '/development/calendar/';
-        return automationId
-            ? { kind: 'workspace', mode: 'calendar', automationId, path }
-            : { kind: 'workspace', mode: 'calendar', path };
-    }
-    if (parts[0] !== 'development' || parts.length === 1)
-        return query.get('recent') === '1'
-            ? { kind: 'recent', path: '/development/?recent=1' }
-            : { kind: 'home', path: '/development/' };
-    if (parts[1] === 'new') return { kind: 'new', path: '/development/new/' };
-    if (parts[1] === 'threads' && Number(parts[2])) {
-        const chatId = Number(parts[2]);
-        return { kind: 'thread', chatId, path: `/development/threads/${chatId}/` };
-    }
-    if (parts[1] === 'workflows' && Number(parts[2])) {
-        const workflowId = Number(parts[2]);
-        return { kind: 'workspace', mode: 'workflows', workflowId, path: `/development/workflows/${workflowId}/` };
-    }
-    if (parts[1] === 'terminals' && Number(parts[2])) {
-        const projectId = Number(parts[2]);
-        return {
-            kind: 'project_terminals',
-            projectId,
-            path: `/development/terminals/${projectId}/`
-        };
-    }
-    if (parts[1] === 'boards' && parts[2] && parts[3]) {
-        const boardKey = `${parts[2]}:${parts[3]}`;
-        const view = parts[4] || '';
-        const boardPath = developmentBoardPath(boardKey, view);
-        return {
-            kind: 'board',
-            boardKey,
-            view,
-            ticketId,
-            path: ticketId ? `${boardPath}?ticket_id=${ticketId}` : boardPath
-        };
-    }
-    const mode =
-        parts[1] === 'scheduled-actions' || parts[1] === 'automations'
-            ? 'automations'
-            : parts[1] === 'automation-rules'
-              ? 'automation_rules'
-              : parts[1] === 'calendar'
-                ? 'calendar'
-              : parts[1] === 'terminals'
-                ? 'terminals_home'
-                : parts[1];
-    if (mode === 'incoming' && query.has('proposal_key')) {
-        const proposalKey = query.get('proposal_key');
-        const path = `/development/incoming/?${new URLSearchParams({ proposal_key: proposalKey })}`;
-        return { kind: 'workspace', mode, proposalKey, path };
-    }
-    if ((mode === 'automations' || mode === 'automation_rules' || mode === 'calendar') && query.get('automation')) {
-        const automationId = query.get('automation');
-        const path = `${developmentModePaths[mode]}?${new URLSearchParams({ automation: automationId })}`;
-        return { kind: 'workspace', mode, automationId, path };
-    }
-    return developmentModePaths[mode] ? { kind: 'workspace', mode, path: developmentModePaths[mode] } : { kind: 'home', path: '/development/' };
+    return parseDevelopmentRoute(developmentModePaths);
 }
 
 let acceptedLocation = window.location.pathname + window.location.search + window.location.hash;
@@ -245,94 +167,8 @@ function setDevelopmentLocation(path, options) {
     window.history[options?.replace ? 'replaceState' : 'pushState']({}, '', location);
 }
 
-function escapeHtml(value) {
-    return String(value == null ? '' : value)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-}
-
-function safeArtifactUri(value) {
-    const uri = String(value || '').trim();
-    if (/^https?:\/\//i.test(uri) || /^\/(?:api|static)\//.test(uri) || /^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(uri)) return uri;
-    return '';
-}
-
-function apiErrorText(value) {
-    if (typeof value === 'string') return value;
-    if (Array.isArray(value)) return value.map(apiErrorText).filter(Boolean).join('; ');
-    if (value && typeof value === 'object') {
-        const location = Array.isArray(value.loc) ? value.loc.slice(1).join('.') : '';
-        const message = apiErrorText(value.msg || value.message || value.detail);
-        if (message) return location ? `${location}: ${message}` : message;
-        try {
-            return JSON.stringify(value);
-        } catch (_) {
-            return 'Request failed.';
-        }
-    }
-    return value == null ? '' : String(value);
-}
-
-async function api(path, options) {
-    const config = Object.assign({}, options || {});
-    config.headers = Object.assign({}, config.headers || {});
-    if (token) config.headers['X-DecisionsAI-Internal-Token'] = token;
-    if (config.body && typeof config.body !== 'string' && !(config.body instanceof FormData)) {
-        config.headers['Content-Type'] = 'application/json';
-        config.body = JSON.stringify(config.body);
-    }
-    const response = await fetch(path.startsWith('/api') ? path : `/api${path}`, config);
-    const text = await response.text();
-    let data = {};
-    if (text) {
-        try {
-            data = JSON.parse(text);
-        } catch (_) {
-            data = { detail: text };
-        }
-    }
-    if (!response.ok) {
-        const error = new Error(apiErrorText(data.detail) || apiErrorText(data.error) || apiErrorText(data.message) || `Request failed (${response.status})`);
-        error.status = response.status;
-        error.data = data;
-        throw error;
-    }
-    return data;
-}
-
-async function terminalActionApi(path, options, timeoutMs) {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), timeoutMs || 8000);
-    try {
-        return await api(path, Object.assign({}, options || {}, { signal: controller.signal }));
-    } catch (error) {
-        if (error?.name === 'AbortError') {
-            throw new Error('The terminal action timed out. Its status has been refreshed.');
-        }
-        throw error;
-    } finally {
-        window.clearTimeout(timeout);
-    }
-}
-
-function toast(message, type) {
-    const node = el('studio-toast');
-    node.textContent = message;
-    node.className = `studio-toast${type === 'error' ? ' error' : type === 'success' ? ' success' : ''}`;
-    window.clearTimeout(toast.timer);
-    toast.timer = window.setTimeout(() => node.classList.add('hidden'), 3200);
-}
-
-async function confirmAction(options) {
-    if (!window.DecisionsAPI || typeof window.DecisionsAPI.confirm !== 'function') {
-        toast('Confirmation controls are unavailable. Nothing was changed.', 'error');
-        return false;
-    }
-    return window.DecisionsAPI.confirm(options);
-}
+const { api, terminalActionApi } = createApiClient({ token });
+const { toast, confirmAction } = createToastController(el);
 
 function projectById(projectId) {
     const id = Number(projectId || 0);
@@ -508,43 +344,6 @@ function updateElapsedTime() {
     toggle.setAttribute('aria-label', running ? 'Pause time tracking' : 'Start time tracking');
     toggle.title = running ? 'Pause time tracking' : 'Start time tracking';
     toggle.setAttribute('aria-pressed', running ? 'true' : 'false');
-}
-
-function formatSeconds(value, alwaysHours) {
-    const seconds = Math.max(0, Math.floor(Number(value || 0)));
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const remainder = seconds % 60;
-    if (alwaysHours || hours) return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
-    return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
-}
-
-function threadTimeSeconds(time) {
-    let seconds = Number(time?.seconds ?? time?.accumulated_seconds ?? 0);
-    if (time && !time.paused && time.__clientReceivedAt) {
-        seconds += Math.max(0, Math.floor((Date.now() - time.__clientReceivedAt) / 1000));
-    }
-    return seconds;
-}
-
-function timerSnapshot(time) {
-    return time ? { ...time, __clientReceivedAt: Date.now() } : null;
-}
-
-function threadTimeLabel(time, alwaysHours) {
-    return formatSeconds(threadTimeSeconds(time), alwaysHours);
-}
-
-function elapsedLabel(run) {
-    const serverSeconds = Number(run?.elapsed_seconds);
-    const receivedAt = run.__clientReceivedAt || (run.__clientReceivedAt = Date.now());
-    const seconds = Number.isFinite(serverSeconds) ? Math.max(0, Math.floor(serverSeconds + (Date.now() - receivedAt) / 1000)) : 0;
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const remainder = seconds % 60;
-    return hours
-        ? `${hours}:${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
-        : `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 
 const chatBoardKey = (chat) => (boardByKey(chat?.development_board_key) || boardForProject(chat?.project_id))?.key || '';
@@ -990,38 +789,6 @@ async function loadProjectTickets(projectId) {
     }
 }
 
-function normalizeBoards(localBoards, externalBoards) {
-    const rows = new Map();
-    localBoards.forEach((board) => {
-        const provider = String(board.source || 'decisions').toLowerCase();
-        const external = ['jira', 'trello'].includes(provider) && board.external_board_id;
-        const key = external ? `${provider}:${board.external_board_id}` : `decisions:${board.id}`;
-        rows.set(key, {
-            ...board,
-            key,
-            aliases: external ? [`decisions:${board.id}`] : [],
-            provider: external ? provider : 'decisions',
-            local_id: board.id,
-            project_id: board.default_project_id || null
-        });
-    });
-    ['jira', 'trello'].forEach((provider) =>
-        (externalBoards[provider] || []).forEach((board) => {
-            const key = `${provider}:${board.id}`;
-            rows.set(key, {
-                ...(rows.get(key) || {}),
-                ...board,
-                key,
-                provider,
-                external_id: String(board.id),
-                project_id: board.default_project_id || rows.get(key)?.project_id || null
-            });
-        })
-    );
-    // A project can own several distinct boards. Merge only identical provider IDs.
-    return Array.from(rows.values());
-}
-
 function boardByKey(key) {
     return state.boards.find((board) => board.key === key || board.aliases?.includes(key)) || null;
 }
@@ -1030,33 +797,6 @@ function boardForProject(projectId) {
     const id = Number(projectId || 0);
     if (!id) return null;
     return state.boards.find((board) => Number(board.project_id || board.default_project_id) === id) || null;
-}
-
-function providerName(provider) {
-    return provider === 'jira' ? 'Jira' : provider === 'trello' ? 'Trello' : 'Local';
-}
-
-function systemFileManagerLabel() {
-    const platform = String(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '').toLowerCase();
-    if (/mac|iphone|ipad|ipod/.test(platform)) return 'Finder';
-    if (/win/.test(platform)) return 'Explorer';
-    return 'File Manager';
-}
-
-function pickerOptionHtml({ key, label, provider, meta, selected }) {
-    return `<button type="button" role="option" data-picker-key="${escapeHtml(key)}" aria-selected="${selected}"><span class="picker-option-label">${escapeHtml(label)}</span>${meta ? `<small>${escapeHtml(meta)}</small>` : ''}</button>`;
-}
-
-function boardDisplayMeta(board) {
-    const parts = [];
-    const projName = String(board?.project_name || '').trim();
-    const boardName = String(board?.name || '').trim();
-    if (projName && projName.toLowerCase() !== boardName.toLowerCase()) {
-        const key = String(board?.project_key || '').trim();
-        parts.push(key ? `${projName} (${key})` : projName);
-    }
-    parts.push(board?.project_id ? 'Linked' : 'Not linked');
-    return parts.join(' · ');
 }
 
 function renderBoardPicker() {
@@ -1127,7 +867,6 @@ function togglePicker(buttonId, menuId) {
 }
 
 const pendingBoardLoads = new Map();
-const EXTERNAL_BOARD_STORE = 'decisions.developmentExternalBoardDetails';
 
 function connectKanbanUpdates() {
     let refreshTimer;
@@ -1163,43 +902,6 @@ function connectKanbanUpdates() {
         socket.addEventListener('close', () => window.setTimeout(connect, 5000));
     }
     connect();
-}
-
-function readStoredExternalBoard(boardKey) {
-    try {
-        const row = JSON.parse(window.localStorage.getItem(EXTERNAL_BOARD_STORE) || '{}')[boardKey];
-        if (row && Array.isArray(row.lanes) && row.lanes.length) return row;
-    } catch (_) {
-        /* quota / parse */
-    }
-    return null;
-}
-
-function writeStoredExternalBoard(boardKey, detail) {
-    if (!detail || !Array.isArray(detail.lanes) || !detail.lanes.length) return;
-    try {
-        const all = JSON.parse(window.localStorage.getItem(EXTERNAL_BOARD_STORE) || '{}');
-        all[boardKey] = {
-            name: detail.name || '',
-            url: detail.url || '',
-            lanes: detail.lanes,
-            can_create_ticket: detail.can_create_ticket !== false,
-            cache_ready: true
-        };
-        window.localStorage.setItem(EXTERNAL_BOARD_STORE, JSON.stringify(all));
-    } catch (_) {
-        /* quota */
-    }
-}
-
-function clearStoredExternalBoard(boardKey) {
-    try {
-        const all = JSON.parse(window.localStorage.getItem(EXTERNAL_BOARD_STORE) || '{}');
-        delete all[boardKey];
-        window.localStorage.setItem(EXTERNAL_BOARD_STORE, JSON.stringify(all));
-    } catch (_) {
-        /* ignore */
-    }
 }
 
 function loadBoardTickets(boardKey, options = {}) {
@@ -1465,106 +1167,23 @@ function toggleThreadHeaderMenu() {
     if (opening) syncOpenThreadHeaderMenu();
 }
 
-async function loadThreadTime() {
-    if (!state.currentChat) {
-        state.threadTime = null;
-        updateElapsedTime();
-        return;
-    }
-    const chatId = Number(state.currentChat.id);
-    try {
-        const time = await api(`/workflows/studio/tasks/${chatId}/time`);
-        if (Number(state.currentChat?.id) !== chatId) return;
-        state.threadTime = timerSnapshot(time);
-        updateElapsedTime();
-    } catch (_) {
-        if (Number(state.currentChat?.id) === chatId) state.threadTime = null;
-    }
-}
-
-function openTimeDialog() {
-    if (!state.currentChat) return;
-    closeThreadHeaderMenu();
-    el('time-editor-value').textContent = threadTimeLabel(state.threadTime, true);
-    el('time-play-button').disabled = Boolean(state.threadTime && !state.threadTime.paused);
-    el('time-pause-button').disabled = Boolean(!state.threadTime || state.threadTime.paused);
-    el('time-dialog').showModal();
-}
-
-async function updateThreadTime(action, options = {}) {
-    if (!state.currentChat) return;
-    if (action === 'play') clearAutoPauseThreadTime();
-    if (action === 'pause' || action === 'reset') clearAutoPauseThreadTime();
-    try {
-        if (action === 'reset')
-            state.threadTime = timerSnapshot(
-                await api(`/workflows/studio/tasks/${state.currentChat.id}/time`, {
-                    method: 'PATCH',
-                    body: { seconds: 0 }
-                })
-            );
-        else state.threadTime = timerSnapshot(await api(`/workflows/studio/tasks/${state.currentChat.id}/time/${action}`, { method: 'POST', body: {} }));
-        if (el('time-editor-value')) el('time-editor-value').textContent = threadTimeLabel(state.threadTime, true);
-        if (el('time-play-button')) el('time-play-button').disabled = !state.threadTime.paused;
-        if (el('time-pause-button')) el('time-pause-button').disabled = state.threadTime.paused;
-        updateElapsedTime();
-        if (!options.quiet) {
-            toast(action === 'reset' ? 'Thread timer stopped and reset.' : action === 'play' ? 'Time logging resumed.' : 'Thread timer stopped.');
-        }
-    } catch (error) {
-        if (!options.quiet) toast(error.message || 'Could not update thread time.', 'error');
-    }
-}
-
-
-const THREAD_TIMER_AUTO_PAUSE_MS = 2000;
-
-function clearAutoPauseThreadTime() {
-    if (state.autoPauseTimer) {
-        window.clearTimeout(state.autoPauseTimer);
-        state.autoPauseTimer = null;
-    }
-}
-
-function scheduleAutoPauseThreadTime(reason = 'response') {
-    // Time-lapse pause: keep the elapsed label visible, but stop ticking shortly
-    // after the harness reply lands. Never clears or hides #run-elapsed.
-    clearAutoPauseThreadTime();
-    const chatId = Number(state.currentChat?.id || 0);
-    if (!chatId) return;
-    if (!state.threadTime || state.threadTime.paused) return;
-    if (isActiveAgentRun(state.currentRun)) return;
-    state.autoPauseTimer = window.setTimeout(() => {
-        state.autoPauseTimer = null;
-        if (Number(state.currentChat?.id) !== chatId) return;
-        if (!state.threadTime || state.threadTime.paused) return;
-        if (isActiveAgentRun(state.currentRun)) return;
-        updateThreadTime('pause', { quiet: true, reason });
-    }, THREAD_TIMER_AUTO_PAUSE_MS);
-}
-
-async function updateSidebarThreadTime(chatId, action = null) {
-    const chat = state.chats.find((item) => Number(item.id) === Number(chatId));
-    if (!chat) return;
-    const command = action || (chat.development_time_running ? 'pause' : 'play');
-    try {
-        const time = timerSnapshot(
-            command === 'reset'
-                ? await api(`/workflows/studio/tasks/${chatId}/time`, { method: 'PATCH', body: { seconds: 0 } })
-                : await api(`/workflows/studio/tasks/${chatId}/time/${command}`, { method: 'POST', body: {} })
-        );
-        chat.development_time_running = !time.paused;
-        chat.development_time_seconds = Number(time.seconds || 0);
-        if (Number(state.currentChat?.id) === Number(chatId)) {
-            state.threadTime = time;
-            updateElapsedTime();
-        }
-        sidebar.renderSidebar();
-        toast(command === 'reset' ? 'Thread timer stopped and reset.' : command === 'play' ? 'Time logging resumed.' : 'Thread timer stopped.');
-    } catch (error) {
-        toast(error.message || 'Could not update thread time.', 'error');
-    }
-}
+const {
+    loadThreadTime,
+    openTimeDialog,
+    updateThreadTime,
+    clearAutoPauseThreadTime,
+    scheduleAutoPauseThreadTime,
+    updateSidebarThreadTime,
+} = createThreadTimeController({
+    state,
+    el,
+    api,
+    toast,
+    isActiveAgentRun,
+    updateElapsedTime,
+    closeThreadHeaderMenu,
+    renderSidebar: () => sidebar.renderSidebar(),
+});
 
 async function clearThreadContext() {
     if (!state.currentChat) return;
@@ -2130,6 +1749,16 @@ function bindConversationActions(list, messages) {
     });
     list.querySelector('[data-turn-review]')?.addEventListener('click', reviewTurnChanges);
     list.querySelector('[data-turn-undo]')?.addEventListener('click', undoTurnChanges);
+    list.querySelectorAll('[data-turn-change-file]').forEach((row) => {
+        const openRow = () => diff_drawer.open(row.dataset.turnChangeFile || '', row);
+        row.addEventListener('click', openRow);
+        row.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                openRow();
+            }
+        });
+    });
     list.querySelector('[data-turn-changes-toggle]')?.addEventListener('click', (event) => {
         const button = event.currentTarget;
         const card = button.closest('.turn-changes');
@@ -2138,6 +1767,7 @@ function bindConversationActions(list, messages) {
         button.setAttribute('aria-expanded', String(!expanded));
         content?.classList.toggle('hidden', expanded);
     });
+    thread_sticky_info.render();
 }
 
 /** Playback hook for the 'Read response' button. Uses the oracle's existing
@@ -2360,167 +1990,26 @@ function startNewDevelopment(options) {
     closeDrawersAfterNavigation();
 }
 
-function openRenameThreadDialog(chatId) {
-    const chat = state.chats.concat(state.archivedChats).find((item) => Number(item.id) === Number(chatId));
-    if (!chat) return;
-    el('thread-rename-id').value = String(chat.id);
-    el('thread-rename-name').value = chat.title || '';
-    el('thread-rename-dialog').showModal();
-    window.setTimeout(() => el('thread-rename-name').select(), 0);
-}
-
-async function renameThread(event) {
-    event.preventDefault();
-    const id = Number(el('thread-rename-id').value || 0);
-    const chat = state.chats.concat(state.archivedChats).find((item) => Number(item.id) === id);
-    const title = el('thread-rename-name').value.trim();
-    if (!id || !chat || !title) return;
-    try {
-        const updated = await api(`/workflows/studio/tasks/${id}`, {
-            method: 'PATCH',
-            body: { title }
-        });
-        const projected = {
-            ...updated,
-            development_board_key: updated.board_key,
-            development_board_provider: updated.board_provider,
-            development_ticket_id: updated.ticket_id,
-            development_board_ticket_key: updated.board_ticket_key
-        };
-        Object.assign(chat, projected);
-        if (Number(state.currentChat?.id) === id) Object.assign(state.currentChat, projected);
-        el('thread-rename-dialog').close();
-        sidebar.renderSidebar();
-        syncHeader();
-        toast('Thread renamed.');
-    } catch (error) {
-        toast(error.message || 'Could not rename the thread.', 'error');
-    }
-}
-
-function parseThreadTime(value) {
-    const match = String(value || '')
-        .trim()
-        .match(/^(\d+):([0-5]\d):([0-5]\d)$/);
-    if (!match) return null;
-    return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
-}
-
-async function openThreadDialog(chatId) {
-    const chat = state.chats.concat(state.archivedChats).find((item) => Number(item.id) === Number(chatId));
-    if (!chat) return;
-    el('thread-dialog-id').value = String(chat.id);
-    const selectedBoard = boardByKey(chat.development_board_key) || boardForProject(chat.project_id);
-    el('thread-board-name').value = selectedBoard ? `${selectedBoard.name} · ${providerName(selectedBoard.provider)}` : 'No board';
-    if (selectedBoard) await loadBoardTickets(selectedBoard.key);
-    const tickets = selectedBoard ? state.boardTickets[selectedBoard.key] || [] : [];
-    const currentTicketId = Number(chat.development_ticket_id || 0) || null;
-    const currentTicketKey = String(chat.development_board_ticket_key || '');
-    const ticketSelect = el('thread-ticket');
-    ticketSelect.innerHTML =
-        `<option value="">${currentTicketId || currentTicketKey ? 'Keep current ticket' : 'No ticket'}</option>` +
-        tickets
-            .map((ticket) => {
-                const ownedElsewhere = ticket.source_chat_id && Number(ticket.source_chat_id) !== Number(chat.id);
-                return `<option value="${escapeHtml(ticket.key)}"${ownedElsewhere ? ' disabled' : ''}>${escapeHtml(ticket.ticket_title)}${ticket.lane_name ? ` · ${escapeHtml(ticket.lane_name)}` : ''}${ownedElsewhere ? ' · linked to another thread' : ''}</option>`;
-            })
-            .join('');
-    const selectedTicket = tickets.find((ticket) => (currentTicketId && Number(ticket.ticket_id) === currentTicketId) || ticket.key === currentTicketKey);
-    ticketSelect.value = selectedTicket?.key || '';
-    ticketSelect.disabled = !selectedBoard || !tickets.length;
-    let time = null;
-    try {
-        time = timerSnapshot(await api(`/workflows/studio/tasks/${chat.id}/time`));
-    } catch (_) {
-        time = null;
-    }
-    const seconds = Math.max(0, Math.floor(threadTimeSeconds(time)));
-    el('thread-dialog').dataset.timeSeconds = String(seconds);
-    el('thread-time-value').value = formatSeconds(seconds, true);
-    el('thread-dialog').showModal();
-    window.setTimeout(() => (ticketSelect.disabled ? el('thread-time-value') : ticketSelect).focus(), 0);
-}
-
-async function saveThread(event) {
-    event.preventDefault();
-    const id = Number(el('thread-dialog-id').value || 0);
-    const chat = state.chats.concat(state.archivedChats).find((item) => Number(item.id) === id);
-    if (!id || !chat) return;
-    const seconds = parseThreadTime(el('thread-time-value').value);
-    if (seconds === null) {
-        el('thread-time-value').setCustomValidity('Enter time as hours:minutes:seconds.');
-        el('thread-time-value').reportValidity();
-        return;
-    }
-    el('thread-time-value').setCustomValidity('');
-    const selectedBoard = boardByKey(chat.development_board_key) || boardForProject(chat.project_id);
-    const tickets = selectedBoard ? state.boardTickets[selectedBoard.key] || [] : [];
-    const ticket = tickets.find((item) => item.key === el('thread-ticket').value) || null;
-    try {
-        const updated = await api(`/workflows/studio/tasks/${id}`, {
-            method: 'PATCH',
-            body: {
-                title: chat.title,
-                project_id: chat.project_id || selectedBoard?.project_id || null,
-                board_key: selectedBoard?.key || null,
-                board_provider: selectedBoard?.provider || null,
-                ticket_id: ticket?.ticket_id || chat.development_ticket_id || null,
-                board_ticket_key: ticket?.key || chat.development_board_ticket_key || null,
-                board_ticket_title: ticket?.ticket_title || chat.development_board_ticket_title || chat.title,
-                board_ticket_lane: ticket?.lane_name || null
-            }
-        });
-        if (seconds !== Number(el('thread-dialog').dataset.timeSeconds || 0)) {
-            const time = timerSnapshot(
-                await api(`/workflows/studio/tasks/${id}/time`, {
-                    method: 'PATCH',
-                    body: { seconds }
-                })
-            );
-            if (Number(state.currentChat?.id) === id) state.threadTime = time;
-        }
-        const item = state.chats.find((chat) => Number(chat.id) === id);
-        const projected = {
-            ...updated,
-            development_board_key: updated.board_key,
-            development_board_provider: updated.board_provider,
-            development_ticket_id: updated.ticket_id,
-            development_board_ticket_key: updated.board_ticket_key
-        };
-        if (item) Object.assign(item, projected);
-        if (Number(state.currentChat?.id) === id) Object.assign(state.currentChat, projected);
-        el('thread-dialog').close();
-        sidebar.renderSidebar();
-        syncHeader();
-        toast('Thread updated.');
-    } catch (error) {
-        toast(error.message || 'Could not update the thread.', 'error');
-    }
-}
-
-async function deleteThread(id) {
-    const chat = state.chats.concat(state.archivedChats).find((item) => Number(item.id) === id);
-    if (!id || !chat) return;
-    const linkedTicketId = Number(chat.development_ticket_id || chat.development?.ticket_id || 0) || null;
-    const decision = await confirmAction({
-        title: 'Delete thread',
-        message: `Delete “${chat.title}” and its thread data? This cannot be undone.`,
-        confirmLabel: 'Delete',
-        danger: true,
-        checkbox: linkedTicketId ? { label: 'Also delete linked ticket', checked: true } : null
-    });
-    const confirmed = typeof decision === 'object' ? decision.confirmed : decision;
-    if (!confirmed) return;
-    const deleteLinkedTicket = !linkedTicketId || (typeof decision === 'object' && decision.checked);
-    try {
-        await api(`/workflows/studio/tasks/${id}?delete_linked_ticket=${deleteLinkedTicket ? 'true' : 'false'}`, { method: 'DELETE' });
-        if (Number(state.currentChat?.id) === id) showEmptyTask({ preserveProject: true });
-        await refreshShell({ preserveConversation: true });
-        toast(deleteLinkedTicket && linkedTicketId ? 'Thread and linked ticket deleted.' : 'Thread deleted.');
-    } catch (error) {
-        toast(error.message || 'Could not delete the thread.', 'error');
-    }
-}
+const {
+    openRenameThreadDialog,
+    renameThread,
+    openThreadDialog,
+    saveThread,
+    deleteThread,
+} = createThreadDialogsController({
+    state,
+    el,
+    api,
+    toast,
+    confirmAction,
+    boardByKey,
+    boardForProject,
+    loadBoardTickets,
+    renderSidebar: () => sidebar.renderSidebar(),
+    syncHeader,
+    showEmptyTask,
+    refreshShell,
+});
 
 async function changeProjectScope(event) {
     const projectId = event.target.value ? Number(event.target.value) : null;
@@ -3617,6 +3106,67 @@ const threads_composer = createThreadsComposer({
     },
     el,
     token
+});
+
+const diff_drawer = createDiffDrawer({
+    context: {
+        get currentChat() {
+            return state.currentChat;
+        },
+        get changeReview() {
+            return state.changeReview;
+        },
+        set changeReview(value) {
+            state.changeReview = value;
+        },
+    },
+    actions: {
+        api,
+        copyText,
+        escapeHtml,
+    },
+});
+
+const thread_sticky_info = createThreadStickyInfo({
+    context: {
+        get workspaceMode() {
+            return state.workspaceMode;
+        },
+        get currentChat() {
+            return state.currentChat;
+        },
+        get selectedProjectId() {
+            return state.selectedProjectId;
+        },
+        get projects() {
+            return state.projects;
+        },
+        get artifacts() {
+            return state.artifacts;
+        },
+        get runs() {
+            return state.runs;
+        },
+        get controlState() {
+            return state.controlState;
+        },
+        get skills() {
+            return state.skills;
+        },
+        get changeReview() {
+            return state.changeReview;
+        },
+    },
+    actions: {
+        api,
+        escapeHtml,
+        openDiffDrawer: (path) => diff_drawer.open(path),
+        openArtifact: (index) => {
+            state.activeArtifactIndex = index;
+            threads_inspector.renderInspector();
+        },
+    },
+    el,
 });
 
 const threads_inspector = createThreadsInspector({

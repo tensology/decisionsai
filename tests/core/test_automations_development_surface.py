@@ -7,7 +7,11 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_legacy_automations_routes_redirect_into_development():
     server = (ROOT / "distr/gui/web/server.py").read_text(encoding="utf-8")
     js = (ROOT / "distr/gui/web/static/development/automations/index.js").read_text(encoding="utf-8")
-    app_js = (ROOT / "distr/gui/web/static/development/app.js").read_text(encoding="utf-8")
+    app_js = (
+        (ROOT / "distr/gui/web/static/development/app.js").read_text(encoding="utf-8")
+        + "\n"
+        + (ROOT / "distr/gui/web/static/development/shell/routing.js").read_text(encoding="utf-8")
+    )
     workspace = (ROOT / "distr/gui/web/templates/development/automations/workspace.html").read_text(encoding="utf-8")
 
     assert "def _legacy_automation_destination" in server

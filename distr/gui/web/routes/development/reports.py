@@ -18,6 +18,7 @@ class PeriodReportBuild(BaseModel):
     provider: str | None = None
     model: str | None = None
     include_automations: bool = False
+    since_last_invoice: bool = False
 
 
 class AssignProjectBody(BaseModel):
@@ -50,6 +51,8 @@ class CalendarEntryDeleteBody(BaseModel):
     version: str | None = None
     original_start: datetime | None = None
     original_end: datetime | None = None
+    delete_ticket: bool = False
+    ticket_id: int | None = None
 
 
 async def _calendar_call(operation, *args, **kwargs):
@@ -176,8 +179,25 @@ def register_routes(router, templates):
     async def development_delete_calendar_entry(data: CalendarEntryDeleteBody):
         from distr.core.reports.calendar_sync import delete_entry
 
-        return JSONResponse(await _calendar_call(delete_entry, **data.model_dump()),
-                            headers={"Cache-Control": "no-store"})
+        payload = data.model_dump(exclude={"delete_ticket", "ticket_id"})
+        result = await _calendar_call(delete_entry, **payload)
+        if data.delete_ticket and data.ticket_id:
+            def _archive_linked_ticket(tid: int):
+                from distr.core.db import get_session
+                from distr.core.db.kanban import KanbanTicket
+                with get_session() as db:
+                    t = db.get(KanbanTicket, int(tid))
+                    if t:
+                        t.archived = True
+                        db.commit()
+                        return True
+                return False
+            result["linked_ticket_deleted"] = await asyncio.to_thread(_archive_linked_ticket, int(data.ticket_id))
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    _PERIOD_SWR_CACHE: dict[tuple, tuple[float, dict]] = {}
+    _PERIOD_SWR_INFLIGHT: set[tuple] = set()
+    _PERIOD_SWR_FRESH_SECONDS = 120.0
 
     @router.get("/workflows/studio/reports/period")
     async def development_period_report(
@@ -189,34 +209,113 @@ def register_routes(router, templates):
         saved_projects: str | None = Query(None, description="Project selection for the last built report"),
         include_automations: bool = Query(False),
         calendar_only: bool = Query(False, description="Live time-entry refresh: reuse recent local collation, re-read Tensology"),
+        force_refresh: bool = Query(False, description="Bypass stale-while-revalidate memory cache"),
     ):
+        import time
         from distr.core.reports.month import get_period_report, period_report_etag
 
         period, project_ids = _period_args(month, start, end, projects)
         _, saved_project_ids = _period_args(month, start, end, saved_projects) if saved_projects is not None else (period, None)
+        cache_key = (
+            period.start.isoformat(),
+            period.end.isoformat(),
+            tuple(project_ids) if project_ids is not None else None,
+            tuple(saved_project_ids) if saved_project_ids is not None else None,
+            bool(include_automations),
+            bool(calendar_only),
+        )
+        now = time.monotonic()
+        cached = None if force_refresh else _PERIOD_SWR_CACHE.get(cache_key)
+
+        async def _refresh_cache():
+            if cache_key in _PERIOD_SWR_INFLIGHT:
+                return
+            _PERIOD_SWR_INFLIGHT.add(cache_key)
+            try:
+                fresh = await _calendar_call(
+                    get_period_report, period, project_ids, saved_project_ids=saved_project_ids,
+                    include_automations=include_automations, calendar_only=calendar_only,
+                )
+                _PERIOD_SWR_CACHE[cache_key] = (time.monotonic(), fresh)
+            except Exception:
+                pass
+            finally:
+                _PERIOD_SWR_INFLIGHT.discard(cache_key)
+
+        if cached is not None:
+            cached_at, cached_payload = cached
+            if (now - cached_at) > _PERIOD_SWR_FRESH_SECONDS:
+                asyncio.create_task(_refresh_cache())
+            return JSONResponse(
+                cached_payload,
+                headers={"Cache-Control": "private, max-age=30, stale-while-revalidate=300", "X-Reports-Cache": "hit"},
+            )
+
         etag = period_report_etag(
             period, project_ids, saved_project_ids=saved_project_ids,
             include_automations=include_automations, calendar_only=calendar_only)
-        headers = {"Cache-Control": "private, max-age=0, must-revalidate", "ETag": etag}
-        if request.headers.get("if-none-match") == etag:
+        headers = {"Cache-Control": "private, max-age=30, stale-while-revalidate=300", "ETag": etag, "X-Reports-Cache": "miss"}
+        if not force_refresh and request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
-        return JSONResponse(await _calendar_call(
+        payload = await _calendar_call(
             get_period_report, period, project_ids, saved_project_ids=saved_project_ids, include_automations=include_automations,
-            calendar_only=calendar_only),
-            headers=headers)
+            calendar_only=calendar_only)
+        _PERIOD_SWR_CACHE[cache_key] = (time.monotonic(), payload)
+        return JSONResponse(payload, headers=headers)
+
+    @router.get("/workflows/studio/reports/billing-window")
+    async def development_billing_window():
+        from distr.core.db import get_session
+        from distr.core.reports.billing_window import resolve_last_invoice_window
+
+        return JSONResponse(await asyncio.to_thread(resolve_last_invoice_window, get_session))
+
+    @router.post("/workflows/studio/reports/materialize-tickets")
+    async def development_materialize_completed_tickets(payload: dict):
+        from distr.core.db import get_session
+        from distr.core.reports.billing_window import materialize_completed_tickets_for_blocks
+
+        blocks = payload.get("blocks") if isinstance(payload, dict) else []
+        if not isinstance(blocks, list):
+            return JSONResponse({"detail": "blocks list is required"}, status_code=422)
+        return JSONResponse(await asyncio.to_thread(materialize_completed_tickets_for_blocks, get_session, blocks))
+
+    @router.post("/workflows/studio/reports/reconcile-tensology")
+    async def development_reconcile_tensology(payload: dict):
+        from distr.core.reports.tensology_reconcile import reconcile_tensology_period
+
+        start = str(payload.get("start") or "").strip()
+        end = str(payload.get("end") or "").strip()
+        dry_run = bool(payload.get("dry_run", True))
+        if not start or not end:
+            return JSONResponse({"detail": "start and end (YYYY-MM-DD) are required"}, status_code=422)
+        result = await _calendar_call(reconcile_tensology_period, start, end, dry_run=dry_run)
+        if not dry_run:
+            _PERIOD_SWR_CACHE.clear()
+        return JSONResponse(result)
 
     @router.post("/workflows/studio/reports/period/build")
     async def development_period_report_build(data: PeriodReportBuild):
         from fastapi import HTTPException
+        from distr.core.db import get_session
+        from distr.core.reports.billing_window import resolve_last_invoice_window
         from distr.core.reports.month import build_period_report
 
-        period, project_ids = _period_args(data.month, data.start, data.end, data.projects)
+        start, end, projects = data.start, data.end, data.projects
+        if data.since_last_invoice:
+            win = await asyncio.to_thread(resolve_last_invoice_window, get_session, project_ids=projects)
+            start = start or win["start"]
+            end = end or win["end"]
+            if projects is None and win["project_ids"]:
+                projects = win["project_ids"]
+        period, project_ids = _period_args(data.month, start, end, projects)
         try:
             payload = await _calendar_call(
                 build_period_report, period, project_ids, provider=data.provider, model=data.model,
                 include_automations=data.include_automations)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _PERIOD_SWR_CACHE.clear()
         return JSONResponse(payload)
 
     @router.get("/workflows/studio/reports/period/pdf")

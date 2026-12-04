@@ -5,8 +5,13 @@ This tool handles simple file operations directly using Python/os commands
 for fast execution.
 """
 
+import asyncio
+import glob
 import logging
 import os
+import shutil
+import subprocess
+import sys
 from typing import Optional, List, Any
 from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
@@ -29,11 +34,12 @@ class FileOperationsInput(BaseModel):
     """Input schema for file_operations tool."""
     operation: str = Field(
         description=(
-            "Operation type: 'list', 'create', 'read', 'delete' (single files only — "
+            "Operation type: 'find', 'list', 'create', 'read', 'delete' (single files only — "
             "directories forbidden), 'copy', 'move'"
         )
     )
     path: str = Field(description="File or directory path (supports 'my desktop', 'my documents', etc.)")
+    filename: Optional[str] = Field(default=None, description="Filename or part of a name to find under path")
     content: Optional[str] = Field(default=None, description="Content for create/write operations")
     destination: Optional[str] = Field(default=None, description="Destination path for copy/move operations")
 
@@ -44,6 +50,8 @@ class FileOperationsTool(BaseTool):
     name: str = "file_operations"
     description: str = (
         "Fast file operations tool for simple file/directory operations. "
+        "Use find with a filename and one relevant folder or mounted volume to locate named files. "
+        "Find returns matching paths and leaves file opening to a separate operation. "
         "Use this for: listing files, creating files, reading files, deleting single files only "
         "(never whole folders), copying files, moving files. "
         "This tool executes directly without LLM, making it much faster for simple operations. "
@@ -210,6 +218,48 @@ class FileOperationsTool(BaseTool):
             logger.error(f"Error listing files: {e}", exc_info=True)
             return f"Error listing files: {str(e)}"
     
+    def _find_files(self, path: str, filename: Optional[str]) -> str:
+        """Search one scope using a bounded process."""
+        name = (filename or "").strip()
+        if not name or "/" in name or "\0" in name or not path.strip():
+            return "Specify a filename and one folder or mounted volume to search."
+
+        expanded_path = os.path.expanduser(path.strip())
+        try:
+            folder = os.path.abspath(
+                expanded_path if os.path.isabs(expanded_path) else self._resolve_path(expanded_path)
+            )
+            if folder == os.path.abspath(os.sep):
+                return "Choose a particular folder or mounted volume instead of the filesystem root."
+
+            commands = []
+            if sys.platform == "darwin":
+                commands.append(["/usr/bin/mdfind", "-0", "-onlyin", folder, "-name", name])
+            if os.name == "posix" and (find := shutil.which("find")):
+                commands.append([find, folder, "-xdev", "-type", "f", "-iname", f"*{glob.escape(name)}*", "-print0"])
+            if not commands:
+                return "No supported filename search command was found on this computer."
+
+            incomplete = False
+            for command in commands:
+                try:
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+                except subprocess.TimeoutExpired:
+                    incomplete = True
+                    continue
+                incomplete = incomplete or result.returncode != 0
+                matches = list(dict.fromkeys(item for item in result.stdout.split("\0") if item))
+                if matches:
+                    shown = matches[:20]
+                    suffix = f"\nShowing {len(shown)} of {len(matches)} matches." if len(matches) > len(shown) else ""
+                    caveat = "\nThe search may be incomplete." if incomplete else ""
+                    return f"Matches in {folder}:\n" + "\n".join(shown) + suffix + caveat
+            if incomplete:
+                return f"The search of {folder} was incomplete and returned no matches for {name!r}."
+            return f"No matches for {name!r} in {folder}."
+        except (OSError, ValueError) as exc:
+            return f"Could not search {path!r}: {exc}"
+
     def _create_file(self, path: str, content: Optional[str] = None) -> str:
         """Create a file with optional content."""
         try:
@@ -549,11 +599,14 @@ class FileOperationsTool(BaseTool):
             logger.error(f"Error moving: {e}", exc_info=True)
             return f"Error moving: {str(e)}"
     
-    def _run(self, operation: str, path: str, content: Optional[str] = None, destination: Optional[str] = None, **kwargs) -> str:
+    def _run(self, operation: str, path: str, content: Optional[str] = None, destination: Optional[str] = None,
+             filename: Optional[str] = None, **kwargs) -> str:
         """Execute file operation."""
         operation = operation.lower()
         
-        if operation == 'list':
+        if operation == 'find':
+            return self._find_files(path, filename)
+        elif operation == 'list':
             return self._list_files(path)
         elif operation == 'create':
             return self._create_file(path, content)
@@ -570,11 +623,15 @@ class FileOperationsTool(BaseTool):
                 return "Error: destination required for move operation"
             return self._move_file(path, destination)
         else:
-            return f"Error: Unknown operation '{operation}'. Supported: list, create, read, delete, copy, move"
+            return f"Error: Unknown operation '{operation}'. Supported: find, list, create, read, delete, copy, move"
     
-    async def _arun(self, operation: str, path: str, content: Optional[str] = None, destination: Optional[str] = None, **kwargs) -> str:
+    async def _arun(self, operation: str, path: str, content: Optional[str] = None, destination: Optional[str] = None,
+                    filename: Optional[str] = None, **kwargs) -> str:
         """Async version of _run."""
-        return self._run(operation=operation, path=path, content=content, destination=destination, **kwargs)
+        if operation.lower() == 'find':
+            return await asyncio.to_thread(self._find_files, path, filename)
+        return self._run(operation=operation, path=path, content=content, destination=destination,
+                         filename=filename, **kwargs)
     
     def get_triggers(self) -> List[str]:
         """Get trigger phrases that indicate this tool should be used."""

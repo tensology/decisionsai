@@ -54,7 +54,13 @@ def _telegram_summary(report, kind, title=""):
         if in_code or (kind == "success" and leading_percent(line) is not None and leading_percent(line) < 100):
             continue
         line = strip_leading_percent(line).strip(" -*#")
-        if re.match(r"(?:Project execution session completed|Workflow (?:run )?(?:finished with status:|completed)|Worker is processing project context)(?!\w)", line, re.I):
+        if re.match(
+            r"(?:Project execution session completed|Workflow (?:run )?(?:finished with status:|completed)|"
+            r"the work finished with status:|I couldn't finish this one\.?|I stopped that run\.?|"
+            r"Worker is processing project context)(?!\w)",
+            line,
+            re.I,
+        ):
             continue
         if re.search(r"execution_\w+|thread_(?:response|status)|backend_finished|agent_end|Harness .*dispatch|Run (?:SUCCEEDED|FAILED)|Traceback|^PASS:|^FAIL:|^\s*File \"|→|\bINCOMPLETE\b|Checkpoint step:|Elapsed seconds:|Last (?:tool|file|test):|running Queued|Bash x\d+", line, re.I):
             continue
@@ -73,8 +79,15 @@ def _telegram_summary(report, kind, title=""):
             if re.search(r"\b(?:I'm starting|I am starting|I'm running|now I'm|I'm recording|percent done)\b", sentence, re.I):
                 continue
             sentence = humanize(sentence, max_len=220).replace("\u2014", ",").replace("\u2013", "-").strip()
-            if sentence and not re.search(r"\b\w+_\w+\b|[{}]|\[REDACTED\]", sentence):
-                sentences.append(sentence.rstrip(".!?") + ("?" if sentence.endswith("?") else "."))
+            if sentence and re.search(r"^(?:the work finished with status:|i couldn't finish this one\.?|i stopped that run\.?)$", sentence, re.I):
+                continue
+            if sentence and not re.search(r"[{}]|\[REDACTED\]", sentence):
+                if re.search(r"\b\w+_\w+\b", sentence):
+                    if kind == "failure":
+                        sentence = re.sub(r"\b([A-Za-z0-9]+)_([A-Za-z0-9_]+)\b", lambda m: m.group(0).replace("_", " "), sentence)
+                    else:
+                        continue
+                sentences.append(sentence.rstrip(".!?: ") + ("?" if sentence.endswith("?") else "."))
 
     def named(text):
         from distr.core.chat_turns import redact_text
@@ -91,14 +104,28 @@ def _telegram_summary(report, kind, title=""):
         if re.search(r"\b(?:gmail|mailbox)\b", str(report), re.I) and re.search(
                 r"no .*(?:tool|access)|not (?:available|exposed)|unavailable|could not access|missing", str(report), re.I):
             return named("The work did not get done because mailbox access was unavailable. Please reconnect Gmail before trying again.")
-        reasons = [s for s in sentences if re.search(r"\b(?:failed|couldn't|could not|unable|did not|stopped|stop|paused|pause|cancelled|canceled|missing|required)\b", s, re.I)]
-        reason = reasons[0] if reasons else "The run stopped without a confirmed result."
+        reasons = [
+            s for s in sentences
+            if re.search(r"\b(?:failed|couldn't|could not|unable|did not|didn't|not found|stopped|stop|paused|pause|cancelled|canceled|missing|required|blocked|error)\b", s, re.I)
+        ]
+        if reasons:
+            reason = reasons[0]
+            # Keep an immediately following diagnostic detail sentence (e.g. "Working directory not found...").
+            idx = sentences.index(reason)
+            if idx + 1 < len(sentences):
+                detail = sentences[idx + 1]
+                if detail != reason and re.search(r"\b(?:not found|working directory|script|missing|permission|timeout|unreachable|refused|denied|invalid)\b", detail, re.I):
+                    reason = f"{reason} {detail}"
+        else:
+            reason = "The run stopped without a confirmed result."
         if not title:
             return reason
-        if not re.search(r"work .*(?:done|finished|completed)|did not (?:run|finish)|could not", reason, re.I):
+        if not re.search(r"work .*(?:done|finished|completed)|did not (?:run|finish)|didn't clear|could not|not found|preflight failed", reason, re.I):
             reason += " The work is not confirmed as done."
-        action = next((s for s in sentences if re.search(r"\b(?:please|you need to|need you to)\b", s, re.I)), "Please resolve the access or run problem before trying again.")
-        return named(reason + " " + action)
+        action = next((s for s in sentences if re.search(r"\b(?:please|you need to|need you to)\b", s, re.I)), "")
+        if not action and re.search(r"stopped without a confirmed result|not confirmed as done", reason, re.I):
+            action = "Please resolve the access or run problem before trying again."
+        return named((reason + (" " + action if action else "")).strip())
     if kind == "input":
         requests = [s for s in sentences if re.search(r"\b(?:please|can you|could you|need you|need your|which|approve|approval|choose|confirm|required|missing)\b|hasn't run|did not run|\?$", s, re.I)
                     and not re.search(r"\b(?:no input|nothing|no action)\b", s, re.I)]
@@ -303,6 +330,8 @@ def record_run_update(*, run_id=None, execution_session_id=None, event_type="pro
         keys.append(f"execution:{execution_session_id}")
     kind = _notice_kind(event_type, status)
     card_keys, title, cause = _run_context(run_id, execution_session_id) if kind else ([], "", "")
+    if run_id and f"run:{run_id}" not in card_keys:
+        card_keys = list(card_keys) + [f"run:{run_id}"]
     keys.extend("workflow:" + item.split(":", 1)[1] for item in card_keys if item.startswith("run:"))
     # Callers can identify the same run by workflow, execution session, or both.
     # Retain correlation even from silent lifecycle frames.

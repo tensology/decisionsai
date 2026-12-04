@@ -255,7 +255,7 @@ def conversational_development_reply(
         lead_sentence = f"Checks were skipped: {verification_sentence(verification)}."
     if status == "completed_noop" and not lead_sentence:
         lead_sentence = "The agent finished, but no project files changed even though this asked for a change, so I'm not counting it as done."
-    if report and lead_sentence:
+    if report and lead_sentence and not complete:
         report = "Here's what the agent reported, which I haven't confirmed myself yet:\n" + report
     body = "\n\n".join(part for part in (lead_sentence, report) if part)
     if not body:

@@ -127,7 +127,7 @@ _kill_other_start_py() {
         [ -z "$pid" ] && continue
         [ -n "$MAIN_PID" ] && [ "$pid" = "$MAIN_PID" ] && continue
         _kill_tree "$pid" "$sig"
-    done < <(pgrep -f "${SCRIPT_DIR}/bin/start.py" 2>/dev/null || true)
+    done < <(pgrep -f "[b]in/start.py" 2>/dev/null || true)
 }
 
 _log "starting (main=${MAIN_PID:-none} agent=${AGENT_PID:-none})"

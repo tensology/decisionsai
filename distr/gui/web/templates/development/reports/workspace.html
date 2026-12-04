@@ -6,6 +6,7 @@
             <button type="button" class="reports-tab" role="tab" id="reports-tab-runs" data-reports-tab="runs" aria-selected="false">History</button>
             <button type="button" class="reports-tab" role="tab" id="reports-tab-costs" data-reports-tab="costs" aria-selected="false">Costs</button>
         </div>
+        <span id="reports-built" class="reports-built" hidden></span>
         <div class="reports-header-actions">
             <div class="reports-period" id="reports-period-controls">
                 <button type="button" class="reports-icon-button" id="reports-period-prev" aria-label="Previous period" title="Previous period">‹</button>
@@ -17,8 +18,8 @@
                 <button type="button" class="reports-select-button" id="reports-projects-button" aria-haspopup="true" aria-expanded="false">All projects</button>
                 <div class="reports-projects-menu" id="reports-projects-menu" hidden></div>
             </div>
-            <span id="reports-built" class="reports-built" hidden></span>
-            <button type="button" id="reports-build" class="primary-button">Build report</button>
+            <button type="button" id="reports-sync-tensology" class="reports-tab" title="Sync time entries with Tensology">Sync</button>
+            <button type="button" id="reports-build" class="primary-button hidden" aria-hidden="true">Build report</button>
         </div>
     </header>
     <div class="reports-filters" id="reports-run-filters" hidden>

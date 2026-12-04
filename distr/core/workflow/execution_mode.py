@@ -235,9 +235,12 @@ def allocate_development_request(
         metadata=metadata or None,
     )
     decision = OrchestratorIntakeService().classify(intake)
+    complexity_level = str(assessment.get("complexity") or "medium").strip().lower()
     lightweight = bool((decision.diagnostics or {}).get("execute_lightweight"))
-    if not lightweight and _is_short_copy_edit(text):
+    if not lightweight and complexity_level != "high" and _is_short_copy_edit(text):
         lightweight = True
+    if complexity_level == "high" and decision.action == WorkIntakeAction.RUN_WORKFLOW:
+        lightweight = False
     conversational = decision.action == WorkIntakeAction.ANSWER_DIRECTLY
     wants_workflow = (
         decision.action == WorkIntakeAction.RUN_WORKFLOW
@@ -342,32 +345,73 @@ def proposal_execution_scope(proposal: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def choose_proposal_execution_mode(proposal: dict[str, Any]) -> dict[str, Any]:
-    """Incoming proposals stay on the shared dispatcher as one direct hand-off.
+def choose_proposal_execution_mode(
+    proposal: dict[str, Any],
+    *,
+    assessment: dict[str, Any] | None = None,
+    project_id: int | None = None,
+    project_hint: str = "",
+    project_folder: str = "",
+    resolve_workflow: bool = False,
+) -> dict[str, Any]:
+    """Assess complexity and execution mode for an Incoming proposal.
 
-    Typed Development-composer requests use ``allocate_development_request``
-    instead.
+    Standard (low/medium) proposals stay on the shared dispatcher as one direct
+    hand-off. High-complexity proposals surface complexity signals and, when
+    ``resolve_workflow=True`` and a built-in workflow fits, can select that
+    workflow instead of silently bypassing complexity routing.
     """
     import hashlib
     import json
 
     scope = proposal_execution_scope(proposal)
     scope_text = "\n".join([scope["title"], scope["description"], *scope["tasks"]])
-    try:
-        complexity = assess_development_request(scope_text)["complexity"]
-    except Exception:
-        complexity = "medium"
+    if isinstance(assessment, dict) and assessment.get("complexity"):
+        complexity = str(assessment["complexity"]).strip().lower()
+    else:
+        try:
+            complexity = assess_development_request(scope_text)["complexity"]
+        except Exception:
+            complexity = "medium"
 
-    return {
+    base = {
         "mode": "direct",
         "complexity": complexity,
         "workflow_class": None,
-        "policy": "proposal-scope-v1",
+        "workflow_slug": None,
+        "workflow_name": None,
+        "workflow_id": None,
+        "policy": "proposal-scope-v2",
         "scope_hash": hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest(),
-        "signals": ["direct_by_default", "direct_proposal_handoff"],
+        "signals": ["direct_by_default", "direct_proposal_handoff", f"complexity_{complexity}"],
         "reason": "Requested work is handed to Development as one direct agent turn.",
         "visible_reason": humanize_orchestrator_update(
             "Handled directly as one Development agent turn."
         ),
         "scope_text": scope_text,
     }
+
+    if complexity == "high" and resolve_workflow:
+        try:
+            allocated = allocate_development_request(
+                scope_text,
+                assessment={"complexity": complexity, "signals": ["high_complexity_proposal"]},
+                project_id=project_id,
+                project_hint=project_hint,
+                project_folder=project_folder,
+                resolve_workflow=True,
+            )
+            if allocated.get("mode") == "workflow" and allocated.get("workflow_id"):
+                base.update({
+                    "mode": "workflow",
+                    "workflow_slug": allocated.get("workflow_slug"),
+                    "workflow_name": allocated.get("workflow_name"),
+                    "workflow_id": allocated.get("workflow_id"),
+                    "signals": ["high_complexity_proposal", "builtin_workflow"],
+                    "reason": allocated.get("reason") or base["reason"],
+                    "visible_reason": allocated.get("visible_reason") or base["visible_reason"],
+                })
+        except Exception:
+            logger.debug("High-complexity proposal workflow check fell back to direct", exc_info=True)
+
+    return base

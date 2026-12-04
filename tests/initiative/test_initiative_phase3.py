@@ -211,7 +211,7 @@ def test_own_work_action_is_announced_before_it_runs(out):
     _service()._announce_own_start(action, {**OWN, "initiative_own_channel": "voice"})
     assert out.voice and out.voice[0].startswith("I'm going to start this work: Start the release workflow for Shop.")
     assert "Here's what I'm doing: Run the release checklist" in out.voice[0]
-    src = (REPO / "distr/core/initiative/service.py").read_text()
+    src = "\n".join(p.read_text() for p in sorted((REPO / "distr/core/initiative/service").glob("*.py")))
     assert src.index("self._announce_own_start(action, settings)\n            self._execute_action(") > 0
 
 
@@ -508,7 +508,9 @@ def test_prompts_and_copy_frame_the_agent_as_decision_support():
     from distr.core.initiative import service as svc
 
     assert "help the user make good decisions" in svc.DECISION_SUPPORT_PURPOSE
-    assert "{DECISION_SUPPORT_PURPOSE}" in (REPO / "distr/core/initiative/service.py").read_text()
+    assert "{DECISION_SUPPORT_PURPOSE}" in "\n".join(
+        p.read_text() for p in sorted((REPO / "distr/core/initiative/service").glob("*.py"))
+    )
     prompt = (REPO / "distr/core/agent/services/llm/system_prompt.txt").read_text()
     assert "Your core purpose is to help the user decide well" in prompt
     assert "help you decide" in TEMPLATE.read_text()

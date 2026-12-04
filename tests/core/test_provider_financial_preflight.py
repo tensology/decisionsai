@@ -147,7 +147,10 @@ def test_provider_preflight_interaction_uses_proceed_and_stop_actions():
 
 
 def test_provider_preflight_no_longer_offers_fallback_approval_prompts():
-    source = Path("distr/core/workflow/step_executor.py").read_text(encoding="utf-8")
+    source = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted(Path("distr/core/workflow/step_executor").glob("*.py"))
+    )
 
     assert "Choose one of the model options below" not in source
     assert "Approve to use it, or Stop." not in source

@@ -32,7 +32,8 @@ def test_kanban_orchestrator_prompt_is_active_and_project_aware():
 
 
 def test_kanban_api_payloads_expose_project_context_for_orchestrator():
-    py = (ROOT / "distr/gui/web/routes/kanban.py").read_text(encoding="utf-8")
+    kanban_paths = sorted((ROOT / "distr/gui/web/routes/kanban").glob("*.py"))
+    py = "\n".join(p.read_text(encoding="utf-8") for p in kanban_paths)
 
     assert "def _project_context_payload" in py
     assert "default_project_name" in py

@@ -18,6 +18,7 @@ from distr.core.db.workflow import DevelopmentWorkItem, PlanWorkspace
 from distr.core import llm_factory
 from distr.core.settings import load_settings_from_db
 from distr.core.planning import runtime
+from distr.core.planning.design_conformance import design_conformance_prompt_block
 from distr.core.planning.ownership import current_owner, owner_is_gone
 from distr.core.workflow.development_threads import _upsert_work_item, update_development_model_route
 
@@ -572,7 +573,8 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
             "Keep the first visual pass concise and coherent. Reuse shared navigation and page structure "
             "through templates; group related controls, use headings sparingly, and keep primary actions "
             "next to the content they affect. Do not add generic dashboard cards or decorative filler. "
-            "Use actual project names, supplied copy and available image assets; do not copy the example "
+            + design_conformance_prompt_block(project_context.get("project_path") if isinstance(project_context, dict) else None)
+            + "Use actual project names, supplied copy and available image assets; do not copy the example "
             "domain below into an unrelated project. Preserve established project branding and layout intent. "
             "Wireframe source uses this DSL, not Mermaid or HTML: two spaces per nesting level; "
             "each line is a component, optional quoted label, then key=value attributes. "

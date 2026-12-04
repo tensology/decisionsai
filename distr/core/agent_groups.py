@@ -186,7 +186,24 @@ def delete_agent(agent_id: int) -> dict:
             session.delete(chat)
             deleted.append(chat_id)
         session.query(AgentConversation).filter(AgentConversation.agent_id == agent_id).delete(synchronize_session=False)
+        affected_group_ids = {
+            row.chat_id
+            for row in session.query(ChatGroupMember).filter(ChatGroupMember.agent_id == agent_id).all()
+        }
         session.query(ChatGroupMember).filter(ChatGroupMember.agent_id == agent_id).delete(synchronize_session=False)
+        session.flush()
+        for gid in sorted(affected_group_ids):
+            remaining = (
+                session.query(ChatGroupMember)
+                .filter(ChatGroupMember.chat_id == gid)
+                .count()
+            )
+            if remaining == 0:
+                orphan_group = session.get(Chat, gid)
+                if orphan_group is not None:
+                    cleanup_chat_dependencies(session, gid, delete_owned_ticket=True, delete_owned_workflows=True)
+                    session.delete(orphan_group)
+                    deleted.append(gid)
         session.query(ChatAgentPrefs).filter(ChatAgentPrefs.agent_id == agent_id).delete(synchronize_session=False)
         session.flush()
         session.delete(session.get(ChatAgent, agent_id))
@@ -217,6 +234,32 @@ def peer_summary(agent_id: int) -> str:
             role = (agent.role or "").strip().splitlines()[0][:120] if (agent.role or "").strip() else ""
             tag = " (orchestrator)" if agent.id == oid else ""
             lines.append(f"- {agent.name}{tag}" + (f": {role}" if role else ""))
+        return "\n".join(lines)
+
+
+def group_summary(agent_id: int) -> str:
+    """Compact list of active non-archived group threads this agent belongs to."""
+    with get_session() as session:
+        member_rows = (
+            session.query(ChatGroupMember.chat_id)
+            .filter(ChatGroupMember.agent_id == int(agent_id))
+            .all()
+        )
+        chat_ids = sorted({int(r.chat_id) for r in member_rows})
+        lines = []
+        for cid in chat_ids:
+            chat = session.get(Chat, cid)
+            if not chat or chat.is_archived:
+                continue
+            meta = _params(chat).get("group") or {}
+            if meta.get("kind") == "agents":
+                continue
+            members = _member_agents(session, cid)
+            if not members:
+                continue
+            names = ", ".join(a.name for a in members)
+            title = (chat.title or f"Group #{cid}").strip()
+            lines.append(f"- Group #{cid} ({title}): {names}")
         return "\n".join(lines)
 
 
@@ -563,7 +606,7 @@ def run_turn(chat_id: int, message: str, *, emit: Optional[Emit] = None,
     replies: list[dict] = []
     lock = threading.Lock()
 
-    def answer(agent: ChatAgent) -> dict:
+    def answer(agent: ChatAgent, cancelled: threading.Event) -> dict:
         emit({"type": "start", "agent_id": agent.id, "agent_name": agent.name, "skin_name": agent.skin_name})
         error = False
         try:
@@ -576,6 +619,8 @@ def run_turn(chat_id: int, message: str, *, emit: Optional[Emit] = None,
             logger.warning("Group agent %s failed: %s", agent.id, exc)
             error = True
             reply = f"{agent.name} couldn't answer: {str(exc)[:300] or 'model error'}"
+        if cancelled.is_set():
+            return {"id": None, "agent_id": agent.id, "agent_name": agent.name, "content": reply, "error": True}
         row = _append_row(chat_id, agent=agent, text=reply, error=error)
         result = {"id": row, "agent_id": agent.id, "agent_name": agent.name, "content": reply, "error": error,
                   "voice_provider": agent.voice_provider, "voice_model": agent.voice_model}
@@ -596,8 +641,10 @@ def run_turn(chat_id: int, message: str, *, emit: Optional[Emit] = None,
             break
         for agent in wave:
             counts[agent.id] = counts.get(agent.id, 0) + 1
-        with ThreadPoolExecutor(max_workers=len(wave)) as pool:
-            futures = {pool.submit(answer, agent): agent for agent in wave}
+        pool = ThreadPoolExecutor(max_workers=len(wave))
+        try:
+            cancel_flags = {agent.id: threading.Event() for agent in wave}
+            futures = {pool.submit(answer, agent, cancel_flags[agent.id]): agent for agent in wave}
             done, _pending = wait(list(futures), timeout=AGENT_REPLY_TIMEOUT_SECS)
             results = []
             for future in list(futures):
@@ -607,22 +654,31 @@ def run_turn(chat_id: int, message: str, *, emit: Optional[Emit] = None,
                         results.append(future.result())
                     except Exception as exc:
                         logger.warning("Group agent %s failed: %s", agent.id, exc)
-                        results.append({
-                            "id": None, "agent_id": agent.id, "agent_name": agent.name,
-                            "content": f"{agent.name} couldn't answer: {str(exc)[:300] or 'model error'}",
-                            "error": True,
-                        })
+                        err_text = f"{agent.name} couldn't answer: {str(exc)[:300] or 'model error'}"
+                        err_row = _append_row(chat_id, agent=agent, text=err_text, error=True)
+                        err_result = {
+                            "id": err_row, "agent_id": agent.id, "agent_name": agent.name,
+                            "content": err_text, "error": True,
+                        }
+                        emit({"type": "done", **err_result})
+                        results.append(err_result)
                 else:
+                    cancel_flags[agent.id].set()
                     future.cancel()
                     logger.warning(
                         "Group agent %s exceeded %.0fs and was skipped",
                         agent.id, AGENT_REPLY_TIMEOUT_SECS,
                     )
-                    results.append({
-                        "id": None, "agent_id": agent.id, "agent_name": agent.name,
-                        "content": f"{agent.name} took longer than {AGENT_REPLY_TIMEOUT_SECS:.0f}s to reply.",
-                        "error": True,
-                    })
+                    timeout_text = f"{agent.name} took longer than {AGENT_REPLY_TIMEOUT_SECS:.0f}s to reply."
+                    timeout_row = _append_row(chat_id, agent=agent, text=timeout_text, error=True)
+                    timeout_result = {
+                        "id": timeout_row, "agent_id": agent.id, "agent_name": agent.name,
+                        "content": timeout_text, "error": True,
+                    }
+                    emit({"type": "done", **timeout_result})
+                    results.append(timeout_result)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         replies.extend(results)
         depth += 1
         if not chain:
@@ -693,7 +749,19 @@ def message_agent(from_agent_id: int, target: Any, message: str, *, group_id: Op
     recipient = resolve_agent(target, exclude=int(from_agent_id))
     if recipient is None:
         raise GroupError(f"No other agent called {target!r}.")
-    chat_id = int(group_id) if group_id else agents_thread(int(from_agent_id), recipient.id)
+    if group_id:
+        chat_id = int(group_id)
+        with get_session() as session:
+            member_ids = {
+                int(m.agent_id)
+                for m in session.query(ChatGroupMember).filter(ChatGroupMember.chat_id == chat_id).all()
+            }
+        if not member_ids:
+            raise GroupError(f"Group #{chat_id} was not found.")
+        if int(from_agent_id) not in member_ids or int(recipient.id) not in member_ids:
+            raise GroupError(f"Both the sender and {recipient.name} must belong to group #{chat_id}.")
+    else:
+        chat_id = agents_thread(int(from_agent_id), recipient.id)
     replies = run_turn(chat_id, message, from_agent_id=int(from_agent_id), responders=[recipient.id],
                        max_replies=max(1, int(max_replies)), chain=bool(chain), generate=generate,
                        emit=emit)
@@ -704,6 +772,76 @@ def message_agent(from_agent_id: int, target: Any, message: str, *, group_id: Op
     return {"chat_id": chat_id, "agent_id": recipient.id, "agent_name": recipient.name,
             "reply": reply["content"], "error": bool(reply.get("error")),
             "replies": len(replies)}
+
+
+def dispatch_agents(
+    from_agent_id: int,
+    tasks: list[dict[str, Any]],
+    *,
+    group_id: Optional[int] = None,
+    generate=None,
+    emit: Optional[Emit] = None,
+    max_replies_per_task: int = 2,
+    chain: bool = False,
+) -> list[dict[str, Any]]:
+    """Concurrently delegate independent tasks to multiple peer agents and collect their replies."""
+    clean_tasks = [
+        {
+            "agent": str(item.get("agent") or item.get("target") or "").strip(),
+            "message": str(item.get("message") or item.get("task") or "").strip(),
+            "group_id": item.get("group_id") if item.get("group_id") is not None else group_id,
+        }
+        for item in (tasks or [])
+        if isinstance(item, dict)
+    ]
+    clean_tasks = [t for t in clean_tasks if t["agent"] and t["message"]]
+    if not clean_tasks:
+        raise GroupError("At least one task with 'agent' and 'message' is required.")
+
+    def _run_one(item: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return message_agent(
+                from_agent_id,
+                item["agent"],
+                item["message"],
+                group_id=item["group_id"],
+                generate=generate,
+                emit=emit,
+                max_replies=max_replies_per_task,
+                chain=chain,
+            )
+        except Exception as exc:
+            return {
+                "chat_id": item["group_id"],
+                "agent_id": None,
+                "agent_name": item["agent"],
+                "reply": str(exc)[:300] or "delegation error",
+                "error": True,
+                "replies": 0,
+            }
+
+    workers = min(len(clean_tasks), 6)
+    pool = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futures = [pool.submit(_run_one, item) for item in clean_tasks]
+        done, _ = wait(futures, timeout=AGENT_REPLY_TIMEOUT_SECS + 5.0)
+        results: list[dict[str, Any]] = []
+        for item, fut in zip(clean_tasks, futures):
+            if fut in done:
+                results.append(fut.result())
+            else:
+                fut.cancel()
+                results.append({
+                    "chat_id": item["group_id"],
+                    "agent_id": None,
+                    "agent_name": item["agent"],
+                    "reply": f"{item['agent']} timed out while handling the delegated task.",
+                    "error": True,
+                    "replies": 0,
+                })
+        return results
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def current_agent_id(strict: bool = False) -> Optional[int]:

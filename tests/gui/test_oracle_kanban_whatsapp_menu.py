@@ -20,6 +20,7 @@ def test_development_submenu_routes_whatsapp_through_incoming():
 
 def test_web_whatsapp_sync_does_not_announce_tts():
     """Web sync is used by background auto-sync; TTS belongs on tray menu only."""
-    py = KANBAN_PY.read_text(encoding="utf-8")
+    paths = sorted((ROOT / "distr/gui/web/routes/kanban").glob("*.py"))
+    py = "\n".join(p.read_text(encoding="utf-8") for p in paths)
     assert "sync_whatsapp_from_relay" in py
     assert "announce_whatsapp_sync" not in py
