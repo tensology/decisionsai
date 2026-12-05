@@ -9,9 +9,11 @@ from distr.core.evals.readability import ReadabilityReport, grade_response
 from distr.core.evals.runner import (
     CaseResult,
     SuiteReport,
+    audit_tool_registry,
     format_scorecard,
     run_deterministic_suite,
     run_live_llm_suite,
+    run_trust_gate,
 )
 from distr.core.evals.triage import LaneDecision, classify_orchestrator_lane
 
@@ -21,10 +23,12 @@ __all__ = [
     "LaneDecision",
     "ReadabilityReport",
     "SuiteReport",
+    "audit_tool_registry",
     "classify_orchestrator_lane",
     "format_scorecard",
     "grade_response",
     "harvest_conversation_mistakes",
     "run_deterministic_suite",
     "run_live_llm_suite",
+    "run_trust_gate",
 ]

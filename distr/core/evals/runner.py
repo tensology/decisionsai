@@ -651,3 +651,88 @@ def format_scorecard(report: SuiteReport) -> str:
         for r in failed:
             lines.append(f"  [FAIL] {r.id} ({r.category}): {'; '.join(r.failures)}")
     return "\n".join(lines)
+
+
+_RETIRED_WORKFLOW_TOOL_NAMES = frozenset({
+    "create_workflow",
+    "update_workflow",
+    "delete_workflow",
+    "list_workflows",
+    "get_workflow",
+    "run_workflow",
+    "toggle_workflow",
+    "pause_workflow",
+    "resume_workflow",
+    "add_workflow_node",
+    "connect_workflow_nodes",
+    "workflow_status",
+    "workflow_history",
+})
+
+
+def audit_tool_registry() -> dict[str, Any]:
+    """Verify active agent tools have zero retired Workflow Builder tools and zero empty param schemas."""
+    import inspect
+    from distr.core.agent.services.llm.tool_format import convert_tools_to_openai_format
+    from distr.core.agent.tools.loader import load_tools
+
+    tools = load_tools()
+    by_name = {getattr(t, "name", ""): t for t in tools if getattr(t, "name", "")}
+    retired = sorted(name for name in by_name if name in _RETIRED_WORKFLOW_TOOL_NAMES)
+
+    formatted = convert_tools_to_openai_format(tools)
+    empty_param_tools: list[str] = []
+    for entry in formatted:
+        fn = entry.get("function") or {}
+        name = str(fn.get("name") or "")
+        props = (fn.get("parameters") or {}).get("properties") or {}
+        if props:
+            continue
+        tool = by_name.get(name)
+        if tool is None:
+            continue
+        try:
+            sig = inspect.signature(tool._run)
+            meaningful = [
+                p for p in sig.parameters.values()
+                if p.name not in {"self", "args", "kwargs", "run_manager"}
+                and p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+            ]
+        except (TypeError, ValueError):
+            meaningful = []
+        if meaningful:
+            empty_param_tools.append(name)
+
+    return {
+        "passed": not retired and not empty_param_tools,
+        "total_tools": len(by_name),
+        "retired_workflow_tools": retired,
+        "empty_parameter_schemas": sorted(empty_param_tools),
+    }
+
+
+def run_trust_gate(
+    *,
+    include_live: bool = False,
+    model_override: str = "",
+) -> dict[str, Any]:
+    """Run the combined pre-ship trust gate (tool hygiene + deterministic + optional live Battlefield)."""
+    t0 = time.perf_counter()
+    registry = audit_tool_registry()
+    det_report = run_deterministic_suite()
+    live_report = run_live_llm_suite(model_override=model_override) if include_live else None
+
+    passed = (
+        bool(registry["passed"])
+        and det_report.failed_count == 0
+        and (live_report is None or live_report.failed_count == 0)
+    )
+    return {
+        "passed": passed,
+        "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        "tool_registry": registry,
+        "deterministic": det_report.to_dict(),
+        "live": live_report.to_dict() if live_report is not None else None,
+        "_det_report": det_report,
+        "_live_report": live_report,
+    }

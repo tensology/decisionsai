@@ -311,6 +311,12 @@ def _sources(monkeypatch, *, profile=("Paul cares most about shipping Shop and p
     monkeypatch.setattr(of, "_calendar_observations", lambda now, counts: [
         of._rec("calendar", "Shop sync|2026-11-12", "Before \u201cShop sync\u201d at 10:00, Shop has 4 open items.",
                 project="Shop", weight=3)])
+    monkeypatch.setattr(of, "_project_name_map", lambda: {1: "Ledger", 2: "Shop", 3: "Brand"})
+    monkeypatch.setattr(of, "_tension_observations", lambda now: [])
+    monkeypatch.setattr(of, "_pending_reply_observations", lambda now: [])
+    monkeypatch.setattr(of, "_link_observations", lambda now, names: [])
+    monkeypatch.setattr(of, "_automation_observations", lambda now, names: [])
+    monkeypatch.setattr(of, "attention_hints", lambda limit=5: [])
     monkeypatch.setattr(of, "profile_hints", lambda limit=3: list(profile))
 
 

@@ -712,8 +712,12 @@ def sanitize_engagement_text(
             name = name[9:].strip()
         return f"{name or 'Workflow'} failed. I've logged the details in Decisions."
 
+    if re.search(r"(?i)\b(?:execution\s+#\d+\s+incomplete|run\s+incomplete\s*\()", clean):
+        return "That task stopped before finishing. Check Development for the latest status."
+
     if not preserve_links:
         clean = re.sub(r"https?://\S+", "", clean)
+    clean = re.sub(r"```[a-zA-Z0-9_-]*\n?", "", clean)
     clean = re.sub(r"^\s*\[Initiative\]\s*", "", clean)
     clean = re.sub(r"\[APPROVE\]|\[ESCALATE\]|\[SUGGEST_ONLY\]", "", clean)
     clean = re.sub(r"\n{2,}Draft:\n.*?(?=\n{2,}Payload:|\n{2,}[A-Z][A-Za-z ]{2,}:|\Z)", "", clean, flags=re.S)
@@ -723,8 +727,11 @@ def sanitize_engagement_text(
     clean = re.sub(r"(?m)^\s*[-*]\s+", "", clean)
     clean = re.sub(r"(?m)^\s*\d+\.\s+", "", clean)
     clean = clean.replace("**", "").replace("__", "").replace("`", "")
+    clean = clean.replace("\u2014", " - ").replace("\u2013", "-")
+    clean = re.sub(r"/Users/[^\s,;)]+", "your local folder", clean)
     clean = re.sub(r"(?i)^quick update:\s*quick check-?in\s*[-:]*\s*", "Quick check-in: ", clean)
     clean = re.sub(r"(?i)^quick update:\s*", "", clean)
+    clean = re.sub(r" {2,}", " ", clean)
     clean = re.sub(r"\s+([.,;:])", r"\1", clean)
     clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
     return clean
