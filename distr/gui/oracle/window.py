@@ -91,19 +91,19 @@ class RoundContainer(QtWidgets.QWidget):
         self.setMask(mask)
 
 class _RotatingHourglassWidget(QtWidgets.QWidget):
-    """Animated rotating hourglass (egg timer) shown over the oracle while booting."""
+    """Soft animated hourglass (egg timer) with flowing sand and 180-degree flip."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
-        self._phase = 0.0  # 0.0..1.0 per 180-degree flip cycle
+        self._phase = 0.0  # 0.0..0.72 sand flows, 0.72..1.0 smooth 180-degree flip
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(16)  # ~60 fps
         self._timer.timeout.connect(self._tick)
 
     def _tick(self) -> None:
-        self._phase = (self._phase + 0.014) % 1.0
+        self._phase = (self._phase + 0.0062) % 1.0
         self.update()
 
     def setVisible(self, visible: bool) -> None:
@@ -115,63 +115,114 @@ class _RotatingHourglassWidget(QtWidgets.QWidget):
             self._timer.stop()
 
     def _current_angle(self) -> float:
-        # Hold upright briefly (0.0..0.35), then ease-in-out flip 180 deg (0.35..1.0).
-        if self._phase < 0.35:
+        if self._phase < 0.72:
             return 0.0
-        t = (self._phase - 0.35) / 0.65
+        t = (self._phase - 0.72) / 0.28
         eased = t * t * (3.0 - 2.0 * t)
         return eased * 180.0
+
+    def _sand_progress(self) -> float:
+        if self._phase >= 0.72:
+            return 1.0
+        return min(1.0, max(0.0, self._phase / 0.72))
 
     def paintEvent(self, event) -> None:
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
 
         w, h = self.width(), self.height()
-        size = max(20.0, min(w, h) * 0.28)
-        half = size / 2.0
+        size = max(24.0, min(w, h) * 0.30)
+        half_h = size * 0.50
+        bulb_w = size * 0.34
+        waist_w = size * 0.045
+        cap_w = size * 0.44
+        cap_h = max(2.4, size * 0.085)
+        glass_top = -half_h + cap_h * 0.6
+        glass_bot = half_h - cap_h * 0.6
 
         painter.translate(w / 2.0, h / 2.0)
         painter.rotate(self._current_angle())
 
-        pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 235))
-        pen.setWidthF(max(1.8, size * 0.08))
-        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-
-        # Top and bottom caps
-        cap_x = half * 0.72
-        painter.drawLine(QtCore.QPointF(-cap_x, -half), QtCore.QPointF(cap_x, -half))
-        painter.drawLine(QtCore.QPointF(-cap_x, half), QtCore.QPointF(cap_x, half))
-
-        # Hourglass glass outline (two triangles meeting at center)
-        bulb_x = half * 0.56
+        # Soft curved top and bottom glass bulbs
         top_bulb = QtGui.QPainterPath()
-        top_bulb.moveTo(-bulb_x, -half)
-        top_bulb.lineTo(bulb_x, -half)
-        top_bulb.lineTo(0.0, 0.0)
+        top_bulb.moveTo(-bulb_w, glass_top)
+        top_bulb.lineTo(bulb_w, glass_top)
+        top_bulb.cubicTo(bulb_w, glass_top * 0.30, waist_w * 2.2, -size * 0.05, waist_w, 0.0)
+        top_bulb.lineTo(-waist_w, 0.0)
+        top_bulb.cubicTo(-waist_w * 2.2, -size * 0.05, -bulb_w, glass_top * 0.30, -bulb_w, glass_top)
         top_bulb.closeSubpath()
 
         bot_bulb = QtGui.QPainterPath()
-        bot_bulb.moveTo(-bulb_x, half)
-        bot_bulb.lineTo(bulb_x, half)
-        bot_bulb.lineTo(0.0, 0.0)
+        bot_bulb.moveTo(-waist_w, 0.0)
+        bot_bulb.lineTo(waist_w, 0.0)
+        bot_bulb.cubicTo(waist_w * 2.2, size * 0.05, bulb_w, glass_bot * 0.30, bulb_w, glass_bot)
+        bot_bulb.lineTo(-bulb_w, glass_bot)
+        bot_bulb.cubicTo(-bulb_w, glass_bot * 0.30, -waist_w * 2.2, size * 0.05, -waist_w, 0.0)
         bot_bulb.closeSubpath()
 
+        # Subtle frosted glass fill
+        glass_fill = QtGui.QColor(255, 255, 255, 26)
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(glass_fill)
         painter.drawPath(top_bulb)
         painter.drawPath(bot_bulb)
 
-        # Subtle sand fill in bottom bulb
-        sand_brush = QtGui.QBrush(QtGui.QColor(255, 255, 255, 190))
+        # Animated sand (clipped smoothly inside each curved bulb)
+        flow = self._sand_progress()
+        sand_color = QtGui.QColor(255, 255, 255, 205)
+
+        # Top sand drains down toward waist
+        top_level = 1.0 - flow
+        if top_level > 0.01:
+            painter.save()
+            painter.setClipPath(top_bulb)
+            sand_top_y = glass_top * (top_level ** 0.75)
+            painter.setBrush(sand_color)
+            painter.drawRect(QtCore.QRectF(-bulb_w, sand_top_y, bulb_w * 2.0, -sand_top_y + 1.0))
+            painter.restore()
+
+        # Bottom sand builds up as a soft mound
+        if flow > 0.01:
+            painter.save()
+            painter.setClipPath(bot_bulb)
+            mound_h = glass_bot * (flow ** 0.72) * 0.88
+            mound_y = glass_bot - mound_h
+            mound = QtGui.QPainterPath()
+            mound.moveTo(-bulb_w, glass_bot + 1.0)
+            mound.lineTo(-bulb_w, mound_y + mound_h * 0.25)
+            mound.quadTo(0.0, mound_y - mound_h * 0.22, bulb_w, mound_y + mound_h * 0.25)
+            mound.lineTo(bulb_w, glass_bot + 1.0)
+            mound.closeSubpath()
+            painter.setBrush(sand_color)
+            painter.drawPath(mound)
+            painter.restore()
+
+        # Falling sand stream while draining
+        if 0.02 < flow < 0.97:
+            stream_pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 195))
+            stream_pen.setWidthF(max(1.2, size * 0.045))
+            stream_pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+            painter.setPen(stream_pen)
+            mound_tip_y = glass_bot - glass_bot * (flow ** 0.72) * 0.75
+            painter.drawLine(QtCore.QPointF(0.0, 0.0), QtCore.QPointF(0.0, mound_tip_y))
+
+        # Soft glass outline
+        outline_pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 220))
+        outline_pen.setWidthF(max(1.5, size * 0.065))
+        outline_pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        outline_pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(outline_pen)
+        painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+        painter.drawPath(top_bulb)
+        painter.drawPath(bot_bulb)
+
+        # Soft pill-shaped top and bottom caps
         painter.setPen(QtCore.Qt.PenStyle.NoPen)
-        painter.setBrush(sand_brush)
-        sand = QtGui.QPainterPath()
-        sand.moveTo(-bulb_x * 0.58, half * 0.88)
-        sand.lineTo(bulb_x * 0.58, half * 0.88)
-        sand.lineTo(0.0, half * 0.35)
-        sand.closeSubpath()
-        painter.drawPath(sand)
+        painter.setBrush(QtGui.QColor(255, 255, 255, 230))
+        radius = cap_h / 2.0
+        painter.drawRoundedRect(QtCore.QRectF(-cap_w, -half_h, cap_w * 2.0, cap_h), radius, radius)
+        painter.drawRoundedRect(QtCore.QRectF(-cap_w, half_h - cap_h, cap_w * 2.0, cap_h), radius, radius)
+
         painter.end()
 
 

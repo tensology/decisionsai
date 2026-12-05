@@ -1232,6 +1232,9 @@ def _cmd_push_to_talk_start(session, params):
         coro = send_ptt_interruption()
         try:
             asyncio.run_coroutine_threadsafe(coro, runner_loop)
+        except RuntimeError as exc:
+            coro.close()
+            session.logger.warning("PTT: Could not schedule pipeline interruption (%s); continuing", exc)
         except Exception:
             coro.close()
             raise
