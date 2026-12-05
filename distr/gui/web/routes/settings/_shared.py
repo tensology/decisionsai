@@ -163,7 +163,10 @@ class GeneralSettings(BaseModel):
     load_on_startup: bool = True
     default_project_editor: str = Field(default="codex", pattern="^(codex|cursor)$")
     owner_display_name: str = Field(default="", max_length=80)
-    seasonal_composer_theme: str = Field(default="auto", pattern="^(auto|christmas|easter|off)$")
+    seasonal_composer_theme: str = Field(
+        default="auto",
+        pattern="^(auto|christmas|new_year|valentine|easter|spring|heritage|halloween|off)$",
+    )
     listening_state: str = "remember"
     voice_provider: str = "kokoro"
     kokoro_voice: str = "af_heart"
