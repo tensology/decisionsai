@@ -545,7 +545,10 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
             logger.warning("[ORACLE] skin config reload failed for '%s'", self._skin_folder)
             return
         _folder, config = result
+        self._apply_saved_oracle_background(config)
         self._skin_config = config
+        if getattr(self, "_event_dispatcher", None) is not None:
+            self._event_dispatcher.set_skin_config(self._skin_config)
         logger.info("[ORACLE] Skin config reloaded for '%s'", self._skin_folder)
 
     def _on_direct_oracle_change(self, skin_name: str):

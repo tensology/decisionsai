@@ -24,6 +24,8 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 FPS = 15
+MIN_FPS = 5
+MAX_FPS = 30
 # Send up to the display's native (Retina) pixels so text stays sharp when zoomed on a phone.
 MAX_WIDTH = 2560
 MAX_HEIGHT = 1600
@@ -33,11 +35,39 @@ ENCODER_BITRATES = {
     "h264": {"MIN_BITRATE": 2_000_000, "DEFAULT_BITRATE": 6_000_000, "MAX_BITRATE": 12_000_000},
     "vpx": {"MIN_BITRATE": 1_500_000, "DEFAULT_BITRATE": 5_000_000, "MAX_BITRATE": 10_000_000},
 }
+QUALITY_PRESETS = {
+    "low": {
+        "max_width": 1280,
+        "max_height": 720,
+        "bitrates": {
+            "h264": {"MIN_BITRATE": 500_000, "DEFAULT_BITRATE": 1_800_000, "MAX_BITRATE": 3_000_000},
+            "vpx": {"MIN_BITRATE": 400_000, "DEFAULT_BITRATE": 1_500_000, "MAX_BITRATE": 2_500_000},
+        },
+    },
+    "balanced": {
+        "max_width": 1920,
+        "max_height": 1080,
+        "bitrates": {
+            "h264": {"MIN_BITRATE": 1_200_000, "DEFAULT_BITRATE": 3_500_000, "MAX_BITRATE": 6_000_000},
+            "vpx": {"MIN_BITRATE": 1_000_000, "DEFAULT_BITRATE": 3_000_000, "MAX_BITRATE": 5_000_000},
+        },
+    },
+    "high": {
+        "max_width": MAX_WIDTH,
+        "max_height": MAX_HEIGHT,
+        "bitrates": ENCODER_BITRATES,
+    },
+}
 DEFAULT_STREAM_AUDIO = False
+AUDIO_SAMPLE_RATE = 48000
+AUDIO_CHANNELS = 2
+AUDIO_FRAME_SAMPLES = 960  # 20ms at 48 kHz
+AUDIO_FRAME_BYTES = AUDIO_FRAME_SAMPLES * AUDIO_CHANNELS * 2
 STUN_URLS = ["stun:stun.l.google.com:19302"]
 ALLOWED_ICE_HOSTS = frozenset({"decisions.tensology.com", "stun.l.google.com"})
 ALLOWED_ICE_SCHEMES = frozenset({"stun", "turn", "turns"})
 OFFER_TIMEOUT_SECONDS = 15.0
+ICE_GATHER_TIMEOUT_SECONDS = 2.0
 VIDEO_CLOCK_RATE = 90000
 INPUT_COMMANDS = {"mouse_move", "mouse_down", "mouse_up", "scroll"}
 MAX_SCROLL_PIXELS = 2000
@@ -236,6 +266,90 @@ def tune_encoders(bitrates: dict = ENCODER_BITRATES) -> None:
             setattr(module, name, value)
 
 
+def _default_outbound_ipv4() -> Optional[str]:
+    """Return the OS default-route IPv4 address via a zero-packet UDP route lookup."""
+    import socket
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("1.1.1.1", 80))
+        return sock.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        sock.close()
+
+
+def tune_ice_gathering(timeout: float = ICE_GATHER_TIMEOUT_SECONDS) -> None:
+    """Keep aioice ICE gathering fast on multi-homed / VPN Macs.
+
+    aioice probes STUN on every non-loopback IPv4 address and waits until all probes
+    finish or hit its hardcoded 5s timeout. On macOS with a tunnel/VPN interface that
+    cannot reach public STUN (e.g. utun*), every WebRTC answer stalled for 5 full
+    seconds even though the primary interface answered STUN in ~35ms. Host candidates
+    for every interface are still gathered (~3ms total); only STUN is restricted to
+    the default outbound IPv4 when present, and gather wait is capped at ``timeout``.
+    """
+    from aioice import ice
+
+    if not getattr(ice.server_reflexive_candidate, "_decisions_fast_ice", False):
+        orig_srflx = ice.server_reflexive_candidate
+
+        async def _fast_srflx(protocol, stun_server):
+            local_cand = getattr(protocol, "local_candidate", None)
+            local_host = getattr(local_cand, "host", None)
+            default_ip = _default_outbound_ipv4()
+            if default_ip and local_host and local_host != default_ip:
+                peers = getattr(getattr(protocol, "receiver", None), "_protocols", ())
+                if any(getattr(getattr(p, "local_candidate", None), "host", None) == default_ip for p in peers):
+                    raise TimeoutError(f"Skip STUN on non-default interface {local_host}")
+            return await orig_srflx(protocol, stun_server)
+
+        _fast_srflx._decisions_fast_ice = True
+        _fast_srflx._orig_srflx = orig_srflx
+        ice.server_reflexive_candidate = _fast_srflx
+
+    if not getattr(ice.Connection.get_component_candidates, "_decisions_fast_ice", False):
+        orig_gather = ice.Connection.get_component_candidates
+
+        async def _fast_gather(self, component, addresses, timeout=timeout):
+            return await orig_gather(self, component, addresses, timeout=min(timeout, ICE_GATHER_TIMEOUT_SECONDS))
+
+        _fast_gather._decisions_fast_ice = True
+        _fast_gather._orig_gather = orig_gather
+        ice.Connection.get_component_candidates = _fast_gather
+
+
+def clamp_fps(value, default: int = FPS) -> int:
+    try:
+        parsed = int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+    return max(MIN_FPS, min(MAX_FPS, parsed))
+
+
+def quality_preset(quality: Optional[str]) -> dict:
+    key = str(quality or "high").strip().lower()
+    return QUALITY_PRESETS.get(key, QUALITY_PRESETS["high"])
+
+
+def parse_fps(raw) -> Optional[int]:
+    """Validate a data-channel ``set_fps`` command; None for other messages."""
+    try:
+        msg = json.loads(raw) if isinstance(raw, (str, bytes)) else None
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(msg, dict) or msg.get("command") != "set_fps":
+        return None
+    if msg.get("fps") is None:
+        return None
+    try:
+        float(msg["fps"])
+    except (TypeError, ValueError):
+        return None
+    return clamp_fps(msg["fps"])
+
+
 def parse_input(raw) -> Optional[dict]:
     """Validate one data-channel pointer message; None when it is not a pointer command."""
     try:
@@ -358,14 +472,29 @@ class ScreenGrabber:
         self._display_ids = {}
         self._view_lock = threading.Lock()
         self._view = None  # None = the full geometry; else a desktop-point crop.
+        self._max_width = MAX_WIDTH
+        self._max_height = MAX_HEIGHT
         self.size = self._size_for(self.geometry)
         self._cursor = None
         self._cursor_path = cursor_path
         self._local_cursor = False
 
     def _size_for(self, geo: dict):
-        """Same cap as a single display: native (Retina) pixels, at most MAX_WIDTH x MAX_HEIGHT."""
-        return target_size(geo["width"], geo["height"], pixel_scale=self._pixel_scale())
+        """Same cap as a single display: native (Retina) pixels, at most configured max width/height."""
+        return target_size(
+            geo["width"],
+            geo["height"],
+            max_width=self._max_width,
+            max_height=self._max_height,
+            pixel_scale=self._pixel_scale(),
+        )
+
+    def set_max_size(self, max_width: int, max_height: int) -> None:
+        """Apply a quality preset resolution ceiling and refresh target output size."""
+        with self._view_lock:
+            self._max_width = max(320, min(MAX_WIDTH, int(max_width)))
+            self._max_height = max(240, min(MAX_HEIGHT, int(max_height)))
+            self.size = self._size_for(self._view or self.geometry)
 
     def set_view(self, view: Optional[dict]) -> None:
         """Crop the stream to ``view`` (desktop points) so a zoomed region stays sharp.
@@ -591,17 +720,22 @@ def _make_track(grabber: ScreenGrabber, executor: ThreadPoolExecutor, fps: int =
             self._start = None
             self._next = 0.0
             self._last = None
+            self._fps = clamp_fps(fps)
             self.frames = 0
+
+        def set_fps(self, value: int) -> None:
+            self._fps = clamp_fps(value, default=self._fps)
 
         async def recv(self):
             loop = asyncio.get_running_loop()
             now = time.monotonic()
+            current_fps = self._fps
             if self._start is None:
                 self._start = now
                 self._next = now
             elif self._next > now:
                 await asyncio.sleep(self._next - now)
-            self._next = max(self._next + 1.0 / fps, time.monotonic() - 0.5 / fps)
+            self._next = max(self._next + 1.0 / current_fps, time.monotonic() - 0.5 / current_fps)
             frame = await loop.run_in_executor(executor, _safe_grab, grabber)
             if frame is None:
                 frame = self._last
@@ -618,6 +752,143 @@ def _make_track(grabber: ScreenGrabber, executor: ThreadPoolExecutor, fps: int =
             return frame
 
     return ScreenVideoTrack()
+
+
+def system_audio_helper_path() -> Optional[str]:
+    """Return path to the compiled macOS ScreenCaptureKit audio helper, if present."""
+    if platform.system() != "Darwin":
+        return None
+    from pathlib import Path
+
+    candidate = Path(__file__).resolve().parents[4] / "bin" / "decisions-system-audio"
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    return None
+
+
+def system_audio_available() -> bool:
+    return system_audio_helper_path() is not None
+
+
+class _SystemAudioPump:
+    """Reads 20ms 48kHz stereo s16le PCM frames from bin/decisions-system-audio."""
+
+    def __init__(self, helper_path: str):
+        import subprocess
+
+        self._queue: "queue.Queue[bytes]" = queue.Queue(maxsize=8)
+        self._stopped = threading.Event()
+        self._proc = subprocess.Popen(
+            [helper_path, "--exclude-pid", str(os.getpid())],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        self._thread = threading.Thread(target=self._reader, name="webrtc-audio", daemon=True)
+        self._thread.start()
+
+    def _reader(self) -> None:
+        stdout = self._proc.stdout
+        if stdout is None:
+            return
+        buf = bytearray()
+        while not self._stopped.is_set():
+            chunk = stdout.read(AUDIO_FRAME_BYTES - len(buf))
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) >= AUDIO_FRAME_BYTES:
+                frame = bytes(buf[:AUDIO_FRAME_BYTES])
+                del buf[:AUDIO_FRAME_BYTES]
+                if self._queue.full():
+                    try:
+                        self._queue.get_nowait()
+                    except queue.Empty:
+                        pass
+                try:
+                    self._queue.put_nowait(frame)
+                except queue.Full:
+                    pass
+
+    def read_frame_bytes(self) -> bytes:
+        try:
+            return self._queue.get_nowait()
+        except queue.Empty:
+            return b"\x00" * AUDIO_FRAME_BYTES
+
+    def stop(self) -> None:
+        if self._stopped.is_set():
+            return
+        self._stopped.set()
+        proc = self._proc
+        if proc and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        try:
+            if proc and proc.stdout:
+                proc.stdout.close()
+        except Exception:
+            pass
+
+
+def _make_audio_track(audio_factory=None):
+    import av
+    from aiortc import MediaStreamTrack
+
+    source = audio_factory() if callable(audio_factory) else None
+    if source is None:
+        helper = system_audio_helper_path()
+        if not helper:
+            raise RuntimeError("System audio helper is unavailable")
+        source = _SystemAudioPump(helper)
+
+    class SystemAudioTrack(MediaStreamTrack):
+        kind = "audio"
+
+        def __init__(self):
+            super().__init__()
+            self._source = source
+            self._start = None
+            self._samples = 0
+            self._closed = False
+
+        async def recv(self):
+            if self._closed:
+                raise RuntimeError("Audio track stopped")
+            now = time.monotonic()
+            if self._start is None:
+                self._start = now
+            else:
+                target = self._start + (self._samples / AUDIO_SAMPLE_RATE)
+                delay = target - now
+                if delay > 0:
+                    await asyncio.sleep(delay)
+            pcm = self._source.read_frame_bytes()
+            if not pcm or len(pcm) != AUDIO_FRAME_BYTES:
+                pcm = b"\x00" * AUDIO_FRAME_BYTES
+            frame = av.AudioFrame(format="s16", layout="stereo", samples=AUDIO_FRAME_SAMPLES)
+            frame.sample_rate = AUDIO_SAMPLE_RATE
+            frame.pts = self._samples
+            frame.time_base = Fraction(1, AUDIO_SAMPLE_RATE)
+            frame.planes[0].update(pcm)
+            self._samples += AUDIO_FRAME_SAMPLES
+            return frame
+
+        def stop(self):
+            if not self._closed:
+                self._closed = True
+                try:
+                    self._source.stop()
+                except Exception:
+                    pass
+            super().stop()
+
+    return SystemAudioTrack()
 
 
 class InputPump:
@@ -681,12 +952,13 @@ class WebRTCScreenServer:
 
     def __init__(self, input_handler: Callable[[dict], None], cursor_path: Optional[str] = None,
                  grabber_factory: Callable[[dict], ScreenGrabber] = None, stun_urls=None,
-                 ice_servers=None, fps: int = FPS):
+                 ice_servers=None, fps: int = FPS, audio_factory=None):
         self._input_handler = input_handler
         self._cursor_path = cursor_path
         self._grabber_factory = grabber_factory or (
             lambda geo, displays=None: ScreenGrabber(geo, cursor_path, displays=displays)
         )
+        self._audio_factory = audio_factory
         if ice_servers is not None:
             self._ice_servers = sanitize_ice_servers(ice_servers)
         else:
@@ -696,7 +968,7 @@ class WebRTCScreenServer:
         self._loop = None
         self._loop_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webrtc-capture")
-        self._session = None  # (session_id, pc, pump, track)
+        self._session = None  # (session_id, pc, pump, track, audio_track)
 
     def _ensure_loop(self):
         with self._loop_lock:
@@ -724,7 +996,8 @@ class WebRTCScreenServer:
         return factory(geometry)
 
     def answer(self, offer_sdp: str, offer_type: str, geometry: dict, session_id: str,
-               ice_servers=None, displays=None) -> dict:
+               ice_servers=None, displays=None, quality: Optional[str] = None,
+               fps: Optional[int] = None, stream_audio: bool = DEFAULT_STREAM_AUDIO) -> dict:
         """Answer a browser offer; returns {"sdp", "type"}. Raises RuntimeError with a plain reason."""
         if offer_type != "offer" or not isinstance(offer_sdp, str) or "m=video" not in offer_sdp:
             raise RuntimeError("Invalid WebRTC offer")
@@ -732,7 +1005,12 @@ class WebRTCScreenServer:
             raise RuntimeError(PERMISSION_ERROR)
         grabber = self._make_grabber(geometry, displays)
         servers = sanitize_ice_servers(ice_servers) if ice_servers is not None else self._ice_servers
-        return self._run(self._answer(offer_sdp, grabber, str(session_id or ""), servers))
+        return self._run(
+            self._answer(
+                offer_sdp, grabber, str(session_id or ""), servers,
+                quality=quality, fps=fps, stream_audio=bool(stream_audio),
+            )
+        )
 
     def close(self, session_id: Optional[str] = None) -> bool:
         """Close the live session (only if it matches ``session_id`` when one is given)."""
@@ -745,8 +1023,13 @@ class WebRTCScreenServer:
         if not session or (session_id is not None and session[0] != session_id):
             return False
         self._session = None
-        _, pc, pump, _ = session
+        _, pc, pump, _track, audio_track = session
         pump.stop()
+        if audio_track is not None:
+            try:
+                audio_track.stop()
+            except Exception:
+                pass
         try:
             await pc.close()
         except Exception as exc:
@@ -755,12 +1038,21 @@ class WebRTCScreenServer:
         logger.info("WebRTC screen session %s closed", session[0][:12])
         return True
 
-    async def _answer(self, offer_sdp: str, grabber: ScreenGrabber, session_id: str, ice_servers=None) -> dict:
+    async def _answer(self, offer_sdp: str, grabber: ScreenGrabber, session_id: str, ice_servers=None,
+                      quality: Optional[str] = None, fps: Optional[int] = None,
+                      stream_audio: bool = DEFAULT_STREAM_AUDIO) -> dict:
         from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
         from aiortc.rtcrtpsender import RTCRtpSender
 
+        started_at = time.monotonic()
         await self._close()
-        tune_encoders()
+        preset = quality_preset(quality)
+        set_max_size = getattr(grabber, "set_max_size", None)
+        if callable(set_max_size):
+            set_max_size(preset["max_width"], preset["max_height"])
+        effective_fps = clamp_fps(fps, default=self._fps) if fps is not None else self._fps
+        tune_encoders(preset["bitrates"])
+        tune_ice_gathering()
         config = RTCConfiguration(iceServers=_rtc_ice_servers(ice_servers if ice_servers is not None else self._ice_servers))
         pc = RTCPeerConnection(configuration=config)
         pump = InputPump(self._input_handler)
@@ -782,14 +1074,19 @@ class WebRTCScreenServer:
                 }))
                 last_pointer_report = state
 
-        track = _make_track(grabber, self._executor, self._fps, on_frame=report_pointer)
-        self._session = (session_id, pc, pump, track)
+        track = _make_track(grabber, self._executor, effective_fps, on_frame=report_pointer)
+        audio_track = None
+        self._session = (session_id, pc, pump, track, None)
 
         @pc.on("datachannel")
         def on_datachannel(channel):
             @channel.on("message")
             def on_message(raw):
                 nonlocal pointer_channel, last_pointer_report
+                next_fps = parse_fps(raw)
+                if next_fps is not None:
+                    track.set_fps(next_fps)
+                    return
                 view = parse_viewport(raw)
                 if view is not None:
                     setter = getattr(grabber, "set_view", None)
@@ -838,13 +1135,38 @@ class WebRTCScreenServer:
             prefs = [c for c in caps if c.mimeType == "video/H264"] + [c for c in caps if c.mimeType == "video/VP8"]
             if prefs:
                 video.setCodecPreferences(prefs)
+            if stream_audio and "m=audio" in offer_sdp and (self._audio_factory is not None or system_audio_available()):
+                audio_transceiver = next((t for t in pc.getTransceivers() if t.kind == "audio"), None)
+                if audio_transceiver is not None:
+                    try:
+                        audio_track = _make_audio_track(self._audio_factory)
+                        audio_transceiver.direction = "sendonly"
+                        pc.addTrack(audio_track)
+                        self._session = (session_id, pc, pump, track, audio_track)
+                    except Exception as exc:
+                        logger.warning("WebRTC desktop audio unavailable, continuing with video only: %s", exc)
+                        audio_track = None
             answer = await pc.createAnswer()
             await pc.setLocalDescription(answer)
         except Exception:
             await self._close(session_id)
             raise
-        logger.info("WebRTC screen session %s answered at %sx%s, %s fps", session_id[:12], *grabber.size, self._fps)
-        answer = {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "width": grabber.size[0], "height": grabber.size[1]}
+        logger.info(
+            "WebRTC screen session %s answered in %.0fms at %sx%s, %s fps (quality=%s, audio=%s)",
+            session_id[:12],
+            (time.monotonic() - started_at) * 1000,
+            *grabber.size,
+            effective_fps,
+            quality or "high",
+            bool(audio_track),
+        )
+        answer = {
+            "sdp": pc.localDescription.sdp,
+            "type": pc.localDescription.type,
+            "width": grabber.size[0],
+            "height": grabber.size[1],
+            "audio": bool(audio_track),
+        }
         pointer = getattr(grabber, "pointer_position", lambda: None)()
         if pointer:
             # Lets a phone's trackpad-style cursor start where the real pointer is.

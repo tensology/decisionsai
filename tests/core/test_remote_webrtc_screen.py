@@ -87,6 +87,127 @@ def test_tune_encoders_widens_aiortc_bitrate_bounds(monkeypatch):
     assert encoder.target_bitrate == 12_000_000
 
 
+def test_tune_ice_gathering_skips_non_default_stun_and_caps_timeout(monkeypatch):
+    from types import SimpleNamespace
+    from aioice import ice
+
+    probed = []
+    seen_timeouts = []
+
+    async def fake_srflx(protocol, stun_server):
+        probed.append((protocol.local_candidate.host, stun_server))
+        return ("cand", None)
+
+    async def fake_gather(self, component, addresses, timeout=5):
+        seen_timeouts.append(timeout)
+        return []
+
+    monkeypatch.setattr(ice, "server_reflexive_candidate", fake_srflx)
+    monkeypatch.setattr(ice.Connection, "get_component_candidates", fake_gather)
+    monkeypatch.setattr(webrtc_screen, "_default_outbound_ipv4", lambda: "192.168.1.3")
+
+    webrtc_screen.tune_ice_gathering()
+    # Idempotent: calling twice does not double-wrap.
+    webrtc_screen.tune_ice_gathering()
+
+    primary = SimpleNamespace(local_candidate=SimpleNamespace(host="192.168.1.3"), receiver=None)
+    vpn = SimpleNamespace(local_candidate=SimpleNamespace(host="10.10.10.7"), receiver=None)
+    receiver = SimpleNamespace(_protocols=[primary, vpn])
+    primary.receiver = receiver
+    vpn.receiver = receiver
+
+    async def run():
+        assert await ice.server_reflexive_candidate(primary, ("stun.l.google.com", 19302)) == ("cand", None)
+        with pytest.raises(TimeoutError):
+            await ice.server_reflexive_candidate(vpn, ("stun.l.google.com", 19302))
+        await ice.Connection.get_component_candidates(SimpleNamespace(), 1, [], timeout=5)
+
+    asyncio.run(run())
+    assert probed == [("192.168.1.3", ("stun.l.google.com", 19302))]
+    assert seen_timeouts == [webrtc_screen.ICE_GATHER_TIMEOUT_SECONDS]
+
+
+def test_quality_presets_and_fps_controls():
+    assert webrtc_screen.clamp_fps(1) == webrtc_screen.MIN_FPS
+    assert webrtc_screen.clamp_fps(60) == webrtc_screen.MAX_FPS
+    assert webrtc_screen.clamp_fps("24") == 24
+    assert webrtc_screen.clamp_fps("invalid") == webrtc_screen.FPS
+    assert webrtc_screen.parse_fps('{"command": "set_fps", "fps": 24}') == 24
+    assert webrtc_screen.parse_fps('{"command": "set_fps", "fps": 2}') == webrtc_screen.MIN_FPS
+    assert webrtc_screen.parse_fps('{"command": "mouse_move", "x": 1, "y": 2}') is None
+    low = webrtc_screen.quality_preset("low")
+    assert (low["max_width"], low["max_height"]) == (1280, 720)
+    assert webrtc_screen.quality_preset("unknown") == webrtc_screen.QUALITY_PRESETS["high"]
+
+    grabber = webrtc_screen.ScreenGrabber({"x": 0, "y": 0, "width": 2560, "height": 1440})
+    grabber.set_max_size(1280, 720)
+    assert grabber.size == (1280, 720)
+    grabber.set_max_size(1920, 1080)
+    assert grabber.size == (1920, 1080)
+
+
+def test_loopback_streams_system_audio_track_when_requested(monkeypatch):
+    from aiortc import RTCPeerConnection, RTCSessionDescription
+
+    monkeypatch.setattr(webrtc_screen, "screen_capture_allowed", lambda: True)
+    stopped = []
+
+    class _FakeAudioSource:
+        def read_frame_bytes(self):
+            return b"\x01\x00" * (webrtc_screen.AUDIO_FRAME_SAMPLES * webrtc_screen.AUDIO_CHANNELS)
+
+        def stop(self):
+            stopped.append(True)
+
+    server = webrtc_screen.WebRTCScreenServer(
+        Mock(),
+        grabber_factory=_SyntheticGrabber,
+        stun_urls=[],
+        audio_factory=_FakeAudioSource,
+    )
+    geometry = {"x": 0, "y": 0, "width": 1280, "height": 720}
+
+    async def run():
+        pc = RTCPeerConnection()
+        pc.addTransceiver("video", direction="recvonly")
+        pc.addTransceiver("audio", direction="recvonly")
+        pc.createDataChannel("input")
+        audio_frames = []
+
+        @pc.on("track")
+        def on_track(track):
+            if track.kind == "audio":
+                async def pull():
+                    try:
+                        while len(audio_frames) < 5:
+                            audio_frames.append(await track.recv())
+                    except Exception:
+                        pass
+                asyncio.ensure_future(pull())
+
+        await pc.setLocalDescription(await pc.createOffer())
+        loop = asyncio.get_running_loop()
+        answer = await loop.run_in_executor(
+            None,
+            lambda: server.answer(
+                pc.localDescription.sdp, "offer", geometry, "audio-sess-1", stream_audio=True,
+            ),
+        )
+        assert answer["audio"] is True
+        assert "m=audio" in answer["sdp"]
+        await pc.setRemoteDescription(RTCSessionDescription(answer["sdp"], "answer"))
+        deadline = time.monotonic() + 10
+        while len(audio_frames) < 3 and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        await pc.close()
+        await loop.run_in_executor(None, server.close, "audio-sess-1")
+        return audio_frames
+
+    frames = asyncio.run(run())
+    assert len(frames) >= 3
+    assert stopped == [True]
+
+
 def test_target_size_rejects_empty_screen():
     with pytest.raises(ValueError):
         webrtc_screen.target_size(0, 900)
