@@ -71,7 +71,9 @@ from distr.gui.web.routes.chat.ws_hub import (
 
 def register_turn_tts_routes(router: APIRouter) -> None:
     @router.post("/chats/{chat_id}/send-to-agent", include_in_schema=False)
-    @router.post("/agent-conversations/{chat_id}/send-to-agent", summary="Send a message to an agent")
+    @router.post("/agent-conversations/{chat_id}/send-to-agent", include_in_schema=False)
+    @router.post("/agents/{chat_id}/send-to-agent", include_in_schema=False)
+    @router.post("/agents/{chat_id}/send", summary="Send a message to an agent")
     async def send_to_agent(chat_id: int, request_data: SendMessageRequest, wait: bool = False, timeout: Optional[float] = None):
         """Send the message to the agent. Persist the user message to the DB immediately so it survives refresh; then emit to agent for LLM + TTS.
         Always use this chat's provider/model from DB when not provided in request."""

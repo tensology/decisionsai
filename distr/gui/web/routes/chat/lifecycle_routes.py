@@ -413,7 +413,8 @@ def register_lifecycle_routes(router: APIRouter) -> None:
             raise HTTPException(status_code=500, detail="Internal server error")
 
     @router.delete("/chats/{chat_id}", include_in_schema=False)
-    @router.delete("/agent-conversations/{chat_id}", summary="Delete an agent conversation")
+    @router.delete("/agent-conversations/{chat_id}", include_in_schema=False)
+    @router.delete("/agents/{chat_id}", summary="Delete an agent")
     async def delete_chat(chat_id: int, confirm: Optional[int] = None):
         """Delete a chat and every thread-owned Development relationship.
 
@@ -472,7 +473,9 @@ def register_lifecycle_routes(router: APIRouter) -> None:
         return JSONResponse(result)
 
     @router.post("/chats/{chat_id}/load-in-agent", include_in_schema=False)
-    @router.post("/agent-conversations/{chat_id}/load-in-agent", summary="Load an agent conversation")
+    @router.post("/agent-conversations/{chat_id}/load-in-agent", include_in_schema=False)
+    @router.post("/agents/{chat_id}/load-in-agent", include_in_schema=False)
+    @router.post("/agents/{chat_id}/load", summary="Load an agent")
     async def load_chat_in_agent(chat_id: int):
         """Load this chat into the agent (set as current). Persist last_chat_id so the agent picks up this chat's voice on reload."""
         try:

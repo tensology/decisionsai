@@ -631,7 +631,8 @@ def register_routes(router, templates):
             )
 
 
-    @router.post("/workflows/studio/tasks/{chat_id}/messages")
+    @router.post("/development/threads/{chat_id}/messages", summary="Send a message to a Development thread")
+    @router.post("/workflows/studio/tasks/{chat_id}/messages", include_in_schema=False)
     async def workflow_studio_message(chat_id: int, data: StudioThreadMessageRequest, wait: bool = False, timeout: Optional[float] = None, request: Request = None):
         """Route a Development message directly to its persistent IDE harness."""
         from distr.core.incoming.proposals import (
