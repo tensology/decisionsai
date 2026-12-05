@@ -579,7 +579,8 @@ def _change_delivery(token, change):
         chat = db.get(Chat, chat_id)
         if chat is None:
             return False
-        receipt = _chat_params(chat.params).get(_KEY, {})
+        chat_params = _chat_params(chat.params)
+        receipt = chat_params.get(_KEY, {})
         if not valid_delivery_receipt(receipt):
             return False
         _promote_pending(receipt)
@@ -587,14 +588,14 @@ def _change_delivery(token, change):
         awaiting = pending.get('awaiting') or {}
         if awaiting.get('token') != token:
             return False
-        if change(receipt, pending, awaiting) is False:
+        if change(receipt, pending, awaiting, chat_params=chat_params, chat_id=chat_id) is False:
             return False
         _write_receipt(db, chat_id, receipt)
     return True
 
 
 def mark_delivery_attempt(token, *, queue_id=None, recipient_id=None, attempt_id=None):
-    def claim(_receipt, pending, awaiting):
+    def claim(_receipt, pending, awaiting, **_extra):
         if not _receipt.get('recipient_id') or pending.get('delivery_error') == _APPROVAL_RECIPIENT_CONFLICT:
             return False
         if awaiting.get('state') != 'queued' or awaiting.get('process') != _PROCESS:
@@ -610,7 +611,7 @@ def mark_delivery_attempt(token, *, queue_id=None, recipient_id=None, attempt_id
 
 
 def _change_queued_attempt(token, change, *, queue_id, expected_state):
-    def apply(_receipt, pending, awaiting):
+    def apply(_receipt, pending, awaiting, **_extra):
         if not queue_id or awaiting.get('queue_id') != queue_id or awaiting.get('process') != _PROCESS:
             return False
         if awaiting.get('state') != expected_state:
@@ -621,7 +622,7 @@ def _change_queued_attempt(token, change, *, queue_id, expected_state):
 
 def mark_delivery_not_sent(token, *, queue_id, attempt_id):
     """Release the exact socket write that was refused before transport."""
-    def release(_receipt, _pending, awaiting):
+    def release(_receipt, _pending, awaiting, **_extra):
         state = awaiting.get('state')
         recoverable = state == 'sending' or (state == 'unconfirmed' and awaiting.get('local_timeout') is True)
         if (not queue_id or not attempt_id or awaiting.get('queue_id') != queue_id
@@ -654,7 +655,7 @@ def defer_rate_limited_delivery(token, *, received_at=None):
     """Release a matching attempt the relay rejected before provider dispatch."""
     retry_at = (time.time() if received_at is None else received_at) + _RELAY_RATE_LIMIT_WAIT
 
-    def defer(_receipt, pending, awaiting):
+    def defer(_receipt, pending, awaiting, **_extra):
         if awaiting.get('state') == 'queued' or awaiting.get('error') == _LEGACY_PRETRANSPORT_RECIPIENT_ERROR:
             return False
         pending.pop('awaiting')
@@ -689,9 +690,10 @@ def record_delivery(token, *, telegram_message_id=None, telegram_chat_id=None, e
     acknowledged_id = _recipient_id(telegram_message_id)
     acknowledged_recipient = _recipient_id(telegram_chat_id)
     confirmed = False
+    reply_context_payload = None
 
-    def finish(receipt, pending, awaiting):
-        nonlocal confirmed
+    def finish(receipt, pending, awaiting, *, chat_params=None, chat_id=None):
+        nonlocal confirmed, reply_context_payload
         if awaiting.get('state') == 'queued' or awaiting.get('error') == _LEGACY_PRETRANSPORT_RECIPIENT_ERROR:
             return False
         awaiting.pop('local_timeout', None)
@@ -707,12 +709,55 @@ def record_delivery(token, *, telegram_message_id=None, telegram_chat_id=None, e
         pending['offset'] = awaiting['end']
         pending.pop('awaiting', None)
         if pending['offset'] >= len(pending['text']):
+            delivered_text = str(pending.get('text') or '')
+            delivered_key = str(pending.get('key') or '')
+            delivered_stage = delivered_key.rsplit(':', 1)[-1] if ':' in delivered_key else ''
+            dev = (chat_params or {}).get('development') if isinstance(chat_params, dict) else {}
+            if not isinstance(dev, dict):
+                dev = {}
+            execution = dev.get('execution') if isinstance(dev.get('execution'), dict) else {}
+            reply_context_payload = {
+                'chat_id': chat_id,
+                'thread_id': str(acknowledged_recipient),
+                'ticket_id': dev.get('ticket_id'),
+                'board_id': execution.get('board_id'),
+                'project_id': execution.get('project_id'),
+                'ticket_title': str(dev.get('board_ticket_title') or ''),
+                'state_fingerprint': delivered_stage,
+                'outbound_text': delivered_text,
+                'delivery_key': delivered_key,
+            }
             # Preserve the legacy last-sent key when first extending its receipt.
             delivered = dict.fromkeys([*receipt.get('delivered_keys', []), receipt.get('sent'), pending['key']])
             receipt['delivered_keys'] = [key for key in delivered if isinstance(key, str)][-_DELIVERED_HISTORY_LIMIT:]
             receipt.update(sent=pending['key'], pending=None)
             _promote_pending(receipt)
     changed = _change_delivery(token, finish)
+    if changed and confirmed and reply_context_payload is not None:
+        try:
+            from distr.core.human_engagement import record_remote_reply_context
+
+            record_remote_reply_context(
+                platform="telegram",
+                channel="telegram",
+                thread_id=reply_context_payload['thread_id'],
+                ticket_id=reply_context_payload['ticket_id'],
+                board_id=reply_context_payload['board_id'],
+                project_id=reply_context_payload['project_id'],
+                ticket_title=reply_context_payload['ticket_title'],
+                state_fingerprint=reply_context_payload['state_fingerprint'],
+                outbound_text=reply_context_payload['outbound_text'],
+                metadata={
+                    "thread_id": reply_context_payload['thread_id'],
+                    "chat_id": reply_context_payload['chat_id'],
+                    "engagement_source": "proposal_update",
+                    "engagement_kind": "proposal_execution_update",
+                    "requires_response": reply_context_payload['state_fingerprint'] in {"blocked", "failed"},
+                    "delivery_key": reply_context_payload['delivery_key'],
+                },
+            )
+        except Exception:
+            logger.debug("Failed to record remote_reply_context for proposal update", exc_info=True)
     if changed and confirmed and flush:
         flush_execution_updates()
     return changed

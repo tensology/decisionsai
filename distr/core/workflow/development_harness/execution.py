@@ -32,6 +32,31 @@ from ._runtime import dh as _dh
 
 logger = logging.getLogger("distr.core.workflow.development_harness")
 
+
+def _schedule_direct_proposal_reply_draft(chat_id: int, response_id: int) -> None:
+    """When a direct proposal thread completes, auto-draft its client reply asynchronously (draft-only)."""
+    try:
+        from distr.core.incoming.source_reply import has_reply_source, maybe_auto_draft_direct_reply
+
+        with _dh().get_session() as db:
+            root = db.get(Chat, int(chat_id))
+            if root is None or root.parent_id is not None or not has_reply_source(root):
+                return
+    except Exception:
+        return
+
+    def _worker() -> None:
+        try:
+            maybe_auto_draft_direct_reply(int(chat_id), int(response_id))
+        except Exception:
+            logger.debug("Background direct proposal reply auto-draft failed for chat %s", chat_id, exc_info=True)
+
+    threading.Thread(
+        target=_worker,
+        name=f"proposal-reply-draft-{chat_id}-{response_id}",
+        daemon=True,
+    ).start()
+
 from .local_workers import (
     ACTIVE_EXECUTION_STATUSES,
     CLI_BACKENDS,
@@ -736,6 +761,14 @@ async def _run_execution(
             from distr.core.kanban.thread_lane_tracking import track_work_finished
 
             track_work_finished(chat_id, started_at=lane_tracking_started_at)
+        if (
+            status == "completed"
+            and success
+            and not waiting
+            and not audit_only
+            and not state.get("followup_completion_pending")
+        ):
+            _schedule_direct_proposal_reply_draft(int(chat_id), int(state.get("turn_id") or chat_id))
         if (
             bool((adapter_options or {}).get("unload_when_done"))
             and str((adapter_options or {}).get("model_provider") or "").lower() == "ollama"
