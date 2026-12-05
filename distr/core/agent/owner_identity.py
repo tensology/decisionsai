@@ -15,23 +15,66 @@ import re
 _GENERIC = {"", "user", "root", "admin", "owner"}
 
 
+def system_owner_name() -> str:
+    """Resolve the OS account's first name (macOS/Linux GECOS full name, else login user)."""
+    import getpass
+    import platform
+
+    try:
+        if platform.system() == "Windows":
+            raw = os.getenv("USERNAME") or os.getenv("USER") or getpass.getuser() or ""
+        else:
+            os_username = getpass.getuser() or ""
+            raw = os_username
+            try:
+                import pwd
+
+                user_info = pwd.getpwnam(os_username)
+                full_name = (user_info.pw_gecos or "").split(",")[0].strip()
+                if full_name:
+                    raw = full_name
+            except (ImportError, KeyError, AttributeError):
+                pass
+        cleaned = str(raw).replace("_", " ").replace(".", " ").strip()
+        first = cleaned.split()[0] if cleaned.split() else ""
+        if not first or first.lower() in _GENERIC:
+            return ""
+        return first if any(ch.isupper() for ch in first) else first.title()
+    except Exception:
+        return ""
+
+
+def configured_owner_name() -> str:
+    """Explicit owner name override: DECISIONS_OWNER_NAME env var, then Settings DB override."""
+    env_name = str(os.environ.get("DECISIONS_OWNER_NAME") or "").strip()
+    if env_name:
+        return env_name
+    try:
+        from distr.core.settings import load_settings_from_db
+
+        saved = str((load_settings_from_db() or {}).get("owner_display_name") or "").strip()
+        if saved:
+            return saved
+    except Exception:
+        pass
+    return ""
+
+
 def owner_name(fallback: str = "") -> str:
-    """Owner's first name: DECISIONS_OWNER_NAME, then the OS account's first name."""
-    configured = str(os.environ.get("DECISIONS_OWNER_NAME") or "").strip()
-    name = configured or str(fallback or "").strip()
-    first = name.split()[0] if name.split() else ""
-    return "" if first.lower() in _GENERIC else first
+    """Owner's preferred name: env/Settings override, else fallback/OS account's first name."""
+    configured = configured_owner_name()
+    if configured:
+        return "" if configured.lower() in _GENERIC else configured
+    raw_fallback = str(fallback or "").strip() or system_owner_name()
+    first = raw_fallback.split()[0] if raw_fallback.split() else ""
+    if not first or first.lower() in _GENERIC:
+        return ""
+    return first if any(ch.isupper() for ch in first) else first.title()
 
 
 def owner_label(default: str = "the user") -> str:
-    """Owner's first name for runtime text (config, then OS account), else ``default``."""
-    try:
-        import getpass
-
-        account = getpass.getuser().replace("_", " ").replace(".", " ").strip().title()
-    except Exception:
-        account = ""
-    return owner_name(account) or default
+    """Owner's preferred name for runtime text (override, then OS account), else ``default``."""
+    return owner_name(system_owner_name()) or default
 
 
 def owner_identity_block(name: str) -> str:

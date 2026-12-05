@@ -1,0 +1,238 @@
+/* Seasonal composer accents (Christmas & Easter) for Agents and Development composers.
+ * GPU-only transform/opacity animations, pointer-events: none, respects prefers-reduced-motion.
+ */
+
+.seasonal-composer-host {
+    position: relative !important;
+    overflow: visible !important;
+}
+
+.chat-shell .input-container:has(> .seasonal-composer-host) {
+    padding-top: 2rem;
+}
+
+.seasonal-composer-decor {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    user-select: none;
+    overflow: visible;
+    z-index: 6;
+    border-radius: inherit;
+}
+
+/* ==================== Christmas ==================== */
+
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-hat {
+    position: absolute;
+    top: -17px;
+    left: -10px;
+    width: 34px;
+    height: 28px;
+    transform: rotate(-14deg);
+    transform-origin: 55% 75%;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+    z-index: 3;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-ice {
+    position: absolute;
+    top: -2px;
+    left: 24px;
+    right: 16px;
+    height: 14px;
+    overflow: hidden;
+    z-index: 2;
+    opacity: 0.92;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-ice svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-sleigh-track {
+    position: absolute;
+    top: -27px;
+    left: 34px;
+    right: 12px;
+    height: 27px;
+    overflow: hidden;
+    z-index: 2;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-sleigh-runner {
+    position: absolute;
+    top: 1px;
+    left: 0;
+    width: 100%;
+    height: 24px;
+    will-change: transform, opacity;
+    animation: seasonalSleighGlide 26s linear infinite;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-sleigh-svg {
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 104px;
+    height: 24px;
+    display: block;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+    will-change: transform;
+    animation: seasonalSleighBob 2.8s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+}
+
+@keyframes seasonalSleighGlide {
+    0% {
+        transform: translate3d(18%, 0, 0);
+        opacity: 0;
+    }
+    5% {
+        opacity: 0.95;
+    }
+    28% {
+        /* Brief gentle cruise near the right side before sweeping across */
+        transform: translate3d(-4%, 0, 0);
+        opacity: 0.95;
+    }
+    90% {
+        transform: translate3d(-96%, 0, 0);
+        opacity: 0.95;
+    }
+    97% {
+        transform: translate3d(-108%, 0, 0);
+        opacity: 0;
+    }
+    100% {
+        transform: translate3d(-108%, 0, 0);
+        opacity: 0;
+    }
+}
+
+@keyframes seasonalSleighBob {
+    0%, 100% {
+        transform: translate3d(0, 0, 0);
+    }
+    50% {
+        transform: translate3d(0, -2.5px, 0);
+    }
+}
+
+/* ==================== Easter ==================== */
+
+.seasonal-composer-decor[data-season="easter"] .seasonal-easter-corner {
+    position: absolute;
+    top: -13px;
+    left: 10px;
+    width: 38px;
+    height: 17px;
+    filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.4));
+    z-index: 3;
+}
+
+.seasonal-composer-decor[data-season="easter"] .seasonal-easter-rim {
+    position: absolute;
+    top: -1px;
+    left: 48px;
+    right: 18px;
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        rgba(134, 239, 172, 0.55) 0%,
+        rgba(253, 224, 71, 0.35) 35%,
+        rgba(249, 168, 212, 0.4) 70%,
+        rgba(134, 239, 172, 0.5) 100%
+    );
+    z-index: 2;
+}
+
+.seasonal-composer-decor[data-season="easter"] .seasonal-easter-bunny-track {
+    position: absolute;
+    top: -26px;
+    left: 48px;
+    right: 14px;
+    height: 26px;
+    overflow: hidden;
+    z-index: 2;
+}
+
+.seasonal-composer-decor[data-season="easter"] .seasonal-easter-bunny-runner {
+    position: absolute;
+    top: 2px;
+    left: 0;
+    width: 100%;
+    height: 24px;
+    will-change: transform, opacity;
+    animation: seasonalBunnyTraverse 22s linear infinite;
+}
+
+.seasonal-composer-decor[data-season="easter"] .seasonal-easter-bunny-svg {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 28px;
+    height: 24px;
+    display: block;
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.42));
+    will-change: transform;
+    animation: seasonalBunnyHop 1.35s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+
+@keyframes seasonalBunnyTraverse {
+    0% {
+        transform: translate3d(8%, 0, 0);
+        opacity: 0;
+    }
+    5% {
+        opacity: 0.96;
+    }
+    90% {
+        transform: translate3d(-94%, 0, 0);
+        opacity: 0.96;
+    }
+    96% {
+        transform: translate3d(-104%, 0, 0);
+        opacity: 0;
+    }
+    100% {
+        transform: translate3d(-104%, 0, 0);
+        opacity: 0;
+    }
+}
+
+@keyframes seasonalBunnyHop {
+    0%, 100% {
+        transform: translate3d(0, 0, 0) scaleY(0.95);
+    }
+    35% {
+        transform: translate3d(0, -7px, 0) scaleY(1.04);
+    }
+    65% {
+        transform: translate3d(0, 0, 0) scaleY(0.94);
+    }
+    82% {
+        transform: translate3d(0, 0, 0) scaleY(1);
+    }
+}
+
+/* Reduced motion: park Santa & reindeer or bunny gracefully on the far right above the composer. */
+@media (prefers-reduced-motion: reduce) {
+    .seasonal-composer-decor .seasonal-xmas-sleigh-runner,
+    .seasonal-composer-decor .seasonal-xmas-sleigh-svg,
+    .seasonal-composer-decor .seasonal-easter-bunny-runner,
+    .seasonal-composer-decor .seasonal-easter-bunny-svg {
+        animation: none !important;
+        transform: none !important;
+        opacity: 0.95 !important;
+    }
+}
+
+@media (max-width: 640px) {
+    .seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-sleigh-svg {
+        width: 84px;
+        height: 20px;
+    }
+}
