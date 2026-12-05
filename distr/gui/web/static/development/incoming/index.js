@@ -26,6 +26,7 @@ import {
 } from './email-sanitize.js';
 import { createFilePreviewController } from './file-preview.js';
 import { createDismissedController } from './dismissed.js';
+import { createProactiveSuggestions } from './proactive.js';
 
 export {
     compareIncomingMessagesNewestFirst,
@@ -54,6 +55,13 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
     let checkStatusGeneration = 0;
     let incomingChecks = null;
     let incomingCheckError = '';
+    const proactive = createProactiveSuggestions({
+        actions,
+        el,
+        onChange: () => {
+            if (context.workspaceMode === 'incoming') renderIncomingWorkspace();
+        },
+    });
 
     function checksAreRunning() {
         return Object.values(incomingChecks || {}).some(row => ['queued', 'running'].includes(row.source_state)
@@ -2434,6 +2442,9 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         el('incoming-panel-mailshot').classList.toggle('hidden', state.incomingFilter !== 'mailshot');
         const proposalsPanel = el('incoming-panel-proposals');
         if (proposalsPanel) proposalsPanel.classList.toggle('hidden', state.incomingFilter !== 'proposals');
+        const proactivePanel = el('incoming-panel-proactive');
+        if (proactivePanel) proactivePanel.classList.toggle('hidden', state.incomingFilter !== 'proactive');
+        proactive.render();
         const proposalsCount = el('incoming-proposals-count');
         if (proposalsCount) proposalsCount.textContent = String(incomingProposalCount());
         const syncStatus = el('incoming-proposal-sync-status');
@@ -3382,7 +3393,7 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
                 if (context.workspaceMode === 'incoming') renderIncomingWorkspace();
             });
 
-            await Promise.allSettled([paintProposals, paintChannels]);
+            await Promise.allSettled([paintProposals, paintChannels, proactive.load()]);
             if (seq !== incomingLoadSeq) return;
             state.incomingLoadedAt = Date.now();
             state.incomingLoad = null;
@@ -3409,6 +3420,7 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
 
     function bindEvents() {
         connectIncomingPush();
+        proactive.bindEvents();
         document.querySelectorAll('[data-incoming-filter]').forEach((button) =>
             button.addEventListener('click', () => {
                 state.incomingFilter = button.dataset.incomingFilter || 'all';

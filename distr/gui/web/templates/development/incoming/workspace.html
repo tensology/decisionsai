@@ -3,6 +3,7 @@
                     <div class="incoming-layout">
                         <nav class="incoming-folder-tabs" role="tablist" aria-label="Incoming folders" aria-orientation="vertical">
                             <button type="button" class="active" id="incoming-folder-proposals" data-incoming-filter="proposals" role="tab" aria-selected="true" aria-controls="incoming-panel-proposals"><span aria-hidden="true">◆</span><strong>Proposals</strong><small id="incoming-proposals-count">0</small></button>
+                            <button type="button" id="incoming-folder-proactive" data-incoming-filter="proactive" role="tab" aria-selected="false" aria-controls="incoming-panel-proactive"><span aria-hidden="true">✦</span><strong>Proactive</strong><small id="incoming-proactive-count">0</small></button>
                             <button type="button" id="incoming-folder-whatsapp" data-incoming-filter="whatsapp" role="tab" aria-selected="false" aria-controls="incoming-panel-whatsapp"><span aria-hidden="true">◫</span><strong>WhatsApp</strong><small id="incoming-whatsapp-count">0</small></button>
                             <button type="button" id="incoming-folder-gmail" data-incoming-filter="gmail" role="tab" aria-selected="false" aria-controls="incoming-panel-gmail"><span aria-hidden="true">✉</span><strong>Gmail</strong><small id="incoming-gmail-count">0</small></button>
                             <button type="button" id="incoming-folder-mailshot" data-incoming-filter="mailshot" role="tab" aria-selected="false" aria-controls="incoming-panel-mailshot"><span aria-hidden="true">✉</span><strong>Mailshot</strong><small id="incoming-mailshot-count">0</small></button>
@@ -28,6 +29,16 @@
                                 <p id="incoming-proposal-sync-status" class="incoming-proposal-sync-status hidden" role="status" aria-live="polite"></p>
                                 <div class="incoming-dismissed-panel hidden" id="incoming-dismissed-panel" aria-label="Recently dismissed proposals"></div>
                                 <div class="proposal-cards" id="incoming-proposals-list" aria-label="Incoming proposals" aria-live="polite"></div>
+                            </section>
+                            <section class="incoming-folder-panel hidden" id="incoming-panel-proactive" role="tabpanel" aria-labelledby="incoming-folder-proactive">
+                                <header class="incoming-folder-header incoming-proactive-header">
+                                    <div class="proactive-muted-bar hidden" id="incoming-proactive-muted" aria-label="Muted proactive alert categories"></div>
+                                    <div class="incoming-proposal-tools">
+                                        <button type="button" class="proposal-btn ghost" id="incoming-proactive-scan" title="Run site health, Downloads hygiene, and automation checks now">Scan now</button>
+                                    </div>
+                                </header>
+                                <p id="incoming-proactive-status" class="incoming-proposal-sync-status hidden" role="status" aria-live="polite"></p>
+                                <div class="proposal-cards proactive-cards" id="incoming-proactive-list" aria-label="Proactive suggestions" aria-live="polite"></div>
                             </section>
                             <section class="incoming-folder-panel hidden" id="incoming-panel-whatsapp" role="tabpanel" aria-labelledby="incoming-folder-whatsapp">
                                 <header class="incoming-folder-header"><button type="button" class="secondary-button incoming-back" data-incoming-back>Back to conversations</button></header>
