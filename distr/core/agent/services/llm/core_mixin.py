@@ -767,6 +767,13 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
 
             scores: list[tuple[str, int]] = []
             for class_name in TOOL_REGISTRY:
+                if class_name in {"BuildToolTool", "RequestToolTool"} and qlow not in {
+                    "build_tool",
+                    "buildtooltool",
+                    "request_tool",
+                    "requesttooltool",
+                }:
+                    continue
                 name_score = fuzz.token_set_ratio(qlow, class_name.lower())
                 desc = TOOL_DESCRIPTIONS.get(class_name, "")
                 desc_score = fuzz.token_set_ratio(qlow, desc.lower()) if desc else 0

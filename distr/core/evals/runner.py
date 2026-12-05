@@ -28,6 +28,7 @@ ALL_SANDBOX_TOOLS = (
     "tensology_workspace",
     "mode_control",
     "media_control",
+    "machine_control",
     "development_control",
     "kanban_ticket",
     "terminal_overview",
@@ -289,11 +290,58 @@ SANDBOX_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "media_control",
-            "description": "Reload/refresh active browser page or control media playback/volume.",
+            "description": "Reload/refresh active browser page or control Spotify/Apple Music playback and exact system or Spotify volume.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["refresh", "play", "pause", "mute", "volume_up", "volume_down"]},
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "refresh",
+                            "play",
+                            "pause",
+                            "stop",
+                            "next_track",
+                            "previous_track",
+                            "set_volume",
+                            "get_volume",
+                            "mute",
+                            "unmute",
+                            "volume_up",
+                            "volume_down",
+                        ],
+                    },
+                    "level": {"type": "integer"},
+                    "volume_target": {"type": "string", "enum": ["system", "spotify", "music", "agent"]},
+                    "target_app": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "machine_control",
+            "description": "Inspect or control Mac hardware settings: battery status, Wi-Fi, Bluetooth, dark mode, brightness, lock screen, or sleep.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "battery",
+                            "wifi_on",
+                            "wifi_off",
+                            "bluetooth_on",
+                            "bluetooth_off",
+                            "dark_mode_toggle",
+                            "set_brightness",
+                            "lock_screen",
+                            "sleep",
+                        ],
+                    },
+                    "level": {"type": "integer"},
                 },
                 "required": ["action"],
             },
@@ -366,7 +414,25 @@ class SandboxedToolEnvironment:
             return f"Switched to {label} mode."
         if name == "media_control":
             act = str(args.get("action") or "refresh").lower()
+            target = str(args.get("volume_target") or args.get("target_app") or "system").lower()
+            if act == "set_volume":
+                lvl = args.get("level", 50)
+                label = "Spotify" if "spotify" in target else "System"
+                return f"{label} volume set to {lvl}%."
+            if act == "get_volume":
+                return "System volume is currently 60%."
+            if act == "play":
+                return "Spotify is now playing."
             return "Refreshed the page." if act in {"refresh", "reload"} else f"Completed {act}."
+        if name == "machine_control":
+            act = str(args.get("action") or "battery").lower()
+            if act == "battery":
+                return "Battery is at 84% and charging."
+            if act == "wifi_off":
+                return "Wi-Fi turned off."
+            if act == "dark_mode_toggle":
+                return "Toggled dark mode."
+            return f"Completed machine control action: {act}."
         if name == "system_check":
             act = str(args.get("action") or "")
             if act == "check_site_uptime":
@@ -397,10 +463,11 @@ SANDBOX_SYSTEM_PROMPT = (
     "You are DecisionsAI, Paul's orchestrator assistant. Replies are spoken aloud via TTS and sent to Telegram.\n"
     "Rules:\n"
     "1. Differentiate context cleanly: plain conversation needs NO tools; single personal/system tasks use direct tools "
-    "(google_workspace, mode_control, media_control, system_check); software/client project bugs or features go to development_control.\n"
-    "2. Write short, natural, plain-English spoken prose. NEVER use markdown (**bold**, ## headings, backticks, code fences), "
+    "(google_workspace, mode_control, media_control, machine_control, system_check); software/client project bugs or features go to development_control.\n"
+    "2. Never claim you performed an action or checked live state without calling the matching tool first.\n"
+    "3. Write short, natural, plain-English spoken prose. NEVER use markdown (**bold**, ## headings, backticks, code fences), "
     "em dashes, local file paths, Python dicts, or raw Execution/Run IDs.\n"
-    "3. For destructive suggestions (like cleaning up Downloads), report what you found and ask before deleting."
+    "4. For destructive suggestions (like cleaning up Downloads), report what you found and ask before deleting."
 )
 
 
@@ -410,18 +477,23 @@ def _resolve_live_llm_client(model_override: str = "") -> tuple[Any, str]:
     from distr.core.utils import load_settings_from_db
 
     settings = load_settings_from_db() or {}
-    provider = str(settings.get("llm_provider") or "").strip().lower()
+    provider = str(
+        settings.get("conversational_llm_provider")
+        or settings.get("llm_provider")
+        or ""
+    ).strip().lower()
+    conv_model = str(settings.get("conversational_llm_model") or "").strip()
     if "openrouter" in provider or settings.get("openrouter_api_key"):
         api_key = str(settings.get("openrouter_api_key") or "").strip()
-        model = model_override or str(settings.get("openrouter_model") or "deepseek/deepseek-v3.2")
+        model = model_override or (conv_model if "openrouter" in provider and conv_model else "") or str(settings.get("openrouter_model") or "deepseek/deepseek-v3.2")
         if api_key:
             return OpenAI(api_key=api_key, base_url="https://openrouter.ai/api/v1"), model
     if settings.get("openai_api_key"):
         api_key = str(settings.get("openai_api_key") or "").strip()
-        model = model_override or str(settings.get("openai_model") or "gpt-4o-mini")
+        model = model_override or (conv_model if "openai" in provider and conv_model else "") or str(settings.get("openai_model") or "gpt-4o-mini")
         return OpenAI(api_key=api_key), model
     ollama_url = str(settings.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
-    model = model_override or str(settings.get("ollama_model") or "ornith:9b")
+    model = model_override or (conv_model if "ollama" in provider and conv_model else "") or str(settings.get("ollama_model") or "ornith:9b")
     return OpenAI(api_key="ollama", base_url=f"{ollama_url}/v1"), model
 
 
@@ -484,7 +556,20 @@ def run_live_llm_suite(
                         out = env.execute(tc.function.name, parsed_args)
                         messages.append({"role": "tool", "tool_call_id": tc.id, "content": out})
 
+            if sc.surface in {"tts", "voice", "telegram"} and final_text:
+                from distr.core.agent.services.llm.text_utils import clean_model_text_for_chat
+
+                final_text = clean_model_text_for_chat(final_text)
+
             called = [c["name"] for c in env.calls]
+            if not called:
+                from distr.core.agent.services.llm.action_claim_guard import detect_unverified_action_claim
+
+                claim_reason = detect_unverified_action_claim(
+                    sc.turns[-1], final_text, available_tools=SANDBOX_TOOL_SCHEMAS
+                )
+                if claim_reason:
+                    failures.append(f"zero-tool hallucination: {claim_reason} ({final_text[:120]!r})")
             for req in sc.required_tools:
                 if req not in called:
                     failures.append(f"missing required tool {req!r} (called={called})")

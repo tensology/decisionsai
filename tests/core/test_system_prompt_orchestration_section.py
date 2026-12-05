@@ -14,7 +14,20 @@ def test_system_prompt_contains_orchestration_routing():
     assert "automatically gathers the recent conversation thread" in text
     assert "find_skill" in text
     assert "push_skill" in text
-    assert "list_workflows" in text or "run_workflow" in text
+    assert "scheduled_action" in text
+    assert "development_control" in text
+    assert "get_project_status" in text
+    for retired in (
+        "list_workflows",
+        "get_workflow",
+        "run_workflow",
+        "add_workflow_step",
+        "update_workflow_step",
+        "cancel_workflow_run",
+        "continue_workflow",
+        "reset_workflow",
+    ):
+        assert retired not in text, f"Retired workflow tool {retired!r} still referenced in system_prompt.txt"
     assert "MULTI-ACTION TOOL EXECUTION" in text
     assert "ordered action queue" in text
     assert "verify material tool results" in text.lower()

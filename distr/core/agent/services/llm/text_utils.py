@@ -384,6 +384,8 @@ def clean_text_for_tts(
     # Normalize smart/curly quotes (do not map U+0060 grave — Markdown/code backticks)
     text = re.sub(r"[\u2018\u2019\u00B4]", "'", text)
     text = re.sub(r"[\u201C\u201D]", '"', text)
+    # Replace Unicode em/en dashes with plain ASCII hyphen so TTS and chat never emit em dashes.
+    text = re.sub(r"\s*[\u2014\u2013]\s*", " - ", text)
 
     # Remove common filler words/interjections that sound unnatural in TTS.
     text = re.sub(r'\b(?:uh+|um+|ah+|er+|hmm+)\b[\s,.;:!?-]*', '', text, flags=re.IGNORECASE)
