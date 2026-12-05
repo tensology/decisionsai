@@ -201,9 +201,26 @@
         } catch (_) {}
       }
       var expected = Date.now() + 1000;
+      var wasHidden = document.visibilityState !== 'visible';
+      function resetDriftBaseline() {
+        expected = Date.now() + 1000;
+        wasHidden = document.visibilityState !== 'visible';
+      }
+      document.addEventListener('visibilitychange', resetDriftBaseline);
+      window.addEventListener('focus', resetDriftBaseline);
       setInterval(function () {
-        var now = Date.now(); var drift = now - expected; expected = now + 1000;
-        if (drift >= 1000 && document.visibilityState === 'visible') report({drift_ms: drift, kind: 'event_loop_drift'});
+        var now = Date.now();
+        var drift = now - expected;
+        expected = now + 1000;
+        if (document.visibilityState !== 'visible') {
+          wasHidden = true;
+          return;
+        }
+        if (wasHidden) {
+          wasHidden = false;
+          return;
+        }
+        if (drift >= 1000) report({drift_ms: drift, kind: 'event_loop_drift'});
       }, 1000);
     })();
     </script>

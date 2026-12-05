@@ -133,6 +133,7 @@ select option {
     display: block !important;
     visibility: visible !important;
     opacity: 1 !important;
+    min-height: 44px;
 }
 #settings-nav .settings-nav-divider {
     border: none;

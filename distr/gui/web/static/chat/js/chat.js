@@ -3353,9 +3353,11 @@ async function loadModalSkins() {
 
 async function renderSkinCards(grid, skins, selected, onSelect, background, saved = '') {
     grid.replaceChildren();
-    background.onchange = null;
-    background.parentElement.hidden = selected !== 'oracle';
-    await loadOracleBackgrounds(background, saved);
+    if (background) {
+        background.onchange = null;
+        if (background.parentElement) background.parentElement.hidden = selected !== 'oracle';
+        await loadOracleBackgrounds(background, saved);
+    }
     for (const skin of skins) {
         const isSelected = skin.folder_name === selected;
         const isOracle = skin.folder_name === 'oracle';
@@ -3367,7 +3369,7 @@ async function renderSkinCards(grid, skins, selected, onSelect, background, save
         const preview = document.createElement('div');
         preview.className = 'empty-state-skin-preview' + (skin.type === 'oracle' ? '' : ' avatar-preview');
         const updatePreview = () => {
-            const file = (isOracle && (background.value || (background.disabled && saved)))
+            const file = (isOracle && background && (background.value || (background.disabled && saved)))
                 || (isOracle && skin.idle_animation) || skin.preview_image || skin.idle_animation || 'idle.webm';
             const video = /\.webm$/i.test(file);
             const media = document.createElement(video ? 'video' : 'img');
@@ -3382,7 +3384,7 @@ async function renderSkinCards(grid, skins, selected, onSelect, background, save
             media.src = '/api/skins/' + encodeURIComponent(skin.folder_name) + '/preview/' + encodeURIComponent(file);
             preview.replaceChildren(media);
         };
-        if (isOracle) background.onchange = updatePreview;
+        if (isOracle && background) background.onchange = updatePreview;
         updatePreview();
         const name = document.createElement('span');
         name.className = 'empty-state-skin-name';
@@ -3390,7 +3392,7 @@ async function renderSkinCards(grid, skins, selected, onSelect, background, save
         card.append(preview, name);
         card.addEventListener('click', () => {
             onSelect(skin.folder_name);
-            background.parentElement.hidden = !isOracle;
+            if (background && background.parentElement) background.parentElement.hidden = !isOracle;
             for (const option of grid.children) {
                 const active = option === card;
                 option.classList.toggle('selected', active);

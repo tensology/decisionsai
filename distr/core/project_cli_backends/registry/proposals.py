@@ -76,13 +76,16 @@ def _proposal_images(options: dict[str, Any]) -> list[tuple[str, bytes]]:
         raise ValueError("Proposal accepts at most eight inline image blocks.")
     result = []
     total = 0
+    max_img_bytes = _reg()._PROPOSAL_MAX_IMAGE_BYTES
+    max_total_bytes = _reg()._PROPOSAL_MAX_TOTAL_IMAGE_BYTES
+    max_img_pixels = _reg()._PROPOSAL_MAX_IMAGE_PIXELS
     for block in blocks:
         if (not isinstance(block, dict) or set(block) != {"type", "image_url"}
                 or block["type"] != "image_url" or not isinstance(block["image_url"], dict)
                 or set(block["image_url"]) - {"url", "detail"}):
             raise ValueError("Invalid proposal image block.")
         url = block["image_url"].get("url")
-        if not isinstance(url, str) or len(url) > ((_PROPOSAL_MAX_IMAGE_BYTES + 2) // 3) * 4 + 40:
+        if not isinstance(url, str) or len(url) > ((max_img_bytes + 2) // 3) * 4 + 40:
             raise ValueError("Proposal image exceeds the byte limit.")
         match = re.fullmatch(r"data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)", url)
         if not match:
@@ -90,13 +93,13 @@ def _proposal_images(options: dict[str, Any]) -> list[tuple[str, bytes]]:
         kind, encoded = match.groups()
         data = base64.b64decode(encoded, validate=True)
         total += len(data)
-        if not data or len(data) > _PROPOSAL_MAX_IMAGE_BYTES or total > _PROPOSAL_MAX_TOTAL_IMAGE_BYTES:
+        if not data or len(data) > max_img_bytes or total > max_total_bytes:
             raise ValueError("Proposal images exceed the byte limits.")
         from PIL import Image
         with Image.open(io.BytesIO(data)) as image:
             if image.format != {"png": "PNG", "jpeg": "JPEG", "webp": "WEBP", "gif": "GIF"}[kind]:
                 raise ValueError("Proposal image MIME type does not match its data.")
-            if image.width * image.height > _PROPOSAL_MAX_IMAGE_PIXELS or getattr(image, "n_frames", 1) != 1:
+            if image.width * image.height > max_img_pixels or getattr(image, "n_frames", 1) != 1:
                 raise ValueError("Proposal requires a single-frame image of at most 16 megapixels.")
             image.verify()
         with Image.open(io.BytesIO(data)) as image:
@@ -192,11 +195,11 @@ async def _send_pi_proposal(task: ProjectTask, on_event: Optional[EventCallback]
         timeout = task.adapter_options.get("timeout_seconds", 180)
         if type(timeout) not in (int, float) or not 1 <= timeout <= 600:
             raise ValueError("Proposal timeout must be between 1 and 600 seconds.")
-        env = {**os.environ, "PI_OFFLINE": "1", "PI_TELEMETRY": "0", "NO_COLOR": "1"}
+        env = _reg()._enriched_cli_env({"PI_OFFLINE": "1", "PI_TELEMETRY": "0", "NO_COLOR": "1"})
         # No model-selected path, shared project cwd or ancestor context files.
         with tempfile.TemporaryDirectory(prefix="decisions-pi-proposal-") as cwd:
             stage = "preflight"
-            await asyncio.to_thread(_proposal_preflight, command, cwd=cwd, env=env, require_images=bool(images))
+            await asyncio.to_thread(_reg()._proposal_preflight, command, cwd=cwd, env=env, require_images=bool(images))
             stage = "image_staging"
             for index, (suffix, data) in enumerate(images):
                 target = Path(cwd) / f"proposal-image-{index + 1}{suffix}"
@@ -248,8 +251,9 @@ async def _send_pi_proposal(task: ProjectTask, on_event: Optional[EventCallback]
                     # the overall deadline; other protocol data has a byte cap.
                     if kind != "message_update":
                         wire_bytes += len(raw)
+                    max_output = _reg()._PROPOSAL_MAX_OUTPUT
                     if (wire_bytes > 8_000_000 + 2 * image_protocol_bytes
-                            or evidence["protocol_events"] > 4 * _PROPOSAL_MAX_OUTPUT + 256):
+                            or evidence["protocol_events"] > 4 * max_output + 256):
                         raise ProposalValidationError("protocol_limit", "Proposal protocol output exceeded its limit.")
                     message = event.get("message") or {}
                     if kind in {"message_start", "message_end"} and isinstance(message, dict) and message.get("role") == "user":
@@ -264,7 +268,7 @@ async def _send_pi_proposal(task: ProjectTask, on_event: Optional[EventCallback]
                     update = event.get("assistantMessageEvent") or {}
                     if update.get("type") == "text_delta":
                         delta_chars += len(str(update.get("delta") or ""))
-                        if delta_chars > _PROPOSAL_MAX_OUTPUT:
+                        if delta_chars > max_output:
                             raise ProposalValidationError("output_limit", "Proposal output exceeded its limit.")
                         evidence["output_chars"] = delta_chars
                         _reg()._emit(on_event, event)
@@ -281,7 +285,7 @@ async def _send_pi_proposal(task: ProjectTask, on_event: Optional[EventCallback]
                             raise ProposalValidationError("multiple_messages", "Pi returned multiple proposal messages.")
                         final = _reg()._pi_message_text(message)
                         evidence["output_chars"] = len(final)
-                        if len(final) > _PROPOSAL_MAX_OUTPUT:
+                        if len(final) > max_output:
                             raise ProposalValidationError("output_limit", "Proposal output exceeded its limit.")
                     if kind == "agent_end":
                         ended = True

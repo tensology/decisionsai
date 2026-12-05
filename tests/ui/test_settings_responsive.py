@@ -26,7 +26,10 @@ def test_settings_navigation_and_nested_tabs_are_responsive_without_writes():
 
             def protect_requests(route):
                 request = route.request
-                if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                if request.method == "POST" and request.url.endswith("/api/events/stream-ticket"):
+                    # Ephemeral SSE EventSource auth swap (read-only stream bootstrap, no persistent write).
+                    route.fulfill(status=200, content_type="application/json", body='{"ticket": ""}')
+                elif request.method not in {"GET", "HEAD", "OPTIONS"}:
                     blocked_writes.append((width, request.method, request.url))
                     route.abort()
                 elif "/api/" in request.url:

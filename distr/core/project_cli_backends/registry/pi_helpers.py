@@ -375,6 +375,7 @@ async def _finalize_pi_workflow_session(
             *command,
             # ``pi -p`` waits for stdin EOF when stdin is an open pipe/TTY.
             stdin=asyncio.subprocess.DEVNULL,
+            env=_reg()._enriched_cli_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             cwd=task.folder,

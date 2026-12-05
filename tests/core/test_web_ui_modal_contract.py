@@ -45,7 +45,7 @@ def test_chat_page_cannot_override_shared_modal_styles():
     assert '/static/shared/css/base.css' in base
     assert base.index('/static/shared/css/base.css') < base.index("{% block head_styles %}")
     assert base.index("{% block head_styles %}") < base.index("{% block extra_head %}")
-    assert 'title: "Delete chat"' in chat_js
+    assert 'title: "Delete conversation"' in chat_js
     assert 'window.DecisionsAPI.confirm({' in chat_js
     # Sidebar delete is keyboard/context-menu via DecisionsListKeyboard.onDelete;
     # the old per-row .chat-item-delete-btn click handler is gone.

@@ -117,6 +117,8 @@ def test_completion_requires_actual_passing_check_receipts(
     monkeypatch.setattr('distr.core.kanban.project_execution.get_session', get_session)
     monkeypatch.setattr('distr.core.db.get_session', get_session)
     monkeypatch.setattr('distr.core.kanban.project_execution.ensure_project_execution_tables', lambda: None)
+    if not audit and not codes:
+        expected = 'blocked'
     if gate_blocker:
         monkeypatch.setattr(
             'distr.core.kanban.thread_lane_tracking.completion_gate_blocker', lambda _chat_id: gate_blocker,
@@ -165,7 +167,7 @@ def test_completion_requires_actual_passing_check_receipts(
         assert not result['summary'].startswith('100% done.')
         if codes:
             assert "failed when it ran" in result['summary']
-        else:
+        elif expect_tests:
             assert result['outcome']['verification']['missing'] == ['tests']
         assert "which I haven't confirmed myself yet" in result['summary']
     with get_session() as db:

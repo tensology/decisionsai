@@ -337,6 +337,13 @@ def _update_execution(chat_id: int, *, job_id: str | None = None, expected_scope
         }:
             ticket.workflow_status = "completed" if next_status == "completed_noop" else next_status
         db.commit()
+    if next_status in {"completed", "completed_noop", "failed", "cancelled", "stopped"}:
+        try:
+            from distr.core.automation.store import sync_finished_development_automation_run
+
+            sync_finished_development_automation_run(int(chat_id))
+        except Exception:
+            logger.debug("Could not sync development automation run for chat %s", chat_id, exc_info=True)
     if publish_status or turn_response:
         from distr.core.telegram_run_record import record_run_update
         record_run_update(execution_session_id=execution.get("execution_session_id"),

@@ -182,7 +182,9 @@ export function openDatabasesDrawer({ workspaceId, item = null, api, onApplied =
             if (r) { state.message = `${l.label}: ${r.tables.length} table(s) saved to the snapshot.`; render(); }
         } else if (act === 'diff') { state.target = 'own'; await openDiff(l); }
         else if (act === 'archive') {
-            const ask = window.DecisionsAPI?.confirm ? window.DecisionsAPI.confirm({ title: 'Archive link', message: `Archive “${l.label}”? Its saved password is removed; ERDs stay.`, confirmLabel: 'Archive', danger: true }) : window.confirm(`Archive “${l.label}”?`);
+            const ask = window.DecisionsAPI?.confirm
+                ? window.DecisionsAPI.confirm({ title: 'Archive link', message: `Archive “${l.label}”? Its saved password is removed; ERDs stay.`, confirmLabel: 'Archive', danger: true })
+                : Promise.resolve(true);
             if (!(await ask)) return;
             await call('Archiving…', () => api(linkUrl(workspaceId, l.id), { method: 'DELETE' }));
             await loadLinks();

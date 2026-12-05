@@ -777,6 +777,30 @@ def sync_finished_workflow_automation_run(session, workflow_run: AutoWorkflowRun
         _sync_development_automation_runs(session, record_id)
 
 
+def sync_finished_development_automation_run(chat_id: int) -> int:
+    """Project direct Development harness completion into any active AutomationRun for ``chat_id``."""
+    try:
+        target_chat_id = int(chat_id)
+    except (TypeError, ValueError):
+        return 0
+    with get_session() as session:
+        active_rows = (
+            session.query(AutomationRun)
+            .filter(AutomationRun.status.in_(ACTIVE_DEVELOPMENT_AUTOMATION_RUN_STATUSES))
+            .all()
+        )
+        matching = [
+            row for row in active_rows
+            if str(json_config(row.run_data).get("chat_id") or "") == str(target_chat_id)
+        ]
+        if not matching:
+            return 0
+        synced = sync_development_automation_run_results(session, matching)
+        if synced:
+            session.commit()
+        return synced
+
+
 def sync_development_automation_run_results(session, active_rows) -> int:
     """Apply terminal results only to their linked Automation run rows."""
     terminal = {"completed", "failed", "cancelled", "stopped", "skipped"}

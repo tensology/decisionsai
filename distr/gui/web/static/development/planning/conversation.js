@@ -2987,7 +2987,13 @@ export function createPlanConversation(host, root) {
     async function deleteChat(session, chatId) {
         const chat = (session.conversation.chats || []).find((row) => row.id === chatId);
         if (!chatId || !chat) return;
-        if (!confirm(`Delete "${chat.title || 'chat'}"?`)) return;
+        const confirmDialog = window.DecisionsAPI?.confirm;
+        if (confirmDialog && !(await confirmDialog({
+            title: 'Delete conversation',
+            message: `Delete "${chat.title || 'chat'}"?`,
+            confirmLabel: 'Delete',
+            danger: true,
+        }))) return;
         await chatRequest(session, 'Deleting chat...', async () => {
             const result = await api(path(session, `/conversations/${encodeURIComponent(chatId)}`), { method: 'DELETE' });
             const remaining = (result.chats || []).filter((row) => !row.archived);
@@ -3026,8 +3032,8 @@ export function createPlanConversation(host, root) {
     }
     async function applyAiVersion(session, card, button) {
         if (!card || blocked(session)) return;
-        const confirm = window.DecisionsAPI?.confirm;
-        const ok = confirm ? Boolean(await confirm({ title: 'Apply AI version', message: `Replace your unsaved changes in "${card.title}" with the AI version? Your draft is discarded; the current saved version stays in history.`, confirmLabel: 'Apply AI version', danger: true })) : true;
+        const confirmDialog = window.DecisionsAPI?.confirm;
+        const ok = confirmDialog ? Boolean(await confirmDialog({ title: 'Apply AI version', message: `Replace your unsaved changes in "${card.title}" with the AI version? Your draft is discarded; the current saved version stays in history.`, confirmLabel: 'Apply AI version', danger: true })) : true;
         if (!ok) return;
         const item = session.workspace.items.find((row) => String(row.id) === String(card.id));
         await chatRequest(session, 'Applying AI version...', async () => {
