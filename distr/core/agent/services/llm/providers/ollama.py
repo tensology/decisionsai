@@ -787,6 +787,19 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                 except RuntimeError:
                     pass
 
+            # 12c. Zero-tool-call hallucination guard
+            if full_response and not tool_calls and allow_tools and not is_processing_tool_result:
+                from distr.core.agent.services.llm.action_claim_guard import (
+                    UNVERIFIED_ACTION_FALLBACK,
+                    detect_unverified_action_claim,
+                )
+
+                if detect_unverified_action_claim(last_user_message, full_response, available_tools=ollama_tools):
+                    logger.warning("LLM: Ollama zero-tool action claim intercepted — substituting honest fallback")
+                    full_response = UNVERIFIED_ACTION_FALLBACK
+                    if self._speaker_enabled and not getattr(self, '_is_telegram_request', False):
+                        await self.push_frame(TextFrame(text=full_response))
+
             # 13. Save response (clean markdown for display)
             if full_response:
                 full_response = clean_text_for_tts(full_response, strip_whitespace=True)

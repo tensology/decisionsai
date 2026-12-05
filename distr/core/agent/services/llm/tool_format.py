@@ -428,6 +428,214 @@ def get_tool_parameters(tool_name: str) -> dict:
                 "title": {"type": "string", "description": "Optional short ticket title"}
             },
             "required": ["instruction"]
+        },
+        "click_element_by_id": {
+            "type": "object",
+            "properties": {
+                "element_id": {"type": "integer", "description": "Numeric element ID from get_window_tree or find_element"},
+                "element_name": {"type": "string", "description": "Accessible label/name of the UI element to click"},
+                "action": {"type": "string", "description": "Click action type", "enum": ["click", "double_click", "right_click"]},
+                "app_name": {"type": "string", "description": "Optional target application name"}
+            },
+            "required": []
+        },
+        "find_element": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Accessible name or text substring to search for"},
+                "control_type": {"type": "string", "description": "Optional UI control type (e.g. button, text, link, menu)"},
+                "app_name": {"type": "string", "description": "Optional target application name"}
+            },
+            "required": []
+        },
+        "move_to_element": {
+            "type": "object",
+            "properties": {
+                "element_id": {"type": "integer", "description": "Numeric element ID from get_window_tree or find_element"},
+                "element_name": {"type": "string", "description": "Accessible label/name of the UI element"},
+                "app_name": {"type": "string", "description": "Optional target application name"}
+            },
+            "required": []
+        },
+        "get_window_tree": {
+            "type": "object",
+            "properties": {
+                "app_name": {"type": "string", "description": "Optional application name (defaults to frontmost window)"},
+                "depth": {"type": "integer", "description": "Maximum accessibility tree traversal depth (default 4)"}
+            },
+            "required": []
+        },
+        "get_desktop_snapshot": {
+            "type": "object",
+            "properties": {
+                "force_labels": {"type": "boolean", "description": "Force refreshing labeled UI element overlays"}
+            },
+            "required": []
+        },
+        "focus_window": {
+            "type": "object",
+            "properties": {
+                "pid": {"type": "integer", "description": "Process ID from list_windows"},
+                "process_name": {"type": "string", "description": "Process name to bring to the foreground"},
+                "app_name": {"type": "string", "description": "Application display name"},
+                "title": {"type": "string", "description": "Optional window title substring"}
+            },
+            "required": []
+        },
+        "launch_app": {
+            "type": "object",
+            "properties": {
+                "app_name": {"type": "string", "description": "Application display name to launch (e.g. 'Spotify', 'Chrome')"},
+                "executable": {"type": "string", "description": "Optional executable path or bundle identifier"}
+            },
+            "required": []
+        },
+        "set_window_bounds": {
+            "type": "object",
+            "properties": {
+                "pid": {"type": "integer", "description": "Process ID of the target window"},
+                "process_name": {"type": "string", "description": "Process name of the target window"},
+                "app_name": {"type": "string", "description": "Application name of the target window"},
+                "title": {"type": "string", "description": "Window title substring"},
+                "snap": {"type": "string", "description": "Optional snap preset (e.g. left, right, maximize, center)"},
+                "x": {"type": "integer", "description": "Left X coordinate in pixels"},
+                "y": {"type": "integer", "description": "Top Y coordinate in pixels"},
+                "w": {"type": "integer", "description": "Window width in pixels"},
+                "h": {"type": "integer", "description": "Window height in pixels"},
+                "screen": {"type": "integer", "description": "Optional display index"}
+            },
+            "required": []
+        },
+        "drag_to": {
+            "type": "object",
+            "properties": {
+                "from_element_id": {"type": "integer", "description": "Starting element ID"},
+                "from_x": {"type": "integer", "description": "Starting X pixel coordinate"},
+                "from_y": {"type": "integer", "description": "Starting Y pixel coordinate"},
+                "to_element_id": {"type": "integer", "description": "Destination element ID"},
+                "to_x": {"type": "integer", "description": "Destination X pixel coordinate"},
+                "to_y": {"type": "integer", "description": "Destination Y pixel coordinate"},
+                "duration_ms": {"type": "integer", "description": "Drag duration in milliseconds (default 500)"}
+            },
+            "required": []
+        },
+        "scroll": {
+            "type": "object",
+            "properties": {
+                "direction": {"type": "string", "description": "Scroll direction", "enum": ["up", "down", "left", "right"]},
+                "amount": {"type": "integer", "description": "Scroll ticks/steps (default 3)"},
+                "x": {"type": "integer", "description": "Optional X pixel coordinate"},
+                "y": {"type": "integer", "description": "Optional Y pixel coordinate"}
+            },
+            "required": []
+        },
+        "wait_for_element": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Accessible name or text substring to wait for"},
+                "control_type": {"type": "string", "description": "Optional UI control type"},
+                "timeout": {"type": "integer", "description": "Timeout in milliseconds (default 10000)"},
+                "interval": {"type": "integer", "description": "Poll interval in milliseconds (default 500)"},
+                "app_name": {"type": "string", "description": "Optional target application name"}
+            },
+            "required": []
+        },
+        "run_python": {
+            "type": "object",
+            "properties": {
+                "code": {"type": "string", "description": "Python code to execute"},
+                "packages": {"type": "array", "items": {"type": "string"}, "description": "Optional packages required"},
+                "timeout": {"type": "number", "description": "Execution timeout in milliseconds (default 60000)"}
+            },
+            "required": ["code"]
+        },
+        "computer_use_context": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "description": "Context operation: 'get' or 'clear'", "enum": ["get", "clear"]}
+            },
+            "required": []
+        },
+        "system_info": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Question about system configuration, models, or setup"}
+            },
+            "required": []
+        },
+        "add_files_to_project": {
+            "type": "object",
+            "properties": {
+                "file_paths": {"type": "array", "items": {"type": "string"}, "description": "List of file paths to add to the active project"},
+                "description": {"type": "string", "description": "Optional note describing the files"}
+            },
+            "required": ["file_paths"]
+        },
+        "create_project_ticket": {
+            "type": "object",
+            "properties": {
+                "instruction": {"type": "string", "description": "Detailed task instruction for the ticket"},
+                "title": {"type": "string", "description": "Short ticket title"},
+                "context": {"type": "string", "description": "Optional extra background context"},
+                "text": {"type": "string", "description": "Original user request text if instruction is omitted"}
+            },
+            "required": []
+        },
+        "create_ticket_and_open_project": {
+            "type": "object",
+            "properties": {
+                "instruction": {"type": "string", "description": "Detailed task instruction for the ticket"},
+                "title": {"type": "string", "description": "Short ticket title"},
+                "context": {"type": "string", "description": "Optional extra background context"},
+                "open_editor": {"type": "boolean", "description": "Whether to open the editor after creating the ticket (default true)"},
+                "text": {"type": "string", "description": "Original user request text"}
+            },
+            "required": []
+        },
+        "deactivate_project": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Optional user request text"}
+            },
+            "required": []
+        },
+        "get_project_details": {
+            "type": "object",
+            "properties": {
+                "project_name": {"type": "string", "description": "Name of the project to inspect"},
+                "text": {"type": "string", "description": "Original user request text if project_name is omitted"}
+            },
+            "required": []
+        },
+        "list_projects": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Optional filter or user request text"}
+            },
+            "required": []
+        },
+        "query_current_project": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Optional user request text"}
+            },
+            "required": []
+        },
+        "restart_app": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Optional user request text confirming restart"}
+            },
+            "required": []
+        },
+        "self_update_via_cursor": {
+            "type": "object",
+            "properties": {
+                "instruction": {"type": "string", "description": "Self-update task description for DecisionsAI"},
+                "text": {"type": "string", "description": "Original user request text"},
+                "append_mode": {"type": "boolean", "description": "Whether to append to an existing ticket (default true)"}
+            },
+            "required": []
         }
     }
     
@@ -487,6 +695,47 @@ def inline_schema_refs(schema: dict, _defs: dict | None = None, _depth: int = 0)
     return resolved
 
 
+def _infer_parameters_from_run_signature(tool) -> dict:
+    """Fallback schema extraction from ``tool._run`` signature when no args_schema exists."""
+    import inspect
+
+    run_fn = getattr(tool, "_run", None)
+    if not callable(run_fn):
+        return {"type": "object", "properties": {}, "required": []}
+    try:
+        sig = inspect.signature(run_fn)
+    except (TypeError, ValueError):
+        return {"type": "object", "properties": {}, "required": []}
+
+    ignored = {"self", "cls", "run_manager", "last_user_message", "is_telegram_request"}
+    properties = {}
+    required = []
+    for pname, param in sig.parameters.items():
+        if pname in ignored or param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+            continue
+        ann = str(param.annotation or "").lower()
+        default = param.default
+        if "bool" in ann or isinstance(default, bool):
+            ptype = "boolean"
+        elif "int" in ann or (isinstance(default, int) and not isinstance(default, bool)):
+            ptype = "integer"
+        elif "float" in ann or isinstance(default, float):
+            ptype = "number"
+        elif "list" in ann or "sequence" in ann or isinstance(default, list):
+            ptype = "array"
+        elif "dict" in ann or isinstance(default, dict):
+            ptype = "object"
+        else:
+            ptype = "string"
+        prop = {"type": ptype, "description": pname.replace("_", " ")}
+        if ptype == "array":
+            prop["items"] = {"type": "string"}
+        properties[pname] = prop
+        if default is inspect.Parameter.empty:
+            required.append(pname)
+    return {"type": "object", "properties": properties, "required": required}
+
+
 def convert_tools_to_openai_format(tools_list):
     """Convert LangChain tools to OpenAI/Ollama function calling format.
     
@@ -521,8 +770,19 @@ def convert_tools_to_openai_format(tools_list):
                     required = []
                     
                     for field_name, field_info in schema.get('properties', {}).items():
-                        # Map Pydantic types to JSON schema types
-                        field_type = field_info.get('type', 'string')
+                        # Map Pydantic types (including Pydantic v2 anyOf unions) to JSON schema types
+                        field_type = field_info.get('type')
+                        if field_type is None and isinstance(field_info.get('anyOf'), list):
+                            non_null = [
+                                branch for branch in field_info['anyOf']
+                                if isinstance(branch, dict) and branch.get('type') != 'null'
+                            ]
+                            if non_null:
+                                field_type = non_null[0].get('type', 'string')
+                                if field_type == 'array' and 'items' in non_null[0] and 'items' not in field_info:
+                                    field_info = {**field_info, 'items': non_null[0]['items']}
+                        if field_type is None:
+                            field_type = 'string'
                         # Handle union types (e.g., "string | None" -> "string")
                         if isinstance(field_type, list):
                             # For Optional types, get the non-None type
@@ -549,6 +809,8 @@ def convert_tools_to_openai_format(tools_list):
                             "type": field_type,
                             "description": field_info.get('description', '')
                         }
+                        if isinstance(field_info.get('enum'), list) and field_info['enum']:
+                            properties[field_name]['enum'] = field_info['enum']
                         
                         # Handle array items if present
                         if field_type == 'array' and 'items' in field_info:
@@ -579,20 +841,7 @@ def convert_tools_to_openai_format(tools_list):
                         "required": []
                     }
             else:
-                # No args_schema and not in hardcoded list - use empty parameters
-                # Check if tool has args_schema attribute but it's None or not set
-                if hasattr(tool, 'args_schema'):
-                    if tool.args_schema is None:
-                        logger.debug(f"Tool '{tool.name}' has args_schema attribute but it's None - using empty parameters")
-                    else:
-                        logger.debug(f"Tool '{tool.name}' has args_schema but extraction may have failed - using empty parameters")
-                else:
-                    logger.debug(f"Tool '{tool.name}' not found in hardcoded parameters and has no args_schema attribute")
-                parameters = {
-                    "type": "object",
-                    "properties": {},
-                    "required": []
-                }
+                parameters = _infer_parameters_from_run_signature(tool)
         
         # Sanitize description — must be a string (not a tuple, list, etc.)
         description = tool.description

@@ -519,6 +519,77 @@ class OpenAICompatibleLLMService(BaseLLMService):
             logger.info("%s: [4] consume_stream: %.3fs (%d chars, %d tool_calls)",
                         self.SERVICE_NAME, _time.time() - _t3, len(full_content), len(tool_calls))
 
+            # ── Guard 1: Empty round-0 response -> bounded single retry before fallback ──
+            if not tool_calls and not full_content.strip() and not is_bulk_approval(last_user_msg):
+                from distr.core.agent.services.llm.action_claim_guard import is_actionable_user_request
+
+                retry_tools = tools_list if is_actionable_user_request(last_user_msg) else None
+                logger.warning(
+                    "%s: Empty round-0 response (0 chars, 0 tool_calls) — retrying once (tools=%s)",
+                    self.SERVICE_NAME,
+                    bool(retry_tools),
+                )
+                try:
+                    retry_stream = self._iter_stream_with_retry(validated_messages, retry_tools, max_retries=2)
+                    retry_content, retry_tool_calls = await watch.wait(
+                        self._consume_stream(retry_stream, my_generation), chat_id=current_chat_id
+                    )
+                    if my_generation != self._response_generation or self._cancelled:
+                        await watch.record_stop("interrupted", current_chat_id)
+                        return
+                    if retry_tool_calls or (retry_content and retry_content.strip()):
+                        full_content, tool_calls = retry_content, retry_tool_calls
+                except Exception as retry_exc:
+                    logger.warning("%s: Empty-response retry failed: %s", self.SERVICE_NAME, retry_exc)
+
+            # ── Guard 2: Zero-tool-call action hallucination -> retry with tool enforcement ──
+            if not tool_calls and full_content.strip() and tools_list and not is_bulk_approval(last_user_msg):
+                from distr.core.agent.services.llm.action_claim_guard import (
+                    ACTION_CLAIM_CORRECTION_PROMPT,
+                    UNVERIFIED_ACTION_FALLBACK,
+                    detect_unverified_action_claim,
+                )
+
+                claim_reason = detect_unverified_action_claim(
+                    last_user_msg, full_content, available_tools=tools_list
+                )
+                if claim_reason:
+                    logger.warning(
+                        "%s: Zero-tool action claim intercepted (%s) — retrying with tool enforcement",
+                        self.SERVICE_NAME,
+                        claim_reason,
+                    )
+                    correction_messages = [
+                        *validated_messages,
+                        {"role": "assistant", "content": full_content},
+                        {"role": "user", "content": ACTION_CLAIM_CORRECTION_PROMPT},
+                    ]
+                    retry_content = ""
+                    retry_tool_calls = []
+                    try:
+                        retry_stream = self._iter_stream_with_retry(correction_messages, tools_list, max_retries=2)
+                        retry_content, retry_tool_calls = await watch.wait(
+                            self._consume_stream(retry_stream, my_generation), chat_id=current_chat_id
+                        )
+                        if my_generation != self._response_generation or self._cancelled:
+                            await watch.record_stop("interrupted", current_chat_id)
+                            return
+                    except Exception as guard_exc:
+                        logger.warning("%s: Action-claim retry failed: %s", self.SERVICE_NAME, guard_exc)
+
+                    if retry_tool_calls:
+                        full_content, tool_calls = retry_content, retry_tool_calls
+                    elif retry_content.strip() and not detect_unverified_action_claim(
+                        last_user_msg, retry_content, available_tools=tools_list
+                    ):
+                        full_content = retry_content
+                    else:
+                        full_content = UNVERIFIED_ACTION_FALLBACK
+                        if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
+                            await self._push_pipeline_frame(TextFrame(text=full_content))
+                        if self.event_queue:
+                            self.event_queue.put(("chat_stream_token", {"token": full_content}), block=False)
+
             # ── Agentic tool loop: keep calling LLM while it returns tool_calls ──
             round_num = 0
             from distr.core.agent.loop_guard import ReadLoopGuard
@@ -667,6 +738,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     end_frame_sent = await self._send_done_after_tools()
                 elif not end_frame_sent:
                     end_frame_sent = await self._handle_empty_response()
+                    if not full_content.strip() and getattr(self, "_last_empty_fallback", ""):
+                        full_content = self._last_empty_fallback
 
             elif full_content and full_content.strip():
                 self._save_assistant_message(full_content)
@@ -681,10 +754,21 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 and stop.report.get("run_status") in {"stale", "wedged_tool", "run_cap", "round_limit"}
                 and my_generation == self._response_generation
                 and not self._cancelled
-                and remote_request_id
-                and remote_request_id == getattr(self, "_external_request_id", None)
             ):
-                follow_up_content = "This request stopped before I could verify a result."
+                follow_up_content = "This request stopped before I could verify a result. Please try again or narrow what you want me to check."
+                if not remote_request_id or remote_request_id == getattr(self, "_external_request_id", None):
+                    self._telegram_fallback_text = follow_up_content
+                    try:
+                        self._save_assistant_message(follow_up_content)
+                    except Exception:
+                        logger.debug("Could not save progress-stopped notice", exc_info=True)
+                    if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
+                        try:
+                            await self._push_pipeline_frame(TextFrame(text=follow_up_content))
+                        except Exception:
+                            pass
+                else:
+                    follow_up_content = ""
             if self.event_queue:
                 self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
             return
@@ -1987,14 +2071,20 @@ class OpenAICompatibleLLMService(BaseLLMService):
         return True
 
     async def _handle_empty_response(self):
-        """Send fallback message when LLM returns nothing. Returns True if end_frame sent."""
-        if not getattr(self, '_is_telegram_request', False):
-            logger.warning("%s: Empty response for non-Telegram request", self.SERVICE_NAME)
-            return False
+        """Send an honest human-readable fallback whenever the LLM returns nothing."""
+        from distr.core.agent.services.llm.action_claim_guard import EMPTY_RESPONSE_FALLBACK
 
-        fallback = "I'm sorry, I didn't understand that. Could you please rephrase your question?"
+        fallback = EMPTY_RESPONSE_FALLBACK
+        logger.warning(
+            "%s: Empty response (telegram=%s) — emitting honest fallback",
+            self.SERVICE_NAME,
+            getattr(self, "_is_telegram_request", False),
+        )
+        self._last_empty_fallback = fallback
+        if self.event_queue:
+            self.event_queue.put(("chat_stream_token", {"token": fallback}), block=False)
         await self._push_pipeline_frame(LLMFullResponseStartFrame())
-        if not getattr(self, '_is_telegram_request', False):
+        if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
             await self._push_pipeline_frame(TextFrame(text=fallback))
         await self._push_pipeline_frame(LLMFullResponseEndFrame())
 
