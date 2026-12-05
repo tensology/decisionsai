@@ -34,11 +34,13 @@ def main(argv: list[str] | None = None) -> int:
 
     run_p = sub.add_parser("run", help="Run the battlefield evaluation suite")
     run_p.add_argument("--live", action="store_true", help="Run against the real configured LLM using safe mocked tools")
+    run_p.add_argument("--provider", default="", help="Optional provider override for --live (auto, openrouter, openai, ollama)")
     run_p.add_argument("--model", default="", help="Optional model override for --live mode")
     run_p.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON report")
 
     gate_p = sub.add_parser("gate", help="Run full pre-ship trust gate (tool hygiene + deterministic + optional live + optional pytest)")
     gate_p.add_argument("--live", action="store_true", help="Include live-LLM sandboxed Battlefield check")
+    gate_p.add_argument("--provider", default="", help="Optional provider override for --live (auto, openrouter, openai, ollama)")
     gate_p.add_argument("--model", default="", help="Optional model override for --live mode")
     gate_p.add_argument("--pytest", dest="run_pytest", action="store_true", help="Also run core trust pytest suite")
     gate_p.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON summary")
@@ -53,7 +55,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "run":
-        report = run_live_llm_suite(model_override=args.model) if args.live else run_deterministic_suite()
+        report = (
+            run_live_llm_suite(model_override=args.model, provider_override=args.provider)
+            if args.live
+            else run_deterministic_suite()
+        )
         if args.as_json:
             print(json.dumps(report.to_dict(), indent=2))
         else:
@@ -63,7 +69,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "gate":
         import subprocess
 
-        outcome = run_trust_gate(include_live=args.live, model_override=args.model)
+        outcome = run_trust_gate(
+            include_live=args.live,
+            model_override=args.model,
+            provider_override=args.provider,
+        )
         pytest_ok = True
         pytest_summary = "skipped"
         if args.run_pytest:

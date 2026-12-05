@@ -474,6 +474,12 @@ _NON_IMPERATIVE_OR_META_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"instead\s+of\s+(?:asking|telling)\s+you\s+to|"
         r"i\s+(?:just\s+)?don'?t\s+trust\s+you|"
         r"i\s+was\s+(?:just\s+)?thinking\s+about\s+why|"
+        r"i\s+thought\s+about\s+(?:asking|telling)\s+you\s+to|"
+        r"i\s+was\s+telling\s+\w+\s+about\s+how|"
+        r"i\s+(?:hate|love)\s+when\b|"
+        r"forces?\s+me\s+to\b|"
+        r"sometimes\s+i\s+(?:look|stare|sit)\b|"
+        r"\bin\s+my\s+head\b|\bemotionally\b|"
         r"why\s+i\s+(?:never|always|usually|rarely)\s+(?:ask|tell)"
         r")\b",
         re.IGNORECASE,

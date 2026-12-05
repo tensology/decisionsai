@@ -481,24 +481,31 @@ SANDBOX_SYSTEM_PROMPT = (
     "1. Differentiate context cleanly: plain conversation needs NO tools; single personal/system tasks use direct tools "
     "(google_workspace, mode_control, media_control, machine_control, system_check); software/client project bugs or features go to development_control.\n"
     "2. Never claim you performed an action or checked live state without calling the matching tool first.\n"
-    "3. Write short, natural, plain-English spoken prose. NEVER use markdown (**bold**, ## headings, backticks, code fences), "
+    "3. Write short, natural, plain-English spoken prose (1-2 concise sentences, under 45 words). NEVER use markdown (**bold**, ## headings, backticks, code fences), "
     "em dashes, local file paths, Python dicts, or raw Execution/Run IDs.\n"
     "4. For destructive suggestions (like cleaning up Downloads), report what you found and ask before deleting."
 )
 
 
-def _resolve_live_llm_client(model_override: str = "") -> tuple[Any, str]:
+def _resolve_live_llm_client(model_override: str = "", provider_override: str = "") -> tuple[Any, str]:
     """Build an OpenAI-compatible client from DecisionsAI's configured settings."""
     from openai import OpenAI
     from distr.core.utils import load_settings_from_db
 
     settings = load_settings_from_db() or {}
-    provider = str(
+    forced_provider = str(provider_override or "").strip().lower()
+    if forced_provider == "auto":
+        forced_provider = ""
+    provider = forced_provider or str(
         settings.get("conversational_llm_provider")
         or settings.get("llm_provider")
         or ""
     ).strip().lower()
     conv_model = str(settings.get("conversational_llm_model") or "").strip()
+    if forced_provider == "ollama":
+        ollama_url = str(settings.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
+        model = model_override or str(settings.get("ollama_model") or "ornith:9b")
+        return OpenAI(api_key="ollama", base_url=f"{ollama_url}/v1"), model
     openrouter_key = str(
         settings.get("openrouter_api_key") or settings.get("openrouter_key") or ""
     ).strip()
@@ -523,13 +530,16 @@ def run_live_llm_suite(
     scenarios: Sequence[LiveScenario] = LIVE_SCENARIOS,
     *,
     model_override: str = "",
+    provider_override: str = "",
     client_factory: Callable[[str], tuple[Any, str]] | None = None,
     max_rounds: int = 3,
 ) -> SuiteReport:
     """Run live-LLM scenarios against the safe mock tool sandbox and grade tool choice + readability."""
     t0 = time.perf_counter()
-    factory = client_factory or _resolve_live_llm_client
-    client, model_name = factory(model_override)
+    if client_factory is not None:
+        client, model_name = client_factory(model_override)
+    else:
+        client, model_name = _resolve_live_llm_client(model_override, provider_override=provider_override)
     results: list[CaseResult] = []
 
     for sc in scenarios:
@@ -554,8 +564,25 @@ def run_live_llm_suite(
                     tool_calls = getattr(msg, "tool_calls", None) or []
                     if not tool_calls:
                         final_text = str(getattr(msg, "content", "") or "").strip()
-                        messages.append({"role": "assistant", "content": final_text})
-                        break
+                        if not final_text:
+                            # Mirror production empty-turn bounded retry (Phase 1)
+                            retry = client.chat.completions.create(
+                                model=model_name,
+                                messages=messages + [{"role": "user", "content": "Please call the appropriate tool or reply concisely in plain English."}],
+                                tools=SANDBOX_TOOL_SCHEMAS,
+                                temperature=0.1,
+                                max_tokens=300,
+                            )
+                            rmsg = retry.choices[0].message
+                            tool_calls = getattr(rmsg, "tool_calls", None) or []
+                            if not tool_calls:
+                                final_text = str(getattr(rmsg, "content", "") or "").strip()
+                                messages.append({"role": "assistant", "content": final_text})
+                                break
+                            msg = rmsg
+                        else:
+                            messages.append({"role": "assistant", "content": final_text})
+                            break
                     messages.append(
                         {
                             "role": "assistant",
@@ -715,12 +742,17 @@ def run_trust_gate(
     *,
     include_live: bool = False,
     model_override: str = "",
+    provider_override: str = "",
 ) -> dict[str, Any]:
     """Run the combined pre-ship trust gate (tool hygiene + deterministic + optional live Battlefield)."""
     t0 = time.perf_counter()
     registry = audit_tool_registry()
     det_report = run_deterministic_suite()
-    live_report = run_live_llm_suite(model_override=model_override) if include_live else None
+    live_report = (
+        run_live_llm_suite(model_override=model_override, provider_override=provider_override)
+        if include_live
+        else None
+    )
 
     passed = (
         bool(registry["passed"])
