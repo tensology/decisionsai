@@ -204,7 +204,9 @@ def reply_user_instruction(tool: str, action: str, text: str) -> str:
 def remember_reply_read(owner, tool: str, action: str, args: dict, text: str, result) -> None:
     channel, mode = _tool_route(tool, action)
     output = str(result or "").strip()
-    if mode != "read" or not text or not output:
+    if mode not in {"read", "discover"} or not text or not output:
+        return
+    if mode == "discover" and not (channel == "gmail" and action == "check_inbox" and output.startswith("Found 1 email(s):")):
         return
     if channel == "mailshot":
         try:
@@ -217,10 +219,16 @@ def remember_reply_read(owner, tool: str, action: str, args: dict, text: str, re
         recipients = _email_addresses(message.get("reply_to") or message.get("replyTo") or message.get("from"))
     elif channel == "gmail":
         header = re.match(r"(?:Matched [^\n]*\n)?Message ID: ([^\n]+)\nFrom: ([^\n]+)(?:\nReply-To: ([^\n]+))?", output)
-        if not header:
-            return
-        ids = frozenset({header[1].strip()})
-        recipients = _email_addresses(header[3] or header[2])
+        if header:
+            ids = frozenset({header[1].strip()})
+            recipients = _email_addresses(header[3] or header[2])
+        else:
+            from_m = re.search(r"^From:\s*([^\n]+)", output, re.M)
+            id_m = re.search(r"^Message ID:\s*([^\n]+)", output, re.M)
+            if not (from_m and id_m):
+                return
+            ids = frozenset({id_m.group(1).strip()})
+            recipients = _email_addresses(from_m.group(1))
     else:
         target = _whatsapp_target(args)
         if tool == "whatsapp_toolkit":
@@ -284,9 +292,12 @@ def reply_tool_block_reason(owner, tool: str, action: str, args: dict, text: str
             target = _whatsapp_target(params) if channel == "whatsapp" else str(
                 params.get("message_id") or params.get("id") or params.get("email_id") or ""
             ).strip()
+            has_query = bool(
+                str(params.get("query") or params.get("sender") or params.get("subject") or "").strip()
+            )
             is_latest = action.removeprefix("whatsapp_").removeprefix("wa_") in {
-                "read_latest_mail", "find_and_read_email", "latest_activity",
-            }
+                "read_latest_mail", "latest_activity",
+            } or (action == "find_and_read_email" and (bool(destinations) or not has_query))
             fresh_read = bool(_READ_REQUEST.match(text) and (explicit or target))
             if not fresh_read and (is_latest or (
                 mode == "read" and target and len(destinations) == 1
@@ -315,7 +326,16 @@ def reply_tool_block_reason(owner, tool: str, action: str, args: dict, text: str
         requested = _email_addresses(_EMAIL_ADDRESS.findall(text))
         to = _email_addresses(params.get("to"))
         copied = _email_addresses(params.get("cc")) | _email_addresses(params.get("bcc"))
-        source_ref = params.get("inReplyTo") if channel == "mailshot" else params.get("message_id") or params.get("id")
+        source_ref = (
+            params.get("inReplyTo")
+            if channel == "mailshot"
+            else (
+                params.get("message_id")
+                or params.get("reply_to_message_id")
+                or params.get("in_reply_to")
+                or params.get("id")
+            )
+        )
         reference = str(source_ref or "").strip()
         if copied - requested:
             return "Blocked new copy recipients. Verify who should be copied before saving or sending the reply."

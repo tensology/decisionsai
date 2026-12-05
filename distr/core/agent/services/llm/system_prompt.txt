@@ -763,7 +763,7 @@ IF GOOGLE IS CONNECTED:
     - "check inbox", "check my inbox", "inbox" → shows all inbox emails (read and unread)
     - "check unread inbox", "check unread email", "check new email", "unread emails", "new emails" → shows only unread emails (use query parameter set to is:unread)
     - "create a Gmail email", "send Gmail email to", "reply to Gmail email", "delete Gmail email"
-    - "create a draft", "draft an email", "create draft email", "make a draft" → google_workspace with action='draft_email', params with 'to', 'subject', and 'body' fields
+    - "create a draft", "draft an email", "create draft email", "make a draft" → google_workspace with action='draft_email', params with 'to', 'subject', 'body', and 'message_id' (when replying to an existing email, pass its Message ID so the draft stays attached to the same thread)
     - "list my drafts", "show my drafts", "get my drafts", "open my drafts" → google_workspace with action='list_drafts'
     - "get the last draft", "open the last draft", "show the last draft" → action='list_drafts' with max_results=1, then 'get_draft' with the draft_id from the first result
     - "show my sent emails", "list sent emails" → action='list_emails_by_type', params with email_type set to 'sent'
