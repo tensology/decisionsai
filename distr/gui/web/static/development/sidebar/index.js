@@ -961,21 +961,21 @@ export function createSidebar({ context, actions, el }) {
             event.stopPropagation();
             setSidebarCollapsed(!el('studio-shell')?.classList.contains('sidebar-collapsed'));
         });
-        el('new-thread-button').addEventListener('click', actions.startNewDevelopmentFromSidebar);
-        el('sidebar-incoming-toggle').addEventListener('click', () => actions.setWorkspaceMode('incoming'));
-        el('sidebar-rules-toggle').addEventListener('click', () => actions.setWorkspaceMode('automations'));
-        el('sidebar-rule-add').addEventListener('click', () => {
+        el('new-thread-button')?.addEventListener('click', actions.startNewDevelopmentFromSidebar);
+        el('sidebar-incoming-toggle')?.addEventListener('click', () => actions.setWorkspaceMode('incoming'));
+        el('sidebar-rules-toggle')?.addEventListener('click', () => actions.setWorkspaceMode('automations'));
+        el('sidebar-rule-add')?.addEventListener('click', () => {
             actions.setWorkspaceMode('automations');
             window.setTimeout(() => el('scheduled-prompt-input')?.focus(), 0);
         });
-        el('sidebar-workflows-toggle').addEventListener('click', () => actions.setWorkspaceMode('workflows'));
-        el('sidebar-workflow-add').addEventListener('click', () => {
+        el('sidebar-workflows-toggle')?.addEventListener('click', () => actions.setWorkspaceMode('workflows'));
+        el('sidebar-workflow-add')?.addEventListener('click', () => {
             actions.setWorkspaceMode('workflows');
             if (typeof actions.openWorkflowComposer === 'function') actions.openWorkflowComposer();
             else el('workflow-add-toggle')?.click();
         });
-        el('sidebar-terminals-toggle').addEventListener('click', () => actions.setWorkspaceMode('terminals_home'));
-        el('sidebar-reports-toggle').addEventListener('click', () => actions.setWorkspaceMode('reports'));
+        el('sidebar-terminals-toggle')?.addEventListener('click', () => actions.setWorkspaceMode('terminals_home'));
+        el('sidebar-reports-toggle')?.addEventListener('click', () => actions.setWorkspaceMode('reports'));
         el('board-context-pin').addEventListener('click', () => {
             if (state.contextBoardKey) toggleBoardPin(state.contextBoardKey);
         });
