@@ -208,6 +208,12 @@ async def _run_execution(
     from distr.core.turn_runtime.environment_note import EnvironmentReceipts, build_environment_note
     verification_receipts = VerificationReceipts(prompt)
     environment_receipts = EnvironmentReceipts()
+    try:
+        from distr.core.receipts import capture_git_snapshot
+
+        receipt_git_before = capture_git_snapshot(str(project.folder_location or ""))
+    except Exception:
+        receipt_git_before = {}
     # 2026-11-12 agent-conversational: mid-task updates lead with a monotonic percent.
     mid_task_progress: dict[str, int] = {}
     bounded = str(
@@ -632,6 +638,53 @@ async def _run_execution(
                 success = False
                 error = f"Independent verification blocked completion. {gate_blocker}"
                 response = error
+        try:
+            from distr.core.receipts import (
+                capture_git_snapshot,
+                collect_git_receipts,
+                record_receipts,
+                verify_step_receipts,
+            )
+
+            repo_dir = str(project.folder_location or "")
+            receipt_git_after = capture_git_snapshot(repo_dir) if receipt_git_before.get("is_git_repo") else {}
+            action_receipts = collect_git_receipts(receipt_git_before, receipt_git_after, repo_dir)
+            if action_receipts:
+                record_receipts(
+                    action_receipts,
+                    execution_session_id=result.execution_session_id,
+                    project_id=getattr(project, "id", None),
+                    ticket_id=ticket_id,
+                )
+                try:
+                    from distr.core.receipts import format_receipt_footer
+                    from distr.core.workflow.chat_trace import record_chat_workflow_event
+
+                    footer = format_receipt_footer(action_receipts)
+                    details = "; ".join(r["summary"] for r in action_receipts if r.get("summary"))
+                    card_status = "failed" if any(r.get("status") == "failed" for r in action_receipts) else "completed"
+                    record_chat_workflow_event(
+                        int(chat_id),
+                        "receipt",
+                        status=card_status,
+                        summary=f"{footer} | {details}" if details else footer,
+                        turn_id=turn_id,
+                    )
+                except Exception:
+                    logger.debug("Could not record receipt chat_trace card", exc_info=True)
+            if status == "completed" and action_receipts:
+                receipt_check = verify_step_receipts(
+                    receipts=action_receipts,
+                    worker_output=output,
+                )
+                if not receipt_check["passed"]:
+                    status = "blocked"
+                    success = False
+                    reason_text = "; ".join(receipt_check["reasons"])
+                    error = f"Receipt verification blocked completion: {reason_text}"
+                    response = error
+        except Exception:
+            logger.debug("Could not collect or verify action receipts for development turn", exc_info=True)
         # 2026-11-12 agent-conversational: Paul sees "<pct>% done." then conversational
         # prose, never the raw harness banner. The technical error stays in `error`.
         from distr.core.conversational_progress import conversational_development_reply
