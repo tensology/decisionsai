@@ -1,0 +1,257 @@
+"""Persisted live step checklists for Development threads.
+
+Shared across native turns (via the ``update_steps`` project tool), CLI
+harnesses (Codex ``update_plan`` / ``todo_list``, Claude ``TodoWrite``, Pi
+``update_steps``), and the Development web API so every multi-step task drives
+the exact same inline Antigravity-style checklist in real time.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+logger = logging.getLogger("distr.core.turn_runtime.thread_steps")
+
+ALLOWED_STEP_STATUSES = frozenset({"pending", "in_progress", "done", "skipped", "failed"})
+
+_STATUS_ALIASES = {
+    "pending": "pending",
+    "todo": "pending",
+    "to_do": "pending",
+    "not_started": "pending",
+    "queued": "pending",
+    "open": "pending",
+    "in_progress": "in_progress",
+    "in-progress": "in_progress",
+    "inprogress": "in_progress",
+    "running": "in_progress",
+    "active": "in_progress",
+    "working": "in_progress",
+    "started": "in_progress",
+    "done": "done",
+    "completed": "done",
+    "complete": "done",
+    "finished": "done",
+    "passed": "done",
+    "success": "done",
+    "skipped": "skipped",
+    "skip": "skipped",
+    "cancelled": "skipped",
+    "canceled": "skipped",
+    "failed": "failed",
+    "fail": "failed",
+    "error": "failed",
+    "blocked": "failed",
+}
+
+_STEP_TOOL_NAMES = frozenset(
+    {
+        "update_steps",
+        "todowrite",
+        "todo_write",
+        "write_todos",
+        "update_plan",
+        "set_plan",
+        "plan_steps",
+        "task_plan",
+    }
+)
+
+
+def normalize_step_status(value: Any) -> str:
+    raw = str(value or "pending").strip().lower().replace(" ", "_")
+    return _STATUS_ALIASES.get(raw, "pending")
+
+
+def normalize_thread_steps(raw_steps: Any, *, limit: int = 25) -> list[dict[str, str]]:
+    """Validate and normalize a list of step dicts into [{id, title, status}]."""
+    if not isinstance(raw_steps, list):
+        return []
+    cleaned: list[dict[str, str]] = []
+    for idx, item in enumerate(raw_steps[:limit]):
+        if isinstance(item, str):
+            title = item.strip()[:200]
+            if not title:
+                continue
+            cleaned.append({"id": f"step-{idx + 1}", "title": title, "status": "pending"})
+            continue
+        if not isinstance(item, dict):
+            continue
+        title = str(
+            item.get("title")
+            or item.get("step")
+            or item.get("content")
+            or item.get("text")
+            or item.get("label")
+            or item.get("name")
+            or ""
+        ).strip()[:200]
+        if not title:
+            continue
+        status = normalize_step_status(item.get("status") or ("done" if item.get("completed") is True else "pending"))
+        step_id = str(item.get("id") or f"step-{idx + 1}").strip()[:64] or f"step-{idx + 1}"
+        cleaned.append({"id": step_id, "title": title, "status": status})
+    return cleaned
+
+
+def _broadcast_thread_steps(chat_id: int, steps: list[dict[str, str]]) -> None:
+    try:
+        from distr.gui.web.routes.chat import publish_chat_event_threadsafe
+
+        publish_chat_event_threadsafe(
+            {
+                "event": "thread_steps",
+                "chat_id": int(chat_id),
+                "steps": steps,
+            }
+        )
+    except Exception:
+        logger.debug("Could not broadcast thread_steps for chat %s", chat_id, exc_info=True)
+
+
+def load_thread_steps(chat_id: int) -> list[dict[str, str]]:
+    """Load persisted steps for a Development thread."""
+    from distr.core.db import Chat, get_session
+
+    with get_session() as db:
+        chat = db.get(Chat, int(chat_id))
+        if chat is None:
+            raise LookupError("Thread not found.")
+        params = json.loads(chat.params or "{}") if isinstance(chat.params, str) else dict(chat.params or {})
+        dev = params.get("development") if isinstance(params.get("development"), dict) else {}
+        return normalize_thread_steps(dev.get("steps"))
+
+
+def save_thread_steps(
+    chat_id: int,
+    raw_steps: Any,
+    *,
+    broadcast: bool = True,
+) -> list[dict[str, str]]:
+    """Persist normalized steps on a Development thread and optionally broadcast over WS."""
+    from distr.core.db import Chat, get_session
+
+    cleaned = normalize_thread_steps(raw_steps)
+    with get_session() as db:
+        chat = db.get(Chat, int(chat_id))
+        if chat is None:
+            raise LookupError("Thread not found.")
+        params = json.loads(chat.params or "{}") if isinstance(chat.params, str) else dict(chat.params or {})
+        dev = params.get("development")
+        if not isinstance(dev, dict):
+            dev = {}
+        dev["steps"] = cleaned
+        params["development"] = dev
+        chat.params = json.dumps(params, ensure_ascii=False, default=str)
+        db.commit()
+    if broadcast:
+        _broadcast_thread_steps(int(chat_id), cleaned)
+    return cleaned
+
+
+def finalize_thread_steps(chat_id: int, *, status: str) -> list[dict[str, str]]:
+    """Reconcile any leftover in_progress steps when a Development turn terminates.
+
+    Prevents the UI loader from spinning forever if the agent finished or failed
+    without emitting a final ``update_steps`` call.
+    """
+    try:
+        steps = load_thread_steps(int(chat_id))
+    except Exception:
+        return []
+    if not steps:
+        return []
+    normalized_run = str(status or "").strip().lower()
+    changed = False
+    updated: list[dict[str, str]] = []
+    if normalized_run in {"failed", "error", "cancelled", "canceled", "blocked"}:
+        for step in steps:
+            if step["status"] == "in_progress":
+                updated.append({**step, "status": "failed"})
+                changed = True
+            else:
+                updated.append(step)
+    elif normalized_run == "completed":
+        # If the run completed cleanly and only active steps remain with no pending
+        # steps left after them, mark them done so the checklist matches reality.
+        has_pending = any(step["status"] == "pending" for step in steps)
+        for step in steps:
+            if step["status"] == "in_progress" and not has_pending:
+                updated.append({**step, "status": "done"})
+                changed = True
+            else:
+                updated.append(step)
+    else:
+        return steps
+    if not changed:
+        return steps
+    try:
+        return save_thread_steps(int(chat_id), updated, broadcast=True)
+    except Exception:
+        logger.debug("Could not finalize thread steps for chat %s", chat_id, exc_info=True)
+        return steps
+
+
+def _parse_json_maybe(value: Any) -> Any:
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("{") or text.startswith("["):
+            try:
+                return json.loads(text)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return None
+    return value
+
+
+def extract_steps_from_tool_call(
+    tool_name: str,
+    arguments: Any = None,
+    result: Any = None,
+    *,
+    item: dict[str, Any] | None = None,
+) -> list[dict[str, str]] | None:
+    """Extract normalized steps from native or CLI harness plan/todo tool events."""
+    clean_tool = str(tool_name or "").strip().lower()
+    item_type = str((item or {}).get("type") or "").strip().lower()
+
+    # Handle structured CLI plan / todo_list items directly (e.g. Codex todo_list)
+    if item and item_type in {"todo_list", "plan", "plan_update", "steps"}:
+        for key in ("items", "steps", "todos", "plan"):
+            candidate = item.get(key)
+            if isinstance(candidate, list):
+                normalized = normalize_thread_steps(candidate)
+                if normalized:
+                    return normalized
+
+    is_step_tool = clean_tool in _STEP_TOOL_NAMES or any(
+        clean_tool.endswith(f".{name}") or clean_tool.endswith(f"_{name}")
+        for name in ("update_steps", "todowrite", "todo_write", "update_plan", "write_todos")
+    )
+    if not is_step_tool:
+        return None
+
+    for source in (arguments, result, item):
+        parsed = _parse_json_maybe(source)
+        if isinstance(parsed, list):
+            normalized = normalize_thread_steps(parsed)
+            if normalized:
+                return normalized
+        if isinstance(parsed, dict):
+            for key in ("steps", "todos", "plan", "items"):
+                candidate = parsed.get(key)
+                if isinstance(candidate, list):
+                    normalized = normalize_thread_steps(candidate)
+                    if normalized:
+                        return normalized
+            # Nested output/result envelope
+            nested = parsed.get("output") or parsed.get("result")
+            if isinstance(nested, dict):
+                for key in ("steps", "todos", "plan", "items"):
+                    candidate = nested.get(key)
+                    if isinstance(candidate, list):
+                        normalized = normalize_thread_steps(candidate)
+                        if normalized:
+                            return normalized
+    return None

@@ -182,6 +182,7 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
             automation_id=str(request.metadata.get("automation_id") or ""),
             automation_thread_id=request.scope.chat_id,
             automation_turn_id=request.scope.turn_id,
+            chat_id=request.scope.chat_id,
             untrusted_external=bool(request.metadata.get("untrusted_external_input")),
             pmc_preflight=deepcopy(pmc_preflight),
         )

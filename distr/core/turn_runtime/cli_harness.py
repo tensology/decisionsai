@@ -183,6 +183,25 @@ class CliHarnessTurnRuntime:
                 # as a guard stop (see the except below), not "stopped by the user".
                 raise ReadLoopStopped(read_guard.reason)
 
+        from distr.core.turn_runtime.thread_steps import extract_steps_from_tool_call, save_thread_steps
+
+        def _sync_harness_steps(
+            tool_name: str,
+            arguments: Any = None,
+            result: Any = None,
+            *,
+            item: dict[str, Any] | None = None,
+        ) -> None:
+            chat_id = request.scope.chat_id
+            if not chat_id:
+                return
+            extracted = extract_steps_from_tool_call(tool_name, arguments, result, item=item)
+            if extracted:
+                try:
+                    save_thread_steps(int(chat_id), extracted, broadcast=True)
+                except Exception:
+                    pass
+
         def relay(raw: dict[str, Any]) -> None:
             token.raise_if_cancelled()
             summary = str(
@@ -233,11 +252,15 @@ class CliHarnessTurnRuntime:
                             )
                         )
                     return
+                if item_type in {"todo_list", "plan", "plan_update", "steps"}:
+                    _sync_harness_steps(item_type, item=item)
+                    return
                 if item_type == "reasoning":
                     summary = str(item.get("text") or item.get("summary") or "Thinking through the request.")[:1000]
                     raw_type = "status"
                 else:
                     tool_name, title, details = self._item_tool(item)
+                    _sync_harness_steps(tool_name, item.get("arguments"), item.get("result"), item=item)
                     failed = str(item.get("status") or "").lower() in {
                         "failed",
                         "error",
@@ -359,6 +382,7 @@ class CliHarnessTurnRuntime:
                 started = raw_type.endswith("start")
                 args = raw.get("args") if isinstance(raw.get("args"), dict) else {}
                 result = raw.get("result") if isinstance(raw.get("result"), dict) else {}
+                _sync_harness_steps(tool_name, args, result, item=raw)
                 output = "\n".join(str(part.get("text") or "") for part in result.get("content", [])
                                    if isinstance(part, dict) and part.get("type") == "text")
                 code = tool_exit_code(result)
@@ -389,6 +413,9 @@ class CliHarnessTurnRuntime:
                             },
                         )
                     )
+                return
+            if raw_type in {"plan_update", "todo_list", "steps_update", "thread_steps"}:
+                _sync_harness_steps(raw_type, raw, item=raw)
                 return
             if raw_type in {"heartbeat", "status"} and str(request.route.backend_id or "").lower() in {
                 "cursor",

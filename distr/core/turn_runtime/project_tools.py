@@ -150,6 +150,7 @@ class ProjectToolExecutor:
         automation_id: str = "",
         automation_thread_id: int | None = None,
         automation_turn_id: int | None = None,
+        chat_id: int | None = None,
         untrusted_external: bool = False,
         pmc_preflight: dict | None = None,
     ) -> None:
@@ -157,6 +158,7 @@ class ProjectToolExecutor:
         if not root.is_dir():
             raise ValueError("The native Development project folder is unavailable.")
         self.root = root
+        self.chat_id = int(chat_id) if chat_id is not None else (int(automation_thread_id) if automation_thread_id else None)
         self.execution_session_id = None
         from distr.core.workflow.pmc_contract import is_pmc_project, validate_preflight
         self.pmc_preflight = (validate_preflight(root, pmc_preflight)
@@ -182,6 +184,7 @@ class ProjectToolExecutor:
             "read_file": self._read_file,
             "list_files": self._list_files,
             "search_files": self._search_files,
+            "update_steps": self._update_steps,
         }
         if self._attachments:
             self._handlers.update({"list_attachments": self._list_attachments, "read_attachment": self._read_attachment})
@@ -259,6 +262,28 @@ class ProjectToolExecutor:
                     "limit": {"type": "integer", "minimum": 1, "maximum": 500},
                 },
                 ["query"],
+            ),
+            _definition(
+                "update_steps",
+                "Publish or update the live checklist of 3 to 8 short imperative steps for a multi-step Development task. Send the full ordered list each time: mark the current step 'in_progress', finished steps 'done', remaining steps 'pending' (or 'failed'/'skipped'). Skip for simple 1-2 step questions.",
+                {
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string"},
+                                "status": {
+                                    "type": "string",
+                                    "enum": ["pending", "in_progress", "done", "skipped", "failed"],
+                                },
+                            },
+                            "required": ["title", "status"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+                ["steps"],
             ),
         ]
         if self._attachments:
@@ -856,6 +881,37 @@ class ProjectToolExecutor:
             output={"output": output, "verification_snapshot": verification_snapshot} if verification_snapshot else output,
             error="" if success else output[-2000:],
             exit_code=process.returncode,
+        )
+
+    def _update_steps(self, arguments: dict[str, Any]) -> ToolObservation:
+        from distr.core.turn_runtime.thread_steps import normalize_thread_steps, save_thread_steps
+
+        raw_steps = arguments.get("steps")
+        if not isinstance(raw_steps, list):
+            return ToolObservation(
+                status="error",
+                summary="update_steps requires a steps list.",
+                next_actions=("Pass steps as a list of {title, status} items.",),
+                error="steps list is required",
+            )
+        if self.chat_id:
+            try:
+                saved = save_thread_steps(int(self.chat_id), raw_steps, broadcast=True)
+            except LookupError:
+                saved = normalize_thread_steps(raw_steps)
+        else:
+            saved = normalize_thread_steps(raw_steps)
+        done_count = sum(1 for item in saved if item.get("status") == "done")
+        active = next((item["title"] for item in saved if item.get("status") == "in_progress"), "")
+        summary = (
+            f"Updated task steps ({done_count}/{len(saved)} done"
+            + (f" - working on: {active}" if active else "")
+            + ")."
+        )
+        return ToolObservation(
+            status="success",
+            summary=summary,
+            output={"steps": saved, "done": done_count, "total": len(saved)},
         )
 
     def cancel_active(self) -> None:

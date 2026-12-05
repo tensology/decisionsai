@@ -231,7 +231,18 @@ def is_harness_read(tool_name: str, details: dict[str, Any] | None = None) -> bo
     """Classify a Development harness tool event. None = not a tool we count."""
     name = str(tool_name or "").strip().lower()
     details = details or {}
-    if not name or name in {"development_agent", "cursor_agent", "review_agent", "model_progress", "context_compaction"}:
+    if not name or name in {
+        "development_agent",
+        "cursor_agent",
+        "review_agent",
+        "model_progress",
+        "context_compaction",
+        "update_steps",
+        "update_plan",
+        "todowrite",
+        "todo_write",
+        "write_todos",
+    }:
         return None
     if name in _HARNESS_WRITE_TOOLS:
         return False
