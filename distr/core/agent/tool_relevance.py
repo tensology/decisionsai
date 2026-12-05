@@ -102,7 +102,21 @@ MEDIA_GROUP = IntentGroup(
         r"\bspotify\b",
         r"\bapple\s+music\b",
         r"\b(?:play|pause|stop|resume|unpause|skip|next|previous|last)\s+(?:the\s+|my\s+|some\s+|this\s+)?(?:music|song|track|audio|playback)\b",
-        r"\b(?:volume\s+(?:up|down)|turn\s+(?:the\s+)?(?:volume|music|it)\s+(?:up|down)|(?:un)?mute(?:\s+(?:the\s+)?(?:audio|music|sound))?)\b",
+        r"\b(?:what(?:'s|\s+is)\s+(?:currently\s+)?playing|what\s+(?:song|track)\s+is\s+(?:this|playing))\b",
+        r"\bvolume\b",
+        r"\b(?:louder|quieter|softer|unmute|mute)\b",
+    ),
+)
+
+MACHINE_GROUP = IntentGroup(
+    name="machine",
+    tools=("machine_control", "window_management", "wake_up"),
+    patterns=(
+        r"\b(?:brightness|dim\s+the\s+screen|brighten\s+the\s+screen)\b",
+        r"\b(?:dark\s+mode|light\s+mode)\b",
+        r"\b(?:battery|disk\s+space|free\s+space|storage\s+left|cpu\s+usage|memory\s+usage|ram\s+usage)\b",
+        r"\b(?:wi-?fi|lock\s+(?:my\s+|the\s+)?(?:screen|mac|computer)|sleep\s+(?:the\s+|my\s+)?(?:display|screen)|system\s+settings)\b",
+        r"\b(?:minimi[sz]e|maximi[sz]e|fullscreen|full\s+screen|move\s+(?:this\s+|the\s+)?window|switch\s+(?:desktop|space))\b",
     ),
 )
 
@@ -169,6 +183,8 @@ def intent_groups_for_text(text: str) -> list[str]:
         groups.append("conversation")
     if MEDIA_GROUP.matches(qlow):
         groups.append("media")
+    if MACHINE_GROUP.matches(qlow):
+        groups.append("machine")
     explicit_tensology_mail, explicit_google_mail = explicit_mail_providers(qlow)
     mail_delete = mail_delete_request(qlow)
     generic_mail_read = (
@@ -204,6 +220,7 @@ GROUP_TOOLS: dict[str, tuple[str, ...]] = {
     "development": DEVELOPMENT_TOOLS,
     "conversation": CONVERSATION_GROUP.tools,
     "media": MEDIA_GROUP.tools,
+    "machine": MACHINE_GROUP.tools,
     "tensology_mail": ("tensology_workspace",),
     "any_mail": ("tensology_workspace", "google_workspace"),
     "google_workspace": ("google_workspace",),

@@ -68,14 +68,14 @@ _PAGE_MAP = {
     "advanced settings": "/settings#advanced",
     # Actions
     "actions":        "/actions/",
-    # Skills
+    # Skills & Snippets
     "skills":         "/skills/",
-    "snippets":       "/skills/",
+    "snippets":       "/snippets/",
     # Projects
     "projects":       "/projects/",
-    # Workflows
-    "workflows":      "/workflows/",
-    "workflow":       "/workflows/",
+    # Workflows (retired -> Development)
+    "workflows":      "/development/",
+    "workflow":       "/development/",
     # Ticket Board / Board
     "kanban":         "/tickets/",
     "board":          "/tickets/",
@@ -181,6 +181,8 @@ def _confirmation_for_path(path: str) -> str:
         return "I've opened Workflows in your browser."
     if "/actions" in path:
         return "I've opened Actions in your browser."
+    if "/snippets" in path:
+        return "I've opened Snippets in your browser."
     if "/skills" in path:
         return "I've opened Skills in your browser."
     if "/docs" in path:

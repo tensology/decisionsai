@@ -9,6 +9,7 @@ from typing import Any, Optional
 from langchain.tools import BaseTool
 from pydantic import Field
 import logging
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -231,14 +232,32 @@ class SpecialKeyTool(BaseTool):
         """Execute special key press."""
         try:
             from distr.core.actions.keyboard import press_keys
+
+            def _press_or_delegate(resolved_key: str) -> str:
+                macos_media = {
+                    "playpause": "play",
+                    "nexttrack": "next_track",
+                    "prevtrack": "previous_track",
+                    "stop": "stop",
+                    "volumeup": "volume_up",
+                    "volumedown": "volume_down",
+                    "volumemute": "mute",
+                }
+                if sys.platform == "darwin" and resolved_key in macos_media:
+                    from distr.core.agent.tools.media.media_control import MediaControlTool
+                    return MediaControlTool(chat_manager=self._chat_manager)._run(
+                        action=macos_media[resolved_key],
+                        text=text,
+                    )
+                press_keys([resolved_key])
+                return f"Pressed {resolved_key} key"
             
             # Try to resolve key directly first
             if key:
                 resolved = resolve_key(key)
                 if resolved:
                     logger.info(f"Executing key press: {resolved}")
-                    press_keys([resolved])
-                    return f"Pressed {resolved} key"
+                    return _press_or_delegate(resolved)
             
             # Extract key from text if key param was empty or unresolvable
             if not key and text:
@@ -247,8 +266,7 @@ class SpecialKeyTool(BaseTool):
                     resolved = resolve_key(extracted)
                     if resolved:
                         logger.info(f"Executing key press (from text): {resolved}")
-                        press_keys([resolved])
-                        return f"Pressed {resolved} key"
+                        return _press_or_delegate(resolved)
             
             # If we had a key param but it didn't resolve, try text extraction
             if key and not resolve_key(key) and text:
@@ -257,8 +275,7 @@ class SpecialKeyTool(BaseTool):
                     resolved = resolve_key(extracted)
                     if resolved:
                         logger.info(f"Executing key press (fallback from text): {resolved}")
-                        press_keys([resolved])
-                        return f"Pressed {resolved} key"
+                        return _press_or_delegate(resolved)
             
             # Nothing worked
             if key:

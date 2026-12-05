@@ -34,8 +34,8 @@ def get_tool_parameters(tool_name: str) -> dict:
             "properties": {
                 "shortcut": {
                     "type": "string",
-                    "description": "The shortcut name: 'new_tab', 'previous_tab', 'next_tab', 'close', 'quit', 'open_spotlight', 'open_gpt'",
-                    "enum": ["new_tab", "previous_tab", "next_tab", "close", "quit", "open_spotlight", "open_gpt"]
+                    "description": "The shortcut name: 'new_tab', 'previous_tab', 'next_tab', 'close', 'quit', 'minimize', 'maximize', 'fullscreen', 'hide', 'swap_window', 'open_spotlight', 'open_gpt'",
+                    "enum": ["new_tab", "previous_tab", "next_tab", "close", "quit", "minimize", "maximize", "fullscreen", "hide", "swap_window", "open_spotlight", "open_gpt"]
                 },
                 "text": {
                     "type": "string",
@@ -166,16 +166,25 @@ def get_tool_parameters(tool_name: str) -> dict:
             "properties": {
                 "action": {
                     "type": "string",
-                    "description": "The media control action: 'play', 'pause', 'stop', 'next_track', 'previous_track', 'volume_up', 'volume_down', 'mute', 'refresh', 'reload'",
-                    "enum": ["play", "pause", "stop", "next_track", "previous_track", "volume_up", "volume_down", "mute", "refresh", "reload"]
+                    "description": "The media or volume action: 'play', 'pause', 'stop', 'next_track', 'previous_track', 'now_playing', 'set_volume', 'volume_up', 'volume_down', 'mute', 'unmute', 'get_volume', 'refresh', 'reload'",
+                    "enum": ["play", "pause", "stop", "next_track", "previous_track", "now_playing", "set_volume", "volume_up", "volume_down", "mute", "unmute", "get_volume", "refresh", "reload"]
+                },
+                "level": {
+                    "type": "integer",
+                    "description": "Exact volume percentage 0-100 when action is 'set_volume' (100 for max, 50 for half, 0 for silent)."
+                },
+                "volume_target": {
+                    "type": "string",
+                    "description": "Which volume to control: 'system' (Mac/computer output volume), 'spotify', 'music' (Apple Music), or 'agent' (Oracle TTS voice volume).",
+                    "enum": ["system", "spotify", "music", "agent"]
                 },
                 "text": {
                     "type": "string",
-                    "description": "The full user request text (used to extract action if action not provided)"
+                    "description": "The full user request text (used to infer action, level, or target if omitted)"
                 },
                 "target_app": {
                     "type": "string",
-                    "description": "Named browser to focus before refresh/reload, such as Brave or Chrome"
+                    "description": "Target app such as Spotify, Music, Brave, or Chrome"
                 },
                 "restore_focus": {
                     "type": "boolean",
@@ -333,6 +342,92 @@ def get_tool_parameters(tool_name: str) -> dict:
             "type": "object",
             "properties": {},
             "required": []
+        },
+        "send_file_to_telegram": {
+            "type": "object",
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "Full path to the local file to send via Telegram"
+                },
+                "file_name": {
+                    "type": "string",
+                    "description": "Filename to search for in Downloads/Desktop/Documents if file_path is unknown"
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Original request text or fallback file description"
+                }
+            },
+            "required": []
+        },
+        "resize_avatar": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "description": "Avatar size change: 'increase', 'decrease', or 'set'",
+                    "enum": ["increase", "decrease", "set"]
+                },
+                "size_px": {
+                    "type": "integer",
+                    "description": "Exact avatar pixel size (80-320) when action is 'set'"
+                },
+                "steps": {
+                    "type": "integer",
+                    "description": "Number of 20px steps for increase/decrease (default 1)"
+                }
+            },
+            "required": ["action"]
+        },
+        "voice_player": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "description": "Voice player action: 'enable', 'disable', 'increase', 'decrease', 'set_size', 'lock', 'unlock', 'status'",
+                    "enum": ["enable", "disable", "increase", "decrease", "set_size", "lock", "unlock", "status"]
+                },
+                "size_px": {
+                    "type": "integer",
+                    "description": "Exact pill width in pixels (180-760) when action is 'set_size'"
+                },
+                "steps": {
+                    "type": "integer",
+                    "description": "Number of 20px steps for increase/decrease"
+                }
+            },
+            "required": ["action"]
+        },
+        "create_project_from_folder": {
+            "type": "object",
+            "properties": {
+                "folder_path": {"type": "string", "description": "Absolute path to the project folder"},
+                "name": {"type": "string", "description": "Optional project name"}
+            },
+            "required": ["folder_path"]
+        },
+        "open_project": {
+            "type": "object",
+            "properties": {
+                "project_name": {"type": "string", "description": "Optional project name (defaults to active project)"}
+            },
+            "required": []
+        },
+        "start_project": {
+            "type": "object",
+            "properties": {
+                "project_name": {"type": "string", "description": "Optional project name (defaults to active project)"}
+            },
+            "required": []
+        },
+        "create_cursor_ticket": {
+            "type": "object",
+            "properties": {
+                "instruction": {"type": "string", "description": "Task description to hand off to Cursor"},
+                "title": {"type": "string", "description": "Optional short ticket title"}
+            },
+            "required": ["instruction"]
         }
     }
     
