@@ -1,9 +1,36 @@
-// Sticky top info bar for the thread view: Overview, Terminals, Artifacts,
-// Subagents, Background Tasks, and Plugins with an expandable panel below.
+// Floating right-hand sticky Overview card for the Development thread view,
+// replicating Antigravity's Overview card (Review +N -N, Files, Terminal,
+// Plugins ›, Subagents, Background Tasks, Artifacts) with clean in-card
+// drill-downs and responsive collapse on narrower screens.
+
+const COLLAPSE_KEY = 'decisions.thread.overview.collapsed.v1';
+
+const ICONS = {
+    dots: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="3.5" r="1.15" fill="currentColor"></circle><circle cx="8" cy="8" r="1.15" fill="currentColor"></circle><circle cx="8" cy="12.5" r="1.15" fill="currentColor"></circle></svg>',
+    review: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V5.5L9.5 2z"></path><path d="M9.5 2v3.5H13"></path><path d="M5.5 8.25h5M5.5 10.75h3.5"></path></svg>',
+    files: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6L9 2z"></path><path d="M9 2v4h4"></path></svg>',
+    terminal: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.75" width="12" height="10.5" rx="2"></rect><path d="M5 6.5l2.2 1.75L5 10M8.6 10h2.4"></path></svg>',
+    plugins: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M6.4 2.5a1.5 1.5 0 0 1 3 0v.8h2.1a1 1 0 0 1 1 1v2.1h.8a1.5 1.5 0 0 1 0 3h-.8v2.1a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1V9.4h-.8a1.5 1.5 0 0 1 0-3h.8V4.3a1 1 0 0 1 1-1h1.9v-.8z"></path></svg>',
+    chevronRight: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"></path></svg>',
+    chevronLeft: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4L6 8l4 4"></path></svg>',
+    artifact: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6L9 2z"></path><path d="M9 2v4h4M5.5 8.5h5M5.5 11h3.5"></path></svg>',
+    close: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>',
+    layers: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5L2.5 5.5 8 8.5l5.5-3L8 2.5z"></path><path d="M2.5 8.2L8 11.2l5.5-3M2.5 10.9L8 13.9l5.5-3"></path></svg>',
+};
 
 export function createThreadStickyInfo({ context, actions, el }) {
+    let savedCollapsed = false;
+    try {
+        savedCollapsed = window.localStorage?.getItem(COLLAPSE_KEY) === '1';
+    } catch (_) {
+        savedCollapsed = false;
+    }
+
     const state = {
-        activeTab: '', // '' (collapsed) | 'overview' | 'terminals' | 'artifacts' | 'subagents' | 'tasks' | 'plugins'
+        activePanel: '', // '' (summary card) | 'files' | 'terminal' | 'plugins' | 'subagents' | 'tasks' | 'artifacts'
+        collapsed: savedCollapsed,
+        narrowOpen: false,
+        pluginFilter: '',
         terminals: [],
         terminalsLoadedFor: null,
         terminalsLoading: false,
@@ -12,23 +39,26 @@ export function createThreadStickyInfo({ context, actions, el }) {
         subagentsLoading: false,
         spawningSubagent: false,
         showSpawnForm: false,
-        steps: [],
-        stepsLoadedFor: null,
-        stepsLoading: false,
     };
-
-    const TABS = [
-        { id: 'steps', label: 'Steps' },
-        { id: 'overview', label: 'Overview' },
-        { id: 'terminals', label: 'Terminals' },
-        { id: 'artifacts', label: 'Artifacts' },
-        { id: 'subagents', label: 'Subagents' },
-        { id: 'tasks', label: 'Background Tasks' },
-        { id: 'plugins', label: 'Plugins' },
-    ];
 
     function esc(value) {
         return actions.escapeHtml(value == null ? '' : String(value));
+    }
+
+    function isNarrowViewport() {
+        return typeof window !== 'undefined' && window.innerWidth < 1220;
+    }
+
+    function isExpanded() {
+        if (isNarrowViewport()) return state.narrowOpen;
+        return !state.collapsed;
+    }
+
+    function persistCollapsed(value) {
+        state.collapsed = Boolean(value);
+        try {
+            window.localStorage?.setItem(COLLAPSE_KEY, state.collapsed ? '1' : '0');
+        } catch (_) {}
     }
 
     function currentProject() {
@@ -37,14 +67,42 @@ export function createThreadStickyInfo({ context, actions, el }) {
         return (context.projects || []).find((p) => Number(p.id) === pid) || null;
     }
 
+    function changeStats() {
+        const reviewFiles = Array.isArray(context.changeReview?.review_files)
+            ? context.changeReview.review_files
+            : [];
+        if (reviewFiles.length) {
+            let additions = 0;
+            let deletions = 0;
+            for (const f of reviewFiles) {
+                additions += Number(f.additions || 0);
+                deletions += Number(f.deletions || 0);
+            }
+            return { files: reviewFiles, additions, deletions };
+        }
+        const run = context.currentRun || context.currentChat?.development_execution || {};
+        const changes =
+            (Array.isArray(run?.changes?.files) && run.changes.files.length && !run.changes.undone && run.changes) ||
+            (Array.isArray(run?.last_changes?.files) && run.last_changes.files.length && !run.last_changes.undone && run.last_changes) ||
+            null;
+        if (changes) {
+            return {
+                files: changes.files || [],
+                additions: Number(changes.additions || 0),
+                deletions: Number(changes.deletions || 0),
+            };
+        }
+        return { files: [], additions: 0, deletions: 0 };
+    }
+
     function threadTasks() {
         const chatId = Number(context.currentChat?.id || 0);
         const items = [];
-        const exec = context.currentChat?.development_execution;
-        if (exec && exec.status) {
+        const exec = context.currentRun || context.currentChat?.development_execution;
+        if (exec && exec.status && !['ready', 'idle'].includes(String(exec.status).toLowerCase())) {
             items.push({
                 id: `exec-${chatId}`,
-                title: exec.current_step || exec.summary || 'Thread execution',
+                title: exec.current_step || exec.activity || exec.summary || 'Thread execution',
                 status: String(exec.status || 'idle').toLowerCase(),
                 detail: exec.backend || exec.model_name || '',
             });
@@ -73,16 +131,6 @@ export function createThreadStickyInfo({ context, actions, el }) {
         if (Array.isArray(state.subagents) && state.subagents.length) return state.subagents;
         const fromChat = context.currentChat?.development_subagents;
         return Array.isArray(fromChat) ? fromChat : [];
-    }
-
-    function tabCount(id) {
-        if (id === 'steps') return state.steps.length;
-        if (id === 'terminals') return state.terminals.length;
-        if (id === 'artifacts') return (context.artifacts || []).length;
-        if (id === 'subagents') return threadSubagents().length;
-        if (id === 'tasks') return threadTasks().length;
-        if (id === 'plugins') return (context.skills || []).length;
-        return 0;
     }
 
     function runningTerminalCount() {
@@ -154,50 +202,6 @@ export function createThreadStickyInfo({ context, actions, el }) {
         }
     }
 
-    function renderOverviewPanel() {
-        const chat = context.currentChat;
-        const project = currentProject();
-        const exec = chat?.development_execution || {};
-        const status = String(exec.status || 'idle');
-        const model = chat?.model_name || exec.model_name || 'Auto';
-        const changedFiles = context.changeReview?.review_files?.length || 0;
-        return `<div class="sticky-panel-grid">
-            <div class="sticky-kv"><span>Status</span><strong class="sticky-status-badge status-${esc(status.toLowerCase())}">${esc(status)}</strong></div>
-            <div class="sticky-kv"><span>Project</span><strong>${esc(project?.name || 'No project')}</strong></div>
-            <div class="sticky-kv"><span>Model</span><strong>${esc(model)}</strong></div>
-            <div class="sticky-kv"><span>Changed files</span><strong>${changedFiles > 0 ? `<button type="button" class="sticky-inline-link" data-sticky-open-diff>${changedFiles} ${changedFiles === 1 ? 'file' : 'files'} (View diff)</button>` : 'None'}</strong></div>
-        </div>`;
-    }
-
-    function renderTerminalsPanel() {
-        if (state.terminalsLoading) return '<div class="sticky-panel-empty">Checking running terminals...</div>';
-        if (!state.terminals.length) {
-            return '<div class="sticky-panel-empty">No running terminals for this thread or project. <button type="button" class="sticky-inline-link" data-sticky-refresh-terminals>Refresh</button></div>';
-        }
-        return `<div class="sticky-panel-list">${state.terminals
-            .map(
-                (term) => `<div class="sticky-panel-row">
-                    <span class="sticky-dot status-${esc(String(term.status || 'idle').toLowerCase())}"></span>
-                    <div class="sticky-row-main"><strong>${esc(term.name)}</strong>${term.command ? `<code>${esc(term.command)}</code>` : ''}</div>
-                    <span class="sticky-row-meta">${esc(term.status)}</span>
-                </div>`
-            )
-            .join('')}</div>`;
-    }
-
-    function renderArtifactsPanel() {
-        const artifacts = context.artifacts || [];
-        if (!artifacts.length) return '<div class="sticky-panel-empty">No artifacts created in this thread yet.</div>';
-        return `<div class="sticky-panel-list">${artifacts
-            .map(
-                (art, idx) => `<button type="button" class="sticky-panel-row sticky-panel-row-btn" data-sticky-artifact="${idx}">
-                    <div class="sticky-row-main"><strong>${esc(art.title || art.name || `Artifact ${idx + 1}`)}</strong>${art.path ? `<code>${esc(art.path)}</code>` : ''}</div>
-                    <span class="sticky-row-meta">${esc(art.kind || art.type || 'artifact')}</span>
-                </button>`
-            )
-            .join('')}</div>`;
-    }
-
     async function spawnSubagent(role, task) {
         const chatId = Number(context.currentChat?.id || 0);
         if (!chatId || !role.trim()) return;
@@ -244,125 +248,244 @@ export function createThreadStickyInfo({ context, actions, el }) {
         }
     }
 
-    function renderSubagentsPanel() {
-        if (state.subagentsLoading) return '<div class="sticky-panel-empty">Loading subagents...</div>';
-        const subs = threadSubagents();
-        const activeCount = subs.filter((s) => ['running', 'queued', 'waiting'].includes(String(s.status || '').toLowerCase())).length;
-        const header = `<div class="sticky-panel-toolbar">
-            <span>${subs.length} ${subs.length === 1 ? 'subagent' : 'subagents'}${activeCount ? ` (${activeCount} active)` : ''}</span>
-            <div class="sticky-toolbar-actions">
-                <button type="button" class="sticky-mini-btn" data-sticky-toggle-spawn>${state.showSpawnForm ? 'Cancel' : '+ Spawn subagent'}</button>
-                <button type="button" class="sticky-mini-btn" data-sticky-refresh-subagents>Refresh</button>
-            </div>
-        </div>`;
-        const formHtml = state.showSpawnForm
-            ? `<form class="sticky-spawn-form" data-sticky-spawn-form>
-                <input type="text" name="role" placeholder="Role (e.g. Codebase Researcher, UI Tester)" required maxlength="120" />
-                <input type="text" name="task" placeholder="Task description for this subagent" maxlength="500" />
-                <button type="submit" class="sticky-spawn-submit" ${state.spawningSubagent ? 'disabled' : ''}>${state.spawningSubagent ? 'Spawning...' : 'Spawn'}</button>
-            </form>`
+    function renderFilesDetail() {
+        const { files } = changeStats();
+        const project = currentProject();
+        const projectMeta = project
+            ? `<div class="overview-meta-block"><span>Project</span><strong>${esc(project.name)}</strong>${project.folder_location ? `<code>${esc(project.folder_location)}</code>` : ''}</div>`
             : '';
-        if (!subs.length) {
-            return `${header}${formHtml}<div class="sticky-panel-empty">No subagents spawned for this thread yet.</div>`;
+        if (!files.length) {
+            return `${projectMeta}<div class="overview-empty">No modified files recorded for this thread yet.</div>`;
         }
-        return `${header}${formHtml}<div class="sticky-panel-list">${subs
-            .map((sub) => {
-                const st = String(sub.status || 'idle').toLowerCase();
-                const isRunning = ['running', 'queued', 'waiting'].includes(st);
-                return `<div class="sticky-panel-row">
-                    <span class="sticky-dot status-${esc(st)}"></span>
-                    <div class="sticky-row-main"><strong>${esc(sub.role || sub.name || 'Subagent')}</strong>${sub.task ? `<span>${esc(sub.task)}</span>` : ''}</div>
-                    <span class="sticky-row-meta">${esc(st)}</span>
-                    <div class="sticky-row-actions">
-                        ${isRunning ? `<button type="button" class="sticky-mini-btn" data-sticky-stop-subagent="${esc(sub.id)}">Stop</button>` : ''}
-                        <button type="button" class="sticky-mini-btn danger" data-sticky-remove-subagent="${esc(sub.id)}" title="Remove subagent">×</button>
-                    </div>
-                </div>`;
+        return `${projectMeta}<div class="overview-detail-list">${files
+            .slice(0, 30)
+            .map((file) => {
+                const path = file.path || file.file_path || 'Changed file';
+                const add = Number(file.additions || 0);
+                const del = Number(file.deletions || 0);
+                return `<button type="button" class="overview-detail-row clickable" data-overview-open-file="${esc(path)}">
+                    <span class="overview-row-text"><strong>${esc(path.split('/').pop() || path)}</strong><code>${esc(path)}</code></span>
+                    <span class="overview-diff-counts"><em class="diff-add">+${add}</em><em class="diff-del">-${del}</em></span>
+                </button>`;
             })
             .join('')}</div>`;
     }
 
-    function renderTasksPanel() {
-        const tasks = threadTasks();
-        if (!tasks.length) return '<div class="sticky-panel-empty">No background tasks running for this thread.</div>';
-        return `<div class="sticky-panel-list">${tasks
+    function renderTerminalDetail() {
+        const openBtn = `<div class="overview-sub-toolbar">
+            <span>${state.terminals.length ? `${runningTerminalCount()} running` : 'Project terminals'}</span>
+            <div class="overview-sub-actions">
+                <button type="button" class="overview-link-btn" data-overview-refresh-terminals>Refresh</button>
+                <button type="button" class="overview-link-btn" data-overview-open-terminals>Open view</button>
+            </div>
+        </div>`;
+        if (state.terminalsLoading) return `${openBtn}<div class="overview-empty">Checking terminals...</div>`;
+        if (!state.terminals.length) {
+            return `${openBtn}<div class="overview-empty">No active terminals for this thread.</div>`;
+        }
+        return `${openBtn}<div class="overview-detail-list">${state.terminals
             .map(
-                (task) => `<div class="sticky-panel-row">
-                    <span class="sticky-dot status-${esc(task.status)}"></span>
-                    <div class="sticky-row-main"><strong>${esc(task.title)}</strong>${task.detail ? `<span>${esc(task.detail)}</span>` : ''}</div>
-                    <span class="sticky-row-meta">${esc(task.status)}</span>
+                (term) => `<div class="overview-detail-row">
+                    <span class="sticky-dot status-${esc(String(term.status || 'idle').toLowerCase())}"></span>
+                    <span class="overview-row-text"><strong>${esc(term.name)}</strong>${term.command ? `<code>${esc(term.command)}</code>` : ''}</span>
+                    <span class="overview-row-meta">${esc(term.status)}</span>
                 </div>`
             )
             .join('')}</div>`;
     }
 
-    function renderPluginsPanel() {
+    function renderPluginsDetail() {
         const skills = context.skills || [];
-        if (!skills.length) return '<div class="sticky-panel-empty">No plugins or skills loaded.</div>';
-        return `<div class="sticky-panel-chips">${skills
-            .slice(0, 40)
-            .map((s) => `<span class="sticky-chip" title="${esc(s.description || '')}">${esc(s.name || s.id || 'Skill')}</span>`)
-            .join('')}${skills.length > 40 ? `<span class="sticky-chip muted">+${skills.length - 40} more</span>` : ''}</div>`;
-    }
-
-    async function loadSteps(force = false) {
-        const chatId = Number(context.currentChat?.id || 0);
-        if (!chatId) return;
-        if (!force && state.stepsLoadedFor === chatId) return;
-        state.stepsLoading = true;
-        render();
-        try {
-            const resp = await actions.api(`/workflows/studio/tasks/${chatId}/steps`).catch(() => null);
-            if (resp && Array.isArray(resp.steps)) state.steps = resp.steps;
-            state.stepsLoadedFor = chatId;
-        } finally {
-            state.stepsLoading = false;
-            render();
+        const q = state.pluginFilter.trim().toLowerCase();
+        const filtered = q
+            ? skills.filter((s) => `${s.name || ''} ${s.id || ''} ${s.description || ''}`.toLowerCase().includes(q))
+            : skills;
+        const searchHtml = `<div class="overview-search-wrap"><input type="search" class="overview-search-input" data-overview-plugin-search value="${esc(state.pluginFilter)}" placeholder="Filter plugins (${skills.length})..." aria-label="Filter plugins" /></div>`;
+        if (!filtered.length) {
+            return `${searchHtml}<div class="overview-empty">${skills.length ? 'No matching plugins.' : 'No plugins or skills loaded.'}</div>`;
         }
+        return `${searchHtml}<div class="overview-plugin-list">${filtered
+            .slice(0, 50)
+            .map(
+                (s) => `<div class="overview-plugin-item" title="${esc(s.description || '')}"><strong>${esc(s.name || s.id || 'Skill')}</strong>${s.description ? `<span>${esc(s.description)}</span>` : ''}</div>`
+            )
+            .join('')}${filtered.length > 50 ? `<div class="overview-more-note">+${filtered.length - 50} more</div>` : ''}</div>`;
     }
 
-    async function saveSteps(nextSteps) {
-        const chatId = Number(context.currentChat?.id || 0);
-        if (!chatId) return;
-        const resp = await actions.api(`/workflows/studio/tasks/${chatId}/steps`, {
-            method: 'PUT',
-            body: JSON.stringify({ steps: nextSteps }),
-        }).catch(() => null);
-        if (resp && Array.isArray(resp.steps)) {
-            state.steps = resp.steps;
-            render();
-        }
+    function renderSubagentsDetail() {
+        if (state.subagentsLoading) return '<div class="overview-empty">Loading subagents...</div>';
+        const subs = threadSubagents();
+        const toolbar = `<div class="overview-sub-toolbar">
+            <span>${subs.length} ${subs.length === 1 ? 'subagent' : 'subagents'}</span>
+            <div class="overview-sub-actions">
+                <button type="button" class="overview-link-btn" data-overview-toggle-spawn>${state.showSpawnForm ? 'Cancel' : '+ Spawn'}</button>
+                <button type="button" class="overview-link-btn" data-overview-refresh-subagents>Refresh</button>
+            </div>
+        </div>`;
+        const form = state.showSpawnForm
+            ? `<form class="overview-spawn-form" data-overview-spawn-form>
+                <input type="text" name="role" placeholder="Role (e.g. Codebase Researcher)" required maxlength="120" />
+                <input type="text" name="task" placeholder="Task description" maxlength="500" />
+                <button type="submit" class="overview-submit-btn" ${state.spawningSubagent ? 'disabled' : ''}>${state.spawningSubagent ? 'Spawning...' : 'Spawn'}</button>
+            </form>`
+            : '';
+        if (!subs.length) return `${toolbar}${form}<div class="overview-empty">No subagents spawned for this thread.</div>`;
+        return `${toolbar}${form}<div class="overview-detail-list">${subs
+            .map((sub) => {
+                const st = String(sub.status || 'idle').toLowerCase();
+                const isRunning = ['running', 'queued', 'waiting'].includes(st);
+                return `<div class="overview-detail-row">
+                    <span class="sticky-dot status-${esc(st)}"></span>
+                    <span class="overview-row-text"><strong>${esc(sub.role || sub.name || 'Subagent')}</strong>${sub.task ? `<span>${esc(sub.task)}</span>` : ''}</span>
+                    <span class="overview-row-actions">
+                        ${isRunning ? `<button type="button" class="overview-link-btn" data-overview-stop-subagent="${esc(sub.id)}">Stop</button>` : ''}
+                        <button type="button" class="overview-link-btn danger" data-overview-remove-subagent="${esc(sub.id)}" title="Remove">×</button>
+                    </span>
+                </div>`;
+            })
+            .join('')}</div>`;
     }
 
-    function renderStepsPanel() {
-        if (state.stepsLoading) return '<div class="sticky-panel-empty">Loading steps...</div>';
-        const doneCount = state.steps.filter((s) => s.status === 'done').length;
-        const header = `<div class="sticky-panel-toolbar"><span>${doneCount}/${state.steps.length} done</span><button type="button" class="sticky-mini-btn" data-sticky-refresh-steps>Refresh</button></div>`;
-        const rows = state.steps.length
-            ? `<div class="sticky-panel-list">${state.steps
-                  .map((step, idx) => {
-                      const glyph = step.status === 'done' ? '✓' : step.status === 'in_progress' ? '◐' : step.status === 'failed' ? '×' : '○';
-                      return `<div class="sticky-panel-row">
-                          <button type="button" class="sticky-mini-btn" data-sticky-toggle-step="${idx}" title="Cycle step status">${glyph}</button>
-                          <div class="sticky-row-main"><strong>${esc(step.title)}</strong></div>
-                          <span class="sticky-row-meta">${esc(step.status.replace('_', ' '))}</span>
-                      </div>`;
-                  })
+    function renderTasksDetail() {
+        const tasks = threadTasks();
+        if (!tasks.length) return '<div class="overview-empty">No background tasks running.</div>';
+        return `<div class="overview-detail-list">${tasks
+            .map(
+                (task) => `<div class="overview-detail-row">
+                    <span class="sticky-dot status-${esc(task.status)}"></span>
+                    <span class="overview-row-text"><strong>${esc(task.title)}</strong>${task.detail ? `<span>${esc(task.detail)}</span>` : ''}</span>
+                    <span class="overview-row-meta">${esc(task.status)}</span>
+                </div>`
+            )
+            .join('')}</div>`;
+    }
+
+    function renderArtifactsDetail() {
+        const artifacts = context.artifacts || [];
+        if (!artifacts.length) return '<div class="overview-empty">No artifacts created in this thread yet.</div>';
+        return `<div class="overview-detail-list">${artifacts
+            .map(
+                (art, idx) => `<button type="button" class="overview-detail-row clickable" data-overview-artifact="${idx}">
+                    <span class="overview-item-icon">${ICONS.artifact}</span>
+                    <span class="overview-row-text"><strong>${esc(art.title || art.name || `Artifact ${idx + 1}`)}</strong>${art.path ? `<code>${esc(art.path)}</code>` : ''}</span>
+                </button>`
+            )
+            .join('')}</div>`;
+    }
+
+    function renderDetailView() {
+        const titles = {
+            files: 'Files',
+            terminal: 'Terminal',
+            plugins: 'Plugins',
+            subagents: 'Subagents',
+            tasks: 'Background Tasks',
+            artifacts: 'Artifacts',
+        };
+        const title = titles[state.activePanel] || 'Overview';
+        let body = '';
+        if (state.activePanel === 'files') body = renderFilesDetail();
+        else if (state.activePanel === 'terminal') body = renderTerminalDetail();
+        else if (state.activePanel === 'plugins') body = renderPluginsDetail();
+        else if (state.activePanel === 'subagents') body = renderSubagentsDetail();
+        else if (state.activePanel === 'tasks') body = renderTasksDetail();
+        else if (state.activePanel === 'artifacts') body = renderArtifactsDetail();
+
+        return `<div class="overview-card overview-card-detail" role="region" aria-label="${esc(title)}">
+            <div class="overview-card-header">
+                <button type="button" class="overview-back-btn" data-overview-back aria-label="Back to Overview">${ICONS.chevronLeft}<span>${esc(title)}</span></button>
+                <button type="button" class="overview-icon-btn" data-overview-collapse aria-label="Collapse overview" title="Collapse overview">${ICONS.close}</button>
+            </div>
+            <div class="overview-detail-body">${body}</div>
+        </div>`;
+    }
+
+    function renderSummaryCard() {
+        const stats = changeStats();
+        const hasDiff = stats.files.length > 0 || stats.additions > 0 || stats.deletions > 0;
+        const diffHtml = hasDiff
+            ? `<span class="overview-diff-counts"><em class="diff-add">+${stats.additions}</em><em class="diff-del">-${stats.deletions}</em></span>`
+            : '';
+        const runningTerms = runningTerminalCount();
+        const subCount = threadSubagents().length;
+        const taskCount = threadTasks().length;
+        const artifacts = context.artifacts || [];
+
+        const artifactRows = artifacts.length
+            ? `<div class="overview-artifact-preview">${artifacts
+                  .slice(0, 4)
+                  .map(
+                      (art, idx) => `<button type="button" class="overview-artifact-item" data-overview-artifact="${idx}" title="${esc(art.title || art.name || `Artifact ${idx + 1}`)}">
+                          <span class="overview-item-icon">${ICONS.artifact}</span>
+                          <span class="overview-artifact-name">${esc(art.title || art.name || `Artifact ${idx + 1}`)}</span>
+                      </button>`
+                  )
                   .join('')}</div>`
-            : '<div class="sticky-panel-empty">No task steps chunked for this thread yet.</div>';
-        const form = `<form class="sticky-spawn-form" data-sticky-add-step-form style="margin-top:8px"><input type="text" name="title" placeholder="Add step..." required maxlength="200" /><button type="submit" class="sticky-spawn-submit">Add</button></form>`;
-        return `${header}${rows}${form}`;
+            : '';
+
+        return `<div class="overview-card" role="region" aria-label="Thread overview">
+            <div class="overview-card-header">
+                <span class="overview-card-title">Overview</span>
+                <button type="button" class="overview-icon-btn" data-overview-collapse aria-label="Collapse overview" title="Collapse overview">${ICONS.dots}</button>
+            </div>
+            <div class="overview-actions-group">
+                <button type="button" class="overview-action-row" data-overview-action="review">
+                    <span class="overview-item-icon">${ICONS.review}</span>
+                    <span class="overview-item-label">Review</span>
+                    ${diffHtml}
+                </button>
+                <button type="button" class="overview-action-row" data-overview-action="files">
+                    <span class="overview-item-icon">${ICONS.files}</span>
+                    <span class="overview-item-label">Files</span>
+                    ${stats.files.length ? `<span class="overview-inline-muted">${stats.files.length}</span>` : ''}
+                </button>
+                <button type="button" class="overview-action-row" data-overview-action="terminal">
+                    <span class="overview-item-icon">${ICONS.terminal}</span>
+                    <span class="overview-item-label">Terminal</span>
+                    ${runningTerms > 0 ? '<span class="sticky-dot status-running" title="Terminal running"></span>' : ''}
+                </button>
+                <button type="button" class="overview-action-row" data-overview-action="plugins">
+                    <span class="overview-item-icon">${ICONS.plugins}</span>
+                    <span class="overview-item-label">Plugins</span>
+                    <span class="overview-chevron">${ICONS.chevronRight}</span>
+                </button>
+            </div>
+            <div class="overview-divider"></div>
+            <button type="button" class="overview-section-row" data-overview-action="subagents">
+                <span class="overview-section-label">Subagents</span>
+                <span class="overview-count-pill">${subCount}</span>
+            </button>
+            <div class="overview-divider"></div>
+            <button type="button" class="overview-section-row" data-overview-action="tasks">
+                <span class="overview-section-label">Background Tasks</span>
+                <span class="overview-count-pill">${taskCount}</span>
+            </button>
+            <div class="overview-divider"></div>
+            <div class="overview-section-block">
+                <button type="button" class="overview-section-row" data-overview-action="artifacts">
+                    <span class="overview-section-label">Artifacts</span>
+                    <span class="overview-count-pill">${artifacts.length}</span>
+                </button>
+                ${artifactRows}
+            </div>
+        </div>`;
     }
 
-    function renderPanelContent() {
-        if (state.activeTab === 'steps') return renderStepsPanel();
-        if (state.activeTab === 'overview') return renderOverviewPanel();
-        if (state.activeTab === 'terminals') return renderTerminalsPanel();
-        if (state.activeTab === 'artifacts') return renderArtifactsPanel();
-        if (state.activeTab === 'subagents') return renderSubagentsPanel();
-        if (state.activeTab === 'tasks') return renderTasksPanel();
-        if (state.activeTab === 'plugins') return renderPluginsPanel();
-        return '';
+    function renderCollapsedToggle() {
+        const stats = changeStats();
+        const hasDiff = stats.additions > 0 || stats.deletions > 0;
+        return `<button type="button" class="overview-collapsed-chip" data-overview-expand aria-expanded="false" aria-label="Open thread overview">
+            <span class="overview-item-icon">${ICONS.layers}</span>
+            <span>Overview</span>
+            ${hasDiff ? `<span class="overview-diff-counts"><em class="diff-add">+${stats.additions}</em><em class="diff-del">-${stats.deletions}</em></span>` : ''}
+        </button>`;
+    }
+
+    function syncConversationClearance(visible, expanded) {
+        const container = el('thread-sticky-info')?.closest('.thread-conversation');
+        if (!container) return;
+        const dockRight = visible && expanded && !isNarrowViewport();
+        container.classList.toggle('overview-docked', dockRight);
     }
 
     function render() {
@@ -370,90 +493,121 @@ export function createThreadStickyInfo({ context, actions, el }) {
         if (!host) return;
         const visible = context.workspaceMode === 'chat' && Boolean(context.currentChat?.id);
         host.classList.toggle('hidden', !visible);
-        if (!visible) return;
+        if (!visible) {
+            syncConversationClearance(false, false);
+            return;
+        }
 
-        const runningTerms = runningTerminalCount();
-        const pillsHtml = TABS.map((tab) => {
-            const active = state.activeTab === tab.id;
-            const count = tabCount(tab.id);
-            const badge =
-                tab.id === 'terminals' && runningTerms > 0
-                    ? `<small class="sticky-pill-count active">${runningTerms}</small>`
-                    : count > 0
-                    ? `<small class="sticky-pill-count">${count}</small>`
-                    : '';
-            return `<button type="button" class="sticky-pill${active ? ' active' : ''}" data-sticky-tab="${tab.id}" aria-expanded="${String(active)}"><span>${tab.label}</span>${badge}</button>`;
-        }).join('');
+        const expanded = isExpanded();
+        host.classList.toggle('is-collapsed', !expanded);
+        host.classList.toggle('is-narrow-open', expanded && isNarrowViewport());
+        syncConversationClearance(true, expanded);
 
-        const panelHtml = state.activeTab
-            ? `<div class="thread-sticky-panel" role="region" aria-label="${esc(state.activeTab)} details">${renderPanelContent()}</div>`
-            : '';
+        host.innerHTML = !expanded
+            ? renderCollapsedToggle()
+            : state.activePanel
+            ? renderDetailView()
+            : renderSummaryCard();
 
-        host.innerHTML = `<div class="thread-sticky-bar" role="toolbar" aria-label="Thread runtime info">${pillsHtml}</div>${panelHtml}`;
+        host.querySelector('[data-overview-expand]')?.addEventListener('click', () => {
+            if (isNarrowViewport()) state.narrowOpen = true;
+            else persistCollapsed(false);
+            render();
+        });
 
-        host.querySelectorAll('[data-sticky-tab]').forEach((btn) => {
+        host.querySelector('[data-overview-collapse]')?.addEventListener('click', () => {
+            state.activePanel = '';
+            if (isNarrowViewport()) state.narrowOpen = false;
+            else persistCollapsed(true);
+            render();
+        });
+
+        host.querySelector('[data-overview-back]')?.addEventListener('click', () => {
+            state.activePanel = '';
+            render();
+        });
+
+        host.querySelectorAll('[data-overview-action]').forEach((btn) => {
             btn.addEventListener('click', () => {
-                const next = btn.dataset.stickyTab;
-                state.activeTab = state.activeTab === next ? '' : next;
+                const action = btn.dataset.overviewAction;
+                if (action === 'review') {
+                    actions.openDiffDrawer?.('');
+                    return;
+                }
+                state.activePanel = action;
                 render();
-                if (state.activeTab === 'steps') loadSteps(true);
-                if (state.activeTab === 'terminals') loadTerminals(true);
-                if (state.activeTab === 'subagents') loadSubagents(true);
+                if (action === 'terminal') loadTerminals(true);
+                if (action === 'subagents') loadSubagents(true);
             });
         });
 
-        host.querySelector('[data-sticky-open-diff]')?.addEventListener('click', () => {
-            actions.openDiffDrawer?.('');
-        });
-        host.querySelector('[data-sticky-refresh-steps]')?.addEventListener('click', () => loadSteps(true));
-        host.querySelector('[data-sticky-add-step-form]')?.addEventListener('submit', (event) => {
-            event.preventDefault();
-            const fd = new FormData(event.currentTarget);
-            const title = String(fd.get('title') || '').trim();
-            if (!title) return;
-            saveSteps([...state.steps, { title, status: 'pending' }]);
-        });
-        host.querySelectorAll('[data-sticky-toggle-step]').forEach((btn) => {
+        host.querySelectorAll('[data-overview-open-file]').forEach((btn) => {
             btn.addEventListener('click', () => {
-                const idx = Number(btn.dataset.stickyToggleStep);
-                const order = ['pending', 'in_progress', 'done'];
-                const next = state.steps.map((s, i) =>
-                    i === idx ? { ...s, status: order[(order.indexOf(s.status) + 1) % order.length] } : s
-                );
-                saveSteps(next);
+                actions.openDiffDrawer?.(btn.dataset.overviewOpenFile || '');
             });
         });
-        host.querySelector('[data-sticky-refresh-terminals]')?.addEventListener('click', () => loadTerminals(true));
-        host.querySelector('[data-sticky-refresh-subagents]')?.addEventListener('click', () => loadSubagents(true));
-        host.querySelector('[data-sticky-toggle-spawn]')?.addEventListener('click', () => {
+
+        host.querySelector('[data-overview-refresh-terminals]')?.addEventListener('click', () => loadTerminals(true));
+        host.querySelector('[data-overview-open-terminals]')?.addEventListener('click', () => {
+            actions.openTerminals?.();
+        });
+
+        const searchInput = host.querySelector('[data-overview-plugin-search]');
+        if (searchInput) {
+            searchInput.addEventListener('input', (event) => {
+                const pos = event.target.selectionStart;
+                state.pluginFilter = event.target.value;
+                render();
+                const nextInput = host.querySelector('[data-overview-plugin-search]');
+                if (nextInput) {
+                    nextInput.focus();
+                    try {
+                        nextInput.setSelectionRange(pos, pos);
+                    } catch (_) {}
+                }
+            });
+        }
+
+        host.querySelector('[data-overview-refresh-subagents]')?.addEventListener('click', () => loadSubagents(true));
+        host.querySelector('[data-overview-toggle-spawn]')?.addEventListener('click', () => {
             state.showSpawnForm = !state.showSpawnForm;
             render();
         });
-        host.querySelector('[data-sticky-spawn-form]')?.addEventListener('submit', (event) => {
+        host.querySelector('[data-overview-spawn-form]')?.addEventListener('submit', (event) => {
             event.preventDefault();
             const fd = new FormData(event.currentTarget);
             spawnSubagent(String(fd.get('role') || ''), String(fd.get('task') || ''));
         });
-        host.querySelectorAll('[data-sticky-stop-subagent]').forEach((btn) => {
-            btn.addEventListener('click', () => stopSubagent(btn.dataset.stickyStopSubagent));
+        host.querySelectorAll('[data-overview-stop-subagent]').forEach((btn) => {
+            btn.addEventListener('click', () => stopSubagent(btn.dataset.overviewStopSubagent));
         });
-        host.querySelectorAll('[data-sticky-remove-subagent]').forEach((btn) => {
-            btn.addEventListener('click', () => removeSubagent(btn.dataset.stickyRemoveSubagent));
+        host.querySelectorAll('[data-overview-remove-subagent]').forEach((btn) => {
+            btn.addEventListener('click', () => removeSubagent(btn.dataset.overviewRemoveSubagent));
         });
-        host.querySelectorAll('[data-sticky-artifact]').forEach((btn) => {
+        host.querySelectorAll('[data-overview-artifact]').forEach((btn) => {
             btn.addEventListener('click', () => {
-                actions.openArtifact?.(Number(btn.dataset.stickyArtifact));
+                actions.openArtifact?.(Number(btn.dataset.overviewArtifact));
             });
         });
     }
 
     function resetForThread() {
-        state.activeTab = '';
+        state.activePanel = '';
+        state.pluginFilter = '';
+        state.narrowOpen = false;
         state.terminals = [];
         state.terminalsLoadedFor = null;
         state.subagents = [];
         state.subagentsLoadedFor = null;
         render();
+    }
+
+    if (typeof window !== 'undefined') {
+        let resizeTimer = 0;
+        window.addEventListener('resize', () => {
+            clearTimeout(resizeTimer);
+            resizeTimer = window.setTimeout(() => render(), 120);
+        });
     }
 
     return {

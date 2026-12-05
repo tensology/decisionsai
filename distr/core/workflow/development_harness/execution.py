@@ -698,6 +698,12 @@ async def _run_execution(
             verification=verification,
             audit_violation=bool(audit_only and git_change_count),
         )
+        try:
+            from distr.core.turn_runtime.thread_steps import finalize_thread_steps
+
+            finalize_thread_steps(int(chat_id), status=status)
+        except Exception:
+            logger.debug("Could not finalize thread steps for chat %s", chat_id, exc_info=True)
         outcome = _turn_outcome(
             backend_id=str(result.backend_id or backend),
             runtime_id=str(result.runtime_id or runtime_id),

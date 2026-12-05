@@ -1,6 +1,6 @@
 import { installTooltipPortal } from '../shared/tooltip_portal.js?v=20261123-sidebar-read';
 import { createReports } from './reports/index.js?v=20261204-reports-clean';
-import { createThreadLiveUpdates } from './threads/live.js?v=20261114-thread-stream1';
+import { createThreadLiveUpdates } from './threads/live.js?v=20261205-ag-overview';
 import { createThreadSession } from './threads/session.js?v=20261115-workflow-display';
 import { createCatalogLoader } from './shell/catalog.js';
 import { installNavigationGuard } from './shell/navigation-guard.js';
@@ -45,9 +45,9 @@ import { createBoards } from './boards/index.js?v=20261203-legacy-qa';
 
 import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261110-startup-only1';
 
-import { createThreadsTranscript } from './threads/transcript/index.js?v=20261204-approval-card-visible';
+import { createThreadsTranscript } from './threads/transcript/index.js?v=20261205-ag-overview';
 import { createDiffDrawer } from './threads/diff-drawer.js?v=20261204-diff-drawer';
-import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261205-steps';
+import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261205-ag-overview';
 import { openSourceReply } from './threads/source-reply.js?v=20261112-recipient-select';
 
 import { createThreadsComposer } from './threads/composer/index.js?v=20261112-human-review';
@@ -1620,6 +1620,7 @@ async function performShellRefresh(options) {
             syncComposerAvailability();
             if (preserveConversation && !reloadTranscript) threads_transcript.syncDurableTurnActivity();
             threads_inspector.renderInspector();
+            thread_sticky_info.render();
             if (!preserveConversation && state.workspaceMode === 'chat') {
                 await loadChat(state.currentChat.id, { quiet: true });
             }
@@ -1908,9 +1909,11 @@ async function loadChat(chatId, options) {
             sidebar.revealThread(chat);
         }
         sidebar.renderSidebar();
+        thread_sticky_info.resetForThread();
         threads_transcript.renderConversation(chat);
         threads_inspector.renderInspector();
         setWorkspaceMode('chat', { focus: false, updateUrl: false });
+        thread_sticky_info.render();
         state.pickingNewThread = false;
         acknowledgeReadyThread(chat);
         connectLiveUpdates(chat.id);
@@ -2085,6 +2088,12 @@ const threadLive = createThreadLiveUpdates({
     },
     onStreamToken: (id, token) => {
         if (Number(state.currentChat?.id) === Number(id)) threads_transcript?.appendStreamToken?.(token);
+    },
+    onThreadSteps: (id, steps) => {
+        if (Number(state.currentChat?.id) === Number(id)) {
+            threads_transcript?.syncThreadSteps?.(steps);
+            thread_sticky_info?.render?.();
+        }
     }
 });
 
@@ -3135,6 +3144,9 @@ const thread_sticky_info = createThreadStickyInfo({
         get currentChat() {
             return state.currentChat;
         },
+        get currentRun() {
+            return state.currentRun;
+        },
         get selectedProjectId() {
             return state.selectedProjectId;
         },
@@ -3161,8 +3173,10 @@ const thread_sticky_info = createThreadStickyInfo({
         api,
         escapeHtml,
         openDiffDrawer: (path) => diff_drawer.open(path),
+        openTerminals: () => setWorkspaceMode('terminals'),
         openArtifact: (index) => {
             state.activeArtifactIndex = index;
+            openInspector();
             threads_inspector.renderInspector();
         },
     },

@@ -1462,6 +1462,92 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         }
     }
 
+    function threadStepsList(chat) {
+        const raw = Array.isArray(chat?.development_steps)
+            ? chat.development_steps
+            : Array.isArray(chat?.development?.steps)
+            ? chat.development.steps
+            : [];
+        return raw.filter((item) => item && typeof item === 'object' && String(item.title || '').trim());
+    }
+
+    function stepStatusIconHtml(status) {
+        const st = String(status || 'pending').toLowerCase();
+        if (st === 'done') {
+            return '<span class="ag-step-icon is-done" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"></circle><path d="M5.4 8.2l1.75 1.75L10.8 6.3"></path></svg></span>';
+        }
+        if (st === 'in_progress') {
+            return '<span class="ag-step-icon is-active" aria-hidden="true"><svg viewBox="0 0 16 16"><circle class="ag-dot d1" cx="5.4" cy="5.4" r="1.45"></circle><circle class="ag-dot d2" cx="10.6" cy="5.4" r="1.45"></circle><circle class="ag-dot d3" cx="10.6" cy="10.6" r="1.45"></circle><circle class="ag-dot d4" cx="5.4" cy="10.6" r="1.45"></circle></svg></span>';
+        }
+        if (st === 'failed') {
+            return '<span class="ag-step-icon is-failed" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><circle cx="8" cy="8" r="6"></circle><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4"></path></svg></span>';
+        }
+        if (st === 'skipped') {
+            return '<span class="ag-step-icon is-skipped" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><circle cx="8" cy="8" r="6"></circle><path d="M5.5 8h5"></path></svg></span>';
+        }
+        return '<span class="ag-step-icon is-pending" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="8" cy="8" r="6"></circle></svg></span>';
+    }
+
+    function threadStepsCardHtml(chat) {
+        const steps = threadStepsList(chat);
+        if (!steps.length) return '';
+        const rows = steps
+            .map((step) => {
+                const st = String(step.status || 'pending').toLowerCase();
+                const statusLabel =
+                    st === 'done'
+                        ? 'Completed'
+                        : st === 'in_progress'
+                        ? 'In progress'
+                        : st === 'failed'
+                        ? 'Failed'
+                        : st === 'skipped'
+                        ? 'Skipped'
+                        : 'Pending';
+                return `<li class="ag-step-row status-${actions.escapeHtml(st)}" data-step-status="${actions.escapeHtml(st)}">
+                    ${stepStatusIconHtml(st)}
+                    <span class="ag-step-title">${actions.escapeHtml(step.title)}</span>
+                    <span class="sr-only">${statusLabel}</span>
+                </li>`;
+            })
+            .join('');
+        return `<section class="ag-steps-card" data-thread-steps-card aria-label="Task progress checklist"><ol class="ag-steps-list">${rows}</ol></section>`;
+    }
+
+    function syncThreadSteps(steps) {
+        if (!context.currentChat || !Array.isArray(steps)) return;
+        context.currentChat.development_steps = steps;
+        if (context.currentChat.development && typeof context.currentChat.development === 'object') {
+            context.currentChat.development.steps = steps;
+        }
+        const list = el('message-list');
+        if (!list) return;
+        list.__lastRenderedHtml = null;
+        const html = threadStepsCardHtml(context.currentChat);
+        const existing = list.querySelector('[data-thread-steps-card]');
+        if (!html) {
+            existing?.closest('.thread-steps-article')?.remove();
+            existing?.remove();
+            return;
+        }
+        if (existing) {
+            existing.outerHTML = html;
+            return;
+        }
+        const activeBody = list.querySelector('.active-turn .message-body');
+        if (activeBody) {
+            const liveActivity = activeBody.querySelector('.live-activity');
+            if (liveActivity) liveActivity.insertAdjacentHTML('beforebegin', html);
+            else activeBody.insertAdjacentHTML('beforeend', html);
+            return;
+        }
+        list.insertAdjacentHTML('beforeend', `<article class="studio-message thread-steps-article">${html}</article>`);
+        if (streamNearBottom()) {
+            const conversation = el('conversation');
+            if (conversation) conversation.scrollTop = conversation.scrollHeight;
+        }
+    }
+
     function durableTurnActivity(chat) {
         const active = chat.active_turn;
         const run = context.currentRun || {};
@@ -1519,9 +1605,11 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const stop = proactiveSummary && run.can_stop
             ? '<button type="button" class="header-button danger proactive-turn-stop" data-stop-proactive-turn>Stop</button>'
             : '';
+        const stepsCard = threadStepsCardHtml(chat);
         return `<article class="studio-message active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body">
             ${draft ? `<div class="active-turn-draft message-markdown" data-thread-stream>${assistantMarkdown(draft)}</div>` : ''}
             ${activeEvents.filter(event => event?.metadata?.approval_request?.status === 'pending').map(event => approvalCardHtml(event.metadata.approval_request)).join('')}
+            ${stepsCard}
             <details class="turn-activity-disclosure live-activity" data-activity-key="${actions.escapeHtml(activityKey(`turn:${active?.turn_id || run.turn_id || 'live'}`))}"><summary class="active-turn-summary"><span class="loading-message ${label.toLowerCase()}" role="status" aria-live="polite"><span>${actions.escapeHtml(currentLabel)} <small>${actions.escapeHtml(currentDetail)}</small></span></span><span class="turn-activity-chevron" aria-hidden="true">›</span></summary><div class="turn-event-stream">${turnEventRowsHtml(activeEvents.filter(event => !event?.metadata?.approval_request), { includeRunning: true, active: true }) || '<p class="activity-empty">Waiting for the first activity update.</p>'}${currentCommand ? `<code class="active-command">${actions.escapeHtml(currentCommand)}</code>` : ''}</div></details>
             ${stop}
         </div></article>`;
@@ -1649,13 +1737,17 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
             ? `<details class="turn-activity-disclosure" data-activity-key="${actions.escapeHtml(activityKey(`workflow-history:${context.currentWorkflow.id}`))}"><summary>Earlier workflow runs (${attempts.length})<span class="turn-activity-chevron" aria-hidden="true">›</span></summary>${attempts.join('')}</details>`
             : '';
         const historyIndex = previousAttempts.keys().next().value;
+        const activeHtml = durableTurnActivity(chat);
+        const idleStepsHtml = !activeHtml && threadStepsList(chat).length
+            ? `<article class="studio-message thread-steps-article">${threadStepsCardHtml(chat)}</article>`
+            : '';
         const nextHtml = `${messages
             .map((message, index) => {
                 if (previousAttempts.has(index)) return index === historyIndex ? previousRuns : '';
                 const rowId = message.chat_row_id == null ? '' : String(message.chat_row_id);
-                return `${index === latestAssistantIndex ? completedWorkflowHistory : ''}${messageHtml(message, index, latestAssistantIndex, turnsByRow.get(rowId), instructionsByRow.get(rowId) || '', durableActivityKeys, messages)}`;
+                return `${index === latestAssistantIndex ? completedWorkflowHistory : ''}${index === latestAssistantIndex ? idleStepsHtml : ''}${messageHtml(message, index, latestAssistantIndex, turnsByRow.get(rowId), instructionsByRow.get(rowId) || '', durableActivityKeys, messages)}`;
             })
-            .join('')}${latestAssistantIndex < 0 ? completedWorkflowHistory : ''}${liveWorkflowRunnerHtml()}${durableTurnActivity(chat)}`;
+            .join('')}${latestAssistantIndex < 0 ? `${completedWorkflowHistory}${idleStepsHtml}` : ''}${liveWorkflowRunnerHtml()}${activeHtml}`;
         // 2026-10-22: background polls re-render the same transcript; skip identical rebuilds so the
         // assistant avatar <video>/<img> elements are not re-created (they visibly reset each poll).
         if (list.__lastRenderedHtml === nextHtml && list.childElementCount && !list.classList.contains('hidden')) return;
@@ -1700,7 +1792,8 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         renderQueueHandoffStatus,
         renderTelegramUpdateStatus,
         skillIconSvg,
-        syncDurableTurnActivity
+        syncDurableTurnActivity,
+        syncThreadSteps
     };
 }
 

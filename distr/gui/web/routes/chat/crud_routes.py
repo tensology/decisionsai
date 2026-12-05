@@ -310,6 +310,7 @@ def register_crud_routes(router: APIRouter) -> None:
                         "development_board_ticket_key": development.get("board_ticket_key"),
                         "development_board_ticket_title": development.get("board_ticket_title"),
                         "development_board_ticket_lane": development.get("board_ticket_lane"),
+                        "development_steps": list(development.get("steps") or []) if isinstance(development.get("steps"), list) else [],
                         "pinned": bool(development.get("pinned")),
                         "permission_profile": development.get("permission_profile") or {},
                         "remote_continuation": bool(development.get("remote_continuation")),
