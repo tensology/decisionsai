@@ -68,8 +68,47 @@ def _decode_to_wav(audio_bytes: bytes, mime_type: str) -> str:
             pass
 
 
-def play_remote_mic_audio(audio_b64: str, mime_type: str = "audio/webm") -> tuple[bool, str]:
-    """Decode base64 push-to-talk audio and play it into the virtual microphone device."""
+def _current_macos_input_device() -> str | None:
+    if sys.platform != "darwin":
+        return None
+    try:
+        proc = subprocess.run(
+            ["SwitchAudioSource", "-c", "-t", "input"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if proc.returncode == 0:
+            name = (proc.stdout or "").strip()
+            return name or None
+    except Exception:
+        pass
+    return None
+
+
+def _set_macos_input_device(device_name: str) -> bool:
+    if sys.platform != "darwin" or not device_name:
+        return False
+    try:
+        proc = subprocess.run(
+            ["SwitchAudioSource", "-s", device_name, "-t", "input"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def play_remote_mic_audio(
+    audio_b64: str,
+    mime_type: str = "audio/webm",
+    *,
+    auto_switch_input: bool = True,
+    play_over_speakers: bool = False,
+) -> tuple[bool, str]:
+    """Decode base64 push-to-talk audio and play it into the virtual mic or speakers."""
     if not audio_b64:
         return False, "No audio data"
 
@@ -79,8 +118,26 @@ def play_remote_mic_audio(audio_b64: str, mime_type: str = "audio/webm") -> tupl
         return False, f"Invalid base64 audio: {exc}"
 
     wav_path = None
+    previous_input = None
+    switched_input = False
     try:
         wav_path = _decode_to_wav(audio_bytes, mime_type)
+
+        import numpy as np
+        import sounddevice as sd
+
+        with wave.open(wav_path, "rb") as wf:
+            sample_rate = wf.getframerate()
+            channels = wf.getnchannels()
+            raw = wf.readframes(wf.getnframes())
+        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        if channels > 1:
+            samples = samples.reshape(-1, channels)
+
+        if play_over_speakers:
+            sd.play(samples, samplerate=sample_rate, blocking=True)
+            logger.info("Played remote push-to-talk audio over default speakers")
+            return True, "default_speakers"
 
         if sys.platform.startswith("linux"):
             # On Linux/Ubuntu, paplay can target the native PulseAudio/PipeWire null sink directly.
@@ -106,16 +163,10 @@ def play_remote_mic_audio(audio_b64: str, mime_type: str = "audio/webm") -> tupl
             )
             return False, f"No virtual microphone device found. {hint}."
 
-        import numpy as np
-        import sounddevice as sd
-
-        with wave.open(wav_path, "rb") as wf:
-            sample_rate = wf.getframerate()
-            channels = wf.getnchannels()
-            raw = wf.readframes(wf.getnframes())
-        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-        if channels > 1:
-            samples = samples.reshape(-1, channels)
+        if auto_switch_input and sys.platform == "darwin" and device_name:
+            previous_input = _current_macos_input_device()
+            if previous_input and previous_input.lower() != device_name.lower():
+                switched_input = _set_macos_input_device(device_name)
 
         sd.play(samples, samplerate=sample_rate, device=device_idx, blocking=True)
         logger.info("Streamed remote push-to-talk audio to virtual mic: %s", device_name)
@@ -124,6 +175,8 @@ def play_remote_mic_audio(audio_b64: str, mime_type: str = "audio/webm") -> tupl
         logger.warning("Failed to play remote mic audio: %s", exc)
         return False, str(exc)
     finally:
+        if switched_input and previous_input:
+            _set_macos_input_device(previous_input)
         if wav_path and os.path.exists(wav_path):
             try:
                 os.unlink(wav_path)

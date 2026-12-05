@@ -627,9 +627,16 @@ class TelegramRemoteControlMixin:
                 elif command == "remote_mic_audio":
                     audio_b64 = str(command_data.get("audio_data") or "")
                     mime_type = str(command_data.get("mime_type") or "audio/webm")
+                    auto_switch_input = bool(command_data.get("auto_switch_input", True))
+                    play_over_speakers = bool(command_data.get("play_over_speakers", False))
                     from distr.core.audio.virtual_mic import play_remote_mic_audio
 
-                    ok, detail = play_remote_mic_audio(audio_b64, mime_type=mime_type)
+                    ok, detail = play_remote_mic_audio(
+                        audio_b64,
+                        mime_type=mime_type,
+                        auto_switch_input=auto_switch_input,
+                        play_over_speakers=play_over_speakers,
+                    )
                     self._send_websocket_message(
                         {
                             "type": "remote_control_response",
