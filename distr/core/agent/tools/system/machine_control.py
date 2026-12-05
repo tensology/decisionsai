@@ -38,7 +38,7 @@ class MachineControlInput(BaseModel):
         description=(
             "Action to run: set_brightness, brightness_up, brightness_down, get_brightness, "
             "dark_mode_on, dark_mode_off, dark_mode_toggle, dark_mode_status, "
-            "battery, machine_status, disk_space, memory, cpu, "
+            "battery, machine_status, disk_space, disk_hygiene, memory, cpu, "
             "wifi_status, wifi_on, wifi_off, lock_screen, sleep_display, open_system_settings"
         ),
     )
@@ -179,6 +179,8 @@ class MachineControlTool(BaseTool):
             return "brightness_up", lvl
         if "battery" in low:
             return "battery", lvl
+        if any(w in low for w in ("clean up", "cleanup", "old installers", "downloads folder", "free up disk", "reclaim")):
+            return "disk_hygiene", lvl
         if any(w in low for w in ("disk space", "storage", "hard drive space", "free space", "how much space")):
             return "disk_space", lvl
         if any(w in low for w in ("memory", "ram")):
@@ -283,6 +285,17 @@ class MachineControlTool(BaseTool):
             except Exception:
                 pass
             return "This machine does not report a battery."
+
+        # --- Read-only Disk & Downloads hygiene scan ---
+        if act == "disk_hygiene":
+            from distr.core.initiative.value_monitor import scan_disk_hygiene
+
+            findings = scan_disk_hygiene()
+            if findings:
+                return " ".join(f.summary for f in findings)
+            usage = shutil.disk_usage("/")
+            free_gb = usage.free / (1024 ** 3)
+            return f"Your disk looks healthy ({free_gb:.1f} GB free) and I did not find any large stale installers to clean up in Downloads."
 
         # --- Machine health: disk, memory, cpu, combined ---
         if act in {"disk_space", "memory", "cpu", "machine_status"}:

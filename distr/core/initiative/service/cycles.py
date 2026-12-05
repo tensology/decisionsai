@@ -178,6 +178,12 @@ class InitiativeCycleMixin:
         except Exception:
             logger.debug("daily recommendations round-up skipped", exc_info=True)
         try:
+            from distr.core.initiative.value_monitor import maybe_run_proactive_value_monitor
+
+            maybe_run_proactive_value_monitor(settings)
+        except Exception:
+            logger.debug("proactive value monitor skipped", exc_info=True)
+        try:
             from distr.core.initiative.client_mail_watch import maybe_run as watch_client_mail
 
             watch_client_mail(settings)

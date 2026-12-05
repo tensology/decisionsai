@@ -4,7 +4,7 @@
 
 DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, and project work. Talk to the floating Oracle, dictate into another app, or use Agents to chat with a local model or a provider you connect.
 
-**Planning** turns ideas into page maps, interface sketches, and tickets. **Development** gives those tickets a board and a thread where you can follow the work, review changed files, and see which checks ran. **Workflows** tie repeatable steps together, and **Automations** run scheduled jobs.
+**Planning** turns ideas into page maps, interface sketches, and tickets. **Development** gives those tickets a board and a thread where you can follow chunked task steps, review changed files, and see which checks ran. **Automations** run scheduled jobs.
 
 **Telegram** gives you access to your agent and the Remote app from your phone. DecisionsAI also connects to **Gmail** and other Google services, and can bring **WhatsApp** requests into Incoming for review. **Snippets** store text you reuse, and **Actions** replay recorded desktop tasks.
 
@@ -15,18 +15,26 @@ DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, 
 - For project work, connect a folder, open **Planning**, and describe what you want to build.
 - To use DecisionsAI from your phone, link Telegram under **Settings → Advanced**, then send `remote` to the DecisionsAI bot.
 
-## [2.9.8] - 2026-12-04
+## [2.9.8] - 2026-12-05
 
 ### Added
-- **Thread Diff Viewer drawer**: Click any changed file in a thread's work table to open a slide-over diff viewer with Unified and Split views, file navigation, and copy support.
-- **Sticky Thread Info Bar & Multi-Subagent Management**: Added a sticky top bar in Development threads with expandable pills for Overview, Terminals, Artifacts, Subagents (with spawn/stop/remove controls), Background Tasks, and Plugins.
+- **Antigravity-style Sticky Overview Card, Inline Steps Checklist & Development Task Chunking**: Replaced the top thread pill banner with a floating right-hand sticky `Overview` card (`Review +N -N`, `Files`, `Terminal`, searchable `Plugins`, `Subagents`, `Background Tasks`, and `Artifacts`), added an inline live Steps checklist card inside the conversation stream with animated active-step progress, and wired real Development task chunking (`update_steps` native tool + CLI `TodoWrite`/`update_plan` sync over WebSocket).
+- **Thread Diff Viewer drawer**: Click any changed file in a thread's work table or right-hand Overview card to open a slide-over diff viewer with Unified and Split views, file navigation, and copy support.
+- **Photoshop-style Visual Plan Editor**: Upgraded the Visual Plan modal into a layered studio editor with floating tools, canvas resize, foreground/background colors, undo/redo, layers panel, and PNG/PSD export.
+- **Native macOS Music, Exact Volume & Machine Controls**: Added native AppleScript Spotify and Apple Music playback, exact percentage volume control (`system`, `spotify`, `music`, `agent`), and `machine_control` (brightness, dark mode, battery, Wi-Fi, lock/sleep, and read-only disk/Downloads hygiene scans).
+- **Proactive Value & Hygiene Monitor**: Added read-only background initiative checks for monitored site outages, stale Downloads/disk cleanup opportunities (always gated behind user confirmation), and repeatedly failing scheduled automations, with quiet hours, 24-hour deduplication, and single-interrupt caps.
+- **Battlefield Evaluation Framework**: Added deterministic + live-LLM sandboxed evaluation suites (`scripts/battlefield_eval.py`) and a recent-history failure harvester across conversation, direct tasks, project pipelines, initiative policy, and TTS/Telegram readability.
+- **Settings Owner Name Override & Seasonal Composer Themes**: Added a configurable owner display name override in Settings (defaulting to the system name) and upgraded seasonal composer themes (frosted Christmas snow/hat/reindeer, Easter, New Year's, and holiday themes).
 - **File-backed Planning (`<project>/planning/`)**: Added on-disk storage for `sitemap.json`, `pages/*.wire`, and `tickets/*.md`, with Fetch Sitemap, Clear, and deduplicated Markdown Ticket Import buttons in the Planning toolbar.
 - **Planning Sitemap Diffing, Design Conformance Gate & Project Watchdog**: Added yellow (updating) and green (new) sitemap borders, deterministic design/CRUD conformance rules, scoped sitemap ticket building, and a 3-at-a-time project Kanban watchdog (`Backlog -> In Progress -> QA`).
 - **Kanban Complete "Archive all"**: Added an Archive all button to Complete/Done column headers to archive completed tickets from the board and sidebar.
 - **Reports Upgrades**: Added stale-while-revalidate caching, Claude Code and Antigravity session collectors, last-invoice-date billing window anchoring, drag-to-move and bottom-edge resize on calendar blocks, far-right calendar zoom pill (`Ctrl`+wheel and `+`/`-`), top-right `Sync` button, and backup-first Tensology time-entry reconciliation.
-- **Remote WebRTC**: Tuned default WebRTC resolution (1920x1200 @ 15 FPS) and bitrates for lower CPU/uplink usage, and added an **Enable sound streaming** toggle (default off) in remote settings.
+- **Remote WebRTC & Virtual Mic Routing**: Tuned default WebRTC resolution (1920x1200 @ 15 FPS) and bitrates for lower CPU/uplink usage, added an **Enable sound streaming** toggle (default off) in remote settings, and added macOS virtual mic auto-switch / speaker playback routing for remote push-to-talk audio.
 
 ### Fixed
+- **Eliminated silent empty turns & zero-tool action hallucinations**: Added a bounded retry plus honest cross-surface fallback when an LLM returns an empty reply, added a deterministic zero-tool-call action claim guard across OpenAI-compatible, Anthropic, and Ollama providers, and normalized Unicode em/en dashes out of TTS and chat output.
+- **Pruned retired Workflow tools & repaired tool schemas**: Removed 13 retired Workflow Builder tools from active agent loading and system prompts, fixed all 23 parameter-taking tools that previously emitted empty `{}` schemas (with automatic `_run` signature fallback and Pydantic v2 `anyOf` union type resolution), cleaned `/docs/` API endpoints to `/api/agents` and `/api/development`, and fixed Gmail query/provider negation routing and follow-up tool retention.
+- **Push-to-talk, Remote status & dynamic tool building**: Hardened PTT interruption scheduling and short-tap audio warmup, fixed `request_tool` self-matching `build_tool` instead of compiling missing capabilities, flushed Remote `job_status` terminals immediately with reconnect retry, and replaced the startup Loading text with an animated glass hourglass.
 - In continuous (hands-free) mode, a pause no longer ends the turn at the VAD's 0.8 second default. Pauses under 1.5 seconds stay inside the same sentence, so the agent stops replying to half a thought.
 - Switching between continuous and push-to-talk works when you ask for it out loud, including phrasing like "switch continuous mode to push to talk" and requests starting with "Okay" or "So".
 - Filtered the Development sidebar's expandable **Automations** bucket to show only actual automation threads (excluding incoming proposals, orchestrator runs, and ad-hoc workflows).
