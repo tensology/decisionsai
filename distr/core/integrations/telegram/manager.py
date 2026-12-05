@@ -1493,6 +1493,12 @@ class TelegramWebSocketManager(
                     self._group_links_supported = data.get("telegram_group_links") is True
                     if self._group_links_supported:
                         self._sync_group_links()
+                    try:
+                        from distr.core.initiative.job_progress import flush_pending_remote_jobs
+
+                        flush_pending_remote_jobs()
+                    except Exception:
+                        logger.debug("Pending remote job flush skipped", exc_info=True)
                 # Only log if status actually changed or it's a new connection
                 if status == "connected" and not hasattr(
                     self, "_last_connection_status"

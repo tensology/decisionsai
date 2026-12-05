@@ -99,7 +99,9 @@ class Job:
     dirty: bool = False
     urgent: bool = False
     timer: threading.Timer | None = None
+    timer_due: float = 0.0
     remote_only: bool = False
+    remote_sent_state: str = ""
     # Telegram
     token: str = ""
     message_id: int | None = None
@@ -428,23 +430,35 @@ def finish_run_card(keys: list[str], text: str, kind: str, *, receipt_token: str
     return True
 
 
-def _schedule(key: str) -> None:
+def _schedule(key: str, *, min_wait: float = 0.0) -> None:
     now = _now()
     with _LOCK:
         j = _jobs.get(key)
         if j is None or not j.dirty:
             return
-        interval = URGENT_EDIT_INTERVAL_S if j.urgent else MIN_EDIT_INTERVAL_S
-        wait = max(0.0, j.last_flush + interval - now)
-        if wait <= 0 and _global_budget_wait(now) <= 0:
+        if j.remote_only and j.state in _TERMINAL_STATES:
+            interval = 0.0
+        else:
+            interval = URGENT_EDIT_INTERVAL_S if j.urgent else MIN_EDIT_INTERVAL_S
+        wait = max(min_wait, j.last_flush + interval - now)
+        budget_wait = _global_budget_wait(now)
+        if wait <= 0 and budget_wait <= 0:
+            if j.timer is not None:
+                j.timer.cancel()
+                j.timer = None
+                j.timer_due = 0.0
             run_now = True
         else:
             run_now = False
-            wait = max(wait, _global_budget_wait(now), 0.2)
-            if j.timer is None:
+            wait = max(wait, budget_wait, 0.2)
+            due = now + wait
+            if j.timer is None or due < j.timer_due - 0.1:
+                if j.timer is not None:
+                    j.timer.cancel()
                 timer = threading.Timer(wait, _timer_fire, args=(key,))
                 timer.daemon = True
                 j.timer = timer
+                j.timer_due = due
                 timer.start()
     if run_now:
         flush(key)
@@ -455,6 +469,7 @@ def _timer_fire(key: str) -> None:
         j = _jobs.get(key)
         if j is not None:
             j.timer = None
+            j.timer_due = 0.0
     _schedule(key)
 
 
@@ -484,14 +499,41 @@ def flush(key: str) -> str | None:
         receipt_token, sent_receipt_token = j.final_receipt_token, j.sent_receipt_token
         state, n_lines = j.state, len(j.lines)
         remote_only = j.remote_only
+        prev_remote_sent_state = j.remote_sent_state
     try:
         remote_live = _remote_active()
         remote_delivered = remote_live and _remote_push(payload)
         if remote_delivered and not (message_id or awaiting):
+            with _LOCK:
+                j_ok = _jobs.get(key)
+                if j_ok is not None:
+                    j_ok.remote_sent_state = state
+                    j_ok.failures = 0
             logger.info("job_progress: delivered job=%s route=remote state=%s lines=%d", key, state, n_lines)
             _log_delivery(key, token, "remote", "update", state, text)
             return "remote"
         if remote_only:
+            if state in _TERMINAL_STATES and prev_remote_sent_state and prev_remote_sent_state not in _TERMINAL_STATES:
+                retry_wait = 0.0
+                with _LOCK:
+                    j_rem = _jobs.get(key)
+                    if j_rem is not None:
+                        j_rem.failures += 1
+                        j_rem.dirty = True
+                        j_rem.urgent = True
+                        if j_rem.failures <= MAX_DELIVERY_FAILURES:
+                            retry_wait = min(2.0 * j_rem.failures, 6.0)
+                if retry_wait > 0:
+                    logger.info(
+                        "job_progress: remote terminal delivery failed job=%s state=%s; retrying in %.1fs",
+                        key, state, retry_wait,
+                    )
+                    _schedule(key, min_wait=retry_wait)
+                else:
+                    logger.info(
+                        "job_progress: remote terminal delivery failed job=%s state=%s; queued for reconnect flush",
+                        key, state,
+                    )
             return None
         if remote_live and not remote_delivered:
             logger.info("job_progress: remote push failed job=%s; falling back to Telegram", key)
@@ -550,10 +592,36 @@ def _arm_ack_timer(key: str, wait: float) -> None:
         j = _jobs.get(key)
         if j is None or j.timer is not None:
             return
-        timer = threading.Timer(max(wait, 0.2) + 0.1, _timer_fire, args=(key,))
+        delay = max(wait, 0.2) + 0.1
+        timer = threading.Timer(delay, _timer_fire, args=(key,))
         timer.daemon = True
         j.timer = timer
+        j.timer_due = _now() + delay
         timer.start()
+
+
+def flush_pending_remote_jobs() -> int:
+    """Retry any remote-only jobs whose terminal status missed a relay disconnect."""
+    now = _now()
+    with _LOCK:
+        _gc(now)
+        keys = [
+            k for k, j in _jobs.items()
+            if j.remote_only
+            and j.state in _TERMINAL_STATES
+            and j.remote_sent_state
+            and j.remote_sent_state not in _TERMINAL_STATES
+        ]
+        for k in keys:
+            j = _jobs[k]
+            j.dirty = True
+            j.urgent = True
+            j.failures = 0
+    delivered = 0
+    for k in keys:
+        if flush(k) == "remote":
+            delivered += 1
+    return delivered
 
 
 def _mark_dirty(key: str) -> None:

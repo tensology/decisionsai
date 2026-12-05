@@ -477,3 +477,55 @@ def test_stop_receipt_requests_edit_even_if_final_text_was_already_queued(sinks,
     token = "run-stop:execution:1283:" + "b" * 32
     assert jp.finish_run_card(["run:1283"], final, "failure", receipt_token=token)
     assert edits == [{}, {"interaction_token": token}]
+
+
+def test_remote_turn_terminal_flushes_immediately_even_after_synthesis_timer(sinks):
+    """Regression: a fast 40ms remote tool turn must push 'done' right away, not wait 5s."""
+    sinks.remote = True
+    sinks.remote_ok = True
+    jp.on_remote_chat_turn_event(_turn("tool_started", chat=3426, turn=3849))
+    assert len(sinks.pushed) == 1
+    assert sinks.pushed[-1]["state"] == "running"
+
+    sinks.clock += 0.036
+    jp.on_remote_chat_turn_event(_turn("synthesis_started", chat=3426, turn=3849))
+    job = jp.get_job("remote-turn:3426:3849")
+    assert job is not None and job.timer is not None
+
+    sinks.clock += 0.004
+    jp.on_remote_chat_turn_event(_turn("turn_completed", chat=3426, turn=3849))
+    assert len(sinks.pushed) == 2
+    assert sinks.pushed[-1]["state"] == "done"
+    assert sinks.pushed[-1]["latest"] == "Done: Finished."
+    assert job.timer is None
+    assert sinks.sent == [] and sinks.edited == []
+
+
+def test_remote_turn_terminal_retries_and_flushes_on_reconnect(sinks):
+    """Regression: if relay drops during 'done', reconnect flush clears Remote App 'running' status."""
+    sinks.remote = True
+    sinks.remote_ok = True
+    jp.on_remote_chat_turn_event(_turn("tool_started", chat=3426, turn=3850))
+    assert sinks.pushed[-1]["state"] == "running"
+
+    # Simulate relay drop right as the turn completes
+    sinks.remote_ok = False
+    sinks.clock += 0.05
+    jp.on_remote_chat_turn_event(_turn("turn_completed", chat=3426, turn=3850))
+    job = jp.get_job("remote-turn:3426:3850")
+    assert job is not None
+    assert job.state == "done"
+    assert job.remote_sent_state == "running"
+    assert job.dirty is True
+    assert sinks.sent == [] and sinks.edited == []
+
+    # Cancel background retry timer and simulate relay reconnect
+    if job.timer is not None:
+        job.timer.cancel()
+        job.timer = None
+    sinks.remote_ok = True
+    delivered = jp.flush_pending_remote_jobs()
+    assert delivered == 1
+    assert sinks.pushed[-1]["state"] == "done"
+    assert job.remote_sent_state == "done"
+    assert jp.flush_pending_remote_jobs() == 0
