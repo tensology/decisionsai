@@ -417,7 +417,8 @@ class InitiativeNotificationMixin:
         except Exception:
             logger.debug("InitiativeService: Own-outcomes update routing failed", exc_info=True)
         allow_telegram = settings.get("initiative_allow_telegram", False)
-        service = HumanEngagementService(
+        engagement_cls = getattr(_svc(), "HumanEngagementService", HumanEngagementService)
+        service = engagement_cls(
             telegram_manager=self.telegram_manager,
             allow_telegram=allow_telegram,
         )

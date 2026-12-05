@@ -406,6 +406,8 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             r"\b(?:set|turn|raise|lower|increase|decrease|adjust|check|get)\b.{0,20}\b(?:screen\s+)?brightness\b",
             r"\b(?:lock\s+(?:my\s+|the\s+)?(?:screen|mac|computer)|put\s+(?:my\s+|the\s+)?(?:mac|computer|display)\s+to\s+sleep|empty\s+(?:the\s+)?trash)\b",
             r"\b(?:clean\s*up|free\s+up)\b.{0,30}\b(?:hard\s+drive|disk|downloads|installers)\b",
+            r"\b(?:what|which)\s+apps?\s+(?:are\s+)?(?:running|open|active|focused)\b|\brunning\s+apps\b",
+            r"\bbluetooth\s+(?:status|devices|connected)\b|\bcheck\s+(?:my\s+)?bluetooth\b",
         ),
     ),
     (

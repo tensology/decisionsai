@@ -39,7 +39,9 @@ class MachineControlInput(BaseModel):
             "Action to run: set_brightness, brightness_up, brightness_down, get_brightness, "
             "dark_mode_on, dark_mode_off, dark_mode_toggle, dark_mode_status, "
             "battery, machine_status, disk_space, disk_hygiene, memory, cpu, "
-            "wifi_status, wifi_on, wifi_off, lock_screen, sleep_display, open_system_settings"
+            "wifi_status, wifi_on, wifi_off, bluetooth_status, "
+            "open_app, quit_app, list_running_apps, active_app, "
+            "lock_screen, sleep_display, open_system_settings"
         ),
     )
     level: Optional[int] = Field(
@@ -49,6 +51,10 @@ class MachineControlInput(BaseModel):
     pane: str = Field(
         default="",
         description="System Settings pane name for open_system_settings (sound, displays, wifi, bluetooth, battery, privacy, keyboard).",
+    )
+    app_name: str = Field(
+        default="",
+        description="Application name for open_app or quit_app (e.g. 'Spotify', 'Slack', 'Finder').",
     )
     text: str = Field(default="", description="Original user request text.")
 
@@ -144,7 +150,9 @@ class MachineControlTool(BaseTool):
     description: str = (
         "Control and inspect the local Mac/machine: screen brightness (set_brightness, brightness_up, "
         "brightness_down, get_brightness), dark/light mode (dark_mode_on, dark_mode_off, dark_mode_toggle), "
-        "battery status, CPU/RAM/disk space (machine_status, disk_space, memory, cpu), Wi-Fi status/toggle, "
+        "battery status, CPU/RAM/disk space/hygiene (machine_status, disk_space, disk_hygiene, memory, cpu), "
+        "Wi-Fi and Bluetooth status (wifi_status, wifi_on, wifi_off, bluetooth_status), "
+        "macOS apps (open_app, quit_app, list_running_apps, active_app), "
         "lock_screen, sleep_display, and open_system_settings. CALL THIS TOOL directly instead of claiming you cannot."
     )
     args_schema: type[BaseModel] = MachineControlInput
@@ -197,11 +205,19 @@ class MachineControlTool(BaseTool):
             return "lock_screen", lvl
         if any(w in low for w in ("sleep display", "display to sleep", "turn off the screen", "screen off", "sleep the screen")):
             return "sleep_display", lvl
+        if "bluetooth" in low:
+            return "bluetooth_status", lvl
+        if re.search(r"\b(?:what|which)\s+apps?\s+(?:are\s+)?(?:running|open)\b|\brunning\s+apps\b|\blist\s+(?:running|open)\s+apps\b", low):
+            return "list_running_apps", lvl
+        if re.search(r"\b(?:what|which)\s+app\s+is\s+(?:active|focused|in\s+front|frontmost)\b|\bactive\s+app\b", low):
+            return "active_app", lvl
+        if re.search(r"\b(?:quit|close)\s+(?:the\s+)?(?:app\s+)?[a-z0-9]", low) and not any(w in low for w in ("tab", "window", "ticket")):
+            return "quit_app", lvl
         if "system settings" in low or "system preferences" in low:
             return "open_system_settings", lvl
         return "machine_status", lvl
 
-    def _run(self, action: str = "", level: Optional[int] = None, pane: str = "", text: str = "", **kwargs: Any) -> str:
+    def _run(self, action: str = "", level: Optional[int] = None, pane: str = "", app_name: str = "", text: str = "", **kwargs: Any) -> str:
         act, lvl = self._infer_action(action, text, level)
         if not act:
             return "Error: specify a machine_control action."
@@ -353,6 +369,71 @@ class MachineControlTool(BaseTool):
                 return "Put the display to sleep." if ok2 else f"Error locking screen: {out or out2}"
             return "Screen lock is only supported on macOS."
 
+        # --- Bluetooth status ---
+        if act == "bluetooth_status":
+            if sys.platform != "darwin":
+                return "Bluetooth inspection is only supported on macOS right now."
+            ok, out = _run_cmd(["system_profiler", "SPBluetoothDataType", "-json"], timeout=8.0)
+            if ok and out:
+                try:
+                    import json as _json
+
+                    data = _json.loads(out)
+                    entries = data.get("SPBluetoothDataType") or []
+                    ctrl = (entries[0].get("controller_properties") or {}) if entries and isinstance(entries[0], dict) else {}
+                    state = str(ctrl.get("controller_state") or "").replace("attrib_", "") or "unknown"
+                    connected_raw = entries[0].get("device_connected") or [] if entries and isinstance(entries[0], dict) else []
+                    connected = [next(iter(d.keys())) for d in connected_raw if isinstance(d, dict) and d]
+                    if connected:
+                        return f"Bluetooth is {state}. Connected devices: {', '.join(connected[:6])}."
+                    return f"Bluetooth is {state}, with no connected devices."
+                except Exception:
+                    pass
+            return "Could not read Bluetooth status on this Mac."
+
+        # --- macOS Application controls ---
+        if act == "list_running_apps":
+            if sys.platform != "darwin":
+                return "Listing running desktop apps is only supported on macOS right now."
+            ok, out = _run_cmd([
+                "osascript", "-e",
+                'tell application "System Events" to get name of every application process whose background only is false',
+            ])
+            if ok and out:
+                apps = [a.strip() for a in out.split(",") if a.strip()]
+                if apps:
+                    shown = ", ".join(apps[:12])
+                    extra = f" and {len(apps) - 12} more" if len(apps) > 12 else ""
+                    return f"Running apps: {shown}{extra}."
+                return "No foreground apps are currently running."
+            return f"Error listing running apps: {out}"
+
+        if act == "active_app":
+            if sys.platform != "darwin":
+                return "Checking the frontmost app is only supported on macOS right now."
+            ok, out = _run_cmd([
+                "osascript", "-e",
+                'tell application "System Events" to get name of first application process whose frontmost is true',
+            ])
+            return f"The currently active app is {out}." if ok and out else f"Error checking active app: {out}"
+
+        if act in {"open_app", "quit_app"}:
+            if sys.platform != "darwin":
+                return f"{act} is only supported on macOS right now."
+            target_app = (app_name or "").strip()
+            if not target_app and text:
+                m = re.search(r"\b(?:open|launch|start|quit|close)\s+(?:the\s+)?(?:app\s+)?([A-Za-z0-9][A-Za-z0-9 ._-]{0,48})", text, re.I)
+                if m:
+                    target_app = re.sub(r"\s+(?:please|now|for\s+me)$", "", m.group(1).strip(), flags=re.I)
+            target_app = re.sub(r'["\\\n\r`$;|&]', "", target_app).strip()
+            if not target_app:
+                return f"Error: tell me which app to {'open' if act == 'open_app' else 'quit'}."
+            if act == "open_app":
+                ok, out = _run_cmd(["open", "-a", target_app])
+                return f"Opened {target_app}." if ok else f"Could not open {target_app}: {out}"
+            ok, out = _run_cmd(["osascript", "-e", f'tell application "{target_app}" to quit'])
+            return f"Quit {target_app}." if ok else f"Could not quit {target_app}: {out}"
+
         # --- Open macOS System Settings pane ---
         if act == "open_system_settings":
             if sys.platform != "darwin":
@@ -372,5 +453,5 @@ class MachineControlTool(BaseTool):
 
         return f"Error: Unknown machine_control action '{act}'."
 
-    async def _arun(self, action: str = "", level: Optional[int] = None, pane: str = "", text: str = "", **kwargs: Any) -> str:
-        return self._run(action=action, level=level, pane=pane, text=text, **kwargs)
+    async def _arun(self, action: str = "", level: Optional[int] = None, pane: str = "", app_name: str = "", text: str = "", **kwargs: Any) -> str:
+        return self._run(action=action, level=level, pane=pane, app_name=app_name, text=text, **kwargs)

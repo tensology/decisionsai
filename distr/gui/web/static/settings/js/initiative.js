@@ -25,6 +25,9 @@
         ownerWhatsapp: 'initiative_owner_whatsapp',
         debugEnabled: 'orchestrator_debug_enabled',
         devServerUrl: 'planning_dev_server_url',
+        monitoredUrls: 'initiative_monitored_urls',
+        quietStart: 'initiative_quiet_hours_start',
+        quietEnd: 'initiative_quiet_hours_end',
     };
     var OWN_CHANNELS = ['telegram', 'whatsapp', 'voice', 'log'];
 
@@ -245,6 +248,12 @@
             setChecked(FIELDS.debugEnabled, !!data.orchestrator_debug_enabled);
             var devServer = document.getElementById(FIELDS.devServerUrl);
             if (devServer) devServer.value = data.planning_dev_server_url || '';
+            var monitored = document.getElementById(FIELDS.monitoredUrls);
+            if (monitored) monitored.value = data.initiative_monitored_urls || '';
+            var qStart = document.getElementById(FIELDS.quietStart);
+            if (qStart && data.initiative_quiet_hours_start !== undefined) qStart.value = String(data.initiative_quiet_hours_start);
+            var qEnd = document.getElementById(FIELDS.quietEnd);
+            if (qEnd && data.initiative_quiet_hours_end !== undefined) qEnd.value = String(data.initiative_quiet_hours_end);
             setOwnChannel(data.initiative_own_channel || '');
         }).catch(function() {});
         loadAssistantNudges();
@@ -275,6 +284,9 @@
             initiative_owner_whatsapp: ((document.getElementById(FIELDS.ownerWhatsapp) || {}).value || '').trim(),
             orchestrator_debug_enabled: !!(document.getElementById(FIELDS.debugEnabled) || {}).checked,
             planning_dev_server_url: ((document.getElementById(FIELDS.devServerUrl) || {}).value || '').trim(),
+            initiative_monitored_urls: ((document.getElementById(FIELDS.monitoredUrls) || {}).value || '').trim(),
+            initiative_quiet_hours_start: parseInt((document.getElementById(FIELDS.quietStart) || {}).value || '22', 10),
+            initiative_quiet_hours_end: parseInt((document.getElementById(FIELDS.quietEnd) || {}).value || '7', 10),
         };
         fetch('/api/initiative', {
             method: 'POST',

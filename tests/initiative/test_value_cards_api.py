@@ -289,3 +289,65 @@ def test_resolve_live_llm_client_reads_openrouter_key_setting():
         client, model = _resolve_live_llm_client()
     assert model == "deepseek/deepseek-v4.1-flash"
     assert "openrouter.ai" in str(client.base_url)
+
+
+def test_machine_control_daily_macos_actions_mocked():
+    from distr.core.agent.tools.system.machine_control import MachineControlTool
+
+    tool = MachineControlTool()
+    with patch("distr.core.agent.tools.system.machine_control.sys.platform", "darwin"):
+        with patch(
+            "distr.core.agent.tools.system.machine_control._run_cmd",
+            return_value=(True, "Finder, Brave Browser, Spotify"),
+        ):
+            out = tool._run(action="list_running_apps")
+            assert "Brave Browser" in out and "Spotify" in out
+
+        with patch(
+            "distr.core.agent.tools.system.machine_control._run_cmd",
+            return_value=(True, "Cursor"),
+        ):
+            assert "Cursor" in tool._run(action="active_app")
+
+        with patch(
+            "distr.core.agent.tools.system.machine_control._run_cmd",
+            return_value=(True, ""),
+        ) as mock_run:
+            res = tool._run(action="open_app", app_name='Spotify"; rm -rf /')
+            assert "Opened Spotify" in res
+            called_args = mock_run.call_args[0][0]
+            assert called_args[0] == "open" and called_args[1] == "-a"
+            assert ";" not in called_args[2] and '"' not in called_args[2]
+
+        with patch(
+            "distr.core.agent.tools.system.machine_control._run_cmd",
+            return_value=(True, '{"SPBluetoothDataType": [{"controller_properties": {"controller_state": "attrib_on"}, "device_connected": [{"AirPods Pro": {}}]}]}'),
+        ):
+            bt = tool._run(action="bluetooth_status")
+            assert "Bluetooth is on" in bt and "AirPods Pro" in bt
+
+
+def test_initiative_settings_monitored_urls_and_quiet_hours_roundtrip():
+    from distr.gui.web.routes.settings.initiative import register_routes as register_init_routes
+
+    app = FastAPI()
+    router = APIRouter()
+    register_init_routes(router, templates=None)
+    app.include_router(router)
+    client = TestClient(app)
+
+    saved: dict = {}
+    with patch("distr.core.settings.save_settings_to_db", side_effect=lambda d: saved.update(d)):
+        resp = client.post(
+            "/initiative",
+            json={
+                "initiative_level": "operate",
+                "initiative_monitored_urls": "https://relightsa.co.za, https://planmycharter.com\n",
+                "initiative_quiet_hours_start": 25,
+                "initiative_quiet_hours_end": -3,
+            },
+        )
+    assert resp.status_code == 200
+    assert saved["initiative_monitored_urls"] == "https://relightsa.co.za\nhttps://planmycharter.com"
+    assert saved["initiative_quiet_hours_start"] == 23
+    assert saved["initiative_quiet_hours_end"] == 0

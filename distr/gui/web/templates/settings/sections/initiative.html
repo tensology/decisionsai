@@ -72,6 +72,35 @@
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_telegram_notify_suggestions" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Send triage updates to Telegram<span class="block text-xs leading-snug text-gray-400">A short note in Telegram when new work has been sorted.</span></span></label>
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_recommendations" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Be my assistant<span class="block text-xs leading-snug text-gray-400">Helpful suggestions during the day, without interrupting. Follows your projects, incoming messages and calendar, and offers what's useful when it fits. Standard and Own outcomes only.</span></span></label>
     </div>
+    <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 mt-6">Proactive health &amp; quiet hours</div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-gray-300">
+        <label class="block">
+            <span class="block text-sm text-gray-300 mb-1">Monitored site URLs</span>
+            <textarea id="initiative_monitored_urls" rows="3" class="w-full rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm text-gray-200 font-mono" placeholder="https://relightsa.co.za&#10;https://decisions.tensology.com"></textarea>
+            <span class="block text-xs leading-snug text-gray-400 mt-1">One HTTPS URL per line. Checked every 30 minutes alongside configured project URLs; only real outages surface in Development &gt; Incoming &gt; Proactive.</span>
+        </label>
+        <div>
+            <div class="grid grid-cols-2 gap-3">
+                <label class="block">
+                    <span class="block text-sm text-gray-300 mb-1">Quiet hours start</span>
+                    <select id="initiative_quiet_hours_start" class="w-full rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm text-gray-200">
+                        {% for h in range(24) %}
+                        <option value="{{ h }}"{% if h == 22 %} selected{% endif %}>{{ "%02d:00" % h }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <label class="block">
+                    <span class="block text-sm text-gray-300 mb-1">Quiet hours end</span>
+                    <select id="initiative_quiet_hours_end" class="w-full rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm text-gray-200">
+                        {% for h in range(24) %}
+                        <option value="{{ h }}"{% if h == 7 %} selected{% endif %}>{{ "%02d:00" % h }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </div>
+            <p class="mt-2 text-xs leading-snug text-gray-400">Proactive background alerts pause during quiet hours (set start equal to end to disable). Manual scans in Incoming still work anytime.</p>
+        </div>
+    </div>
     <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 mt-6">Debug</div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-gray-300">
         <label class="block">
