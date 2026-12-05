@@ -1074,6 +1074,62 @@ class FastActionDetector:
             logger.debug("FastActionDetector: Could not read recent dropped document file: %s", e)
             return None
     
+    @staticmethod
+    def _detect_media_playback_action(text: str) -> Optional[DetectedAction]:
+        """Recognize natural spoken/typed Spotify & music playback controls."""
+        raw = " ".join(str(text or "").split())
+        if not raw or len(raw) > 120:
+            return None
+        low = raw.lower()
+        # Never hijack workflow/recording/action/code commands
+        if re.search(
+            r"\b(?:workflow|build|server|recording|action|timer|thread|ticket|deploy|test|dev|development|script|code|video|movie|game|youtube|netflix)\b",
+            low,
+        ):
+            return None
+
+        target_app = "Spotify" if "spotify" in low else ("Music" if "apple music" in low else "")
+        filler = r"(?:(?:okay|ok|hey|oracle|so|well|please|uh|um|it'?s\s+not\s+playing|that'?s\s+not\s+playing)[,.!?]*\s+)*"
+        req = r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+        music_obj = r"(?:(?:the|my|some)\s+)?(?:spotify|apple\s+music|music|song|track|audio|playback)"
+        tail = r"(?:\s+(?:on\s+)?(?:spotify|apple\s+music))?(?:\s+(?:now|please|for\s+me))*[.!?]*$"
+
+        patterns: tuple[tuple[str, str], ...] = (
+            # "Can you pause the music?", "Pause Spotify", "Pause"
+            ("pause", rf"^{filler}{req}(?:pause(?:\s*,\s*pause)*)(?:\s+{music_obj})?{tail}"),
+            # "Stop the music", "Stop Spotify", "Turn off Spotify", "Stop playing music"
+            ("stop", rf"^{filler}{req}(?:stop(?:\s+playing)?|turn\s+off)\s+{music_obj}{tail}"),
+            # "Play Spotify", "It's not playing. Play Spotify.", "Can you play, play, play Spotify?", "Resume music"
+            ("play", rf"^{filler}{req}(?:(?:play|resume|unpause|start)(?:\s*,\s*(?:play|resume|unpause|start))*)\s+{music_obj}{tail}"),
+            # "Resume", "Unpause"
+            ("play", rf"^{filler}{req}(?:resume|unpause){tail}"),
+            # "Next song", "Skip this track", "Skip song on Spotify"
+            ("next_track", rf"^{filler}{req}(?:(?:next|skip)(?:\s+(?:this|the))?\s+(?:song|track)|skip\s+(?:this|it)|next\s+on\s+spotify){tail}"),
+            # "Previous song", "Last track", "Go back a song"
+            ("previous_track", rf"^{filler}{req}(?:(?:previous|last)\s+(?:song|track)|go\s+back\s+(?:a\s+)?(?:song|track)){tail}"),
+            # "Turn the volume up", "Volume up", "Turn it up", "Louder"
+            ("volume_up", rf"^{filler}{req}(?:turn\s+(?:the\s+)?(?:volume|music|spotify|it)\s+up|volume\s+up|louder){tail}"),
+            # "Turn the volume down", "Volume down", "Turn it down", "Quieter"
+            ("volume_down", rf"^{filler}{req}(?:turn\s+(?:the\s+)?(?:volume|music|spotify|it)\s+down|volume\s+down|quieter){tail}"),
+            # "Mute", "Mute the audio", "Unmute"
+            ("mute", rf"^{filler}{req}(?:un)?mute(?:\s+(?:the\s+)?(?:audio|sound|volume|music|spotify))?{tail}"),
+        )
+        for action_name, pat in patterns:
+            if re.fullmatch(pat, low):
+                args: dict[str, Any] = {"action": action_name, "text": raw}
+                if target_app:
+                    args["target_app"] = target_app
+                return DetectedAction(
+                    action_type=ActionType.MEDIA_CONTROL,
+                    tool_name="media_control",
+                    tool_args=args,
+                    needs_copy_first=False,
+                    response_type="done",
+                    confidence=0.97,
+                    original_text=raw,
+                )
+        return None
+
     def detect(self, text: str, has_recent_clipboard_context: bool = False) -> DetectedAction:
         """
         Detect action from user input text.
@@ -1100,6 +1156,10 @@ class FastActionDetector:
                 confidence=0.98,
                 original_text=text,
             )
+
+        media_action = self._detect_media_playback_action(text)
+        if media_action is not None:
+            return media_action
 
         if self.PROJECT_LIFECYCLE_PATTERN.search(text):
             return DetectedAction(
