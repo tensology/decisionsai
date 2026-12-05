@@ -176,6 +176,10 @@ def mail_delete_request(text: str) -> bool:
 
 def intent_groups_for_text(text: str) -> list[str]:
     """Names of the intent groups a request belongs to (ordered, no duplicates)."""
+    from distr.core.agent.tool_intents import is_non_imperative_or_meta_utterance
+
+    if is_non_imperative_or_meta_utterance(text or "", include_hypotheticals=False):
+        return []
     qlow = (text or "").lower()
     groups: list[str] = []
     if DEVELOPMENT_GROUP.matches(qlow):

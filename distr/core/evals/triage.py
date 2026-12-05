@@ -81,6 +81,15 @@ def classify_orchestrator_lane(
     if not text:
         return LaneDecision(lane=LANE_CONVERSATION, reason="empty_input")
 
+    from distr.core.agent.tool_intents import is_non_imperative_or_meta_utterance
+
+    if is_non_imperative_or_meta_utterance(text, include_hypotheticals=False):
+        return LaneDecision(
+            lane=LANE_CONVERSATION,
+            reason="reflective_or_meta_utterance",
+            signals=("meta_conversation",),
+        )
+
     # 1. Direct microphone mode switch (including spoken filler & STT homophones)
     mode_req = requested_input_mode(text)
     if mode_req:
