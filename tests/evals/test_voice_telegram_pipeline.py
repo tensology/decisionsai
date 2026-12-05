@@ -208,3 +208,31 @@ def test_reply_context_accepts_natural_draft_confirmations_and_ignores_stale_tel
         "I said what was the previous problem? You said you couldn't send the email or what?",
     )
     assert "Continue with telegram" not in reason_3906
+
+
+def test_casual_conversational_sentences_with_tool_words_never_misfire():
+    detector = FastActionDetector()
+    tricky = [
+        "I hate when an app forces me to take a screenshot just to file a bug.",
+        "My friend told me to open Chrome and check my bank balance.",
+        "Sometimes I look at my screen for ten hours and my eyes hurt.",
+        "I wish I could move the mouse without getting wrist pain.",
+        "People always tell me to copy this and paste that into Notion.",
+        "Yesterday I tried to convert a pdf to docx and the formatting broke.",
+        "Honestly, I feel weird asking you to look at my screen.",
+        "I was telling Roland about how I save audio files in my downloads folder.",
+        "Do you know why Spotify keeps pausing when I switch headphones?",
+        "I never really understood what a screenshot analyzer actually does.",
+        "In my old job I had to run a script every morning before coffee.",
+        "One day I want to build a tool that can list files in my desktop folder.",
+        "Why is this not working in my head right now, I feel stuck emotionally.",
+        "What is wrong with this world today, honestly?",
+        "I thought about asking you to start recording my voice memos.",
+        "Usually I press escape when a dialog annoys me.",
+        "You know how people say hit enter and hope for the best?",
+        "My dad asked me to send him a screenshot of the voucher table.",
+        "I am wondering whether I should open Slack or just focus tonight.",
+        "Wait, why did my laptop refresh the page by itself?",
+    ]
+    misfires = [(s, detector.detect(s).tool_name) for s in tricky if detector.detect(s).tool_name]
+    assert misfires == []

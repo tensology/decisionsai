@@ -1431,9 +1431,20 @@ class FastActionDetector:
         # This ensures these commands are always detected, even if they contain conversational words
         cursor_ticket_pattern = re.compile(r'\b(can\s+you\s+)?tell\s+cursor\b', re.IGNORECASE)
         # Analysis patterns: "see my screen", "look at my screen", "analyze the screen"
-        screenshot_analysis_pattern = re.compile(r'\b(can\s+you\s+)?(see|look\s+at|analyze|check|examine)\b.*?(my\s+)?(screen|display|monitor|screens)\b', re.IGNORECASE)
+        # (never match first-person habit statements like "I look at my screen for hours")
+        screenshot_analysis_pattern = re.compile(
+            r'\b(can\s+you\s+)?(see|look\s+at|analyze|check|examine)\b.*?(my\s+)?(screen|display|monitor|screens)\b',
+            re.IGNORECASE,
+        )
+        first_person_screen_habit = re.compile(
+            r'\bi\s+(?:often\s+|sometimes\s+|usually\s+|always\s+)?(?:look\s+at|stare\s+at|see)\s+(?:my|the)\s+(?:screen|display|monitor)\b',
+            re.IGNORECASE,
+        )
         # Direct send patterns: "give me a screenshot", "send me a screenshot", "screenshot of screen 1"
-        screenshot_direct_pattern = re.compile(r'\b(give|send|show)\s+(me\s+)?a?\s*screenshot\b|\bscreenshot\s+(of\s+)?screen\s+\d+\b|\btake\s+a\s+(screenshot|picture)\b', re.IGNORECASE)
+        screenshot_direct_pattern = re.compile(
+            r'\b(give|send|show)\s+(me\s+)?a?\s*screenshot\b|\bscreenshot\s+(of\s+)?screen\s+\d+\b|(?<!me to )\btake\s+a\s+(screenshot|picture)\b',
+            re.IGNORECASE,
+        )
         # "why is this not working" / "what's wrong with this" / "why isn't this loading" — visual debugging
         screenshot_debug_pattern = re.compile(r'\b(why\s+is\s+(this|that|it)\s+not\s+working|what\'?s?\s+wrong\s+with\s+(this|that|it)|why\s+isn\'?t\s+(this|that|it)\s+loading)\b', re.IGNORECASE)
         # "what do you see", "what's on the screen", "describe the screen"
@@ -1470,7 +1481,7 @@ class FastActionDetector:
             # Direct screenshot request — execute immediately even when extra context follows.
             logger.info(f"FastActionDetector: Detected DIRECT screenshot command: '{text}'")
             return self._screenshot_fast_action(text)
-        elif screenshot_analysis_pattern.search(text):
+        elif screenshot_analysis_pattern.search(text) and not first_person_screen_habit.search(text):
             # This is a screenshot analysis command - skip conversational/context checks and go straight to pattern matching
             logger.debug(f"FastActionDetector: Detected screenshot analysis command, skipping conversational/context checks")
         elif screenshot_debug_pattern.search(text):
