@@ -51,7 +51,8 @@ class ActionType(Enum):
     WINDOW_MOVE_TO_SCREEN = "window_move_to_screen"  # Move app/window to display by index
     MOUSE_ACTION = "mouse_action"             # Mouse click/scroll
     KEYBOARD_SHORTCUT = "keyboard_shortcut"    # Keyboard shortcuts
-    MEDIA_CONTROL = "media_control"            # Media playback control
+    MEDIA_CONTROL = "media_control"            # Media playback & volume control
+    MACHINE_CONTROL = "machine_control"        # Mac brightness, dark mode, battery, lock/sleep, Wi-Fi
     CARET_MOVEMENT = "caret_movement"          # Cursor/caret movement
     SPECIAL_KEY = "special_key"                # Special key presses
     FUNCTION_KEY = "function_key"              # Function key presses (F1-F12)
@@ -1076,9 +1077,9 @@ class FastActionDetector:
     
     @staticmethod
     def _detect_media_playback_action(text: str) -> Optional[DetectedAction]:
-        """Recognize natural spoken/typed Spotify & music playback controls."""
+        """Recognize natural spoken/typed Spotify, Apple Music, and volume controls."""
         raw = " ".join(str(text or "").split())
-        if not raw or len(raw) > 120:
+        if not raw or len(raw) > 140:
             return None
         low = raw.lower()
         # Never hijack workflow/recording/action/code commands
@@ -1092,9 +1093,125 @@ class FastActionDetector:
         filler = r"(?:(?:okay|ok|hey|oracle|so|well|please|uh|um|it'?s\s+not\s+playing|that'?s\s+not\s+playing)[,.!?]*\s+)*"
         req = r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
         music_obj = r"(?:(?:the|my|some)\s+)?(?:spotify|apple\s+music|music|song|track|audio|playback)"
-        tail = r"(?:\s+(?:on\s+)?(?:spotify|apple\s+music))?(?:\s+(?:now|please|for\s+me))*[.!?]*$"
+        tail = r"(?:\s+(?:on\s+)?(?:my\s+)?(?:mac|macbook|computer|machine|laptop|spotify|apple\s+music))?(?:\s+(?:now|please|for\s+me))*[.!?]*$"
+
+        # 1. Exact / max / min / half volume commands (system, Spotify, Apple Music, or agent voice)
+        has_volume_word = bool(
+            re.search(r"\b(?:volume|sound|audio|loud(?:er|ness|est)?|quiet(?:er)?|softer|mute|unmute|spotify|apple\s+music|music)\b", low)
+        )
+        if has_volume_word:
+            from distr.core.agent.tools.media.media_control import _extract_volume_level, _extract_volume_target
+
+            vol_target = _extract_volume_target("", target_app, raw)
+            # "What's my volume?" / "Check the volume"
+            if re.search(rf"^{filler}{req}(?:what(?:'s|\s+is)\s+(?:the\s+|my\s+)?(?:current\s+)?(?:mac\s+|machine\s+|computer\s+|spotify\s+|music\s+)?volume(?:\s+at)?|check\s+(?:the\s+|my\s+)?volume){tail}", low):
+                return DetectedAction(
+                    action_type=ActionType.MEDIA_CONTROL,
+                    tool_name="media_control",
+                    tool_args={"action": "get_volume", "text": raw, **({"volume_target": vol_target} if vol_target != "music_auto" else {})},
+                    needs_copy_first=False,
+                    response_type="done",
+                    confidence=0.97,
+                    original_text=raw,
+                )
+
+            # "Unmute ..." vs "Mute ..."
+            if re.fullmatch(rf"^{filler}{req}unmute(?:\s+(?:the\s+|my\s+)?(?:mac|macbook|computer|machine|system|audio|sound|volume|music|spotify|apple\s+music))?{tail}", low):
+                args: dict[str, Any] = {"action": "unmute", "text": raw}
+                if vol_target != "music_auto":
+                    args["volume_target"] = vol_target
+                return DetectedAction(
+                    action_type=ActionType.MEDIA_CONTROL,
+                    tool_name="media_control",
+                    tool_args=args,
+                    needs_copy_first=False,
+                    response_type="done",
+                    confidence=0.98,
+                    original_text=raw,
+                )
+            if re.fullmatch(rf"^{filler}{req}mute(?:\s+(?:the\s+|my\s+)?(?:mac|macbook|computer|machine|system|audio|sound|volume|music|spotify|apple\s+music))?{tail}", low):
+                args = {"action": "mute", "text": raw}
+                if vol_target != "music_auto":
+                    args["volume_target"] = vol_target
+                return DetectedAction(
+                    action_type=ActionType.MEDIA_CONTROL,
+                    tool_name="media_control",
+                    tool_args=args,
+                    needs_copy_first=False,
+                    response_type="done",
+                    confidence=0.98,
+                    original_text=raw,
+                )
+
+            # Explicit volume level / max / min / half (e.g., "Can you make the volume max out?",
+            # "Can you increase the volume so that it's max on my Mac?", "Set Spotify volume to 40%",
+            # "Turn the music down to 30%", "Max out the volume", "Half volume")
+            level = _extract_volume_level(low)
+            if level is not None and re.search(
+                r"\b(?:volume|sound|audio|music|spotify|apple\s+music|loudest)\b",
+                low,
+            ):
+                if re.search(
+                    r"\b(?:set|make|turn|put|crank|increase|raise|boost|lower|decrease|drop|bring|max|maximum|full|half|min|minimum|volume)\b",
+                    low,
+                ):
+                    args = {"action": "set_volume", "level": level, "text": raw}
+                    if vol_target != "music_auto":
+                        args["volume_target"] = vol_target
+                    if target_app:
+                        args["target_app"] = target_app
+                    return DetectedAction(
+                        action_type=ActionType.MEDIA_CONTROL,
+                        tool_name="media_control",
+                        tool_args=args,
+                        needs_copy_first=False,
+                        response_type="done",
+                        confidence=0.98,
+                        original_text=raw,
+                    )
+
+            # Relative volume up/down with Mac / computer / machine / music / Spotify
+            vol_subject = r"(?:(?:the|my|your)\s+)?(?:(?:mac|macbook|computer|machine|laptop|system|spotify|apple\s+music|music|voice|speech)\s+)?(?:volume|sound|audio|music|spotify|apple\s+music|it)"
+            if re.fullmatch(
+                rf"^{filler}{req}(?:(?:turn|crank|bump|put)\s+{vol_subject}\s+up|(?:turn|bump)\s+up\s+{vol_subject}|(?:increase|raise|boost)\s+{vol_subject}|make\s+(?:the\s+|my\s+)?(?:volume|music|spotify|sound|it)\s+louder|volume\s+up|louder){tail}",
+                low,
+            ):
+                args = {"action": "volume_up", "text": raw}
+                if vol_target != "music_auto":
+                    args["volume_target"] = vol_target
+                if target_app:
+                    args["target_app"] = target_app
+                return DetectedAction(
+                    action_type=ActionType.MEDIA_CONTROL,
+                    tool_name="media_control",
+                    tool_args=args,
+                    needs_copy_first=False,
+                    response_type="done",
+                    confidence=0.97,
+                    original_text=raw,
+                )
+            if re.fullmatch(
+                rf"^{filler}{req}(?:(?:turn|drop|bring|put)\s+{vol_subject}\s+down|(?:turn|bring)\s+down\s+{vol_subject}|(?:decrease|lower|reduce)\s+{vol_subject}|make\s+(?:the\s+|my\s+)?(?:volume|music|spotify|sound|it)\s+(?:quieter|softer|lower)|volume\s+down|quieter|softer){tail}",
+                low,
+            ):
+                args = {"action": "volume_down", "text": raw}
+                if vol_target != "music_auto":
+                    args["volume_target"] = vol_target
+                if target_app:
+                    args["target_app"] = target_app
+                return DetectedAction(
+                    action_type=ActionType.MEDIA_CONTROL,
+                    tool_name="media_control",
+                    tool_args=args,
+                    needs_copy_first=False,
+                    response_type="done",
+                    confidence=0.97,
+                    original_text=raw,
+                )
 
         patterns: tuple[tuple[str, str], ...] = (
+            # "What song is playing?" / "What's playing on Spotify?"
+            ("now_playing", rf"^{filler}{req}(?:what(?:'s|\s+is)\s+(?:currently\s+)?playing|what\s+(?:song|track)\s+is\s+(?:this|playing)){tail}"),
             # "Can you pause the music?", "Pause Spotify", "Pause"
             ("pause", rf"^{filler}{req}(?:pause(?:\s*,\s*pause)*)(?:\s+{music_obj})?{tail}"),
             # "Stop the music", "Stop Spotify", "Turn off Spotify", "Stop playing music"
@@ -1107,16 +1224,10 @@ class FastActionDetector:
             ("next_track", rf"^{filler}{req}(?:(?:next|skip)(?:\s+(?:this|the))?\s+(?:song|track)|skip\s+(?:this|it)|next\s+on\s+spotify){tail}"),
             # "Previous song", "Last track", "Go back a song"
             ("previous_track", rf"^{filler}{req}(?:(?:previous|last)\s+(?:song|track)|go\s+back\s+(?:a\s+)?(?:song|track)){tail}"),
-            # "Turn the volume up", "Volume up", "Turn it up", "Louder"
-            ("volume_up", rf"^{filler}{req}(?:turn\s+(?:the\s+)?(?:volume|music|spotify|it)\s+up|volume\s+up|louder){tail}"),
-            # "Turn the volume down", "Volume down", "Turn it down", "Quieter"
-            ("volume_down", rf"^{filler}{req}(?:turn\s+(?:the\s+)?(?:volume|music|spotify|it)\s+down|volume\s+down|quieter){tail}"),
-            # "Mute", "Mute the audio", "Unmute"
-            ("mute", rf"^{filler}{req}(?:un)?mute(?:\s+(?:the\s+)?(?:audio|sound|volume|music|spotify))?{tail}"),
         )
         for action_name, pat in patterns:
             if re.fullmatch(pat, low):
-                args: dict[str, Any] = {"action": action_name, "text": raw}
+                args = {"action": action_name, "text": raw}
                 if target_app:
                     args["target_app"] = target_app
                 return DetectedAction(
@@ -1128,6 +1239,75 @@ class FastActionDetector:
                     confidence=0.97,
                     original_text=raw,
                 )
+        return None
+
+    @staticmethod
+    def _detect_machine_control_action(text: str) -> Optional[DetectedAction]:
+        """Recognize clear Mac hardware/OS commands (brightness, dark mode, battery, disk, lock/sleep)."""
+        raw = " ".join(str(text or "").split())
+        if not raw or len(raw) > 120:
+            return None
+        low = raw.lower()
+        if re.search(r"\b(?:workflow|ticket|thread|git|code|repo|website|web\s*ui|css|theme\s+file)\b", low):
+            return None
+
+        filler = r"(?:(?:okay|ok|hey|oracle|please)[,.!?]*\s+)*"
+        req = r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+        tail = r"(?:\s+(?:on\s+)?(?:my\s+)?(?:mac|macbook|computer|machine|laptop))?(?:\s+(?:now|please|for\s+me))*[.!?]*$"
+
+        from distr.core.agent.tools.system.machine_control import _extract_level
+
+        # Brightness
+        if re.search(r"\b(?:brightness|dim\s+the\s+screen|brighten\s+the\s+screen|screen\s+(?:brighter|dimmer))\b", low):
+            if re.search(r"\b(?:what(?:'s|\s+is)|check|current)\b", low):
+                act, lvl = "get_brightness", None
+            else:
+                lvl = _extract_level(low)
+                if lvl is not None:
+                    act = "set_brightness"
+                elif re.search(r"\b(?:down|dim|dimmer|darker|lower|decrease)\b", low):
+                    act = "brightness_down"
+                else:
+                    act = "brightness_up"
+            args: dict[str, Any] = {"action": act, "text": raw}
+            if lvl is not None:
+                args["level"] = lvl
+            return DetectedAction(
+                action_type=ActionType.MACHINE_CONTROL,
+                tool_name="machine_control",
+                tool_args=args,
+                needs_copy_first=False,
+                response_type="done",
+                confidence=0.96,
+                original_text=raw,
+            )
+
+        # Dark / Light mode
+        if re.fullmatch(rf"^{filler}{req}(?:turn\s+on|enable|switch\s+to)\s+dark\s+mode{tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "dark_mode_on", "text": raw}, False, "done", 0.97, raw)
+        if re.fullmatch(rf"^{filler}{req}(?:(?:turn\s+off|disable)\s+dark\s+mode|(?:turn\s+on|enable|switch\s+to)\s+light\s+mode){tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "dark_mode_off", "text": raw}, False, "done", 0.97, raw)
+        if re.fullmatch(rf"^{filler}{req}toggle\s+dark\s+mode{tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "dark_mode_toggle", "text": raw}, False, "done", 0.97, raw)
+
+        # Battery / disk space
+        if re.fullmatch(rf"^{filler}{req}(?:what(?:'s|\s+is)\s+(?:my\s+|the\s+)?battery(?:\s+(?:at|level|percentage|status))?|how\s+much\s+battery(?:\s+do\s+i\s+have(?:\s+left)?)?|check\s+(?:my\s+|the\s+)?battery){tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "battery", "text": raw}, False, "done", 0.96, raw)
+        if re.fullmatch(rf"^{filler}{req}(?:how\s+much\s+(?:disk\s+space|storage|free\s+space)(?:\s+(?:do\s+i\s+have(?:\s+left)?|is\s+left))?|check\s+(?:my\s+)?(?:disk\s+space|storage)){tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "disk_space", "text": raw}, False, "done", 0.95, raw)
+        if re.fullmatch(rf"^{filler}{req}(?:check\s+(?:my\s+)?(?:wi-?fi)|is\s+(?:my\s+)?wi-?fi\s+on){tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "wifi_status", "text": raw}, False, "done", 0.95, raw)
+        if re.fullmatch(rf"^{filler}{req}(?:turn\s+on|enable)\s+(?:my\s+)?wi-?fi{tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "wifi_on", "text": raw}, False, "done", 0.96, raw)
+        if re.fullmatch(rf"^{filler}{req}(?:turn\s+off|disable)\s+(?:my\s+)?wi-?fi{tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "wifi_off", "text": raw}, False, "done", 0.96, raw)
+
+        # Lock screen / Sleep display
+        if re.fullmatch(rf"^{filler}{req}lock\s+(?:my\s+|the\s+)?(?:screen|mac|macbook|computer|machine){tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "lock_screen", "text": raw}, False, "done", 0.97, raw)
+        if re.fullmatch(rf"^{filler}{req}(?:put\s+(?:the\s+|my\s+)?(?:display|screen)\s+to\s+sleep|sleep\s+(?:the\s+|my\s+)?(?:display|screen)|turn\s+off\s+(?:the\s+|my\s+)?(?:display|screen)){tail}", low):
+            return DetectedAction(ActionType.MACHINE_CONTROL, "machine_control", {"action": "sleep_display", "text": raw}, False, "done", 0.96, raw)
+
         return None
 
     def detect(self, text: str, has_recent_clipboard_context: bool = False) -> DetectedAction:
@@ -1160,6 +1340,10 @@ class FastActionDetector:
         media_action = self._detect_media_playback_action(text)
         if media_action is not None:
             return media_action
+
+        machine_action = self._detect_machine_control_action(text)
+        if machine_action is not None:
+            return machine_action
 
         if self.PROJECT_LIFECYCLE_PATTERN.search(text):
             return DetectedAction(

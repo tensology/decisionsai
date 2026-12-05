@@ -92,6 +92,7 @@ def _get_tool_definitions(
         ("OracleControlTool", dict(chat_manager=chat_manager, event_queue=event_queue)),
         ("ModeControlTool", dict(chat_manager=chat_manager, event_queue=event_queue)),
         ("ShortcutTool", dict(chat_manager=chat_manager)),
+        ("WindowManagementTool", {}),
         # Text Editing
         ("TextEditingTool", dict(chat_manager=chat_manager)),
         # Caret Movement
@@ -202,8 +203,11 @@ def _get_tool_definitions(
         ("LayaSubmissionStatusTool", {}),
         # Document Extractor
         ("DocumentExtractorTool", {}),
-        # System Information
+        # System Information & Machine Controls
         ("SystemInfoTool", dict(chat_manager=chat_manager)),
+        ("MachineControlTool", {}),
+        ("AvatarSizeTool", dict(chat_manager=chat_manager, event_queue=event_queue)),
+        ("VoicePlayerTool", dict(chat_manager=chat_manager, event_queue=event_queue)),
         ("BenchmarkModelsTool", {}),
         ("ManageModelPolicyTool", {}),
         ("OrchestratorQualificationTool", {}),
@@ -579,6 +583,7 @@ TOOL_REGISTRY = {
     "TensologyWorkspaceTool":  ("integrations.tensology_workspace", "TensologyWorkspaceTool"),
     # system/
     "SystemInfoTool":          ("system.system_info", "SystemInfoTool"),
+    "MachineControlTool":      ("system.machine_control", "MachineControlTool"),
     "BenchmarkModelsTool":     ("system.benchmark_models", "BenchmarkModelsTool"),
     "ManageModelPolicyTool":   ("system.manage_model_policy", "ManageModelPolicyTool"),
     "OrchestratorQualificationTool": ("system.orchestrator_qualification", "OrchestratorQualificationTool"),
@@ -679,7 +684,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "ReworkClipboardTool": "Rewrite and improve the selected text or clipboard contents using an LLM and paste the result back.",
     "SummarizeClipboardTool": "Summarize the selected text or clipboard contents using an LLM and optionally paste or read the summary.",
     # media/
-    "MediaControlTool": "Control media playback: play, pause, stop, next track, previous track, skip song, adjust volume up or down, mute, unmute, or refresh the browser page.",
+    "MediaControlTool": "Control media playback and audio volume: play, pause, stop, next track, previous track, what is playing, set exact or max Mac system volume or Spotify/Apple Music volume (0-100%), turn volume up or down, mute, unmute, check volume, or refresh a browser page.",
     "SaveAudioTool": "Convert selected text or clipboard contents to speech and save the audio as a WAV file on the desktop.",
     "AudioTranscriberTool": "Transcribe audio files like MP3, M4A, or WAV to text using AssemblyAI or Whisper.",
     "VideoTranscriberTool": "Extract audio from a video file and transcribe it to text with speaker diarization support.",
@@ -748,7 +753,10 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "ShowMermaidDiagramTool": "Open the Mermaid diagram viewer. With mermaid_code: render that diagram. With empty mermaid_code: open the viewer (last diagram or blank editor). Use open_page page='diagram viewer' when the user only asks to open the viewer.",
     "YtdlpDownloadTool": "Download YouTube or video URLs with yt-dlp and open Download Manager for live progress, speed, and ETA. Use when user asks to download videos or save YouTube links.",
     # system/
-    "SystemInfoTool": "Retrieve system information such as OS version, CPU, memory, disk usage, and running processes.",
+    "SystemInfoTool": "Retrieve DecisionsAI configuration: active LLM providers and models, TTS voice, STT engine, audio devices, and listening mode.",
+    "MachineControlTool": "Control and check the local Mac/machine: screen brightness (up, down, exact percent, max), dark mode or light mode, battery level, CPU, memory, disk space, Wi-Fi on/off/status, lock screen, sleep display, and macOS System Settings panes.",
+    "AvatarSizeTool": "Resize the Oracle avatar on the desktop (bigger, smaller, or exact pixel size).",
+    "VoicePlayerTool": "Turn the speaking voice player pill on or off, resize it, or lock/unlock its proportion to the avatar.",
     "BenchmarkModelsTool": "Answer questions about the latest and best AI models using the curated multi-source benchmark cache, including rankings, pricing, latency, speed, and context window.",
     "ManageModelPolicyTool": "Preview or apply editable global and per-workflow provider/model routing, including Auto live-catalog selection and pinned step assignments.",
     "OrchestratorQualificationTool": "Report orchestrator production readiness, autonomy evidence, acceptance scenarios, and capability-specific provider/model certification.",
