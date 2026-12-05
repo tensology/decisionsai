@@ -55,12 +55,184 @@
                     <footer class="visual-plan-footer skills-browser-footer"><span id="skills-browser-count" aria-live="polite">0 selected</span><button type="button" data-skills-browser-close>Cancel</button><button type="button" id="skills-browser-add" disabled>Add</button></footer>
                 </dialog>
                 <dialog class="visual-plan-dialog" id="visual-plan-dialog" aria-labelledby="visual-plan-title">
-                    <header class="skills-browser-head"><div><h2 id="visual-plan-title">Visual plan</h2><p>Sketch pages, flows or an end-of-day summary. Done attaches it to the prompt as an image.</p></div><button type="button" class="dialog-close" data-visual-plan-close aria-label="Close visual plan">&times;</button></header>
-                    <div class="visual-plan-toolbar" role="toolbar" aria-label="Drawing tools">
-                        <button type="button" data-vp-tool="pen" aria-pressed="true">Pen</button><button type="button" data-vp-tool="rect" aria-pressed="false">Rectangle</button><button type="button" data-vp-tool="frame" aria-pressed="false">Page frame</button><button type="button" data-vp-tool="text" aria-pressed="false">Text</button><button type="button" data-vp-tool="eraser" aria-pressed="false">Eraser</button>
-                        <span class="visual-plan-sep" aria-hidden="true"></span><button type="button" data-vp-undo>Undo</button><button type="button" data-vp-clear>Clear</button>
+                    <header class="skills-browser-head vp-header">
+                        <div>
+                            <h2 id="visual-plan-title">Visual plan</h2>
+                            <p>Sketch, annotate screenshots, manage layers, export PNG/PSD, or attach directly to the prompt.</p>
+                        </div>
+                        <div class="vp-header-actions">
+                            <button type="button" class="vp-layers-toggle-btn" id="vp-layers-toggle" title="Toggle layers panel" aria-label="Toggle layers panel">Layers</button>
+                            <button type="button" class="dialog-close" data-visual-plan-close aria-label="Close visual plan">&times;</button>
+                        </div>
+                    </header>
+
+                    <div class="vp-options-bar visual-plan-toolbar" role="toolbar" aria-label="Tool properties">
+                        <label class="vp-opt-group" data-vp-opt="pen,eraser,rect,arrow,frame">
+                            <span>Size</span>
+                            <input type="range" id="vp-size" min="1" max="36" value="3" aria-label="Stroke size">
+                            <span class="vp-opt-val" id="vp-size-val">3px</span>
+                        </label>
+                        <label class="vp-opt-group" data-vp-opt="pen,rect,arrow,frame,text">
+                            <span>Opacity</span>
+                            <input type="range" id="vp-opacity" min="10" max="100" value="100" aria-label="Tool opacity">
+                            <span class="vp-opt-val" id="vp-opacity-val">100%</span>
+                        </label>
+                        <label class="vp-opt-group hidden" data-vp-opt="rect">
+                            <span>Shape</span>
+                            <select id="vp-shape-variant" aria-label="Shape type">
+                                <option value="rect">Rectangle</option>
+                                <option value="rounded">Rounded</option>
+                                <option value="ellipse">Circle / Ellipse</option>
+                            </select>
+                        </label>
+                        <label class="vp-opt-check hidden" data-vp-opt="rect,frame">
+                            <input type="checkbox" id="vp-shape-fill">
+                            <span>Fill</span>
+                        </label>
+                        <label class="vp-opt-group hidden" data-vp-opt="text">
+                            <span>Font</span>
+                            <select id="vp-font-family" aria-label="Font family">
+                                <option value="sans">Inter (Sans)</option>
+                                <option value="rounded">Quicksand</option>
+                                <option value="serif">Georgia (Serif)</option>
+                                <option value="mono">JetBrains Mono</option>
+                                <option value="display">Impact (Display)</option>
+                            </select>
+                        </label>
+                        <label class="vp-opt-group hidden" data-vp-opt="text">
+                            <span>Size</span>
+                            <input type="number" id="vp-font-size" min="10" max="96" value="22" class="vp-num-input" aria-label="Font size">
+                        </label>
+                        <button type="button" id="vp-font-bold" class="vp-mini-btn hidden" data-vp-opt="text" aria-pressed="false" title="Bold text"><strong>B</strong></button>
+
+                        <span class="visual-plan-sep" aria-hidden="true"></span>
+                        <label class="vp-opt-group" data-vp-opt="all">
+                            <span>Canvas</span>
+                            <select id="vp-canvas-preset" aria-label="Canvas size preset">
+                                <option value="1200x720" selected>1200×720</option>
+                                <option value="1440x900">1440×900</option>
+                                <option value="960x560">960×560</option>
+                                <option value="390x844">390×844 Mobile</option>
+                                <option value="custom">Custom</option>
+                            </select>
+                            <input type="number" id="vp-canvas-w" min="240" max="2400" value="1200" class="vp-num-input vp-dim-input" aria-label="Canvas width">
+                            <span class="vp-dim-x" aria-hidden="true">×</span>
+                            <input type="number" id="vp-canvas-h" min="240" max="1800" value="720" class="vp-num-input vp-dim-input" aria-label="Canvas height">
+                            <button type="button" id="vp-canvas-apply" class="vp-mini-btn">Resize</button>
+                        </label>
+
+                        <span class="visual-plan-sep" aria-hidden="true"></span>
+                        <div class="vp-zoom-group" data-vp-opt="all">
+                            <button type="button" id="vp-zoom-out" class="vp-mini-btn" aria-label="Zoom out" title="Zoom out">−</button>
+                            <button type="button" id="vp-zoom-fit" class="vp-mini-btn" title="Reset zoom"><span id="vp-zoom-label">100%</span></button>
+                            <button type="button" id="vp-zoom-in" class="vp-mini-btn" aria-label="Zoom in" title="Zoom in">+</button>
+                        </div>
+                        <button type="button" class="vp-mini-btn vp-clear-btn" data-vp-clear title="Clear active layer">Clear</button>
                     </div>
-                    <canvas id="visual-plan-canvas" width="1200" height="720" aria-label="Drawing canvas"></canvas>
-                    <footer class="visual-plan-footer"><button type="button" data-visual-plan-close>Cancel</button><button type="button" id="visual-plan-done">Done, attach image</button></footer>
+
+                    <div class="vp-workspace">
+                        <!-- Photoshop-style left vertical icon tool rail (draggable via top grip; double-click grip to re-dock) -->
+                        <aside class="vp-tool-rail" id="vp-tool-rail" role="toolbar" aria-orientation="vertical" aria-label="Drawing tools">
+                            <div class="vp-rail-grip" id="vp-rail-grip" title="Drag to float tool panel, double-click to dock"><span></span><span></span></div>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="move" aria-pressed="false" title="Move / Select & Resize (V)" aria-label="Move tool">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v16M2 10h16M10 2l-2.5 2.5M10 2l2.5 2.5M10 18l-2.5-2.5M10 18l2.5-2.5M2 10l2.5-2.5M2 10l2.5 2.5M18 10l-2.5-2.5M18 10l-2.5 2.5"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="marquee" aria-pressed="false" title="Rectangular Marquee (M)" aria-label="Marquee selection">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="11" rx="1" stroke-dasharray="3 2"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="pen" aria-pressed="true" title="Brush / Pen (B)" aria-label="Brush tool">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14.8 3.2a2.1 2.1 0 0 1 2 3.5l-7.2 7.2-3.4.9.9-3.4 7.7-8.2z"/><path d="M5.2 15.2c-1 .4-1.8 1.3-2.2 2.3 1.4.2 2.9-.3 3.7-1.2"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="eraser" aria-pressed="false" title="Eraser (E)" aria-label="Eraser tool">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.5 16.5h8M4.2 12.2l6.6-6.6a1.8 1.8 0 0 1 2.5 0l3.1 3.1a1.8 1.8 0 0 1 0 2.5l-5.3 5.3H7.4l-3.2-3.2a.8.8 0 0 1 0-1.1z"/><path d="M8.5 7.9l4.6 4.6"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="arrow" aria-pressed="false" title="Arrow / Line (L)" aria-label="Arrow tool">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16L16 4M16 4h-5.5M16 4v5.5"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="rect" aria-pressed="false" title="Shapes: Rectangle / Rounded / Circle (U)" aria-label="Shape tool">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="11" rx="1.5"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="frame" aria-pressed="false" title="Page Frame Wireframe (F)" aria-label="Page frame tool">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M2.5 7.5h15"/><circle cx="5.2" cy="5.5" r=".7" fill="currentColor"/><circle cx="7.4" cy="5.5" r=".7" fill="currentColor"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="text" aria-pressed="false" title="Text Tool (T)" aria-label="Text tool">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 5h11M10 5v11.5M7.5 16.5h5"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="fill" aria-pressed="false" title="Paint Bucket Fill (G)" aria-label="Fill tool">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 11.2L10.2 5.5l4.8 4.8-5.7 5.7a1.6 1.6 0 0 1-2.3 0l-2.5-2.5a1.6 1.6 0 0 1 0-2.3z"/><path d="M8 4l3 3"/><path d="M16.2 13.4c.9 1.2 1.3 2 1.3 2.7a1.5 1.5 0 1 1-3 0c0-.7.4-1.5 1.3-2.7z" fill="currentColor"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="eyedropper" aria-pressed="false" title="Eyedropper Color Picker (I)" aria-label="Eyedropper tool">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.8 4.2a2.1 2.1 0 0 1 3 3l-1.7 1.7-3-3 1.7-1.7z"/><path d="M11.6 6.4L5 13v3h3l6.6-6.6"/></svg>
+                            </button>
+                            <button type="button" class="vp-tool-btn" data-vp-tool="image" aria-pressed="false" title="Place Image / Screenshot (or Cmd+V paste)" aria-label="Import image">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.8"/><circle cx="7.2" cy="8" r="1.2"/><path d="M3.5 14l4-3.8 2.8 2.6 2.6-2.4 3.6 3.6"/></svg>
+                            </button>
+
+                            <div class="vp-rail-spacer"></div>
+                            <div class="vp-swatch-deck" title="Foreground & Background colors (X swap, D reset)">
+                                <div class="vp-swatch-mini-actions">
+                                    <button type="button" id="vp-reset-colors" class="vp-swatch-mini-btn" title="Default colors (D)" aria-label="Reset default colors">
+                                        <svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1.5" y="1.5" width="6.5" height="6.5" fill="#1b2140" stroke="#94a3b8"/><rect x="5.5" y="5.5" width="6.5" height="6.5" fill="#ffffff" stroke="#94a3b8"/></svg>
+                                    </button>
+                                    <button type="button" id="vp-swap-colors" class="vp-swatch-mini-btn" title="Swap Foreground & Background (X)" aria-label="Swap foreground and background colors">
+                                        <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 4.5h6.5M7.5 2.5L9.5 4.5 7.5 6.5M11 9.5H4.5M6.5 7.5L4.5 9.5 6.5 11.5"/></svg>
+                                    </button>
+                                </div>
+                                <div class="vp-swatch-stack">
+                                    <button type="button" id="vp-bg-swatch" class="vp-swatch vp-swatch-bg" title="Background color" aria-label="Choose background color"></button>
+                                    <button type="button" id="vp-fg-swatch" class="vp-swatch vp-swatch-fg" title="Foreground color" aria-label="Choose foreground color"></button>
+                                    <input type="color" id="vp-fg-picker" class="vp-hidden-input" value="#1b2140" aria-label="Foreground color picker">
+                                    <input type="color" id="vp-bg-picker" class="vp-hidden-input" value="#ffffff" aria-label="Background color picker">
+                                </div>
+                            </div>
+                            <input type="file" id="vp-image-input" class="vp-hidden-input" accept="image/*">
+                        </aside>
+
+                        <!-- Center canvas stage with floating Undo/Redo on top-right inside canvas area -->
+                        <div class="vp-stage" id="vp-stage">
+                            <div class="vp-canvas-history" role="group" aria-label="History">
+                                <button type="button" class="vp-history-btn" data-vp-undo title="Undo (Cmd+Z)" aria-label="Undo">
+                                    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 5.5L3 9l3.5 3.5M3.5 9h7a4 4 0 0 1 0 8H8"/></svg>
+                                </button>
+                                <button type="button" class="vp-history-btn" data-vp-redo title="Redo (Cmd+Shift+Z)" aria-label="Redo">
+                                    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M11.5 5.5L15 9l-3.5 3.5M14.5 9h-7a4 4 0 0 0 0 8H10"/></svg>
+                                </button>
+                            </div>
+                            <canvas id="visual-plan-canvas" width="1200" height="720" aria-label="Drawing canvas"></canvas>
+                            <textarea id="vp-inline-text" class="vp-inline-text hidden" rows="1" placeholder="Type text, Enter to place..."></textarea>
+                        </div>
+
+                        <!-- Right-hand Photoshop-style Layers panel -->
+                        <aside class="vp-layers-panel" aria-label="Layers">
+                            <div class="vp-layers-head">
+                                <span>Layers</span>
+                                <div class="vp-layers-btns">
+                                    <button type="button" id="vp-layer-add" title="New layer" aria-label="Add layer">+</button>
+                                    <button type="button" id="vp-layer-dup" title="Duplicate layer" aria-label="Duplicate layer">⧉</button>
+                                    <button type="button" id="vp-layer-up" title="Move layer up" aria-label="Move layer up">↑</button>
+                                    <button type="button" id="vp-layer-down" title="Move layer down" aria-label="Move layer down">↓</button>
+                                    <button type="button" id="vp-layer-del" title="Delete layer" aria-label="Delete layer">×</button>
+                                </div>
+                            </div>
+                            <label class="vp-layer-opacity-row">
+                                <span>Opacity</span>
+                                <input type="range" id="vp-layer-opacity" min="0" max="100" value="100" aria-label="Active layer opacity">
+                                <span id="vp-layer-opacity-val">100%</span>
+                            </label>
+                            <div class="vp-layers-list" id="vp-layers-list"></div>
+                            <div class="vp-layers-hint">Tip: Paste screenshots with Cmd+V. Double-click a layer to rename.</div>
+                        </aside>
+                    </div>
+
+                    <footer class="visual-plan-footer">
+                        <div class="vp-footer-left">
+                            <button type="button" id="vp-export-png" title="Download flattened PNG image">Save PNG</button>
+                            <button type="button" id="vp-export-psd" title="Export multi-layer Adobe Photoshop (.psd) file">Export PSD</button>
+                        </div>
+                        <div class="vp-footer-right">
+                            <button type="button" data-visual-plan-close>Cancel</button>
+                            <button type="button" id="visual-plan-done">Done, attach image</button>
+                        </div>
+                    </footer>
                 </dialog>
             </div>

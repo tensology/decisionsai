@@ -2,6 +2,7 @@ import { encodedVariant, displayModelName, shortModelName } from '../../../share
 import { providerLabel as lookupProviderLabel, catalogModels as lookupCatalogModels } from '../../shared/models.js';
 import { harnessLabel as displayHarnessLabel, loadInstalledHarnesses } from '../../../shared/harnesses.js?v=20261022-harnesssrc';
 import { createSubmissionQueue } from './queue.js?v=20261112-queued-scope';
+import { createVisualPlanEditor } from './visual-plan-editor.js?v=20261205-ps1';
 // Owns threads composer rendering, interactions, and private view state.
 export function createThreadsComposer({ context, actions, el, token }) {
     const HARNESS_OPTIONS = [
@@ -1704,121 +1705,22 @@ export function createThreadsComposer({ context, actions, el, token }) {
         el('composer-skill-search').focus();
     }
 
-    // Visual plan sketch pad: draw, then attach the PNG through uploadFiles (origin 'visual-plan').
-    const visualPlan = { tool: 'pen', ops: [], current: null };
-    function drawVisualPlan() {
-        const canvas = el('visual-plan-canvas');
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        [...visualPlan.ops, ...(visualPlan.current ? [visualPlan.current] : [])].forEach((op) => {
-            if (op.type === 'pen' || op.type === 'eraser') {
-                ctx.strokeStyle = op.type === 'eraser' ? '#ffffff' : '#1b2140';
-                ctx.lineWidth = op.type === 'eraser' ? 22 : 3;
-                ctx.beginPath();
-                op.points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-                ctx.stroke();
-            } else if (op.type === 'rect' || op.type === 'frame') {
-                const x = Math.min(op.x, op.x2), y = Math.min(op.y, op.y2), w = Math.abs(op.x2 - op.x), h = Math.abs(op.y2 - op.y);
-                ctx.strokeStyle = op.type === 'frame' ? '#f97316' : '#1b2140';
-                ctx.lineWidth = op.type === 'frame' ? 3 : 2;
-                ctx.strokeRect(x, y, w, h);
-                if (op.type === 'frame') {
-                    ctx.fillStyle = 'rgba(249,115,22,.12)';
-                    ctx.fillRect(x, y, w, 26);
-                    ctx.fillStyle = '#c2410c';
-                    ctx.font = '600 14px -apple-system, sans-serif';
-                    ctx.fillText(op.label || 'Page', x + 8, y + 18);
-                }
-            } else if (op.type === 'text') {
-                ctx.fillStyle = '#1b2140';
-                ctx.font = '18px -apple-system, sans-serif';
-                ctx.fillText(op.text, op.x, op.y);
-            }
-        });
-    }
-
-    function visualPlanPoint(event) {
-        const canvas = el('visual-plan-canvas');
-        const rect = canvas.getBoundingClientRect();
-        return [((event.clientX - rect.left) * canvas.width) / rect.width, ((event.clientY - rect.top) * canvas.height) / rect.height];
-    }
-
-    function bindVisualPlan(dialog) {
-        const canvas = el('visual-plan-canvas');
-        dialog.querySelectorAll('[data-vp-tool]').forEach((button) =>
-            button.addEventListener('click', () => {
-                visualPlan.tool = button.dataset.vpTool;
-                dialog.querySelectorAll('[data-vp-tool]').forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
-            })
-        );
-        dialog.querySelector('[data-vp-undo]').addEventListener('click', () => {
-            visualPlan.ops.pop();
-            drawVisualPlan();
-        });
-        dialog.querySelector('[data-vp-clear]').addEventListener('click', () => {
-            visualPlan.ops = [];
-            drawVisualPlan();
-        });
-        dialog.addEventListener('click', (event) => {
-            if (event.target === dialog || event.target.closest('[data-visual-plan-close]')) dialog.close();
-        });
-        canvas.addEventListener('pointerdown', (event) => {
-            const [x, y] = visualPlanPoint(event);
-            const tool = visualPlan.tool;
-            if (tool === 'text') {
-                const text = window.prompt('Text');
-                if (text) visualPlan.ops.push({ type: 'text', text, x, y });
-                drawVisualPlan();
-                return;
-            }
-            canvas.setPointerCapture?.(event.pointerId);
-            visualPlan.current = tool === 'pen' || tool === 'eraser' ? { type: tool, points: [[x, y]] } : { type: tool, x, y, x2: x, y2: y };
-        });
-        canvas.addEventListener('pointermove', (event) => {
-            const op = visualPlan.current;
-            if (!op) return;
-            const [x, y] = visualPlanPoint(event);
-            if (op.points) op.points.push([x, y]);
-            else Object.assign(op, { x2: x, y2: y });
-            drawVisualPlan();
-        });
-        const finish = () => {
-            const op = visualPlan.current;
-            visualPlan.current = null;
-            if (!op) return;
-            if (op.type === 'frame') op.label = `Page ${visualPlan.ops.filter((item) => item.type === 'frame').length + 1}`;
-            visualPlan.ops.push(op);
-            drawVisualPlan();
-        };
-        canvas.addEventListener('pointerup', finish);
-        canvas.addEventListener('pointercancel', finish);
-        el('visual-plan-done').addEventListener('click', () => {
-            canvas.toBlob(async (blob) => {
-                if (!blob) return actions.toast('Could not export the sketch.', 'error');
-                const file = new File([blob], `visual-plan-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`, { type: 'image/png' });
-                dialog.close();
-                try {
-                    await uploadFiles([file], null, 'visual-plan');
-                    visualPlan.ops = [];
-                } catch (error) {
-                    actions.toast(error.message || 'Could not attach the sketch.', 'error');
-                }
-            }, 'image/png');
-        });
-    }
+    // Photoshop-style Visual Plan Studio Editor (attaches PNG via uploadFiles with origin 'visual-plan').
+    let visualPlanEditor = null;
 
     function openVisualPlan() {
         const dialog = el('visual-plan-dialog');
         if (!dialog) return;
-        if (!dialog.__bound) {
-            dialog.__bound = true;
-            bindVisualPlan(dialog);
+        if (!visualPlanEditor) {
+            visualPlanEditor = createVisualPlanEditor(dialog, {
+                toast: (msg, level) => actions.toast(msg, level),
+                onAttach: async (file) => {
+                    await uploadFiles([file], null, 'visual-plan');
+                },
+            });
+            dialog.__visualPlanEditor = visualPlanEditor;
         }
-        drawVisualPlan();
-        dialog.showModal();
+        visualPlanEditor.open();
     }
 
     function addContext(item) {
