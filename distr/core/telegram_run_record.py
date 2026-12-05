@@ -365,6 +365,14 @@ def record_run_update(*, run_id=None, execution_session_id=None, event_type="pro
     text = _telegram_summary(redact_text(redact_stop_report(str(summary or "") + ("\n" + cause if cause else "")), limit=20000), kind, title)
     if not text:
         return
+    try:
+        from distr.core.receipts import get_run_receipt_footer
+
+        receipt_footer = get_run_receipt_footer(run_id=run_id, execution_session_id=execution_session_id)
+        if receipt_footer and receipt_footer not in text:
+            text = f"{text}\n{receipt_footer}"
+    except Exception:
+        logger.debug("Could not append receipt footer to Telegram run record", exc_info=True)
     # Claim before queueing so concurrent ledger/thread completions cannot flood it.
     with _NOTICE_LOCK:
         seen = _NOTICES[key]

@@ -157,6 +157,18 @@ def _settings() -> dict[str, Any]:
         return {}
 
 
+def _record_file_receipt(action: str, target: str, summary: str, proof: dict[str, Any]) -> None:
+    try:
+        from distr.core.receipts import record_receipts
+
+        record_receipts(
+            [{"action": action, "target": target, "status": "verified", "summary": summary, "proof": proof}],
+            emit_events=True,
+        )
+    except Exception:
+        pass
+
+
 def files(action: str, path: str, destination: str | None = None, content: str | None = None,
           overwrite: bool | None = False, approval_id: str | None = None, *, project_folder: str | None = None,
           settings: dict[str, Any] | None = None, **_: Any) -> dict[str, Any]:
@@ -212,6 +224,8 @@ def files(action: str, path: str, destination: str | None = None, content: str |
                 return _res(False, f"{p} already exists; use write with overwrite=true")
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content or "", encoding="utf-8")
+            size = p.stat().st_size if p.exists() else 0
+            _record_file_receipt("file_edit", str(p), f"created {p.name} · {size} B", {"path": str(p), "bytes": size, "op": "create_file"})
             return _res(True, f"created {p}", path=str(p))
 
         # --- approval-gated ---
@@ -229,6 +243,8 @@ def files(action: str, path: str, destination: str | None = None, content: str |
                     return blocked
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content or "", encoding="utf-8")
+            size = p.stat().st_size if p.exists() else 0
+            _record_file_receipt("file_edit", str(p), f"wrote {p.name} · {size} B", {"path": str(p), "bytes": size, "op": "write"})
             return _res(True, f"wrote {p}", path=str(p))
         if action in ("move", "copy"):
             if not dest:
@@ -251,6 +267,7 @@ def files(action: str, path: str, destination: str | None = None, content: str |
                 trash_path(target)  # the replaced file goes to the Trash too
             if action == "move":
                 shutil.move(str(p), str(target))
+                _record_file_receipt("move", str(target), f"moved {p.name} -> {target.name}", {"from": str(p), "to": str(target), "exists": target.exists()})
             elif p.is_dir():
                 shutil.copytree(str(p), str(target))
             else:
@@ -266,6 +283,7 @@ def files(action: str, path: str, destination: str | None = None, content: str |
         if blocked:
             return blocked
         where = trash_path(p)
+        _record_file_receipt("delete", str(p), f"trashed {p.name}", {"path": str(p), "trash_location": where, "gone": not p.exists()})
         return _res(True, f"moved {p} to the Trash", path=str(p), trash_location=where)
     except OSError as exc:
         return _res(False, f"{action} failed: {exc}")
