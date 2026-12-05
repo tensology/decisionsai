@@ -483,7 +483,8 @@ def forced_tool_names_for_text(text: str) -> list[str]:
         ):
             continue
         if any(re.search(pattern, raw, re.IGNORECASE) for pattern in patterns):
-            forced.append(tool_name)
+            if tool_name not in forced:
+                forced.append(tool_name)
     if "message_agent" not in forced and _addresses_known_agent(raw):
         forced.append("message_agent")
     return pair_saved_action_tools(forced)

@@ -181,6 +181,8 @@ class AnthropicLLMService(BaseLLMService):
             limits = await asyncio.to_thread(run_limits_for_chat, chat_id)
             watch = await asyncio.to_thread(ProgressWatch.for_chat, limits, chat_id)
             max_tool_rounds = limits.tool_rounds
+            tools_executed = False
+            action_claim_retried = False
             for round_num in range(max_tool_rounds + 1):
                 if self._cancelled:
                     break
@@ -246,8 +248,32 @@ class AnthropicLLMService(BaseLLMService):
                     break
                 full_content += round_text
 
-                # No tool calls — we have our final response
+                # No tool calls — verify no zero-tool action hallucination before finishing
                 if not tool_use_blocks:
+                    if not tools_executed and full_content.strip() and anthropic_tools:
+                        from distr.core.agent.services.llm.action_claim_guard import (
+                            ACTION_CLAIM_CORRECTION_PROMPT,
+                            UNVERIFIED_ACTION_FALLBACK,
+                            detect_unverified_action_claim,
+                        )
+
+                        last_user_text = self._last_user_message_text()
+                        if detect_unverified_action_claim(
+                            last_user_text, full_content, available_tools=anthropic_tools
+                        ):
+                            if not action_claim_retried and round_num < max_tool_rounds:
+                                action_claim_retried = True
+                                logger.warning("Anthropic: Zero-tool action claim intercepted — retrying with tool enforcement")
+                                anthropic_messages.append({"role": "assistant", "content": full_content})
+                                anthropic_messages.append({"role": "user", "content": ACTION_CLAIM_CORRECTION_PROMPT})
+                                full_content = ""
+                                continue
+                            logger.warning("Anthropic: Zero-tool action claim persisted after retry — substituting honest fallback")
+                            full_content = UNVERIFIED_ACTION_FALLBACK
+                            if self._speaker_enabled and not getattr(self, '_is_telegram_request', False):
+                                await self.push_frame(TextFrame(text=full_content), self._pipeline_direction)
+                            if self.event_queue:
+                                self.event_queue.put(('chat_stream_token', {'token': full_content}), block=False)
                     final_text = full_content
                     break
 
@@ -261,6 +287,7 @@ class AnthropicLLMService(BaseLLMService):
                     break
 
                 # --- Execute tool calls ---
+                tools_executed = True
                 for tu in tool_use_blocks:
                     try:
                         tu["input"] = json.loads(tu.get("input_json", "{}"))
@@ -353,8 +380,10 @@ class AnthropicLLMService(BaseLLMService):
                     if cid:
                         self.chat_manager.add_assistant_message(cid, final_text)
             elif not self._cancelled:
-                # Model finished with tool use but no final text — say "Done"
-                done_text = "Done"
+                from distr.core.agent.services.llm.action_claim_guard import EMPTY_RESPONSE_FALLBACK
+
+                done_text = "Done" if tools_executed else EMPTY_RESPONSE_FALLBACK
+                final_text = done_text
                 if self._speaker_enabled and not getattr(self, '_is_telegram_request', False):
                     await self.push_frame(TextFrame(text=done_text), self._pipeline_direction)
                 if self.event_queue:

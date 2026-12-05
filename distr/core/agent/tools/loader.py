@@ -124,23 +124,11 @@ def _get_tool_definitions(
         ("PushSkillTool", {}),
         # Create Action
         ("CreateActionTool", dict(event_queue=event_queue)),
-        # Workflow Builder (AutoWorkflow) tools
-        ("ListWorkflowsTool", {}),
-        ("GetWorkflowTool", {}),
-        ("RunWorkflowTool", dict(chat_manager=chat_manager)),
-        ("CancelWorkflowRunTool", {}),
-        ("GetActiveWorkflowRunsTool", {}),
+        # Project status, scheduled automations, and visual QA baselines
+        # (Retired Workflow Builder tools pruned from active agent loading; classes remain in TOOL_REGISTRY for legacy callers.)
         ("GetProjectStatusTool", {}),
         ("ScheduledActionTool", {}),
         ("VisualBaselineTool", {}),
-        ("AddWorkflowStepTool", {}),
-        ("UpdateWorkflowStepTool", {}),
-        ("GenerateWorkflowTool", {}),
-        ("SpawnTicketWorkflowTool", {}),
-        ("CreateStepRunnerTool", {}),
-        ("ResetWorkflowTool", {}),
-        ("ClearWorkflowHistoryTool", {}),
-        ("ContinueWorkflowTool", {}),
         # Play Action
         ("PlayActionTool", dict(event_queue=event_queue)),
         ("ListActionsTool", {}),
