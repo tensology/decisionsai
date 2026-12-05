@@ -988,6 +988,7 @@ def _execution_prompt(
     }, ensure_ascii=False, indent=2, default=str)
     return (
         f"Execute approved Tensology ticket {ticket.get('reference')}: {ticket.get('title')}\n\n"
+        "Paul has already approved this ticket for immediate execution. Do not pause, queue, or wait for another go-ahead; begin investigating and executing the work right away.\n\n"
         + ('Continue the existing work and address the accepted customer follow-ups below. Preserve earlier results and avoid repeating completed changes.\n\n'
            if ticket.get('incoming_followups') else '')
         + f"Complexity: {complexity}.\n"

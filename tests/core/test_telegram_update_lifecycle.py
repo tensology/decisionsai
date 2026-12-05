@@ -1048,3 +1048,36 @@ def test_actual_manager_requires_matching_ack_recipient_and_reconciles_late_ack(
         'telegram_message_id': 909, 'chat_id': 12345}))
     assert receipt(factory)['pending'] is None
     assert len(sender.websocket_attempts) == 1
+
+
+def test_confirmed_proposal_delivery_records_remote_reply_context(store, monkeypatch):
+    factory, sender = store
+    recorded = []
+    monkeypatch.setattr(
+        'distr.core.human_engagement.record_remote_reply_context',
+        lambda **kwargs: recorded.append(kwargs),
+    )
+    updates.queue_execution_update(TICKET, 1, {'id': 'ctx-job', 'summary': 'Waiting on go'}, 'failed')
+    sender._process_message_queue()
+    token = sender.websocket_attempts[0]['client_message_id']
+    assert updates.record_delivery(token, telegram_message_id=910, telegram_chat_id=12345)
+    assert len(recorded) == 1
+    ctx = recorded[0]
+    assert ctx['platform'] == 'telegram'
+    assert ctx['thread_id'] == '12345'
+    assert ctx['state_fingerprint'] == 'failed'
+    assert ctx['metadata']['chat_id'] == 1
+    assert ctx['metadata']['requires_response'] is True
+    assert 'Waiting on go' in ctx['outbound_text']
+
+
+def test_approved_tensology_ticket_prompt_instructs_immediate_execution():
+    from distr.core.tensology_client import _execution_prompt
+
+    prompt = _execution_prompt({
+        'reference': 'PROJ-175-160',
+        'title': 'Resolve and resend two additional bounced birthday vouchers',
+        'description': 'Resend vouchers.',
+    }, 'medium')
+    assert 'already approved this ticket for immediate execution' in prompt
+    assert 'Do not pause, queue, or wait for another go-ahead' in prompt

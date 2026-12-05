@@ -252,6 +252,14 @@ install_system_deps() {
                             echo -e "${GREEN}✓${NC} SwitchAudioSource installed (required for audio device management)"
                         fi
                     fi
+                    if [ ! -d "/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver" ] && ! brew list --cask blackhole-2ch &>/dev/null 2>&1; then
+                        echo "Installing BlackHole 2ch virtual audio driver for Remote App microphone streaming..."
+                        if brew install --cask blackhole-2ch; then
+                            echo -e "${GREEN}✓${NC} BlackHole 2ch installed (virtual microphone for Remote App)"
+                        else
+                            echo -e "${YELLOW}Note: Could not install BlackHole 2ch automatically. Run: brew install --cask blackhole-2ch${NC}"
+                        fi
+                    fi
                 else
                     echo -e "${YELLOW}Homebrew not found. Please install Homebrew first:${NC}"
                     echo "  /bin/bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
@@ -261,17 +269,26 @@ install_system_deps() {
                 ;;
             debian)
                 echo "Installing via apt-get (requires sudo)..."
-                INSTALL_LIST="portaudio19-dev ffmpeg"
+                INSTALL_LIST="portaudio19-dev ffmpeg libasound2-plugins"
                 if ! check_command pactl; then
                     INSTALL_LIST="$INSTALL_LIST pulseaudio-utils"
                 fi
+                if pgrep -x pipewire >/dev/null 2>&1; then
+                    INSTALL_LIST="$INSTALL_LIST pipewire-alsa"
+                fi
                 if ! sudo apt-get update || ! sudo apt-get install -y $INSTALL_LIST; then
                     echo -e "${YELLOW}Warning: Failed to install dependencies. You may need to run:${NC}"
-                    echo "  sudo apt-get update && sudo apt-get install -y portaudio19-dev ffmpeg pulseaudio-utils"
+                    echo "  sudo apt-get update && sudo apt-get install -y portaudio19-dev ffmpeg libasound2-plugins pulseaudio-utils"
                     echo -e "${YELLOW}Continuing anyway...${NC}"
                 else
                     if [[ "$INSTALL_LIST" == *"pulseaudio-utils"* ]]; then
                         echo -e "${GREEN}✓${NC} PulseAudio utils installed (required for audio device management)"
+                    fi
+                fi
+                if check_command pactl; then
+                    if ! pactl list short sinks 2>/dev/null | grep -q "decisions_remote_mic"; then
+                        pactl load-module module-null-sink sink_name=decisions_remote_mic sink_properties=device.description=Decisions_Remote_Mic_Sink >/dev/null 2>&1 || true
+                        pactl load-module module-remap-source master=decisions_remote_mic.monitor source_name=decisions_remote_mic_source source_properties=device.description=Decisions_Remote_Mic >/dev/null 2>&1 || true
                     fi
                 fi
                 ;;

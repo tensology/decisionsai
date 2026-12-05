@@ -31,6 +31,19 @@ _NO_STORE = {"Cache-Control": "no-store"}
 _BOOT_KEY = secrets.token_bytes(32)  # never persisted, never returned
 APPROVAL_TTL = timedelta(minutes=15)
 USER_ACTION_HEADER = "X-Decisions-User-Action"
+REMOTE_RELAY_HEADER = "X-Decisions-Remote-Relay"
+
+
+def _sign_remote_relay(path: str) -> str:
+    return hmac.new(_BOOT_KEY, f"remote-relay-click|{path}".encode(), hashlib.sha256).hexdigest()
+
+
+def remote_relay_click_headers(path: str) -> dict[str, str]:
+    """Process-local signed click headers used only by the in-process Remote App relay."""
+    return {
+        USER_ACTION_HEADER: "click",
+        REMOTE_RELAY_HEADER: _sign_remote_relay(path),
+    }
 
 
 def _now():
@@ -67,9 +80,16 @@ def _require_token(request: Request) -> None:
 
 
 def _require_user_click(request: Request) -> None:
-    """Approve/deny must come from the thread UI in a browser, not a script."""
+    """Approve/deny must come from the thread UI in a browser or the in-process Remote App relay."""
     from distr.gui.web.security import is_allowed_local_origin
     _require_token(request)
+    relay_sig = (request.headers.get(REMOTE_RELAY_HEADER) or "").strip()
+    if (
+        relay_sig
+        and request.headers.get(USER_ACTION_HEADER) == "click"
+        and hmac.compare_digest(relay_sig, _sign_remote_relay(request.url.path))
+    ):
+        return
     origin = (request.headers.get("origin") or "").rstrip("/")
     same = f"{request.url.scheme}://{request.headers.get('host') or ''}".rstrip("/")
     if not is_allowed_local_origin(origin) or origin != same:
@@ -253,6 +273,29 @@ def _forget_dev_approval_notice(request_id: str) -> None:
         pass
 
 
+def _emit_approval_topic_event(row: Any, event_name: str) -> None:
+    """Notify connected Remote App sessions immediately when a dev approval opens or settles."""
+    if not row:
+        return
+    try:
+        from distr.core.integrations.telegram.remote_chat_events import forward_topic_event
+
+        forward_topic_event(
+            "approvals",
+            {
+                "event": event_name,
+                "request_id": row.request_id,
+                "chat_id": row.chat_id,
+                "tool": row.tool,
+                "action": row.action,
+                "status": row.status,
+                "summary": str(row.summary or "")[:300],
+            },
+        )
+    except Exception:
+        pass
+
+
 def _post_card(row: Any) -> Optional[str]:
     if not row.chat_id:
         return None
@@ -335,25 +378,38 @@ async def create_request(request: Request):
         row.event_id = _post_card(row)
         session.commit()
         _notify_dev_approval_request(row)
+        _emit_approval_topic_event(row, "dev_approval_created")
         return JSONResponse(_view(row), headers=_NO_STORE)
 
 
 @router.get("")
-async def list_requests(request: Request, chat_id: int, include_recent: bool = False):
-    """Approval cards for one Chat / group thread (no secrets). Pending ones, plus
-    ones decided in the last few minutes when include_recent is set."""
+async def list_requests(request: Request, chat_id: Optional[int] = None, include_recent: bool = False):
+    """Approval cards for one Chat/thread, or all pending cards when chat_id is omitted."""
     _require_token(request)
-    from distr.core.db import DevApprovalRequest, get_session
+    from distr.core.db import Chat, DevApprovalRequest, get_session
     with get_session() as session:
-        rows = (session.query(DevApprovalRequest)
-                .filter(DevApprovalRequest.chat_id == int(chat_id))
-                .order_by(DevApprovalRequest.id.desc()).limit(20).all())
+        query = session.query(DevApprovalRequest)
+        if chat_id is not None:
+            query = query.filter(DevApprovalRequest.chat_id == int(chat_id))
+            limit = 20
+        else:
+            limit = 50
+        rows = query.order_by(DevApprovalRequest.id.desc()).limit(limit).all()
         out = []
         recent = _now() - timedelta(minutes=5)
+        chat_titles: dict[int, str] = {}
         for row in rows:
             _expire(session, row)
             if row.status == "pending" or (include_recent and (row.decided_date or row.expires_at) >= recent):
-                out.append(_view(row))
+                item = _view(row)
+                if chat_id is None and row.chat_id:
+                    cid = int(row.chat_id)
+                    if cid not in chat_titles:
+                        chat_row = session.get(Chat, cid)
+                        chat_titles[cid] = str(getattr(chat_row, "title", "") or "").strip() if chat_row else ""
+                    if chat_titles[cid]:
+                        item["chat_title"] = chat_titles[cid]
+                out.append(item)
         return JSONResponse({"approvals": list(reversed(out))}, headers=_NO_STORE)
 
 
@@ -398,6 +454,7 @@ async def consume(request: Request):
             row.status = "consumed"
             session.commit()
             _update_card(row)
+            _emit_approval_topic_event(row, "dev_approval_updated")
         return JSONResponse({"ok": ok}, headers=_NO_STORE)
 
 
@@ -436,6 +493,7 @@ async def approve(request_id: str, request: Request):
             _PENDING_HANDOUT[row.request_id] = approval_id
             _update_card(row)
             _forget_dev_approval_notice(row.request_id)
+            _emit_approval_topic_event(row, "dev_approval_updated")
             return JSONResponse(_view(row), headers=_NO_STORE)
     try:
         from distr.core.workflow.reply_delivery import execute_approved_workflow_reply
@@ -463,6 +521,7 @@ async def approve(request_id: str, request: Request):
             _save_managed_outcome(session, row, details, telegram_managed_reply(session, row, details) or outcome)
             session.commit()
             _update_card(row)
+            _emit_approval_topic_event(row, "dev_approval_updated")
             return JSONResponse(_view(row), headers=_NO_STORE)
 
     return await asyncio.to_thread(retry_sqlite_locked, finish)
@@ -485,4 +544,5 @@ async def deny(request_id: str, request: Request):
             session.commit()
             _update_card(row)
             _forget_dev_approval_notice(row.request_id)
+            _emit_approval_topic_event(row, "dev_approval_updated")
         return JSONResponse(_view(row), headers=_NO_STORE)

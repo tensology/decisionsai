@@ -60,6 +60,7 @@ _PROPOSAL_REFRESH_PATH = re.compile(r"/api/workflows/studio/incoming/proposals\?
 # Project file upload from the phone: the only path allowed to use the api_relay `multipart`
 # option. The phone sends base64; the desktop rebuilds the multipart POST to its own endpoint.
 _PROJECT_FILE_UPLOAD_PATH = re.compile(r"/api/projects/[1-9][0-9]{0,9}/files")
+_DEV_APPROVAL_DECIDE_PATH = re.compile(r"/api/dev-approvals/req_[a-f0-9]+/(?:approve|deny)")
 RELAY_MULTIPART_MAX_BYTES = 8 * 1024 * 1024
 
 
@@ -222,6 +223,15 @@ class TelegramRemoteControlMixin:
                     raise ValueError("Invalid attachment byte offset")
                 headers["Range"] = f"bytes={media_offset}-{media_offset + RELAY_MEDIA_CHUNK_BYTES - 1}"
             reply_write = api_method == "POST" and _SOURCE_REPLY_WRITE_PATH.fullmatch(api_path)
+            dev_approval_decide = (
+                api_method == "POST"
+                and _DEV_APPROVAL_DECIDE_PATH.fullmatch(api_path) is not None
+                and command_data.get("user_action") == "click"
+            )
+            if dev_approval_decide:
+                from distr.gui.web.routes.dev_approvals import remote_relay_click_headers
+
+                headers.update(remote_relay_click_headers(api_path))
             source_read = api_method == "GET" and _PROPOSAL_SOURCE_PATH.fullmatch(api_path)
             incoming_list = api_method == "GET" and _INCOMING_LIST_PATH.fullmatch(api_path)
             period_read = api_method == "GET" and _REPORTS_PERIOD_PATH.fullmatch(api_path)
@@ -230,7 +240,8 @@ class TelegramRemoteControlMixin:
             )
             proposal_refresh = api_method == "GET" and _PROPOSAL_REFRESH_PATH.fullmatch(api_path)
             multipart = command_data.get("multipart")
-            timeout = (90 if reply_write else 28 if proposal_read or multipart is not None
+            timeout = (90 if reply_write else 30 if dev_approval_decide
+                       else 28 if proposal_read or multipart is not None
                        else 25 if incoming_media or source_read or incoming_list or period_read or proposal_refresh
                        else (8 if api_method == "GET" else 15))
             if multipart is not None:
@@ -610,6 +621,25 @@ class TelegramRemoteControlMixin:
                             "command": "remote_audio_stop",
                             "request_id": request_id,
                             "data": {"success": True, "audio_request_id": audio_request_id},
+                        }
+                    )
+
+                elif command == "remote_mic_audio":
+                    audio_b64 = str(command_data.get("audio_data") or "")
+                    mime_type = str(command_data.get("mime_type") or "audio/webm")
+                    from distr.core.audio.virtual_mic import play_remote_mic_audio
+
+                    ok, detail = play_remote_mic_audio(audio_b64, mime_type=mime_type)
+                    self._send_websocket_message(
+                        {
+                            "type": "remote_control_response",
+                            "command": "remote_mic_audio",
+                            "request_id": request_id,
+                            "data": {
+                                "success": ok,
+                                "device": detail if ok else "",
+                                "error": "" if ok else detail,
+                            },
                         }
                     )
 

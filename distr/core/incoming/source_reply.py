@@ -753,8 +753,71 @@ def create_draft(chat_id, response_id, source_key, *, previous='', instruction='
                 raise ValueError('The previous draft is no longer available to rewrite.')
         db.add(SourceReplyDraft(id=draft['id'], chat_id=int(chat_id), payload=json.dumps(draft), status='draft'))
         db.commit()
+    try:
+        from distr.core.integrations.telegram.remote_chat_events import forward_topic_event
+
+        forward_topic_event(
+            "source_replies",
+            {
+                "event": "source_reply_drafted",
+                "chat_id": int(chat_id),
+                "draft_id": draft["id"],
+                "source_key": source_key,
+                "response_id": int(response_id),
+            },
+        )
+    except Exception:
+        pass
     _confirm_card(chat_id, draft, proposal, source)
     return draft
+
+
+def maybe_auto_draft_direct_reply(chat_id: int, response_id: int) -> list[dict]:
+    """Auto-draft a human-reviewed reply when a direct proposal thread completes.
+
+    Strictly draft-only: never sends anything. Each created draft goes through
+    ``create_draft`` so it is persisted in ``source_reply_drafts`` with
+    ``status='draft'`` and opens a review/confirm card awaiting owner approval.
+    """
+    from distr.core.db import Chat, get_session
+
+    pending_keys: list[str] = []
+    with get_session() as db:
+        root = db.get(Chat, int(chat_id))
+        if root is None or root.parent_id is not None or root.project_id is None:
+            return []
+        proposal = _retained_proposal(root)
+        if not proposal:
+            return []
+        choices = source_choices(proposal)
+        if not choices:
+            return []
+        if _reply_response(db, root, response_id) is None:
+            return []
+        blocked = _workflow_reply_holds(db, chat_id, response_id)
+        for choice in choices:
+            key = choice["key"]
+            if key in blocked:
+                continue
+            if _existing_draft(db, chat_id, response_id, key) is not None:
+                continue
+            pending_keys.append(key)
+    created: list[dict] = []
+    logger = logging.getLogger(__name__)
+    for source_key in pending_keys:
+        try:
+            draft = create_draft(int(chat_id), int(response_id), source_key, complete=True)
+            if isinstance(draft, dict) and draft.get("id"):
+                created.append(draft)
+        except Exception:
+            logger.warning(
+                "Auto-draft reply skipped for chat %s response %s source %s",
+                chat_id,
+                response_id,
+                source_key,
+                exc_info=True,
+            )
+    return created
 
 
 def _confirm_card(chat_id, draft, proposal, source):
