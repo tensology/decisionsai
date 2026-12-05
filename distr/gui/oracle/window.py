@@ -90,6 +90,91 @@ class RoundContainer(QtWidgets.QWidget):
         mask = QtGui.QRegion(path.toFillPolygon().toPolygon())
         self.setMask(mask)
 
+class _RotatingHourglassWidget(QtWidgets.QWidget):
+    """Animated rotating hourglass (egg timer) shown over the oracle while booting."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._phase = 0.0  # 0.0..1.0 per 180-degree flip cycle
+        self._timer = QtCore.QTimer(self)
+        self._timer.setInterval(16)  # ~60 fps
+        self._timer.timeout.connect(self._tick)
+
+    def _tick(self) -> None:
+        self._phase = (self._phase + 0.014) % 1.0
+        self.update()
+
+    def setVisible(self, visible: bool) -> None:
+        super().setVisible(visible)
+        if visible:
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+
+    def _current_angle(self) -> float:
+        # Hold upright briefly (0.0..0.35), then ease-in-out flip 180 deg (0.35..1.0).
+        if self._phase < 0.35:
+            return 0.0
+        t = (self._phase - 0.35) / 0.65
+        eased = t * t * (3.0 - 2.0 * t)
+        return eased * 180.0
+
+    def paintEvent(self, event) -> None:
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+
+        w, h = self.width(), self.height()
+        size = max(20.0, min(w, h) * 0.28)
+        half = size / 2.0
+
+        painter.translate(w / 2.0, h / 2.0)
+        painter.rotate(self._current_angle())
+
+        pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 235))
+        pen.setWidthF(max(1.8, size * 0.08))
+        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+
+        # Top and bottom caps
+        cap_x = half * 0.72
+        painter.drawLine(QtCore.QPointF(-cap_x, -half), QtCore.QPointF(cap_x, -half))
+        painter.drawLine(QtCore.QPointF(-cap_x, half), QtCore.QPointF(cap_x, half))
+
+        # Hourglass glass outline (two triangles meeting at center)
+        bulb_x = half * 0.56
+        top_bulb = QtGui.QPainterPath()
+        top_bulb.moveTo(-bulb_x, -half)
+        top_bulb.lineTo(bulb_x, -half)
+        top_bulb.lineTo(0.0, 0.0)
+        top_bulb.closeSubpath()
+
+        bot_bulb = QtGui.QPainterPath()
+        bot_bulb.moveTo(-bulb_x, half)
+        bot_bulb.lineTo(bulb_x, half)
+        bot_bulb.lineTo(0.0, 0.0)
+        bot_bulb.closeSubpath()
+
+        painter.drawPath(top_bulb)
+        painter.drawPath(bot_bulb)
+
+        # Subtle sand fill in bottom bulb
+        sand_brush = QtGui.QBrush(QtGui.QColor(255, 255, 255, 190))
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(sand_brush)
+        sand = QtGui.QPainterPath()
+        sand.moveTo(-bulb_x * 0.58, half * 0.88)
+        sand.lineTo(bulb_x * 0.58, half * 0.88)
+        sand.lineTo(0.0, half * 0.35)
+        sand.closeSubpath()
+        painter.drawPath(sand)
+        painter.end()
+
+
 class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMainWindow):
 
     def __init__(self, about_window, player_window, chat_manager, eula_window=None, parent=None):
@@ -236,13 +321,8 @@ class OracleWindow(FileDropMixin, MenuTrayMixin, LifecycleMixin, QtWidgets.QMain
         # Make gif_label transparent to mouse events so they pass through to OracleWindow
         self.gif_label.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
-        self._loading_label = QtWidgets.QLabel("Loading", self.round_container)
+        self._loading_label = _RotatingHourglassWidget(self.round_container)
         self._loading_label.setGeometry(0, 0, self.content_size, self.content_size)
-        self._loading_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        self._loading_label.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._loading_label.setStyleSheet(
-            "QLabel { color: rgba(255, 255, 255, 230); font-size: 14px; font-weight: 600; background: transparent; }"
-        )
         self._loading_label.raise_()
 
         self.movie = None  # Will be set by load_oracle_animation if needed
