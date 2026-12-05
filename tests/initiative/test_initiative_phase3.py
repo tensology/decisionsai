@@ -93,6 +93,7 @@ EXPECTED_LABELS = {
     "initiative_ask_external_comms": "Ask before messaging clients or others",
     "initiative_ask_file_changes": "Ask before changing files",
     "initiative_ask_sensitive": "Ask before sensitive actions",
+    "orchestrator_debug_enabled": "Watch my own friction",
 }
 
 

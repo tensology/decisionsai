@@ -115,7 +115,8 @@ MACHINE_GROUP = IntentGroup(
         r"\b(?:brightness|dim\s+the\s+screen|brighten\s+the\s+screen)\b",
         r"\b(?:dark\s+mode|light\s+mode)\b",
         r"\b(?:battery|disk\s+space|free\s+space|storage\s+left|cpu\s+usage|memory\s+usage|ram\s+usage)\b",
-        r"\b(?:wi-?fi|lock\s+(?:my\s+|the\s+)?(?:screen|mac|computer)|sleep\s+(?:the\s+|my\s+)?(?:display|screen)|system\s+settings)\b",
+        r"\b(?:wi-?fi|bluetooth|lock\s+(?:my\s+|the\s+)?(?:screen|mac|computer)|sleep\s+(?:the\s+|my\s+)?(?:display|screen)|system\s+settings)\b",
+        r"\b(?:running\s+apps|what\s+apps\s+are\s+(?:running|open)|active\s+app|quit\s+[a-z0-9]+)\b",
         r"\b(?:minimi[sz]e|maximi[sz]e|fullscreen|full\s+screen|move\s+(?:this\s+|the\s+)?window|switch\s+(?:desktop|space))\b",
     ),
 )

@@ -1093,7 +1093,7 @@ class FastActionDetector:
         filler = r"(?:(?:okay|ok|hey|oracle|so|well|please|uh|um|it'?s\s+not\s+playing|that'?s\s+not\s+playing)[,.!?]*\s+)*"
         req = r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
         music_obj = r"(?:(?:the|my|some)\s+)?(?:spotify|apple\s+music|music|song|track|audio|playback)"
-        tail = r"(?:\s+(?:on\s+)?(?:my\s+)?(?:mac|macbook|computer|machine|laptop|spotify|apple\s+music))?(?:\s+(?:now|please|for\s+me))*[.!?]*$"
+        tail = r"(?:\s+(?:on\s+)?(?:my\s+)?(?:mac|macbook|computer|machine|laptop|spotify|apple\s+music))?(?:\s+(?:right\s+now|now|please|for\s+me))*[.!?]*$"
 
         # 1. Exact / max / min / half volume commands (system, Spotify, Apple Music, or agent voice)
         has_volume_word = bool(
@@ -1253,7 +1253,7 @@ class FastActionDetector:
 
         filler = r"(?:(?:okay|ok|hey|oracle|please)[,.!?]*\s+)*"
         req = r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
-        tail = r"(?:\s+(?:on\s+)?(?:my\s+)?(?:mac|macbook|computer|machine|laptop))?(?:\s+(?:now|please|for\s+me))*[.!?]*$"
+        tail = r"(?:\s+(?:on\s+)?(?:my\s+)?(?:mac|macbook|computer|machine|laptop))?(?:\s+(?:right\s+now|now|please|for\s+me))*[.!?]*$"
 
         from distr.core.agent.tools.system.machine_control import _extract_level
 

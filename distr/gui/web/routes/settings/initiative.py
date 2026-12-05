@@ -28,6 +28,11 @@ INITIATIVE_FIELDS = [
     "initiative_recommendations",
     "initiative_own_channel",
     "initiative_owner_whatsapp",
+    "orchestrator_debug_enabled",
+    "planning_dev_server_url",
+    "initiative_monitored_urls",
+    "initiative_quiet_hours_start",
+    "initiative_quiet_hours_end",
 ]
 
 VALID_LEVELS = ("observe", "operate", "own")
@@ -58,6 +63,10 @@ DEFAULTS = {
     "orchestrator_debug_enabled": False,
     # Where the project's app is served, for reading a rendered page. Empty = skip.
     "planning_dev_server_url": "",
+    # Proactive value & hygiene monitor (monitored site URLs + quiet hours window)
+    "initiative_monitored_urls": "",
+    "initiative_quiet_hours_start": 22,
+    "initiative_quiet_hours_end": 7,
 }
 
 
@@ -83,6 +92,9 @@ class _InitiativePayload(BaseModel):
     initiative_owner_whatsapp: str = ""
     orchestrator_debug_enabled: bool = False
     planning_dev_server_url: str = ""
+    initiative_monitored_urls: str = ""
+    initiative_quiet_hours_start: int = 22
+    initiative_quiet_hours_end: int = 7
 
 
 class _AssistantChannelAnswer(BaseModel):
@@ -149,6 +161,11 @@ def register_routes(router, templates):
                     status_code=400,
                 )
             data["initiative_owner_whatsapp"] = ("+" + digits) if digits else ""
+            raw_urls = str(data.get("initiative_monitored_urls") or "").strip()
+            clean_urls = [line.strip() for line in raw_urls.replace(",", "\n").splitlines() if line.strip()]
+            data["initiative_monitored_urls"] = "\n".join(clean_urls[:20])
+            data["initiative_quiet_hours_start"] = max(0, min(23, int(data.get("initiative_quiet_hours_start", 22))))
+            data["initiative_quiet_hours_end"] = max(0, min(23, int(data.get("initiative_quiet_hours_end", 7))))
             save_settings_to_db(data)
             return JSONResponse({"success": True})
         except Exception as e:

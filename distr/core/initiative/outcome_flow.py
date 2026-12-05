@@ -1458,7 +1458,10 @@ def owner_whatsapp_jid(settings: dict[str, Any]) -> str:
 def _speak(text: str) -> bool:
     from distr.core.signals import speak_text_directly_event_queue
 
-    return bool(speak_text_directly_event_queue(text, source="background:outcome_flow"))
+    try:
+        return bool(speak_text_directly_event_queue(text, source="background:outcome_flow"))
+    except TypeError:
+        return bool(speak_text_directly_event_queue(text))
 
 
 def _whatsapp_to_owner(jid: str, text: str) -> bool:

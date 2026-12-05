@@ -303,6 +303,7 @@ SANDBOX_TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "stop",
                             "next_track",
                             "previous_track",
+                            "now_playing",
                             "set_volume",
                             "get_volume",
                             "mute",
@@ -323,7 +324,7 @@ SANDBOX_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "machine_control",
-            "description": "Inspect or control Mac hardware settings: battery status, Wi-Fi, Bluetooth, dark mode, brightness, lock screen, or sleep.",
+            "description": "Inspect or control Mac hardware and apps: battery status, Wi-Fi, Bluetooth, dark mode, brightness, running apps, open/quit app, lock screen, or sleep.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -333,15 +334,20 @@ SANDBOX_TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "battery",
                             "wifi_on",
                             "wifi_off",
-                            "bluetooth_on",
-                            "bluetooth_off",
+                            "bluetooth_status",
+                            "dark_mode_on",
+                            "dark_mode_off",
                             "dark_mode_toggle",
                             "set_brightness",
+                            "list_running_apps",
+                            "open_app",
+                            "quit_app",
                             "lock_screen",
                             "sleep",
                         ],
                     },
                     "level": {"type": "integer"},
+                    "app_name": {"type": "string"},
                 },
                 "required": ["action"],
             },
@@ -423,6 +429,8 @@ class SandboxedToolEnvironment:
                 return "System volume is currently 60%."
             if act == "play":
                 return "Spotify is now playing."
+            if act == "now_playing":
+                return "Now playing: Midnight City by M83 on Spotify."
             return "Refreshed the page." if act in {"refresh", "reload"} else f"Completed {act}."
         if name == "machine_control":
             act = str(args.get("action") or "battery").lower()
@@ -432,6 +440,14 @@ class SandboxedToolEnvironment:
                 return "Wi-Fi turned off."
             if act == "dark_mode_toggle":
                 return "Toggled dark mode."
+            if act == "dark_mode_on":
+                return "Switched to dark mode."
+            if act == "set_brightness":
+                return f"Set screen brightness to {args.get('level', 70)}%."
+            if act == "list_running_apps":
+                return "Running apps: Brave Browser, Spotify, Cursor, Terminal."
+            if act == "bluetooth_status":
+                return "Bluetooth is on. Connected devices: AirPods Pro."
             return f"Completed machine control action: {act}."
         if name == "system_check":
             act = str(args.get("action") or "")
