@@ -399,6 +399,15 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "machine_control",
+        (
+            r"\b(?:battery\s+(?:level|percentage|status|charge)|how\s+much\s+battery|my\s+battery)\b",
+            r"\b(?:turn|switch|toggle|enable|disable)\b.{0,20}\b(?:wi-?fi|bluetooth|dark\s+mode|light\s+mode|do\s+not\s+disturb)\b",
+            r"\b(?:set|turn|raise|lower|increase|decrease|adjust|check|get)\b.{0,20}\b(?:screen\s+)?brightness\b",
+            r"\b(?:lock\s+(?:my\s+|the\s+)?(?:screen|mac|computer)|put\s+(?:my\s+|the\s+)?(?:mac|computer|display)\s+to\s+sleep|empty\s+(?:the\s+)?trash)\b",
+        ),
+    ),
+    (
         "play_action",
         (
             r"\b(run|play|execute)\s+(?:the\s+|that\s+|my\s+|this\s+)?(?:saved\s+|custom\s+|recorded\s+)?action\b",

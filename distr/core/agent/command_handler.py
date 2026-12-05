@@ -1289,7 +1289,8 @@ def _cmd_push_to_talk_stop(session, params):
     was_active = bool(getattr(session, "ptt_active", False))
     if was_active and not getattr(session, "is_hands_free", False) and started_at is not None:
         stt = getattr(session, "stt_service", None)
-        has_audio = bool(getattr(stt, "_ptt_buffer_accumulator", None))
+        buf = getattr(stt, "_ptt_buffer_accumulator", None)
+        has_audio = isinstance(buf, (list, tuple, bytes, bytearray)) and len(buf) > 0
         remaining = _MIN_PTT_HOLD_SECONDS - (time.monotonic() - started_at)
         if remaining > 0 and not has_audio:
             loop = getattr(getattr(session, "runner", None), "_loop", None) or getattr(session, "_main_loop", None)

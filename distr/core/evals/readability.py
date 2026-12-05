@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 _INTERNAL_TELEMETRY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("execution_id_leak", re.compile(r"\b(?:Execution|Run)\s+#\d+\b", re.I)),
-    ("incomplete_banner_leak", re.compile(r"\bINCOMPLETE\s*\((?:failed|stale|interrupted|cancelled)\)", re.I)),
+    ("incomplete_banner_leak", re.compile(r"\bINCOMPLETE\s*\((?:failed|stale|interrupted|cancelled|timeout|crashed|round_limit|wedged_tool)\)", re.I)),
     ("checkpoint_leak", re.compile(r"\bCheckpoint step:\s*", re.I)),
     ("elapsed_seconds_leak", re.compile(r"\bElapsed seconds:\s*\d", re.I)),
     ("last_tool_leak", re.compile(r"\bLast (?:tool|file|test):\s*", re.I)),

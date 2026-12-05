@@ -202,7 +202,7 @@ class AnthropicLLMService(BaseLLMService):
                     stream = await watch.wait(self.client.messages.create(**create_kwargs), chat_id=chat_id)
                 except (asyncio.TimeoutError, TimeoutError):
                     await watch.record_stop("timeout", chat_id)
-                    final_text = "Run INCOMPLETE (timeout)."
+                    final_text = "That request timed out before finishing. Please try again or narrow what you want me to check."
                     logger.warning("Anthropic API timed out (round %d)", round_num)
                     break
                 except Exception as e:
