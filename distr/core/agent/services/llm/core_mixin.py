@@ -275,7 +275,11 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
                     latest_user_text = str(message.get("content") or "")
                     break
             mail_context = f"{latest_user_text} {qnorm}".lower()
-            from distr.core.agent.tool_relevance import TENSOLOGY_MAIL_KEYWORDS, mail_delete_request
+            from distr.core.agent.tool_relevance import (
+                TENSOLOGY_MAIL_KEYWORDS,
+                explicit_mail_providers,
+                mail_delete_request,
+            )
 
             mail_delete_intent = mail_delete_request(mail_context)
             mail_read_intent = (
@@ -428,8 +432,10 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
 
             # Deterministic provider-aware mail routing. Explicit Tensology or
             # Mailshot requests must never be swallowed by the legacy Gmail
-            # catch-all merely because they also contain "mail" or "inbox".
-            if any(token in mail_context for token in TENSOLOGY_MAIL_KEYWORDS):
+            # catch-all, while negated mentions ("Gmail, not Mailshot") honor
+            # the positively requested provider.
+            explicit_tensology_mail, explicit_google_mail = explicit_mail_providers(mail_context)
+            if explicit_tensology_mail and not explicit_google_mail:
                 if mail_read_intent:
                     return _execute_mail_reads(("tensology_workspace",))
                 tensology_tool = self._tools_dict.get("tensology_workspace") or _tool_cache.get("tensology_workspace")
@@ -457,9 +463,6 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
                     )
                     return (True, msg, injected)
 
-            explicit_google_mail = any(
-                token in mail_context for token in ("gmail", "google mail", "google workspace")
-            )
             if mail_read_intent and explicit_google_mail:
                 return _execute_mail_reads(("google_workspace",))
 
@@ -1027,7 +1030,30 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
 
             reply_names = reply_connector_names(self, last_user_message)
             reply_tools = [self._tools_dict[name] for name in reply_names if name in self._tools_dict]
-            for intent_name in intent_tool_names(last_user_message):
+            current_intent_names = intent_tool_names(last_user_message)
+            if current_intent_names:
+                self._active_intent_tool_names = list(current_intent_names)
+            elif len(last_user_message.split()) <= 8:
+                # Short conversational answer/follow-up (e.g. "It's Roland." after
+                # discussing Gmail): keep the immediately preceding intent tools
+                # available so the model does not lose the active connector.
+                carried = list(getattr(self, "_active_intent_tool_names", []) or [])
+                if not carried:
+                    prev_users = [
+                        strip_rag_block(str(m.get("content") or ""))
+                        for m in (getattr(self, "_messages", None) or [])
+                        if m.get("role") == "user" and isinstance(m.get("content"), str)
+                    ]
+                    if prev_users and prev_users[-1].strip() == last_user_message.strip():
+                        prev_users = prev_users[:-1]
+                    for prev_text in reversed(prev_users[-2:]):
+                        carried = intent_tool_names(prev_text)
+                        if carried:
+                            break
+                current_intent_names = carried
+            else:
+                self._active_intent_tool_names = []
+            for intent_name in current_intent_names:
                 intent_tool = self._tools_dict.get(intent_name)
                 if intent_tool is not None and intent_tool.name not in retrieved_names:
                     retrieved.append(intent_tool)

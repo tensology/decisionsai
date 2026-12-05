@@ -21,6 +21,59 @@ from distr.core.agent.tools.base import LazyToolMixin
 
 logger = logging.getLogger(__name__)
 
+_GMAIL_EXACT_UNREAD_QUERIES = frozenset({
+    "unread",
+    "is:unread",
+    "new",
+    "unread inbox",
+    "new email",
+    "new emails",
+})
+_GMAIL_OPERATOR_RE = re.compile(
+    r"(?i)(?:^|\s)-?(?:in|is|from|to|cc|bcc|subject|label|has|after|before|newer_than|older_than|filename|category|rfc822msgid):"
+)
+_GENERIC_SENDER_HINTS = frozenset({
+    "dad", "father", "mom", "mum", "mother", "wife", "husband", "brother", "sister",
+    "son", "daughter", "parents", "family", "boss", "client", "clients", "customer",
+    "lawyer", "accountant", "doctor", "bank", "him", "her", "them", "someone", "anyone",
+    "gmail", "mailshot", "email", "inbox", "today", "yesterday", "earlier", "now",
+})
+
+
+def _clean_sender_hint(raw: str) -> str:
+    """Return a literal sender name/email hint, or '' for generic/relationship phrases like 'my father'."""
+    hint = re.sub(r"\s+", " ", str(raw or "")).strip(" '\".,!?;:")
+    if not hint:
+        return ""
+    hint = re.split(r"(?i)\b(?:please|can you|could you|in my|on my|about|regarding|for me|to me)\b", hint, maxsplit=1)[0].strip(" '\".,!?;:")
+    lower = hint.lower()
+    if not lower or lower.startswith(("my ", "the ", "a ", "an ", "this ", "that ", "last ")):
+        return ""
+    if lower in _GENERIC_SENDER_HINTS:
+        return ""
+    return hint
+
+
+def _normalize_gmail_query(raw: Any) -> tuple[str, Optional[str]]:
+    """Normalize a Gmail search query without corrupting Gmail operators like newer_than:7d.
+
+    Returns ``(primary_query, fallback_query)`` where ``fallback_query`` searches all mail
+    if an ``in:inbox`` search returns zero matches.
+    """
+    if raw is None:
+        return "in:inbox", None
+    query = str(raw).strip()
+    if not query:
+        return "in:inbox", None
+    qlow = query.lower()
+    if qlow in _GMAIL_EXACT_UNREAD_QUERIES:
+        return "is:unread", None
+    if _GMAIL_OPERATOR_RE.search(query):
+        if qlow.startswith("in:inbox ") and len(query) > len("in:inbox "):
+            return query, query[len("in:inbox "):].strip() or None
+        return query, None
+    return f"in:inbox {query}", query
+
 
 def _normalize_calendar_events_raw(params: Dict[str, Any]) -> Any:
     """Resolve batch events from params, alternate keys, JSON string, or nested params.params."""
@@ -255,17 +308,16 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         from distr.core.human_engagement import remote_user_reply_text
 
         user_text = remote_user_reply_text(normalized.get("last_user_message", ""))
+        existing_query = str(params.get("query") or "").strip()
         sender_match = re.search(
             r"(?i)\b(?:latest|last|newest)?\s*(?:email|message|one)?\s*from\s+"
             r"([^\n,.!?]+)",
             user_text,
         )
-        if action == "check_inbox" and sender_match:
-            sender_hint = re.sub(r"\s+", " ", sender_match.group(1)).strip(" '\"")
+        if action == "check_inbox" and sender_match and not existing_query:
+            sender_hint = _clean_sender_hint(sender_match.group(1))
             if sender_hint:
-                query = str(params.get("query") or "in:inbox").strip()
-                if "from:" not in query.lower():
-                    params["query"] = f'{query} from:"{sender_hint}"'.strip()
+                params["query"] = f'in:inbox from:"{sender_hint}"'
                 if re.search(r"(?i)\b(latest|last|newest)\b", user_text):
                     params["max_results"] = 1
         return normalized
@@ -435,29 +487,18 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
             # Gmail actions
             if action == 'check_inbox':
                 max_results = max(1, int(params.get('max_results', 10) or 10))
-                query = params.get('query')
-                
-                # If query is provided as a string (from LLM), check for unread/new keywords
-                if query is None:
-                    # Default to showing all inbox emails (read and unread)
-                    query = 'in:inbox'
-                elif isinstance(query, str):
-                    query_lower = query.lower()
-                    # If user asks for unread/new emails, use is:unread filter
-                    if any(keyword in query_lower for keyword in ['unread', 'new', 'unread inbox', 'new email', 'new emails']):
-                        query = 'is:unread'
-                    # If query doesn't look like a Gmail search query, treat it as a search term
-                    elif not query.startswith('in:') and not query.startswith('is:'):
-                        # Treat as a search query (search in subject/body)
-                        query = f'in:inbox {query}'
-                
-                messages = self.connector.check_inbox(max_results=max_results, query=query)
+                gmail_query, fallback_query = _normalize_gmail_query(params.get('query'))
+                messages = self.connector.check_inbox(max_results=max_results, query=gmail_query)
+                if not messages and not self.connector.last_error and fallback_query:
+                    messages = self.connector.check_inbox(max_results=max_results, query=fallback_query)
+                    if messages:
+                        gmail_query = fallback_query
                 if not messages and self.connector.last_error:
                     return f"Error: {self.connector.last_error}"
                 if messages is None:
                     return "Error: Gmail API is not enabled. Please enable Gmail API in Google Cloud Console at https://console.cloud.google.com/apis/library/gmail.googleapis.com"
                 if not messages:
-                    return "No emails found matching the query."
+                    return f"No emails found matching Gmail query: {gmail_query}."
                 result = f"Found {len(messages)} email(s):\n\n"
                 for msg in messages:
                     result += f"From: {msg.get('from', 'Unknown')}\n"
@@ -472,8 +513,10 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 if not query:
                     return "Error: query is required to find and read a specific email. Use the person's name, sender, subject, or topic from the user's request."
                 max_results = max(1, min(20, int(params.get('max_results', 5) or 5)))
-                gmail_query = query if query.startswith(('in:', 'is:')) else f'in:inbox {query}'
+                gmail_query, fallback_query = _normalize_gmail_query(query)
                 messages = self.connector.check_inbox(max_results=max_results, query=gmail_query)
+                if not messages and not self.connector.last_error and fallback_query:
+                    messages = self.connector.check_inbox(max_results=max_results, query=fallback_query)
                 if not messages and self.connector.last_error:
                     return f"Error: {self.connector.last_error}"
                 if not messages:
