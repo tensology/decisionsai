@@ -390,6 +390,34 @@ def _mark_board_incomplete(report):
                 ticket.workflow_status = "INCOMPLETE"
 
 
+def _human_stop_notice(safe: dict, raw_message: str) -> str:
+    """Turn a machine stop report into a plain, TTS-friendly user notice."""
+    try:
+        from distr.core.telegram_run_record import _run_context, _telegram_summary
+
+        title = ""
+        try:
+            ctx = _run_context(
+                run_id=safe.get("run_id"),
+                execution_session_id=safe.get("execution_session_id"),
+            )
+            title = str(ctx.get("title") or "").strip() if isinstance(ctx, dict) else ""
+        except Exception:
+            title = ""
+        reason_text = str(safe.get("reason") or "").strip() or raw_message
+        summary = _telegram_summary(reason_text, "failure", title=title)
+        if summary:
+            return summary
+    except Exception:
+        logger.debug("Could not humanize stop notice; falling back", exc_info=True)
+    state = str(safe.get("state") or "stopped").strip().lower()
+    if state == "stale":
+        return "A background task stalled and stopped before finishing."
+    if state == "cancelled":
+        return "The background task was cancelled before finishing."
+    return "A background task stopped before finishing."
+
+
 def publish_incomplete(report):
     if report is None:
         return None
@@ -421,7 +449,8 @@ def publish_incomplete(report):
         f"Last test: {safe['last_test'] or 'unavailable'}."
     )
     durable_owner = safe.get("run_id") or safe.get("execution_session_id")
-    delivery = _route_stop_notice(message, report=safe)
+    user_notice = _human_stop_notice(safe, message)
+    delivery = _route_stop_notice(user_notice, report=safe)
     safe["delivery"] = delivery
     persist_stop_packet(safe)
     if safe.get("evidence_write_error"):

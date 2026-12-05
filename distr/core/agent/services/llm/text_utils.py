@@ -713,12 +713,18 @@ def humanize_tool_completion(tool_name: Optional[str], result: object) -> Option
         if "show" in lowered:
             return "I've shown the avatar."
     if key == "media_control":
+        if lowered.startswith(("refreshed", "reloaded")):
+            return raw if raw.endswith((".", "!", "?")) else f"{raw}."
+        if "refresh" in lowered or "reload" in lowered:
+            return "Refreshed the page."
         if "nexttrack" in lowered or "next track" in lowered:
             return "I've skipped to the next track."
         if "previoustrack" in lowered or "previous track" in lowered:
             return "I've gone back to the previous track."
         if "playpause" in lowered or "play/pause" in lowered:
             return "I've toggled playback."
+        if lowered.startswith(("paused", "resumed", "stopped", "muted", "turned the volume", "skipped", "went back")):
+            return raw if raw.endswith((".", "!", "?")) else f"{raw}."
     if key == "google_workspace" and "event created successfully" in lowered:
         return "I've added that to your calendar."
     return None
