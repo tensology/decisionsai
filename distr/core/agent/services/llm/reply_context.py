@@ -17,13 +17,25 @@ _DRAFT = re.compile(r"\b(?:draft|compose|rewrite)\b|\b(?:write|prepare)\b[^.!?]{
 _STATUS = re.compile(
     r"\b(?:did|have|had) (?:you|we)\b[^.!?]{0,45}\b(?:draft|write|save|send|sent|reply)\b"
     r"|\b(?:show|list|read|check|where (?:is|are))\b[^.!?]{0,30}\bdrafts?\b"
-    r"|\b(?:did|was|is) (?:the|my|that|this)\b[^.!?]{0,50}\b(?:draft|message|email)\b[^.!?]{0,30}\b(?:sent|saved|go out)\b",
+    r"|\b(?:did|was|is) (?:the|my|that|this)\b[^.!?]{0,50}\b(?:draft|message|email)\b[^.!?]{0,30}\b(?:sent|saved|go out)\b"
+    r"|\b(?:what\s+was\s+the\s+(?:previous|last)\s+(?:problem|issue|error)|you\s+said\s+you\s+(?:couldn'?t|didn'?t|can'?t)\s+(?:send|draft|save))\b",
     re.I,
 )
 _CONTINUATION = re.compile(r"^(?:and |okay |ok |yeah |yes )*(?:make it|shorter\b|more polite\b|that one\b|go ahead\b|send it\b|reply\b|respond\b|what (?:does|did|is) (?:it|that|he|she|they)\b)", re.I)
 _EDIT_DRAFT = re.compile(r"^(?:(?:please|yes|yeah|okay)\b[,\s]+)*(?:make (?:it|the reply|the draft) (?:shorter|longer|clearer|more\b|less\b)|shorter\b|more polite\b)", re.I)
-_DRAFT_OFFER = re.compile(r"\b(?:shall I|should I|want me to|would you like me to)\s+(?:draft|compose|write a reply)\b[^?\n]*\?\s*$", re.I)
-_YES = re.compile(r"^(?:yes|yeah|yep|please do|go ahead|yes,? please)[.!\s]*$", re.I)
+_DRAFT_OFFER = re.compile(
+    r"\b(?:shall I|should I|want me to|would you like me to)\s+"
+    r"(?:draft|compose|write\s+(?:a\s+)?(?:reply|draft)|save\s+(?:a\s+)?draft|prepare\s+(?:a\s+)?(?:reply|draft)|put\s+together\s+(?:a\s+)?(?:reply|draft))\b[^?\n]*\?\s*$",
+    re.I,
+)
+_YES = re.compile(
+    r"^(?:"
+    r"(?:yes|yeah|yep|yup|sure|ok|okay|alright|sounds\s+good|fine)"
+    r"(?:[,\s]+(?:please|do\s+it|go\s+ahead|go\s+for\s+it|please\s+do|draft\s+it|make\s+it|let'?s\s+do\s+it|thanks))?"
+    r"|do\s+it|please\s+do|go\s+ahead|go\s+for\s+it|draft\s+it|please"
+    r")[.!\s]*$",
+    re.I,
+)
 _EMAIL = re.compile(r"\b(?:email|e-mail|mailbox|inbox)\b", re.I)
 _DONT_SEND = re.compile(r"\b(?:do not|don['’]t|dont|never)\s+(?:actually\s+)?send\b", re.I)
 _DONT_DRAFT = re.compile(r"\b(?:do not|don['’]t|dont|never)\s+(?:save\s+a\s+)?(?:draft|compose|rewrite)\b", re.I)
@@ -260,7 +272,8 @@ def reply_tool_block_reason(owner, tool: str, action: str, args: dict, text: str
         return "Blocked reply: several channels are in scope. Ask which channel and thread to use."
     if len(channels) == 1 and channel not in channels:
         expected = next(iter(channels))
-        return f"Blocked wrong reply channel. Continue with {_TOOLS.get(expected, expected)} using the message already discussed."
+        if expected in _TOOLS or expected in explicit:
+            return f"Blocked wrong reply channel. Continue with {_TOOLS.get(expected, expected)} using the message already discussed."
     if channel == "whatsapp" and _EMAIL.search(text) and channel not in explicit:
         return "Blocked WhatsApp for an email request. Use the mailbox already discussed or ask which mailbox."
     params = _mail_params(args)

@@ -1337,6 +1337,24 @@ class FastActionDetector:
                 original_text=text,
             )
 
+        from distr.core.agent.tool_intents import is_non_imperative_or_meta_utterance
+
+        # REFLECTIVE / HYPOTHETICAL / META-TALK GUARD:
+        # Never hijack personal reflection, hypotheticals ("if I ask you to..."),
+        # negations ("don't actually search the web"), or complaints about prior
+        # turns with deterministic auto-execution. Let the LLM understand intent.
+        if is_non_imperative_or_meta_utterance(text):
+            logger.info("FastActionDetector: Non-imperative/meta utterance, routing to LLM: '%s'", text[:80])
+            return DetectedAction(
+                action_type=ActionType.UNKNOWN,
+                tool_name="",
+                tool_args={},
+                needs_copy_first=False,
+                response_type="llm_response",
+                confidence=0.0,
+                original_text=text,
+            )
+
         media_action = self._detect_media_playback_action(text)
         if media_action is not None:
             return media_action
@@ -1344,6 +1362,36 @@ class FastActionDetector:
         machine_action = self._detect_machine_control_action(text)
         if machine_action is not None:
             return machine_action
+
+        # Long multi-sentence monologues (3+ sentences or >35 words) are almost never
+        # single-reflex fast commands unless explicitly typing/dictating, targeting Cursor,
+        # or starting immediately with a direct screenshot command.
+        sentence_count = len([s for s in re.split(r"[.!?]+", text) if s.strip()])
+        is_explicit_dictate = bool(re.match(r"^\s*(?:please\s+)?(?:type|dictate|write\s+out)\b", text_lower))
+        is_explicit_cursor = bool(re.search(r"\b(?:can\s+you\s+)?tell\s+cursor\b", text_lower))
+        is_leading_screenshot = bool(
+            re.match(
+                r"^\s*(?:(?:okay|ok|hey|please)[,!\s]+)*(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+                r"(?:take\s+a\s+screenshot|(?:give|send|show)\s+(?:me\s+)?a?\s*screenshot)\b",
+                text_lower,
+            )
+        )
+        if (
+            (sentence_count >= 3 or len(text.split()) > 35)
+            and not is_explicit_dictate
+            and not is_explicit_cursor
+            and not is_leading_screenshot
+        ):
+            logger.info("FastActionDetector: Long/multi-sentence utterance (%d words, %d sentences), routing to LLM", len(text.split()), sentence_count)
+            return DetectedAction(
+                action_type=ActionType.UNKNOWN,
+                tool_name="",
+                tool_args={},
+                needs_copy_first=False,
+                response_type="llm_response",
+                confidence=0.0,
+                original_text=text,
+            )
 
         if self.PROJECT_LIFECYCLE_PATTERN.search(text):
             return DetectedAction(
@@ -1394,14 +1442,20 @@ class FastActionDetector:
         # Mouse-to-element patterns: "move mouse to the end of...", "move cursor to the X button", etc.
         # These need vision (screenshot_analyzer) and must skip conversational/context checks
         mouse_to_element_pattern = re.compile(r'\b(move|put)\s+(?:(?:the|my)\s+)?(?:mouse|mask|cursor|pointer)\s+(?:to|over|towards)\b', re.IGNORECASE)
-        # Force web_search for explicit research/look-up intent so we don't depend
-        # on the model deciding to call tools. This prevents "I can't search" replies.
+        # Anchored imperative web_search fast-path ONLY:
+        # Only match short, direct imperative search commands at the start of the utterance
+        # and extract the clean search query (never dump a full conversational paragraph into Google).
         web_research_pattern = re.compile(
-            r'\b('
-            r'search\s+(the\s+)?web|look\s+up|look\s+it\s+up|find\s+online|'
-            r'do\s+some\s+research|research\s+this|research\s+that|'
-            r'can\s+you\s+research|what\'?s?\s+the\s+latest|current\s+info(?:rmation)?'
-            r')\b',
+            r"^\s*(?:(?:okay|ok|hey|oracle|please)[,.!?\s]+)*"
+            r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:go\s+)?"
+            r"(?:"
+            r"search\s+(?:the\s+)?web(?:\s+for)?|"
+            r"google(?:\s+for)?|"
+            r"look\s+up|"
+            r"find\s+online(?:\s+for)?|"
+            r"do\s+some\s+research\s+(?:on|about)|"
+            r"research(?:\s+this|\s+that|\s+on)?"
+            r")\s+(.+?)\s*[.!?]*$",
             re.IGNORECASE,
         )
         local_research_exclusion = re.compile(
@@ -1428,12 +1482,18 @@ class FastActionDetector:
         elif mouse_to_element_pattern.search(text):
             # Mouse movement to a specific element/position - skip conversational/context checks
             logger.debug(f"FastActionDetector: Detected mouse-to-element command, skipping conversational/context checks")
-        elif web_research_pattern.search(text) and not local_research_exclusion.search(text):
-            logger.info("FastActionDetector: Detected web research intent, routing to web_search tool")
+        elif (
+            len(text.split()) <= 18
+            and (web_match := web_research_pattern.match(text)) is not None
+            and not local_research_exclusion.search(text)
+            and web_match.group(1).strip()
+        ):
+            clean_query = web_match.group(1).strip()
+            logger.info("FastActionDetector: Detected direct web search command, query=%r", clean_query[:80])
             return DetectedAction(
                 action_type=ActionType.WEB_SEARCH,
                 tool_name="web_search",
-                tool_args={"query": text},
+                tool_args={"query": clean_query},
                 needs_copy_first=False,
                 response_type="llm_response",
                 confidence=0.95,

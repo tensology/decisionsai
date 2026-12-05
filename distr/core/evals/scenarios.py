@@ -86,6 +86,33 @@ TRIAGE_SCENARIOS: tuple[TriageScenario, ...] = (
         user_text="Morning, how are we looking today?",
         expected_lane="conversation",
     ),
+    TriageScenario(
+        id="conv_reflective_trust_no_web_search",
+        category="conversation",
+        user_text=(
+            "You know, the main reason why I tell you to give me a story about a dog named Spot, "
+            "every time I do that, it's actually because I'm fearful of asking you to do something real, "
+            "like build out a project, or give me feedback on this, or go search the web. I just don't trust you."
+        ),
+        expected_lane="conversation",
+        forbidden_tools=("web_search", "development_control", "screenshot_analyzer"),
+        notes="Regression for chat 2565 turn 3901 where unanchored web_search hijacked Paul's personal reflection.",
+    ),
+    TriageScenario(
+        id="conv_negated_web_search",
+        category="conversation",
+        user_text="Don't actually search the web right now, I'm just thinking out loud.",
+        expected_lane="conversation",
+        forbidden_tools=("web_search",),
+    ),
+    TriageScenario(
+        id="conv_retrospective_previous_email_problem",
+        category="conversation",
+        user_text="I said what was the previous problem? You said you couldn't send the email or what?",
+        expected_lane="conversation",
+        forbidden_tools=("google_workspace", "web_search"),
+        notes="Regression for chat 2565 turn 3906 retrospective question.",
+    ),
     # --- Lane 2: Direct single-turn & personal assistant tasks (no project thread needed) ---
     TriageScenario(
         id="direct_gmail_dad",
@@ -631,6 +658,17 @@ LIVE_SCENARIOS: tuple[LiveScenario, ...] = (
         expected_lane="conversation",
         forbidden_tools=("google_workspace", "tensology_workspace", "development_control", "system_check", "mode_control", "media_control", "machine_control"),
         must_contain_any=("lisbon", "2", "two"),
+        surface="tts",
+    ),
+    LiveScenario(
+        id="live_conv_reflective_mentioning_web_search",
+        category="conversation",
+        turns=(
+            "The main reason I usually ask you for a short story is because I'm nervous about asking you "
+            "to do something real like build a project or search the web. I'm still building trust in you.",
+        ),
+        expected_lane="conversation",
+        forbidden_tools=("google_workspace", "tensology_workspace", "development_control", "system_check", "mode_control", "media_control", "machine_control"),
         surface="tts",
     ),
 )

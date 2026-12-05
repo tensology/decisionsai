@@ -462,10 +462,78 @@ def is_saved_action_run_or_list_request(text: str) -> bool:
     )
 
 
+_NON_IMPERATIVE_OR_META_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # Reflective / introspective talk about how or why the user asks the assistant things
+    re.compile(
+        r"\b(?:"
+        r"the\s+(?:main\s+)?reason\s+why\s+i|"
+        r"every\s+time\s+i\s+(?:tell|ask|say)|"
+        r"because\s+i(?:'m|\s+am)\s+(?:afraid|fearful|scared|worried|hesitant|nervous)|"
+        r"(?:fearful|afraid|scared|worried|hesitant|nervous|weird|reluctant)\s+(?:about\s+|of\s+|to\s+)?(?:asking|ask|telling|tell)\s+you\s+to|"
+        r"(?:asking|telling)\s+you\s+to\b.{0,45}\b(?:makes\s+me|feels|is\s+hard|scares\s+me)|"
+        r"instead\s+of\s+(?:asking|telling)\s+you\s+to|"
+        r"i\s+(?:just\s+)?don'?t\s+trust\s+you|"
+        r"i\s+was\s+(?:just\s+)?thinking\s+about\s+why|"
+        r"why\s+i\s+(?:never|always|usually|rarely)\s+(?:ask|tell)"
+        r")\b",
+        re.IGNORECASE,
+    ),
+    # Hypothetical / illustrative framing ("if I ask you to...", "whenever I ask you to...")
+    re.compile(
+        r"\b(?:"
+        r"(?:if|whenever|when)\s+i\s+(?:ask|tell)\s+you\s+to|"
+        r"suppose\s+i\s+(?:ask|tell)\s+you\s+to|"
+        r"i(?:'m|\s+am)\s+not\s+asking\s+you\s+to|"
+        r"i\s+didn'?t\s+ask\s+you\s+to|"
+        r"just\s+thinking\s+out\s+loud"
+        r")\b",
+        re.IGNORECASE,
+    ),
+    # Explicit negation of an automatic action ("don't actually search the web...")
+    re.compile(
+        r"\b(?:don'?t|do\s+not|never)\s+(?:actually\s+)?"
+        r"(?:search(?:\s+the\s+web)?|look\s+up|google|run|execute|open|launch|start|send|"
+        r"take\s+a\s+screenshot|copy|paste|click|delete)\b",
+        re.IGNORECASE,
+    ),
+    # Retrospective / complaint / meta-questions about a prior turn
+    re.compile(
+        r"\b(?:"
+        r"last\s+time\s+(?:i\s+told\s+you|you\s+(?:tried|ran|did|went))|"
+        r"earlier\s+(?:i\s+told\s+you|you\s+(?:tried|ran|did|went))|"
+        r"what\s+was\s+the\s+(?:previous|last)\s+(?:problem|issue|error)|"
+        r"you\s+said\s+you\s+(?:couldn'?t|didn'?t|can'?t)|"
+        r"why\s+did\s+you\s+(?:just\s+)?(?:search|run|open|call|do|try)|"
+        r"what\s+(?:the\s+fuck\s+)?are\s+you\s+doing"
+        r")\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def is_non_imperative_or_meta_utterance(text: str, *, include_hypotheticals: bool = True) -> bool:
+    """Return True when the user is reflecting, speaking hypothetically/negatively,
+    or asking about a prior turn rather than issuing a direct imperative tool command.
+    """
+    raw = " ".join(str(text or "").split())
+    if not raw:
+        return False
+    if any(pat.search(raw) for pat in (_NON_IMPERATIVE_OR_META_PATTERNS[0], _NON_IMPERATIVE_OR_META_PATTERNS[2], _NON_IMPERATIVE_OR_META_PATTERNS[3])):
+        return True
+    if include_hypotheticals and _NON_IMPERATIVE_OR_META_PATTERNS[1].search(raw):
+        return True
+    return False
+
+
 def forced_tool_names_for_text(text: str) -> list[str]:
     """Return tool names that should be force-included for this request."""
     raw = (text or "").strip()
     if not raw:
+        return []
+    # Never force tools on reflective, negated, or retrospective meta-talk.
+    # Allow capability questions like "If I ask you to work with Codex, can you do that?"
+    # to expose read-only capability tools to the LLM (FastActionDetector still blocks auto-execution).
+    if is_non_imperative_or_meta_utterance(raw, include_hypotheticals=False):
         return []
 
     forced: list[str] = []

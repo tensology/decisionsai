@@ -116,3 +116,95 @@ def test_trust_gate_tool_registry_audit_has_zero_retired_or_empty_schemas():
     assert audit["retired_workflow_tools"] == []
     assert audit["empty_parameter_schemas"] == []
     assert audit["total_tools"] >= 20
+
+
+def test_reflective_hypothetical_and_negated_speech_never_triggers_fast_actions():
+    from distr.core.agent.services.llm.fast_action_detector import ActionType
+    from distr.core.agent.tool_intents import forced_tool_names_for_text
+
+    detector = FastActionDetector()
+    non_command_utterances = [
+        (
+            "You know, the main reason why I tell you to, you know, give me a story about a dog named Spot, "
+            "every time I do that, it's actually because I'm fearful of asking you to do something real, "
+            "like build out a project, or give me feedback on this, or go search the web, or I don't know. "
+            "And I don't know why that is. I just don't trust you."
+        ),
+        "Every time I ask you to take a screenshot or open Chrome or search the web, I worry it will break.",
+        "Don't actually search the web right now, I'm just thinking out loud.",
+        "If I ask you to look up weather or send an email, do you check first?",
+        "Last time I told you to start the project, it froze.",
+        "I said what was the previous problem? You said you couldn't send the email or what?",
+    ]
+    for utterance in non_command_utterances:
+        detected = detector.detect(utterance)
+        assert detected.action_type in {ActionType.UNKNOWN, ActionType.CONVERSATIONAL}, (
+            f"Auto-triggered {detected.action_type}:{detected.tool_name} on non-command: {utterance!r}"
+        )
+
+    assert forced_tool_names_for_text(non_command_utterances[0]) == []
+    assert forced_tool_names_for_text(non_command_utterances[2]) == []
+    assert forced_tool_names_for_text(non_command_utterances[4]) == []
+    assert forced_tool_names_for_text(non_command_utterances[5]) == []
+
+    # Direct imperative web search still works and extracts a clean query (no raw preamble)
+    direct = detector.detect("Search the web for Cape Town tide times today.")
+    assert direct.action_type == ActionType.WEB_SEARCH
+    assert direct.tool_args.get("query") == "Cape Town tide times today"
+
+
+def test_reply_context_accepts_natural_draft_confirmations_and_ignores_stale_telegram_mentions():
+    from types import SimpleNamespace
+    from distr.core.agent.services.llm.reply_context import remember_reply_read, reply_tool_block_reason
+
+    # Turn 3903 -> 3904: Read Roland's Gmail message, assistant offered to draft a reply; Paul replied "Yeah, do it."
+    read_prompt = "Check my Gmail for Roland's voucher email."
+    owner = SimpleNamespace(
+        chat_manager=None,
+        _messages=[
+            {"role": "user", "content": read_prompt},
+            {
+                "role": "assistant",
+                "content": "Want me to draft a reply that gives him three concrete bullet points?",
+            },
+        ],
+    )
+    remember_reply_read(
+        owner,
+        "google_workspace",
+        "find_and_read_email",
+        {"action": "find_and_read_email"},
+        read_prompt,
+        "Matched 1 email(s); reading the most recent match.\nMessage ID: 1a24080c2347987f\nFrom: Roland <roland@example.com>",
+    )
+    owner._messages.append({"role": "user", "content": "Yeah, do it."})
+    for confirm in ("Yeah, do it.", "Yes, do it.", "Do it.", "Sure, go ahead.", "Okay, do it."):
+        owner._messages[-1]["content"] = confirm
+        reason = reply_tool_block_reason(
+            owner,
+            "google_workspace",
+            "draft_email",
+            {"to": "roland@example.com", "message_id": "1a24080c2347987f"},
+            confirm,
+        )
+        assert reason == "", f"Unexpectedly blocked natural confirmation {confirm!r}: {reason}"
+
+    # Stale mention of 'telegram' in an earlier turn must not block a Gmail check
+    owner_stale_tg = SimpleNamespace(
+        chat_manager=None,
+        _messages=[
+            {"role": "user", "content": "Did Telegram connect earlier?"},
+            {"role": "assistant", "content": "Yes, Telegram is connected."},
+            {"role": "user", "content": "Check my Gmail inbox."},
+            {"role": "assistant", "content": "Found Roland's email."},
+            {"role": "user", "content": "I said what was the previous problem? You said you couldn't send the email or what?"},
+        ],
+    )
+    reason_3906 = reply_tool_block_reason(
+        owner_stale_tg,
+        "google_workspace",
+        "list_drafts",
+        {},
+        "I said what was the previous problem? You said you couldn't send the email or what?",
+    )
+    assert "Continue with telegram" not in reason_3906
