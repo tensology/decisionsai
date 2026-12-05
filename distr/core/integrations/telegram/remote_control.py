@@ -467,6 +467,13 @@ class TelegramRemoteControlMixin:
                     screen_number = 1
                 all_screens = bool(command_data.get("all_screens")) or screen_number == 0
                 screens = self._get_screens_list()
+                extra_kwargs = {}
+                if command_data.get("quality") is not None:
+                    extra_kwargs["quality"] = command_data.get("quality")
+                if command_data.get("fps") is not None:
+                    extra_kwargs["fps"] = command_data.get("fps")
+                if command_data.get("stream_audio") is not None:
+                    extra_kwargs["stream_audio"] = bool(command_data.get("stream_audio"))
                 if all_screens:
                     if not screens:
                         raise RuntimeError("No screens available")
@@ -481,6 +488,7 @@ class TelegramRemoteControlMixin:
                         session_id,
                         ice_servers=command_data.get("ice_servers"),
                         displays=displays,
+                        **extra_kwargs,
                     )
                 else:
                     screen = next(
@@ -495,6 +503,7 @@ class TelegramRemoteControlMixin:
                         screen["geometry"],
                         session_id,
                         ice_servers=command_data.get("ice_servers"),
+                        **extra_kwargs,
                     )
         except Exception as exc:
             reason = str(exc) or "Live screen setup timed out"

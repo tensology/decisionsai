@@ -214,6 +214,60 @@ class TestListSkins:
         assert resp.status_code == 200
         assert resp.json()["skins"] == []
 
+    def test_oracle_skin_uses_active_oracle_background_and_updates_media_version(self, tmp_path):
+        oracle_dir = tmp_path / "oracle"
+        oracle_dir.mkdir()
+        (oracle_dir / "6.webm").write_bytes(b"\x1a\x45\xdf\xa3 old")
+        (oracle_dir / "10.webm").write_bytes(b"\x1a\x45\xdf\xa3 new")
+        config = json.loads(MINIMAL_SKIN_JSON)
+        config["name"] = "Oracle"
+        config["events"]["idle"]["animation"] = "6.webm"
+        (oracle_dir / "skin.json").write_text(json.dumps(config))
+
+        app = FastAPI()
+        router = APIRouter()
+        register_routes(router, None)
+        app.include_router(router)
+        client = TestClient(app)
+
+        with patch("distr.core.paths.AVATARS_DIR", str(tmp_path)), \
+             patch("distr.core.services.settings_service.active_oracle_background", return_value="6.webm"):
+            before = client.get("/skins").json()
+
+        with patch("distr.core.paths.AVATARS_DIR", str(tmp_path)), \
+             patch("distr.core.services.settings_service.active_oracle_background", return_value="10.webm"):
+            after = client.get("/skins").json()
+
+        assert before["selected_oracle_background"] == "6.webm"
+        assert before["skins"][0]["idle_animation"] == "6.webm"
+        assert after["selected_oracle_background"] == "10.webm"
+        assert after["skins"][0]["idle_animation"] == "10.webm"
+        assert after["skins"][0]["media_version"] != before["skins"][0]["media_version"]
+
+    def test_preview_thumb_returns_compact_png(self, tmp_path):
+        from PIL import Image
+
+        skin_dir = tmp_path / "oracle"
+        skin_dir.mkdir()
+        img = Image.new("RGBA", (512, 512), (249, 115, 22, 255))
+        img.save(skin_dir / "idle.webp", format="WEBP")
+        config = json.loads(MINIMAL_SKIN_JSON)
+        config["events"]["idle"]["animation"] = "idle.webp"
+        (skin_dir / "skin.json").write_text(json.dumps(config))
+
+        app = FastAPI()
+        router = APIRouter()
+        register_routes(router, None)
+        app.include_router(router)
+        client = TestClient(app)
+
+        with patch("distr.core.paths.AVATARS_DIR", str(tmp_path)):
+            resp = client.get("/skins/oracle/preview/idle.webp?thumb=1")
+
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "image/png"
+        assert resp.content[:4] == b"\x89PNG"
+
 
 # ---------------------------------------------------------------------------
 # GET and POST /api/skins/{name}/size

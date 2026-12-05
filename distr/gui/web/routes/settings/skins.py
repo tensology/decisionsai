@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
@@ -33,6 +33,60 @@ class OracleBackgroundRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
 
 
+_SKIN_THUMB_CACHE: dict[tuple[str, int, int, int], bytes] = {}
+
+
+def _render_skin_thumbnail(file_path: Path, max_px: int = 128) -> bytes | None:
+    """Return a compact PNG thumbnail for a skin animation/image, cached by file stat."""
+    import io
+    from PIL import Image
+
+    try:
+        st = file_path.stat()
+    except OSError:
+        return None
+    cache_key = (str(file_path), st.st_mtime_ns, st.st_size, max_px)
+    cached = _SKIN_THUMB_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    img = None
+    suffix = file_path.suffix.lower()
+    if suffix in (".webm", ".mp4"):
+        try:
+            import av
+
+            with av.open(str(file_path)) as container:
+                stream = next((s for s in container.streams if s.type == "video"), None)
+                if stream is not None:
+                    for idx, frame in enumerate(container.decode(stream)):
+                        img = frame.to_image()
+                        if idx >= 2:
+                            break
+        except Exception:
+            img = None
+    else:
+        try:
+            with Image.open(file_path) as opened:
+                img = opened.convert("RGBA")
+        except Exception:
+            img = None
+
+    if img is None:
+        return None
+
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA")
+    img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    data = buf.getvalue()
+    if len(_SKIN_THUMB_CACHE) > 256:
+        _SKIN_THUMB_CACHE.clear()
+    _SKIN_THUMB_CACHE[cache_key] = data
+    return data
+
+
 def _skin_media_version(skin_dir: Path, idle_file, preview_file):
     """Return (version, still_is_current) for a skin folder's media files."""
     import hashlib
@@ -53,6 +107,8 @@ def _skin_media_version(skin_dir: Path, idle_file, preview_file):
         mtimes[entry.name] = info.st_mtime_ns
         digest.update(f"{entry.name}:{info.st_size}:{info.st_mtime_ns};".encode("utf-8"))
     idle_name = Path(idle_file).name if idle_file else None
+    if idle_name:
+        digest.update(f"idle:{idle_name};".encode("utf-8"))
     still_current = bool(preview_file) and (
         idle_name not in mtimes or mtimes.get(preview_file, 0) >= mtimes[idle_name]
     )
@@ -68,12 +124,21 @@ def register_routes(router, templates):
         from distr.core.paths import AVATARS_DIR
         from distr.core.skin_discovery import discover_skins
         from distr.core.settings import load_settings_from_db
+        from distr.core.services.settings_service import active_oracle_background
 
+        selected_oracle_background = active_oracle_background()
         results = discover_skins(AVATARS_DIR)
         skins = []
         for folder_name, config in results:
             idle_anim = config.events.get("idle")
             idle_file = idle_anim.animation if idle_anim else None
+            if (
+                folder_name == "oracle"
+                and selected_oracle_background
+                and Path(selected_oracle_background).name == selected_oracle_background
+                and (Path(AVATARS_DIR) / folder_name / selected_oracle_background).is_file()
+            ):
+                idle_file = selected_oracle_background
             preview_file = Path(idle_file).with_suffix(".webp").name if idle_file else None
             if preview_file and not (Path(AVATARS_DIR) / folder_name / preview_file).is_file():
                 preview_file = None
@@ -98,14 +163,13 @@ def register_routes(router, templates):
             })
 
         settings = load_settings_from_db()
-        from distr.core.services.settings_service import active_oracle_background
         selected = settings.get("selected_oracle", "oracle") or "oracle"
         sphere_size = settings.get("sphere_size", DEFAULT_ORACLE_SIZE_PX)
 
         return JSONResponse({
             "skins": skins,
             "selected_skin": selected,
-            "selected_oracle_background": active_oracle_background(),
+            "selected_oracle_background": selected_oracle_background,
             "sphere_size": sphere_size,
         })
 
@@ -367,8 +431,8 @@ def register_routes(router, templates):
 
     @router.get("/skins/{name}/preview/{filename}")
     @route_handler("serve skin preview file")
-    async def preview_skin_file(name: str, filename: str):
-        """Serve an animation file (WebM or GIF) for live preview."""
+    async def preview_skin_file(name: str, filename: str, thumb: bool = False):
+        """Serve an animation file (WebM or GIF) or compact PNG thumbnail (?thumb=1)."""
         from distr.core.paths import AVATARS_DIR
 
         skin_dir = Path(AVATARS_DIR) / name
@@ -403,6 +467,15 @@ def register_routes(router, templates):
                 status_code=400,
                 detail=f"Unsupported file type: '{suffix}'",
             )
+
+        if thumb:
+            thumb_bytes = await run_in_threadpool(_render_skin_thumbnail, file_path)
+            if thumb_bytes:
+                return Response(
+                    content=thumb_bytes,
+                    media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=3600"},
+                )
 
         media_type = media_types[suffix]
         return FileResponse(str(file_path), media_type=media_type)
