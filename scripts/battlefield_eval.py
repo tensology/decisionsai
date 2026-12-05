@@ -4,6 +4,7 @@
 Examples:
   ~/.virtualenvs/decisions/bin/python scripts/battlefield_eval.py run
   ~/.virtualenvs/decisions/bin/python scripts/battlefield_eval.py run --live
+  ~/.virtualenvs/decisions/bin/python scripts/battlefield_eval.py gate --live
   ~/.virtualenvs/decisions/bin/python scripts/battlefield_eval.py harvest --days 7
 """
 
@@ -23,6 +24,7 @@ from distr.core.evals import (
     harvest_conversation_mistakes,
     run_deterministic_suite,
     run_live_llm_suite,
+    run_trust_gate,
 )
 
 
@@ -34,6 +36,12 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("--live", action="store_true", help="Run against the real configured LLM using safe mocked tools")
     run_p.add_argument("--model", default="", help="Optional model override for --live mode")
     run_p.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON report")
+
+    gate_p = sub.add_parser("gate", help="Run full pre-ship trust gate (tool hygiene + deterministic + optional live + optional pytest)")
+    gate_p.add_argument("--live", action="store_true", help="Include live-LLM sandboxed Battlefield check")
+    gate_p.add_argument("--model", default="", help="Optional model override for --live mode")
+    gate_p.add_argument("--pytest", dest="run_pytest", action="store_true", help="Also run core trust pytest suite")
+    gate_p.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON summary")
 
     harv_p = sub.add_parser("harvest", help="Harvest recent conversation failures from settings.db")
     harv_p.add_argument("--days", type=int, default=7, help="Lookback window in days (default: 7)")
@@ -51,6 +59,57 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(format_scorecard(report))
         return 0 if report.failed_count == 0 else 1
+
+    if args.command == "gate":
+        import subprocess
+
+        outcome = run_trust_gate(include_live=args.live, model_override=args.model)
+        pytest_ok = True
+        pytest_summary = "skipped"
+        if args.run_pytest:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "tests/evals/",
+                    "tests/initiative/test_value_cards_api.py",
+                    "tests/initiative/test_proactive_value_monitor.py",
+                    "tests/initiative/test_initiative_phase3.py",
+                    "tests/initiative/test_channel_select_20261112.py",
+                    "-q",
+                ],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+            )
+            pytest_ok = proc.returncode == 0
+            lines = [ln.strip() for ln in (proc.stdout or proc.stderr or "").splitlines() if ln.strip()]
+            pytest_summary = lines[-1] if lines else ("passed" if pytest_ok else "failed")
+
+        all_passed = bool(outcome["passed"]) and pytest_ok
+        if args.as_json:
+            clean = {k: v for k, v in outcome.items() if not k.startswith("_")}
+            clean["passed"] = all_passed
+            clean["pytest"] = {"ran": bool(args.run_pytest), "passed": pytest_ok, "summary": pytest_summary}
+            print(json.dumps(clean, indent=2))
+        else:
+            reg = outcome["tool_registry"]
+            det = outcome["_det_report"]
+            live = outcome["_live_report"]
+            print("DecisionsAI Pre-Ship Trust Gate")
+            print(f"  [ {'PASS' if reg['passed'] else 'FAIL'} ] Tool Registry Hygiene ({reg['total_tools']} active tools, {len(reg['retired_workflow_tools'])} retired, {len(reg['empty_parameter_schemas'])} empty schemas)")
+            print(f"  [ {'PASS' if det.failed_count == 0 else 'FAIL'} ] Deterministic Battlefield ({det.passed_count}/{det.total} passed)")
+            if live is not None:
+                print(f"  [ {'PASS' if live.failed_count == 0 else 'FAIL'} ] Live Battlefield ({live.model}: {live.passed_count}/{live.total} passed)")
+            if args.run_pytest:
+                print(f"  [ {'PASS' if pytest_ok else 'FAIL'} ] Core Trust Pytest ({pytest_summary})")
+            print(f"Overall: {'PASS' if all_passed else 'FAIL'} ({outcome['duration_ms']:.0f}ms)")
+            if det.failed_count:
+                print("\n" + format_scorecard(det))
+            if live is not None and live.failed_count:
+                print("\n" + format_scorecard(live))
+        return 0 if all_passed else 1
 
     if args.command == "harvest":
         cases = harvest_conversation_mistakes(

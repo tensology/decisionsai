@@ -65,6 +65,8 @@ def _audit_outbound_telegram_text(text: Optional[str]) -> Optional[str]:
     clean = re.sub(r"(?m)^\s*[-*]\s+", "", clean)
     clean = re.sub(r"(?m)^\s*\d+\.\s+", "", clean)
     clean = clean.replace("**", "").replace("__", "").replace("`", "")
+    clean = clean.replace("\u2014", " - ").replace("\u2013", "-")
+    clean = re.sub(r"/Users/[^\s,;)]+", "your local folder", clean)
     clean = re.sub(r"(?i)^quick update:\s*quick check-?in\s*[-:]*\s*", "Quick check-in: ", clean)
     clean = re.sub(r"(?i)^quick update:\s*", "", clean)
     clean = re.sub(r"\s+([.,;:])", r"\1", clean)
