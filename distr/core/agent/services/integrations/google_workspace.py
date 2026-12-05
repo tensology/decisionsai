@@ -477,8 +477,11 @@ class GoogleWorkspaceConnector:
         if not self._ensure_valid_token():
             return []
         
-        url = f"https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults={max_results}&q={query}"
-        result = self._make_request('GET', url)
+        url = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+        req_params: Dict[str, Any] = {"maxResults": max_results}
+        if query is not None and str(query).strip():
+            req_params["q"] = str(query).strip()
+        result = self._make_request('GET', url, params=req_params)
         
         if not result:
             return []

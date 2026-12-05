@@ -96,6 +96,9 @@ CONVERSATION_GROUP = IntentGroup(
 )
 
 TENSOLOGY_MAIL_KEYWORDS = ("tensology mail", "tensology inbox", "mailshot", "mail shot")
+_TENSOLOGY_MAIL_PATTERN = r"tensology\s+(?:mail|inbox)|mail\s*shot"
+_GOOGLE_MAIL_PATTERN = r"gmail|google\s+mail|google\s+workspace"
+_MAIL_NEGATION_PREFIX = r"\b(?:not|rather\s+than|instead\s+of|don['’]?t\s+(?:mean|use|check)|no)\b[^.!?\n,;]{0,40}\s+"
 MAIL_DELETE_VERBS = (
     r"\b(?:delete|remove|trash|bin)\s+(?!tool\b|button\b|option\b)"
     r"|\bmove\b[^.!?]{0,120}\bto\s+(?:the\s+)?(?:bin|trash)\b"
@@ -117,6 +120,27 @@ def _has(text: str, words: Iterable[str]) -> bool:
     return any(word in text for word in words)
 
 
+def _positively_mentioned(text: str, pattern: str) -> bool:
+    """True when ``pattern`` appears and its latest mention is not negated ('not ... mailshot')."""
+    matches = list(re.finditer(rf"\b(?:{pattern})\b", text, re.IGNORECASE))
+    if not matches:
+        return False
+    for match in reversed(matches):
+        before = text[max(0, match.start() - 55):match.start()]
+        if not re.search(rf"{_MAIL_NEGATION_PREFIX}$", before, re.IGNORECASE):
+            return True
+    return False
+
+
+def explicit_mail_providers(text: str) -> tuple[bool, bool]:
+    """Return ``(explicit_tensology_mail, explicit_google_mail)`` honoring negations."""
+    qlow = (text or "").lower()
+    return (
+        _positively_mentioned(qlow, _TENSOLOGY_MAIL_PATTERN),
+        _positively_mentioned(qlow, _GOOGLE_MAIL_PATTERN),
+    )
+
+
 def mail_delete_request(text: str) -> bool:
     return bool(
         re.search(MAIL_DELETE_VERBS, text, re.IGNORECASE)
@@ -132,21 +156,27 @@ def intent_groups_for_text(text: str) -> list[str]:
         groups.append("development")
     if CONVERSATION_GROUP.matches(text or ""):
         groups.append("conversation")
-    explicit_tensology_mail = _has(qlow, TENSOLOGY_MAIL_KEYWORDS)
-    explicit_google_mail = _has(qlow, ("gmail", "google mail", "google workspace"))
+    explicit_tensology_mail, explicit_google_mail = explicit_mail_providers(qlow)
     mail_delete = mail_delete_request(qlow)
     generic_mail_read = (
         not mail_delete
         and _has(qlow, ("mail", "email", "inbox"))
-        and _has(qlow, ("check", "read", "show", "list", "new", "unread", "inbox"))
+        and _has(qlow, ("check", "read", "show", "list", "new", "unread", "inbox", "fetch", "find", "get"))
         and not _has(qlow, ("send", "draft", "reply", "write"))
     )
     if explicit_tensology_mail:
         groups.append("tensology_mail")
+    if explicit_google_mail:
+        groups.append("google_workspace")
     if (generic_mail_read or mail_delete) and not explicit_tensology_mail and not explicit_google_mail:
         groups.append("any_mail")
     workspace_keywords = GMAIL_KEYWORDS + CALENDAR_KEYWORDS
-    if not explicit_tensology_mail and not generic_mail_read and _has(qlow, workspace_keywords):
+    if (
+        not explicit_tensology_mail
+        and not generic_mail_read
+        and _has(qlow, workspace_keywords)
+        and "google_workspace" not in groups
+    ):
         groups.append("google_workspace")
     if (
         _has(qlow, DELEGATED_SOURCE_KEYWORDS)
