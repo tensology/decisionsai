@@ -88,6 +88,15 @@ async function loadGeneralSettings() {
         if (proposalSound) proposalSound.checked = settings.incoming_proposal_sound_enabled !== false;
         const defaultEditor = document.getElementById('default_project_editor');
         if (defaultEditor) defaultEditor.value = settings.default_project_editor || 'codex';
+        const ownerNameInput = document.getElementById('owner_display_name');
+        if (ownerNameInput) {
+            ownerNameInput.value = settings.owner_display_name || '';
+            ownerNameInput.placeholder = settings.resolved_system_name
+                ? `System default: ${settings.resolved_system_name}`
+                : 'System default';
+        }
+        const seasonalSelect = document.getElementById('seasonal_composer_theme');
+        if (seasonalSelect) seasonalSelect.value = settings.seasonal_composer_theme || 'auto';
 
         // Load listening state radio buttons
         const listeningState = settings.listening_state || 'remember';
@@ -214,6 +223,8 @@ async function saveGeneralSettings() {
             notification_sound: (document.getElementById('notification_sound') || {}).value || 'bell',
             incoming_proposal_sound_enabled: document.getElementById('incoming_proposal_sound_enabled')?.checked !== false,
             default_project_editor: (document.getElementById('default_project_editor') || {}).value || 'codex',
+            owner_display_name: ((document.getElementById('owner_display_name') || {}).value || '').trim(),
+            seasonal_composer_theme: (document.getElementById('seasonal_composer_theme') || {}).value || 'auto',
             listening_state: listeningState,
             voice_provider: voiceProvider,
             playback_speed: parseFloat(document.getElementById('playback_speed').value),
@@ -255,6 +266,14 @@ async function saveGeneralSettings() {
         }
 
         const result = await response.json();
+        try {
+            sessionStorage.setItem('decisions_seasonal_composer_theme', settings.seasonal_composer_theme || 'auto');
+        } catch {
+            // ignore storage errors
+        }
+        if (window.DecisionsSeasonalComposer && typeof window.DecisionsSeasonalComposer.refresh === 'function') {
+            window.DecisionsSeasonalComposer.refresh({ skipFetch: true });
+        }
         if (typeof window.saveAudioSettings === 'function') {
             await window.saveAudioSettings({ silent: true });
         }

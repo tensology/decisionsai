@@ -37,6 +37,7 @@ def register_routes(router, templates):
     async def get_general_settings():
         """Get current general settings"""
         from distr.core.agent.constants import normalize_voice_provider
+        from distr.core.agent.owner_identity import system_owner_name
         from distr.core.settings import load_settings_from_db
 
         settings = load_settings_from_db()
@@ -54,6 +55,9 @@ def register_routes(router, templates):
             "telegram_send_online_notice": settings.get("telegram_send_online_notice", False),
             "load_on_startup": settings.get("load_on_startup", True),
             "default_project_editor": settings.get("default_project_editor", "codex"),
+            "owner_display_name": (settings.get("owner_display_name") or "").strip(),
+            "resolved_system_name": system_owner_name(),
+            "seasonal_composer_theme": settings.get("seasonal_composer_theme") or "auto",
             "listening_state": settings.get("listening_state", "remember"),
             # Canonical id for UI selects (normalized). DB may store descriptor display name in tts_provider.
             "tts_provider": _voice_provider_id,

@@ -1521,26 +1521,16 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
         return None
 
     def _get_username(self) -> str:
-        """Extract OS username (first name if available)."""
-        import getpass
+        """Resolve owner display name (Settings/env override first, then OS system name)."""
         try:
-            system = platform.system()
-            if system == "Windows":
-                return os.getenv('USERNAME') or os.getenv('USER') or getpass.getuser()
-            else:
-                os_username = getpass.getuser()
-                try:
-                    import pwd
-                    user_info = pwd.getpwnam(os_username)
-                    full_name = user_info.pw_gecos.split(',')[0] if user_info.pw_gecos else os_username
-                    if full_name and full_name != os_username:
-                        return full_name.split()[0] if full_name.split() else os_username
-                    return os_username
-                except (ImportError, KeyError, AttributeError):
-                    return os_username
+            from distr.core.agent.owner_identity import owner_name, system_owner_name
+
+            resolved = owner_name(system_owner_name())
+            if resolved:
+                return resolved
         except Exception as e:
             logger.warning("Could not determine username: %s", e)
-            return "User"
+        return "User"
 
     def _sync_spoken_notes_into_messages(self, chat_id) -> int:
         """Append spoken rows / oracle notes saved by the web server (Read response)
@@ -3172,8 +3162,9 @@ class LLMSharedMixin(SelfReflectionMixin, VoiceDictationMixin, FastActionMixin, 
             return sentences
 
         try:
-            import getpass
-            user_name = getpass.getuser().replace("_", " ").replace(".", " ").strip().title()
+            from distr.core.agent.owner_identity import owner_name, system_owner_name
+
+            user_name = owner_name(system_owner_name())
         except Exception:
             user_name = ""
 

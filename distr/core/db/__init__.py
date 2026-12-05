@@ -113,6 +113,8 @@ class Settings(Base):
     always_confirm_file_operations = Column(Boolean, default=True)  # Always show confirmation dialog for file operations
     startup_listening_state = Column(String, default='remember')  # values: 'remember', 'stop', 'start'
     default_project_editor = Column(String, default='codex')
+    owner_display_name = Column(String, default='')
+    seasonal_composer_theme = Column(String, default='auto')
     jira_auto_transition_on_cli_complete = Column(Boolean, default=False)
     jira_auto_transition_target_status = Column(String, default='Done')
     whatsapp_send_dry_run = Column(Boolean, default=False)
@@ -953,6 +955,8 @@ try:
                 ("load_on_startup", "BOOLEAN DEFAULT 1"),
                 ("oracle_visible", "BOOLEAN DEFAULT 1"),
                 ("default_project_editor", "VARCHAR DEFAULT 'codex'"),
+                ("owner_display_name", "VARCHAR DEFAULT ''"),
+                ("seasonal_composer_theme", "VARCHAR DEFAULT 'auto'"),
                 ("jira_auto_transition_on_cli_complete", "BOOLEAN DEFAULT 0"),
                 ("jira_auto_transition_target_status", "VARCHAR DEFAULT 'Done'"),
                 ("whatsapp_send_dry_run", "BOOLEAN DEFAULT 0"),
