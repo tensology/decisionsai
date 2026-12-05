@@ -483,15 +483,21 @@ def _resolve_live_llm_client(model_override: str = "") -> tuple[Any, str]:
         or ""
     ).strip().lower()
     conv_model = str(settings.get("conversational_llm_model") or "").strip()
-    if "openrouter" in provider or settings.get("openrouter_api_key"):
-        api_key = str(settings.get("openrouter_api_key") or "").strip()
+    openrouter_key = str(
+        settings.get("openrouter_api_key") or settings.get("openrouter_key") or ""
+    ).strip()
+    if ("openrouter" in provider and openrouter_key) or (not provider and openrouter_key):
         model = model_override or (conv_model if "openrouter" in provider and conv_model else "") or str(settings.get("openrouter_model") or "deepseek/deepseek-v3.2")
-        if api_key:
-            return OpenAI(api_key=api_key, base_url="https://openrouter.ai/api/v1"), model
-    if settings.get("openai_api_key"):
-        api_key = str(settings.get("openai_api_key") or "").strip()
+        return OpenAI(api_key=openrouter_key, base_url="https://openrouter.ai/api/v1"), model
+    openai_key = str(
+        settings.get("openai_api_key") or settings.get("openai_key") or ""
+    ).strip()
+    if ("openai" in provider and openai_key) or (not provider and openai_key):
         model = model_override or (conv_model if "openai" in provider and conv_model else "") or str(settings.get("openai_model") or "gpt-4o-mini")
-        return OpenAI(api_key=api_key), model
+        return OpenAI(api_key=openai_key), model
+    if openrouter_key and "ollama" not in provider:
+        model = model_override or conv_model or str(settings.get("openrouter_model") or "deepseek/deepseek-v3.2")
+        return OpenAI(api_key=openrouter_key, base_url="https://openrouter.ai/api/v1"), model
     ollama_url = str(settings.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
     model = model_override or (conv_model if "ollama" in provider and conv_model else "") or str(settings.get("ollama_model") or "ornith:9b")
     return OpenAI(api_key="ollama", base_url=f"{ollama_url}/v1"), model

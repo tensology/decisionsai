@@ -133,6 +133,33 @@ def recent(*, limit: int = 20, include_dismissed: bool = False) -> list[dict[str
     return out
 
 
+def get_by_id(suggestion_id: Any) -> dict[str, Any] | None:
+    """Return one suggestion row by id, or None when missing."""
+    try:
+        sid = int(suggestion_id)
+    except (TypeError, ValueError):
+        return None
+    try:
+        ensure_tables()
+        with engine.begin() as conn:
+            row = conn.execute(sql_text(
+                "SELECT id, kind, text, confidence, rubric_json, provider, model, status, created_at, dismissed_at "
+                "FROM initiative_suggestions WHERE id = :id LIMIT 1"
+            ), {"id": sid}).mappings().first()
+    except Exception:
+        logger.debug("suggestion_store: could not load suggestion %s", sid, exc_info=True)
+        return None
+    if not row:
+        return None
+    item = dict(row)
+    raw_rubric = item.pop("rubric_json", None)
+    try:
+        item["rubric"] = json.loads(raw_rubric) if raw_rubric else None
+    except (TypeError, ValueError):
+        item["rubric"] = None
+    return item
+
+
 def recent_texts(*, limit: int = 10) -> list[str]:
     """Texts already suggested, for the assessor's 'do not repeat' list."""
     return [str(row.get("text") or "") for row in recent(limit=limit)]

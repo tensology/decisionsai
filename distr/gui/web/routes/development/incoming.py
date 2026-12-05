@@ -53,6 +53,7 @@ def proposal_review_document() -> str:
             "incoming/email-sanitize.js",
             "incoming/file-preview.js",
             "incoming/dismissed.js",
+            "incoming/proactive.js",
             "incoming/index.js",
             "incoming/review-frame.js",
         ), media=True,
@@ -950,5 +951,230 @@ def register_routes(router, templates):
             return JSONResponse({"success": False, "error": str(e)}, status_code=422)
         except Exception as e:
             logger.error("Incoming mail reply failed: %s", e, exc_info=True)
+            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+    # ------------------------------------------------------------------
+    # Proactive Value Cards (site health, disk hygiene, automation alerts)
+    # ------------------------------------------------------------------
+
+    @router.get("/development/incoming/value-suggestions", summary="List active proactive value suggestions")
+    @router.get("/workflows/studio/incoming/value-suggestions", include_in_schema=False)
+    async def development_incoming_value_suggestions(limit: int = 30):
+        try:
+            from distr.core.initiative import suggestion_store
+
+            def _load():
+                items = suggestion_store.recent(limit=clamp_limit(limit, default=30, maximum=100))
+                muted = sorted(suggestion_store.muted_kinds())
+                return {"items": items, "muted_kinds": muted}
+
+            return JSONResponse(await asyncio.to_thread(_load), headers={"Cache-Control": "no-store"})
+        except Exception as e:
+            logger.error("Loading proactive value suggestions failed: %s", e, exc_info=True)
+            return JSONResponse({"items": [], "muted_kinds": [], "error": str(e)}, status_code=500)
+
+    @router.post("/development/incoming/value-suggestions/scan", summary="Run proactive value checks now")
+    @router.post("/workflows/studio/incoming/value-suggestions/scan", include_in_schema=False)
+    async def development_incoming_value_suggestions_scan():
+        try:
+            from distr.core.initiative import suggestion_store
+            from distr.core.initiative.value_monitor import run_proactive_value_cycle
+            from distr.core.settings import load_settings_from_db
+
+            def _scan():
+                cfg = load_settings_from_db() or {}
+                outcome = run_proactive_value_cycle(cfg, force=True)
+                items = suggestion_store.recent(limit=30)
+                muted = sorted(suggestion_store.muted_kinds())
+                return {
+                    "success": True,
+                    "items": items,
+                    "muted_kinds": muted,
+                    "scan": {
+                        "findings_total": int(outcome.get("findings_total") or 0),
+                        "recorded_count": len(outcome.get("recorded") or []),
+                        "skipped": str(outcome.get("skipped") or ""),
+                    },
+                }
+
+            return JSONResponse(await asyncio.to_thread(_scan), headers={"Cache-Control": "no-store"})
+        except Exception as e:
+            logger.error("Manual proactive value scan failed: %s", e, exc_info=True)
+            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+    @router.post("/development/incoming/value-suggestions/{suggestion_id}/dismiss", summary="Dismiss a proactive suggestion")
+    @router.post("/workflows/studio/incoming/value-suggestions/{suggestion_id}/dismiss", include_in_schema=False)
+    async def development_incoming_value_suggestion_dismiss(suggestion_id: int):
+        try:
+            from distr.core.initiative import suggestion_store
+
+            dismissed = await asyncio.to_thread(suggestion_store.dismiss, suggestion_id)
+            return JSONResponse({"success": True, "dismissed": bool(dismissed), "id": suggestion_id})
+        except Exception as e:
+            logger.error("Dismiss proactive suggestion failed: %s", e, exc_info=True)
+            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+    @router.post("/development/incoming/value-suggestions/mute", summary="Mute a proactive suggestion kind")
+    @router.post("/workflows/studio/incoming/value-suggestions/mute", include_in_schema=False)
+    async def development_incoming_value_suggestion_mute(request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        kind = str((body or {}).get("kind") or "").strip().lower()
+        if not kind:
+            return JSONResponse({"success": False, "error": "A suggestion kind is required."}, status_code=422)
+        try:
+            from distr.core.initiative import suggestion_store
+
+            def _mute():
+                suggestion_store.mute_kind(kind)
+                for row in suggestion_store.recent(limit=100):
+                    if str(row.get("kind") or "").strip().lower() == kind:
+                        suggestion_store.dismiss(row.get("id"))
+                return {
+                    "success": True,
+                    "kind": kind,
+                    "muted_kinds": sorted(suggestion_store.muted_kinds()),
+                }
+
+            return JSONResponse(await asyncio.to_thread(_mute))
+        except Exception as e:
+            logger.error("Mute proactive suggestion kind failed: %s", e, exc_info=True)
+            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+    @router.post("/development/incoming/value-suggestions/unmute", summary="Unmute a proactive suggestion kind")
+    @router.post("/workflows/studio/incoming/value-suggestions/unmute", include_in_schema=False)
+    async def development_incoming_value_suggestion_unmute(request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        kind = str((body or {}).get("kind") or "").strip().lower()
+        if not kind:
+            return JSONResponse({"success": False, "error": "A suggestion kind is required."}, status_code=422)
+        try:
+            from distr.core.initiative import suggestion_store
+
+            def _unmute():
+                suggestion_store.unmute_kind(kind)
+                return {
+                    "success": True,
+                    "kind": kind,
+                    "muted_kinds": sorted(suggestion_store.muted_kinds()),
+                }
+
+            return JSONResponse(await asyncio.to_thread(_unmute))
+        except Exception as e:
+            logger.error("Unmute proactive suggestion kind failed: %s", e, exc_info=True)
+            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+    @router.post("/development/incoming/value-suggestions/{suggestion_id}/trash-files", summary="Move confirmed stale Downloads files to Trash")
+    @router.post("/workflows/studio/incoming/value-suggestions/{suggestion_id}/trash-files", include_in_schema=False)
+    async def development_incoming_value_suggestion_trash_files(suggestion_id: int, request: Request):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict) or body.get("confirmed") is not True:
+            return JSONResponse(
+                {"success": False, "error": "Explicit user confirmation (confirmed: true) is required before moving files to Trash."},
+                status_code=422,
+            )
+        filenames = body.get("filenames")
+        if not isinstance(filenames, list) or not [f for f in filenames if str(f or "").strip()]:
+            return JSONResponse({"success": False, "error": "Select at least one file to move to Trash."}, status_code=422)
+        try:
+            from distr.core.initiative import suggestion_store
+            from distr.core.initiative.value_monitor import trash_stale_download_files
+
+            def _trash():
+                row = suggestion_store.get_by_id(suggestion_id)
+                if not row:
+                    return None
+                if str(row.get("kind") or "").strip().lower() != "disk_hygiene":
+                    raise ValueError("Trash action is only valid for disk hygiene suggestions.")
+                outcome = trash_stale_download_files([str(f) for f in filenames])
+                dismissed = False
+                if outcome.get("trashed"):
+                    dismissed = suggestion_store.dismiss(suggestion_id)
+                return {"success": True, **outcome, "dismissed": bool(dismissed)}
+
+            result = await asyncio.to_thread(_trash)
+            if result is None:
+                return JSONResponse({"success": False, "error": "Suggestion not found."}, status_code=404)
+            return JSONResponse(result)
+        except ValueError as exc:
+            return JSONResponse({"success": False, "error": str(exc)}, status_code=422)
+        except Exception as e:
+            logger.error("Trash Downloads files from suggestion failed: %s", e, exc_info=True)
+            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+    @router.post("/development/incoming/value-suggestions/{suggestion_id}/investigate", summary="Open a scoped Development thread for a proactive alert")
+    @router.post("/workflows/studio/incoming/value-suggestions/{suggestion_id}/investigate", include_in_schema=False)
+    async def development_incoming_value_suggestion_investigate(suggestion_id: int):
+        try:
+            import json as _json
+            from distr.core.chat import ChatService
+            from distr.core.db import Chat, get_session
+            from distr.core.initiative import suggestion_store
+            from distr.core.initiative.value_monitor import build_investigation_brief
+            from distr.core.settings import load_settings_from_db
+            from distr.core.workflow.development_threads import mark_development_thread
+
+            def _investigate():
+                row = suggestion_store.get_by_id(suggestion_id)
+                if not row:
+                    return None
+                title, prompt, project_id = build_investigation_brief(row)
+                settings = load_settings_from_db() or {}
+                provider = str(
+                    settings.get("conversational_llm_provider")
+                    or settings.get("agent_provider")
+                    or "ollama"
+                ).strip()
+                model_name = str(
+                    settings.get("conversational_llm_model")
+                    or settings.get("agent_model")
+                    or ""
+                ).strip()
+                chat_id, _ = ChatService.create_new_chat(
+                    llm_provider=provider,
+                    llm_model=model_name,
+                    title=title,
+                    starting_question=prompt,
+                    project_id=project_id,
+                    route_mode="auto",
+                    execution_profile="operations",
+                    autonomy_level="approval",
+                    activate=False,
+                )
+                with get_session() as db:
+                    root = db.get(Chat, int(chat_id))
+                    if root is not None:
+                        params = _json.loads(root.params or "{}")
+                        params["development"] = {
+                            "source_type": "proactive_suggestion",
+                            "suggestion_id": int(suggestion_id),
+                            "suggestion_kind": str(row.get("kind") or ""),
+                        }
+                        root.params = _json.dumps(params)
+                        db.commit()
+                mark_development_thread(int(chat_id))
+                suggestion_store.dismiss(suggestion_id)
+                return {
+                    "success": True,
+                    "chat_id": int(chat_id),
+                    "title": title,
+                    "project_id": project_id,
+                    "thread_url": f"/development/threads/{int(chat_id)}/",
+                }
+
+            result = await asyncio.to_thread(_investigate)
+            if result is None:
+                return JSONResponse({"success": False, "error": "Suggestion not found."}, status_code=404)
+            return JSONResponse(result)
+        except Exception as e:
+            logger.error("Investigate proactive suggestion failed: %s", e, exc_info=True)
             return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 

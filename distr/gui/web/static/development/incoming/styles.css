@@ -1187,3 +1187,37 @@ button.proposal-media, button.proposal-file, button.proposal-file-card { cursor:
     #incoming-panel-proposals .incoming-proposal-tools { margin-left: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
     #incoming-panel-proposals .incoming-proposal-tools .proposal-btn { min-width: 0; justify-content: center; padding: 6px 8px; white-space: normal; line-height: 1.2; text-align: center; }
 }
+
+/* Proactive Value Cards panel */
+#incoming-workspace #incoming-panel-proactive { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+#incoming-workspace #incoming-panel-proactive.hidden { display: none; }
+.incoming-proactive-header { justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.proactive-muted-bar { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.proactive-muted-bar.hidden { display: none; }
+.proactive-muted-label { color: var(--studio-muted); font-size: 12px; }
+.proactive-muted-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--studio-line); border-radius: 999px; background: rgba(255,255,255,.04); color: var(--studio-text); font-size: 12px; cursor: pointer; }
+.proactive-muted-chip:hover { border-color: var(--studio-accent-light); background: rgba(255,255,255,.09); }
+.proactive-card { cursor: default; gap: 8px; }
+.proactive-card:hover { border-color: var(--studio-line); }
+.proactive-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.proactive-kind-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+.proactive-kind-badge.danger { background: rgba(239,68,68,.18); color: #fca5a5; }
+.proactive-kind-badge.warn { background: rgba(245,158,11,.18); color: #fcd34d; }
+.proactive-kind-badge.info { background: rgba(59,130,246,.18); color: #93c5fd; }
+.proactive-detail-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,.06); color: var(--studio-muted); font-size: 11px; }
+.proactive-card-time { margin-left: auto; color: var(--studio-dim); font-size: 11px; }
+.proactive-card-title { margin: 0; color: var(--studio-text); font-size: 14px; font-weight: 600; line-height: 1.35; }
+.proactive-card-text { margin: 0; color: #c7d1ef; font-size: 13px; line-height: 1.45; }
+.proactive-file-list { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--studio-line); border-radius: 6px; background: rgba(8,14,41,.5); max-height: 180px; overflow: auto; }
+.proactive-file-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 4px 2px; font-size: 12px; color: var(--studio-text); cursor: pointer; }
+.proactive-file-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--studio-green); }
+.proactive-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proactive-file-meta { color: var(--studio-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.proactive-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.proposal-btn.danger { background: #dc2626; color: #fff; border-color: #ef4444; }
+.proposal-btn.danger:hover { filter: brightness(1.1); }
+@media (max-width: 680px) {
+    .incoming-folder-tabs { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; }
+    .incoming-folder-tabs button { flex: 0 0 auto; min-width: 86px; }
+    .proactive-card-actions .proposal-btn { min-height: 44px; }
+}

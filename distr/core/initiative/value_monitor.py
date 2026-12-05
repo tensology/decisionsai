@@ -408,7 +408,14 @@ def run_proactive_value_cycle(
             kind=item["kind"],
             text=item["text"],
             confidence=item["confidence"],
-            rubric={"policy_decision": item.get("policy_decision"), "source": "value_monitor"},
+            rubric={
+                "policy_decision": item.get("policy_decision"),
+                "source": "value_monitor",
+                "title": item.get("title") or "",
+                "action_type": item.get("action_type") or "",
+                "requires_confirmation": bool(item.get("requires_confirmation", True)),
+                "payload": dict(item.get("payload") or {}),
+            },
             provider="value_monitor",
             model="deterministic",
         )
@@ -420,6 +427,163 @@ def run_proactive_value_cycle(
         "recorded": recorded,
         "interrupts": interrupts,
     }
+
+
+def _safe_trash_destination(trash_dir: Path, filename: str) -> Path:
+    dest = trash_dir / filename
+    if not dest.exists():
+        return dest
+    stem = Path(filename).stem
+    suffix = Path(filename).suffix
+    stamp = int(time.time())
+    for attempt in range(100):
+        candidate = trash_dir / f"{stem}_{stamp}_{attempt}{suffix}"
+        if not candidate.exists():
+            return candidate
+    raise FileExistsError(f"Could not allocate unique Trash name for {filename}")
+
+
+def trash_stale_download_files(
+    filenames: Sequence[str],
+    *,
+    downloads_dir: Path | None = None,
+    trash_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Safely move user-confirmed stale installer/archive files from Downloads to Trash.
+
+    Security invariants:
+    - Only single-segment basenames (no slashes, no '..', no dotfiles).
+    - Only regular non-symlink files inside `downloads_dir` matching `_CLEANUP_EXTENSIONS`.
+    - Moves to Trash (reversible); NEVER permanently unlinks files.
+    """
+    dl_root = (downloads_dir if downloads_dir is not None else (Path.home() / "Downloads")).resolve()
+    tr_root = (trash_dir if trash_dir is not None else (Path.home() / ".Trash")).resolve()
+    tr_root.mkdir(parents=True, exist_ok=True)
+
+    trashed: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    reclaimed_bytes = 0
+    seen: set[str] = set()
+
+    for raw_name in filenames or []:
+        name = str(raw_name or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        if "/" in name or "\\" in name or name in {".", ".."} or name.startswith("."):
+            skipped.append({"name": name, "reason": "invalid_filename"})
+            continue
+        if Path(name).suffix.lower() not in _CLEANUP_EXTENSIONS:
+            skipped.append({"name": name, "reason": "unsupported_extension"})
+            continue
+        src = dl_root / name
+        try:
+            if not src.exists() or src.is_symlink() or not src.is_file():
+                skipped.append({"name": name, "reason": "not_found_or_not_file"})
+                continue
+            resolved_src = src.resolve()
+            resolved_src.relative_to(dl_root)
+        except Exception:
+            skipped.append({"name": name, "reason": "outside_downloads"})
+            continue
+
+        try:
+            size_bytes = resolved_src.stat().st_size
+            dest = _safe_trash_destination(tr_root, name)
+            shutil.move(str(resolved_src), str(dest))
+            reclaimed_bytes += size_bytes
+            trashed.append(
+                {
+                    "name": name,
+                    "size_mb": round(size_bytes / (1024 * 1024), 1),
+                    "trash_name": dest.name,
+                }
+            )
+        except Exception as exc:
+            logger.warning("value_monitor: failed moving %s to Trash: %s", name, exc)
+            skipped.append({"name": name, "reason": "move_failed"})
+
+    return {
+        "trashed": trashed,
+        "skipped": skipped,
+        "reclaimed_mb": round(reclaimed_bytes / (1024 * 1024), 1),
+    }
+
+
+def format_value_card_telegram(item: dict[str, Any]) -> str:
+    """Format a proactive value finding into crisp plain-English Telegram text."""
+    rubric = item.get("rubric") if isinstance(item.get("rubric"), dict) else {}
+    kind = str(item.get("kind") or "idea").strip().lower()
+    title = str(item.get("title") or rubric.get("title") or "").strip()
+    body = str(item.get("text") or "").strip()
+    kind_labels = {
+        "site_health": "Site health alert",
+        "disk_hygiene": "Downloads cleanup",
+        "disk_space": "Disk space warning",
+        "automation_health": "Automation alert",
+    }
+    heading = title or kind_labels.get(kind, "Proactive suggestion")
+    raw = f"{heading}: {body}" if body else heading
+    # Keep prose clean: no Unicode em/en dashes, no raw local home paths
+    raw = raw.replace("\u2014", " - ").replace("\u2013", "-")
+    raw = re.sub(r"/Users/[^\s,;)]+", "your local folder", raw)
+    raw = " ".join(raw.split())
+    return f"{raw} Open Development > Incoming > Proactive to act, dismiss, or mute."
+
+
+def build_investigation_brief(suggestion: dict[str, Any]) -> tuple[str, str, int | None]:
+    """Build a scoped Development thread (title, prompt, matched_project_id) for a suggestion."""
+    kind = str(suggestion.get("kind") or "").strip().lower()
+    text = str(suggestion.get("text") or "").strip()
+    rubric = suggestion.get("rubric") if isinstance(suggestion.get("rubric"), dict) else {}
+    payload = rubric.get("payload") if isinstance(rubric.get("payload"), dict) else {}
+    title = str(rubric.get("title") or "").strip()
+
+    matched_project_id: int | None = None
+    host = str(payload.get("host") or "").strip().lower()
+    url = str(payload.get("url") or "").strip()
+    if host or url:
+        try:
+            from distr.core.db import get_session
+            from distr.core.db.projects import Project
+
+            with get_session() as db:
+                for proj in db.query(Project).all():
+                    haystack = " ".join(
+                        str(getattr(proj, attr, "") or "").lower()
+                        for attr in ("name", "url", "production_url", "site_url", "notes")
+                    )
+                    if host and host in haystack:
+                        matched_project_id = int(proj.id)
+                        break
+        except Exception:
+            pass
+
+    if kind == "site_health":
+        thread_title = title or f"Investigate site outage: {host or url or 'site'}"
+        detail = f"HTTP {payload.get('status_code')}" if payload.get("status_code") else str(payload.get("error") or "unreachable")
+        prompt = (
+            f"Proactive site monitor flagged {url or host} as down ({detail}). "
+            "Check live HTTP status, inspect server/app health and recent logs, identify the root cause, "
+            "and propose or apply the smallest safe fix after confirming."
+        )
+        return thread_title[:120], prompt, matched_project_id
+
+    if kind == "automation_health":
+        wf_name = str(payload.get("name") or "Scheduled automation").strip()
+        wf_id = payload.get("workflow_id")
+        failures = payload.get("recent_failures", 2)
+        thread_title = title or f"Fix failing automation: {wf_name}"
+        wf_ref = f" (automation #{wf_id})" if wf_id else ""
+        prompt = (
+            f"Scheduled automation '{wf_name}'{wf_ref} has failed {failures} times in the last 24 hours. "
+            "Inspect its recent run logs and error messages, find the root cause, and propose a clean fix."
+        )
+        return thread_title[:120], prompt, matched_project_id
+
+    thread_title = title or "Investigate proactive suggestion"
+    prompt = f"Follow up on proactive suggestion: {text}"
+    return thread_title[:120], prompt, matched_project_id
 
 
 def maybe_run_proactive_value_monitor(
@@ -435,4 +599,14 @@ def maybe_run_proactive_value_monitor(
     if _LAST_RUN_MONOTONIC and (now_m - _LAST_RUN_MONOTONIC) < interval_sec:
         return {"skipped": "interval_throttled", "recorded": [], "interrupts": []}
     _LAST_RUN_MONOTONIC = now_m
-    return run_proactive_value_cycle(settings)
+    result = run_proactive_value_cycle(settings)
+    interrupts = result.get("interrupts") or []
+    if interrupts:
+        try:
+            from distr.core.initiative.outcome_flow import send_telegram
+
+            for item in interrupts[:1]:
+                send_telegram(format_value_card_telegram(item), settings=settings, require_toggle=True)
+        except Exception:
+            logger.debug("value_monitor: telegram interrupt notification skipped", exc_info=True)
+    return result
