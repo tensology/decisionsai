@@ -99,9 +99,42 @@ def _with_internal_token(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
+def _enriched_cli_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Return subprocess env with standard user/Homebrew/Pi tool directories guaranteed on PATH.
+
+    Detached macOS launches (Dock / osascript / launchd) frequently start with a
+    minimal PATH lacking /opt/homebrew/bin (where node lives) or ~/.pi/agent/bin,
+    which causes managed CLI shims like Pi to fail with exit code 127.
+    """
+    env = dict(os.environ)
+    if extra:
+        env.update(extra)
+    home = os.path.expanduser("~")
+    existing_path = env.get("PATH", "")
+    parts = [p for p in existing_path.split(os.pathsep) if p]
+    seen = set(parts)
+    preferred = [
+        os.path.join(home, ".pi", "agent", "bin"),
+        os.path.join(home, ".local", "share", "pi-node", "current", "bin"),
+        os.path.join(home, ".local", "bin"),
+        os.path.join(home, "bin"),
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/usr/local/bin",
+        "/usr/local/sbin",
+    ]
+    for directory in preferred:
+        if directory not in seen and os.path.isdir(directory):
+            parts.append(directory)
+            seen.add(directory)
+    env["PATH"] = os.pathsep.join(parts)
+    return env
+
+
 def _first_executable(candidates: list[str]) -> Optional[str]:
+    search_path = _enriched_cli_env().get("PATH")
     for candidate in candidates:
-        found = shutil.which(candidate)
+        found = shutil.which(candidate, path=search_path)
         if found:
             return found
     return None

@@ -134,6 +134,18 @@ def _guarded_sqlite_connect(*args, **kwargs):
 
 sqlite3.connect = sqlite3.dbapi2.connect = _guarded_sqlite_connect
 
+# Preserve the real user Playwright browser cache before isolating HOME so
+# Playwright tests can launch the already-installed Chromium binary.
+if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+    _real_home = Path.home()
+    for _pw_cache in (
+        _real_home / "Library" / "Caches" / "ms-playwright",
+        _real_home / ".cache" / "ms-playwright",
+    ):
+        if _pw_cache.is_dir():
+            os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_pw_cache)
+            break
+
 _test_directory = tempfile.TemporaryDirectory(prefix="decisions-tests-")
 for _test_subdir in ("db", "data", "home", "models", "evidence", "logs", "token"):
     os.makedirs(os.path.join(_test_directory.name, _test_subdir))

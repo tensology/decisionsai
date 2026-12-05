@@ -293,7 +293,7 @@ class PiBackend(ProjectCliBackend):
         process: asyncio.subprocess.Process | None = None
         try:
             command = _reg()._pi_print_command(pi_path, task)
-            env = {**os.environ, **_reg()._dev_tool_env(task)} if _reg()._dev_tools_enabled(task) else None
+            env = _reg()._enriched_cli_env(_reg()._dev_tool_env(task) if _reg()._dev_tools_enabled(task) else None)
             task.verify_launch_scope()
             process = await _reg().asyncio.create_subprocess_exec(
                 *command,
@@ -720,7 +720,7 @@ class OneShotCliBackend(ProjectCliBackend):
         return [executable] + self.command_args + [task.instruction]
 
     def _subprocess_env(self) -> dict[str, str]:
-        return {**os.environ, "TERM": "dumb"}
+        return _reg()._enriched_cli_env({"TERM": "dumb"})
 
     def _task_subprocess_env(self, task: ProjectTask) -> dict[str, str]:
         return self._subprocess_env()

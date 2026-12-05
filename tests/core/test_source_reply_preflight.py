@@ -154,7 +154,8 @@ def test_mailshot_rechecks_the_reviewed_envelope_before_post(thread, monkeypatch
     client = Mock()
     senders = [{'email': 'paul@example.com', 'primary': True, 'can_send': True}]
     original = {'id': 'mail', 'thread_id': 'original', 'subject': 'Request', 'messageId': '<request@example.com>',
-                'from': 'client@example.com', 'to': 'paul@example.com', 'cc': 'orders@example.com'}
+                'from': 'client@example.com', 'reply_to': 'client@example.com, orders@example.com',
+                'to': 'paul@example.com', 'cc': 'orders@example.com'}
 
     def get(path):
         if path == 'mail/senders':
@@ -228,7 +229,8 @@ def test_alias_change_after_review_requires_rewrite_without_post(thread, monkeyp
         ]}
     client._make_request.side_effect = request
     client.get_email.return_value = {'id': 'mail', 'threadId': 'original',
-        'from': 'client@example.com', 'to': 'paul@example.com', 'cc': 'orders@example.com'}
+        'from': 'client@example.com', 'reply_to': 'client@example.com, orders@example.com',
+        'to': 'paul@example.com', 'cc': 'orders@example.com'}
     monkeypatch.setattr(google_workspace, 'GoogleWorkspaceConnector', lambda: client)
     target = resolve_provider_target({'channel': 'gmail', 'thread_id': 'original', 'message_ids': ['mail']})
     monkeypatch.setattr(replies, 'resolve_target', lambda source: target)

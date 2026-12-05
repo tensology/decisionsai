@@ -16,7 +16,7 @@ def test_board_advanced_whatsapp_link_supports_multiple_chat_selector():
 
     assert "kb-bm-wa-chat-select" in template
     assert "multiple size=\"5\"" in template
-    assert "Chat Group" in template
+    assert "WhatsApp group" in template
     assert "kb-bm-wa-refresh-candidates" in template
     assert "kb-bm-wa-chat-select-wrap" in template
     assert "kb-bm-wa-link-dot" not in template

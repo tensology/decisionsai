@@ -20,7 +20,7 @@ def test_development_thread_cannot_be_loaded_into_conversational_agent():
     response = _client().post(f"/api/chats/{chat_id}/load-in-agent")
 
     assert response.status_code == 409
-    assert response.json()["detail"] == "Development tasks cannot be loaded into the Chat agent."
+    assert response.json()["detail"] == "Development tasks cannot be loaded in Agents."
 
 
 def test_development_thread_rejects_conversational_agent_messages():
@@ -32,7 +32,7 @@ def test_development_thread_rejects_conversational_agent_messages():
     )
 
     assert response.status_code == 409
-    assert response.json()["detail"] == "Development tasks cannot receive Chat agent messages."
+    assert response.json()["detail"] == "Development tasks cannot receive messages from Agents."
 
 
 def test_development_thread_rejects_conversational_compaction():
@@ -100,7 +100,7 @@ def test_authoritative_work_item_blocks_chat_agent_when_legacy_projection_is_mis
     response = _client().post(f"/api/chats/{chat_id}/load-in-agent")
 
     assert response.status_code == 409
-    assert response.json()["detail"] == "Development tasks cannot be loaded into the Chat agent."
+    assert response.json()["detail"] == "Development tasks cannot be loaded in Agents."
 
 
 def test_chat_service_rejects_development_as_current_conversation():
@@ -138,7 +138,7 @@ def test_chat_detail_requires_the_matching_surface_contract():
     development = client.get(f"/api/chats/{chat_id}?surface=development")
 
     assert conversational.status_code == 409
-    assert conversational.json()["detail"] == "This thread belongs to Development, not Chat."
+    assert conversational.json()["detail"] == "Open this thread in Development."
     assert development.status_code == 200
     assert isinstance(development.json()["development"], dict)
 

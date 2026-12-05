@@ -1552,9 +1552,16 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
         errorLine.hidden = true;
         try {
             const deleteTicket = Boolean(
-                block.ticket_id &&
-                (form.querySelector('[data-calendar-delete-ticket]')?.checked ||
-                 window.confirm(`Also delete the linked ticket (#${block.ticket_id})?`))
+                block.ticket_id && (
+                    form.querySelector('[data-calendar-delete-ticket]')?.checked
+                    || (window.DecisionsAPI?.confirm && await window.DecisionsAPI.confirm({
+                        title: 'Delete linked ticket',
+                        message: `Also delete the linked ticket (#${block.ticket_id})?`,
+                        confirmLabel: 'Delete ticket',
+                        cancelLabel: 'Keep ticket',
+                        danger: true,
+                    }))
+                )
             );
             await api('/workflows/studio/reports/calendar-entry/delete', { method: 'POST', body: {
                 entry_id: block.calendar_event_id || null,

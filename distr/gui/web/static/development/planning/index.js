@@ -236,7 +236,13 @@ export function createPlanning(host, root = document.getElementById('plan-root')
     // memory for this tab, but a reload or close loses it, so leaving must be a choice.
     async function beforeLeave() {
         if (!conversation.hasUnsavedEdits?.()) return true;
-        return window.confirm('You have unsaved plan edits. Leave Plan without saving? The draft stays until you reload or close Decisions.');
+        if (!window.DecisionsAPI?.confirm) return true;
+        return Boolean(await window.DecisionsAPI.confirm({
+            title: 'Unsaved plan edits',
+            message: 'You have unsaved plan edits. Leave Plan without saving? The draft stays until you reload or close Decisions.',
+            confirmLabel: 'Leave',
+            danger: true,
+        }));
     }
 
     function syncCatalog(boards, projects) {

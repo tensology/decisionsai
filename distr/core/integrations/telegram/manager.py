@@ -307,6 +307,7 @@ class TelegramWebSocketManager(
         self._reconnect_delay_current_ms = 3000  # current delay (grows with backoff)
         self._reconnect_attempts = 0
         self._active_disconnect = False  # True if we intentionally disconnected
+        self._rate_limited_backoff_until = 0.0
         self._init_reconnect_state(initial_delay_ms=3000, max_delay_ms=60000)
 
         # Quiet offline logging — one friendly summary, then silence until interval elapses.
@@ -1039,7 +1040,15 @@ class TelegramWebSocketManager(
         self.connection_status_changed.emit(True, "Connected")
         self._connected_at = time.time()
 
-        self._reset_reconnect_state("Telegram")
+        # Do not reset reconnect backoff until the relay confirms a stable session
+        # (msg_type=="connection", status=="connected") if we recently saw immediate
+        # disconnects or rate-limit errors. Resetting on raw TCP open caused 3s
+        # reconnect storms when the relay immediately rejected with "Rate limited".
+        if (
+            getattr(self, "_immediate_close_count", 0) == 0
+            and time.time() >= float(getattr(self, "_rate_limited_backoff_until", 0.0) or 0.0)
+        ):
+            self._reset_reconnect_state("Telegram")
         self._is_auto_reconnecting = False  # Reset flag after connection
         self._mark_socket_heartbeat_seen()
         self._start_socket_heartbeat()
@@ -1127,6 +1136,25 @@ class TelegramWebSocketManager(
         self._connected_at = 0.0
 
         if not self._active_disconnect:
+            if self._immediate_close_count > 0:
+                escalated_ms = min(
+                    int(getattr(self, "_reconnect_delay_max_ms", 60000) or 60000),
+                    5000 * (2 ** min(self._immediate_close_count - 1, 4)),
+                )
+                self._reconnect_delay_current_ms = max(
+                    int(getattr(self, "_reconnect_delay_current_ms", 3000) or 3000),
+                    escalated_ms,
+                )
+            cooldown_remaining = float(getattr(self, "_rate_limited_backoff_until", 0.0) or 0.0) - time.time()
+            if cooldown_remaining > 0:
+                cooldown_ms = min(
+                    int(getattr(self, "_reconnect_delay_max_ms", 60000) or 60000),
+                    max(30000, int(cooldown_remaining * 1000)),
+                )
+                self._reconnect_delay_current_ms = max(
+                    int(getattr(self, "_reconnect_delay_current_ms", 3000) or 3000),
+                    cooldown_ms,
+                )
             self._schedule_reconnect("Telegram")
 
     def _on_error(self, error_code):
@@ -1398,6 +1426,17 @@ class TelegramWebSocketManager(
                             logger.warning("Could not persist Telegram workflow delivery acknowledgment", exc_info=True)
             elif msg_type == "error":
                 logger.error(f"[Telegram WebSocket] ❌ Server returned ERROR: {data}")
+                err_msg = str(data.get("message") or data.get("reason") or "").lower()
+                if "rate limit" in err_msg or "rate_limit" in err_msg:
+                    self._rate_limited_backoff_until = time.time() + 30.0
+                    self._reconnect_delay_current_ms = min(
+                        int(getattr(self, "_reconnect_delay_max_ms", 60000) or 60000),
+                        max(30000, int(getattr(self, "_reconnect_delay_current_ms", 3000) or 3000) * 2),
+                    )
+                    logger.warning(
+                        "[Telegram] Relay rate-limited; backing off reconnect delay to %dms",
+                        self._reconnect_delay_current_ms,
+                    )
                 if client_message_id:
                     if client_message_id.startswith(closing.PREFIX):
                         closing.accept_receipt(client_message_id, uncertain=True)
@@ -1442,6 +1481,9 @@ class TelegramWebSocketManager(
                 # Connection status update from server (polling/confirmation)
                 status = data.get("status")
                 if status == "connected":
+                    if time.time() >= float(getattr(self, "_rate_limited_backoff_until", 0.0) or 0.0):
+                        self._immediate_close_count = 0
+                        self._reset_reconnect_state("Telegram")
                     self._proposal_receipt_recovery = data.get("proposal_receipt_recovery") is True
                     self._closing_reply_receipts = data.get("closing_reply_receipts") is True
                     self._closing_reply_topics = data.get("closing_reply_topics") is True

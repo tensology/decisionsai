@@ -93,6 +93,7 @@ from .mcp_and_env import (
     _dev_tools_enabled,
     _emit,
     _enabled_dev_tool_names,
+    _enriched_cli_env,
     _first_executable,
     _internal_api_token,
     _missing_required_tools_error,

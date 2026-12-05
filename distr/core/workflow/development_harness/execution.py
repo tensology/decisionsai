@@ -578,7 +578,7 @@ async def _run_execution(
         verification = verification_receipts.report()
         from distr.core.conversational_progress import verification_can_be_skipped
 
-        if verification_can_be_skipped(verification) and not change_expected and not audit_only:
+        if verification_can_be_skipped(verification) and not change_expected:
             verification = {
                 **verification,
                 "status": "skipped",

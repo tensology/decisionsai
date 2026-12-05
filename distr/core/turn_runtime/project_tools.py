@@ -171,7 +171,7 @@ class ProjectToolExecutor:
             if not isinstance(item, dict) or not item.get("path"):
                 continue
             path = Path(str(item["path"])).expanduser().resolve(strict=False)
-            allowed_root = Path.home() / ".decisions" / "workspaces" / "projects"
+            allowed_root = (Path.home() / ".decisions" / "workspaces" / "projects").resolve(strict=False)
             if allowed_root != path and allowed_root not in path.parents:
                 continue
             self._attachments[str(path)] = {**item, "path": str(path)}

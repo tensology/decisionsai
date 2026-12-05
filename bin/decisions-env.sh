@@ -20,7 +20,7 @@ done
 export HOME="${HOME:-$(eval echo ~$(id -un))}"
 export USER="${USER:-$(id -un)}"
 export SHELL="${SHELL:-$(command -v zsh 2>/dev/null || command -v bash 2>/dev/null || echo /bin/zsh)}"
-export PATH="$HOME/.local/bin:$HOME/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:$PATH"
+export PATH="$HOME/.pi/agent/bin:$HOME/.local/bin:$HOME/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:$PATH"
 export WORKON_HOME="${WORKON_HOME:-$HOME/.virtualenvs}"
 export VIRTUALENVWRAPPER_PYTHON="${VIRTUALENVWRAPPER_PYTHON:-$HOME/.virtualenvs/decisions/bin/python}"
 export DECISIONS_PYTHON="${DECISIONS_PYTHON:-$VIRTUALENVWRAPPER_PYTHON}"
