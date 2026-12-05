@@ -82,7 +82,8 @@ from distr.gui.web.routes.chat.ws_hub import broadcast_chat_event, broadcast_top
 
 def register_crud_routes(router: APIRouter) -> None:
     @router.get("/chats/{chat_id}", include_in_schema=False)
-    @router.get("/agent-conversations/{chat_id}", summary="Get an agent conversation")
+    @router.get("/agent-conversations/{chat_id}", include_in_schema=False)
+    @router.get("/agents/{chat_id}", summary="Get an agent")
     async def get_chat(chat_id: int, surface: str = "agents", limit: Optional[int] = None):
         """Get an agent conversation with its messages"""
         try:
@@ -341,7 +342,8 @@ def register_crud_routes(router: APIRouter) -> None:
             raise HTTPException(status_code=500, detail="Internal server error")
 
     @router.post("/chats", include_in_schema=False)
-    @router.post("/agent-conversations", summary="Start an agent conversation")
+    @router.post("/agent-conversations", include_in_schema=False)
+    @router.post("/agents", summary="Create an agent")
     async def create_chat(request_data: CreateChatRequest):
         """Create a new chat via central chat_service; interrupt TTS, reload agent, optionally send starting question to LLM.
         Prefer provider/model/voice_provider/voice_model from request (web UI selection) over system settings."""
@@ -553,7 +555,8 @@ def register_crud_routes(router: APIRouter) -> None:
             raise HTTPException(status_code=500, detail="Internal server error")
 
     @router.patch("/chats/{chat_id}", include_in_schema=False)
-    @router.patch("/agent-conversations/{chat_id}", summary="Update an agent conversation")
+    @router.patch("/agent-conversations/{chat_id}", include_in_schema=False)
+    @router.patch("/agents/{chat_id}", summary="Update an agent")
     async def update_chat(chat_id: int, request_data: UpdateChatRequest):
         """Update a chat. Persist title and thread settings (provider, model_name, voice)
         so the chat row is the source of truth. Also update global settings defaults so the

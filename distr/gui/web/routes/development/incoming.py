@@ -112,7 +112,8 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(e)}, status_code=500)
 
 
-    @router.get("/workflows/studio/incoming/proposals")
+    @router.get("/development/incoming/proposals", summary="List incoming proposals")
+    @router.get("/workflows/studio/incoming/proposals", include_in_schema=False)
     async def workflow_studio_incoming_proposals(limit: int = 100, refresh: int = 0):
         """Incoming proposals: Tensology (canonical) reconciled with local channel candidates.
 

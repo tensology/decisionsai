@@ -118,6 +118,7 @@ def register_metadata_routes(router: APIRouter) -> None:
         return {"chat_ids": ids}
 
     @router.get("/chats", include_in_schema=False)
+    @router.get("/agents", summary="List agents")
     @router.get("/agent-conversations", summary="List agent conversations")
     async def get_chats(include_archived: bool = False, surface: str = "agents"):
         """Get root conversations for exactly one owning surface."""
@@ -231,7 +232,8 @@ def register_metadata_routes(router: APIRouter) -> None:
             raise HTTPException(status_code=500, detail="Internal server error")
 
     @router.get("/chats/agent-setup", include_in_schema=False)
-    @router.get("/agent-conversations/agent-setup", summary="Get agent setup")
+    @router.get("/agents/setup", summary="Get agent setup")
+    @router.get("/agent-conversations/agent-setup", include_in_schema=False)
     async def get_agent_setup():
         """Default agent setup (model + voice) from settings for empty-state callout when no chat is selected."""
         try:

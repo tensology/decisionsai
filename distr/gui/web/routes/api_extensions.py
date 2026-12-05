@@ -363,9 +363,10 @@ def create_router() -> APIRouter:
 
     # ---- current chat ---------------------------------------------------
     @router.get("/chats/current", include_in_schema=False)
-    @router.get("/agent-conversations/current", summary="Get current agent conversation")
+    @router.get("/agent-conversations/current", include_in_schema=False)
+    @router.get("/agents/current", summary="Get current agent")
     async def get_current_chat():
-        """Oracle's current chat. Set it with POST /api/agent-conversations/{chat_id}/load-in-agent."""
+        """Oracle's current agent. Set it with POST /api/agents/{chat_id}/load."""
         from distr.core.chat import ChatService
         from distr.core.db import Chat, get_session
 
@@ -383,11 +384,12 @@ def create_router() -> APIRouter:
                     "model_name": chat.model_name,
                     "modified_date": _iso(chat.modified_date),
                 }
-        return JSONResponse({"chat_id": int(chat_id), "chat": info, "set_via": "POST /api/agent-conversations/{chat_id}/load-in-agent"})
+        return JSONResponse({"chat_id": int(chat_id), "chat": info, "set_via": "POST /api/agents/{chat_id}/load"})
 
     # ---- turns ----------------------------------------------------------
     @router.get("/chats/{chat_id}/turns", include_in_schema=False)
-    @router.get("/agent-conversations/{chat_id}/turns", summary="List turns")
+    @router.get("/agent-conversations/{chat_id}/turns", include_in_schema=False)
+    @router.get("/agents/{chat_id}/turns", summary="List agent turns")
     async def list_turns(chat_id: int, after_row_id: Optional[int] = None, limit: int = 20):
         from distr.core.db import get_session
 
@@ -404,7 +406,8 @@ def create_router() -> APIRouter:
         return JSONResponse({"chat_id": root_id, "turns": turns})
 
     @router.get("/chats/{chat_id}/turns/{turn_id}", include_in_schema=False)
-    @router.get("/agent-conversations/{chat_id}/turns/{turn_id}", summary="Get turn")
+    @router.get("/agent-conversations/{chat_id}/turns/{turn_id}", include_in_schema=False)
+    @router.get("/agents/{chat_id}/turns/{turn_id}", summary="Get agent turn")
     async def get_turn(chat_id: int, turn_id: int, wait: bool = False, timeout: Optional[float] = None):
         """Status, assistant text and timestamps for one turn. ``wait=true`` blocks until done (cap 300 s)."""
         if wait:
@@ -449,7 +452,8 @@ def create_router() -> APIRouter:
         return reloaded
 
     @router.get("/chats/{chat_id}/messages", include_in_schema=False)
-    @router.get("/agent-conversations/{chat_id}/messages", summary="List messages")
+    @router.get("/agent-conversations/{chat_id}/messages", include_in_schema=False)
+    @router.get("/agents/{chat_id}/messages", summary="List agent messages")
     async def list_messages(chat_id: int):
         from distr.core.db import get_session
 
@@ -461,7 +465,8 @@ def create_router() -> APIRouter:
             return JSONResponse({"chat_id": root_id, "messages": [message_payload(r, root_id) for r in rows]})
 
     @router.get("/chats/{chat_id}/messages/{message_id}", include_in_schema=False)
-    @router.get("/agent-conversations/{chat_id}/messages/{message_id}", summary="Get message")
+    @router.get("/agent-conversations/{chat_id}/messages/{message_id}", include_in_schema=False)
+    @router.get("/agents/{chat_id}/messages/{message_id}", summary="Get agent message")
     async def get_message(chat_id: int, message_id: int):
         from distr.core.db import get_session
 
@@ -470,7 +475,8 @@ def create_router() -> APIRouter:
             return JSONResponse(message_payload(row, root_id))
 
     @router.patch("/chats/{chat_id}/messages/{message_id}", include_in_schema=False)
-    @router.patch("/agent-conversations/{chat_id}/messages/{message_id}", summary="Patch message")
+    @router.patch("/agent-conversations/{chat_id}/messages/{message_id}", include_in_schema=False)
+    @router.patch("/agents/{chat_id}/messages/{message_id}", summary="Patch agent message")
     async def patch_message(chat_id: int, message_id: int, body: MessagePatch):
         from distr.core.db import get_session
 
@@ -494,7 +500,8 @@ def create_router() -> APIRouter:
         return JSONResponse(payload)
 
     @router.delete("/chats/{chat_id}/messages/{message_id}", include_in_schema=False)
-    @router.delete("/agent-conversations/{chat_id}/messages/{message_id}", summary="Delete message")
+    @router.delete("/agent-conversations/{chat_id}/messages/{message_id}", include_in_schema=False)
+    @router.delete("/agents/{chat_id}/messages/{message_id}", summary="Delete agent message")
     async def delete_message(chat_id: int, message_id: int):
         from distr.core.db import get_session
 
@@ -512,7 +519,8 @@ def create_router() -> APIRouter:
         return JSONResponse({"deleted": deleted, "chat_id": root_id, "message_id": int(message_id), "oracle_reloaded": reloaded})
 
     @router.post("/chats/{chat_id}/messages/{message_id}/truncate-after", include_in_schema=False)
-    @router.post("/agent-conversations/{chat_id}/messages/{message_id}/truncate-after", summary="Truncate after")
+    @router.post("/agent-conversations/{chat_id}/messages/{message_id}/truncate-after", include_in_schema=False)
+    @router.post("/agents/{chat_id}/messages/{message_id}/truncate-after", summary="Truncate agent messages after row")
     async def truncate_after(chat_id: int, message_id: int, confirm: bool = False):
         """Delete every message after ``message_id`` (keeps ``message_id`` itself). Requires ``?confirm=true``."""
         from distr.core.db import get_session

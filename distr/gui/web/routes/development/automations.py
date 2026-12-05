@@ -24,7 +24,8 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(e)}, status_code=500)
 
 
-    @router.post("/workflows/scheduled-actions")
+    @router.post("/development/automations", summary="Create an automation")
+    @router.post("/workflows/scheduled-actions", include_in_schema=False)
     async def workflow_scheduled_action_create(data: ScheduledActionRequest):
         """Create a scheduled workflow from a simple desktop action spec."""
         try:
@@ -77,7 +78,8 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(e)}, status_code=500)
 
 
-    @router.get("/workflows/scheduled-actions")
+    @router.get("/development/automations", summary="List automations")
+    @router.get("/workflows/scheduled-actions", include_in_schema=False)
     async def workflow_scheduled_action_list(limit: int = 50):
         """List scheduled workflows through the simple scheduled-action API."""
         try:
@@ -204,7 +206,8 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(e)}, status_code=500)
 
 
-    @router.patch("/workflows/scheduled-actions/{workflow_id}")
+    @router.patch("/development/automations/{workflow_id}", summary="Update an automation")
+    @router.patch("/workflows/scheduled-actions/{workflow_id}", include_in_schema=False)
     async def workflow_scheduled_action_update(workflow_id: int, data: ScheduledActionUpdateRequest):
         """Update enablement, schedule, or action details for a scheduled workflow."""
         try:
@@ -270,7 +273,8 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(e)}, status_code=500)
 
 
-    @router.delete("/workflows/scheduled-actions/{workflow_id}")
+    @router.delete("/development/automations/{workflow_id}", summary="Delete an automation")
+    @router.delete("/workflows/scheduled-actions/{workflow_id}", include_in_schema=False)
     async def workflow_scheduled_action_delete(workflow_id: int):
         """Cancel a scheduled action by deleting its backing scheduled workflow."""
         try:
