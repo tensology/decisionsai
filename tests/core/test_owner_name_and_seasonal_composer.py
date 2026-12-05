@@ -78,3 +78,11 @@ def test_chat_manager_uses_owner_display_name_for_system_prompt(monkeypatch):
     mgr = chat_manager.ChatManagerCore()
     prompt = mgr._load_agent_prompt()
     assert "User=Juan Override" in prompt
+
+
+def test_general_settings_accepts_all_seasonal_themes():
+    from distr.gui.web.routes.settings._shared import GeneralSettings
+
+    for theme in ("auto", "christmas", "new_year", "valentine", "easter", "spring", "heritage", "halloween", "off"):
+        model = GeneralSettings(seasonal_composer_theme=theme)
+        assert model.seasonal_composer_theme == theme

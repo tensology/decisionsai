@@ -1,4 +1,5 @@
-/* Seasonal composer accents (Christmas & Easter) for Agents and Development composers.
+/* Seasonal composer accents (Christmas, New Year's, Valentine's, Easter, Spring, Heritage, Halloween)
+ * for Agents and Development composers.
  * GPU-only transform/opacity animations, pointer-events: none, respects prefers-reduced-motion.
  */
 
@@ -8,7 +9,7 @@
 }
 
 .chat-shell .input-container:has(> .seasonal-composer-host) {
-    padding-top: 2rem;
+    padding-top: 2.35rem;
 }
 
 .seasonal-composer-decor {
@@ -21,53 +22,145 @@
     border-radius: inherit;
 }
 
+/* Clipped inner layer for Antigravity-style corner frost / shimmer blended into the composer */
+.seasonal-composer-decor .seasonal-inner-clip {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 1;
+}
+
 /* ==================== Christmas ==================== */
 
 .seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-hat {
     position: absolute;
-    top: -17px;
-    left: -10px;
-    width: 34px;
-    height: 28px;
-    transform: rotate(-14deg);
-    transform-origin: 55% 75%;
-    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
-    z-index: 3;
+    top: -19px;
+    left: -13px;
+    width: 40px;
+    height: 34px;
+    transform: rotate(-22deg);
+    transform-origin: 58% 78%;
+    filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.52));
+    z-index: 5;
 }
 
-.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-ice {
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-hat svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+/* Crisp snow-cap ridge sitting cleanly ABOVE the top composer border (never protruding down) */
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-snowcap {
     position: absolute;
-    top: -2px;
+    top: -5px;
     left: 24px;
     right: 16px;
-    height: 14px;
-    overflow: hidden;
-    z-index: 2;
-    opacity: 0.92;
+    height: 7px;
+    overflow: visible;
+    z-index: 3;
+    filter: drop-shadow(0 -1px 2px rgba(224, 242, 254, 0.32));
 }
 
-.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-ice svg {
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-snowcap svg {
     display: block;
     width: 100%;
     height: 100%;
 }
 
-.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-sleigh-track {
+/* Antigravity-inspired inner corner frost crystals + soft winter mist blended into composer corners */
+.seasonal-composer-decor[data-season="christmas"] .seasonal-frost-mist {
     position: absolute;
-    top: -27px;
-    left: 34px;
+    inset: 0;
+    background:
+        radial-gradient(220px 90px at 98% 92%, rgba(224, 242, 254, 0.16) 0%, rgba(186, 230, 253, 0.07) 42%, transparent 76%),
+        radial-gradient(150px 70px at 98% 12%, rgba(224, 242, 254, 0.1) 0%, transparent 72%),
+        radial-gradient(140px 68px at 2% 92%, rgba(224, 242, 254, 0.1) 0%, rgba(186, 230, 253, 0.03) 48%, transparent 76%),
+        linear-gradient(180deg, rgba(224, 242, 254, 0.08) 0%, rgba(186, 230, 253, 0.02) 16%, transparent 36%);
+}
+
+.seasonal-composer-decor[data-season="christmas"] .seasonal-frost-crystals-br {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 180px;
+    height: 100%;
+    max-height: 112px;
+    opacity: 0.78;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .seasonal-frost-crystals-bl {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 120px;
+    height: 100%;
+    max-height: 92px;
+    opacity: 0.56;
+}
+
+/* Gentle drifting snow above the composer */
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-snowfall {
+    position: absolute;
+    top: -36px;
+    left: 16px;
     right: 12px;
-    height: 27px;
+    height: 36px;
     overflow: hidden;
     z-index: 2;
 }
 
+.seasonal-composer-decor[data-season="christmas"] .seasonal-flake {
+    position: absolute;
+    top: -4px;
+    left: var(--x, 50%);
+    width: var(--sz, 2.5px);
+    height: var(--sz, 2.5px);
+    border-radius: 50%;
+    background: rgba(240, 249, 255, 0.92);
+    box-shadow: 0 0 3px rgba(186, 230, 253, 0.65);
+    will-change: transform, opacity;
+    animation: seasonalSnowDrift var(--dur, 5.5s) linear infinite;
+    animation-delay: var(--del, 0s);
+}
+
+@keyframes seasonalSnowDrift {
+    0% {
+        transform: translate3d(0, 0, 0);
+        opacity: 0;
+    }
+    15% {
+        opacity: var(--op, 0.8);
+    }
+    80% {
+        opacity: var(--op, 0.75);
+    }
+    100% {
+        transform: translate3d(var(--dx, -10px), 38px, 0);
+        opacity: 0;
+    }
+}
+
+/* Santa & animated galloping reindeer gliding above the composer */
+.seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-sleigh-track {
+    position: absolute;
+    top: -30px;
+    left: 34px;
+    right: 12px;
+    height: 30px;
+    overflow: hidden;
+    z-index: 4;
+}
+
 .seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-sleigh-runner {
     position: absolute;
-    top: 1px;
+    top: 2px;
     left: 0;
     width: 100%;
-    height: 24px;
+    height: 26px;
     will-change: transform, opacity;
     animation: seasonalSleighGlide 26s linear infinite;
 }
@@ -76,12 +169,44 @@
     position: absolute;
     right: 0;
     top: 0;
-    width: 104px;
-    height: 24px;
+    width: 112px;
+    height: 26px;
     display: block;
-    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+    overflow: visible;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
     will-change: transform;
-    animation: seasonalSleighBob 2.8s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+    animation: seasonalSleighBob 2.4s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .reindeer-leg-front,
+.seasonal-composer-decor[data-season="christmas"] .reindeer-leg-back,
+.seasonal-composer-decor[data-season="christmas"] .santa-hat-flutter {
+    transform-box: fill-box;
+    will-change: transform;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .reindeer-leg-front {
+    transform-origin: 50% 8%;
+    animation: seasonalReindeerFrontGallop 0.52s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .reindeer-leg-back {
+    transform-origin: 50% 8%;
+    animation: seasonalReindeerBackGallop 0.52s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .reindeer-two .reindeer-leg-front,
+.seasonal-composer-decor[data-season="christmas"] .reindeer-two .reindeer-leg-back {
+    animation-delay: -0.22s;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .santa-hat-flutter {
+    transform-origin: 18% 82%;
+    animation: seasonalSantaHatFlutter 0.72s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="christmas"] .rudolph-glow {
+    animation: seasonalNoseGlow 1.6s ease-in-out infinite;
 }
 
 @keyframes seasonalSleighGlide {
@@ -90,16 +215,15 @@
         opacity: 0;
     }
     5% {
-        opacity: 0.95;
+        opacity: 0.98;
     }
-    28% {
-        /* Brief gentle cruise near the right side before sweeping across */
+    26% {
         transform: translate3d(-4%, 0, 0);
-        opacity: 0.95;
+        opacity: 0.98;
     }
     90% {
         transform: translate3d(-96%, 0, 0);
-        opacity: 0.95;
+        opacity: 0.98;
     }
     97% {
         transform: translate3d(-108%, 0, 0);
@@ -113,10 +237,46 @@
 
 @keyframes seasonalSleighBob {
     0%, 100% {
-        transform: translate3d(0, 0, 0);
+        transform: translate3d(0, 0, 0) rotate(0deg);
     }
     50% {
-        transform: translate3d(0, -2.5px, 0);
+        transform: translate3d(0, -2.5px, 0) rotate(-1.2deg);
+    }
+}
+
+@keyframes seasonalReindeerFrontGallop {
+    0%, 100% {
+        transform: rotate(-28deg);
+    }
+    50% {
+        transform: rotate(24deg);
+    }
+}
+
+@keyframes seasonalReindeerBackGallop {
+    0%, 100% {
+        transform: rotate(26deg);
+    }
+    50% {
+        transform: rotate(-24deg);
+    }
+}
+
+@keyframes seasonalSantaHatFlutter {
+    0%, 100% {
+        transform: rotate(-8deg);
+    }
+    50% {
+        transform: rotate(10deg);
+    }
+}
+
+@keyframes seasonalNoseGlow {
+    0%, 100% {
+        opacity: 0.45;
+    }
+    50% {
+        opacity: 0.95;
     }
 }
 
@@ -124,115 +284,712 @@
 
 .seasonal-composer-decor[data-season="easter"] .seasonal-easter-corner {
     position: absolute;
-    top: -13px;
-    left: 10px;
-    width: 38px;
-    height: 17px;
-    filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.4));
-    z-index: 3;
+    top: -17px;
+    left: -6px;
+    width: 44px;
+    height: 22px;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+    z-index: 5;
+}
+
+.seasonal-composer-decor[data-season="easter"] .seasonal-easter-corner svg {
+    display: block;
+    width: 100%;
+    height: 100%;
 }
 
 .seasonal-composer-decor[data-season="easter"] .seasonal-easter-rim {
     position: absolute;
-    top: -1px;
-    left: 48px;
-    right: 18px;
+    top: -2px;
+    left: 38px;
+    right: 16px;
     height: 2px;
     border-radius: 999px;
     background: linear-gradient(
         90deg,
-        rgba(134, 239, 172, 0.55) 0%,
-        rgba(253, 224, 71, 0.35) 35%,
-        rgba(249, 168, 212, 0.4) 70%,
-        rgba(134, 239, 172, 0.5) 100%
+        rgba(134, 239, 172, 0.6) 0%,
+        rgba(253, 224, 71, 0.42) 34%,
+        rgba(249, 168, 212, 0.48) 68%,
+        rgba(134, 239, 172, 0.55) 100%
     );
-    z-index: 2;
+    z-index: 3;
+}
+
+.seasonal-composer-decor[data-season="easter"] .seasonal-easter-mist {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(190px 76px at 98% 92%, rgba(134, 239, 172, 0.11) 0%, rgba(249, 168, 212, 0.05) 45%, transparent 76%),
+        radial-gradient(120px 60px at 2% 92%, rgba(253, 224, 71, 0.07) 0%, transparent 74%);
 }
 
 .seasonal-composer-decor[data-season="easter"] .seasonal-easter-bunny-track {
     position: absolute;
-    top: -26px;
-    left: 48px;
-    right: 14px;
-    height: 26px;
+    top: -36px;
+    left: 42px;
+    right: 12px;
+    height: 36px;
     overflow: hidden;
-    z-index: 2;
+    z-index: 4;
 }
 
 .seasonal-composer-decor[data-season="easter"] .seasonal-easter-bunny-runner {
     position: absolute;
-    top: 2px;
+    bottom: 0;
     left: 0;
     width: 100%;
-    height: 24px;
+    height: 34px;
     will-change: transform, opacity;
-    animation: seasonalBunnyTraverse 22s linear infinite;
+    animation: seasonalBunnyTraverse 24s linear infinite;
 }
 
-.seasonal-composer-decor[data-season="easter"] .seasonal-easter-bunny-svg {
+.seasonal-composer-decor[data-season="easter"] .seasonal-bunny-family {
     position: absolute;
     right: 0;
     bottom: 0;
-    width: 28px;
-    height: 24px;
+    width: 96px;
+    height: 28px;
     display: block;
-    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.42));
+    overflow: visible;
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-unit {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
     will-change: transform;
-    animation: seasonalBunnyHop 1.35s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+    animation: seasonalBunnyHop 1.05s cubic-bezier(0.32, 0.04, 0.25, 1) infinite;
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-1 {
+    animation-delay: -0.28s;
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-2 {
+    animation-delay: -0.56s;
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-ear-front,
+.seasonal-composer-decor[data-season="easter"] .bunny-ear-back,
+.seasonal-composer-decor[data-season="easter"] .bunny-paw-front,
+.seasonal-composer-decor[data-season="easter"] .bunny-paw-back {
+    transform-box: fill-box;
+    will-change: transform;
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-ear-front {
+    transform-origin: 55% 92%;
+    animation: seasonalBunnyEarFlop 1.05s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-ear-back {
+    transform-origin: 45% 92%;
+    animation: seasonalBunnyEarFlopBack 1.05s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-paw-front {
+    transform-origin: 50% 20%;
+    animation: seasonalBunnyPawFront 1.05s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-paw-back {
+    transform-origin: 50% 20%;
+    animation: seasonalBunnyPawBack 1.05s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-1 .bunny-ear-front,
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-1 .bunny-ear-back,
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-1 .bunny-paw-front,
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-1 .bunny-paw-back {
+    animation-delay: -0.28s;
+}
+
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-2 .bunny-ear-front,
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-2 .bunny-ear-back,
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-2 .bunny-paw-front,
+.seasonal-composer-decor[data-season="easter"] .bunny-baby-2 .bunny-paw-back {
+    animation-delay: -0.56s;
 }
 
 @keyframes seasonalBunnyTraverse {
     0% {
-        transform: translate3d(8%, 0, 0);
+        transform: translate3d(14%, 0, 0);
         opacity: 0;
     }
     5% {
-        opacity: 0.96;
+        opacity: 0.98;
     }
     90% {
         transform: translate3d(-94%, 0, 0);
-        opacity: 0.96;
+        opacity: 0.98;
     }
-    96% {
-        transform: translate3d(-104%, 0, 0);
+    97% {
+        transform: translate3d(-106%, 0, 0);
         opacity: 0;
     }
     100% {
-        transform: translate3d(-104%, 0, 0);
+        transform: translate3d(-106%, 0, 0);
         opacity: 0;
     }
 }
 
 @keyframes seasonalBunnyHop {
     0%, 100% {
-        transform: translate3d(0, 0, 0) scaleY(0.95);
+        transform: translate3d(0, 0, 0) scaleX(1.04) scaleY(0.93);
     }
-    35% {
-        transform: translate3d(0, -7px, 0) scaleY(1.04);
+    18% {
+        transform: translate3d(0, -1px, 0) scaleX(0.96) scaleY(1.05);
     }
-    65% {
-        transform: translate3d(0, 0, 0) scaleY(0.94);
+    46% {
+        transform: translate3d(0, -8px, 0) rotate(-6deg) scaleX(1) scaleY(1.02);
     }
-    82% {
-        transform: translate3d(0, 0, 0) scaleY(1);
+    72% {
+        transform: translate3d(0, 0, 0) rotate(3deg) scaleX(1.05) scaleY(0.92);
+    }
+    86% {
+        transform: translate3d(0, 0, 0) rotate(0deg) scaleX(1) scaleY(1);
     }
 }
 
-/* Reduced motion: park Santa & reindeer or bunny gracefully on the far right above the composer. */
+@keyframes seasonalBunnyEarFlop {
+    0%, 100% {
+        transform: rotate(-4deg);
+    }
+    38% {
+        transform: rotate(22deg);
+    }
+    68% {
+        transform: rotate(-16deg);
+    }
+}
+
+@keyframes seasonalBunnyEarFlopBack {
+    0%, 100% {
+        transform: rotate(4deg);
+    }
+    40% {
+        transform: rotate(26deg);
+    }
+    70% {
+        transform: rotate(-10deg);
+    }
+}
+
+@keyframes seasonalBunnyPawFront {
+    0%, 100% {
+        transform: rotate(0deg);
+    }
+    45% {
+        transform: rotate(-28deg);
+    }
+    72% {
+        transform: rotate(10deg);
+    }
+}
+
+@keyframes seasonalBunnyPawBack {
+    0%, 100% {
+        transform: rotate(0deg);
+    }
+    45% {
+        transform: rotate(32deg);
+    }
+    72% {
+        transform: rotate(-8deg);
+    }
+}
+
+/* ==================== New Year's ==================== */
+
+.seasonal-composer-decor[data-season="new_year"] .seasonal-ny-corner {
+    position: absolute;
+    top: -19px;
+    left: -10px;
+    width: 38px;
+    height: 36px;
+    filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.55));
+    z-index: 5;
+}
+
+.seasonal-composer-decor[data-season="new_year"] .seasonal-ny-corner-burst {
+    transform-box: fill-box;
+    transform-origin: 50% 50%;
+    animation: seasonalCornerSparkle 2.8s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="new_year"] .seasonal-ny-rim {
+    position: absolute;
+    top: -2px;
+    left: 26px;
+    right: 16px;
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        rgba(253, 224, 71, 0.72) 0%,
+        rgba(56, 189, 248, 0.45) 36%,
+        rgba(244, 114, 182, 0.52) 68%,
+        rgba(253, 224, 71, 0.68) 100%
+    );
+    z-index: 3;
+}
+
+.seasonal-composer-decor[data-season="new_year"] .seasonal-ny-mist {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(210px 85px at 98% 92%, rgba(251, 191, 36, 0.14) 0%, rgba(244, 114, 182, 0.05) 45%, transparent 76%),
+        radial-gradient(130px 60px at 2% 90%, rgba(56, 189, 248, 0.09) 0%, transparent 74%);
+}
+
+.seasonal-composer-decor[data-season="new_year"] .seasonal-ny-sky {
+    position: absolute;
+    top: -38px;
+    left: 26px;
+    right: 12px;
+    height: 38px;
+    overflow: hidden;
+    z-index: 4;
+}
+
+.seasonal-composer-decor[data-season="new_year"] .seasonal-fw-burst {
+    position: absolute;
+    top: var(--y, 4px);
+    left: var(--x, 50%);
+    width: var(--sz, 28px);
+    height: var(--sz, 28px);
+    transform-origin: 50% 50%;
+    will-change: transform, opacity;
+    animation: seasonalFireworkBloom var(--dur, 3.6s) cubic-bezier(0.16, 1, 0.3, 1) infinite;
+    animation-delay: var(--del, 0s);
+}
+
+.seasonal-composer-decor[data-season="new_year"] .seasonal-spark {
+    position: absolute;
+    top: var(--y, 16px);
+    left: var(--x, 40%);
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--c, #fde047);
+    box-shadow: 0 0 5px var(--c, #fde047);
+    will-change: transform, opacity;
+    animation: seasonalSparkTwinkle var(--dur, 2.4s) ease-in-out infinite;
+    animation-delay: var(--del, 0s);
+}
+
+@keyframes seasonalCornerSparkle {
+    0%, 100% {
+        transform: scale(0.95) rotate(0deg);
+        opacity: 0.92;
+    }
+    50% {
+        transform: scale(1.07) rotate(12deg);
+        opacity: 1;
+    }
+}
+
+@keyframes seasonalFireworkBloom {
+    0% {
+        transform: scale(0.15) rotate(0deg);
+        opacity: 0;
+    }
+    14% {
+        opacity: 1;
+    }
+    55% {
+        transform: scale(1.05) rotate(18deg);
+        opacity: 0.95;
+    }
+    82% {
+        transform: scale(1.22) rotate(24deg);
+        opacity: 0;
+    }
+    100% {
+        transform: scale(1.22) rotate(24deg);
+        opacity: 0;
+    }
+}
+
+@keyframes seasonalSparkTwinkle {
+    0%, 100% {
+        transform: scale(0.5);
+        opacity: 0.15;
+    }
+    50% {
+        transform: scale(1.15);
+        opacity: 0.95;
+    }
+}
+
+/* ==================== Halloween ==================== */
+
+.seasonal-composer-decor[data-season="halloween"] .seasonal-hw-corner {
+    position: absolute;
+    top: -18px;
+    left: -8px;
+    width: 32px;
+    height: 30px;
+    filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.55));
+    z-index: 5;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .pumpkin-glow {
+    animation: seasonalPumpkinFlicker 2.2s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .seasonal-hw-rim {
+    position: absolute;
+    top: -2px;
+    left: 24px;
+    right: 16px;
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        rgba(249, 115, 22, 0.65) 0%,
+        rgba(168, 85, 247, 0.45) 50%,
+        rgba(249, 115, 22, 0.55) 100%
+    );
+    z-index: 3;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .seasonal-hw-mist {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(200px 84px at 98% 92%, rgba(168, 85, 247, 0.14) 0%, rgba(249, 115, 22, 0.05) 48%, transparent 76%),
+        radial-gradient(125px 60px at 2% 92%, rgba(249, 115, 22, 0.08) 0%, transparent 74%);
+}
+
+.seasonal-composer-decor[data-season="halloween"] .seasonal-hw-web {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 110px;
+    height: 82px;
+    opacity: 0.48;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .seasonal-hw-track {
+    position: absolute;
+    top: -32px;
+    left: 30px;
+    right: 12px;
+    height: 32px;
+    overflow: hidden;
+    z-index: 4;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .seasonal-hw-runner {
+    position: absolute;
+    top: 3px;
+    left: 0;
+    width: 100%;
+    height: 26px;
+    will-change: transform, opacity;
+    animation: seasonalSleighGlide 24s linear infinite;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .seasonal-hw-flock {
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 88px;
+    height: 26px;
+    display: block;
+    overflow: visible;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+}
+
+.seasonal-composer-decor[data-season="halloween"] .hw-ghost {
+    transform-box: fill-box;
+    transform-origin: 50% 50%;
+    animation: seasonalGhostFloat 2.1s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .bat-wing-l,
+.seasonal-composer-decor[data-season="halloween"] .bat-wing-r {
+    transform-box: fill-box;
+    will-change: transform;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .bat-wing-l {
+    transform-origin: 100% 60%;
+    animation: seasonalBatFlapL 0.44s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .bat-wing-r {
+    transform-origin: 0% 60%;
+    animation: seasonalBatFlapR 0.44s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="halloween"] .bat-two .bat-wing-l,
+.seasonal-composer-decor[data-season="halloween"] .bat-two .bat-wing-r {
+    animation-delay: -0.18s;
+}
+
+@keyframes seasonalPumpkinFlicker {
+    0%, 100% { opacity: 0.88; }
+    45% { opacity: 1; }
+    72% { opacity: 0.72; }
+}
+
+@keyframes seasonalGhostFloat {
+    0%, 100% { transform: translate3d(0, 0, 0) rotate(-3deg); }
+    50% { transform: translate3d(0, -4px, 0) rotate(3deg); }
+}
+
+@keyframes seasonalBatFlapL {
+    0%, 100% { transform: rotate(-28deg); }
+    50% { transform: rotate(22deg); }
+}
+
+@keyframes seasonalBatFlapR {
+    0%, 100% { transform: rotate(28deg); }
+    50% { transform: rotate(-22deg); }
+}
+
+/* ==================== Valentine's Day ==================== */
+
+.seasonal-composer-decor[data-season="valentine"] .seasonal-val-corner {
+    position: absolute;
+    top: -16px;
+    left: -6px;
+    width: 34px;
+    height: 28px;
+    filter: drop-shadow(0 2px 4px rgba(244, 63, 94, 0.4));
+    z-index: 5;
+    animation: seasonalHeartPulse 2.4s ease-in-out infinite;
+}
+
+.seasonal-composer-decor[data-season="valentine"] .seasonal-val-rim {
+    position: absolute;
+    top: -2px;
+    left: 28px;
+    right: 16px;
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(244, 63, 94, 0.65), rgba(251, 113, 133, 0.42), rgba(244, 114, 182, 0.58));
+    z-index: 3;
+}
+
+.seasonal-composer-decor[data-season="valentine"] .seasonal-val-mist {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(200px 80px at 98% 92%, rgba(244, 63, 94, 0.13) 0%, rgba(251, 113, 133, 0.04) 48%, transparent 76%),
+        radial-gradient(120px 58px at 2% 92%, rgba(244, 114, 182, 0.08) 0%, transparent 72%);
+}
+
+.seasonal-composer-decor[data-season="valentine"] .seasonal-val-sky {
+    position: absolute;
+    top: -34px;
+    left: 28px;
+    right: 12px;
+    height: 34px;
+    overflow: hidden;
+    z-index: 4;
+}
+
+.seasonal-composer-decor[data-season="valentine"] .seasonal-float-heart {
+    position: absolute;
+    bottom: -4px;
+    left: var(--x, 50%);
+    width: var(--sz, 11px);
+    height: var(--sz, 11px);
+    will-change: transform, opacity;
+    animation: seasonalRiseDrift var(--dur, 4.8s) ease-out infinite;
+    animation-delay: var(--del, 0s);
+}
+
+@keyframes seasonalHeartPulse {
+    0%, 100% { transform: scale(1); }
+    45% { transform: scale(1.08); }
+}
+
+@keyframes seasonalRiseDrift {
+    0% {
+        transform: translate3d(0, 0, 0) scale(0.7);
+        opacity: 0;
+    }
+    18% {
+        opacity: 0.92;
+    }
+    82% {
+        opacity: 0.72;
+    }
+    100% {
+        transform: translate3d(var(--dx, 8px), -34px, 0) scale(1.05);
+        opacity: 0;
+    }
+}
+
+/* ==================== Spring Day ==================== */
+
+.seasonal-composer-decor[data-season="spring"] .seasonal-spr-corner {
+    position: absolute;
+    top: -17px;
+    left: -8px;
+    width: 38px;
+    height: 30px;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
+    z-index: 5;
+}
+
+.seasonal-composer-decor[data-season="spring"] .seasonal-spr-rim {
+    position: absolute;
+    top: -2px;
+    left: 28px;
+    right: 16px;
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(249, 168, 212, 0.65), rgba(134, 239, 172, 0.45), rgba(253, 224, 71, 0.45));
+    z-index: 3;
+}
+
+.seasonal-composer-decor[data-season="spring"] .seasonal-spr-mist {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(200px 80px at 98% 92%, rgba(249, 168, 212, 0.12) 0%, rgba(134, 239, 172, 0.05) 48%, transparent 76%),
+        radial-gradient(120px 58px at 2% 92%, rgba(134, 239, 172, 0.08) 0%, transparent 72%);
+}
+
+.seasonal-composer-decor[data-season="spring"] .seasonal-spr-sky {
+    position: absolute;
+    top: -34px;
+    left: 26px;
+    right: 12px;
+    height: 34px;
+    overflow: hidden;
+    z-index: 4;
+}
+
+.seasonal-composer-decor[data-season="spring"] .seasonal-petal {
+    position: absolute;
+    top: -6px;
+    left: var(--x, 50%);
+    width: var(--sz, 8px);
+    height: var(--sz, 8px);
+    will-change: transform, opacity;
+    animation: seasonalPetalDrift var(--dur, 5.4s) linear infinite;
+    animation-delay: var(--del, 0s);
+}
+
+@keyframes seasonalPetalDrift {
+    0% {
+        transform: translate3d(0, 0, 0) rotate(0deg);
+        opacity: 0;
+    }
+    15% {
+        opacity: 0.92;
+    }
+    82% {
+        opacity: 0.82;
+    }
+    100% {
+        transform: translate3d(var(--dx, -22px), 36px, 0) rotate(130deg);
+        opacity: 0;
+    }
+}
+
+/* ==================== Heritage Day ==================== */
+
+.seasonal-composer-decor[data-season="heritage"] .seasonal-her-corner {
+    position: absolute;
+    top: -17px;
+    left: -8px;
+    width: 36px;
+    height: 30px;
+    filter: drop-shadow(0 2px 4px rgba(249, 115, 22, 0.45));
+    z-index: 5;
+}
+
+.seasonal-composer-decor[data-season="heritage"] .seasonal-her-rim {
+    position: absolute;
+    top: -2px;
+    left: 26px;
+    right: 16px;
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        rgba(34, 197, 94, 0.6) 0%,
+        rgba(250, 204, 21, 0.65) 35%,
+        rgba(249, 115, 22, 0.68) 68%,
+        rgba(239, 68, 68, 0.6) 100%
+    );
+    z-index: 3;
+}
+
+.seasonal-composer-decor[data-season="heritage"] .seasonal-her-mist {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(200px 80px at 98% 92%, rgba(249, 115, 22, 0.14) 0%, rgba(250, 204, 21, 0.05) 48%, transparent 76%),
+        radial-gradient(125px 58px at 2% 92%, rgba(34, 197, 94, 0.08) 0%, transparent 72%);
+}
+
+.seasonal-composer-decor[data-season="heritage"] .seasonal-her-sky {
+    position: absolute;
+    top: -34px;
+    left: 26px;
+    right: 12px;
+    height: 34px;
+    overflow: hidden;
+    z-index: 4;
+}
+
+.seasonal-composer-decor[data-season="heritage"] .seasonal-ember {
+    position: absolute;
+    bottom: -3px;
+    left: var(--x, 50%);
+    width: var(--sz, 3px);
+    height: var(--sz, 3px);
+    border-radius: 50%;
+    background: var(--c, #fb923c);
+    box-shadow: 0 0 5px var(--c, #fb923c);
+    will-change: transform, opacity;
+    animation: seasonalRiseDrift var(--dur, 3.6s) ease-out infinite;
+    animation-delay: var(--del, 0s);
+}
+
+/* ==================== Reduced Motion ==================== */
+
 @media (prefers-reduced-motion: reduce) {
-    .seasonal-composer-decor .seasonal-xmas-sleigh-runner,
-    .seasonal-composer-decor .seasonal-xmas-sleigh-svg,
-    .seasonal-composer-decor .seasonal-easter-bunny-runner,
-    .seasonal-composer-decor .seasonal-easter-bunny-svg {
+    .seasonal-composer-decor *,
+    .seasonal-composer-decor *::before,
+    .seasonal-composer-decor *::after {
         animation: none !important;
+    }
+    .seasonal-composer-decor .seasonal-xmas-sleigh-runner,
+    .seasonal-composer-decor .seasonal-easter-bunny-runner,
+    .seasonal-composer-decor .seasonal-hw-runner {
         transform: none !important;
-        opacity: 0.95 !important;
+        opacity: 0.96 !important;
+    }
+    .seasonal-composer-decor .seasonal-fw-burst {
+        transform: scale(0.95) !important;
+        opacity: 0.85 !important;
+    }
+    .seasonal-composer-decor .seasonal-flake,
+    .seasonal-composer-decor .seasonal-float-heart,
+    .seasonal-composer-decor .seasonal-petal,
+    .seasonal-composer-decor .seasonal-ember {
+        opacity: 0.45 !important;
+        top: 12px !important;
+        bottom: auto !important;
     }
 }
 
 @media (max-width: 640px) {
     .seasonal-composer-decor[data-season="christmas"] .seasonal-xmas-sleigh-svg {
-        width: 84px;
-        height: 20px;
+        width: 90px;
+        height: 22px;
+    }
+    .seasonal-composer-decor[data-season="easter"] .seasonal-bunny-family {
+        width: 78px;
+        height: 23px;
     }
 }
