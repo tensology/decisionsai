@@ -259,3 +259,77 @@ def test_gmail_single_read_anchors_generic_email_follow_up_and_chat_switch_clear
     current["id"] = 2
     assert "no channel" in _block(owner, GMAIL, "draft_email", DRAFT, params={"to": EMAIL})
     assert "unscoped draft" in _block(owner, WHATSAPP, "whatsapp_latest_activity", DRAFT)
+
+
+def test_gmail_single_check_inbox_and_restart_recovery_allow_threaded_draft(monkeypatch):
+    from distr.core.agent.tools.integrations.google_workspace_tool import (
+        GoogleWorkspaceInput,
+        GoogleWorkspaceTool,
+    )
+
+    assert "message_id" in GoogleWorkspaceInput.model_fields["params"].description
+
+    # Post-restart state: Gmail channel established in prior turn, but _reply_read_focus is empty.
+    owner = _owner("Check my Gmail for Roland's voucher email.")
+    _say(owner, "Okay, make that a draft.")
+
+    # Blind find_and_read_email without a query is still blocked, but targeted query is allowed (no deadlock).
+    assert "different message" in _block(owner, GMAIL, "find_and_read_email", "Okay, make that a draft.", params={})
+    assert _block(owner, GMAIL, "find_and_read_email", "Okay, make that a draft.", params={"query": "from:roland"}) == ""
+
+    # Single-match check_inbox registers the verified destination for same-turn drafting.
+    inbox_single = (
+        "Found 1 email(s):\n\n"
+        "From: Roland Von Hoesslin <roland@themagicdragon.co.za>\n"
+        "Subject: Voucher wording\n"
+        "Snippet: Quick question\n"
+        "Date: Sat, 5 Dec 2026 19:00:00 +0200\n"
+        "Message ID: 1a24080c2347987f\n\n"
+    )
+    remember_successful_tool_call(
+        owner,
+        GMAIL,
+        {"action": "check_inbox", "params": {"query": "from:roland"}},
+        "Okay, make that a draft.",
+        inbox_single,
+    )
+    for alias in ("message_id", "reply_to_message_id", "in_reply_to"):
+        assert _block(
+            owner,
+            GMAIL,
+            "draft_email",
+            "Okay, make that a draft.",
+            params={"to": "roland@themagicdragon.co.za", alias: "1a24080c2347987f"},
+        ) == ""
+
+    # Once destination IS established, find_and_read_email is blocked again so the model reuses it.
+    assert "different message" in _block(
+        owner, GMAIL, "find_and_read_email", "Okay, make that a draft.", params={"query": "from:roland"},
+    )
+
+    # GoogleWorkspaceTool forwards reply_to_message_id / in_reply_to aliases to connector.draft_email(message_id=...).
+    connector = Mock()
+    connector.is_connected.return_value = True
+    connector.draft_email.return_value = "draft-123"
+    monkeypatch.setattr(
+        "distr.core.agent.tools.integrations.google_workspace_tool.GoogleWorkspaceConnector",
+        lambda: connector,
+    )
+    tool = GoogleWorkspaceTool()
+    out = tool._run(
+        action="draft_email",
+        params={
+            "to": "roland@themagicdragon.co.za",
+            "subject": "Re: Voucher wording",
+            "body": "Sounds good.",
+            "reply_to_message_id": "1a24080c2347987f",
+        },
+    )
+    assert "draft-123" in out
+    connector.draft_email.assert_called_once_with(
+        "roland@themagicdragon.co.za",
+        "Re: Voucher wording",
+        "Sounds good.",
+        "plain",
+        message_id="1a24080c2347987f",
+    )

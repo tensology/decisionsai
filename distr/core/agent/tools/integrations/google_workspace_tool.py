@@ -167,7 +167,7 @@ class GoogleWorkspaceInput(BaseModel):
     )
     params: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="Parameters for the action. For 'draft_email': {'to': 'email@example.com', 'subject': 'Subject text', 'body': 'Email body text'}. For 'send_email': same as draft_email plus optional 'cc' and 'bcc'. For 'check_inbox': optional 'max_results' (default 10) and 'query' (default 'in:inbox'). For 'create_calendar_events_batch', you may set params.events OR use the top-level 'events' field (recommended for large lists).",
+        description="Parameters for the action. For 'draft_email': {'to': 'email@example.com', 'subject': 'Subject text', 'body': 'Email body text', 'message_id': 'optional original Message ID when drafting a reply in the same Gmail thread'}. For 'send_email': same as draft_email plus optional 'cc' and 'bcc'. For 'check_inbox': optional 'max_results' (default 10) and 'query' (default 'in:inbox'). For 'create_calendar_events_batch', you may set params.events OR use the top-level 'events' field (recommended for large lists).",
     )
     # Declared so OpenAI-style tool JSON can pass events at top level; unknown extra keys are dropped by Pydantic.
     events: Optional[Any] = Field(
@@ -255,7 +255,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         "- 'download the attachment from that email' -> action='read_email' with message_id to list attachments, then action='download_email_attachment' or action='download_email_attachments'\n"
         "- 'send email' or 'send an email' -> action='send_email' (email = Gmail)\n"
         "- 'send email to john@example.com' -> action='send_email', params={'to': 'john@example.com', 'subject': '...', 'body': '...'}\n"
-        "- 'create a draft' or 'draft an email' or 'create draft email' -> action='draft_email', params={'to': '...', 'subject': '...', 'body': '...'}\n"
+        "- 'create a draft' or 'draft an email' or 'create draft email' -> action='draft_email', params={'to': '...', 'subject': '...', 'body': '...', 'message_id': 'original Message ID when replying to keep the draft in the same thread'}\n"
         "- 'create a draft to bob@bob.com about pineapples' -> action='draft_email', params={'to': 'bob@bob.com', 'subject': 'Thank you', 'body': 'Thank you for the pineapples.'}\n"
         "- 'list my drafts' or 'show my drafts' or 'get my drafts' -> action='list_drafts'\n"
         "- 'read the email about Neil' -> action='find_and_read_email', params={'query': 'Neil wedding'}\n"
@@ -744,8 +744,13 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 if not body:
                     logger.warning("Draft email: body is empty, but proceeding anyway")
                 
-                if params.get("message_id"):
-                    draft_id = self.connector.draft_email(to, subject, body, body_type, message_id=params["message_id"])
+                reply_msg_id = (
+                    params.get("message_id")
+                    or params.get("reply_to_message_id")
+                    or params.get("in_reply_to")
+                )
+                if reply_msg_id:
+                    draft_id = self.connector.draft_email(to, subject, body, body_type, message_id=str(reply_msg_id).strip())
                 else:
                     draft_id = self.connector.draft_email(to, subject, body, body_type)
                 if draft_id:
