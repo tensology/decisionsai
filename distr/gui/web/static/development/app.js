@@ -47,7 +47,7 @@ import { createTerminals, terminalProjectActionIcon } from './terminals/index.js
 
 import { createThreadsTranscript } from './threads/transcript/index.js?v=20261204-approval-card-visible';
 import { createDiffDrawer } from './threads/diff-drawer.js?v=20261204-diff-drawer';
-import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261204-subagents';
+import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261205-steps';
 import { openSourceReply } from './threads/source-reply.js?v=20261112-recipient-select';
 
 import { createThreadsComposer } from './threads/composer/index.js?v=20261112-human-review';

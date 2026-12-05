@@ -324,9 +324,10 @@ export function createSidebar({ context, actions, el }) {
             actions.incomingProposalCount()
         );
         const workflowMode = context.workspaceMode === 'workflows';
-        el('sidebar-workflows-toggle').classList.toggle('active', workflowMode);
-        el('sidebar-workflows-toggle').setAttribute('aria-current', workflowMode ? 'page' : 'false');
-        el('sidebar-workflow-count').textContent = String(context.workflows.length);
+        el('sidebar-workflows-toggle')?.classList.toggle('active', workflowMode);
+        el('sidebar-workflows-toggle')?.setAttribute('aria-current', workflowMode ? 'page' : 'false');
+        const wfCountEl = el('sidebar-workflow-count');
+        if (wfCountEl) wfCountEl.textContent = String(context.workflows.length);
         const archived = context.archivedChats.length
             ? `<details class="archived-threads"><summary>Archived <span>${context.archivedChats.length}</span></summary>${context.archivedChats.map((chat) => `<div class="task-row-wrap"><button class="task-row" data-chat-id="${Number(chat.id)}"><span class="task-title">${actions.escapeHtml(chat.title || 'Archived thread')}</span></button></div>`).join('')}</details>`
             : '';

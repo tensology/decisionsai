@@ -12,9 +12,13 @@ export function createThreadStickyInfo({ context, actions, el }) {
         subagentsLoading: false,
         spawningSubagent: false,
         showSpawnForm: false,
+        steps: [],
+        stepsLoadedFor: null,
+        stepsLoading: false,
     };
 
     const TABS = [
+        { id: 'steps', label: 'Steps' },
         { id: 'overview', label: 'Overview' },
         { id: 'terminals', label: 'Terminals' },
         { id: 'artifacts', label: 'Artifacts' },
@@ -72,6 +76,7 @@ export function createThreadStickyInfo({ context, actions, el }) {
     }
 
     function tabCount(id) {
+        if (id === 'steps') return state.steps.length;
         if (id === 'terminals') return state.terminals.length;
         if (id === 'artifacts') return (context.artifacts || []).length;
         if (id === 'subagents') return threadSubagents().length;
@@ -300,7 +305,57 @@ export function createThreadStickyInfo({ context, actions, el }) {
             .join('')}${skills.length > 40 ? `<span class="sticky-chip muted">+${skills.length - 40} more</span>` : ''}</div>`;
     }
 
+    async function loadSteps(force = false) {
+        const chatId = Number(context.currentChat?.id || 0);
+        if (!chatId) return;
+        if (!force && state.stepsLoadedFor === chatId) return;
+        state.stepsLoading = true;
+        render();
+        try {
+            const resp = await actions.api(`/workflows/studio/tasks/${chatId}/steps`).catch(() => null);
+            if (resp && Array.isArray(resp.steps)) state.steps = resp.steps;
+            state.stepsLoadedFor = chatId;
+        } finally {
+            state.stepsLoading = false;
+            render();
+        }
+    }
+
+    async function saveSteps(nextSteps) {
+        const chatId = Number(context.currentChat?.id || 0);
+        if (!chatId) return;
+        const resp = await actions.api(`/workflows/studio/tasks/${chatId}/steps`, {
+            method: 'PUT',
+            body: JSON.stringify({ steps: nextSteps }),
+        }).catch(() => null);
+        if (resp && Array.isArray(resp.steps)) {
+            state.steps = resp.steps;
+            render();
+        }
+    }
+
+    function renderStepsPanel() {
+        if (state.stepsLoading) return '<div class="sticky-panel-empty">Loading steps...</div>';
+        const doneCount = state.steps.filter((s) => s.status === 'done').length;
+        const header = `<div class="sticky-panel-toolbar"><span>${doneCount}/${state.steps.length} done</span><button type="button" class="sticky-mini-btn" data-sticky-refresh-steps>Refresh</button></div>`;
+        const rows = state.steps.length
+            ? `<div class="sticky-panel-list">${state.steps
+                  .map((step, idx) => {
+                      const glyph = step.status === 'done' ? '✓' : step.status === 'in_progress' ? '◐' : step.status === 'failed' ? '×' : '○';
+                      return `<div class="sticky-panel-row">
+                          <button type="button" class="sticky-mini-btn" data-sticky-toggle-step="${idx}" title="Cycle step status">${glyph}</button>
+                          <div class="sticky-row-main"><strong>${esc(step.title)}</strong></div>
+                          <span class="sticky-row-meta">${esc(step.status.replace('_', ' '))}</span>
+                      </div>`;
+                  })
+                  .join('')}</div>`
+            : '<div class="sticky-panel-empty">No task steps chunked for this thread yet.</div>';
+        const form = `<form class="sticky-spawn-form" data-sticky-add-step-form style="margin-top:8px"><input type="text" name="title" placeholder="Add step..." required maxlength="200" /><button type="submit" class="sticky-spawn-submit">Add</button></form>`;
+        return `${header}${rows}${form}`;
+    }
+
     function renderPanelContent() {
+        if (state.activeTab === 'steps') return renderStepsPanel();
         if (state.activeTab === 'overview') return renderOverviewPanel();
         if (state.activeTab === 'terminals') return renderTerminalsPanel();
         if (state.activeTab === 'artifacts') return renderArtifactsPanel();
@@ -341,6 +396,7 @@ export function createThreadStickyInfo({ context, actions, el }) {
                 const next = btn.dataset.stickyTab;
                 state.activeTab = state.activeTab === next ? '' : next;
                 render();
+                if (state.activeTab === 'steps') loadSteps(true);
                 if (state.activeTab === 'terminals') loadTerminals(true);
                 if (state.activeTab === 'subagents') loadSubagents(true);
             });
@@ -348,6 +404,24 @@ export function createThreadStickyInfo({ context, actions, el }) {
 
         host.querySelector('[data-sticky-open-diff]')?.addEventListener('click', () => {
             actions.openDiffDrawer?.('');
+        });
+        host.querySelector('[data-sticky-refresh-steps]')?.addEventListener('click', () => loadSteps(true));
+        host.querySelector('[data-sticky-add-step-form]')?.addEventListener('submit', (event) => {
+            event.preventDefault();
+            const fd = new FormData(event.currentTarget);
+            const title = String(fd.get('title') || '').trim();
+            if (!title) return;
+            saveSteps([...state.steps, { title, status: 'pending' }]);
+        });
+        host.querySelectorAll('[data-sticky-toggle-step]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const idx = Number(btn.dataset.stickyToggleStep);
+                const order = ['pending', 'in_progress', 'done'];
+                const next = state.steps.map((s, i) =>
+                    i === idx ? { ...s, status: order[(order.indexOf(s.status) + 1) % order.length] } : s
+                );
+                saveSteps(next);
+            });
         });
         host.querySelector('[data-sticky-refresh-terminals]')?.addEventListener('click', () => loadTerminals(true));
         host.querySelector('[data-sticky-refresh-subagents]')?.addEventListener('click', () => loadSubagents(true));

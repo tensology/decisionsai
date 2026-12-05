@@ -1341,3 +1341,72 @@ def register_routes(router, templates):
         except Exception as e:
             logger.error("Delete thread subagent failed: %s", e, exc_info=True)
             return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/workflows/studio/tasks/{chat_id}/steps")
+    async def workflow_studio_get_thread_steps(chat_id: int):
+        try:
+            from distr.core.db import Chat, get_session
+
+            def _read():
+                with get_session() as db:
+                    chat = db.get(Chat, int(chat_id))
+                    if not chat:
+                        raise LookupError("Thread not found.")
+                    params = json.loads(chat.params or "{}") if isinstance(chat.params, str) else dict(chat.params or {})
+                    dev = params.get("development") if isinstance(params.get("development"), dict) else {}
+                    steps = dev.get("steps")
+                    return list(steps) if isinstance(steps, list) else []
+
+            steps = await asyncio.to_thread(_read)
+            return JSONResponse({"success": True, "chat_id": int(chat_id), "steps": steps})
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except Exception as e:
+            logger.error("Get thread steps failed: %s", e, exc_info=True)
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.put("/workflows/studio/tasks/{chat_id}/steps")
+    async def workflow_studio_put_thread_steps(chat_id: int, payload: dict):
+        try:
+            from distr.core.db import Chat, get_session
+
+            raw_steps = payload.get("steps") if isinstance(payload, dict) else None
+            if not isinstance(raw_steps, list):
+                return JSONResponse({"detail": "steps list is required"}, status_code=422)
+            allowed = {"pending", "in_progress", "done", "skipped", "failed"}
+            cleaned = []
+            for idx, item in enumerate(raw_steps[:25]):
+                if not isinstance(item, dict):
+                    continue
+                title = str(item.get("title") or "").strip()[:200]
+                if not title:
+                    continue
+                status = str(item.get("status") or "pending").strip().lower()
+                cleaned.append({
+                    "id": str(item.get("id") or f"step-{idx + 1}"),
+                    "title": title,
+                    "status": status if status in allowed else "pending",
+                })
+
+            def _write():
+                with get_session() as db:
+                    chat = db.get(Chat, int(chat_id))
+                    if not chat:
+                        raise LookupError("Thread not found.")
+                    params = json.loads(chat.params or "{}") if isinstance(chat.params, str) else dict(chat.params or {})
+                    dev = params.get("development")
+                    if not isinstance(dev, dict):
+                        dev = {}
+                    dev["steps"] = cleaned
+                    params["development"] = dev
+                    chat.params = json.dumps(params, ensure_ascii=False)
+                    db.commit()
+                    return cleaned
+
+            saved = await asyncio.to_thread(_write)
+            return JSONResponse({"success": True, "chat_id": int(chat_id), "steps": saved})
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except Exception as e:
+            logger.error("Put thread steps failed: %s", e, exc_info=True)
+            return JSONResponse({"detail": str(e)}, status_code=500)
