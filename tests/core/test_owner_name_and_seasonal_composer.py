@@ -64,3 +64,17 @@ def test_general_settings_route_roundtrips_owner_name_and_seasonal_theme(monkeyp
     payload["seasonal_composer_theme"] = "auto"
     assert client.post("/api/general", json=payload).status_code == 200
     assert owner_identity.owner_name() == "SystemAlex"
+
+
+def test_chat_manager_uses_owner_display_name_for_system_prompt(monkeypatch):
+    from distr.core import chat_manager
+    from distr.core.agent import owner_identity
+    from distr.core.agent.services.llm import utils as llm_utils
+
+    monkeypatch.setattr(owner_identity, "configured_owner_name", lambda: "Juan Override")
+    monkeypatch.setattr(owner_identity, "system_owner_name", lambda: "SystemFall")
+    monkeypatch.setattr(llm_utils, "load_system_prompt_template", lambda: "User={username} Agent={agent_name}")
+
+    mgr = chat_manager.ChatManagerCore()
+    prompt = mgr._load_agent_prompt()
+    assert "User=Juan Override" in prompt

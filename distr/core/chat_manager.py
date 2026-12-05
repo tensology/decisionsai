@@ -311,7 +311,9 @@ class ChatManagerCore:
         persona = DEFAULT_PERSONA
 
         try:
-            username = getpass.getuser()
+            from distr.core.agent.owner_identity import owner_name, system_owner_name
+
+            username = owner_name(system_owner_name()) or "user"
         except Exception:
             username = "user"
 
