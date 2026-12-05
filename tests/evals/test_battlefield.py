@@ -145,3 +145,54 @@ def test_orchestrator_lane_differentiation_summary():
     assert classify_orchestrator_lane("Check my Gmail for Dad's mail.").lane == "direct_task"
     assert classify_orchestrator_lane("Fix the Merrypak voucher bounce bug.").lane == "project_pipeline"
     assert classify_orchestrator_lane("New bounced voucher email", is_proactive_trigger=True).lane == "initiative"
+
+
+def test_spotify_and_music_controls_route_and_execute_via_macos_applescript(monkeypatch):
+    from distr.core.agent.services.llm.fast_action_detector import FastActionDetector
+    from distr.core.agent.tool_relevance import intent_tool_names
+    from distr.core.agent.tools.media import media_control as mc_mod
+
+    det = FastActionDetector()
+    for text, expected_action, expected_app in (
+        ("Okay, play Spotify.", "play", "Spotify"),
+        ("It's not playing. Play Spotify.", "play", "Spotify"),
+        ("Can you play, play, play Spotify?", "play", "Spotify"),
+        ("Can you pause the music?", "pause", ""),
+        ("Stop the music.", "stop", ""),
+        ("Skip this song on Spotify.", "next_track", "Spotify"),
+        ("Previous song please.", "previous_track", ""),
+    ):
+        found = det.detect(text)
+        assert found.tool_name == "media_control", f"{text!r} -> {found}"
+        assert found.tool_args["action"] == expected_action
+        assert found.tool_args.get("target_app", "") == expected_app
+
+    # Guard: workflow stop must NOT be hijacked by media_control
+    wf = det.detect("Stop the workflow run.")
+    assert wf.tool_name != "media_control"
+
+    # LLM fallback pinning: complex sentences mentioning Spotify still expose media_control
+    assert "media_control" in intent_tool_names("Pause Spotify and tell me what is on my calendar.")
+
+    # Verify native macOS AppleScript execution is non-toggling (explicit play / pause)
+    scripts = []
+    monkeypatch.setattr(mc_mod.sys, "platform", "darwin")
+    tool = mc_mod.MediaControlTool()
+    monkeypatch.setattr(tool, "_macos_app_running", lambda app: app == "Spotify")
+
+    def fake_osa(script, timeout=6.0):
+        scripts.append(script)
+        if "play" in script:
+            return True, "Everlong by Foo Fighters"
+        return True, ""
+
+    monkeypatch.setattr(tool, "_run_osascript", fake_osa)
+    play_res = tool._run(action="play", target_app="Spotify")
+    assert play_res == "Playing Everlong by Foo Fighters on Spotify."
+    assert humanize_tool_completion("media_control", play_res) == play_res
+    assert 'tell application "Spotify"' in scripts[-1] and "play" in scripts[-1]
+
+    pause_res = tool._run(action="pause")
+    assert pause_res == "Paused Spotify."
+    assert humanize_tool_completion("media_control", pause_res) == "Paused Spotify."
+    assert 'tell application "Spotify" to pause' in scripts[-1]

@@ -95,6 +95,17 @@ CONVERSATION_GROUP = IntentGroup(
     ),
 )
 
+MEDIA_GROUP = IntentGroup(
+    name="media",
+    tools=("media_control",),
+    patterns=(
+        r"\bspotify\b",
+        r"\bapple\s+music\b",
+        r"\b(?:play|pause|stop|resume|unpause|skip|next|previous|last)\s+(?:the\s+|my\s+|some\s+|this\s+)?(?:music|song|track|audio|playback)\b",
+        r"\b(?:volume\s+(?:up|down)|turn\s+(?:the\s+)?(?:volume|music|it)\s+(?:up|down)|(?:un)?mute(?:\s+(?:the\s+)?(?:audio|music|sound))?)\b",
+    ),
+)
+
 TENSOLOGY_MAIL_KEYWORDS = ("tensology mail", "tensology inbox", "mailshot", "mail shot")
 _TENSOLOGY_MAIL_PATTERN = r"tensology\s+(?:mail|inbox)|mail\s*shot"
 _GOOGLE_MAIL_PATTERN = r"gmail|google\s+mail|google\s+workspace"
@@ -156,6 +167,8 @@ def intent_groups_for_text(text: str) -> list[str]:
         groups.append("development")
     if CONVERSATION_GROUP.matches(text or ""):
         groups.append("conversation")
+    if MEDIA_GROUP.matches(qlow):
+        groups.append("media")
     explicit_tensology_mail, explicit_google_mail = explicit_mail_providers(qlow)
     mail_delete = mail_delete_request(qlow)
     generic_mail_read = (
@@ -190,6 +203,7 @@ def intent_groups_for_text(text: str) -> list[str]:
 GROUP_TOOLS: dict[str, tuple[str, ...]] = {
     "development": DEVELOPMENT_TOOLS,
     "conversation": CONVERSATION_GROUP.tools,
+    "media": MEDIA_GROUP.tools,
     "tensology_mail": ("tensology_workspace",),
     "any_mail": ("tensology_workspace", "google_workspace"),
     "google_workspace": ("google_workspace",),

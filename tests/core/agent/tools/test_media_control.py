@@ -14,6 +14,7 @@ def test_media_control_returns_conversational_confirmation(monkeypatch):
 
     monkeypatch.setattr(media_control, "pyautogui", object())
     monkeypatch.setattr(pynput.keyboard, "Controller", Keyboard)
+    monkeypatch.setattr(media_control.MediaControlTool, "_run_macos_playback", lambda *a, **kw: None)
 
     result = media_control.MediaControlTool()._run(action="next_track")
 

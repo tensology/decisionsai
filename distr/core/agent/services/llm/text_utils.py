@@ -723,7 +723,7 @@ def humanize_tool_completion(tool_name: Optional[str], result: object) -> Option
             return "I've gone back to the previous track."
         if "playpause" in lowered or "play/pause" in lowered:
             return "I've toggled playback."
-        if lowered.startswith(("paused", "resumed", "stopped", "muted", "turned the volume", "skipped", "went back")):
+        if lowered.startswith(("playing", "paused", "resumed", "stopped", "muted", "unmuted", "turned the volume", "skipped", "went back")) or lowered.endswith("already stopped."):
             return raw if raw.endswith((".", "!", "?")) else f"{raw}."
     if key == "google_workspace" and "event created successfully" in lowered:
         return "I've added that to your calendar."
