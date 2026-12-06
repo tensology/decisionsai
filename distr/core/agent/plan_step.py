@@ -21,9 +21,12 @@ _ACTION_VERBS = (
     "list", "summarise", "summarize", "draft", "reply", "add", "remove", "delete", "run", "start",
     "schedule", "book", "compare", "review", "deploy", "build", "test", "email", "message",
     "post", "save", "download", "upload", "rename", "close", "plan", "look", "search",
+    "audit", "rebuild", "tighten", "enforce", "verify", "commit", "refactor", "implement",
+    "investigate", "inspect", "analyze", "analyse", "design", "redesign", "clean", "improve",
+    "split", "delegate", "dispatch", "align", "polish", "cut", "use",
 )
 _VERB_RE = re.compile(r"\b(?:" + "|".join(_ACTION_VERBS) + r")\b", re.IGNORECASE)
-_CLAUSE_SPLIT_RE = re.compile(r"(?:,|;|\band\b|\bthen\b|\balso\b)", re.IGNORECASE)
+_CLAUSE_SPLIT_RE = re.compile(r"(?:[,;.!?]|\band\b|\bthen\b|\balso\b)", re.IGNORECASE)
 
 PLAN_HEADER = "[PLAN FIRST]"
 
@@ -42,12 +45,16 @@ def is_multi_step_request(text: str) -> bool:
 
 def plan_instruction() -> str:
     return (
-        f"{PLAN_HEADER} This request has several steps. Before your first tool call, write a short "
-        "numbered plan (at most 5 lines, one ordinary sentence per step — not labels like "
-        "'Plan.' or 'List.'). Then do the steps in order. Stay inside "
-        "the steps the user asked for, and skip any extra workflow or send. In your final answer, "
-        "say in plain sentences what happened and what is next, rather than telegraphic status "
-        "lines like 'Move #345 to QA, blocked.'"
+        f"{PLAN_HEADER} This request has several steps. Before your first action tool call, "
+        "break it into 3 to 8 short imperative steps (2 to 6 plain words each) using `update_steps` "
+        "with the first step marked `in_progress` and the rest `pending`. "
+        "As you finish each step, call `update_steps` with the full list marking the finished step `done` "
+        "and the next step `in_progress` (pass `focus` to show the active detail line beneath the checklist). "
+        "For large requests with 2 to 6 independent coding or audit workstreams that can run concurrently, "
+        "use `dispatch_workstreams` to fan them out into parallel Development threads tracked in this checklist. "
+        "Stay inside the steps the user asked for, and skip any extra workflow "
+        "or send. Mark every completed step `done` (or `failed`/`skipped` if blocked) before your final "
+        "answer, and say in plain sentences what happened and what is next."
     )
 
 

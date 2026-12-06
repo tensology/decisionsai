@@ -4,7 +4,7 @@
 {% block title %}Agents{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="{{ base_path }}/static/css/chat.css?v={{ app_version or 'dev' }}-20261204-tablet-consistency">
+<link rel="stylesheet" href="{{ base_path }}/static/css/chat.css?v={{ app_version or 'dev' }}-20261206-chat-steps-v2">
 <link rel="stylesheet" href="/static/shared/css/mermaid_viewer.css?v=20261028-responsive">
 {% endblock %}
 
@@ -552,6 +552,14 @@
 <script src="{{ base_path }}/static/js/chat-tts-player.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-usage-benchmark.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-realtime.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-sidebar.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-messages.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-messaging.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-config-modal.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-roster.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-modal-skins.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-turn-activity.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-custom-voice.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-groups.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="/static/shared/js/provider_model_info.js"></script>

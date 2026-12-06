@@ -8,6 +8,7 @@ the exact same inline Antigravity-style checklist in real time.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import logging
 from typing import Any
@@ -96,7 +97,13 @@ def normalize_thread_steps(raw_steps: Any, *, limit: int = 25) -> list[dict[str,
     return cleaned
 
 
-def _broadcast_thread_steps(chat_id: int, steps: list[dict[str, str]]) -> None:
+def _broadcast_thread_steps(
+    chat_id: int,
+    steps: list[dict[str, str]],
+    *,
+    focus: str = "",
+    started_at: str | None = None,
+) -> None:
     try:
         from distr.gui.web.routes.chat import publish_chat_event_threadsafe
 
@@ -105,14 +112,16 @@ def _broadcast_thread_steps(chat_id: int, steps: list[dict[str, str]]) -> None:
                 "event": "thread_steps",
                 "chat_id": int(chat_id),
                 "steps": steps,
+                "focus": focus,
+                "started_at": started_at,
             }
         )
     except Exception:
         logger.debug("Could not broadcast thread_steps for chat %s", chat_id, exc_info=True)
 
 
-def load_thread_steps(chat_id: int) -> list[dict[str, str]]:
-    """Load persisted steps for a Development thread."""
+def load_thread_steps_state(chat_id: int) -> dict[str, Any]:
+    """Load persisted steps, focus text, and start timestamp for a chat or thread."""
     from distr.core.db import Chat, get_session
 
     with get_session() as db:
@@ -121,19 +130,30 @@ def load_thread_steps(chat_id: int) -> list[dict[str, str]]:
             raise LookupError("Thread not found.")
         params = json.loads(chat.params or "{}") if isinstance(chat.params, str) else dict(chat.params or {})
         dev = params.get("development") if isinstance(params.get("development"), dict) else {}
-        return normalize_thread_steps(dev.get("steps"))
+        return {
+            "steps": normalize_thread_steps(dev.get("steps")),
+            "focus": str(dev.get("steps_focus") or "").strip()[:200],
+            "started_at": dev.get("steps_started_at") or None,
+        }
+
+
+def load_thread_steps(chat_id: int) -> list[dict[str, str]]:
+    """Load persisted steps for a Development thread."""
+    return load_thread_steps_state(chat_id)["steps"]
 
 
 def save_thread_steps(
     chat_id: int,
     raw_steps: Any,
     *,
+    focus: str | None = None,
     broadcast: bool = True,
 ) -> list[dict[str, str]]:
     """Persist normalized steps on a Development thread and optionally broadcast over WS."""
     from distr.core.db import Chat, get_session
 
     cleaned = normalize_thread_steps(raw_steps)
+    has_active = any(step["status"] == "in_progress" for step in cleaned)
     with get_session() as db:
         chat = db.get(Chat, int(chat_id))
         if chat is None:
@@ -143,11 +163,25 @@ def save_thread_steps(
         if not isinstance(dev, dict):
             dev = {}
         dev["steps"] = cleaned
+        if focus is not None:
+            focus_text = str(focus).strip()[:200]
+        elif has_active:
+            active_step = next((s for s in cleaned if s["status"] == "in_progress"), None)
+            focus_text = str(dev.get("steps_focus") or (active_step["title"] if active_step else "")).strip()[:200]
+        else:
+            focus_text = ""
+        dev["steps_focus"] = focus_text
+        if has_active:
+            started_at = dev.get("steps_started_at") or datetime.now(timezone.utc).isoformat()
+            dev["steps_started_at"] = started_at
+        else:
+            started_at = None
+            dev.pop("steps_started_at", None)
         params["development"] = dev
         chat.params = json.dumps(params, ensure_ascii=False, default=str)
         db.commit()
     if broadcast:
-        _broadcast_thread_steps(int(chat_id), cleaned)
+        _broadcast_thread_steps(int(chat_id), cleaned, focus=focus_text, started_at=started_at)
     return cleaned
 
 

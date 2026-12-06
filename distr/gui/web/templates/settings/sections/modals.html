@@ -10,7 +10,7 @@
             </div>
             <div class="flex-1 overflow-y-auto p-5 space-y-4 text-sm text-[#ececf1]">
                 <div class="bg-[#f97316]/20 border border-[#f97316]/40 rounded-md p-3">
-                    <p class="font-semibold text-[#f97316]">⚠️ Use the exact URLs shown below</p>
+                    <p class="font-semibold text-[#f97316]">Use the exact URLs shown below</p>
                     <p class="text-xs text-[#ececf1] mt-1">The port may differ. These URLs reflect your actual server.</p>
                 </div>
 
@@ -24,20 +24,20 @@
                 <div class="space-y-3">
                     <div class="bg-[#0f1a2c] rounded-md p-4">
                         <p class="font-semibold text-white mb-1">1. Create OAuth 2.0 Client ID</p>
-                        <p class="text-[#9ca3af]">Create Credentials → OAuth client ID → select "Web application"</p>
+                        <p class="text-[#9ca3af]">Create Credentials &rarr; OAuth client ID &rarr; select "Web application" (Desktop app JSON is also supported).</p>
                     </div>
                     <div class="bg-[#0f1a2c] rounded-md p-4">
                         <p class="font-semibold text-white mb-1">2. Authorized JavaScript origins</p>
                         <div class="flex items-center gap-2 mt-2 bg-[#1a1f3a] border border-[#565869] rounded px-3 py-2">
                             <code id="google_js_origin" class="text-[#4a9eff] flex-1 break-all"></code>
-                            <button type="button" onclick="var t=document.getElementById('google_js_origin').textContent;var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');document.body.removeChild(a);this.textContent='Copied!';this.classList.add('bg-green-600');setTimeout(function(){this.textContent='Copy';this.classList.remove('bg-green-600')}.bind(this),1500);if(typeof showNotification==='function')showNotification('Copied to clipboard','success')" class="px-2 py-1 bg-[#565869] hover:bg-[#6b6b7b] text-white rounded text-xs transition-colors">Copy</button>
+                            <button type="button" onclick="copyGoogleSetupText('google_js_origin', this)" class="px-2 py-1 bg-[#565869] hover:bg-[#6b6b7b] text-white rounded text-xs transition-colors">Copy</button>
                         </div>
                     </div>
                     <div class="bg-[#0f1a2c] rounded-md p-4">
                         <p class="font-semibold text-white mb-1">3. Authorized redirect URIs</p>
                         <div class="flex items-center gap-2 mt-2 bg-[#1a1f3a] border border-[#565869] rounded px-3 py-2">
                             <code id="google_redirect_uri" class="text-[#4a9eff] flex-1 break-all"></code>
-                            <button type="button" onclick="var t=document.getElementById('google_redirect_uri').textContent;var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');document.body.removeChild(a);this.textContent='Copied!';this.classList.add('bg-green-600');setTimeout(function(){this.textContent='Copy';this.classList.remove('bg-green-600')}.bind(this),1500);if(typeof showNotification==='function')showNotification('Copied to clipboard','success')" class="px-2 py-1 bg-[#565869] hover:bg-[#6b6b7b] text-white rounded text-xs transition-colors">Copy</button>
+                            <button type="button" onclick="copyGoogleSetupText('google_redirect_uri', this)" class="px-2 py-1 bg-[#565869] hover:bg-[#6b6b7b] text-white rounded text-xs transition-colors">Copy</button>
                         </div>
                     </div>
                     <div class="bg-[#0f1a2c] rounded-md p-4">
@@ -48,6 +48,8 @@
                             <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener" class="px-3 py-1.5 bg-[#4285F4] hover:bg-[#3367D6] text-white rounded text-xs font-medium transition-colors">Drive API</a>
                             <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener" class="px-3 py-1.5 bg-[#4285F4] hover:bg-[#3367D6] text-white rounded text-xs font-medium transition-colors">Calendar API</a>
                             <a href="https://console.cloud.google.com/apis/library/docs.googleapis.com" target="_blank" rel="noopener" class="px-3 py-1.5 bg-[#4285F4] hover:bg-[#3367D6] text-white rounded text-xs font-medium transition-colors">Docs API</a>
+                            <a href="https://console.cloud.google.com/apis/library/sheets.googleapis.com" target="_blank" rel="noopener" class="px-3 py-1.5 bg-[#4285F4] hover:bg-[#3367D6] text-white rounded text-xs font-medium transition-colors">Sheets API</a>
+                            <a href="https://console.cloud.google.com/apis/library/slides.googleapis.com" target="_blank" rel="noopener" class="px-3 py-1.5 bg-[#4285F4] hover:bg-[#3367D6] text-white rounded text-xs font-medium transition-colors">Slides API</a>
                         </div>
                     </div>
                     <div class="bg-[#0f1a2c] rounded-md p-4">
@@ -282,7 +284,7 @@
                 <button type="button" class="telegram_modal_close p-2 rounded-md text-[#ececf1] hover:bg-[#565869] transition-colors" title="Close">&times;</button>
             </div>
             <div class="p-5 space-y-4">
-                <p class="text-sm text-[#ececf1]">Scan the QR code with your Telegram app: Settings → Devices → Link Desktop Device</p>
+                <p class="text-sm text-[#ececf1]">Scan the QR code with your phone camera, or click Open in Telegram, then tap Start in the bot chat.</p>
                 <div id="telegram_qr_container" class="flex justify-center bg-white rounded-lg p-4 min-h-[200px] items-center"><p class="text-[#565869]">Loading QR...</p></div>
                 <p id="telegram_status" class="text-sm text-[#9ca3af] text-center"></p>
                 <a id="telegram_link" href="#" target="_blank" rel="noopener" class="hidden text-center text-[#0088cc] text-sm block">Or open link in Telegram</a>

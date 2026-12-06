@@ -85,21 +85,21 @@
 .seasonal-composer-decor[data-season="christmas"] .seasonal-frost-crystals-br {
     position: absolute;
     right: 0;
+    top: 0;
     bottom: 0;
-    width: 180px;
+    width: 260px;
     height: 100%;
-    max-height: 112px;
-    opacity: 0.78;
+    opacity: 0.92;
 }
 
 .seasonal-composer-decor[data-season="christmas"] .seasonal-frost-crystals-bl {
     position: absolute;
     left: 0;
     bottom: 0;
-    width: 120px;
+    width: 180px;
     height: 100%;
-    max-height: 92px;
-    opacity: 0.56;
+    max-height: 100px;
+    opacity: 0.75;
 }
 
 /* Gentle drifting snow above the composer */

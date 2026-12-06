@@ -2,14 +2,14 @@ from pathlib import Path
 
 
 def test_oracle_ignores_hands_free_glow_on_when_mode_is_off():
-    source = Path("distr/gui/oracle/window.py").read_text(encoding="utf-8")
+    source = "\n".join(Path(p).read_text(encoding="utf-8") for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     block = source.split("def on_hands_free_glow_on", 1)[1].split("def on_hands_free_glow_off", 1)[0]
     assert "if not self.is_hands_free:" in block
     assert "Ignoring stale hands-free glow ON while hands-free mode is OFF" in block
 
 
 def test_manual_disable_clears_pending_hands_free_restore():
-    source = Path("distr/gui/oracle/window.py").read_text(encoding="utf-8")
+    source = "\n".join(Path(p).read_text(encoding="utf-8") for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     disable_block = source.split("def disable_hands_free", 1)[1].split("def save_hands_free_state", 1)[0]
     toggle_block = source.split("def toggle_hands_free", 1)[1].split("def start_hold_to_talk", 1)[0]
     assert "clear_pending_restore: bool = False" in disable_block
@@ -19,7 +19,7 @@ def test_manual_disable_clears_pending_hands_free_restore():
 
 
 def test_manual_disable_uses_one_hands_free_agent_command():
-    source = Path("distr/gui/oracle/window.py").read_text(encoding="utf-8")
+    source = "\n".join(Path(p).read_text(encoding="utf-8") for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     disable_block = source.split("def disable_hands_free", 1)[1].split(
         "def save_hands_free_state", 1
     )[0]
@@ -58,7 +58,7 @@ def test_user_mode_events_apply_and_persist_through_the_oracle():
 
 
 def test_oracle_defaults_to_ptt_and_menu_shows_explicit_state():
-    window_source = Path("distr/gui/oracle/window.py").read_text(encoding="utf-8")
+    window_source = "\n".join(Path(p).read_text(encoding="utf-8") for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     menu_source = Path("distr/gui/oracle/menu.py").read_text(encoding="utf-8")
     settings_source = Path("distr/core/settings.py").read_text(encoding="utf-8")
     db_source = Path("distr/core/db/__init__.py").read_text(encoding="utf-8")

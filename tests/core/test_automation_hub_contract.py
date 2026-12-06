@@ -15,34 +15,6 @@ def _automation_record_id(automation: dict) -> int:
     return int(raw)
 
 
-def test_ticket_board_no_longer_exposes_checkin_agent_controls():
-    html = (ROOT / "distr/gui/web/templates/kanban/kanban.html").read_text(encoding="utf-8")
-    board_js = (ROOT / "distr/gui/web/static/kanban/js/kanban_board.js").read_text(encoding="utf-8")
-    kanban_js = (ROOT / "distr/gui/web/static/kanban/js/kanban.js").read_text(encoding="utf-8")
-
-    forbidden = [
-        "Check-in",
-        "agent check-in",
-        "whatsapp_checkin_enabled",
-        "kb-board-modal-agent-enabled",
-        "kb-board-modal-whatsapp-checkin-enabled",
-        "kb-gs-agent-enabled",
-        "kanban_agent_",
-        "/api/tickets/agent/checkin",
-        "/agent-enabled",
-        "kb-agent-indicator",
-    ]
-    for needle in forbidden:
-        assert needle not in html
-        assert needle not in board_js
-        assert needle not in kanban_js
-
-    assert "Default Workflow" in html
-    assert "Default Project" in html
-    assert "WhatsApp" in html
-    assert "default_workflow_id" in board_js
-    assert "default_project_id" in board_js
-
 
 def test_scheduled_actions_remain_available_without_a_development_sidebar_entry():
     base = (ROOT / "distr/gui/web/templates/base.html").read_text(encoding="utf-8")

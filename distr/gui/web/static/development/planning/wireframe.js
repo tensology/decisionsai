@@ -11,7 +11,7 @@ const LIMIT = { source: 200000, nodes: 5000, depth: 32, expanded: 10000, label: 
 const containers = new Set('screen template slot content main nav sidebar header hero footer section stack row grid card form list item table menu tabs tab modal dialog alert toast draglist box'.split(' '));
 const leaves = 'field input textarea select dropdown option checkbox radio toggle slider date calendar button link column badge avatar image divider spacer chart progress text heading'.split(' ');
 const types = new Set([...containers, ...leaves]);
-const common = 'id label width height gap padding bind binding requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top left fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep show at768'.split(' ');
+const common = 'id label width height gap padding bind binding requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top right bottom left z fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep show at768 change spec'.split(' ');
 const attributes = {
     screen: 'device uses route layer method layout vw ph bg note breakpoint', template: 'uses', slot: 'name', content: 'name',
     grid: 'columns', row: '', sidebar: '', header: '', hero: '', footer: '', section: '', input: 'type name value placeholder required min max step',
@@ -626,7 +626,7 @@ const PREVIEW_ROUTE_HASH = 'sha256-Rw4JOvKRX8OTjSnFYUTAK7NOPRcP3lf/c3nafkfNne8='
 //   at768="key:value;..." overrides a node at the screen breakpoint (key:- unsets it);
 //   show=desktop|mobile|auth|guest records when a node is visible.
 // Every value is checked against a strict grammar before it reaches CSS.
-const LAYOUT_ATTRS = 'w h grow span maxw minh ratio mar pad flow columns tracks gap rgap cgap wrap justify align self pos top left fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep show at768'.split(' ');
+const LAYOUT_ATTRS = 'w h grow span maxw minh ratio mar pad flow columns tracks gap rgap cgap wrap justify align self pos top right bottom left z fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep show at768 change spec'.split(' ');
 const LAYOUT_BREAKPOINT = 768;
 const LAYOUT_FILLS = { none: 'transparent', white: '#ffffff', light: '#f1f3f7', mid: '#e0e4ec', dark: '#5c6574', accent: '#98a2b3', image: '#d9dee6' };
 const LAYOUT_BARS = { '': '#bcc3cf', muted: '#d5dae2', light: 'rgba(255,255,255,.8)', 'muted-light': 'rgba(255,255,255,.5)' };
@@ -634,12 +634,15 @@ const LAYOUT_ENUM = {
     flow: ['block', 'col', 'row', 'grid'], justify: ['start', 'center', 'end', 'between', 'around', 'evenly'],
     align: ['start', 'center', 'end', 'stretch', 'baseline'], self: ['start', 'center', 'end', 'stretch', 'baseline'],
     pos: ['static', 'abs', 'fixed', 'sticky'], fill: Object.keys(LAYOUT_FILLS), ta: ['left', 'center', 'right'],
-    tone: ['dark', 'muted', 'light'], show: ['any', 'auth', 'guest', 'desktop', 'mobile']
+    tone: ['dark', 'muted', 'light'], show: ['any', 'auth', 'guest', 'desktop', 'mobile'],
+    change: ['existing', 'add', 'edit', 'remove'],
 };
 const LAYOUT_LEN = /^-?\d{1,5}(?:\.\d{1,2})?$/;
 const LAYOUT_PCT = /^\d{1,3}(?:\.\d{1,2})?%$/;
-const lengthOK = (value, { fill = false, negative = false, percent = true } = {}) =>
-    (fill && value === 'fill') || (LAYOUT_LEN.test(value) && (negative || !value.startsWith('-')) && Math.abs(Number(value)) <= 20000) ||
+const LAYOUT_VH = /^\d{1,3}d?vh$/;
+const lengthOK = (value, { fill = false, negative = false, percent = true, vh = false } = {}) =>
+    (fill && value === 'fill') || (vh && LAYOUT_VH.test(value) && Number(value.replace(/d?vh$/, '')) <= 300) ||
+    (LAYOUT_LEN.test(value) && (negative || !value.startsWith('-')) && Math.abs(Number(value)) <= 20000) ||
     (percent && LAYOUT_PCT.test(value) && Number(value.slice(0, -1)) <= 100);
 const spacingOK = (value, allowAuto) => { const parts = value.split(' '); return parts.length >= 1 && parts.length <= 4 && parts.every(part => (allowAuto && part === 'auto') || (/^-?\d{1,4}(?:\.\d)?$/.test(part) && (allowAuto || !part.startsWith('-')))); };
 const tracksOK = value => { const parts = value.split(','); return parts.length >= 1 && parts.length <= 12 && parts.every(part => /^(?:\d{1,2}(?:\.\d{1,2})?fr|\d{1,5}(?:\.\d{1,2})?(?:px|%)?|auto)$/.test(part)); };
@@ -649,8 +652,11 @@ function layoutValueError(key, value) {
     const bad = `${key}=${value} is not a valid layout value.`;
     switch (key) {
         case 'w': return lengthOK(value, { fill: true }) ? '' : bad;
-        case 'h': case 'minh': case 'maxw': return lengthOK(value) ? '' : bad;
-        case 'top': case 'left': return lengthOK(value, { negative: true, percent: false }) ? '' : bad;
+        case 'h': case 'minh': return lengthOK(value, { vh: true }) ? '' : bad;
+        case 'maxw': return lengthOK(value) ? '' : bad;
+        case 'top': case 'right': case 'bottom': case 'left': return lengthOK(value, { negative: true, percent: false }) ? '' : bad;
+        case 'z': return /^-?\d{1,4}$/.test(value) && Number(value) >= -10 && Number(value) <= 9999 ? '' : bad;
+        case 'spec': return typeof value === 'string' && value.length <= 600 && !/[\u0000-\u001f\u007f]/.test(value) ? '' : 'spec must be plain text of at most 600 characters.';
         case 'grow': return /^\d{1,2}(?:\.\d{1,2})?$/.test(value) ? '' : bad;
         case 'span': return /^(?:[1-9]|1[0-2])$/.test(value) ? '' : bad;
         case 'ratio': return /^\d{1,2}(?:\.\d{1,3})?$/.test(value) && Number(value) >= .05 && Number(value) <= 50 ? '' : bad;
@@ -708,11 +714,11 @@ function validateLayout(node, diagnostics) {
     }
 }
 
-const lenCSS = value => value === 'fill' ? '100%' : /%$/.test(value) ? value : `${value}px`;
+const lenCSS = value => value === 'fill' ? '100%' : /(?:%|d?vh)$/.test(value) ? value : `${value}px`;
 const spaceCSS = value => value.split(' ').map(part => part === 'auto' ? 'auto' : `${part}px`).join(' ');
 const JUSTIFY_CSS = { start: 'flex-start', center: 'center', end: 'flex-end', between: 'space-between', around: 'space-around', evenly: 'space-evenly' };
 const ALIGN_CSS = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch', baseline: 'baseline' };
-const LAYOUT_RESET = { display: 'block', width: 'auto', height: 'auto', 'max-width': 'none', 'min-height': '0', margin: '0', padding: '0', flex: '0 1 auto', 'grid-column': 'auto', position: 'relative', 'aspect-ratio': 'auto' };
+const LAYOUT_RESET = { display: 'block', width: 'auto', height: 'auto', 'max-width': 'none', 'min-height': '0', margin: '0', padding: '0', flex: '0 1 auto', 'grid-column': 'auto', position: 'relative', top: 'auto', right: 'auto', bottom: 'auto', left: 'auto', 'z-index': 'auto', 'aspect-ratio': 'auto' };
 const SEMANTIC_OUTLINE = new Set(['header', 'nav', 'main', 'sidebar', 'footer', 'section', 'form', 'hero', 'card', 'dialog']);
 
 // Declarations for one node, from its (possibly overridden) attributes.
@@ -725,11 +731,24 @@ function layoutDeclarations(node, props, parentFlow, leaf) {
     d['min-width'] = '0';
     const pos = props.pos;
     if (pos === 'abs' || pos === 'fixed') {
-        d.position = 'absolute'; d.top = `${props.top || 0}px`; d.left = `${props.left || 0}px`;
+        d.position = 'absolute';
+        if (props.bottom !== undefined) d.bottom = `${props.bottom}px`;
+        if (props.top !== undefined || props.bottom === undefined) d.top = `${props.top || 0}px`;
+        if (props.right !== undefined) d.right = `${props.right}px`;
+        if (props.left !== undefined || props.right === undefined) d.left = `${props.left || 0}px`;
+        if (props.z !== undefined) d['z-index'] = String(props.z);
         if (props.w && props.w !== 'fill') d.width = lenCSS(props.w);
+        else if (props.w === 'fill') d.width = '100%';
         if (props.h) d.height = lenCSS(props.h);
     } else {
-        if (pos === 'sticky') { d.position = 'sticky'; d.top = `${props.top || 0}px`; d['z-index'] = '2'; }
+        if (pos === 'sticky') {
+            d.position = 'sticky';
+            if (props.bottom !== undefined) d.bottom = `${props.bottom}px`;
+            if (props.top !== undefined || props.bottom === undefined) d.top = `${props.top || 0}px`;
+            d['z-index'] = props.z !== undefined ? String(props.z) : '2';
+        } else if (props.z !== undefined) {
+            d['z-index'] = String(props.z);
+        }
         if (props.w) d.width = lenCSS(props.w);
         if (props.w && props.w !== 'fill') d['max-width'] = '100%';
         if (props.grow) { d.flex = `${props.grow} 1 0%`; }
@@ -773,18 +792,31 @@ function layoutDeclarations(node, props, parentFlow, leaf) {
 
 function leafInner(node, props, surface = '') {
     const type = node.type;
-    const fs = Number(props.fs || 14), lh = Number(props.lh || Math.round(fs * 1.4));
-    // Grey bars approximate the visual density of the configured font weight.
+    const fs = Number(props.fs || (type === 'heading' ? 20 : 14)), lh = Number(props.lh || Math.round(fs * 1.4));
+    const fw = props.fw || (type === 'heading' || props.bold === 'true' ? 600 : 400);
+    // Grey bars approximate the visual density of the configured font weight when no text label exists.
     const thickness = props.fw ? .5 + (Number(props.fw) - 400) * .0004
         : type === 'heading' || props.bold === 'true' ? .62 : .5;
     const bar = Math.max(4, Math.round(fs * thickness));
     const ink = props.fw ? Math.min(bar, lh) : bar;
     const gap = Math.max(0, Math.round((lh - ink) / 2));
-    // Bars read against the surface they sit on: light on a dark or accent fill, grey elsewhere.
+    // Text & bars read against the surface they sit on: light on a dark or accent fill, dark/muted elsewhere.
     const onDark = surface === 'dark' || surface === 'accent';
     const tone = onDark ? (props.tone === 'muted' ? 'muted-light' : 'light') : (props.tone === 'light' ? '' : props.tone || '');
     const color = type === 'heading' && !tone ? '#9aa3b2' : LAYOUT_BARS[tone];
+    const textInk = onDark
+        ? (props.tone === 'muted' ? 'rgba(255,255,255,.72)' : '#ffffff')
+        : (props.tone === 'muted' ? '#64748b' : type === 'link' ? '#2563eb' : '#1e293b');
+    const label = shown(node);
     if (['text', 'heading', 'link'].includes(type)) {
+        if (label) {
+            const align = props.ta ? `text-align:${props.ta};` : '';
+            const deco = type === 'link' ? 'text-decoration:underline;text-underline-offset:2px;' : '';
+            return {
+                style: props.h ? 'display:flex;align-items:center;' : '',
+                inner: `<span style="display:block;width:100%;font-size:${fs}px;line-height:${lh}px;font-weight:${fw};color:${textInk};${align}${deco}overflow-wrap:anywhere;">${esc(label)}</span>`,
+            };
+        }
         const lines = Number(props.lines || 1);
         const width = props.tw ? `${props.tw}%` : '100%';
         const auto = props.ta === 'center' ? 'margin-inline:auto;' : props.ta === 'right' ? 'margin-left:auto;' : '';
@@ -792,12 +824,26 @@ function leafInner(node, props, surface = '') {
         return { style: props.h ? 'display:flex;align-items:center;' : '', inner: `<i style="display:block;flex:none;width:${width};height:${lines * lh}px;background:${rule};border-radius:2px;${auto}"></i>` };
     }
     if (type === 'button') {
+        const btnFill = props.fill ? '' : (node.attrs.variant === 'primary' ? 'background:#2563eb;border:1px solid #2563eb;' : 'background:#fff;border:1px solid #cdd3de;');
+        const btnInk = (props.fill === 'dark' || props.fill === 'accent' || (!props.fill && node.attrs.variant === 'primary')) ? '#ffffff' : '#1e293b';
+        if (label) {
+            return {
+                style: `display:flex!important;align-items:center;justify-content:center;padding:6px 14px;${btnFill}border-radius:${props.radius ? props.radius : 6}px;`,
+                inner: `<span style="font-size:${Math.min(fs, 16)}px;line-height:1.25;font-weight:${Math.max(Number(fw), 500)};color:${btnInk};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(label)}</span>`,
+            };
+        }
         const tw = props.tw || 50;
         return { style: `display:flex!important;align-items:center;justify-content:center;${props.fill ? '' : 'background:#fff;border:1px solid #cdd3de;'}border-radius:${props.radius ? props.radius : 6}px;`,
             inner: `<i style="display:block;width:${tw}%;height:${bar}px;border-radius:2px;background:${props.fill === 'dark' || props.fill === 'accent' ? LAYOUT_BARS.light : LAYOUT_BARS['']}"></i>` };
     }
     if (['input', 'textarea', 'select'].includes(type)) {
-        const tail = type === 'select' ? '<i style="position:absolute;right:12px;top:50%;width:8px;height:8px;margin-top:-5px;border-right:2px solid #bcc3cf;border-bottom:2px solid #bcc3cf;transform:rotate(45deg)"></i>' : '';
+        const tail = type === 'select' ? '<i style="position:absolute;right:12px;top:50%;width:8px;height:8px;margin-top:-5px;border-right:2px solid #94a3b8;border-bottom:2px solid #94a3b8;transform:rotate(45deg)"></i>' : '';
+        if (label) {
+            return {
+                style: `display:flex!important;align-items:${type === 'textarea' ? 'flex-start' : 'center'};padding:${type === 'textarea' ? '8px 12px' : '0 12px'};min-height:${type === 'textarea' ? '72px' : '36px'};background:#fff;border:1px solid #cbd5e1;border-radius:${props.radius || 4}px;`,
+                inner: `<span style="font-size:13px;color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(label)}</span>${tail}`,
+            };
+        }
         return { style: `background:#fff;border:1px solid #cdd3de;border-radius:${props.radius || 4}px;`, inner: `<i style="position:absolute;left:12px;top:${type === 'textarea' ? 14 : '50%'};${type === 'textarea' ? '' : 'margin-top:-' + Math.round(bar / 2) + 'px;'}width:38%;height:${bar}px;border-radius:2px;background:#d5dae2"></i>${tail}` };
     }
     if (['checkbox', 'radio'].includes(type)) return { style: `width:${props.w && props.w !== 'fill' ? '' : '18px;'}height:${props.h || 18}px;border:1px solid #bcc3cf;border-radius:${type === 'radio' ? '50%' : '3px'};background:#fff;`, inner: '' };
@@ -841,10 +887,21 @@ function layoutRender(page, { responsive, prefix, themed = false, standalone = f
         const decls = layoutDeclarations(node, isRoot ? { ...base, w: undefined, mar: undefined, pos: undefined } : base, parentFlow, leaf);
         const here = base.fill && base.fill !== 'none' ? base.fill : surface;
         const extra = leaf ? leafInner(node, base, here) : { style: '', inner: '' };
-        const outline = SEMANTIC_OUTLINE.has(node.type) && !base.fill && !base.line && !isRoot ? 'outline:1px dashed #e3e7ee;outline-offset:-1px;' : '';
+        const change = base.change && base.change !== 'existing' ? base.change : '';
+        const spec = base.spec || '';
+        const changeStyle = change === 'add'
+            ? 'outline:2px dashed #16a34a;outline-offset:2px;background-color:rgba(34,197,94,.08);'
+            : change === 'edit'
+                ? 'outline:2px dashed #d97706;outline-offset:2px;background-color:rgba(245,158,11,.08);'
+                : change === 'remove'
+                    ? 'outline:2px dashed #dc2626;outline-offset:2px;opacity:.55;'
+                    : '';
+        const outline = changeStyle || (SEMANTIC_OUTLINE.has(node.type) && !base.fill && !base.line && !isRoot ? 'outline:1px dashed #e3e7ee;outline-offset:-1px;' : '');
         const heading = themed && node.type === 'heading' && !node.projectShell && shown(node);
         const typeRules = props => `--stencil-size:${props.fs || 14}px;--stencil-leading:${props.lh || Math.round((props.fs || 14) * 1.4)}px;--stencil-lines:${props.lines || 1};--stencil-align:${props.ta || 'left'};--stencil-weight:${props.fw || (props.bold === 'true' ? 700 : 400)}`;
-        let css = `.${name}{${declText(decls)};${extra.style}${outline}${heading ? typeRules(base) : ''}}`;
+        const rootFloor = isRoot && (node.children.some(c => c.type === 'footer') || base.minh === '100vh') && flow === 'block'
+            ? 'display:flex;flex-direction:column;min-height:100vh;' : '';
+        let css = `.${name}{${declText(decls)};${rootFloor}${extra.style}${outline}${heading ? typeRules(base) : ''}}`;
         if (over) {
             const next = layoutDeclarations(node, isRoot ? { ...merged, w: undefined, mar: undefined, pos: undefined } : merged, parentFlow, leaf);
             const delta = {};
@@ -873,14 +930,19 @@ function layoutRender(page, { responsive, prefix, themed = false, standalone = f
         const copies = Math.max(1, Number(base.rep || 1));
         const tag = { header: 'header', nav: 'nav', main: 'main', sidebar: 'aside', footer: 'footer', form: 'div' }[node.type] || 'div';
         const label = shown(node);
-        const attrs = ` class="${name}"${show && show !== 'any' ? ` data-show="${esc(show)}"` : ''} data-type="${esc(node.type)}"${node.projectShell ? ' data-project-shell' : ''}${label && leaf ? ` data-label="${esc(label.slice(0, 80))}"` : ''}${node.attrs.route && leaf ? ` data-route="${esc(node.attrs.route)}"` : ''}`;
+        const attrs = ` class="${name}"${show && show !== 'any' ? ` data-show="${esc(show)}"` : ''} data-type="${esc(node.type)}"${node.projectShell ? ' data-project-shell' : ''}${change ? ` data-change="${esc(change)}"` : ''}${spec ? ` data-spec="${esc(spec)}" title="${esc(spec)}"` : ''}${label && leaf ? ` data-label="${esc(label.slice(0, 80))}"` : ''}${node.attrs.route && leaf ? ` data-route="${esc(node.attrs.route)}"` : ''}`;
         const route = node.attrs.route;
+        const badgeText = change === 'add' ? 'New' : change === 'edit' ? 'Changed' : change === 'remove' ? 'Remove' : '';
+        const badgeBg = change === 'add' ? '#16a34a' : change === 'edit' ? '#d97706' : '#dc2626';
+        const badges = (badgeText || spec)
+            ? `<span style="position:absolute;top:-9px;right:4px;z-index:5;display:inline-flex;gap:3px;pointer-events:none;">${badgeText ? `<em style="font-style:normal;font-size:9px;font-weight:700;line-height:1;padding:2px 5px;border-radius:3px;background:${badgeBg};color:#fff;">${badgeText}</em>` : ''}${spec ? `<em style="font-style:normal;font-size:9px;font-weight:700;line-height:1;padding:2px 5px;border-radius:3px;background:#2563eb;color:#fff;" title="${esc(spec)}">Spec</em>` : ''}</span>`
+            : '';
         const content = node.projectShell
             ? (node.type === 'link' && route
                 ? `<a href="${standalone ? esc(route) : '#'+esc(route)}"${standalone ? '' : ` data-preview-route="${esc(route)}"`}>${esc(label)}</a>`
                 : label ? `<span class="label">${esc(label)}</span>` : '')
             : (themed ? themedLayoutColours(extra.inner) : extra.inner) + (heading ? `<span class="stencil-heading">${esc(label)}</span>` : '');
-        const one = `<${tag}${attrs}>${content}${kids}</${tag}>`;
+        const one = `<${tag}${attrs}>${badges}${content}${kids}</${tag}>`;
         if (copies === 1) return one;
         // Repeated items share one rule set; each copy is its own element.
         return one.repeat(copies);

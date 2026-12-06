@@ -234,7 +234,15 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         if (restoreLayerFocus) layers.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
         // WebKit needs scripting enabled for the host's artboard event handlers.
         // This renderer emits validated markup with script-src 'none' in Design.
-        frame.srcdoc = renderWireframe(source(), item.title, model.id, assets, { stencilBase }).html;
+        const rawHtml = renderWireframe(source(), item.title, model.id, assets, { stencilBase }).html;
+        const cleanedHtml = rawHtml.replace(/<(p|div|span)[^>]*>\s*Route\s+\/[^<]*-\s*group\s+[^<]*<\/\1>/gi, '');
+        const themeStyle = `<style data-vp-base-theme>
+            body { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; color: #0f172a; background: #f8fafc; -webkit-font-smoothing: antialiased; }
+            input, select, textarea { border-radius: 8px !important; border: 1px solid #cbd5e1 !important; padding: 8px 12px !important; font-size: 14px !important; background: #ffffff !important; }
+            button, [role="button"] { border-radius: 8px !important; font-weight: 600 !important; font-size: 14px !important; }
+            form, section, .card { border-radius: 12px !important; }
+        </style>`;
+        frame.srcdoc = cleanedHtml.includes('</head>') ? cleanedHtml.replace('</head>', `${themeStyle}</head>`) : `${themeStyle}${cleanedHtml}`;
     }
 
     editTemplate.onclick = () => {

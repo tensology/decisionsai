@@ -19,6 +19,7 @@
         '.chat-shell #inputContainer > .input-wrapper',
         '.chat-shell .group-input > .input-wrapper',
         '#studio-composer',
+        '#plan-language',
     ];
 
     /**
@@ -119,32 +120,68 @@
             /* Inner corner frost crystals + soft mist clipped neatly inside composer border */
             '<div class="seasonal-inner-clip">' +
                 '<div class="seasonal-frost-mist"></div>' +
-                '<svg class="seasonal-frost-crystals-br" viewBox="0 0 180 112" preserveAspectRatio="xMaxYMax slice" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-                    '<g stroke="#e0f2fe" stroke-linecap="round" opacity="0.34">' +
-                        '<path d="M180 8 L154 34 M168 20 L158 14 M164 24 L173 32 M180 28 L138 64 M156 49 L144 46 M150 54 L156 66" stroke-width="0.7"/>' +
-                        '<path d="M180 56 L124 96 M148 79 L134 74 M140 85 L146 98 M164 68 L154 60" stroke-width="0.65"/>' +
-                        '<path d="M180 86 L108 112 M146 98 L136 90 M134 103 L128 96 M162 93 L156 104" stroke-width="0.7"/>' +
-                        '<path d="M180 112 L152 72 M168 95 L176 86 M162 86 L150 88 M174 104 L160 108" stroke-width="0.65"/>' +
-                        '<path d="M132 112 L100 94 M118 104 L114 94 M112 101 L102 106" stroke-width="0.55"/>' +
-                    '</g>' +
-                    '<g fill="#f0f9ff">' +
-                        '<circle cx="171" cy="18" r="1.1" opacity="0.55"/><circle cx="158" cy="31" r="0.9" opacity="0.45"/>' +
-                        '<circle cx="166" cy="48" r="1.2" opacity="0.5"/><circle cx="145" cy="61" r="0.85" opacity="0.4"/>' +
-                        '<circle cx="173" cy="72" r="1.3" opacity="0.6"/><circle cx="152" cy="83" r="1" opacity="0.48"/>' +
-                        '<circle cx="131" cy="94" r="0.9" opacity="0.38"/><circle cx="167" cy="96" r="1.4" opacity="0.65"/>' +
-                        '<circle cx="142" cy="105" r="1.1" opacity="0.48"/><circle cx="117" cy="106" r="0.85" opacity="0.35"/>' +
-                        '<circle cx="175" cy="106" r="1.2" opacity="0.7"/><circle cx="122" cy="82" r="0.7" opacity="0.3"/>' +
+                '<svg class="seasonal-frost-crystals-br" viewBox="0 0 260 120" preserveAspectRatio="xMaxYMin slice" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+                    '<defs>' +
+                        '<filter id="' + uid + '-rime-r" x="0%" y="0%" width="100%" height="100%">' +
+                            '<feTurbulence type="fractalNoise" baseFrequency="0.92" numOctaves="3" seed="7" result="noise"/>' +
+                            '<feColorMatrix type="matrix" values="0 0 0 0 0.88  0 0 0 0 0.95  0 0 0 0 1  0 0 0 5.2 -3.15" in="noise" result="crystals"/>' +
+                        '</filter>' +
+                        '<radialGradient id="' + uid + '-mask-r-grad" cx="96%" cy="14%" r="72%" fx="98%" fy="10%">' +
+                            '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>' +
+                            '<stop offset="32%" stop-color="#ffffff" stop-opacity="0.58"/>' +
+                            '<stop offset="68%" stop-color="#ffffff" stop-opacity="0.16"/>' +
+                            '<stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>' +
+                        '</radialGradient>' +
+                        '<radialGradient id="' + uid + '-mask-r2-grad" cx="98%" cy="88%" r="48%">' +
+                            '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.55"/>' +
+                            '<stop offset="60%" stop-color="#ffffff" stop-opacity="0.12"/>' +
+                            '<stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>' +
+                        '</radialGradient>' +
+                        '<mask id="' + uid + '-mask-r">' +
+                            '<rect width="260" height="120" fill="url(#' + uid + '-mask-r-grad)"/>' +
+                            '<rect width="260" height="120" fill="url(#' + uid + '-mask-r2-grad)"/>' +
+                        '</mask>' +
+                    '</defs>' +
+                    '<rect width="260" height="120" filter="url(#' + uid + '-rime-r)" mask="url(#' + uid + '-mask-r)" opacity="0.62"/>' +
+                    '<g stroke="#e0f2fe" stroke-linecap="round" mask="url(#' + uid + '-mask-r)">' +
+                        /* Top-right corner dense branching frost dendrites */
+                        '<path d="M260 0 L226 36 M246 15 L234 9 M242 19 L251 28 M236 25 L224 22 M231 30 L236 42" stroke-width="0.7" opacity="0.58"/>' +
+                        '<path d="M260 12 L210 56 M244 26 L232 18 M238 31 L246 42 M228 40 L216 36 M222 45 L227 56 M252 19 L246 10" stroke-width="0.6" opacity="0.48"/>' +
+                        '<path d="M248 0 L220 22 M238 8 L230 2 M232 13 L236 23 M226 17 L216 14" stroke-width="0.55" opacity="0.52"/>' +
+                        '<path d="M226 0 L206 18 M218 7 L210 4 M214 11 L219 20" stroke-width="0.5" opacity="0.4"/>' +
+                        '<path d="M202 0 L188 16 M196 7 L190 5 M193 10 L198 18" stroke-width="0.45" opacity="0.32"/>' +
+                        '<path d="M178 0 L169 12 M174 5 L168 4 M172 8 L176 14" stroke-width="0.45" opacity="0.24"/>' +
+                        /* Right-edge creeping frost ferns */
+                        '<path d="M260 34 L222 68 M248 45 L238 40 M242 50 L248 61 M234 57 L224 55" stroke-width="0.55" opacity="0.44"/>' +
+                        '<path d="M260 58 L232 82 M250 67 L240 62 M244 72 L249 82" stroke-width="0.5" opacity="0.38"/>' +
+                        '<path d="M260 84 L236 104 M252 91 L244 86 M246 96 L250 106" stroke-width="0.5" opacity="0.34"/>' +
+                        '<path d="M260 108 L232 120 M248 113 L242 106 M240 116 L235 110" stroke-width="0.55" opacity="0.36"/>' +
+                        /* Fine secondary ice cross-veins */
+                        '<path d="M258 4 L240 44 M252 18 L260 22 M246 30 L234 29 M258 26 L230 10 M246 19 L248 8" stroke-width="0.45" opacity="0.42"/>' +
                     '</g>' +
                 '</svg>' +
-                '<svg class="seasonal-frost-crystals-bl" viewBox="0 0 120 92" preserveAspectRatio="xMinYMax slice" fill="none" xmlns="http://www.w3.org/2000/svg">' +
-                    '<g stroke="#e0f2fe" stroke-linecap="round" opacity="0.28">' +
-                        '<path d="M0 32 L36 68 M16 48 L26 42 M22 54 L14 64" stroke-width="0.65"/>' +
-                        '<path d="M0 64 L54 92 M24 76 L32 68 M34 82 L28 90" stroke-width="0.65"/>' +
-                        '<path d="M0 92 L24 58 M11 76 L4 70 M16 69 L26 72" stroke-width="0.6"/>' +
-                    '</g>' +
-                    '<g fill="#f0f9ff">' +
-                        '<circle cx="11" cy="52" r="0.9" opacity="0.45"/><circle cx="24" cy="72" r="1" opacity="0.4"/>' +
-                        '<circle cx="9" cy="82" r="1.2" opacity="0.55"/><circle cx="38" cy="85" r="0.85" opacity="0.35"/>' +
+                '<svg class="seasonal-frost-crystals-bl" viewBox="0 0 180 100" preserveAspectRatio="xMinYMax slice" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+                    '<defs>' +
+                        '<filter id="' + uid + '-rime-l" x="0%" y="0%" width="100%" height="100%">' +
+                            '<feTurbulence type="fractalNoise" baseFrequency="0.92" numOctaves="3" seed="13" result="noise"/>' +
+                            '<feColorMatrix type="matrix" values="0 0 0 0 0.88  0 0 0 0 0.95  0 0 0 0 1  0 0 0 5.0 -3.2" in="noise" result="crystals"/>' +
+                        '</filter>' +
+                        '<radialGradient id="' + uid + '-mask-l-grad" cx="4%" cy="92%" r="68%">' +
+                            '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.88"/>' +
+                            '<stop offset="38%" stop-color="#ffffff" stop-opacity="0.42"/>' +
+                            '<stop offset="76%" stop-color="#ffffff" stop-opacity="0.08"/>' +
+                            '<stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>' +
+                        '</radialGradient>' +
+                        '<mask id="' + uid + '-mask-l">' +
+                            '<rect width="180" height="100" fill="url(#' + uid + '-mask-l-grad)"/>' +
+                        '</mask>' +
+                    '</defs>' +
+                    '<rect width="180" height="100" filter="url(#' + uid + '-rime-l)" mask="url(#' + uid + '-mask-l)" opacity="0.52"/>' +
+                    '<g stroke="#e0f2fe" stroke-linecap="round" mask="url(#' + uid + '-mask-l)">' +
+                        '<path d="M0 100 L38 66 M14 87 L24 91 M20 82 L15 72 M28 75 L38 77" stroke-width="0.65" opacity="0.48"/>' +
+                        '<path d="M0 78 L32 54 M12 69 L20 74 M18 64 L14 55" stroke-width="0.55" opacity="0.38"/>' +
+                        '<path d="M18 100 L56 80 M32 93 L38 84 M42 87 L50 92" stroke-width="0.55" opacity="0.36"/>' +
+                        '<path d="M0 100 L18 58 M7 84 L1 78 M12 73 L21 75" stroke-width="0.5" opacity="0.42"/>' +
                     '</g>' +
                 '</svg>' +
             '</div>' +

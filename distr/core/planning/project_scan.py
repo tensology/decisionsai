@@ -1831,18 +1831,42 @@ def build_plan(
     """Inventory, then iterate render → assess → deepen until adequate."""
     root = Path(project_root).expanduser().resolve()
     name = project_name or root.name
-    from distr.core.planning.python_routes import inventory_fastapi_routes
+    from distr.core.planning.python_routes import inventory_django_admin_screens, inventory_fastapi_routes
     source_files = iter_sitemap_sources(root) if root.is_dir() else []
     python_files = [path for path in source_files if path.suffix == '.py']
     python_routes = inventory_fastapi_routes(root, python_files)
+    django_admin_screens = inventory_django_admin_screens(root, python_files)
     model_inventory = _model_inventory(root, python_files)
+    scanned_routes = list(scan_frontend_routes(root))
+    existing_paths = {
+        _normalize_route(str(r.get("url") or r.get("route") or r.get("path") or ""))
+        for r in scanned_routes
+        if isinstance(r, dict)
+    }
+    for scr in django_admin_screens:
+        route_url = _normalize_route(str(scr.get("route") or scr.get("url") or ""))
+        if not route_url or route_url in existing_paths:
+            continue
+        existing_paths.add(route_url)
+        scr_name = str(scr.get("id") or scr.get("name") or route_url.strip("/").replace("/", "_") or "admin")
+        scr_title = str(scr.get("title") or scr.get("label") or _title(scr_name))
+        scanned_routes.append({
+            **scr,
+            "url": route_url,
+            "name": scr_name,
+            "title": scr_title,
+            "view": str(scr.get("view") or "django.contrib.admin"),
+            "group": str(scr.get("group") or _group_for_route(route_url, scr_name)),
+            "source": str(scr.get("source") or "django-admin"),
+        })
     context: dict[str, Any] = {
         "project_root": str(root),
         "project_name": name,
-        "routes": scan_frontend_routes(root),
+        "routes": scanned_routes,
         "models": [{**row, 'fields': []} for row in model_inventory['models']],
         '_model_inventory': model_inventory,
         '_python_routes': python_routes,
+        '_django_admin_screens': django_admin_screens,
         "cues": {},
         "depth": 0,
     }
@@ -3045,7 +3069,10 @@ def widen_routes_with_sitemap(root: Path, routes: list[dict[str, str]], context:
         templates = _template_index(files, root)
     except Exception:  # noqa: BLE001 - widening is best effort; the plain route scan still works
         return stats
-    by_norm = {_normalize_route(row["url"]): row for row in routes}
+    for row in routes:
+        if "url" not in row:
+            row["url"] = str(row.get("route") or row.get("path") or "")
+    by_norm = {_normalize_route(row["url"]): row for row in routes if row.get("url")}
     # React cues placed above; a Python template for the same route still counts.
     react_cues: dict[str, dict[str, Any]] = {}
     # If the project's pages live in another stack, stencil from there. Tensology's
@@ -3056,7 +3083,7 @@ def widen_routes_with_sitemap(root: Path, routes: list[dict[str, str]], context:
         page_stack = stack_detect.page_stack(root)
         if page_stack and page_stack.name in ("react", "vue", "svelte"):
             app_root = Path(page_stack.root)
-            existing = {_normalize_route(row["url"]) for row in routes}
+            existing = {_normalize_route(row["url"]) for row in routes if row.get("url")}
             for row in scan_react_pages(app_root):
                 norm = _normalize_route(row["url"])
                 cue = row.pop("cue", None)

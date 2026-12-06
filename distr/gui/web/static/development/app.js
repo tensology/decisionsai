@@ -26,7 +26,7 @@ import {
 } from './shell/board-storage.js';
 import { createThreadDialogsController } from './shell/thread-dialogs.js';
 import { catalogModels, providerLabel } from './shared/models.js';
-import { createPlanning } from './planning/index.js?v=20261130-stencil-comparisons';
+import { createPlanning } from './planning/index.js?v=20261206-compare-polish2';
 import { seedPlanHistory } from './planning/back.js?v=20261102-verify';
 import { planCrumbs, renderPlanCrumbs, clearPlanCrumbs } from './planning/breadcrumb.js?v=20261111-nav-apply-chrome4';
 import { setOverflowLabel } from './shared/overflow-names.js?v=20261111-overflow-names3';
@@ -50,7 +50,7 @@ import { createDiffDrawer } from './threads/diff-drawer.js?v=20261204-diff-drawe
 import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261205-ag-overview';
 import { openSourceReply } from './threads/source-reply.js?v=20261112-recipient-select';
 
-import { createThreadsComposer } from './threads/composer/index.js?v=20261112-human-review';
+import { createThreadsComposer } from './threads/composer/index.js?v=20261205-ps9';
 
 import { createThreadCliMode } from './threads/cli-mode.js?v=20261111-nav-apply-chrome12';
 
@@ -292,7 +292,17 @@ function threadRowContentHtml(chat, pinned = false) {
         ? '<span class="task-run-state" role="status" aria-label="Working on this thread" title="Working on this thread"></span>'
         : '';
     const layaFailed = !spinner && window.DecisionsLayaThreads?.isFailed(chat?.id) ? window.DecisionsLayaThreads.badgeHtml(chat.id) : '';
-    return `<span class="task-title">${pin}${title}</span>${spinner}${layaFailed}`;
+    const dateStamp = chat?.modified_date || chat?.updated_at || chat?.created_date;
+    const compactDate = !spinner && !layaFailed && dateStamp && window.DecisionsDateTime?.humanizeCompactDate
+        ? window.DecisionsDateTime.humanizeCompactDate(dateStamp)
+        : '';
+    const fullDate = compactDate && window.DecisionsDateTime?.humanizeDateBadge
+        ? window.DecisionsDateTime.humanizeDateBadge(dateStamp)
+        : compactDate;
+    const dateBadge = compactDate
+        ? `<span class="task-row-date" title="${escapeHtml(fullDate)}" aria-label="${escapeHtml(fullDate)}">${escapeHtml(compactDate)}</span>`
+        : '';
+    return `<span class="task-title">${pin}${title}</span>${dateBadge}${spinner}${layaFailed}`;
 }
 
 function statusLabel(status) {
@@ -714,7 +724,7 @@ async function toggleThreadTerminal() {
         if (!changed && scopeKey === threadTerminal.scopeKey) threadTerminal.running = previous;
         threadTerminal.pending = false;
         await refreshThreadTerminalStatus();
-        // Global "On startup, go to terminals." (default on): play opens that project's terminals.
+        // Global "On startup, go to terminals." (default off): when enabled, play opens that project's terminals.
         if (!previous && changed && playOpensTerminals() && scopeKey === threadTerminal.scopeKey) {
             await goToThreadProjectTerminal();
         }
@@ -1025,7 +1035,7 @@ function syncPermissionSelect() {
 // (dev-tools settings: dev_play_opens_terminals), mirrored to localStorage. Default ON:
 // only an explicitly saved false turns it off.
 const PLAY_OPENS_TERMINALS_KEY = 'decisions.development.playOpensTerminals';
-const playTerminalsPref = { value: true };
+const playTerminalsPref = { value: false };
 
 function readLocalPlayOpensTerminals() {
     try {
@@ -1047,7 +1057,7 @@ function writeLocalPlayOpensTerminals(value) {
 }
 
 function playOpensTerminals() {
-    return playTerminalsPref.value !== false;
+    return playTerminalsPref.value === true;
 }
 
 function renderPlayOpensTerminalsItem() {
@@ -1064,7 +1074,7 @@ async function savePlayOpensTerminals(value) {
 
 async function loadPlayOpensTerminals() {
     const local = readLocalPlayOpensTerminals();
-    playTerminalsPref.value = local === null ? true : local;
+    playTerminalsPref.value = local === null ? false : local;
     renderPlayOpensTerminalsItem();
     try {
         const data = await api('/dev-tools/settings');
@@ -1075,7 +1085,7 @@ async function loadPlayOpensTerminals() {
             } else {
                 // Never saved globally: use the local/default value. Only an explicit toggle saves,
                 // so opening Development never writes settings.
-                playTerminalsPref.value = local === null ? true : local;
+                playTerminalsPref.value = local === null ? false : local;
                 writeLocalPlayOpensTerminals(playTerminalsPref.value);
             }
         } else if (local === null) {

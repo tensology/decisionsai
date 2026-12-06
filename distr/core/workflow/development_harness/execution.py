@@ -576,7 +576,8 @@ async def _run_execution(
             return
         success = bool(result.success)
         blocked = str(getattr(result, "status", "")) == "blocked"
-        waiting = bool(result.waits_for_human and (success or blocked))
+        queued = str(getattr(result, "status", "")) == "queued"
+        waiting = bool(result.waits_for_human and (success or blocked or queued))
         output = str(result.output or "").strip()
         error = str(result.error or "").strip()
         response = output or error or ("Work completed." if success else "The development agent did not return a result.")

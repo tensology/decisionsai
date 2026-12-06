@@ -2,7 +2,7 @@ import { encodedVariant, displayModelName, shortModelName } from '../../../share
 import { providerLabel as lookupProviderLabel, catalogModels as lookupCatalogModels } from '../../shared/models.js';
 import { harnessLabel as displayHarnessLabel, loadInstalledHarnesses } from '../../../shared/harnesses.js?v=20261022-harnesssrc';
 import { createSubmissionQueue } from './queue.js?v=20261112-queued-scope';
-import { createVisualPlanEditor } from './visual-plan-editor.js?v=20261205-ps1';
+import { createVisualPlanEditor } from './visual-plan-editor.js?v=20261205-ps9';
 // Owns threads composer rendering, interactions, and private view state.
 export function createThreadsComposer({ context, actions, el, token }) {
     const HARNESS_OPTIONS = [

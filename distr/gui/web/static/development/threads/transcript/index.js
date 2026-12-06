@@ -1741,11 +1741,22 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const idleStepsHtml = !activeHtml && threadStepsList(chat).length
             ? `<article class="studio-message thread-steps-article">${threadStepsCardHtml(chat)}</article>`
             : '';
+        let lastDayKey = '';
         const nextHtml = `${messages
             .map((message, index) => {
                 if (previousAttempts.has(index)) return index === historyIndex ? previousRuns : '';
                 const rowId = message.chat_row_id == null ? '' : String(message.chat_row_id);
-                return `${index === latestAssistantIndex ? completedWorkflowHistory : ''}${index === latestAssistantIndex ? idleStepsHtml : ''}${messageHtml(message, index, latestAssistantIndex, turnsByRow.get(rowId), instructionsByRow.get(rowId) || '', durableActivityKeys, messages)}`;
+                const rendered = messageHtml(message, index, latestAssistantIndex, turnsByRow.get(rowId), instructionsByRow.get(rowId) || '', durableActivityKeys, messages);
+                let dayBadge = '';
+                if (rendered && window.DecisionsDateTime?.localDayKey) {
+                    const ts = message.turn_started_at || message.timestamp;
+                    const dayKey = window.DecisionsDateTime.localDayKey(ts);
+                    if (dayKey && dayKey !== lastDayKey) {
+                        lastDayKey = dayKey;
+                        dayBadge = window.DecisionsDateTime.dayDividerHtml(ts);
+                    }
+                }
+                return `${index === latestAssistantIndex ? completedWorkflowHistory : ''}${index === latestAssistantIndex ? idleStepsHtml : ''}${dayBadge}${rendered}`;
             })
             .join('')}${latestAssistantIndex < 0 ? `${completedWorkflowHistory}${idleStepsHtml}` : ''}${liveWorkflowRunnerHtml()}${activeHtml}`;
         // 2026-10-22: background polls re-render the same transcript; skip identical rebuilds so the

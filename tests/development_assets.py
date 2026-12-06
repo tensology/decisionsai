@@ -9,6 +9,7 @@ def development_template():
         DictLoader({"base.html": "{% block head_styles %}{% endblock %}{% block content %}{% endblock %}{% block body_scripts %}{% endblock %}"}),
         FileSystemLoader(ROOT / "distr/gui/web/templates"),
     ]))
+    environment.globals["static_v"] = lambda rel_path="": "test"
     return environment.get_template("workflows/studio.html").render()
 
 def development_assets(suffix):

@@ -202,4 +202,13 @@ def test_code_default_is_operate_and_migration_is_wired():
     from distr.core.db import migrations
 
     assert Settings.__table__.c.initiative_level.default.arg == "operate"
-    assert "align_initiative_level_default(engine)" in inspect.getsource(migrations.run_migrations)
+    migration_src = "\n".join(
+        inspect.getsource(fn)
+        for fn in (
+            migrations.run_migrations,
+            migrations.run_stage1_migrations,
+            migrations.run_stage2_migrations,
+            migrations.run_stage3_migrations,
+        )
+    )
+    assert "align_initiative_level_default(engine)" in migration_src

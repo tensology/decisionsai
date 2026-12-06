@@ -14,7 +14,7 @@ Return one wire document.
 - One `screen "Name" id=page-id route=/path layer=frontend` per page that already exists. `layer` is `backend`, `frontend`, `ajax`, or `guidance`.
 - Backend is a server page or admin tool. Frontend is a page a person opens. Ajax is a call the page makes (`/api/`, `/ajax/`, or a JSON route), not a second copy of the page. Guidance is a short note about how something works. It is not a page, so it has no route.
 - Inside a screen, write `link "Label" route=/next` for each real next step (the primary forward step, back, success, or failure). The route must already exist. Do not invent routes. A guidance note uses the same `link` to the page it explains.
-- Copy those connections into the last-line sidecar `links` map, keyed by the target screen id: `"links":{"next-id":"Label"}`.
+- Copy those connections into the last-line sidecar under `"nodes"`, keyed by source screen id and then target screen id: `"nodes":{"source-id":{"links":{"next-id":"Label"}}}`. Do not place `"links"` at the top level of the sidecar JSON.
 - A page may carry one short comment. Put it in the sidecar `note`, or as the first `#|` line directly under that screen. Guidance nodes are the comment: the sidecar `note` is the guidance.
 - Keep screen ids, `#|` descriptions, and the sidecar. Do not set x or y. The canvas puts each layer in its own band and leaves a gap where a line connects two cards.
 

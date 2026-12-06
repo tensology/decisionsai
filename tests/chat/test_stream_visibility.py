@@ -14,6 +14,8 @@ def test_code_text_and_diagram_payload_preserve_operators_without_html():
             page = browser.new_page()
             page.set_content('<div id="chatMessages"></div>')
             page.add_script_tag(path=str(root / 'distr/gui/web/static/chat/js/chat.js'))
+            page.add_script_tag(path=str(root / 'distr/gui/web/static/chat/js/chat-messages.js'))
+            page.add_script_tag(path=str(root / 'distr/gui/web/static/chat/js/chat-messaging.js'))
             result = page.evaluate('''() => {
                 const plain = document.createElement('div');
                 plain.innerHTML = formatMessage('```js' + String.fromCharCode(10) + 'if (a < b && c > d) {}' + String.fromCharCode(10) + '```');
@@ -40,6 +42,12 @@ def test_stream_stays_after_history_through_completion(mode):
             page = browser.new_page()
             page.set_content('<div id="chatMessages"></div><textarea id="messageInput"></textarea><button id="sendButton"></button>')
             page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-realtime.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-sidebar.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-messages.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-messaging.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-config-modal.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-turn-activity.js"))
             result = page.evaluate("""mode => {
                 currentChatId = loadedChatId = 1;
                 window.fetch = async () => new Response('{}');
@@ -75,6 +83,12 @@ def test_dictation_is_visible_without_an_assistant_response():
             page = browser.new_page()
             page.set_content('<div id="chatMessages"></div><textarea id="messageInput"></textarea><button id="sendButton"></button>')
             page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-realtime.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-sidebar.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-messages.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-messaging.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-config-modal.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-turn-activity.js"))
             result = page.evaluate("""() => {
                 currentChatId = loadedChatId = 1;
                 renderMessages([
@@ -104,6 +118,12 @@ def test_voice_preview_is_committed_in_place_without_message_flicker(message_fir
             page = browser.new_page()
             page.set_content('<div id="chatMessages"></div><textarea id="messageInput"></textarea><button id="sendButton"></button>')
             page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-realtime.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-sidebar.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-messages.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-messaging.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-config-modal.js"))
+            page.add_script_tag(path=str(root / "distr/gui/web/static/chat/js/chat-turn-activity.js"))
             result = page.evaluate("""messageFirst => {
                 currentChatId = loadedChatId = 1;
                 window.fetch = async () => new Response('{}');

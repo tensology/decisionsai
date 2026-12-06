@@ -96,3 +96,51 @@ def test_clear_shot_files_removes_screenshots_only(tmp_path):
     assert not (tmp_path / "checkout.json").exists()
     assert (tmp_path / "iface-layout.json").exists()
     assert (tmp_path / "27-flows-and-wireframes.wire").exists()
+
+
+def test_capture_plan_supports_organized_page_lanes():
+    from distr.core.planning.iface_shots import capture_plan, describe_targets
+    targets = describe_targets(
+        True,
+        [
+            {"command": "npm run dev", "urls": [{"url": "http://127.0.0.1:5173"}]},
+            {"command": "python manage.py runserver", "urls": [{"url": "http://127.0.0.1:8000"}]},
+        ],
+        "",
+    )
+    for lane in ("public", "auth", "app", "frontend"):
+        assert capture_plan(targets, lane=lane, route="/login", saved=False) == {
+            "action": "grab",
+            "url": "http://127.0.0.1:5173/login",
+            "reason": "",
+        }
+    assert capture_plan(targets, lane="backend", route="/admin", saved=False) == {
+        "action": "grab",
+        "url": "http://127.0.0.1:8000/admin",
+        "reason": "",
+    }
+    assert capture_plan(targets, lane="ajax", route="/api/items", saved=False)["action"] == "skip"
+
+
+def test_interface_shot_stencil_returns_richest_probed_layout_with_screen_id(tmp_path, monkeypatch):
+    import json
+    from distr.core.planning import iface_shots
+
+    planning = tmp_path / "planning"
+    planning.mkdir()
+    (planning / "login.png").write_bytes(b"png")
+    (planning / "login.json").write_text(json.dumps({
+        "captured_at": "2026-12-06T09:00:00+00:00",
+        "url": "https://www.merrypak.co.za/login",
+        "layouts": {
+            "40": ['screen "Page" route=/login layout=v2 vw=1440', '  main flow=col'],
+            "120": ['screen "Page" route=/login layout=v2 vw=1440', '  header flow=row', '  main flow=col'],
+        },
+        "layout": {"vw": 1440, "ph": 900, "phone": True},
+    }), encoding="utf-8")
+    monkeypatch.setattr(iface_shots, "_workspace_dirs", lambda wid: (str(tmp_path), ""))
+    result = iface_shots.interface_shot_stencil(2, "login")
+    assert result["has_stencil"] is True
+    assert result["image"] == "/api/workflows/studio/plan-workspaces/2/interface-shots/login"
+    assert 'id=login route=/login layout=v2' in result["stencil_source"]
+    assert "header flow=row" in result["stencil_source"]

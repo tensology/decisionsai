@@ -48,6 +48,8 @@ ALWAYS_ON_NAMES: set[str] = {
     "memory_search",
     "memory_read",
     "build_tool",
+    "update_steps",
+    "dispatch_workstreams",
 }
 
 _MICRO_ALLOWLIST: list[str] = ["smollm", "tinyllama", "phi-1", "phi-1.5"]

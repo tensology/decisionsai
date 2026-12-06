@@ -8,6 +8,21 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
+def extract_google_oauth_client(oauth_config: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """Return the OAuth client section from either a ``web`` or ``installed`` config."""
+    if not isinstance(oauth_config, dict):
+        return {}
+    for key in ("web", "installed"):
+        section = oauth_config.get(key)
+        if isinstance(section, dict) and section.get("client_id"):
+            return section
+    for key in ("web", "installed"):
+        section = oauth_config.get(key)
+        if isinstance(section, dict):
+            return section
+    return {}
+
+
 def load_google_oauth_config() -> Optional[dict[str, Any]]:
     """
     Load Google OAuth client configuration from the canonical location.
@@ -28,7 +43,7 @@ def load_google_oauth_config() -> Optional[dict[str, Any]]:
     if not getattr(load_google_oauth_config, "_warned", False):
         logger.warning(
             "Google OAuth client secret not found at %s. "
-            "Upload it via Settings > Advanced > Google.",
+            "Upload it via Settings > Third Party Vendors > Connect > Google.",
             GOOGLE_OAUTH_SECRET_PATH,
         )
         load_google_oauth_config._warned = True

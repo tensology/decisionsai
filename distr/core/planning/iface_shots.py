@@ -190,12 +190,13 @@ def capture_plan(targets: dict, *, lane: str, route: str, saved: bool, stale: bo
     """
     if saved and not force:
         return {"action": "read", "url": "", "reason": ""}
-    if lane not in {"frontend", "backend"}:
+    if lane not in {"public", "auth", "app", "frontend", "backend"}:
         return {"action": "skip", "url": "", "reason": "This is not a page capture."}
     path = concrete_route(route)
     if not path:
         return {"action": "skip", "url": "", "reason": "This route has no concrete page to open."}
-    base = targets.get("frontend_url") if lane == "frontend" else targets.get("backend_url")
+    is_backend = lane == "backend"
+    base = targets.get("backend_url") if is_backend else targets.get("frontend_url")
     if base:
         return {"action": "grab", "url": str(base).rstrip("/") + path, "reason": ""}
     prod = str(targets.get("production_url") or "").rstrip("/")
@@ -203,7 +204,7 @@ def capture_plan(targets: dict, *, lane: str, route: str, saved: bool, stale: bo
         return {"action": "grab", "url": prod + path, "reason": ""}
     if not targets.get("terminals_up"):
         return {"action": "skip", "url": "", "reason": targets.get("reason") or TERMINALS_DOWN}
-    which = "frontend" if lane == "frontend" else "backend"
+    which = "backend" if is_backend else "frontend"
     return {"action": "skip", "url": "", "reason": targets.get("reason") or f"No {which} address is published in the running terminals."}
 
 
@@ -856,6 +857,51 @@ def capture_interface_shot(workspace_id: int, *, screen_id: str, route: str, lan
     payload = shot_payload(cue, url=plan["url"], screen_id=screen_id, wire_hash=expected or "", stamp=stamp)
     _write_meta(dest, payload)
     return {"image": image, "reason": "", "captured_at": stamp, "current": True}
+
+
+def interface_shot_stencil(workspace_id: int, screen_id: str) -> dict:
+    """Return the captured screenshot URL and richest probed layout-v2 stencil for one screen."""
+    if not _SCREEN.fullmatch(str(screen_id or "")):
+        raise ValueError("Invalid page id.")
+    folder, root_path = _workspace_dirs(workspace_id)
+    saved = _find_saved(folder, screen_id, root_path)
+    if saved is None:
+        return {
+            "screen_id": screen_id,
+            "image": "",
+            "captured_at": "",
+            "url": "",
+            "has_stencil": False,
+            "stencil_source": "",
+            "layout": {},
+        }
+    meta = _read_meta(saved)
+    layouts = meta.get("layouts") if isinstance(meta.get("layouts"), dict) else {}
+    stencil_lines: list[str] = []
+    if layouts:
+        from distr.core.planning.layout_probe import sanitize_lines
+
+        for tier in sorted(layouts.keys(), key=lambda k: int(k) if str(k).isdigit() else 0, reverse=True):
+            cleaned = sanitize_lines(layouts.get(tier))
+            if cleaned:
+                stencil_lines = cleaned
+                break
+    if stencil_lines and f" id={screen_id}" not in stencil_lines[0]:
+        first = stencil_lines[0]
+        if " route=" in first:
+            first = first.replace(" route=", f" id={screen_id} route=", 1)
+        else:
+            first = f"{first} id={screen_id}"
+        stencil_lines = [first, *stencil_lines[1:]]
+    return {
+        "screen_id": screen_id,
+        "image": _image_url(int(workspace_id), screen_id),
+        "captured_at": str(meta.get("captured_at") or ""),
+        "url": str(meta.get("url") or ""),
+        "has_stencil": bool(stencil_lines),
+        "stencil_source": "\n".join(stencil_lines) + ("\n" if stencil_lines else ""),
+        "layout": meta.get("layout") if isinstance(meta.get("layout"), dict) else {},
+    }
 
 
 def _layout_path(workspace: dict, project) -> Path:

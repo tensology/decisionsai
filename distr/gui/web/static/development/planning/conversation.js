@@ -2,7 +2,7 @@ import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './
 import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261130-stencil-comparisons';
 import { endpointExample, HTTP_METHODS, openEndpointEditor, saveEndpointExample } from './endpoint-editor.js?v=20261125-canvas-workspace';
 import { createPlanPolling } from './polling.js';
-import { mountLibraryPanel } from './library-panel.js?v=20261126-library';
+import { mountLibraryPanel } from './library-panel.js?v=20261205-plan1';
 import { mountPlanPanelTabs, panelTabsHtml } from './panel-tabs.js?v=20261126-library';
 import { buildResultsHtml } from './build-results.js';
 import { layoutConnectedSitemap, pageAccessGroup, sitemapRouteKey, SITEMAP_ACCESS_GROUPS } from './sitemap.js?v=20261119-preview-routes';
@@ -16,8 +16,8 @@ import { userDocumentsEnabled, USER_DOCUMENT_TYPE } from './documents-config.js?
 import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=20261112-readable-data';
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261113-rebuild-map15';
-import { buildIfaceModel, focusIfaceJourney, newScreenSource, SHAPE_KIND, LANES } from './iface-model.js?v=20261125-canvas';
-import { createIfaceCanvas } from './iface-canvas.js?v=20261125-canvas-workspace';
+import { buildIfaceModel, focusIfaceJourney, newScreenSource, SHAPE_KIND, LANES } from './iface-model.js?v=20261206-stencil-compare';
+import { createIfaceCanvas } from './iface-canvas.js?v=20261206-stencil-compare';
 import { mountPagePicker } from './page-picker.js';
 import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261113-rebuild-map15';
 import { rememberedRoute, rememberRoute, routeStore } from './route-memory.js?v=20261102-verify';
@@ -55,17 +55,28 @@ export function createPlanConversation(host, root) {
     // Provenance ("Generated from the project · date") is metadata: shown as a tooltip, not as a line of content.
     const provenanceText = (item) => (item && !item.is_starter && item.origin_label)
         ? `${item.origin_label}${item.last_generated_at ? ` · ${new Date(`${item.last_generated_at}Z`).toLocaleString()}` : ''}` : '';
-    // Collapsible plan chat: starts open; hiding it is remembered while this page stays open (in memory only,
-    // plan UI state is never written to browser storage).
+    // Collapsible plan chat: starts open by default and remembers expanded/collapsed state.
+    const CHAT_COLLAPSE_KEY = 'decisions.plan.chat-collapsed';
     let chatCollapseChoice = null;
-    const storedChatCollapse = () => chatCollapseChoice;
+    const storedChatCollapse = () => {
+        if (chatCollapseChoice !== null) return chatCollapseChoice;
+        try {
+            const raw = window.localStorage?.getItem(CHAT_COLLAPSE_KEY);
+            if (raw === '1') return true;
+            if (raw === '0') return false;
+        } catch { /* storage unavailable */ }
+        return false;
+    };
     // Horizontally flipped Development sidebar collapse icon (rail on the right).
     const CHAT_ICON_COLLAPSE = '<svg aria-hidden="true" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M10 3v10"/><path d="M5.5 6l2 2-2 2"/></svg>';
     const CHAT_ICON_EXPAND = '<svg aria-hidden="true" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M10 3v10"/><path d="M7.5 6 5.5 8l2 2"/></svg>';
 
     function setChatCollapsed(session, collapsed, { remember = false } = {}) {
         session.chatCollapsed = Boolean(collapsed);
-        if (remember) chatCollapseChoice = Boolean(collapsed);
+        if (remember) {
+            chatCollapseChoice = Boolean(collapsed);
+            try { window.localStorage?.setItem(CHAT_COLLAPSE_KEY, session.chatCollapsed ? '1' : '0'); } catch { /* storage unavailable */ }
+        }
         const body = root.querySelector('.plan-detail-body');
         const toggle = root.querySelector('#plan-chat-toggle');
         if (!body || !toggle) return;
@@ -631,21 +642,9 @@ export function createPlanConversation(host, root) {
             }
         });
         root.querySelector('#plan-language').addEventListener('submit', (event) => { event.preventDefault(); send(session); });
+        window.DecisionsSeasonalComposer?.refresh?.();
         mountBar();
-        ifaceRebuild = document.createElement('div');
-        ifaceRebuild.className = 'plan-iface-rebuild';
-        ifaceRebuild.setAttribute('role', 'group');
-        ifaceRebuild.setAttribute('aria-label', 'Rebuild interfaces');
-        ifaceRebuild.innerHTML = `<button type="button" class="header-button" id="plan-rebuild-sitemap">Rebuild</button><div class="board-context-menu plan-rebuild-menu hidden" id="plan-rebuild-menu" role="menu" aria-label="Rebuild"><button type="button" role="menuitem" data-rebuild-action="rebuild">Rebuild</button><button type="button" role="menuitem" data-rebuild-action="rescan">Rescan images</button></div>`;
-        const rebuildBtn = ifaceRebuild.querySelector('#plan-rebuild-sitemap');
-        rebuildBtn.onclick = () => { closePlanMenu(); closeRebuildMenu(); rebuildSitemap(session); };
-        rebuildBtn.addEventListener('contextmenu', (event) => {
-            event.preventDefault();
-            closePlanMenu();
-            openRebuildMenu(event);
-        });
-        ifaceRebuild.querySelector('[data-rebuild-action="rebuild"]').onclick = () => { closeRebuildMenu(); rebuildSitemap(session); };
-        ifaceRebuild.querySelector('[data-rebuild-action="rescan"]').onclick = () => { closeRebuildMenu(); rescanImages(session); };
+        ifaceRebuild = null;
         ifaceActions = document.createElement('div');
         ifaceActions.className = 'plan-iface-actions';
         ifaceActions.id = 'plan-header-actions';
@@ -656,7 +655,9 @@ export function createPlanConversation(host, root) {
         // outstanding pages, asks when a decision is open, and creates or reuses tickets on this project's board.
         const buildActions = document.createElement('span');
         buildActions.className = 'plan-header-actions';
-        buildActions.innerHTML = `<button type="button" class="header-button" id="plan-fetch-sitemap" title="Extract sitemap and page pencils into project planning/ folder">Fetch sitemap</button><button type="button" class="header-button" id="plan-clear-sitemap" title="Clear sitemap and page pencils in project planning/ folder">Clear</button><button type="button" class="header-button" id="plan-import-tickets" title="Import Markdown tickets from project planning/tickets/ into Backlog">Import tickets</button><button type="button" class="header-button primary" id="plan-build">Build tickets</button>`;
+        buildActions.innerHTML = `<div class="plan-actions-wrap"><button type="button" class="header-button" id="plan-actions-toggle" aria-haspopup="menu" aria-expanded="false" title="Plan actions">Actions ▾</button><div class="plan-actions-dropdown hidden" id="plan-actions-dropdown" role="menu"><button type="button" role="menuitem" id="plan-rebuild-sitemap" title="Re-scan the project and rebuild the sitemap">Rebuild sitemap</button><button type="button" role="menuitem" id="plan-rescan-images" title="Recapture page preview screenshots">Rescan images</button><button type="button" role="menuitem" id="plan-build">Build tickets</button><button type="button" role="menuitem" id="plan-base-template" title="Edit global base template, brand colors, and input style">Base template</button><button type="button" role="menuitem" id="plan-fetch-sitemap" title="Extract sitemap and page pencils into project planning/ folder">Fetch sitemap</button><button type="button" role="menuitem" id="plan-import-tickets" title="Import Markdown tickets from project planning/tickets/ into Backlog">Import tickets</button><button type="button" role="menuitem" id="plan-clear-sitemap" title="Clear sitemap and page pencils in project planning/ folder">Clear sitemap</button></div></div>`;
+        buildActions.querySelector('#plan-rebuild-sitemap')?.addEventListener('click', () => { closePlanMenu(); rebuildSitemap(session); });
+        buildActions.querySelector('#plan-rescan-images')?.addEventListener('click', () => { closePlanMenu(); rescanImages(session); });
         buildActions.querySelector('#plan-fetch-sitemap')?.addEventListener('click', async (event) => {
             const btn = event.currentTarget;
             if (!state.workspace?.id) return;
@@ -702,6 +703,101 @@ export function createPlanConversation(host, root) {
         });
         (bar || root.querySelector('.plan-detail-header'))?.append(buildActions);
         document.getElementById('plan-build').onclick = () => { closePlanMenu(); build(session); };
+        const baseTemplateBtn = document.getElementById('plan-base-template');
+        if (baseTemplateBtn) {
+            baseTemplateBtn.onclick = async () => {
+                closePlanMenu();
+                const wsId = session?.workspace?.id;
+                if (!wsId) return;
+                try {
+                    const current = await api(`/workflows/studio/plan-workspaces/${wsId}/base-theme`);
+                    const dlg = document.createElement('dialog');
+                    dlg.className = 'plan-file-dialog';
+                    dlg.style.maxWidth = '420px';
+                    dlg.innerHTML = `<form method="dialog" style="display:flex;flex-direction:column;gap:12px;">
+                        <h3 style="margin:0;font-size:15px;">Base template & theme</h3>
+                        <label style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">Primary color<input type="color" name="primary_color" value="${current.primary_color || '#7c3aed'}"></label>
+                        <label style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">Secondary color<input type="color" name="secondary_color" value="${current.secondary_color || '#2563eb'}"></label>
+                        <label style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">Input label style
+                            <select name="input_label_style" style="height:28px;border-radius:6px;background:#18204c;color:#fff;border:1px solid rgba(255,255,255,.15);padding:0 8px;">
+                                <option value="above"${current.input_label_style === 'above' ? ' selected' : ''}>Above field</option>
+                                <option value="legend-in-border"${current.input_label_style === 'legend-in-border' ? ' selected' : ''}>Legend in border</option>
+                                <option value="left-of-control"${current.input_label_style === 'left-of-control' ? ' selected' : ''}>Left of control</option>
+                                <option value="placeholder"${current.input_label_style === 'placeholder' ? ' selected' : ''}>Placeholder</option>
+                            </select>
+                        </label>
+                        <label style="display:flex;align-items:center;gap:8px;font-size:12px;"><input type="checkbox" name="show_header"${current.show_header !== false ? ' checked' : ''}>Include site header</label>
+                        <label style="display:flex;align-items:center;gap:8px;font-size:12px;"><input type="checkbox" name="show_footer"${current.show_footer !== false ? ' checked' : ''}>Include site footer</label>
+                        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+                            <button type="button" class="header-button" data-cancel>Cancel</button>
+                            <button type="submit" class="header-button primary">Save base template</button>
+                        </div>
+                    </form>`;
+                    document.body.appendChild(dlg);
+                    dlg.querySelector('[data-cancel]').onclick = () => { dlg.close(); dlg.remove(); };
+                    dlg.querySelector('form').onsubmit = async (ev) => {
+                        ev.preventDefault();
+                        const fd = new FormData(ev.currentTarget);
+                        await api(`/workflows/studio/plan-workspaces/${wsId}/base-theme`, {
+                            method: 'PUT',
+                            body: {
+                                primary_color: fd.get('primary_color'),
+                                secondary_color: fd.get('secondary_color'),
+                                input_label_style: fd.get('input_label_style'),
+                                show_header: fd.get('show_header') === 'on',
+                                show_footer: fd.get('show_footer') === 'on',
+                            },
+                        });
+                        host.toast?.('Saved base template.');
+                        dlg.close();
+                        dlg.remove();
+                    };
+                    dlg.showModal();
+                } catch (err) {
+                    host.toast?.(err?.message || 'Could not load base template.', 'error');
+                }
+            };
+        }
+        const actionsToggle = document.getElementById('plan-actions-toggle');
+        const actionsDropdown = document.getElementById('plan-actions-dropdown');
+        if (actionsToggle && actionsDropdown) {
+            actionsToggle.onclick = (e) => {
+                e.stopPropagation();
+                const open = actionsDropdown.classList.toggle('hidden') === false;
+                actionsToggle.setAttribute('aria-expanded', String(open));
+            };
+            actionsDropdown.addEventListener('click', () => {
+                actionsDropdown.classList.add('hidden');
+                actionsToggle.setAttribute('aria-expanded', 'false');
+            });
+            document.addEventListener('click', (e) => {
+                if (!e.target.closest('.plan-actions-wrap')) {
+                    actionsDropdown.classList.add('hidden');
+                    actionsToggle.setAttribute('aria-expanded', 'false');
+                }
+            });
+        }
+        const wavesBtn = document.getElementById('plan-waves-run');
+        if (wavesBtn) {
+            wavesBtn.onclick = async () => {
+                closePlanMenu();
+                const wsId = session?.workspace?.id;
+                if (!wsId) return;
+                wavesBtn.disabled = true;
+                try {
+                    const existing = await api(`/workflows/studio/plan-workspaces/${wsId}/waves`);
+                    if (!existing?.waves?.length || existing.status === 'completed') {
+                        await api(`/workflows/studio/plan-workspaces/${wsId}/waves/plan`, { method: 'POST', body: { batch_size: 3 } });
+                    }
+                    const res = await api(`/workflows/studio/plan-workspaces/${wsId}/waves/execute`, { method: 'POST', body: { mode: 'live' } });
+                    host.toast?.(`Waves: ${res.done_tickets || 0}/${res.total_tickets || 0} tickets dispatched (${res.total_waves || 0} waves).`);
+                } catch (err) {
+                    host.toast?.(err?.message || 'Could not run ticket waves.', 'error');
+                } finally {
+                    wavesBtn.disabled = false;
+                }
+            };
+        }
         placePlanHeaderEnd();
         root.querySelector('#plan-provider').onchange = async (event) => {
             session.provider = event.target.value;
@@ -743,14 +839,19 @@ export function createPlanConversation(host, root) {
     }
 
     function syncRebuildButton(session) {
-        const rebuild = ifaceRebuild?.querySelector('#plan-rebuild-sitemap') || root.querySelector('#plan-rebuild-sitemap');
-        if (!rebuild) return;
-        const rescanning = session.rescanningImages;
-        rebuild.textContent = rescanning ? 'Rescanning' : (session.rebuildingInterfaces ? 'Rebuilding' : 'Rebuild');
-        rebuild.disabled = blocked(session) || session.rebuildingInterfaces || rescanning || !modelAvailable(session);
-        ifaceRebuild?.querySelectorAll('#plan-rebuild-menu [role="menuitem"]').forEach((item) => {
-            item.disabled = rebuild.disabled;
-        });
+        const rebuild = document.getElementById('plan-rebuild-sitemap');
+        const rescan = document.getElementById('plan-rescan-images');
+        const rescanning = Boolean(session.rescanningImages);
+        const rebuilding = Boolean(session.rebuildingInterfaces);
+        const disabled = blocked(session) || rebuilding || rescanning || !modelAvailable(session);
+        if (rebuild) {
+            rebuild.textContent = rebuilding ? 'Rebuilding sitemap…' : 'Rebuild sitemap';
+            rebuild.disabled = disabled;
+        }
+        if (rescan) {
+            rescan.textContent = rescanning ? 'Rescanning images…' : 'Rescan images';
+            rescan.disabled = disabled;
+        }
     }
 
     function controls(session) {
@@ -782,11 +883,27 @@ export function createPlanConversation(host, root) {
         if (!status) return;
         status.replaceChildren();
         if (session.error || session.planSaveWarning) {
+            const banner = document.createElement('div');
+            banner.className = 'plan-error-banner';
+            banner.setAttribute('role', 'alert');
             const error = document.createElement('p');
             error.className = 'plan-error';
-            error.setAttribute('role', 'alert');
             error.textContent = session.error || session.planSaveWarning;
-            status.append(error);
+            banner.append(error);
+            if (session.error && session.loaded && session.errorSource !== 'load') {
+                const dismiss = document.createElement('button');
+                dismiss.type = 'button';
+                dismiss.className = 'plan-error-dismiss';
+                dismiss.setAttribute('aria-label', 'Dismiss error');
+                dismiss.textContent = '×';
+                dismiss.onclick = () => {
+                    session.error = '';
+                    session.errorSource = '';
+                    controls(session);
+                };
+                banner.append(dismiss);
+            }
+            status.append(banner);
         }
         const working = ['running', 'pending', 'processing'].includes(session.conversation?.status) ? 'Assistant is working...' : '';
         const note = session.pollError || (!session.loaded && !session.error ? 'Loading conversation...' : '') || session.outcome || (session.streamText == null ? working : '');
@@ -808,9 +925,10 @@ export function createPlanConversation(host, root) {
             };
             status.append(jump);
         }
-        if (!session.pending && (session.error || !session.loaded)) {
+        if (!session.pending && (!session.loaded || session.errorSource === 'load')) {
             const retry = document.createElement('button');
             retry.type = 'button';
+            retry.className = 'plan-status-retry';
             retry.textContent = 'Refresh conversation';
             retry.onclick = () => load(session);
             status.append(retry);
@@ -1425,33 +1543,9 @@ export function createPlanConversation(host, root) {
         session.previewCleanup = null;
         const panel = root.querySelector('#plan-artifacts');
         const body = panel.closest('.plan-detail-body');
-        const panelsKey = `decisions.plan.project-panels.${session.scope}`;
-        if (session.showProjectPanels == null) {
-            try { session.showProjectPanels = tabStore()?.getItem(panelsKey) === '1'; }
-            catch { session.showProjectPanels = false; }
-        }
         body.toggleAttribute('data-canvas-workspace', session.tab === 'wireframes');
-        body.toggleAttribute('data-show-project-panels', Boolean(session.showProjectPanels));
-        if (ifaceActions) {
-            let toggle = ifaceActions.querySelector('[data-project-panels]');
-            if (!toggle) {
-                toggle = document.createElement('button');
-                toggle.type = 'button';
-                toggle.className = 'header-button iface-workspace-toggle';
-                toggle.dataset.projectPanels = '';
-                ifaceActions.append(toggle);
-            }
-            toggle.textContent = session.showProjectPanels ? 'Focus canvas' : 'Project panels';
-            toggle.setAttribute('aria-pressed', String(Boolean(session.showProjectPanels)));
-            toggle.onclick = () => {
-                session.showProjectPanels = !session.showProjectPanels;
-                try { tabStore()?.setItem(panelsKey, session.showProjectPanels ? '1' : '0'); } catch { /* tab storage unavailable */ }
-                body.toggleAttribute('data-show-project-panels', session.showProjectPanels);
-                toggle.textContent = session.showProjectPanels ? 'Focus canvas' : 'Project panels';
-                toggle.setAttribute('aria-pressed', String(session.showProjectPanels));
-                requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
-            };
-        }
+        body.removeAttribute('data-show-project-panels');
+        // Collapsible right-hand chat panel replaces the old Project panels toggle.
         // Artifacts are always shown (the old show/hide toggle was removed in Round 16).
         panel.hidden = false;
         planBar().querySelectorAll('[data-plan-tab]').forEach(button => button.setAttribute('aria-pressed', String(session.tab === button.dataset.planTab)));
@@ -1471,10 +1565,9 @@ export function createPlanConversation(host, root) {
             .map(asset => ({...asset, url: new URL(asset.url, window.location.origin).href}));
         const docsTab = session.tab === 'requirements';
         panel.innerHTML = `${docsTab ? documentsBarHtml(session, choices, item) : choices.length > 1 || showDiscoveryChoice ? `<label class="plan-artifact-picker"><select id="plan-artifact-select" aria-label="Select artifact">${choices.map((choice) => `<option value="${esc(choice.id)}"${String(choice.id) === String(item?.id) ? ' selected' : ''}>${esc(choice.title)}${choice.is_starter ? ' · needs content' : ''}</option>`).join('')}${discoveryOption}</select></label>` : ''}
-            ${item && !session.viewedAsset && (item.is_starter || item.db_only) ? `<div class="plan-artifact-revision" data-plan-provenance="${esc(item.origin || '')}"${provenanceText(item) ? ` title="${esc(provenanceText(item))}"` : ''}>${item.is_starter ? 'Not generated yet · Plan fills this from the project scan or the approved design' : 'Stored in Decisions only'}</div>` : ''}
             ${item?.file_sync_error ? `<div class="plan-file-status" role="alert">${esc(item.file_sync_error)}<button type="button" id="plan-review-file">Review file changes</button></div>` : ''}
             <div class="plan-preview" id="plan-preview"></div>
-            ${assets.length ? `<div class="plan-assets" aria-label="Assets">${assetsHtml(assets)}</div>` : ''}`;
+            ${docsTab && assets.length ? `<div class="plan-assets" aria-label="Assets">${assetsHtml(assets)}</div>` : ''}`;
         if (docsTab) wireDocumentsBar(session, panel, choices, item);
         document.querySelectorAll('[data-plan-tab]').forEach((tab) => {
             const info = TABS[tab.dataset.planTab];
@@ -1521,7 +1614,7 @@ export function createPlanConversation(host, root) {
         if (item && isScaffoldPreview(item) && !session.viewedAsset) {
             preview.innerHTML = `<div class="plan-canvas-empty" data-plan-empty-starter>
                 <p><strong>No preview yet</strong></p>
-                <p class="plan-empty-hint">This project does not have a generated plan yet. Generate one from the project, then review the screens here.</p>
+                <p class="plan-empty-hint">This project does not have a generated plan yet.<br>Generate one from the project, then review the screens here.</p>
                 <button type="button" class="header-button primary" data-plan-empty-generate>Generate plan</button>
             </div>`;
             preview.querySelector('[data-plan-empty-generate]')?.addEventListener('click', triggerGeneratePlan);
@@ -1573,33 +1666,76 @@ export function createPlanConversation(host, root) {
                 session.previewModes ||= {};
                 session.pageLayers ||= {};
                 session.previewModes[item.id] ||= 'html';
-                session.pageLayers[item.id] ||= 'preview';
+                session.pageLayers[item.id] ||= 'compare';
                 const openId = session.openPage?.[item.id];
                 const page = screens.length === 1 ? screens[0] : (screens.find((s) => String(s.id) === String(openId)) || null);
                 session.pages[item.id] = page?.id;
                 const layer = session.pageLayers[item.id];
                 const artboard = ((session.artboards ||= {})[item.id] ||= { width: 'wide' });
                 const designDraft = session.designerDrafts?.[item.id];
+                const screenKey = page?.attrs?.id || session.openScreenKey?.[item.id] || (page ? slugId(page.label || page.attrs?.route || 'page') : '');
+                const probed = screenKey ? (session.probedStencils?.[screenKey] || null) : null;
+                if (page && screenKey && !probed && !session.probedStencilLoading?.[screenKey]) {
+                    session.probedStencilLoading ||= {};
+                    session.probedStencilLoading[screenKey] = true;
+                    api(path(session, `/interface-shots/${encodeURIComponent(screenKey)}/stencil`)).then(async (data) => {
+                        let resolved = data || { has_stencil: false };
+                        // If a saved screenshot predates layout_probe (has_stencil=false), capture it once live to get the real layout-v2 stencil.
+                        if (!resolved.has_stencil && page.attrs?.route && !(session.probedAutoCaptured ||= {})[screenKey]) {
+                            session.probedAutoCaptured[screenKey] = true;
+                            try {
+                                const lane = page.attrs?.layer || (String(page.attrs.route).startsWith('/admin') ? 'backend' : 'public');
+                                await api(path(session, '/interface-shots'), {
+                                    method: 'POST',
+                                    body: { screen_id: screenKey, route: page.attrs.route, lane, force: true },
+                                });
+                                const fresh = await api(path(session, `/interface-shots/${encodeURIComponent(screenKey)}/stencil`));
+                                if (fresh) resolved = fresh;
+                            } catch { /* keep fallback if app/prod is unreachable */ }
+                        }
+                        (session.probedStencils ||= {})[screenKey] = resolved;
+                    }).catch(() => {
+                        (session.probedStencils ||= {})[screenKey] = { has_stencil: false };
+                    }).finally(() => {
+                        delete session.probedStencilLoading[screenKey];
+                        if (current(session) && String(session.openPage?.[item.id] || '') === String(page.id)) {
+                            renderArtifacts(session);
+                        }
+                    });
+                }
                 if (page) {
                     const toolbar = document.createElement('div');
-                    toolbar.className = 'plan-preview-toolbar';
-                    const layerButtons = `<div class="plan-page-layers" role="tablist" aria-label="Page perspective">
-                        <button type="button" data-layer="design" aria-pressed="${layer === 'design'}">Design</button>
-                        <button type="button" data-layer="preview" aria-pressed="${layer === 'preview'}">Preview</button>
-                        <button type="button" data-layer="planning" aria-pressed="${layer === 'planning'}">Planning</button>
-                        <button type="button" data-layer="development" aria-pressed="${layer === 'development'}">Development</button>
-                       </div>`;
-                    toolbar.innerHTML = `${openId ? '<button type="button" class="iface-back" data-iface-back aria-label="Back to all pages">← All pages</button>' : ''}
-                        ${layer !== 'design' && openId && session.ifacePicker?.[item.id]?.hasSelection ? '<button type="button" data-iface-page-results>Back to results</button>' : ''}
-                        ${layerButtons}${layer === 'preview' ? `${designDraft ? '<span class="plan-preview-draft" role="status">Unsaved design preview</span>' : ''}
-                        <button type="button" class="plan-preview-mode" data-preview-mode="${session.previewModes[item.id]}" title="Switch the preview rendering">${session.previewModes[item.id] === 'html' ? 'Show schematic' : 'Show page preview'}</button>
-                        ${session.previewModes[item.id] === 'html' ? `${artboardWidthControls()}<button type="button" data-export-page>Export HTML</button>` : ''}` : ''}`;
+                    toolbar.className = 'plan-preview-toolbar plan-page-toolbar';
+                    const activeLayer = layer === 'design' ? 'design' : 'compare';
+                    const refreshIcon = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.8v2.7h-2.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+                    const leftGroup = document.createElement('div');
+                    leftGroup.className = 'plan-toolbar-left';
+                    if (openId) {
+                        const back = document.createElement('button');
+                        back.type = 'button';
+                        back.className = 'iface-back';
+                        back.dataset.ifaceBack = '';
+                        back.setAttribute('aria-label', 'Back to all pages');
+                        back.textContent = '← All pages';
+                        leftGroup.append(back);
+                    }
+                    const existingPicker = panel.querySelector('.plan-artifact-picker');
+                    if (existingPicker) {
+                        existingPicker.classList.add('plan-artifact-picker-inline');
+                        leftGroup.append(existingPicker);
+                    }
+                    const rightGroup = document.createElement('div');
+                    rightGroup.className = 'plan-toolbar-right';
+                    rightGroup.innerHTML = `<div class="plan-page-layers plan-segmented" role="tablist" aria-label="Page view">
+                        <button type="button" data-layer="compare" aria-pressed="${activeLayer === 'compare'}">Compare</button>
+                        <button type="button" data-layer="design" aria-pressed="${activeLayer === 'design'}">Edit</button>
+                    </div>${activeLayer === 'compare' ? `${artboardWidthControls()}<button type="button" class="plan-refresh-capture" data-recapture-page title="Re-fetch live screenshot and layout stencil">${refreshIcon}<span>Refresh capture</span></button>` : ''}`;
+                    toolbar.append(leftGroup, rightGroup);
                     panel.insertBefore(toolbar, preview);
                     if (item.item_type === 'reviewed_stencil') {
                         mountStencilComparison(toolbar, pageDescription(item.content, page.line - 1), session.id, root);
                     }
                     const ctx = nodeCtx(session, item);
-                    (ifaceTools || toolbar).append(nodeButton(page.label || 'Page', (opener) => openNodePopover(opener, screenNode(page), ctx), ifaceTools ? 'erd-dock-button erd-dock-wide' : ''));
                     const pageMeta = page.attrs.id ? readSidecar(item.content, 'wire').nodes[page.attrs.id] : null;
                     if (pageMeta && Object.keys(pageMeta).length) {
                         const strip = document.createElement('div');
@@ -1618,13 +1754,9 @@ export function createPlanConversation(host, root) {
                         renderArtifacts(session);
                     }
                     toolbar.querySelector('[data-iface-back]')?.addEventListener('click', () => returnToMap());
-                    toolbar.querySelector('[data-iface-page-results]')?.addEventListener('click', () => returnToMap());
                     toolbar.querySelectorAll('[data-layer]').forEach(button => {
                         button.onclick = () => { session.pageLayers[item.id] = button.dataset.layer; renderArtifacts(session); };
                     });
-                    // Preview is the one selected perspective; the rendering switch is an action, never a second pressed tab.
-                    const htmlToggle = toolbar.querySelector('[data-preview-mode]');
-                    if (htmlToggle) htmlToggle.onclick = () => { session.previewModes[item.id] = session.previewModes[item.id] === 'html' ? 'svg' : 'html'; renderArtifacts(session); };
                 }
 
                 const diagnosticsHtml = (diagnostics) => {
@@ -1654,6 +1786,106 @@ export function createPlanConversation(host, root) {
                     return;
                 }
 
+                const replaceScreenInWire = (fullSource, targetScreen, replacement) => {
+                    if (!fullSource || !targetScreen || !replacement) return fullSource;
+                    const lines = String(fullSource).split('\n');
+                    const start = Math.max(0, (targetScreen.line || 1) - 1);
+                    let end = lines.length;
+                    for (let i = start + 1; i < lines.length; i += 1) {
+                        const t = lines[i].trim();
+                        if (/^(screen\b|#\s*@generated\b|#\s*@stale\b|#\s*decisions-flow:)/.test(t)) {
+                            end = i;
+                            break;
+                        }
+                    }
+                    const nextLines = String(replacement).trimEnd().split('\n');
+                    return [...lines.slice(0, start), ...nextLines, '', ...lines.slice(end)].join('\n').replace(/\n{3,}/g, '\n\n');
+                };
+
+                if (page && layer !== 'design') {
+                    const loadingStencil = Boolean(screenKey && (session.probedStencilLoading?.[screenKey] || !probed));
+                    const useProbed = Boolean(!designDraft && probed?.has_stencil && probed?.stencil_source);
+                    const isDynamicRoute = Boolean(page.attrs?.route && /:[A-Za-z_]|<[^>]+>|\*/.test(page.attrs.route));
+                    const stencilSource = useProbed ? probed.stencil_source : (designDraft?.source ?? item.content);
+                    const stencilScreens = parseWireframe(stencilSource).screens || [];
+                    const stencilPage = useProbed ? stencilScreens[0] : (stencilScreens[screens.indexOf(page)] || page);
+                    const stencilBase = session.workspace.stencil_base;
+                    const result = !loadingStencil ? renderWireframe(stencilSource, item.title, stencilPage?.id, previewAssets, { interactive: true, stencilBase }) : null;
+                    const shotUrl = probed?.image || '';
+                    const stencilTag = loadingStencil ? 'Probing live layout…' : (useProbed ? 'Live layout stencil' : (page.attrs?.layout === 'v2' ? 'Saved layout stencil' : 'Static outline'));
+                    const capturedNote = probed?.captured_at ? `Captured ${new Date(probed.captured_at).toLocaleString()}` : '';
+                    const emptyRenderCopy = loadingStencil
+                        ? '<p>Capturing final render…</p>'
+                        : isDynamicRoute
+                            ? `<p>Dynamic route (<code>${esc(page.attrs.route)}</code>) cannot be captured automatically.</p><p class="plan-empty-hint">Concrete URLs (like <code>/login</code> or <code>/shop/basket</code>) capture automatically.</p>`
+                            : '<p>No final render captured for this page yet.</p><p class="plan-empty-hint">Click Refresh capture while the app or production site is reachable.</p>';
+                    preview.innerHTML = `<div class="plan-page-compare">
+                        <section class="plan-compare-pane" aria-label="Stencil layout">
+                            <header class="plan-compare-head">
+                                <strong>Stencil layout</strong>
+                                <span class="plan-compare-badge${useProbed || page.attrs?.layout === 'v2' ? ' is-live' : ''}">${esc(stencilTag)}</span>
+                            </header>
+                            <div class="plan-artboard-scroll plan-compare-artboard">${loadingStencil ? '<div class="plan-compare-empty"><p>Probing live page layout…</p></div>' : ''}</div>
+                        </section>
+                        <section class="plan-compare-pane" aria-label="Final render">
+                            <header class="plan-compare-head">
+                                <strong>Final render</strong>
+                                <span class="plan-compare-meta">${esc(capturedNote || (probed?.url || page.attrs?.route || ''))}</span>
+                            </header>
+                            <div class="plan-compare-render">
+                                ${shotUrl ? `<img class="plan-compare-shot" src="${esc(shotUrl)}" alt="">` : ''}
+                                <div class="plan-compare-empty"${shotUrl ? ' hidden' : ''}>${emptyRenderCopy}</div>
+                            </div>
+                        </section>
+                    </div>`;
+                    const artboardScroll = preview.querySelector('.plan-compare-artboard');
+                    if (result && artboardScroll) {
+                        const frame = document.createElement('iframe');
+                        frame.title = `${page?.label || 'Page'} stencil`;
+                        frame.setAttribute('sandbox', 'allow-scripts');
+                        frame.referrerPolicy = 'no-referrer';
+                        frame.srcdoc = result.html;
+                        artboardScroll.append(frame);
+                        setLayoutArtboard(artboardScroll, stencilPage || page);
+                        const widthControls = panel.querySelector('.plan-preview-toolbar .plan-design-viewport');
+                        if (widthControls) bindArtboardWidth(widthControls, artboardScroll, artboard);
+                    }
+                    const img = preview.querySelector('.plan-compare-shot');
+                    const emptyBox = preview.querySelector('.plan-compare-empty');
+                    if (img && emptyBox) {
+                        img.addEventListener('error', () => { img.remove(); emptyBox.hidden = false; });
+                    }
+                    const recaptureBtn = panel.querySelector('[data-recapture-page]');
+                    if (recaptureBtn) {
+                        recaptureBtn.onclick = async () => {
+                            if (!screenKey || !page.attrs?.route) return;
+                            recaptureBtn.disabled = true;
+                            const labelEl = recaptureBtn.querySelector('span');
+                            if (labelEl) labelEl.textContent = 'Refreshing…';
+                            try {
+                                const lane = page.attrs?.layer || (String(page.attrs?.route || '').startsWith('/admin') ? 'backend' : 'public');
+                                await api(path(session, '/interface-shots'), {
+                                    method: 'POST',
+                                    body: { screen_id: screenKey, route: page.attrs.route, lane, force: true },
+                                });
+                                delete (session.probedStencils ||= {})[screenKey];
+                                session.ifaceShotStatus = null;
+                                renderArtifacts(session);
+                            } catch (err) {
+                                session.error = err?.message || 'Could not capture this page.';
+                                session.errorSource = 'capture';
+                                controls(session);
+                            } finally {
+                                if (recaptureBtn.isConnected) {
+                                    recaptureBtn.disabled = false;
+                                    if (labelEl) labelEl.textContent = 'Refresh capture';
+                                }
+                            }
+                        };
+                    }
+                    return;
+                }
+
                 if (page && layer === 'design') {
                     const pageToolbar = panel.querySelector('.plan-preview-toolbar');
                     if (ifaceTools && pageToolbar) {
@@ -1674,7 +1906,9 @@ export function createPlanConversation(host, root) {
                         ifaceTools.remove();
                     }
                     const drafts = session.designerDrafts ||= {};
-                    const draft = drafts[item.id] || { source: item.content, baseSource: item.content, revision: revisionOf(item) };
+                    const useProbedForDesign = Boolean(!drafts[item.id] && page.attrs?.layout !== 'v2' && probed?.has_stencil && probed?.stencil_source);
+                    const initialSource = useProbedForDesign ? replaceScreenInWire(item.content, page, probed.stencil_source) : item.content;
+                    const draft = drafts[item.id] || { source: initialSource, baseSource: item.content, revision: revisionOf(item) };
                     mountPageDesigner(preview, {
                         item, pageIndex: screens.indexOf(page), draft, assets: previewAssets, artboard,
                         stencilBase: session.workspace.stencil_base,
@@ -1758,9 +1992,10 @@ export function createPlanConversation(host, root) {
                 }
 
                 const interactive = session.previewModes[item.id] === 'html';
-                const source = designDraft?.source ?? item.content;
-                const previewScreens = designDraft ? parseWireframe(source).screens : screens;
-                const previewPageId = previewScreens[screens.indexOf(page)]?.id ?? page?.id;
+                const useProbedPreview = Boolean(!designDraft && page?.attrs?.layout !== 'v2' && probed?.has_stencil && probed?.stencil_source);
+                const source = useProbedPreview ? probed.stencil_source : (designDraft?.source ?? item.content);
+                const previewScreens = (useProbedPreview || designDraft) ? parseWireframe(source).screens : screens;
+                const previewPageId = useProbedPreview ? previewScreens[0]?.id : (previewScreens[screens.indexOf(page)]?.id ?? page?.id);
                 const stencilBase = session.workspace.stencil_base;
                 const result = renderWireframe(source, item.title, previewPageId, previewAssets, { interactive, stencilBase });
                 preview.innerHTML = `<div class="plan-wireframe-preview">${result.svg}</div>${diagnosticsHtml(result.diagnostics)}`;
@@ -2245,7 +2480,7 @@ export function createPlanConversation(host, root) {
                 ${row('View', node.view)}${row('Status', node.status)}${row('Method', node.method)}${row('Screenshot', node.lane === 'ajax' || node.lane === 'guidance' ? '' : (node.shot?.image ? '' : node.shot?.reason || (node.shot ? '' : 'none saved')))}</dl>
             ${node.note ? `<p class="iface-note">${esc(node.note)}</p>` : ''}`;
     }
-    function openIfacePage(session, item, node, layer = 'preview') {
+    function openIfacePage(session, item, node, layer = 'compare') {
         if (node?.kind === 'endpoint') {
             const source = item?.content || '';
             const screen = node.screenId && parseWireframe(source).sourceScreens.find(entry => String(entry.id) === node.screenId);
@@ -2265,6 +2500,8 @@ export function createPlanConversation(host, root) {
         if (!item || !node?.screenId) return false;
         session.openPage ||= {};
         session.openPage[item.id] = node.screenId;
+        session.openScreenKey ||= {};
+        session.openScreenKey[item.id] = node.screenKey || '';
         session.pageLayers ||= {};
         session.pageLayers[item.id] = layer;
         renderArtifacts(session);
@@ -2453,11 +2690,36 @@ export function createPlanConversation(host, root) {
 
     async function renderSourceAsset(session, asset, preview) {
         const url = safeUrl(asset.url);
-        if (!url) { preview.textContent = 'This source is unavailable.'; return; }
+        const goBack = () => {
+            session.viewedAsset = null;
+            renderArtifacts(session);
+        };
+        const onKeyDown = (event) => {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                goBack();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        session.previewCleanup = () => window.removeEventListener('keydown', onKeyDown);
         const heading = document.createElement('div');
         heading.className = 'plan-preview-toolbar';
-        heading.textContent = asset.name;
+        const backBtn = document.createElement('button');
+        backBtn.type = 'button';
+        backBtn.className = 'header-button';
+        backBtn.id = 'plan-asset-back';
+        backBtn.textContent = '← Back to plan';
+        backBtn.onclick = goBack;
+        const title = document.createElement('span');
+        title.textContent = asset.name;
+        heading.append(backBtn, title);
         preview.append(heading);
+        if (!url) {
+            const msg = document.createElement('p');
+            msg.textContent = 'This source is unavailable.';
+            preview.append(msg);
+            return;
+        }
         const original = document.createElement('a');
         original.href = url;
         original.target = '_blank';
@@ -2645,6 +2907,7 @@ export function createPlanConversation(host, root) {
         const refreshWorkspace = session.loaded;
         session.pending = 'Loading conversation...';
         session.error = '';
+        session.errorSource = '';
         controls(session);
         try {
             // Conversation and provider list load in parallel (was a sequential waterfall).
@@ -2699,7 +2962,7 @@ export function createPlanConversation(host, root) {
             if (current(session)) root.querySelector('#plan-provider').innerHTML = providerOptions(session);
             // Models only need the saved provider, so they load alongside the workspace reload.
             await Promise.all([refreshWorkspace ? reload(session) : null, loadModels(session)]);
-        } catch (error) { session.error = error.message || 'Could not load conversation. Refresh to retry.'; }
+        } catch (error) { session.error = error.message || 'Could not load conversation. Refresh to retry.'; session.errorSource = 'load'; }
         finally { session.pending = ''; session.pollError = ''; refresh(session); monitor(session); }
     }
 
@@ -3176,7 +3439,8 @@ export function createPlanConversation(host, root) {
             const preview = root.querySelector('#plan-preview');
             const live = preview?.querySelector('.iface-canvas') || (canvas.el.isConnected ? canvas.el : null);
             const shots = status.shots && typeof status.shots === 'object' ? status.shots : {};
-            const pages = model.nodes.filter((node) => (node.lane === 'frontend' || node.lane === 'backend') && node.kind !== 'endpoint');
+            const pageLanes = new Set(['public', 'auth', 'app', 'frontend', 'backend']);
+        const pages = model.nodes.filter((node) => pageLanes.has(node.lane) && node.kind !== 'endpoint');
             let applied = 0, skipped = 0, err = '';
             const writeDebug = (extra = '') => {
                 const debug = `${applied} applied, ${skipped} unmatched, saved=${(status.saved || []).length}, live=${Boolean(live)}${err ? `, err=${err}` : ''}${extra}`;
@@ -3243,7 +3507,8 @@ export function createPlanConversation(host, root) {
             mountShotEye(canvas, reason);
             return;
         }
-        const pages = model.nodes.filter((node) => (node.lane === 'frontend' || node.lane === 'backend') && node.kind !== 'endpoint');
+        const pageLanes = new Set(['public', 'auth', 'app', 'frontend', 'backend']);
+        const pages = model.nodes.filter((node) => pageLanes.has(node.lane) && node.kind !== 'endpoint');
         for (const node of pages) {
             if (session.ifaceShots !== generation || !canvas.el.isConnected) return;
             if (!node.screenKey || !concretePageRoute(node.route)) continue;
@@ -3303,7 +3568,8 @@ export function createPlanConversation(host, root) {
             meta: readSidecar(item.content || '', 'wire').nodes,
             source: item.content || '',
         });
-        return model.nodes.filter((node) => (node.lane === 'frontend' || node.lane === 'backend') && node.kind !== 'endpoint' && node.screenKey && concretePageRoute(node.route));
+        const pageLanes = new Set(['public', 'auth', 'app', 'frontend', 'backend']);
+        return model.nodes.filter((node) => pageLanes.has(node.lane) && node.kind !== 'endpoint' && node.screenKey && concretePageRoute(node.route));
     }
 
     async function rescanImages(session) {
@@ -3322,6 +3588,8 @@ export function createPlanConversation(host, root) {
         startRebuildProgress(session);
         try {
             await api(path(session, '/interface-shots/rescan'), { method: 'POST', body: {} });
+            session.probedStencils = {};
+            session.ifaceShotStatus = null;
             for (let i = 0; i < pages.length; i += 1) {
                 if (!session.rescanningImages) break;
                 const node = pages[i];
@@ -3353,34 +3621,75 @@ export function createPlanConversation(host, root) {
     }
 
     async function rebuildSitemap(session) {
-        if (blocked(session) || session.rebuildingInterfaces || session.rescanningImages || !modelAvailable(session)) return;
+        const hasProject = Boolean(session.workspace?.project_id);
+        if (blocked(session) || session.rebuildingInterfaces || session.rescanningImages) return;
+        if (!hasProject && !modelAvailable(session)) return;
         if (!requireSavedPlan(session, 'rebuilding interfaces')) return;
         closePlanMenu();
         closeRebuildMenu();
         session.rebuildingInterfaces = true;
-        session.rebuildStatusLabel = 'Rebuilding interface';
+        session.rebuildStatusLabel = 'Rebuilding sitemap';
         session.rebuildPercent = 4;
         session.error = '';
+        session.errorSource = '';
         session.outcome = '';
         controls(session);
         if (current(session)) renderArtifacts(session);
         startRebuildProgress(session);
         try {
-            const result = await api(path(session, '/rebuild-interfaces'), {
-                method: 'POST',
-                body: { provider: session.provider, model_name: session.model, chat_id: session.chatId || null },
-            });
-            session.rebuildPercent = 100;
-            paintRebuildPercent(100);
+            // Wipe cached page images and stale pinned positions before rebuilding.
+            await Promise.all([
+                api(path(session, '/interface-shots/rescan'), { method: 'POST', body: {} }).catch(() => {}),
+                api(path(session, '/interface-layout'), { method: 'PUT', body: { nodes: {} } }).catch(() => {}),
+            ]);
+            session.ifaceLayout = {};
+            session.ifaceLayoutLoaded = true;
+            session.ifaceShotStatus = null;
+            session.probedStencils = {};
+            session.rebuildPercent = Math.max(session.rebuildPercent || 0, 18);
+            paintRebuildPercent(session.rebuildPercent);
+
+            const result = hasProject
+                ? await api(path(session, '/scan'), { method: 'POST', body: {} })
+                : await api(path(session, '/rebuild-interfaces'), {
+                    method: 'POST',
+                    body: { provider: session.provider, model_name: session.model, chat_id: session.chatId || null },
+                });
             if (result.workspace) session.workspace = result.workspace;
             else await reload(session);
             session.pages = {};
+            session.openPage = {};
             session.sitemap = true;
-            session.outcome = result.message || 'Rebuilt the interfaces and sitemap.';
-            // Scan warnings ("flows: …") go to the existing per-item warnings notice of that section.
             session.flowWarnings = scanWarnings(session.workspace?.items || [], result.validation_warnings, session.flowWarnings);
+            session.rebuildPercent = Math.max(session.rebuildPercent || 0, 35);
+            paintRebuildPercent(session.rebuildPercent);
+
+            // Refetch page screenshots and live layout-v2 stencils for all capturable pages.
+            const pages = capturableShotPages(session);
+            let captured = 0;
+            if (pages.length) {
+                session.rebuildStatusLabel = 'Capturing pages & stencils';
+                for (let i = 0; i < pages.length; i += 1) {
+                    if (!session.rebuildingInterfaces) break;
+                    const node = pages[i];
+                    try {
+                        const shot = await api(path(session, '/interface-shots'), {
+                            method: 'POST',
+                            body: { screen_id: node.screenKey, route: node.route, lane: node.lane, force: true },
+                        });
+                        if (shot?.image) captured += 1;
+                    } catch { /* leave this page for the next load if capture fails */ }
+                    session.rebuildPercent = Math.max(session.rebuildPercent || 0, 35 + Math.round(((i + 1) / pages.length) * 62));
+                    paintRebuildPercent(session.rebuildPercent);
+                }
+            }
+            session.rebuildPercent = 100;
+            paintRebuildPercent(100);
+            const shotNote = pages.length ? ` Refetched ${captured}/${pages.length} page captures.` : '';
+            session.outcome = (result.message || 'Rebuilt the interfaces and sitemap.') + shotNote;
         } catch (error) {
             session.error = error.message || 'Could not rebuild the sitemap.';
+            session.errorSource = 'rebuild';
         } finally {
             clearInterval(session.rebuildTimer);
             session.rebuildTimer = 0;

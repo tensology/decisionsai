@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from ._shared import (
     ThirdPartySettings,
     ValidateRequest,
+    rate_limiter,
     resolve_secret_update,
     redact_thirdparty_settings,
     route_handler,
@@ -38,12 +39,13 @@ def register_routes(router, templates):
         """Validate an API key for a provider"""
         from distr.core.api_validation import validate_provider
 
-        loop = asyncio.get_event_loop()
-        is_valid, error_msg = await loop.run_in_executor(
-            None,
+        if not rate_limiter.allow("settings_validate_api_key", limit=30, window_seconds=60):
+            return JSONResponse({"valid": False, "error": "Too many validation requests. Try again shortly."})
+
+        is_valid, error_msg = await asyncio.to_thread(
             validate_provider,
             request.provider,
-            request.key
+            request.key,
         )
 
         return JSONResponse({
