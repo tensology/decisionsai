@@ -19,15 +19,15 @@ https://github.com/user-attachments/assets/cba7775e-f61e-4625-aefd-76417e72ca33
   <a href="CHANGELOG.md"><strong>Changelog</strong></a>
 </p>
 
-**Current source version: 2.9.7.** On macOS, push-to-talk uses standard audio and continuous mode uses Apple voice processing. The Oracle can switch audio paths during a spoken reply. See the [changelog](CHANGELOG.md) for details.
+**Current source version: 2.9.8.** DecisionsAI now includes Antigravity-style live step checklists, parallel workstream fan-out, a thread diff viewer, and humanized date badges across Development and Agents. See the [changelog](CHANGELOG.md) for details.
 
 ## What it is
 
-DecisionsAI is an open-source desktop agent that can talk, type, use tools, control your computer, and carry work through a real software project. It combines a voice-first desktop assistant with a local web workspace, durable development threads, workflows, connected services, and remote access from your phone.
+DecisionsAI is a free, open-source AI orchestration layer, development environment, and personal voice assistant that sits across your models, coding harnesses, and desktop. Instead of juggling separate chats and IDE windows, it gives you one unified workspace to work with Antigravity, Codex, Claude Code, Cursor, local Ollama models, and any cloud provider you connect.
 
-The product is local-first. Speech, project context, memory, and models can stay on your machine. Cloud models and services are optional and only receive data when you configure and use them.
+The product is local-first. Speech recognition (Whisper/Vosk), voices (Kokoro), project context, memory, and models can all stay on your machine. Cloud models and services like Gmail, Google Workspace, [MailShot](https://github.com/tensology/mailshot), WhatsApp, and Telegram are optional and only receive data when you configure and use them.
 
-DecisionsAI is not tied to one model or coding tool. It can route work through local models, hosted providers, Codex, Cursor, Claude-compatible tools, Pi, and other configured CLIs while keeping the project, ticket, run history, and evidence together.
+Whether you want to dictate into any app, talk hands-free to a floating desktop Oracle, plan and build software with live chunked step checklists and diff reviews, or control your desktop and active coding runs from your phone, DecisionsAI keeps the whole workflow in one place.
 
 ![DecisionsAI Agents showing a sample conversation that sends a checkout fix to Development](assets/readme/chat.webp)
 

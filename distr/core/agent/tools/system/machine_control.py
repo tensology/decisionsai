@@ -149,7 +149,7 @@ class MachineControlTool(BaseTool):
     name: str = "machine_control"
     description: str = (
         "Control and inspect the local Mac/machine: screen brightness (set_brightness, brightness_up, "
-        "brightness_down, get_brightness), dark/light mode (dark_mode_on, dark_mode_off, dark_mode_toggle), "
+        "brightness_down, get_brightness), dark/night/light mode (dark_mode_on, dark_mode_off, dark_mode_toggle), "
         "battery status, CPU/RAM/disk space/hygiene (machine_status, disk_space, disk_hygiene, memory, cpu), "
         "Wi-Fi and Bluetooth status (wifi_status, wifi_on, wifi_off, bluetooth_status), "
         "macOS apps (open_app, quit_app, list_running_apps, active_app), "
@@ -169,10 +169,10 @@ class MachineControlTool(BaseTool):
             return act, lvl
         if not low:
             return "", lvl
-        if "dark mode" in low or "light mode" in low:
-            if "light mode" in low or any(w in low for w in ("off", "disable", "disable dark")):
+        if any(w in low for w in ("dark mode", "night mode", "light mode", "day mode")):
+            if any(w in low for w in ("light mode", "day mode", "off", "disable", "disable dark", "disable night")):
                 return "dark_mode_off", lvl
-            if any(w in low for w in ("toggle", "switch")):
+            if "toggle" in low:
                 return "dark_mode_toggle", lvl
             if any(w in low for w in ("is ", "status", "check")):
                 return "dark_mode_status", lvl

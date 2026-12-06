@@ -2,18 +2,21 @@
 
 ## What is DecisionsAI?
 
-DecisionsAI is a free, open-source desktop assistant for voice, everyday tasks, and project work. Talk to the floating Oracle, dictate into another app, or use Agents to chat with a local model or a provider you connect.
+DecisionsAI is a free, open-source AI orchestration layer, development environment, and personal agent that sits across your models, coding harnesses, and desktop. Instead of juggling separate chats and IDE windows, it gives you one unified workspace to work with Antigravity, Codex, Claude Code, Cursor, local Ollama models, and any cloud provider you connect.
 
-**Planning** turns ideas into page maps, interface sketches, and tickets. **Development** gives those tickets a board and a thread where you can follow chunked task steps, review changed files, and see which checks ran. **Automations** run scheduled jobs.
+**Development & Planning** turns ideas into sitemaps, interface sketches, and tickets, then runs them through a full development environment with boards, live chunked step checklists, parallel workstreams, file diff reviews, terminals, and verification checks.
 
-**Telegram** gives you access to your agent and the Remote app from your phone. DecisionsAI also connects to **Gmail** and other Google services, and can bring **WhatsApp** requests into Incoming for review. **Snippets** store text you reuse, and **Actions** replay recorded desktop tasks.
+**Agents & Voice** gives you a floating desktop Oracle, hands-free or push-to-talk voice, and system-wide dictation into any app. Connect **Gmail**, **Google Workspace**, **[MailShot](https://github.com/tensology/mailshot)**, and **WhatsApp** to triage incoming requests, run scheduled **Automations**, store reusable **Snippets**, and replay recorded desktop **Actions**.
+
+**Mobile Remote Control** extends your workstation to your phone via **Telegram** and the built-in **Remote** app, letting you talk to your agents, steer or approve active development runs, and control your desktop from anywhere.
 
 ### Get started
 
-- [Install DecisionsAI](https://github.com/tensology/decisionsai#install) and open the Oracle or Agents.
-- Ask a question or try dictating into an app. On macOS, hold `Option + Command` to talk to DecisionsAI or `Control + Command` to dictate.
-- For project work, connect a folder, open **Planning**, and describe what you want to build.
-- To use DecisionsAI from your phone, link Telegram under **Settings → Advanced**, then send `remote` to the DecisionsAI bot.
+- [Install DecisionsAI](https://github.com/tensology/decisionsai#install) and open the floating Oracle, Agents, or Development.
+- Connect your preferred providers, local Ollama models, or coding harnesses (Codex, Claude Code, Cursor, Antigravity).
+- Talk or dictate anywhere: on macOS, hold `Option + Command` to speak to DecisionsAI or `Control + Command` to dictate into any app.
+- For software projects, connect a folder, open **Planning** or **Development**, and describe what you want to build.
+- For mobile remote control, link Telegram under **Settings -> Advanced**, then send `remote` to the DecisionsAI bot.
 
 ## [2.9.8] - 2026-12-05
 

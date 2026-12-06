@@ -1,14 +1,20 @@
-import { parseWireframe } from './wireframe.js?v=20261130-project-stencil-base';
+import { parseWireframe } from './wireframe.js?v=20261206-stencil-v2';
 
 export const WIDGETS = {
-    row: 'row',
-    stack: 'stack',
-    heading: 'heading "Heading"',
-    text: 'text "Text"',
-    button: 'button "Button" variant=primary',
-    input: 'input "Text field"',
+    row: 'row flow=row gap=12 change=add',
+    stack: 'stack flow=col gap=12 change=add',
+    card: 'card pad="16" radius=8 line=trbl fill=white change=add',
+    header: 'header "Header" flow=row justify=between align=center pad="12 20" pos=sticky top=0 fill=white line=b change=add',
+    footer: 'footer "Footer" flow=row justify=between align=center pad="16 20" mar="auto 0 0 0" fill=light line=t change=add',
+    heading: 'heading "Heading" fs=20 fw=600 change=add',
+    text: 'text "Text" fs=14 change=add',
+    button: 'button "Button" variant=primary change=add',
+    input: 'input "Text field" change=add',
+    link: 'link "Link" route=/ change=add',
+    image: 'image "Image" h=160 ratio=1.6 change=add',
+    note: 'box "Agent instruction" pad="12" radius=6 change=add spec="Describe what to build here"',
 };
-const layouts = new Set(['screen', 'content', 'main', 'section', 'row', 'stack', 'card', 'form', 'grid']);
+const layouts = new Set(['screen', 'content', 'main', 'section', 'row', 'stack', 'card', 'form', 'grid', 'header', 'footer', 'nav', 'sidebar', 'hero']);
 
 export function designPage(source, pageIndex) {
     const parsed = parseWireframe(source);

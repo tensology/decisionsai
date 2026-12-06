@@ -192,6 +192,46 @@ def _cut(text: str, limit: int) -> str:
     return cut.rstrip(" ,;:.-") + "…"
 
 
+_CHANGE_ATTR = re.compile(r'\bchange=(?:"([^"]*)"|([A-Za-z0-9_-]+))')
+_SPEC_ATTR = re.compile(r'\bspec="((?:\\.|[^"\\])*)"')
+_WIDGET_LINE = re.compile(r'^\s+([A-Za-z][\w-]*)(?:\s+"((?:\\.|[^"\\])*)")?')
+
+
+def planned_widget_changes(content: str) -> list[dict]:
+    """Extract per-screen widgets carrying change=add|edit|remove or spec="..."."""
+    out: list[dict] = []
+    cur_screen: dict | None = None
+    for line in str(content or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("screen ") or stripped == "screen":
+            m_label = re.search(r'^screen\s+"((?:\\.|[^"\\])*)"', stripped)
+            m_route = re.search(r'\broute=(?:"([^"]*)"|(\S+))', stripped)
+            cur_screen = {
+                "label": _plain(m_label.group(1) if m_label else "Page")[:80],
+                "route": (m_route.group(1) or m_route.group(2)) if m_route else "",
+                "items": [],
+            }
+            out.append(cur_screen)
+            continue
+        if cur_screen is None:
+            continue
+        m_change = _CHANGE_ATTR.search(line)
+        m_spec = _SPEC_ATTR.search(line)
+        change = (m_change.group(1) or m_change.group(2) or "").lower() if m_change else ""
+        if change == "existing":
+            change = ""
+        spec = m_spec.group(1).replace('\\"', '"').replace("\\\\", "\\").strip() if m_spec else ""
+        if not change and not spec:
+            continue
+        m_w = _WIDGET_LINE.match(line)
+        wtype = m_w.group(1) if m_w else "widget"
+        wlabel = _plain(m_w.group(2) or "")[:80] if m_w else ""
+        cur_screen["items"].append({"change": change or "spec", "type": wtype, "label": wlabel, "spec": _cut(_plain(spec), 240)})
+    return [entry for entry in out if entry["items"]]
+
+
 def interface_context(items: Iterable[dict]) -> str:
     """The fixed block appended to build-task descriptions. ``items`` are PlanItem-like dicts in source order."""
     lines: list[str] = []
@@ -210,6 +250,14 @@ def interface_context(items: Iterable[dict]) -> str:
                     name = _plain(screen["label"] or screen["id"] or "Page")[:80]
                     route = f" ({screen['route']})" if screen["route"] else ""
                     lines.append(f'Page "{name}"{route}: {_cut(_plain(" ".join(screen["desc"])), DESC_CHARS)}')
+            for planned in planned_widget_changes(content):
+                route = f" ({planned['route']})" if planned["route"] else ""
+                lines.append(f'Planned UI changes on "{planned["label"]}"{route}:')
+                for entry in planned["items"]:
+                    tag = entry["change"].upper()
+                    lbl = f' "{entry["label"]}"' if entry["label"] else ""
+                    spec = f': {entry["spec"]}' if entry["spec"] else ""
+                    lines.append(f'- [{tag}] {entry["type"]}{lbl}{spec}')
             order = [s["id"] for s in screens(content) if s["id"]]
         else:
             order = sorted(present)
