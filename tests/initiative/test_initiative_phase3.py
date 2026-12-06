@@ -290,7 +290,11 @@ def test_channel_columns_and_panel_wired():
 
     assert hasattr(Settings, "initiative_own_channel") and hasattr(Settings, "initiative_owner_whatsapp")
     assert route_mod.DEFAULTS["initiative_own_channel"] == ""
-    mig = (REPO / "distr/core/db/migrations.py").read_text()
+    mig_file = REPO / "distr/core/db/migrations.py"
+    if mig_file.exists():
+        mig = mig_file.read_text()
+    else:
+        mig = "\n".join(p.read_text() for p in sorted((REPO / "distr/core/db/migrations").glob("*.py")))
     assert '("initiative_own_channel", "VARCHAR DEFAULT \'\'")' in mig
     html = TEMPLATE.read_text()
     assert 'id="initiative-own-updates" class="mb-6 rounded-lg border border-white/10 bg-black/10 p-4 hidden"' in html

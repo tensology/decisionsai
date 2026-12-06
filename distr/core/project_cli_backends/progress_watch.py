@@ -144,20 +144,25 @@ class ProgressWatch:
                     return
                 self.rounds += 1
             fingerprint = self._digest([name, args])
-            if fingerprint != self.last_fingerprint:
+            is_new_progress = fingerprint != self.last_fingerprint
+            if is_new_progress:
                 self.last_progress_at = now
                 self.last_fingerprint = fingerprint
             tool = {"name": name or None, "arguments": "[REDACTED]" if args else {},
                     "started_at": self._timestamp(), "ended_at": None, "in_flight": True}
-            self.inflight.setdefault(key, (now, tool, args))
+            self.inflight.setdefault(key, (now, tool, args, is_new_progress))
             self.last_tool = self.inflight[key][1]
         else:
             started = self.inflight.pop(key, None)
             if started is None:
                 return
-            _, tool, original_args = started
+            started_at, tool, original_args, is_new_progress = started
             tool["ended_at"] = self._timestamp()
             tool["in_flight"] = False
+            # When a genuinely long-running non-duplicate tool completes (>= half stale_seconds),
+            # refresh last_progress_at so it does not falsely trip the stale timer right after returning.
+            if is_new_progress and (now - started_at) >= (self.limits.stale_seconds * 0.5):
+                self.last_progress_at = max(self.last_progress_at, now)
             command = original_args.get("command") if isinstance(original_args, dict) else None
             if isinstance(command, str) and (match := _TEST_COMMAND.search(command)):
                 self._test(match[0].strip(" ;&"), "failed" if failed else "passed", command, now)
@@ -185,7 +190,7 @@ class ProgressWatch:
         if self.round_limit_reached:
             state, last_tool = "round_limit", self.last_tool
         elif self.inflight:
-            started, tool, _ = min(self.inflight.values(), key=lambda item: item[0])
+            started, tool, *_ = min(self.inflight.values(), key=lambda item: item[0])
             elapsed = now - started
             if elapsed < self.limits.hard_seconds:
                 return None

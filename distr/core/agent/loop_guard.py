@@ -140,11 +140,40 @@ def record_provider_stop(chat_id, report, *, turn_id=None):
     with get_session() as db:
         item = db.query(DevelopmentWorkItem).filter_by(chat_id=int(chat_id)).first()
         ticket_id = item.local_ticket_id if item else None
-    safe = redact_stop_report({**report, "chat_id": chat_id, "ticket_id": ticket_id,
-                               "state": report["run_status"], "reason": "The provider stopped before completion.",
-                               "stopped_at": datetime.now(timezone.utc).isoformat()})
-    create_event(int(chat_id), "turn_failed", turn_id=turn_id, status="failed",
-                 title="Provider run incomplete", summary=f"Run INCOMPLETE ({safe['run_status']}).", metadata=safe)
+    state = str(report.get("run_status") or "failed")
+    is_user_interrupt = state in {"interrupted", "cancelled"}
+    safe = redact_stop_report({
+        **report,
+        "chat_id": chat_id,
+        "ticket_id": ticket_id,
+        "state": state,
+        "reason": (
+            "The turn was interrupted before completion."
+            if is_user_interrupt
+            else "The provider stopped before completion."
+        ),
+        "stopped_at": datetime.now(timezone.utc).isoformat(),
+    })
+    if is_user_interrupt:
+        create_event(
+            int(chat_id),
+            "turn_cancelled",
+            turn_id=turn_id,
+            status="cancelled",
+            title="Interrupted",
+            summary="Stopped because the turn was interrupted.",
+            metadata=safe,
+        )
+    else:
+        create_event(
+            int(chat_id),
+            "turn_failed",
+            turn_id=turn_id,
+            status="failed",
+            title="Provider run incomplete",
+            summary=f"Run INCOMPLETE ({safe['run_status']}).",
+            metadata=safe,
+        )
     if ticket_id:
         publish_incomplete(safe)
     return safe

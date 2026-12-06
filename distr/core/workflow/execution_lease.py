@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import timedelta
 from typing import Any
 
 ACTIVE_WRITE_LEASE_STATUSES = ("initializing", "queued", "running")
+STALE_LEASE_AGE_SECONDS = 30 * 60
+_READ_ONLY_MODES = {"read_only", "readonly", "audit", "monitor", "verify", "verification", "inspect", "plan"}
 
 
 def canonical_workspace_path(path: str | None) -> str:
@@ -48,9 +51,35 @@ def is_read_only_execution(input_packet: Any, route_type: str = "") -> bool:
     policy = packet.get("execution_policy") if isinstance(packet.get("execution_policy"), dict) else {}
     if policy.get("read_only") or policy.get("audit_only"):
         return True
-    if str(packet.get("autonomy_level") or "").strip().lower() == "plan":
+    if str(packet.get("autonomy_level") or "").strip().lower() in _READ_ONLY_MODES:
+        return True
+    for key in ("execution_mode", "mode", "workflow_mode"):
+        if str(packet.get(key) or "").strip().lower() in _READ_ONLY_MODES:
+            return True
+    if str(policy.get("mode") or policy.get("execution_mode") or "").strip().lower() in _READ_ONLY_MODES:
         return True
     return False
+
+
+def _is_stale_lease_row(row: Any, now: Any = None) -> bool:
+    """Treat orphaned uncompleted session rows older than STALE_LEASE_AGE_SECONDS as expired."""
+    stamp = (
+        getattr(row, "updated_at", None)
+        or getattr(row, "modified_date", None)
+        or getattr(row, "started_at", None)
+        or getattr(row, "created_at", None)
+        or getattr(row, "created_date", None)
+    )
+    if stamp is None:
+        return False
+    if now is None:
+        from distr.core.db import utc_now_naive
+
+        now = utc_now_naive()
+    try:
+        return (now - stamp) > timedelta(seconds=STALE_LEASE_AGE_SECONDS)
+    except TypeError:
+        return False
 
 
 def resolve_execution_workspace(
@@ -99,6 +128,8 @@ def find_competing_workspace_execution(
         .all()
     )
     for row in active_rows:
+        if _is_stale_lease_row(row):
+            continue
         if run_id is not None and row.run_id is not None and int(row.run_id) == int(run_id):
             continue
         row_packet = _packet_dict(row.input_packet)
