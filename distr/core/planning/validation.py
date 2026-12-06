@@ -163,7 +163,7 @@ def validate_flow_sidecar(content, content_format, *, asset_ids=None):
     if not isinstance(data, dict):
         raise PlanValidationError("Flow metadata is not valid JSON.")
     for key in data:
-        if key not in ("v", "nodes"):
+        if key not in ("v", "nodes", "links", "edges", "groups"):
             raise PlanValidationError(f'Unknown flow metadata field "{key}".')
     if data.get("v") != 1:
         raise PlanValidationError("Flow metadata needs \"v\": 1.")

@@ -616,3 +616,69 @@ def inventory_fastapi_routes(root: Path, python_files: list[Path], *, max_files:
                       max_pages=max_pages, max_file_bytes=max_file_bytes, max_ast_nodes=max_ast_nodes, max_total_bytes=max_total_bytes)
     scan.read()
     return scan.finish()
+
+
+def inventory_django_admin_screens(root: Path, python_files: list[Path]) -> list[dict]:
+    """Discover Django Admin model screens from ``@admin.register(...)`` and ``admin.site.register(...)``.
+
+    Instead of collapsing all of Django Admin into a single ``/admin/`` node, this
+    extracts each registered model as a concrete ``/admin/<app>/<model>/`` screen.
+    """
+    screens: list[dict] = []
+    seen: set[str] = set()
+    root_resolved = Path(root).resolve()
+
+    def _model_names(node: ast.AST) -> list[str]:
+        if isinstance(node, ast.Name):
+            return [node.id]
+        if isinstance(node, ast.Attribute):
+            return [node.attr]
+        if isinstance(node, (ast.List, ast.Tuple)):
+            out: list[str] = []
+            for elt in node.elts:
+                out.extend(_model_names(elt))
+            return out
+        return []
+
+    for path in python_files or []:
+        p = Path(path)
+        if p.name != "admin.py" and "admin" not in p.parts:
+            continue
+        try:
+            rel = p.resolve().relative_to(root_resolved)
+            tree = ast.parse(p.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            continue
+        app_label = rel.parts[0] if len(rel.parts) > 1 else "admin"
+        if app_label == "apps" and len(rel.parts) > 2:
+            app_label = rel.parts[1]
+        models: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                for dec in node.decorator_list:
+                    if isinstance(dec, ast.Call):
+                        fn = dec.func
+                        is_reg = (isinstance(fn, ast.Attribute) and fn.attr == "register") or (
+                            isinstance(fn, ast.Name) and fn.id == "register"
+                        )
+                        if is_reg:
+                            for arg in dec.args:
+                                models.extend(_model_names(arg))
+            elif isinstance(node, ast.Call):
+                fn = node.func
+                if isinstance(fn, ast.Attribute) and fn.attr == "register" and node.args:
+                    models.extend(_model_names(node.args[0]))
+        for model in models:
+            route = f"/admin/{app_label.lower()}/{model.lower()}/"
+            if route in seen:
+                continue
+            seen.add(route)
+            screens.append({
+                "route": route,
+                "label": f"Admin: {model}",
+                "group": "Admin",
+                "app": app_label,
+                "model": model,
+                "source": str(rel),
+            })
+    return screens

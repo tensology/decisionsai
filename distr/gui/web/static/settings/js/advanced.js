@@ -109,35 +109,67 @@ function disconnectGoogleDirect() {
 }
 
 function disconnectTelegramDirect() {
-    fetch(settingsBase + '/api/advanced/telegram/disconnect', { method: 'POST' })
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-            if (data.success) {
-                if (typeof window.showNotification === 'function') window.showNotification('Telegram disconnected', 'success');
-                updateConnectionStatus();
-            } else {
-                if (typeof window.showNotification === 'function') window.showNotification(data.error || 'Disconnect failed', 'error');
-            }
-        })
-        .catch(function () {
-            if (typeof window.showNotification === 'function') window.showNotification('Disconnect failed', 'error');
+    var runDisconnect = function () {
+        if (typeof resetThirdPartyTelegramPolling === 'function') resetThirdPartyTelegramPolling();
+        fetch(settingsBase + '/api/advanced/telegram/disconnect', { method: 'POST' })
+            .then(function (r) { return r.json().catch(function () { return {}; }); })
+            .then(function (data) {
+                if (data.success) {
+                    if (typeof window.showNotification === 'function') window.showNotification('Telegram disconnected', 'success');
+                    updateConnectionStatus();
+                    if (typeof loadThirdPartyConnectStatus === 'function') loadThirdPartyConnectStatus(true);
+                } else {
+                    if (typeof window.showNotification === 'function') window.showNotification(data.error || 'Disconnect failed', 'error');
+                }
+            })
+            .catch(function () {
+                if (typeof window.showNotification === 'function') window.showNotification('Disconnect failed', 'error');
+            });
+    };
+    if (window.DecisionsAPI && typeof window.DecisionsAPI.confirm === 'function') {
+        window.DecisionsAPI.confirm({
+            title: "Disconnect Telegram",
+            message: "Disconnect Telegram? You will need to scan a new QR code to reconnect.",
+            confirmLabel: "Disconnect",
+            danger: true,
+            onConfirm: runDisconnect
         });
+        return;
+    }
+    runDisconnect();
 }
 
 function disconnectWhatsAppDirect() {
-    fetch(settingsBase + '/api/advanced/whatsapp/disconnect', { method: 'POST' })
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-            if (data.success) {
-                if (typeof window.showNotification === 'function') window.showNotification('WhatsApp disconnected', 'success');
-                updateConnectionStatus();
-            } else {
-                if (typeof window.showNotification === 'function') window.showNotification(data.error || 'Disconnect failed', 'error');
-            }
-        })
-        .catch(function () {
-            if (typeof window.showNotification === 'function') window.showNotification('Disconnect failed', 'error');
+    var runDisconnect = function () {
+        if (typeof resetThirdPartyWhatsAppPolling === 'function') resetThirdPartyWhatsAppPolling();
+        fetch(settingsBase + '/api/advanced/whatsapp/disconnect', { method: 'POST' })
+            .then(function (r) { return r.json().catch(function () { return {}; }); })
+            .then(function (data) {
+                if (data.success) {
+                    if (typeof window.showNotification === 'function') {
+                        window.showNotification(data.warning || 'WhatsApp disconnected', data.warning ? 'warning' : 'success');
+                    }
+                    updateConnectionStatus();
+                    if (typeof loadThirdPartyConnectStatus === 'function') loadThirdPartyConnectStatus(true);
+                } else {
+                    if (typeof window.showNotification === 'function') window.showNotification(data.error || 'Disconnect failed', 'error');
+                }
+            })
+            .catch(function () {
+                if (typeof window.showNotification === 'function') window.showNotification('Disconnect failed', 'error');
+            });
+    };
+    if (window.DecisionsAPI && typeof window.DecisionsAPI.confirm === 'function') {
+        window.DecisionsAPI.confirm({
+            title: "Disconnect WhatsApp",
+            message: "Disconnect WhatsApp and clear the linked device session?",
+            confirmLabel: "Disconnect",
+            danger: true,
+            onConfirm: runDisconnect
         });
+        return;
+    }
+    runDisconnect();
 }
 
 function disconnectAccountProvider(provider, label) {
@@ -193,6 +225,8 @@ function disconnectConnectorProvider(provider, label) {
               .then(function () {
                   if (typeof window.showNotification === 'function') window.showNotification(label + ' settings cleared', 'success');
                   updateConnectionStatus();
+                  if (typeof loadThirdPartyConnectorDraft === 'function') loadThirdPartyConnectorDraft(true);
+                  if (typeof loadThirdPartyConnectStatus === 'function') loadThirdPartyConnectStatus(true);
               })
               .catch(function () {
                   if (typeof window.showNotification === 'function') window.showNotification('Disconnect failed', 'error');
@@ -547,12 +581,26 @@ async function loadAdvancedSettings() {
         console.log('Advanced settings loaded');
         updateConnectionStatus();
         var params = new URLSearchParams(window.location.search);
-        if (params.get('google') === 'connected') {
-            if (typeof window.showNotification === 'function') window.showNotification('Google connected successfully', 'success');
-            if (window.history && window.history.replaceState) window.history.replaceState({}, '', window.location.pathname + window.location.hash);
-        } else if (params.get('google') === 'error') {
-            if (typeof window.showNotification === 'function') window.showNotification('Google connection failed', 'error');
-            if (window.history && window.history.replaceState) window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+        var googleStatus = params.get('google');
+        if (googleStatus === 'connected' || googleStatus === 'error') {
+            if (googleStatus === 'connected') {
+                if (typeof window.showNotification === 'function') window.showNotification('Google connected successfully', 'success');
+            } else {
+                var reason = params.get('google_reason') || '';
+                var reasonMessages = {
+                    denied: 'Google sign-in was cancelled.',
+                    expired_state: 'Google sign-in session expired. Click Connect to try again.',
+                    missing_config: 'Google OAuth configuration is missing or incomplete.',
+                    token_exchange_failed: 'Could not finish Google sign-in. Verify the redirect URI in Google Cloud Console and try again.'
+                };
+                var msg = reasonMessages[reason] || 'Google connection failed. Try connecting again.';
+                if (typeof window.showNotification === 'function') window.showNotification(msg, 'error');
+            }
+            params.delete('google');
+            params.delete('google_reason');
+            var nextQuery = params.toString();
+            var nextUrl = window.location.pathname + (nextQuery ? ('?' + nextQuery) : '') + window.location.hash;
+            if (window.history && window.history.replaceState) window.history.replaceState({}, '', nextUrl);
         }
     } catch (error) {
         console.error('Error loading advanced settings:', error);
@@ -807,20 +855,73 @@ function connectGoogle() {
     });
 }
 
+function copyGoogleSetupText(elId, btn) {
+    var el = document.getElementById(elId);
+    var text = el ? (el.textContent || '') : '';
+    if (!text) return;
+    var markCopied = function () {
+        if (btn) {
+            btn.textContent = 'Copied';
+            btn.classList.add('bg-green-600');
+            setTimeout(function () {
+                btn.textContent = 'Copy';
+                btn.classList.remove('bg-green-600');
+            }, 1500);
+        }
+        if (typeof window.showNotification === 'function') window.showNotification('Copied to clipboard', 'success');
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(markCopied).catch(function () {
+            var a = document.createElement('textarea');
+            a.value = text;
+            document.body.appendChild(a);
+            a.select();
+            try { document.execCommand('copy'); } catch (_) {}
+            document.body.removeChild(a);
+            markCopied();
+        });
+    } else {
+        var a = document.createElement('textarea');
+        a.value = text;
+        document.body.appendChild(a);
+        a.select();
+        try { document.execCommand('copy'); } catch (_) {}
+        document.body.removeChild(a);
+        markCopied();
+    }
+}
+window.copyGoogleSetupText = copyGoogleSetupText;
+
 function openGoogleSetupModal(jsOrigin, redirectUri) {
     var modal = document.getElementById('google_setup_modal');
     if (!modal) return;
-    document.getElementById('google_js_origin').textContent = jsOrigin || '';
-    document.getElementById('google_redirect_uri').textContent = redirectUri || '';
+    var originVal = jsOrigin || (window.location.origin || '');
+    var redirectVal = redirectUri || (originVal + '/api/advanced/google/callback');
+    document.getElementById('google_js_origin').textContent = originVal;
+    document.getElementById('google_redirect_uri').textContent = redirectVal;
     var statusEl = document.getElementById('google_upload_status');
     statusEl.className = 'text-sm mt-2 hidden';
     statusEl.textContent = '';
     modal.classList.remove('hidden');
+    modal.setAttribute('aria-hidden', 'false');
 
-    modal.querySelectorAll('.google_modal_close').forEach(function (btn) { btn.onclick = function () { modal.classList.add('hidden'); }; });
+    var closeModal = function () {
+        modal.classList.add('hidden');
+        modal.setAttribute('aria-hidden', 'true');
+        document.removeEventListener('keydown', onEsc);
+    };
+    var onEsc = function (e) {
+        if (e.key === 'Escape') closeModal();
+    };
+    document.addEventListener('keydown', onEsc);
+
+    modal.querySelectorAll('.google_modal_close, .google_modal_backdrop').forEach(function (el) {
+        el.onclick = closeModal;
+    });
 
     var dropZone = document.getElementById('google_drop_zone');
     var fileInput = document.getElementById('google_file_input');
+    if (fileInput) fileInput.value = '';
 
     dropZone.onclick = function () { fileInput.click(); };
     dropZone.ondragover = function (e) { e.preventDefault(); dropZone.style.borderColor = '#4a9eff'; };
@@ -830,8 +931,14 @@ function openGoogleSetupModal(jsOrigin, redirectUri) {
         dropZone.style.borderColor = '';
         if (e.dataTransfer.files.length) handleGoogleConfigFile(e.dataTransfer.files[0]);
     };
-    fileInput.onchange = function () { if (fileInput.files.length) handleGoogleConfigFile(fileInput.files[0]); };
+    fileInput.onchange = function () {
+        if (fileInput.files.length) {
+            handleGoogleConfigFile(fileInput.files[0]);
+            fileInput.value = '';
+        }
+    };
 }
+window.openGoogleSetupModal = openGoogleSetupModal;
 
 function handleGoogleConfigFile(file) {
     var statusEl = document.getElementById('google_upload_status');

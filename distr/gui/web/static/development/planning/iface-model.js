@@ -9,12 +9,16 @@ import { hideJunkPages } from './page-filter.js?v=20261112-skip';
 
 export const NODE = { w: 200, h: 168, guideH: 96, partH: 120, quietH: 56, gapX: 64, gapY: 56, laneGap: 88, laneHead: 34, linkGap: 48 };
 export const LANES = [
-    { id: 'backend', label: 'Backend' },
-    { id: 'frontend', label: 'Frontend' },
-    { id: 'ajax', label: 'Ajax' },
+    { id: 'public', label: 'Public (Outside)' },
+    { id: 'auth', label: 'Authentication' },
+    { id: 'app', label: 'App (Logged-in)' },
+    { id: 'backend', label: 'Backend / Admin' },
+    { id: 'ajax', label: 'Ajax / API' },
     { id: 'guidance', label: 'Guidance' },
 ];
 const LAYERS = new Set(LANES.map((lane) => lane.id));
+const AUTH_ROUTE = /(^|\/)(login|log-in|logout|signout|sign-out|register|signup|sign-up|activate|activation|resend-activation|forgot-password|reset-password|confirm-reset-password|validate-reset-link|validate-password|change-password|change-email|confirm-email|oauth|sso|auth|session)(\/|$)/i;
+const APP_ROUTE = /^\/(account|profile|dashboard|orders|cart|checkout|wishlist|my-[^/]*|settings|billing|quotes|invoices|messages|notifications|members|portal|valuecard)(\/|$)/i;
 
 const API = /\.(xml|txt|json|csv|ics|pdf)$|^\/(api|media|static|assets|feeds?)(\/|$)|:path\b/i;
 const EXIT = /(^|\/)(logout|signout|sign-out|redirect|send-again|go)(\/|$)/i;
@@ -142,7 +146,7 @@ export function screenComments(source) {
     return out;
 }
 
-export function pageLayer(node = {}, screen = null) {
+export function pageLayer(node = {}, screen = null, access = '') {
     const explicit = String(screen?.attrs?.layer || node.layer || '').toLowerCase();
     if (LAYERS.has(explicit)) return explicit;
     if (node.shape === 'diamond') return 'guidance';
@@ -151,7 +155,9 @@ export function pageLayer(node = {}, screen = null) {
     const id = String(screen?.attrs?.id || node.screenKey || '');
     if (isEndpoint(node, screen) || AJAX.test(route) || API.test(route)) return 'ajax';
     if (route.startsWith('/admin') || template.startsWith('admin/') || /(^|-)admin($|-)/.test(id)) return 'backend';
-    return 'frontend';
+    if (AUTH_ROUTE.test(route) || /(^|-)(login|logout|register|signup|password|auth)($|-)/.test(id)) return 'auth';
+    if (access === 'signed-in' || node.auth === true || APP_ROUTE.test(route)) return 'app';
+    return 'public';
 }
 
 // sitemap: workspace.sitemap (may be null), screens: parseWireframe(...).screens, captures: pageCaptureFor(...)
@@ -174,7 +180,8 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
         const note = sidecar?.note || comments.get(screenKey) || '';
         const rawMethod = String(screen?.attrs?.method || '').toUpperCase();
         const method = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(rawMethod) ? rawMethod : '';
-        const lane = journey ? 'guidance' : pageLayer({ ...base, shape, screenKey }, screen);
+        const access = pageAccessGroup({ ...base, id: base.sitemapId || screenKey }, shot);
+        const lane = journey ? 'guidance' : pageLayer({ ...base, shape, screenKey }, screen, access);
         const kind = journey ? 'guidance' : (isEndpoint({ ...base, shape, screenKey, method, lane }, screen) || lane === 'ajax' ? 'endpoint' : 'page');
         const summary = [];
         const collect = node => {
@@ -183,7 +190,6 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
             for (const child of node.children || []) if (summary.length < 12) collect(child);
         };
         if (screen) collect(screen);
-        const access = pageAccessGroup({ ...base, id: base.sitemapId || screenKey }, shot);
         const status = ((base.status === 'missing' || base.status === 'incomplete') && (shot || screen)) ? 'wired' : base.status;
         nodes.push({ ...base, key: base.key, screenId: screen ? String(screen.id) : '', screenKey, shot, access, status, summary,
             shape, shapeSource: sidecar?.shape ? 'sidecar' : 'default', note, method, links: sidecar?.links || {},
@@ -667,15 +673,18 @@ function flowClusters(rows, edges) {
 
 function applyPinned(model, layout, pinned) {
     const pins = pinned && typeof pinned === 'object' ? pinned : {};
-    // A pin saved against an older, taller layout would stretch the map and make Fit unreadable.
-    // On a large map, keep only pins that land within the current map (plus a two-card margin).
+    // A pin saved against an older, taller layout or a different lane would stretch or clutter the map.
     const maxX = (layout.width || 0) + NODE.w * 2, maxY = (layout.height || 0) + NODE.h * 2;
+    const laneById = new Map((layout.lanes || []).map((lane) => [lane.id, lane]));
     for (const node of model.nodes) {
         const pin = pins[node.screenKey] || pins[node.key];
         if (!pin || !Number.isFinite(Number(pin.x)) || !Number.isFinite(Number(pin.y))) continue;
-        if (layout.large && (Number(pin.x) > maxX || Number(pin.y) > maxY || Number(pin.x) < -NODE.w || Number(pin.y) < -NODE.h)) continue;
-        node.x = Number(pin.x);
-        node.y = Number(pin.y);
+        const px = Number(pin.x), py = Number(pin.y);
+        if (layout.large && (px > maxX || py > maxY || px < -NODE.w || py < -NODE.h)) continue;
+        const lane = laneById.get(node.lane);
+        if (lane && (py < lane.y || py + node.h > lane.y + lane.h + 24)) continue;
+        node.x = px;
+        node.y = py;
         node.pinned = true;
         layout.width = Math.max(layout.width, node.x + node.w);
         layout.height = Math.max(layout.height, node.y + node.h);

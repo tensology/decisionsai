@@ -42,7 +42,21 @@ CHAT_ROUTES = (
 
 
 def _chat_js_source() -> str:
-    return CHAT_JS.read_text(encoding="utf-8")
+    js_dir = CHAT_JS.parent
+    return "\n".join(
+        (js_dir / name).read_text(encoding="utf-8")
+        for name in (
+            "chat.js",
+            "chat-realtime.js",
+            "chat-sidebar.js",
+            "chat-messages.js",
+            "chat-messaging.js",
+            "chat-config-modal.js",
+            "chat-roster.js",
+            "chat-modal-skins.js",
+            "chat-turn-activity.js",
+        )
+    )
 
 
 def _chat_html_source() -> str:
@@ -50,7 +64,7 @@ def _chat_html_source() -> str:
 
 
 def test_stop_work_control_is_reserved_for_tool_or_workflow_activity() -> None:
-    script = CHAT_JS.read_text(encoding="utf-8")
+    script = _chat_js_source()
     html = _chat_html_source()
 
     assert "function turnHasWorkActivity(turn)" in script

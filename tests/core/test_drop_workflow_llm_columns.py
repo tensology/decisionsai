@@ -23,7 +23,7 @@ def test_drop_settings_columns_is_idempotent_and_keeps_data(tmp_path):
 
 def test_no_code_readds_workflow_llm_columns():
     from pathlib import Path
-    src = Path("distr/core/db/migrations.py").read_text()
+    src = "\n".join(p.read_text() for p in sorted(Path("distr/core/db/migrations").glob("*.py")))
     assert '("workflow_llm_provider", "\'\'")' not in src
     from distr.core.db import Settings
     assert "workflow_llm_provider" not in Settings.__table__.columns

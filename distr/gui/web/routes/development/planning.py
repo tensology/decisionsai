@@ -300,6 +300,11 @@ def register_routes(router, templates):
         from distr.core.planning.iface_shots import save_interface_layout
         return await _plan_call(save_interface_layout, workspace_id, nodes=data.nodes)
 
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}/stencil")
+    async def plan_interface_shot_stencil(workspace_id: int, screen_id: str):
+        from distr.core.planning.iface_shots import interface_shot_stencil
+        return await _plan_call(interface_shot_stencil, workspace_id, screen_id)
+
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}")
     async def plan_interface_shot_file(workspace_id: int, screen_id: str, thumb: bool = False):
         from distr.core.planning.iface_shots import interface_shot_file
@@ -390,10 +395,15 @@ def register_routes(router, templates):
         return JSONResponse(plan_scan_status(workspace_id))
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/ticket-preview")
-    async def workflow_studio_plan_ticket_preview(workspace_id: int):
+    async def workflow_studio_plan_ticket_preview(workspace_id: int, batch_size: int = 3):
         try:
             from distr.core.planning.service import ticket_preview
-            return JSONResponse(await asyncio.to_thread(ticket_preview, workspace_id))
+            from distr.core.planning.plan_tickets import batch_tickets_non_conflicting
+            result = await asyncio.to_thread(ticket_preview, workspace_id)
+            if isinstance(result, dict):
+                raw_tickets = result.get("tickets") or result.get("items") or []
+                result["waves"] = batch_tickets_non_conflicting(raw_tickets, batch_size=batch_size)
+            return JSONResponse(result)
         except LookupError as e:
             return JSONResponse({"detail": str(e)}, status_code=404)
 
@@ -410,6 +420,46 @@ def register_routes(router, templates):
         try:
             from distr.core.planning.blueprint import page_ticket_draft
             return JSONResponse(await asyncio.to_thread(page_ticket_draft, workspace_id, "/" + route if not str(route).startswith("/") else route))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/base-theme")
+    async def workflow_studio_plan_base_theme_get(workspace_id: int):
+        from distr.core.planning.base_theme_store import get_base_theme
+        return JSONResponse(await asyncio.to_thread(get_base_theme, workspace_id))
+
+    @router.put("/workflows/studio/plan-workspaces/{workspace_id}/base-theme")
+    async def workflow_studio_plan_base_theme_put(workspace_id: int, payload: dict):
+        from distr.core.planning.base_theme_store import save_base_theme
+        return JSONResponse(await asyncio.to_thread(save_base_theme, workspace_id, payload or {}))
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/waves")
+    async def workflow_studio_plan_waves_get(workspace_id: int):
+        from distr.core.planning.wave_runner import get_wave_plan
+        plan = get_wave_plan(workspace_id)
+        if not plan:
+            return JSONResponse({"workspace_id": workspace_id, "waves": [], "status": "none"})
+        return JSONResponse(plan)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/waves/plan")
+    async def workflow_studio_plan_waves_build(workspace_id: int, payload: dict | None = None):
+        try:
+            from distr.core.planning.service import ticket_preview
+            from distr.core.planning.wave_runner import build_wave_plan
+            batch_size = int((payload or {}).get("batch_size") or 3)
+            preview = await asyncio.to_thread(ticket_preview, workspace_id)
+            raw_tickets = (preview or {}).get("tickets") or (preview or {}).get("items") or []
+            return JSONResponse(build_wave_plan(workspace_id, raw_tickets, batch_size=batch_size))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/waves/execute")
+    async def workflow_studio_plan_waves_execute(workspace_id: int, payload: dict | None = None):
+        try:
+            from distr.core.planning.wave_runner import dispatch_to_development_thread, execute_next_wave
+            mode = str((payload or {}).get("mode") or "live").lower()
+            dispatcher = None if mode == "dry_run" else (lambda ticket, route: dispatch_to_development_thread(workspace_id, ticket, route))
+            return JSONResponse(await execute_next_wave(workspace_id, dispatch_ticket=dispatcher))
         except LookupError as e:
             return JSONResponse({"detail": str(e)}, status_code=404)
 

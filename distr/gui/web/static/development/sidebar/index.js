@@ -812,9 +812,8 @@ export function createSidebar({ context, actions, el }) {
         try {
             const changed = await actions.setTerminalProjectRunning(projectId, !running, button);
             await actions.loadProjectTerminalSessions(projectId);
-            // Global "On startup, go to terminals." (default on): starting a terminal takes
-            // you straight into that project's terminals; off = start in place.
-            if (!running && changed && actions.playOpensTerminals?.() !== false) await actions.openBoardTerminals?.(boardKey);
+            // Global "On startup, go to terminals." (default off): when enabled, starting a terminal opens that project's terminals.
+            if (!running && changed && actions.playOpensTerminals?.() === true) await actions.openBoardTerminals?.(boardKey);
         } catch (error) {
             console.warn(`Board terminal ${running ? 'stop' : 'start'} failed:`, error?.message || error);
         } finally {

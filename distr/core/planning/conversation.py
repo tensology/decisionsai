@@ -72,6 +72,9 @@ def _safe_error(exc):
     if isinstance(exc, PlanBuildConflict):
         return "Build needs attention: " + str(exc)
     if isinstance(exc, (ValueError, LookupError)):
+        detail = " ".join(str(exc or "").split())[:180]
+        if detail and not any(tok in detail.lower() for tok in ("bearer ", "sk-", "api_key", "authorization", "cookie")):
+            return f"Planning failed: {detail}"
         return "Planning failed: invalid input, model response, or changed plan. No unvalidated edits were applied."
     return "Planning failed: the provider or planning service could not complete this request. Retry the selected route."
 
@@ -408,6 +411,10 @@ def _load_planning_json(raw):
     except json.JSONDecodeError as exc:
         recovered = _recover_planning_json(text, hooks)
         if recovered is None:
+            plain = str(raw or "").strip()
+            if plain and not re.search(r'"(edits|tasks|questions)"\s*:', plain):
+                logger.info("Planning model returned plain prose; wrapping as read-only reply.")
+                return {"reply": plain, "edits": []}
             pos = exc.pos or 0
             logger.error(
                 "Planning JSON decode failed (%s) at pos=%s context=%r payload_len=%s preview=%r",

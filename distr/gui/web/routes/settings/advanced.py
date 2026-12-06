@@ -3,8 +3,10 @@ Advanced routes — /advanced, /advanced/directories/*, /advanced/files/*,
 /advanced/reindex, /advanced/connection-status, /advanced/validate/*,
 /advanced/google/*, /advanced/trello/*, /advanced/accounts, /advanced/telegram/*
 """
+import asyncio
 import json
 import os
+import time
 from typing import Any, Dict
 from urllib.parse import urlsplit, urlunsplit
 
@@ -26,6 +28,35 @@ from ._shared import (
 
 # In-memory store for OAuth state tokens
 _oauth_states: Dict[str, dict[str, Any]] = {}
+_OAUTH_STATE_TTL_SECONDS = 900
+
+
+def _prune_oauth_states(now: float | None = None) -> None:
+    """Drop expired Google OAuth state entries."""
+    current = time.time() if now is None else now
+    expired = [
+        key
+        for key, value in _oauth_states.items()
+        if not isinstance(value, dict)
+        or (current - float(value.get("created_at") or 0.0)) > _OAUTH_STATE_TTL_SECONDS
+    ]
+    for key in expired:
+        _oauth_states.pop(key, None)
+
+
+def _safe_response_json(resp: Any, fallback: dict[str, Any]) -> dict[str, Any]:
+    """Decode a relay HTTP response as JSON, falling back cleanly on HTML/empty bodies."""
+    try:
+        parsed = resp.json()
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    out = dict(fallback)
+    status_code = getattr(resp, "status_code", None)
+    if status_code and "error" not in out:
+        out["error"] = f"Relay returned HTTP {status_code}"
+    return out
 
 
 def _safe_google_return_to(value: Any) -> str:
@@ -39,13 +70,17 @@ def _safe_google_return_to(value: Any) -> str:
     return urlunsplit(("", "", parsed.path, parsed.query, parsed.fragment))
 
 
-def _google_return_with_status(return_to: Any, status: str) -> str:
+def _google_return_with_status(return_to: Any, status: str, reason: str = "") -> str:
     """Append the OAuth outcome without losing the destination fragment."""
     from urllib.parse import parse_qsl, urlencode
 
     parsed = urlsplit(_safe_google_return_to(return_to))
     query = dict(parse_qsl(parsed.query, keep_blank_values=True))
     query["google"] = status
+    if reason:
+        query["google_reason"] = reason
+    else:
+        query.pop("google_reason", None)
     return urlunsplit(("", "", parsed.path, urlencode(query), parsed.fragment))
 
 
@@ -448,17 +483,19 @@ def register_routes(router, templates):
             for acc in connected_accounts
         )
         google_error = ""
+        from distr.gui.web.oauth import load_google_oauth_config
+        google_oauth_configured = bool(load_google_oauth_config())
         # Google also needs the OAuth client secret file for token refresh
-        if google_connected:
-            from distr.gui.web.oauth import load_google_oauth_config
-            if not load_google_oauth_config():
-                google_connected = False
-                google_error = "Google OAuth configuration is missing."
+        if google_connected and not google_oauth_configured:
+            google_connected = False
+            google_error = "Google OAuth configuration is missing."
         if google_connected:
             try:
                 from distr.core.agent.services.integrations.google_workspace import GoogleWorkspaceConnector
 
-                google_connected, google_error = GoogleWorkspaceConnector().connection_health()
+                google_connected, google_error = await asyncio.to_thread(
+                    lambda: GoogleWorkspaceConnector().connection_health()
+                )
             except Exception:
                 logger.warning("Google connection health check failed", exc_info=True)
                 google_connected = False
@@ -512,6 +549,7 @@ def register_routes(router, templates):
 
         return JSONResponse({
             "google_connected": google_connected,
+            "google_oauth_configured": google_oauth_configured,
             "google_error": google_error,
             "whatsapp_connected": whatsapp_connected,
             "telegram_connected": telegram_connected,
@@ -645,8 +683,7 @@ def register_routes(router, templates):
                 if new_tok:
                     accounts.append({"provider": "monday", "name": "Monday", "api_token": new_tok})
 
-        settings["connected_accounts"] = accounts
-        save_settings_to_db(settings)
+        save_settings_to_db({"connected_accounts": accounts})
 
         try:
             from distr.core.integrations.slack.outbound import start_slack_outbound_worker_background
@@ -660,6 +697,45 @@ def register_routes(router, templates):
             "restart_note": "Restart the desktop app if you changed the Discord bot token so the bot thread picks it up.",
         })
 
+    @router.post("/advanced/validate/connector")
+    async def validate_integration_connector(body: dict):
+        """Validate Discord, Slack, ClickUp, or Monday connector token before saving."""
+        try:
+            from distr.core.api_validation import validate_connector
+            from distr.core.integrations.token_resolve import PROVIDER_DISCORD_BOT, PROVIDER_SLACK_APP
+            from distr.core.settings import load_settings_from_db
+
+            if not rate_limiter.allow("settings_validate_connector", limit=30, window_seconds=60):
+                return JSONResponse({"valid": False, "error": "Too many validation requests. Try again shortly."})
+
+            provider = str(body.get("provider") or "").strip().lower()
+            incoming_token = str(body.get("token") or "").strip()
+            if provider not in ("discord", "slack", "clickup", "monday"):
+                return JSONResponse({"valid": False, "error": f"Unsupported connector: {provider}"})
+
+            settings = load_settings_from_db()
+            accounts = parse_connected_accounts(settings)
+            existing_token = ""
+            if provider == "discord":
+                acc = next((a for a in accounts if isinstance(a, dict) and a.get("provider") == PROVIDER_DISCORD_BOT), {})
+                existing_token = str(acc.get("bot_token") or "")
+            elif provider == "slack":
+                acc = next((a for a in accounts if isinstance(a, dict) and a.get("provider") == PROVIDER_SLACK_APP), {})
+                existing_token = str(acc.get("bot_token") or "")
+            elif provider in ("clickup", "monday"):
+                acc = next((a for a in accounts if isinstance(a, dict) and a.get("provider") == provider), {})
+                existing_token = str(acc.get("api_token") or "")
+
+            token_to_test = resolve_secret_update(existing_token, incoming_token) if incoming_token else ""
+            if not token_to_test:
+                return JSONResponse({"valid": False, "error": "Enter a token to validate."})
+
+            is_valid, error_msg = await asyncio.to_thread(validate_connector, provider, token_to_test)
+            return JSONResponse({"valid": is_valid, "error": error_msg if not is_valid else ""})
+        except Exception as e:
+            logger.error("Validate connector %s failed: %s", body.get("provider"), e, exc_info=True)
+            return JSONResponse({"valid": False, "error": str(e)})
+
     @router.post("/advanced/google/disconnect")
     async def disconnect_google():
         """Remove saved Google account tokens while preserving OAuth app config."""
@@ -669,9 +745,12 @@ def register_routes(router, templates):
             settings = load_settings_from_db()
             connected_accounts = parse_connected_accounts(settings)
             connected_accounts = [a for a in connected_accounts if not (isinstance(a, dict) and a.get("provider") == "google")]
-            # Pass a list — save_settings_to_db encrypts per-account secrets then JSON-encodes once.
-            # json.dumps(list) here skipped encryption and double-encoded, so Google tokens could reappear as "connected" incorrectly.
             save_settings_to_db({"connected_accounts": connected_accounts})
+            try:
+                from distr.core.agent.services.integrations.google_workspace import GoogleWorkspaceConnector
+                GoogleWorkspaceConnector.reset_refresh_backoff()
+            except Exception:
+                pass
             logger.info("Google disconnected: saved account tokens removed; OAuth client config preserved")
             return JSONResponse({"success": True})
         except Exception as e:
@@ -688,7 +767,8 @@ def register_routes(router, templates):
             base_url = _whatsapp_relay_base_url()
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get(f"{base_url}/qr", headers=_relay_headers())
-                return JSONResponse(content=resp.json(), status_code=resp.status_code)
+                data = _safe_response_json(resp, {"status": "error", "qr_code": None})
+                return JSONResponse(content=data, status_code=resp.status_code)
         except Exception as e:
             logger.error(f"WhatsApp QR proxy: {e}")
             return JSONResponse({"status": "error", "qr_code": None, "error": str(e)}, status_code=500)
@@ -701,7 +781,8 @@ def register_routes(router, templates):
             base_url = _whatsapp_relay_base_url()
             async with httpx.AsyncClient(timeout=8.0) as client:
                 resp = await client.post(f"{base_url}/connect", headers=_relay_headers())
-                return JSONResponse(content=resp.json(), status_code=resp.status_code)
+                data = _safe_response_json(resp, {"status": "error", "qr_code": None})
+                return JSONResponse(content=data, status_code=resp.status_code)
         except Exception as e:
             logger.error(f"WhatsApp connect proxy: {e}")
             return JSONResponse({"status": "error", "qr_code": None, "error": str(e)}, status_code=500)
@@ -714,31 +795,49 @@ def register_routes(router, templates):
             base_url = _whatsapp_relay_base_url()
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get(f"{base_url}/status", headers=_relay_headers())
-                return JSONResponse(content=resp.json(), status_code=resp.status_code)
+                data = _safe_response_json(resp, {"status": "error"})
+                return JSONResponse(content=data, status_code=resp.status_code)
         except Exception as e:
             logger.error(f"WhatsApp status proxy: {e}")
             return JSONResponse({"status": "error", "error": str(e)}, status_code=500)
 
     @router.post("/advanced/whatsapp/disconnect")
     async def disconnect_whatsapp():
-        """Proxy: disconnect WhatsApp and clear session."""
+        """Proxy: disconnect WhatsApp and clear both relay and local session state."""
+        from distr.core.settings import load_settings_from_db, save_settings_to_db
+
+        relay_cleared = False
+        relay_warning = ""
         try:
             import httpx
             base_url = _whatsapp_relay_base_url()
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.post(f"{base_url}/disconnect", headers=_relay_headers())
-                data = resp.json()
-                if data.get("success"):
-                    # Also remove from connected_accounts
-                    settings = load_settings_from_db()
-                    connected_accounts = parse_connected_accounts(settings)
-                    connected_accounts = [a for a in connected_accounts if not (isinstance(a, dict) and a.get("provider") == "whatsapp")]
-                    settings["connected_accounts"] = connected_accounts
-                    save_settings_to_db(settings)
-                return JSONResponse(content=data, status_code=resp.status_code)
+                data = _safe_response_json(resp, {"success": False})
+                if resp.status_code < 400 and data.get("success"):
+                    relay_cleared = True
+                else:
+                    relay_warning = str(data.get("error") or f"Relay returned HTTP {resp.status_code}")
         except Exception as e:
-            logger.error(f"WhatsApp disconnect proxy: {e}")
+            logger.warning(f"WhatsApp disconnect relay call failed: {e}")
+            relay_warning = str(e)
+
+        try:
+            settings = load_settings_from_db()
+            connected_accounts = parse_connected_accounts(settings)
+            connected_accounts = [
+                a for a in connected_accounts
+                if not (isinstance(a, dict) and a.get("provider") == "whatsapp")
+            ]
+            save_settings_to_db({"connected_accounts": connected_accounts})
+        except Exception as e:
+            logger.error(f"WhatsApp local disconnect failed: {e}", exc_info=True)
             return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+        payload: Dict[str, Any] = {"success": True, "relay_cleared": relay_cleared}
+        if relay_warning:
+            payload["warning"] = f"Local WhatsApp link removed, but the relay could not be cleared: {relay_warning}"
+        return JSONResponse(content=payload, status_code=200)
 
     @router.post("/advanced/whatsapp/save")
     async def whatsapp_save(body: dict):
@@ -758,8 +857,7 @@ def register_routes(router, templates):
                 existing["name"] = name
                 existing["push_name"] = push_name
                 existing["status"] = "connected"
-            settings["connected_accounts"] = connected_accounts
-            save_settings_to_db(settings)
+            save_settings_to_db({"connected_accounts": connected_accounts})
             return JSONResponse({"success": True})
         except Exception as e:
             logger.error(f"WhatsApp save: {e}", exc_info=True)
@@ -786,7 +884,9 @@ def register_routes(router, templates):
             auth_string = f"{email}:{api_token}"
             auth_b64 = base64.b64encode(auth_string.encode("ascii")).decode("ascii")
             headers = {"Authorization": f"Basic {auth_b64}", "Accept": "application/json"}
-            response = requests.get(api_url, headers=headers, timeout=10, allow_redirects=False)
+            response = await asyncio.to_thread(
+                lambda: requests.get(api_url, headers=headers, timeout=10, allow_redirects=False)
+            )
             if response.status_code == 200:
                 return JSONResponse({"valid": True, "error": ""})
             if response.status_code == 401:
@@ -812,7 +912,7 @@ def register_routes(router, templates):
             if not api_key or not api_token:
                 return JSONResponse({"valid": False, "error": "Both API key and API token are required"})
             trello_api = TrelloAPI(api_key, api_token)
-            if trello_api.test_connection():
+            if await asyncio.to_thread(trello_api.test_connection):
                 return JSONResponse({"valid": True, "error": ""})
             return JSONResponse({"valid": False, "error": "Invalid credentials. Check API key and token."})
         except Exception as e:
@@ -832,23 +932,26 @@ def register_routes(router, templates):
             except (ValueError, TypeError):
                 return JSONResponse(status_code=400, content={"success": False, "error": "Invalid JSON"})
             if "web" not in json_data and "installed" not in json_data:
-                return JSONResponse(status_code=400, content={"success": False, "error": "Not a valid Google OAuth client secret file"})
+                return JSONResponse(status_code=400, content={"success": False, "error": "Not a valid Google OAuth client secret file (expected a 'web' or 'installed' section)."})
             # Auto-inject the correct redirect URI and JS origin for this server
             base = str(request.base_url).rstrip("/")
             redirect_uri = base + "/api/advanced/google/callback"
             config_key = "web" if "web" in json_data else "installed"
-            uris = json_data[config_key].get("redirect_uris", [])
+            section = json_data.get(config_key)
+            if not isinstance(section, dict) or not str(section.get("client_id") or "").strip() or not str(section.get("client_secret") or "").strip():
+                return JSONResponse(status_code=400, content={"success": False, "error": "OAuth JSON is missing client_id or client_secret."})
+            uris = section.get("redirect_uris", [])
             if redirect_uri not in uris:
                 uris.append(redirect_uri)
-                json_data[config_key]["redirect_uris"] = uris
-            origins = json_data[config_key].get("javascript_origins", [])
+                section["redirect_uris"] = uris
+            origins = section.get("javascript_origins", [])
             if base not in origins:
                 origins.append(base)
-                json_data[config_key]["javascript_origins"] = origins
+                section["javascript_origins"] = origins
             from distr.core.paths import SECRETS_DIR, GOOGLE_OAUTH_SECRET_PATH
             os.makedirs(SECRETS_DIR, exist_ok=True)
             target_path = GOOGLE_OAUTH_SECRET_PATH
-            with open(target_path, "w") as f:
+            with open(target_path, "w", encoding="utf-8") as f:
                 _json.dump(json_data, f, indent=2)
             logger.info(f"Google OAuth config saved to {target_path}")
             return JSONResponse({"success": True, "message": "Configuration saved"})
@@ -862,7 +965,7 @@ def register_routes(router, templates):
         try:
             import uuid
             from urllib.parse import urlencode
-            from distr.gui.web.oauth import load_google_oauth_config
+            from distr.gui.web.oauth import extract_google_oauth_client, load_google_oauth_config
             oauth_config = load_google_oauth_config()
             base = str(request.base_url).rstrip("/")
             redirect_uri = base + "/api/advanced/google/callback"
@@ -873,14 +976,21 @@ def register_routes(router, templates):
                     "javascript_origin": base,
                     "redirect_uri": redirect_uri,
                 })
-            web_config = oauth_config.get("web", {})
-            client_id = web_config.get("client_id")
+            client_config = extract_google_oauth_client(oauth_config)
+            client_id = client_config.get("client_id")
             if not client_id:
-                return JSONResponse({"url": None, "error": "Client ID not found in OAuth config."})
+                return JSONResponse({
+                    "url": None,
+                    "needs_config": True,
+                    "javascript_origin": base,
+                    "redirect_uri": redirect_uri,
+                    "error": "Client ID not found in OAuth config. Upload a valid Google OAuth client JSON.",
+                })
+            _prune_oauth_states()
             state = str(uuid.uuid4())
             return_to = _safe_google_return_to(request.query_params.get("return_to"))
             _oauth_states[state] = {
-                "created_at": __import__("time").time(),
+                "created_at": time.time(),
                 "return_to": return_to,
             }
             scopes = [
@@ -904,7 +1014,7 @@ def register_routes(router, templates):
                 "prompt": "consent",
                 "state": state,
             }
-            auth_uri = web_config.get("auth_uri", "https://accounts.google.com/o/oauth2/auth")
+            auth_uri = client_config.get("auth_uri", "https://accounts.google.com/o/oauth2/auth")
             url = f"{auth_uri}?{urlencode(params)}"
             return JSONResponse({"url": url, "state": state, "return_to": return_to})
         except Exception as e:
@@ -920,27 +1030,34 @@ def register_routes(router, templates):
         code = request.query_params.get("code")
         state = request.query_params.get("state")
         error = request.query_params.get("error")
+        _prune_oauth_states()
         state_data = _oauth_states.pop(str(state or ""), None)
         return_to = (state_data or {}).get("return_to")
         if error:
-            return RedirectResponse(url=_google_return_with_status(return_to, "error"), status_code=302)
+            reason = "denied" if error == "access_denied" else "oauth_error"
+            return RedirectResponse(url=_google_return_with_status(return_to, "error", reason), status_code=302)
         if not code or not state:
-            return RedirectResponse(url=_google_return_with_status(return_to, "error"), status_code=302)
+            return RedirectResponse(url=_google_return_with_status(return_to, "error", "invalid_request"), status_code=302)
         if not state_data:
-            return RedirectResponse(url=_google_return_with_status(None, "error"), status_code=302)
+            return RedirectResponse(url=_google_return_with_status(None, "error", "expired_state"), status_code=302)
         try:
-            from distr.gui.web.oauth import load_google_oauth_config
+            from distr.gui.web.oauth import extract_google_oauth_client, load_google_oauth_config
             from distr.core.settings import load_settings_from_db, save_settings_to_db
             oauth_config = load_google_oauth_config()
             if not oauth_config:
-                return RedirectResponse(url=_google_return_with_status(return_to, "error"), status_code=302)
-            web_config = oauth_config.get("web", {})
-            client_id = web_config.get("client_id")
-            client_secret = web_config.get("client_secret")
+                return RedirectResponse(url=_google_return_with_status(return_to, "error", "missing_config"), status_code=302)
+            client_config = extract_google_oauth_client(oauth_config)
+            client_id = client_config.get("client_id")
+            client_secret = client_config.get("client_secret")
+            if not client_id or not client_secret:
+                return RedirectResponse(url=_google_return_with_status(return_to, "error", "missing_config"), status_code=302)
             base = str(request.base_url).rstrip("/")
             redirect_uri = base + "/api/advanced/google/callback"
+            token_uri = client_config.get("token_uri") or "https://oauth2.googleapis.com/token"
             token_data = {"code": code, "client_id": client_id, "client_secret": client_secret, "redirect_uri": redirect_uri, "grant_type": "authorization_code"}
-            token_response = req.post("https://oauth2.googleapis.com/token", data=token_data, timeout=15)
+            token_response = await asyncio.to_thread(
+                lambda: req.post(token_uri, data=token_data, timeout=15)
+            )
             token_response.raise_for_status()
             tokens = token_response.json()
             settings = load_settings_from_db()
@@ -956,11 +1073,11 @@ def register_routes(router, templates):
             google_account["expires_in"] = tokens.get("expires_in")
             google_account["scope"] = tokens.get("scope")
             google_account["connected_at"] = datetime.now(timezone.utc).isoformat()
-            settings["connected_accounts"] = connected_accounts
-            save_settings_to_db(settings)
-            # Reload Google Workspace service with new credentials
+            save_settings_to_db({"connected_accounts": connected_accounts})
+            # Reload Google Workspace service with new credentials and clear any refresh cooldown
             try:
                 from distr.core.agent.services.integrations.google_workspace import GoogleWorkspaceConnector
+                GoogleWorkspaceConnector.reset_refresh_backoff()
                 gws = GoogleWorkspaceConnector()
                 gws._load_credentials()
                 logger.info("Google Workspace service reloaded with new credentials")
@@ -969,7 +1086,7 @@ def register_routes(router, templates):
             return RedirectResponse(url=_google_return_with_status(return_to, "connected"), status_code=302)
         except Exception as e:
             logger.error(f"Google callback: {e}", exc_info=True)
-            return RedirectResponse(url=_google_return_with_status(return_to, "error"), status_code=302)
+            return RedirectResponse(url=_google_return_with_status(return_to, "error", "token_exchange_failed"), status_code=302)
 
     @router.get("/advanced/trello/auth-url")
     async def get_trello_auth_url(request: Request):
@@ -1004,7 +1121,7 @@ def register_routes(router, templates):
     async def post_account(request: Request):
         """Add or update Jira/Trello account; validate before save."""
         try:
-            from datetime import datetime
+            from datetime import datetime, timezone
             from distr.core.settings import load_settings_from_db, save_settings_to_db
             body = await request.json()
             provider = (body.get("provider") or "").strip()
@@ -1012,53 +1129,94 @@ def register_routes(router, templates):
                 return JSONResponse({"success": False, "error": "provider must be jira or trello"})
             name = (body.get("name") or "").strip()
             if not name:
-                return JSONResponse({"success": False, "error": "name required"})
+                return JSONResponse({"success": False, "error": "Account name is required"})
+            original_name = (body.get("original_name") or "").strip()
+            settings = load_settings_from_db()
+            connected_accounts = parse_connected_accounts(settings)
+            existing_account = next(
+                (
+                    acc for acc in connected_accounts
+                    if isinstance(acc, dict) and acc.get("provider") == provider and acc.get("name") == original_name
+                ),
+                None,
+            ) if original_name else None
+            duplicate = next(
+                (
+                    acc for acc in connected_accounts
+                    if isinstance(acc, dict)
+                    and acc.get("provider") == provider
+                    and acc.get("name") == name
+                    and acc is not existing_account
+                ),
+                None,
+            )
+            if duplicate:
+                return JSONResponse({"success": False, "error": f"A {provider.title()} account named '{name}' already exists."})
             if provider == "jira":
                 server_url = (body.get("server_url") or "").strip()
                 email = (body.get("email") or "").strip()
                 api_token = (body.get("api_token") or "").strip()
+                if existing_account:
+                    if not email:
+                        email = str(existing_account.get("email") or "").strip()
+                    api_token = resolve_secret_update(str(existing_account.get("api_token") or ""), api_token)
                 if not server_url or not email or not api_token:
-                    return JSONResponse({"success": False, "error": "server_url, email, api_token required"})
+                    return JSONResponse({"success": False, "error": "Server URL, email, and API token are required"})
                 import base64
                 import requests as req
                 s = server_url
-                if not s.startswith("http"): s = "https://" + s
+                if not s.startswith(("http://", "https://")):
+                    s = "https://" + s
                 s = validate_safe_outbound_url(s)
                 api_url = f"{s}/rest/api/3/myself"
                 auth_b64 = base64.b64encode(f"{email}:{api_token}".encode("ascii")).decode("ascii")
-                r = req.get(
-                    api_url,
-                    headers={"Authorization": f"Basic {auth_b64}", "Accept": "application/json"},
-                    timeout=10,
-                    allow_redirects=False,
+                r = await asyncio.to_thread(
+                    lambda: req.get(
+                        api_url,
+                        headers={"Authorization": f"Basic {auth_b64}", "Accept": "application/json"},
+                        timeout=10,
+                        allow_redirects=False,
+                    )
                 )
                 if r.status_code != 200:
                     return JSONResponse({"success": False, "error": "Jira validation failed. Check credentials."})
-                account = {"provider": "jira", "name": name, "server_url": server_url, "email": email, "api_token": api_token, "is_valid": True, "created_at": datetime.utcnow().isoformat()}
+                account = {
+                    "provider": "jira",
+                    "name": name,
+                    "server_url": server_url,
+                    "email": email,
+                    "api_token": api_token,
+                    "is_valid": True,
+                    "created_at": (existing_account or {}).get("created_at") or datetime.now(timezone.utc).isoformat(),
+                }
             else:
                 api_key = (body.get("api_key") or "").strip()
                 api_token = (body.get("api_token") or "").strip()
+                if existing_account:
+                    api_key = resolve_secret_update(str(existing_account.get("api_key") or ""), api_key)
+                    api_token = resolve_secret_update(str(existing_account.get("api_token") or ""), api_token)
                 if not api_key or not api_token:
-                    return JSONResponse({"success": False, "error": "api_key and api_token required"})
+                    return JSONResponse({"success": False, "error": "API key and API token are required"})
                 from distr.core.integrations.trello_api import TrelloAPI
-                if not TrelloAPI(api_key, api_token).test_connection():
-                    return JSONResponse({"success": False, "error": "Trello validation failed."})
-                account = {"provider": "trello", "name": name, "api_key": api_key, "api_token": api_token, "is_valid": True, "created_at": datetime.utcnow().isoformat()}
-            original_name = (body.get("original_name") or "").strip()
-            settings = load_settings_from_db()
-            connected_accounts = parse_connected_accounts(settings)
-            if original_name:
+                trello_ok = await asyncio.to_thread(TrelloAPI(api_key, api_token).test_connection)
+                if not trello_ok:
+                    return JSONResponse({"success": False, "error": "Trello validation failed. Check API key and token."})
+                account = {
+                    "provider": "trello",
+                    "name": name,
+                    "api_key": api_key,
+                    "api_token": api_token,
+                    "is_valid": True,
+                    "created_at": (existing_account or {}).get("created_at") or datetime.now(timezone.utc).isoformat(),
+                }
+            if existing_account is not None:
                 for i, acc in enumerate(connected_accounts):
-                    if isinstance(acc, dict) and acc.get("provider") == provider and acc.get("name") == original_name:
+                    if acc is existing_account:
                         connected_accounts[i] = account
-                        settings["connected_accounts"] = connected_accounts
-                        save_settings_to_db(settings)
-                        return JSONResponse({"success": True})
-                connected_accounts.append(account)
+                        break
             else:
                 connected_accounts.append(account)
-            settings["connected_accounts"] = connected_accounts
-            save_settings_to_db(settings)
+            save_settings_to_db({"connected_accounts": connected_accounts})
             return JSONResponse({"success": True})
         except Exception as e:
             logger.error(f"Post account: {e}", exc_info=True)
@@ -1079,109 +1237,11 @@ def register_routes(router, templates):
             before = len(connected_accounts)
             connected_accounts = [a for a in connected_accounts if not (isinstance(a, dict) and a.get("provider") == provider and a.get("name") == name)]
             if len(connected_accounts) < before:
-                settings["connected_accounts"] = connected_accounts
-                save_settings_to_db(settings)
+                save_settings_to_db({"connected_accounts": connected_accounts})
             return JSONResponse({"success": True})
         except Exception as e:
             logger.error(f"Delete account: {e}", exc_info=True)
             return JSONResponse({"success": False, "error": str(e)})
-
-    @router.post("/advanced/telegram/request")
-    async def telegram_link_request():
-        """Proxy to decisions.tensology.com to get Telegram QR link (same as native _fetch_qr_code)."""
-        try:
-            import requests as req
-
-            headers = {"Content-Type": "application/json"}
-            relay_token = relay_internal_token()
-            if relay_token:
-                headers["X-Relay-Internal-Token"] = relay_token
-
-            payload_str = "{}"
-            last_error = None
-            for server_base in _telegram_relay_candidates():
-                api_url = f"{server_base}/api/telegram/link/request/"
-                try:
-                    response = req.post(api_url, headers=headers, data=payload_str, timeout=10)
-                    if response.status_code != 200:
-                        last_error = f"HTTP {response.status_code}"
-                        continue
-                    data = response.json()
-                    relay_link = data.get("link")
-                    browser_link = normalize_telegram_deep_link(relay_link)
-                    if browser_link != relay_link:
-                        logger.info("Telegram setup link normalized from t.me to telegram.me")
-                    return JSONResponse({"qr_code": data.get("qr_code"), "token": data.get("token"), "link": browser_link, "app_user_id": data.get("app_user_id")})
-                except Exception as relay_error:
-                    last_error = str(relay_error)
-                    continue
-            return JSONResponse({"qr_code": None, "token": None, "link": None, "app_user_id": None, "error": last_error or "Telegram relay unavailable"})
-        except Exception as e:
-            logger.error(f"Telegram request: {e}", exc_info=True)
-            return JSONResponse({"qr_code": None, "token": None, "link": None, "app_user_id": None, "error": str(e)})
-
-    @router.post("/advanced/telegram/status")
-    async def telegram_link_status(body: dict):
-        """Check Telegram link status (proxy to decisions.tensology.com)."""
-        try:
-            import requests as req
-
-            headers = {"Content-Type": "application/json"}
-            for server_base in _telegram_relay_candidates():
-                api_url = f"{server_base}/api/telegram/link/status/"
-                try:
-                    response = req.get(api_url, headers=headers, params={"token": body.get("token")}, timeout=5)
-                    if response.status_code != 200:
-                        continue
-                    data = response.json()
-                    return JSONResponse({"status": data.get("status"), "user_id": data.get("user_id")})
-                except Exception:
-                    continue
-            return JSONResponse({"status": "error"})
-        except Exception:
-            return JSONResponse({"status": "error"})
-
-    @router.post("/advanced/telegram/save")
-    async def telegram_save(body: dict):
-        """Save Telegram connection to connected_accounts (same as native signal_manager.telegram_connected)."""
-        try:
-            from distr.core.settings import load_settings_from_db, save_settings_to_db
-            token = body.get("token") or ""
-            app_user_id = body.get("app_user_id") or ""
-            user_id = body.get("user_id")
-            settings = load_settings_from_db()
-            connected_accounts = parse_connected_accounts(settings)
-            existing = next((a for a in connected_accounts if isinstance(a, dict) and a.get("provider") == "telegram"), None)
-            if not existing:
-                connected_accounts.append({"provider": "telegram", "token": token, "app_user_id": app_user_id, "user_id": user_id})
-            else:
-                existing["token"] = token
-                existing["app_user_id"] = app_user_id
-                existing["user_id"] = user_id
-            settings["connected_accounts"] = connected_accounts
-            save_settings_to_db(settings)
-            return JSONResponse({"success": True})
-        except Exception as e:
-            logger.error(f"Telegram save: {e}", exc_info=True)
-            return JSONResponse({"success": False, "error": str(e)})
-
-    @router.post("/advanced/telegram/disconnect")
-    async def telegram_disconnect():
-        """Remove Telegram connection details from connected_accounts."""
-        try:
-            from distr.core.settings import load_settings_from_db, save_settings_to_db
-
-            settings = load_settings_from_db()
-            connected_accounts = parse_connected_accounts(settings)
-            settings["connected_accounts"] = [
-                a for a in connected_accounts
-                if not (isinstance(a, dict) and a.get("provider") == "telegram")
-            ]
-            save_settings_to_db(settings)
-            return JSONResponse({"success": True})
-        except Exception as e:
-            logger.error(f"Telegram disconnect: {e}", exc_info=True)
-            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
     def _desktop_app_user_id(connected_accounts):
         import uuid
@@ -1215,7 +1275,171 @@ def register_routes(router, templates):
             if mgr and not mgr.is_connected():
                 mgr.connect(app_user_id=app_user_id)
         except Exception as exc:
-            logger.debug("Mobile pair: could not start desktop relay WS: %s", exc)
+            logger.debug("Relay WS ensure skipped: %s", exc)
+
+    def _disconnect_desktop_relay_ws():
+        try:
+            from PyQt6.QtWidgets import QApplication
+            app = QApplication.instance()
+            mgr = getattr(app, "telegram_manager", None) if app else None
+            if mgr and hasattr(mgr, "disconnect"):
+                mgr.disconnect()
+        except Exception as exc:
+            logger.debug("Relay WS disconnect skipped: %s", exc)
+
+    @router.post("/advanced/telegram/request")
+    async def telegram_link_request():
+        """Proxy to decisions.tensology.com to get Telegram QR link (same as native _fetch_qr_code)."""
+        try:
+            import requests as req
+            from distr.core.settings import load_settings_from_db
+
+            settings = load_settings_from_db()
+            connected_accounts = parse_connected_accounts(settings)
+            app_user_id = _desktop_app_user_id(connected_accounts)
+
+            headers = {"Content-Type": "application/json"}
+            relay_token = relay_internal_token()
+            if relay_token:
+                headers["X-Relay-Internal-Token"] = relay_token
+
+            payload_str = json.dumps({"app_user_id": app_user_id})
+            last_error = None
+            for server_base in _telegram_relay_candidates():
+                api_url = f"{server_base}/api/telegram/link/request/"
+                try:
+                    response = await asyncio.to_thread(
+                        lambda url=api_url: req.post(url, headers=headers, data=payload_str, timeout=10)
+                    )
+                    if response.status_code != 200:
+                        last_error = f"HTTP {response.status_code}"
+                        continue
+                    data = _safe_response_json(response, {})
+                    if not data.get("token"):
+                        last_error = str(data.get("error") or "Telegram relay returned an invalid response")
+                        continue
+                    relay_link = data.get("link")
+                    browser_link = normalize_telegram_deep_link(relay_link)
+                    if browser_link != relay_link:
+                        logger.info("Telegram setup link normalized from t.me to telegram.me")
+                    return JSONResponse({
+                        "qr_code": data.get("qr_code"),
+                        "token": data.get("token"),
+                        "link": browser_link,
+                        "app_user_id": data.get("app_user_id") or app_user_id,
+                    })
+                except Exception as relay_error:
+                    last_error = str(relay_error)
+                    continue
+            return JSONResponse({"qr_code": None, "token": None, "link": None, "app_user_id": None, "error": last_error or "Telegram relay unavailable"})
+        except Exception as e:
+            logger.error(f"Telegram request: {e}", exc_info=True)
+            return JSONResponse({"qr_code": None, "token": None, "link": None, "app_user_id": None, "error": str(e)})
+
+    @router.post("/advanced/telegram/status")
+    async def telegram_link_status(body: dict):
+        """Check Telegram link status (proxy to decisions.tensology.com)."""
+        try:
+            import requests as req
+
+            token = str(body.get("token") or "").strip()
+            if not token:
+                return JSONResponse({"status": "error", "error": "Missing token"})
+
+            headers = {"Content-Type": "application/json", **_relay_headers()}
+            for server_base in _telegram_relay_candidates():
+                api_url = f"{server_base}/api/telegram/link/status/"
+                try:
+                    response = await asyncio.to_thread(
+                        lambda url=api_url: req.get(url, headers=headers, params={"token": token}, timeout=5)
+                    )
+                    if response.status_code != 200:
+                        continue
+                    data = _safe_response_json(response, {})
+                    conn = data.get("connection") if isinstance(data.get("connection"), dict) else {}
+                    return JSONResponse({
+                        "status": data.get("status"),
+                        "user_id": conn.get("user_id") if conn.get("user_id") is not None else data.get("user_id"),
+                        "app_user_id": conn.get("app_user_id") or data.get("app_user_id"),
+                        "username": conn.get("username"),
+                    })
+                except Exception:
+                    continue
+            return JSONResponse({"status": "error", "error": "Telegram relay unavailable"})
+        except Exception:
+            return JSONResponse({"status": "error", "error": "Telegram status check failed"})
+
+    @router.post("/advanced/telegram/save")
+    async def telegram_save(body: dict):
+        """Save Telegram connection to connected_accounts (same as native signal_manager.telegram_connected)."""
+        try:
+            from distr.core.settings import load_settings_from_db, save_settings_to_db
+            token = body.get("token") or ""
+            app_user_id = str(body.get("app_user_id") or "").strip()
+            user_id = body.get("user_id")
+            if not app_user_id and not user_id:
+                return JSONResponse({"success": False, "error": "Telegram link details are incomplete."})
+            settings = load_settings_from_db()
+            connected_accounts = parse_connected_accounts(settings)
+            existing = next((a for a in connected_accounts if isinstance(a, dict) and a.get("provider") == "telegram"), None)
+            if not existing:
+                connected_accounts.append({"provider": "telegram", "token": token, "app_user_id": app_user_id, "user_id": user_id})
+            else:
+                existing["token"] = token
+                existing["app_user_id"] = app_user_id
+                existing["user_id"] = user_id
+            save_settings_to_db({"connected_accounts": connected_accounts})
+            if app_user_id:
+                _ensure_desktop_relay_ws(app_user_id)
+            return JSONResponse({"success": True})
+        except Exception as e:
+            logger.error(f"Telegram save: {e}", exc_info=True)
+            return JSONResponse({"success": False, "error": str(e)})
+
+    @router.post("/advanced/telegram/disconnect")
+    async def telegram_disconnect():
+        """Remove Telegram connection details from connected_accounts and notify relay."""
+        try:
+            import requests as req
+            from distr.core.settings import load_settings_from_db, save_settings_to_db
+
+            settings = load_settings_from_db()
+            connected_accounts = parse_connected_accounts(settings)
+            telegram = next((a for a in connected_accounts if isinstance(a, dict) and a.get("provider") == "telegram"), None)
+            app_user_id = str((telegram or {}).get("app_user_id") or "").strip()
+            tg_user_id = (telegram or {}).get("user_id")
+            if app_user_id or tg_user_id:
+                headers = {"Content-Type": "application/json", **_relay_headers()}
+                payload: Dict[str, Any] = {}
+                if app_user_id:
+                    payload["app_user_id"] = app_user_id
+                if tg_user_id is not None:
+                    payload["telegram_user_id"] = tg_user_id
+                for server_base in _telegram_relay_candidates():
+                    try:
+                        await asyncio.to_thread(
+                            lambda url=f"{server_base}/api/telegram/link/disconnect/": req.post(
+                                url, headers=headers, json=payload, timeout=5
+                            )
+                        )
+                        break
+                    except Exception:
+                        continue
+            remaining = [
+                a for a in connected_accounts
+                if not (isinstance(a, dict) and a.get("provider") == "telegram")
+            ]
+            save_settings_to_db({"connected_accounts": remaining})
+            has_mobile = any(
+                isinstance(a, dict) and a.get("provider") == "mobile" and a.get("paired")
+                for a in remaining
+            )
+            if not has_mobile:
+                _disconnect_desktop_relay_ws()
+            return JSONResponse({"success": True})
+        except Exception as e:
+            logger.error(f"Telegram disconnect: {e}", exc_info=True)
+            return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
     @router.post("/advanced/mobile/request")
     async def mobile_link_request():
@@ -1228,8 +1452,7 @@ def register_routes(router, templates):
             connected_accounts = parse_connected_accounts(settings)
             app_user_id = _desktop_app_user_id(connected_accounts)
             _upsert_mobile_account(connected_accounts, app_user_id)
-            settings["connected_accounts"] = connected_accounts
-            save_settings_to_db(settings)
+            save_settings_to_db({"connected_accounts": connected_accounts})
             _ensure_desktop_relay_ws(app_user_id)
 
             headers = {"Content-Type": "application/json"}
@@ -1240,11 +1463,16 @@ def register_routes(router, templates):
             for server_base in _telegram_relay_candidates():
                 api_url = f"{server_base}/api/mobile/pair/request"
                 try:
-                    response = req.post(api_url, headers=headers, json={"app_user_id": app_user_id}, timeout=10)
+                    response = await asyncio.to_thread(
+                        lambda url=api_url: req.post(url, headers=headers, json={"app_user_id": app_user_id}, timeout=10)
+                    )
                     if response.status_code != 200:
                         last_error = f"HTTP {response.status_code}"
                         continue
-                    data = response.json()
+                    data = _safe_response_json(response, {})
+                    if not data.get("token"):
+                        last_error = str(data.get("error") or "Relay returned an invalid pairing response")
+                        continue
                     return JSONResponse({
                         "qr_code": data.get("qr_code"),
                         "token": data.get("token"),
@@ -1265,19 +1493,22 @@ def register_routes(router, templates):
             import requests as req
             token = (body.get("token") or "").strip()
             if not token:
-                return JSONResponse({"status": "error"})
+                return JSONResponse({"status": "error", "error": "Missing token"})
+            headers = _relay_headers()
             for server_base in _telegram_relay_candidates():
                 api_url = f"{server_base}/api/mobile/pair/status"
                 try:
-                    response = req.get(api_url, params={"token": token}, timeout=5)
+                    response = await asyncio.to_thread(
+                        lambda url=api_url: req.get(url, headers=headers, params={"token": token}, timeout=5)
+                    )
                     if response.status_code != 200:
                         continue
-                    return JSONResponse(response.json())
+                    return JSONResponse(_safe_response_json(response, {"status": "error"}))
                 except Exception:
                     continue
-            return JSONResponse({"status": "error"})
+            return JSONResponse({"status": "error", "error": "Relay unavailable"})
         except Exception:
-            return JSONResponse({"status": "error"})
+            return JSONResponse({"status": "error", "error": "Mobile status check failed"})
 
     @router.post("/advanced/mobile/save")
     async def mobile_save(body: dict):
@@ -1290,8 +1521,7 @@ def register_routes(router, templates):
             settings = load_settings_from_db()
             connected_accounts = parse_connected_accounts(settings)
             _upsert_mobile_account(connected_accounts, app_user_id, paired=True, device_name=device_name)
-            settings["connected_accounts"] = connected_accounts
-            save_settings_to_db(settings)
+            save_settings_to_db({"connected_accounts": connected_accounts})
             _ensure_desktop_relay_ws(app_user_id)
             return JSONResponse({"success": True})
         except Exception as e:
@@ -1308,27 +1538,26 @@ def register_routes(router, templates):
             connected_accounts = parse_connected_accounts(settings)
             mobile = next((a for a in connected_accounts if isinstance(a, dict) and a.get("provider") == "mobile"), None)
             app_user_id = str((mobile or {}).get("app_user_id") or "").strip()
-            headers = {"Content-Type": "application/json"}
-            relay_token = relay_internal_token()
-            if relay_token:
-                headers["X-Relay-Internal-Token"] = relay_token
+            headers = {"Content-Type": "application/json", **_relay_headers()}
             if app_user_id:
                 for server_base in _telegram_relay_candidates():
                     try:
-                        req.post(
-                            f"{server_base}/api/mobile/link/disconnect",
-                            headers=headers,
-                            json={"app_user_id": app_user_id},
-                            timeout=5,
+                        await asyncio.to_thread(
+                            lambda url=f"{server_base}/api/mobile/link/disconnect": req.post(
+                                url,
+                                headers=headers,
+                                json={"app_user_id": app_user_id},
+                                timeout=5,
+                            )
                         )
                         break
                     except Exception:
                         continue
-            settings["connected_accounts"] = [
+            remaining = [
                 a for a in connected_accounts
                 if not (isinstance(a, dict) and a.get("provider") == "mobile")
             ]
-            save_settings_to_db(settings)
+            save_settings_to_db({"connected_accounts": remaining})
             return JSONResponse({"success": True})
         except Exception as e:
             logger.error(f"Mobile disconnect: {e}", exc_info=True)

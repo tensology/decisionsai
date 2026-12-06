@@ -249,7 +249,8 @@ def test_star_ignores_invalid_chat_ids(bad):
 
 
 def _chat_js():
-    return (ROOT / "distr/gui/web/static/chat/js/chat.js").read_text(encoding="utf-8")
+    js_dir = ROOT / "distr/gui/web/static/chat/js"
+    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(js_dir.glob("chat*.js")))
 
 
 def _agent_changed_block():

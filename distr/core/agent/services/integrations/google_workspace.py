@@ -126,6 +126,12 @@ class GoogleWorkspaceConnector:
 
     _google_refresh_retry_after_global: Optional[datetime] = None
     _google_refresh_error_global: Optional[str] = None
+
+    @classmethod
+    def reset_refresh_backoff(cls) -> None:
+        """Clear process-wide refresh failure cooldown after reconnect or disconnect."""
+        cls._google_refresh_retry_after_global = None
+        cls._google_refresh_error_global = None
     
     def __init__(self):
         self.access_token: Optional[str] = None
@@ -141,7 +147,7 @@ class GoogleWorkspaceConnector:
         """Load OAuth credentials and tokens from database"""
         try:
             from distr.core.settings import load_settings_from_db
-            from distr.gui.web.oauth import load_google_oauth_config
+            from distr.gui.web.oauth import extract_google_oauth_client, load_google_oauth_config
             
             # Load OAuth config
             oauth_config = load_google_oauth_config()
@@ -149,7 +155,7 @@ class GoogleWorkspaceConnector:
                 logger.debug("Google OAuth config not found")
                 return False
             
-            web_config = oauth_config.get('web', {})
+            web_config = extract_google_oauth_client(oauth_config)
             self.client_id = web_config.get('client_id')
             self.client_secret = web_config.get('client_secret')
             
@@ -322,44 +328,38 @@ class GoogleWorkspaceConnector:
             return False
     
     def _save_tokens_to_db(self):
-        """Save updated tokens to database"""
+        """Save updated tokens to database using the encrypted settings path."""
         try:
-            from distr.core.db import get_session, Settings
-            
-            with get_session() as session:
-                settings = session.query(Settings).first()
-                if not settings:
-                    return
-                
-                connected_accounts = []
-                if settings.connected_accounts:
-                    try:
-                        if isinstance(settings.connected_accounts, str):
-                            parsed = json.loads(settings.connected_accounts)
-                        else:
-                            parsed = settings.connected_accounts
-                        
-                        if isinstance(parsed, list):
-                            connected_accounts = parsed
-                        elif isinstance(parsed, dict):
-                            connected_accounts = [parsed]
-                    except (json.JSONDecodeError, ValueError, TypeError):
-                        connected_accounts = []
-                
-                # Update Google account
-                google_account = None
-                for account in connected_accounts:
-                    if isinstance(account, dict) and account.get('provider') == 'google':
-                        google_account = account
-                        break
-                
-                if google_account:
-                    google_account['access_token'] = self.access_token
-                    if self.token_expires_at:
-                        google_account['expires_in'] = int((self.token_expires_at - datetime.utcnow()).total_seconds())
-                    settings.connected_accounts = json.dumps(connected_accounts)
-                    session.commit()
-                    
+            from distr.core.settings import load_settings_from_db, save_settings_to_db
+
+            settings = load_settings_from_db()
+            raw_accounts = settings.get('connected_accounts', '[]')
+            connected_accounts = []
+            if raw_accounts:
+                try:
+                    parsed = json.loads(raw_accounts) if isinstance(raw_accounts, str) else raw_accounts
+                    if isinstance(parsed, list):
+                        connected_accounts = parsed
+                    elif isinstance(parsed, dict):
+                        connected_accounts = [parsed]
+                except (json.JSONDecodeError, ValueError, TypeError):
+                    connected_accounts = []
+
+            google_account = next(
+                (a for a in connected_accounts if isinstance(a, dict) and a.get('provider') == 'google'),
+                None,
+            )
+            if google_account:
+                google_account['access_token'] = self.access_token
+                if self.refresh_token:
+                    google_account['refresh_token'] = self.refresh_token
+                if self.token_expires_at:
+                    google_account['expires_in'] = max(
+                        60,
+                        int((self.token_expires_at - datetime.utcnow()).total_seconds()),
+                    )
+                google_account['connected_at'] = datetime.now(timezone.utc).isoformat()
+                save_settings_to_db({'connected_accounts': connected_accounts})
         except Exception as e:
             logger.error(f"Failed to save tokens to database: {e}", exc_info=True)
     

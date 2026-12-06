@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def test_oracle_gates_dictation_when_not_listening():
-    source = Path("distr/gui/oracle/window.py").read_text()
+    source = "\n".join(Path(p).read_text() for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     for method_name in (
         "_on_dictation_hotkey_pressed",
         "_on_ticket_dictation_hotkey_pressed",
@@ -17,7 +17,7 @@ def test_oracle_gates_dictation_when_not_listening():
 
 
 def test_oracle_prompts_on_release_after_blocked_capture():
-    source = Path("distr/gui/oracle/window.py").read_text()
+    source = "\n".join(Path(p).read_text() for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     assert "_prompt_enable_listening_after_blocked_capture" in source
     assert "The agent wasn't listening" in source
     assert "_is_listening_blocked_prompt_open" in source
@@ -34,7 +34,7 @@ def test_oracle_prompts_on_release_after_blocked_capture():
 
 
 def test_oracle_does_not_duplicate_listening_prompt():
-    source = Path("distr/gui/oracle/window.py").read_text()
+    source = "\n".join(Path(p).read_text() for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     start = source.index("    def _maybe_prompt_enable_listening_on_release")
     end = source.index("\n    def ", start + 1)
     method = source[start:end]
@@ -46,7 +46,7 @@ def test_oracle_does_not_duplicate_listening_prompt():
 
 
 def test_oracle_marks_ptt_blocked_when_not_listening():
-    source = Path("distr/gui/oracle/window.py").read_text()
+    source = "\n".join(Path(p).read_text() for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     start = source.index("    def start_hold_to_talk")
     end = source.index("\n    def ", start + 1)
     method = source[start:end]

@@ -667,13 +667,23 @@ def node_attrs(node: Node, vp: str, parent: Node, pinfo: dict, ctx: dict, siblin
     cx, cy, cw, ch = _content_box(prec)
     if ps in ("absolute", "fixed"):
         a["pos"] = "abs" if ps == "absolute" else "fixed"
+        screen_h = (MOBILE if vp == "m" else DESKTOP)["height"]
         if ps == "absolute":
             px_, py_, pw_, ph_ = _box(prec)
             bd = _border(prec)
-            a["top"] = _n(y - (py_ + bd[0]))
+            top_d = y - (py_ + bd[0])
+            bottom_d = (py_ + ph_ - bd[2]) - (y + h)
+            if (kind == "footer" or (bottom_d >= -2 and bottom_d <= 24 and top_d > ph_ / 2)):
+                a["bottom"] = _n(max(0, bottom_d))
+            else:
+                a["top"] = _n(top_d)
             a["left"] = _n(x - (px_ + bd[3]))
         else:
-            a["top"] = _n(y)
+            bottom_d = screen_h - (y + h)
+            if kind == "footer" or (bottom_d >= -2 and bottom_d <= 24 and y > screen_h / 2):
+                a["bottom"] = _n(max(0, bottom_d))
+            else:
+                a["top"] = _n(y)
             a["left"] = _n(x)
         a["w"] = _n(w)
         if leaf or kind in ("header", "nav", "footer", "section", "box"):
@@ -681,7 +691,11 @@ def node_attrs(node: Node, vp: str, parent: Node, pinfo: dict, ctx: dict, siblin
     else:
         if ps == "sticky":
             a["pos"] = "sticky"
-            a["top"] = _n(max(0, y - _box(prec)[1] if False else 0))
+            screen_h = (MOBILE if vp == "m" else DESKTOP)["height"]
+            if kind == "footer" or (y + h >= screen_h - 8 and y > screen_h / 2):
+                a["bottom"] = "0"
+            else:
+                a["top"] = _n(max(0, y - _box(prec)[1] if False else 0))
         a.update(_lengthy(rec, prec, pinfo, vp, siblings_live))
         _scrolled_start(a, node, parent, prec, pinfo, vp)
         _fix_top_spacing(a, node, parent, prec, pinfo, vp)
@@ -753,7 +767,7 @@ def node_attrs(node: Node, vp: str, parent: Node, pinfo: dict, ctx: dict, siblin
             screen_h = (MOBILE if vp == "m" else DESKTOP)["height"]
             kid_bottom = max(((_box(k.rec(vp))[1] + _box(k.rec(vp))[3]) for k in kids if k.rec(vp) and k.rec(vp).get("ps") not in ("absolute", "fixed")), default=y)
             if abs(h - screen_h) <= 2 and y <= 2 and (y + h - (rec.get("pad") or [0] * 4)[2]) - kid_bottom > 40:
-                a["minh"] = _n(h)
+                a["minh"] = "100vh"
         if _overflows(node, rec, vp):
             # A scroll or clipped box shows a window onto longer content: fix its height and clip.
             a["clip"] = "true"
@@ -847,8 +861,8 @@ _AUTH_OUT = re.compile(r"log ?out|sign ?out|my account|my orders|my profile|dash
 _AUTH_IN = re.compile(r"log ?in|sign ?in|register|sign ?up|create account", re.I)
 
 _ORDER = ("w", "grow", "span", "maxw", "h", "minh", "ratio", "mar", "pad", "flow", "columns", "tracks", "gap", "rgap", "cgap",
-          "wrap", "justify", "align", "self", "pos", "top", "left", "fill", "line", "radius", "shadow",
-          "lines", "tw", "fs", "lh", "bold", "ta", "tone", "approx", "clip")
+          "wrap", "justify", "align", "self", "pos", "top", "right", "bottom", "left", "z", "fill", "line", "radius", "shadow",
+          "lines", "tw", "fs", "lh", "fw", "bold", "ta", "tone", "approx", "clip", "change", "spec")
 
 
 def _attr_text(attrs: dict[str, str]) -> str:

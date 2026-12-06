@@ -3,6 +3,10 @@
 
     var TYPES = { date: true, time: true, "datetime-local": true };
     var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var FULL_MONTHS = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    ];
     var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     var active = null;
     var uid = 0;
@@ -389,10 +393,97 @@
         });
     }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "value"] });
 
+    function parseServerTimestamp(value) {
+        if (value == null || value === "") return null;
+        if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+        if (typeof value === "number") {
+            var fromNum = new Date(value);
+            return Number.isNaN(fromNum.getTime()) ? null : fromNum;
+        }
+        var text = String(value).trim();
+        if (!text) return null;
+        if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)) {
+            text = text.replace(" ", "T") + "Z";
+        } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)) {
+            text = text + "Z";
+        }
+        var parsed = new Date(text);
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+
+    function ordinalDay(day) {
+        var mod100 = day % 100;
+        if (mod100 >= 11 && mod100 <= 13) return day + "th";
+        var mod10 = day % 10;
+        if (mod10 === 1) return day + "st";
+        if (mod10 === 2) return day + "nd";
+        if (mod10 === 3) return day + "rd";
+        return day + "th";
+    }
+
+    function localDayKey(value) {
+        var date = parseServerTimestamp(value);
+        if (!date) return "";
+        return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+    }
+
+    function humanizeDateBadge(value, nowValue) {
+        var date = parseServerTimestamp(value);
+        if (!date) return "";
+        var now = nowValue ? (parseServerTimestamp(nowValue) || new Date()) : new Date();
+        var todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        var targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+        var diffDays = Math.round((todayStart.getTime() - targetStart.getTime()) / 86400000);
+        if (diffDays === 0) return "Today";
+        if (diffDays === 1) return "Yesterday";
+        return ordinalDay(date.getDate()) + " of " + FULL_MONTHS[date.getMonth()] + " " + date.getFullYear();
+    }
+
+    function humanizeCompactDate(value, nowValue) {
+        var date = parseServerTimestamp(value);
+        if (!date) return "";
+        var now = nowValue ? (parseServerTimestamp(nowValue) || new Date()) : new Date();
+        var todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        var targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+        var diffDays = Math.round((todayStart.getTime() - targetStart.getTime()) / 86400000);
+        if (diffDays === 0) return "Today";
+        if (diffDays === 1) return "Yesterday";
+        if (date.getFullYear() === now.getFullYear()) {
+            return date.getDate() + " " + MONTHS[date.getMonth()];
+        }
+        return date.getDate() + " " + MONTHS[date.getMonth()] + " " + date.getFullYear();
+    }
+
+    function escapeAttr(text) {
+        return String(text || "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+
+    function dayDividerHtml(value, nowValue) {
+        var key = localDayKey(value);
+        var label = humanizeDateBadge(value, nowValue);
+        if (!key || !label) return "";
+        return (
+            '<div class="decisions-day-divider" data-day-key="' + escapeAttr(key) + '" role="separator" aria-label="' + escapeAttr(label) + '">' +
+            '<span class="decisions-day-divider-line" aria-hidden="true"></span>' +
+            '<span class="decisions-day-badge">' + escapeAttr(label) + '</span>' +
+            '<span class="decisions-day-divider-line" aria-hidden="true"></span>' +
+            '</div>'
+        );
+    }
+
     window.DecisionsDateTime = {
         init: init,
         refresh: function () { init(document); Array.prototype.slice.call(document.querySelectorAll(".decisions-datetime-native")).forEach(refreshInput); },
         refreshInput: refreshInput,
-        close: closePopover
+        close: closePopover,
+        parseServerTimestamp: parseServerTimestamp,
+        localDayKey: localDayKey,
+        humanizeDateBadge: humanizeDateBadge,
+        humanizeCompactDate: humanizeCompactDate,
+        dayDividerHtml: dayDividerHtml
     };
 })();

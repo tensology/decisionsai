@@ -142,6 +142,9 @@ def _get_tool_definitions(
         ("OracleGlobeTool", dict(chat_manager=chat_manager, event_queue=event_queue)),
         # New Chat
         ("NewChatTool", dict(chat_manager=chat_manager)),
+        # Live task progress checklist (Antigravity-style step chunking)
+        ("UpdateStepsTool", dict(chat_manager=chat_manager)),
+        ("DispatchWorkstreamsTool", dict(chat_manager=chat_manager)),
         # Open Page (web UI navigation)
         ("OpenPageTool", dict(chat_manager=chat_manager)),
         # Select / open a thread in the web UI sidebar (2026-10-22 selthread)
@@ -555,6 +558,8 @@ TOOL_REGISTRY = {
     "PushSkillTool":          ("skills.push_skill", "PushSkillTool"),
     # chat/
     "NewChatTool":             ("chat.new_chat", "NewChatTool"),
+    "UpdateStepsTool":         ("chat.update_steps", "UpdateStepsTool"),
+    "DispatchWorkstreamsTool": ("chat.dispatch_workstreams", "DispatchWorkstreamsTool"),
     "ClearChatTool":           ("chat.clear_chat", "ClearChatTool"),
     "OracleGlobeTool":         ("chat.oracle_globe", "OracleGlobeTool"),
     "OpenPageTool":            ("chat.open_page", "OpenPageTool"),
@@ -728,6 +733,8 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "PushSkillTool": "Push a skill to a project's CLI (pi default). Copies SKILL.md to .pi/skills/. Pass instructions with the user's how-to-use wording (USER_INTENT.md); ask one question if they have not said how they want to use it. Same flow as Skills UI push.",
     # chat/
     "NewChatTool": "Start a new conversation, new chat, or fresh chat session.",
+    "UpdateStepsTool": "Create or update the live step-by-step progress checklist for multi-step work in the active chat or thread.",
+    "DispatchWorkstreamsTool": "Split a large multi-part request into 2 to 6 parallel Development threads and track every workstream live in the parent checklist.",
     "ClearChatTool": "Clear, wipe, or delete all messages from the current chat conversation.",
     "OracleGlobeTool": "Control the Oracle globe overlay appearance, animations, and visual state on the desktop.",
     "OpenPageTool": "Open a specific page in the DecisionsAI app: chat, settings, preferences, actions, skills, projects, workflows, docs, activity log, audio, models, skins, or about. For the generic ticket board page only. To open a specific local/Jira/Trello board, use create_ticket action=open_board instead.",

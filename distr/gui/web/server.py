@@ -420,6 +420,7 @@ def create_app() -> FastAPI:
     # Each page has its own subdirectory: settings/, chat/, kanban/, etc.
     # Jinja2 resolves {% extends "base.html" %} from the root.
     page_templates = Jinja2Templates(directory=str(templates_dir))
+    page_templates.env.globals["static_v"] = _static_mtime_token
 
     def _compute_static_version() -> str:
         """Content token for cache-busting web assets.
@@ -471,6 +472,9 @@ def create_app() -> FastAPI:
 
         def __html__(self) -> str:
             return str(self)
+
+        def __call__(self, rel_path: str = "") -> str:
+            return _static_mtime_token(rel_path) if rel_path else str(self)
 
     page_templates.env.globals["static_v"] = _StaticVersionToken()
 
@@ -1112,12 +1116,7 @@ def create_app() -> FastAPI:
 
     @app.get("/workflows/", response_class=HTMLResponse)
     async def workflows_page(request: Request):
-        template = (
-            "workflows/workflows.html"
-            if request.query_params.get("mode") == "blueprint"
-            else "workflows/studio.html"
-        )
-        return page_templates.TemplateResponse(request, template, _template_context(request, "/workflows"))
+        return page_templates.TemplateResponse(request, "workflows/studio.html", _template_context(request, "/workflows"))
 
     @app.get("/workflows", response_class=HTMLResponse)
     async def workflows_redirect():

@@ -311,6 +311,8 @@ def register_crud_routes(router: APIRouter) -> None:
                         "development_board_ticket_title": development.get("board_ticket_title"),
                         "development_board_ticket_lane": development.get("board_ticket_lane"),
                         "development_steps": list(development.get("steps") or []) if isinstance(development.get("steps"), list) else [],
+                        "development_steps_focus": str(development.get("steps_focus") or ""),
+                        "development_steps_started_at": development.get("steps_started_at"),
                         "pinned": bool(development.get("pinned")),
                         "permission_profile": development.get("permission_profile") or {},
                         "remote_continuation": bool(development.get("remote_continuation")),
@@ -753,4 +755,37 @@ def register_crud_routes(router: APIRouter) -> None:
             raise
         except Exception as e:
             logger.error("Header stats failed: %s", e, exc_info=True)
+            raise HTTPException(status_code=500, detail="Internal server error")
+
+    @router.get("/chats/{chat_id}/steps", include_in_schema=False)
+    @router.get("/agent-conversations/{chat_id}/steps", summary="Get agent conversation steps checklist")
+    async def get_chat_steps(chat_id: int):
+        """Return the persisted live step checklist for a chat conversation."""
+        try:
+            from distr.core.turn_runtime.thread_steps import load_thread_steps_state
+
+            state = await asyncio.to_thread(load_thread_steps_state, int(chat_id))
+            return JSONResponse({"chat_id": int(chat_id), **state})
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except Exception as exc:
+            logger.error("Failed to load chat steps: %s", exc, exc_info=True)
+            raise HTTPException(status_code=500, detail="Internal server error")
+
+    @router.put("/chats/{chat_id}/steps", include_in_schema=False)
+    @router.put("/agent-conversations/{chat_id}/steps", summary="Update agent conversation steps checklist")
+    async def put_chat_steps(chat_id: int, payload: dict):
+        """Persist and broadcast the live step checklist for a chat conversation."""
+        try:
+            from distr.core.turn_runtime.thread_steps import load_thread_steps_state, save_thread_steps
+
+            raw_steps = payload.get("steps") if isinstance(payload, dict) else []
+            focus = payload.get("focus") if isinstance(payload, dict) and "focus" in payload else None
+            saved = await asyncio.to_thread(save_thread_steps, int(chat_id), raw_steps, focus=focus, broadcast=True)
+            state = await asyncio.to_thread(load_thread_steps_state, int(chat_id))
+            return JSONResponse({"chat_id": int(chat_id), "steps": saved, "focus": state.get("focus", ""), "started_at": state.get("started_at")})
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except Exception as exc:
+            logger.error("Failed to save chat steps: %s", exc, exc_info=True)
             raise HTTPException(status_code=500, detail="Internal server error")

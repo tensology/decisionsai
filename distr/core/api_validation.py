@@ -77,8 +77,8 @@ def validate_anthropic(api_key: str) -> tuple[bool, str]:
             return False, "Invalid API key"
         if e.code == 403:
             return False, (
-                "Forbidden (403): key rejected or lacks access — "
-                "confirm billing and workspace in console.anthropic.com"
+                "Forbidden (403): key rejected or lacks access. "
+                "Confirm billing and workspace in console.anthropic.com"
             )
         if e.code == 429:
             # Key is accepted; rate-limited
@@ -424,6 +424,138 @@ def validate_jev(api_key: str) -> tuple[bool, str]:
         return False, f"JevAI returned HTTP {e.code}"
     except Exception as e:
         return False, str(e)
+
+
+def validate_discord_bot(bot_token: str) -> tuple[bool, str]:
+    """Validate Discord bot token via GET /api/v10/users/@me."""
+    token = _normalize_api_key(bot_token)
+    if token.lower().startswith("bot "):
+        token = token[4:].strip()
+    if not token:
+        return False, "Discord bot token is required"
+    try:
+        req = urllib.request.Request(
+            "https://discord.com/api/v10/users/@me",
+            headers={
+                "Authorization": f"Bot {token}",
+                "User-Agent": "DecisionsAI/2.9 (+https://decisions.tensology.com)",
+                "Accept": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10) as response:
+            if response.status == 200:
+                return True, ""
+        return False, "Invalid Discord bot token"
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "Invalid Discord bot token. Paste the Bot token from Discord Developer Portal."
+        return False, f"Discord returned HTTP {e.code}"
+    except Exception as e:
+        return False, f"Could not reach Discord: {e}"
+
+
+def validate_slack_bot(bot_token: str) -> tuple[bool, str]:
+    """Validate Slack bot token via auth.test."""
+    token = _normalize_api_key(bot_token)
+    if not token:
+        return False, "Slack bot token is required"
+    try:
+        req = urllib.request.Request(
+            "https://slack.com/api/auth.test",
+            data=b"",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as response:
+            body = json.loads(response.read().decode("utf-8", errors="replace") or "{}")
+            if body.get("ok"):
+                return True, ""
+            err = str(body.get("error") or "invalid_auth")
+            if err in ("invalid_auth", "not_authed", "token_revoked", "account_inactive"):
+                return False, "Invalid or revoked Slack bot token (expected xoxb-...)."
+            return False, f"Slack auth check failed: {err}"
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "Invalid Slack bot token"
+        return False, f"Slack returned HTTP {e.code}"
+    except Exception as e:
+        return False, f"Could not reach Slack: {e}"
+
+
+def validate_clickup(api_token: str) -> tuple[bool, str]:
+    """Validate ClickUp API token via GET /api/v2/user."""
+    token = _normalize_api_key(api_token)
+    if not token:
+        return False, "ClickUp API token is required"
+    try:
+        req = urllib.request.Request(
+            "https://api.clickup.com/api/v2/user",
+            headers={
+                "Authorization": token,
+                "Accept": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10) as response:
+            if response.status == 200:
+                return True, ""
+        return False, "Invalid ClickUp API token"
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "Invalid ClickUp API token"
+        return False, f"ClickUp returned HTTP {e.code}"
+    except Exception as e:
+        return False, f"Could not reach ClickUp: {e}"
+
+
+def validate_monday(api_token: str) -> tuple[bool, str]:
+    """Validate Monday.com API token via GraphQL me query."""
+    token = _normalize_api_key(api_token)
+    if not token:
+        return False, "Monday API token is required"
+    try:
+        payload = json.dumps({"query": "{ me { id } }"}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.monday.com/v2",
+            data=payload,
+            headers={
+                "Authorization": token,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as response:
+            body = json.loads(response.read().decode("utf-8", errors="replace") or "{}")
+            if isinstance(body.get("data"), dict) and body["data"].get("me"):
+                return True, ""
+            errors = body.get("errors") or []
+            if errors:
+                msg = errors[0].get("message") if isinstance(errors[0], dict) else str(errors[0])
+                return False, f"Monday API error: {msg}"
+            return False, "Invalid Monday API token"
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "Invalid Monday API token"
+        return False, f"Monday returned HTTP {e.code}"
+    except Exception as e:
+        return False, f"Could not reach Monday: {e}"
+
+
+def validate_connector(provider: str, token: str) -> tuple[bool, str]:
+    """Validate a connector token for Discord, Slack, ClickUp, or Monday."""
+    validators = {
+        "discord": validate_discord_bot,
+        "slack": validate_slack_bot,
+        "clickup": validate_clickup,
+        "monday": validate_monday,
+    }
+    validator = validators.get((provider or "").strip().lower())
+    if not validator:
+        return False, f"Unknown connector: {provider}"
+    return validator(token)
 
 
 def validate_provider(provider: str, key: str) -> tuple[bool, str]:

@@ -224,13 +224,21 @@ def tickets_for_pages(
     library_module: Any = None,
     current: dict[str, list[str]] | None = None,
     changed: Iterable[str] | None = None,
+    selected_pages: Iterable[str] | None = None,
+    existing_titles: Iterable[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Component-level tickets for a plan given as pages.
 
-    ``pages`` is the plan as the canvas holds it (name, title, route, components).
-    This is the shape the library actually persists, so tickets come from the real
-    plan rather than a parallel model.
+    Supports scoping to ``selected_pages`` (when provided) and deduplicating
+    against ``existing_titles`` so already-built sections never produce duplicates.
     """
+    selected_set = {str(p).strip().lower() for p in (selected_pages or []) if str(p).strip()}
+    filtered_pages = [
+        r for r in (pages or [])
+        if isinstance(r, dict) and (not selected_set or str(r.get("name") or "").strip().lower() in selected_set)
+    ]
+    existing_norm = {str(t).strip().lower() for t in (existing_titles or []) if str(t).strip()}
+
     class _Node:
         __slots__ = ("page", "children")
 
@@ -259,7 +267,10 @@ def tickets_for_pages(
         def all_nodes(self) -> list[Any]:
             return self._nodes
 
-    return tickets_for_sitemap(_Sitemap(pages or []), library_module=library_module, current=current, changed=changed)
+    raw = tickets_for_sitemap(_Sitemap(filtered_pages), library_module=library_module, current=current, changed=changed)
+    if not existing_norm:
+        return raw
+    return [t for t in raw if str(t.get("title") or "").strip().lower() not in existing_norm]
 
 
 def _safe_get(library_module: Any, ref: str) -> Any:
@@ -268,6 +279,84 @@ def _safe_get(library_module: Any, ref: str) -> Any:
     except Exception:
         logger.debug("plan-tickets: library lookup failed for %r", ref, exc_info=True)
         return None
+
+
+def complexity_tier_for_ticket(ticket: dict[str, Any]) -> str:
+    """Classify a ticket for complexity-aware model routing: mechanical, standard, or polish."""
+    kind = str(ticket.get("kind") or "widget").lower()
+    comp = str(ticket.get("component") or "").lower()
+    scope = str(ticket.get("scope") or "global").lower()
+    if kind in ("base-template", "layout", "theme") or any(k in comp for k in ("hero", "shell", "nav", "polish", "design", "theme", "auth")):
+        return "polish"
+    if scope == "global" and kind == "page-template":
+        return "standard"
+    return "mechanical"
+
+
+def chunk_ticket_steps(ticket: dict[str, Any]) -> list[dict[str, str]]:
+    """Break a ticket into ordered, actionable execution chunks."""
+    page = str(ticket.get("page") or "page")
+    comp = str(ticket.get("component") or "component")
+    action = str(ticket.get("action") or "add")
+    return [
+        {"title": f"Inspect {page} route and existing markup", "status": "pending"},
+        {"title": f"{action.capitalize()} {comp} component on {page}", "status": "pending"},
+        {"title": f"Check responsive layout and theme tokens on {page}", "status": "pending"},
+        {"title": f"Verify {comp} behavior and visual render in browser", "status": "pending"},
+    ]
+
+
+def batch_tickets_non_conflicting(
+    tickets: Iterable[dict[str, Any]],
+    *,
+    batch_size: int = 3,
+) -> list[dict[str, Any]]:
+    """Group tickets into non-conflicting parallel waves of up to ``batch_size`` (default 3).
+
+    Two tickets conflict if they target the same ``page`` or both modify a shared
+    global shell/base-template component. Each ticket is enriched with
+    ``complexity_tier``, ``model_tier`` (``fast`` vs ``strong``), and ``steps``.
+    """
+    size = max(1, int(batch_size or 3))
+    remaining: list[dict[str, Any]] = []
+    for raw in tickets or []:
+        t = dict(raw)
+        tier = t.get("complexity_tier") or complexity_tier_for_ticket(t)
+        t["complexity_tier"] = tier
+        t["model_tier"] = "strong" if tier == "polish" else "fast"
+        t["steps"] = t.get("steps") or chunk_ticket_steps(t)
+        remaining.append(t)
+
+    waves: list[dict[str, Any]] = []
+    wave_num = 0
+    while remaining:
+        wave_num += 1
+        batch: list[dict[str, Any]] = []
+        used_pages: set[str] = set()
+        has_shared_shell = False
+        next_remaining: list[dict[str, Any]] = []
+        for t in remaining:
+            page = str(t.get("page") or "").strip().lower()
+            is_shell = str(t.get("kind") or "").lower() in ("base-template", "layout", "theme")
+            conflicts = (page and page in used_pages) or (is_shell and (has_shared_shell or bool(batch)))
+            if len(batch) < size and not conflicts:
+                batch.append(t)
+                if page:
+                    used_pages.add(page)
+                if is_shell:
+                    has_shared_shell = True
+            else:
+                next_remaining.append(t)
+        if not batch:
+            batch.append(next_remaining.pop(0))
+        waves.append({
+            "wave": wave_num,
+            "batch_size": len(batch),
+            "model_tiers": sorted({str(t.get("model_tier") or "fast") for t in batch}),
+            "tickets": batch,
+        })
+        remaining = next_remaining
+    return waves
 
 
 def tickets_markdown(tickets: Iterable[dict[str, Any]], *, heading: str = "Plan tickets") -> str:

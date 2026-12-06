@@ -37,7 +37,7 @@ def _view(s: dict) -> dict:
         "browser_profile": "~/.decisions/chrome-profile",
         # Global Development pref: play / terminal start opens the project's terminals view.
         # Default ON when never saved; only an explicit saved False turns it off.
-        "dev_play_opens_terminals": s.get("dev_play_opens_terminals") is not False,
+        "dev_play_opens_terminals": s.get("dev_play_opens_terminals") is True,
         "dev_play_opens_terminals_set": "dev_play_opens_terminals" in s,
     }
 

@@ -56,25 +56,32 @@
                 </dialog>
                 <dialog class="visual-plan-dialog" id="visual-plan-dialog" aria-labelledby="visual-plan-title">
                     <header class="skills-browser-head vp-header">
-                        <div>
-                            <h2 id="visual-plan-title">Visual plan</h2>
-                            <p>Sketch, annotate screenshots, manage layers, export PNG/PSD, or attach directly to the prompt.</p>
-                        </div>
+                        <h2 id="visual-plan-title">Visual plan</h2>
                         <div class="vp-header-actions">
                             <button type="button" class="vp-layers-toggle-btn" id="vp-layers-toggle" title="Toggle layers panel" aria-label="Toggle layers panel">Layers</button>
+                            <button type="button" class="vp-header-icon-btn" id="vp-expand-toggle" aria-pressed="false" title="Expand visual plan" aria-label="Expand visual plan">
+                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
+                            </button>
                             <button type="button" class="dialog-close" data-visual-plan-close aria-label="Close visual plan">&times;</button>
                         </div>
                     </header>
 
                     <div class="vp-options-bar visual-plan-toolbar" role="toolbar" aria-label="Tool properties">
+                        <span class="vp-active-tool-badge" id="vp-active-tool-badge">Brush</span>
+                        <div class="vp-brush-presets" data-vp-opt="pen" role="group" aria-label="Brush presets">
+                            <button type="button" class="vp-mini-btn vp-preset-btn" data-vp-brush-preset="pen" aria-pressed="true" title="Fine Pen (3px, 100%)">Pen</button>
+                            <button type="button" class="vp-mini-btn vp-preset-btn" data-vp-brush-preset="marker" aria-pressed="false" title="Marker (8px, 90%)">Marker</button>
+                            <button type="button" class="vp-mini-btn vp-preset-btn" data-vp-brush-preset="highlighter" aria-pressed="false" title="Highlighter (18px, 35%)">Highlight</button>
+                            <button type="button" class="vp-mini-btn vp-preset-btn" data-vp-brush-preset="soft" aria-pressed="false" title="Soft Airbrush (14px, 60%)">Soft</button>
+                        </div>
                         <label class="vp-opt-group" data-vp-opt="pen,eraser,rect,arrow,frame">
                             <span>Size</span>
                             <input type="range" id="vp-size" min="1" max="36" value="3" aria-label="Stroke size">
                             <span class="vp-opt-val" id="vp-size-val">3px</span>
                         </label>
-                        <label class="vp-opt-group" data-vp-opt="pen,rect,arrow,frame,text">
+                        <label class="vp-opt-group" data-vp-opt="pen">
                             <span>Opacity</span>
-                            <input type="range" id="vp-opacity" min="10" max="100" value="100" aria-label="Tool opacity">
+                            <input type="range" id="vp-opacity" min="10" max="100" value="100" aria-label="Brush opacity">
                             <span class="vp-opt-val" id="vp-opacity-val">100%</span>
                         </label>
                         <label class="vp-opt-group hidden" data-vp-opt="rect">
@@ -103,7 +110,7 @@
                             <span>Size</span>
                             <input type="number" id="vp-font-size" min="10" max="96" value="22" class="vp-num-input" aria-label="Font size">
                         </label>
-                        <button type="button" id="vp-font-bold" class="vp-mini-btn hidden" data-vp-opt="text" aria-pressed="false" title="Bold text"><strong>B</strong></button>
+                        <button type="button" id="vp-font-bold" class="vp-mini-btn vp-bold-btn hidden" data-vp-opt="text" aria-pressed="false" title="Toggle bold text">Bold</button>
 
                         <span class="visual-plan-sep" aria-hidden="true"></span>
                         <label class="vp-opt-group" data-vp-opt="all">
@@ -220,8 +227,36 @@
                                 <span id="vp-layer-opacity-val">100%</span>
                             </label>
                             <div class="vp-layers-list" id="vp-layers-list"></div>
-                            <div class="vp-layers-hint">Tip: Paste screenshots with Cmd+V. Double-click a layer to rename.</div>
+                            <div class="vp-fx-panel hidden" id="vp-fx-panel" aria-label="Layer effects">
+                                <div class="vp-fx-head">
+                                    <span>Layer effects</span>
+                                    <button type="button" id="vp-fx-close" class="vp-fx-close" aria-label="Close effects">&times;</button>
+                                </div>
+                                <div class="vp-fx-row">
+                                    <label class="vp-fx-check"><input type="checkbox" id="vp-fx-shadow"><span>Shadow</span></label>
+                                    <input type="range" id="vp-fx-shadow-blur" min="2" max="32" value="12" aria-label="Shadow blur">
+                                    <input type="color" id="vp-fx-shadow-color" value="#000000" aria-label="Shadow color">
+                                </div>
+                                <div class="vp-fx-row">
+                                    <label class="vp-fx-check"><input type="checkbox" id="vp-fx-glow"><span>Glow</span></label>
+                                    <input type="range" id="vp-fx-glow-blur" min="4" max="36" value="14" aria-label="Glow size">
+                                    <input type="color" id="vp-fx-glow-color" value="#f97316" aria-label="Glow color">
+                                </div>
+                                <div class="vp-fx-row">
+                                    <label class="vp-fx-check"><input type="checkbox" id="vp-fx-stroke"><span>Stroke</span></label>
+                                    <input type="range" id="vp-fx-stroke-w" min="1" max="12" value="3" aria-label="Stroke width">
+                                    <input type="color" id="vp-fx-stroke-color" value="#ffffff" aria-label="Stroke color">
+                                </div>
+                            </div>
                         </aside>
+                        <div class="vp-context-menu hidden" id="vp-layer-context-menu" role="menu" aria-label="Layer actions">
+                            <button type="button" role="menuitem" data-vp-ctx="rename">Rename</button>
+                            <button type="button" role="menuitem" data-vp-ctx="duplicate">Duplicate</button>
+                            <button type="button" role="menuitem" data-vp-ctx="fx">Effects (Shadow, Glow, Stroke)</button>
+                            <button type="button" role="menuitem" data-vp-ctx="lock">Lock / Unlock</button>
+                            <div class="vp-ctx-sep" role="separator"></div>
+                            <button type="button" role="menuitem" class="danger" data-vp-ctx="delete">Delete</button>
+                        </div>
                     </div>
 
                     <footer class="visual-plan-footer">

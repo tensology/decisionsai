@@ -1175,6 +1175,11 @@ def _ensure_tensology_kanban_ticket(
             mirrored.linked_project_id = int(project["id"])
             mirrored.title = str(ticket.get("title") or mirrored.title)
             mirrored.description = str(ticket.get("description") or mirrored.description or "")
+        from distr.core.work_intake.service import record_ui_ticket_request
+        record_ui_ticket_request(
+            mirrored,
+            "tensology:proposal_approved" if proposal_id is not None else "tensology:ticket_push",
+        )
         for attachment in _tensology_thread_files(ticket):
             record = db.query(KanbanTicketFile).filter_by(ticket_id=mirrored.id, file_path=attachment['path']).first()
             if record is None:

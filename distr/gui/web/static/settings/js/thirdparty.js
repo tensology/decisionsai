@@ -115,7 +115,7 @@ const PROVIDERS = [
         docsLabel: 'build.nvidia.com',
         docsUrl: 'https://build.nvidia.com/models',
         helper: 'Generate a public API key in build.nvidia.com if you want NVIDIA-hosted model routing.',
-        infoHtml: 'Get your free API key at <a href="https://build.nvidia.com/models" target="_blank" rel="noopener">build.nvidia.com</a> → avatar → API Keys → Generate API Key (enable Public API Endpoints). Enable the checkbox, paste the key, click Validate (saves automatically).',
+        infoHtml: 'Get your free API key at <a href="https://build.nvidia.com/models" target="_blank" rel="noopener">build.nvidia.com</a> → avatar → API Keys → Generate API Key (enable Public API Endpoints). Enable the switch, paste the key, click Validate, then Save.',
         color: 'from-lime-400/25 to-green-500/10',
         iconPath: '/assets/img/providers/nvidia.ico'
     },
@@ -165,7 +165,7 @@ const PROVIDERS = [
         docsLabel: 'Pixazo',
         docsUrl: 'https://pixazo.ai',
         helper: 'Use Pixazo for custom media generation and provider-backed visual workflows.',
-        infoHtml: 'Get your API key at <a href="https://api-console.pixazo.ai/api_keys" target="_blank" rel="noopener">api-console.pixazo.ai</a> — one key for image, video, and audio models. Browse models at <a href="https://www.pixazo.ai/models" target="_blank" rel="noopener">pixazo.ai/models</a>. Validate saves automatically.',
+        infoHtml: 'Get your API key at <a href="https://api-console.pixazo.ai/api_keys" target="_blank" rel="noopener">api-console.pixazo.ai</a> (one key for image, video, and audio models). Browse models at <a href="https://www.pixazo.ai/models" target="_blank" rel="noopener">pixazo.ai/models</a>. Enable the switch, paste the key, click Validate, then Save.',
         color: 'from-rose-400/25 to-orange-400/10',
         iconPath: '/assets/img/providers/pixazo.png'
     },
@@ -494,6 +494,13 @@ function renderThirdPartyProviderList() {
     const listEl = document.getElementById('thirdparty_provider_grid');
     if (!listEl) return;
     listEl.innerHTML = PROVIDERS.map(function (provider) {
+        const draft = thirdPartyProviderDraft(provider.id);
+        const statusLabel = draft.enabled
+            ? (draft.hasStoredKey ? 'Enabled' : 'Key needed')
+            : (draft.hasStoredKey ? 'Saved (off)' : 'Not configured');
+        const statusTone = draft.enabled
+            ? (draft.hasStoredKey ? 'text-emerald-300' : 'text-amber-300')
+            : 'text-[#9ca3af]';
         return '' +
             '<div data-provider-id="' + escapeThirdPartyHtml(provider.id) + '" class="relative w-full h-full text-center rounded-xl border p-6 transition-colors cursor-pointer ' + thirdPartyCardStateClasses(provider.id) + '" role="button" tabindex="0" onclick="selectThirdPartyProvider(\'' + escapeThirdPartyHtml(provider.id) + '\')" ondblclick="openThirdPartyProvider(\'' + escapeThirdPartyHtml(provider.id) + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();selectThirdPartyProvider(\'' + escapeThirdPartyHtml(provider.id) + '\');}">' +
                 '<span role="button" tabindex="0" class="absolute top-3 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-[#565869] bg-[#0d1117] text-[#ececf1] shadow-sm transition-colors hover:border-[#f97316] hover:text-white" aria-label="Edit ' + escapeThirdPartyHtml(provider.name) + '" onclick="event.stopPropagation(); openThirdPartyProvider(\'' + escapeThirdPartyHtml(provider.id) + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();event.stopPropagation();openThirdPartyProvider(\'' + escapeThirdPartyHtml(provider.id) + '\');}">' +
@@ -503,10 +510,11 @@ function renderThirdPartyProviderList() {
                         '<path d="M13.5 6.5 17.5 10.5"></path>' +
                     '</svg>' +
                 '</span>' +
-                '<div class="flex h-full flex-col items-center justify-center gap-5">' +
+                '<div class="flex h-full flex-col items-center justify-center gap-4">' +
                     '<div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-white/95 p-2 shadow-sm">' + thirdPartyIconSvg(provider, 'h-10 w-10') + '</div>' +
-                    '<div class="min-w-0 pt-1">' +
+                    '<div class="min-w-0 pt-1 space-y-1">' +
                         '<div class="text-base font-semibold leading-5 text-white break-words text-center">' + escapeThirdPartyHtml(provider.name) + '</div>' +
+                        '<div class="text-xs leading-4 ' + statusTone + '">' + escapeThirdPartyHtml(statusLabel) + '</div>' +
                     '</div>' +
                 '</div>' +
             '</div>';
@@ -520,32 +528,52 @@ function renderThirdPartyProviderDetail() {
     const draft = thirdPartyProviderDraft(provider.id);
     const checked = draft.enabled ? 'checked' : '';
     const inputDisabled = draft.enabled ? '' : 'disabled';
-    const validateDisabled = draft.enabled ? '' : 'disabled';
+    const isValidating = validationStates[provider.id] === 'validating';
+    const validateDisabled = (!draft.enabled || isValidating) ? 'disabled' : '';
     const placeholder = draft.hasStoredKey ? 'Saved key - paste a new key to replace' : ('Enter ' + provider.name + ' API key');
     const switchClass = draft.enabled ? 'thirdparty-status-switch is-on' : 'thirdparty-status-switch';
     const switchState = draft.enabled ? 'true' : 'false';
     const switchLabel = draft.enabled ? 'Enabled' : 'Disabled';
     const infoHtml = thirdPartyInfoHtml(provider);
+    const indicatorMeta = thirdPartyIndicatorMeta(provider.id);
+    const indicatorTooltip = validationStates[provider.id + ':tooltip'] || '';
+    const showStatusRow = !!validationStates[provider.id] || !draft.enabled;
 
     detailEl.innerHTML = '' +
-        '<div class="space-y-6 px-1">' +
+        '<div class="space-y-5 px-1">' +
             '<div class="api-key-info" style="margin-top:0">' + infoHtml + '</div>' +
-            '<div class="flex items-center gap-3 flex-wrap">' +
-                '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_enabled_switch" class="' + switchClass + '" role="switch" aria-checked="' + switchState + '" aria-label="' + switchLabel + '">' +
-                    '<span class="thirdparty-status-switch-track" aria-hidden="true"><span class="thirdparty-status-switch-knob"></span></span>' +
-                '</button>' +
-                '<input type="checkbox" id="' + escapeThirdPartyHtml(provider.id) + '_enabled" class="hidden" ' + checked + '>' +
-                '<div class="relative flex-1 min-w-[18rem]">' +
-                    '<input type="password" id="' + escapeThirdPartyHtml(provider.id) + '_key" value="' + escapeThirdPartyHtml(draft.key || '') + '" placeholder="' + escapeThirdPartyHtml(placeholder) + '" ' + inputDisabled + ' class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-4 py-2 pr-10 text-white focus:outline-none focus:border-[#f97316] transition-colors hover:border-[#7a7c8c] disabled:opacity-50">' +
-                        '<button type="button" class="toggle-password-btn" onclick="togglePasswordVisibility(\'' + escapeThirdPartyHtml(provider.id) + '_key\')" title="Show password">' +
+            '<div class="space-y-2">' +
+                '<div class="flex items-center justify-between gap-3">' +
+                    '<label for="' + escapeThirdPartyHtml(provider.id) + '_key" class="text-sm font-medium text-[#ececf1]">' + escapeThirdPartyHtml(provider.name) + ' API key</label>' +
+                    '<span class="inline-flex items-center gap-2 text-xs ' + (draft.enabled ? 'text-emerald-300' : 'text-[#9ca3af]') + '">' +
+                        '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_enabled_switch" class="' + switchClass + '" role="switch" aria-checked="' + switchState + '" aria-label="' + switchLabel + '">' +
+                            '<span class="thirdparty-status-switch-track" aria-hidden="true"><span class="thirdparty-status-switch-knob"></span></span>' +
+                        '</button>' +
+                        '<span>' + switchLabel + '</span>' +
+                    '</span>' +
+                    '<input type="checkbox" id="' + escapeThirdPartyHtml(provider.id) + '_enabled" class="hidden" ' + checked + '>' +
+                '</div>' +
+                '<div class="flex flex-col sm:flex-row sm:items-center gap-3">' +
+                    '<div class="relative w-full sm:flex-1">' +
+                        '<input type="password" id="' + escapeThirdPartyHtml(provider.id) + '_key" value="' + escapeThirdPartyHtml(draft.key || '') + '" placeholder="' + escapeThirdPartyHtml(placeholder) + '" ' + inputDisabled + ' autocomplete="off" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-4 py-2 pr-10 text-white focus:outline-none focus:border-[#f97316] transition-colors hover:border-[#7a7c8c] disabled:opacity-50">' +
+                        '<button type="button" class="toggle-password-btn" onclick="togglePasswordVisibility(\'' + escapeThirdPartyHtml(provider.id) + '_key\')" aria-label="Show or hide API key" title="Show or hide API key">' +
                             '<svg class="eye-icon eye-closed" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>' +
                             '<svg class="eye-icon eye-open hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>' +
                         '</button>' +
+                    '</div>' +
+                    '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_validate" class="w-full sm:w-auto px-4 py-2 rounded-md border border-white/15 bg-[#10183f] text-[#ececf1] hover:bg-white/10 transition-colors disabled:opacity-50 whitespace-nowrap" ' + validateDisabled + '>' + (isValidating ? 'Validating...' : 'Validate') + '</button>' +
                 '</div>' +
-                '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_validate" class="px-4 py-2 rounded-md border border-white/15 bg-[#10183f] text-[#ececf1] hover:bg-white/10 transition-colors disabled:opacity-50 whitespace-nowrap" ' + validateDisabled + '>' + (provider.skipValidate ? 'Validate' : 'Validate') + '</button>' +
+                (showStatusRow
+                    ? '<div id="' + escapeThirdPartyHtml(provider.id) + '_validation_status" class="flex items-center gap-2 flex-wrap pt-1" role="status" aria-live="polite">' +
+                        (validationStates[provider.id]
+                            ? '<span class="inline-flex items-center px-2 py-0.5 rounded border text-xs font-medium ' + indicatorMeta.classes + '">' + escapeThirdPartyHtml(indicatorMeta.text) + '</span>' +
+                              (indicatorTooltip ? '<span class="text-xs ' + (validationStates[provider.id] === 'invalid' ? 'text-red-300' : 'text-[#9ca3af]') + '">' + escapeThirdPartyHtml(indicatorTooltip) + '</span>' : '')
+                            : '<span class="text-xs text-[#9ca3af]">Enable the switch above to enter or update this API key.</span>') +
+                      '</div>'
+                    : '') +
             '</div>' +
             '<div class="text-center pt-2">' +
-                '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_save" class="inline-flex items-center justify-center px-5 py-2 rounded-md bg-[#f97316] hover:bg-[#ea580c] text-white font-medium transition-colors">Save</button>' +
+                '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_save" class="inline-flex items-center justify-center px-5 py-2 rounded-md bg-[#f97316] hover:bg-[#ea580c] text-white font-medium transition-colors disabled:opacity-50">Save</button>' +
             '</div>' +
         '</div>';
 
@@ -634,11 +662,14 @@ function selectThirdPartyConnectProvider(providerId) {
 function openThirdPartyConnectProvider(providerId) {
     selectedThirdPartyConnectProviderId = providerId;
     thirdPartyConnectDetailOpen = true;
+    const prevSnapshot = JSON.stringify(thirdPartyConnectStatusCache || {});
+    renderThirdPartyScreen();
     loadThirdPartyConnectStatus(false).then(function () {
         if (
             activeThirdPartySubtab === 'connect' &&
             thirdPartyConnectDetailOpen &&
-            selectedThirdPartyConnectProviderId === providerId
+            selectedThirdPartyConnectProviderId === providerId &&
+            JSON.stringify(thirdPartyConnectStatusCache || {}) !== prevSnapshot
         ) {
             renderThirdPartyScreen();
         }
@@ -648,6 +679,7 @@ function openThirdPartyConnectProvider(providerId) {
 function closeThirdPartyConnectProvider() {
     resetThirdPartyTelegramPolling();
     resetThirdPartyWhatsAppPolling();
+    resetThirdPartyMobilePolling();
     thirdPartyConnectDetailOpen = false;
     renderThirdPartyScreen();
 }
@@ -749,6 +781,10 @@ function renderThirdPartyConnectList() {
     const listEl = document.getElementById('thirdparty_connect_grid');
     if (!listEl) return;
     listEl.innerHTML = CONNECT_PROVIDERS.map(function (provider) {
+        const isConnected = thirdPartyConnectIsConnected(provider.id);
+        const needsReconnect = provider.id === 'google' && !!(thirdPartyConnectStatusCache || {}).google_error;
+        const statusLabel = needsReconnect ? 'Needs reconnect' : (isConnected ? 'Connected' : 'Not connected');
+        const statusTone = needsReconnect ? 'text-amber-300' : (isConnected ? 'text-emerald-300' : 'text-[#9ca3af]');
         return '' +
             '<div class="relative w-full h-full text-center rounded-xl border p-6 transition-colors cursor-pointer ' + thirdPartyConnectCardStateClasses(provider.id) + '" role="button" tabindex="0" onclick="selectThirdPartyConnectProvider(\'' + escapeThirdPartyHtml(provider.id) + '\')" ondblclick="openThirdPartyConnectProvider(\'' + escapeThirdPartyHtml(provider.id) + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();selectThirdPartyConnectProvider(\'' + escapeThirdPartyHtml(provider.id) + '\');}">' +
                 '<span role="button" tabindex="0" class="absolute top-3 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-[#565869] bg-[#0d1117] text-[#ececf1] shadow-sm transition-colors hover:border-[#f97316] hover:text-white" aria-label="Edit ' + escapeThirdPartyHtml(provider.name) + '" onclick="event.stopPropagation(); openThirdPartyConnectProvider(\'' + escapeThirdPartyHtml(provider.id) + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();event.stopPropagation();openThirdPartyConnectProvider(\'' + escapeThirdPartyHtml(provider.id) + '\');}">' +
@@ -760,8 +796,9 @@ function renderThirdPartyConnectList() {
                 '</span>' +
                 '<div class="flex h-full flex-col items-center justify-center gap-4">' +
                     '<div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-white/95 p-2 shadow-sm">' + thirdPartyIconSvg(provider, 'h-10 w-10') + '</div>' +
-                    '<div class="min-w-0">' +
+                    '<div class="min-w-0 space-y-1">' +
                         '<div class="text-base font-semibold leading-5 text-white break-words text-center">' + escapeThirdPartyHtml(provider.name) + '</div>' +
+                        '<div class="text-xs leading-4 ' + statusTone + '">' + escapeThirdPartyHtml(statusLabel) + '</div>' +
                     '</div>' +
                 '</div>' +
             '</div>';
@@ -786,18 +823,36 @@ function applyThirdPartyConnectDeepLink() {
     }
 }
 
+function thirdPartyPasswordFieldHtml(inputId, label, placeholder, extraClasses) {
+    return '' +
+        '<div>' +
+            '<label for="' + escapeThirdPartyHtml(inputId) + '" class="block text-xs font-medium text-[#9ca3af] mb-1">' + escapeThirdPartyHtml(label) + '</label>' +
+            '<div class="relative">' +
+                '<input type="password" id="' + escapeThirdPartyHtml(inputId) + '" placeholder="' + escapeThirdPartyHtml(placeholder) + '" autocomplete="off" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 pr-10 text-white text-sm focus:outline-none focus:border-[#f97316] ' + (extraClasses || '') + '">' +
+                '<button type="button" class="toggle-password-btn" onclick="togglePasswordVisibility(\'' + escapeThirdPartyHtml(inputId) + '\')" aria-label="Show or hide ' + escapeThirdPartyHtml(label) + '" title="Show or hide ' + escapeThirdPartyHtml(label) + '">' +
+                    '<svg class="eye-icon eye-closed" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>' +
+                    '<svg class="eye-icon eye-open hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>' +
+                '</button>' +
+            '</div>' +
+        '</div>';
+}
+
 function thirdPartyConnectDetailMarkup(provider) {
     if (!provider) return '';
     if (provider.id === 'google') {
-        var googleError = String((thirdPartyConnectStatusCache || {}).google_error || '').trim();
+        var status = thirdPartyConnectStatusCache || {};
+        var googleError = String(status.google_error || '').trim();
+        var hasOAuthConfig = status.google_oauth_configured !== false;
         return '' +
             '<div class="space-y-6 px-1">' +
-                thirdPartyConnectInfoHtml('Use Google OAuth to connect your Google Workspace account for Gmail, Calendar, Drive, Docs, and Sheets access.') +
+                thirdPartyConnectInfoHtml('Use Google OAuth to connect your Google Workspace account for Gmail, Calendar, Drive, Docs, Sheets, and Slides access.') +
                 '<div class="rounded-xl border border-[#565869] bg-[#0d1117] p-5 space-y-4">' +
                     '<p class="text-sm ' + (thirdPartyConnectIsConnected('google') ? 'text-green-300' : 'text-gray-400') + '">Status: ' + escapeThirdPartyHtml(thirdPartyConnectStatusText('google')) + '</p>' +
+                    (!hasOAuthConfig ? '<p class="text-xs text-amber-300">First-time setup: click Connect to upload your Google OAuth client secret JSON.</p>' : '') +
                     (googleError ? '<p class="text-xs text-amber-300">' + escapeThirdPartyHtml(googleError) + '</p>' : '') +
                     '<div class="flex flex-wrap gap-3">' +
                         '<button type="button" id="thirdparty_connect_google_action" class="' + thirdPartyConnectActionButtonClasses() + '">' + (thirdPartyConnectIsConnected('google') ? 'Reconnect' : 'Connect') + '</button>' +
+                        '<button type="button" id="thirdparty_connect_google_config" class="' + thirdPartyConnectActionButtonClasses('secondary') + '">' + (hasOAuthConfig ? 'Replace OAuth JSON' : 'Upload OAuth JSON') + '</button>' +
                         (thirdPartyConnectIsConnected('google') ? '<button type="button" id="thirdparty_connect_google_disconnect" class="' + thirdPartyConnectActionButtonClasses('danger') + '">Disconnect</button>' : '') +
                     '</div>' +
                 '</div>' +
@@ -806,11 +861,11 @@ function thirdPartyConnectDetailMarkup(provider) {
     if (provider.id === 'telegram') {
         return '' +
             '<div class="space-y-6 px-1">' +
-                thirdPartyConnectInfoHtml('Scan the Telegram QR code with Telegram. Settings → Devices → Link Desktop Device.') +
+                thirdPartyConnectInfoHtml('Click Connect, then scan the QR code with your phone camera (or click Open in Telegram) and tap Start in the bot chat.') +
                 '<div class="rounded-xl border border-[#565869] bg-[#0d1117] p-5 space-y-4">' +
-                    '<p id="thirdparty_telegram_status" class="text-sm text-gray-400 text-center">' + escapeThirdPartyHtml(thirdPartyConnectIsConnected('telegram') ? 'Telegram is connected.' : 'Telegram is not connected yet.') + '</p>' +
+                    '<p id="thirdparty_telegram_status" class="text-sm text-gray-400 text-center" role="status" aria-live="polite">' + escapeThirdPartyHtml(thirdPartyConnectIsConnected('telegram') ? 'Telegram is connected.' : 'Telegram is not connected yet.') + '</p>' +
                     '<div id="thirdparty_telegram_qr_container" class="flex justify-center bg-white rounded-lg p-4 min-h-[220px] items-center"><p class="text-[#565869]">Choose Connect to request a QR code.</p></div>' +
-                    '<a id="thirdparty_telegram_link" href="#" target="_blank" rel="noopener" class="hidden text-center text-[#0088cc] text-sm block">Open in Telegram</a>' +
+                    '<a id="thirdparty_telegram_link" href="#" target="_blank" rel="noopener" class="hidden text-center text-[#0088cc] text-sm block underline">Open in Telegram</a>' +
                     '<div class="flex flex-wrap justify-center gap-3">' +
                         '<button type="button" id="thirdparty_telegram_action" class="' + thirdPartyConnectActionButtonClasses() + '">' + (thirdPartyConnectIsConnected('telegram') ? 'Refresh QR' : 'Connect') + '</button>' +
                         (thirdPartyConnectIsConnected('telegram') ? '<button type="button" id="thirdparty_telegram_disconnect" class="' + thirdPartyConnectActionButtonClasses('danger') + '">Disconnect</button>' : '') +
@@ -821,9 +876,9 @@ function thirdPartyConnectDetailMarkup(provider) {
     if (provider.id === 'whatsapp') {
         return '' +
             '<div class="space-y-6 px-1">' +
-                thirdPartyConnectInfoHtml('Scan the WhatsApp QR code with WhatsApp. Settings → Linked Devices → Link a Device.') +
+                thirdPartyConnectInfoHtml('Scan the WhatsApp QR code with WhatsApp on your phone: Settings &rarr; Linked Devices &rarr; Link a Device.') +
                 '<div class="rounded-xl border border-[#565869] bg-[#0d1117] p-5 space-y-4">' +
-                    '<p id="thirdparty_whatsapp_status" class="text-sm text-gray-400 text-center">Loading WhatsApp connection state…</p>' +
+                    '<p id="thirdparty_whatsapp_status" class="text-sm text-gray-400 text-center" role="status" aria-live="polite">Loading WhatsApp connection state…</p>' +
                     '<div id="thirdparty_whatsapp_qr_container" class="flex justify-center bg-white rounded-lg p-4 min-h-[220px] items-center"><p class="text-[#565869]">Loading QR code…</p></div>' +
                     '<p id="thirdparty_whatsapp_phone_info" class="hidden text-sm text-[#ececf1] text-center"></p>' +
                     '<div class="flex flex-wrap justify-center gap-3">' +
@@ -836,9 +891,9 @@ function thirdPartyConnectDetailMarkup(provider) {
     if (provider.id === 'mobile') {
         return '' +
             '<div class="space-y-6 px-1">' +
-                thirdPartyConnectInfoHtml('Open the DecisionsAI iPhone app and scan this QR. The link stays until the phone is idle for 14 days.') +
+                thirdPartyConnectInfoHtml('Open the DecisionsAI iPhone app and scan this QR code. The link stays active until the phone is idle for 14 days.') +
                 '<div class="rounded-xl border border-[#565869] bg-[#0d1117] p-5 space-y-4">' +
-                    '<p id="thirdparty_mobile_status" class="text-sm text-gray-400 text-center">' + escapeThirdPartyHtml(thirdPartyConnectIsConnected('mobile') ? 'Mobile App is connected.' : 'Mobile App is not connected yet.') + '</p>' +
+                    '<p id="thirdparty_mobile_status" class="text-sm text-gray-400 text-center" role="status" aria-live="polite">' + escapeThirdPartyHtml(thirdPartyConnectIsConnected('mobile') ? 'Mobile App is connected.' : 'Mobile App is not connected yet.') + '</p>' +
                     '<div id="thirdparty_mobile_qr_container" class="flex justify-center bg-white rounded-lg p-4 min-h-[220px] items-center"><p class="text-[#565869]">Choose Connect to request a QR code.</p></div>' +
                     '<div class="flex flex-wrap justify-center gap-3">' +
                         '<button type="button" id="thirdparty_mobile_action" class="' + thirdPartyConnectActionButtonClasses() + '">' + (thirdPartyConnectIsConnected('mobile') ? 'Refresh QR' : 'Connect') + '</button>' +
@@ -850,17 +905,17 @@ function thirdPartyConnectDetailMarkup(provider) {
     if (provider.id === 'jira') {
         return '' +
             '<div class="space-y-6 px-1">' +
-                thirdPartyConnectInfoHtml('Add and manage Jira accounts here. Each saved account is validated before it becomes available.') +
+                thirdPartyConnectInfoHtml('Add and manage Jira accounts here. Create an API token at <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener">id.atlassian.com</a> &rarr; Security &rarr; API tokens.') +
                 '<div class="rounded-xl border border-[#565869] bg-[#0d1117] p-5 space-y-5">' +
                     '<div id="thirdparty_jira_accounts" class="text-sm text-[#ececf1]">Loading accounts…</div>' +
                     '<div class="border-t border-white/10 pt-5 space-y-3">' +
                         '<div class="flex items-center justify-between gap-3"><h3 id="thirdparty_jira_form_title" class="text-sm font-semibold text-white">Add Jira Account</h3><button type="button" id="thirdparty_jira_reset" class="' + thirdPartyConnectActionButtonClasses('secondary') + '">New</button></div>' +
-                        '<input type="text" id="thirdparty_jira_account_name" placeholder="Account name" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' +
-                        '<input type="text" id="thirdparty_jira_server_url" placeholder="https://your-domain.atlassian.net" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' +
-                        '<input type="text" id="thirdparty_jira_email" placeholder="your.email@example.com" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' +
-                        '<input type="password" id="thirdparty_jira_api_token" placeholder="API token" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' +
-                        '<p id="thirdparty_jira_form_status" class="text-sm min-h-[1.25rem] text-gray-400"></p>' +
-                        '<div class="flex flex-wrap justify-center gap-3"><button type="button" id="thirdparty_jira_save" class="' + thirdPartyConnectActionButtonClasses() + '">Validate & Save</button></div>' +
+                        '<div><label for="thirdparty_jira_account_name" class="block text-xs font-medium text-[#9ca3af] mb-1">Account name</label><input type="text" id="thirdparty_jira_account_name" placeholder="e.g. Work Jira" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm focus:outline-none focus:border-[#f97316]"></div>' +
+                        '<div><label for="thirdparty_jira_server_url" class="block text-xs font-medium text-[#9ca3af] mb-1">Server URL</label><input type="url" id="thirdparty_jira_server_url" placeholder="https://your-domain.atlassian.net" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm focus:outline-none focus:border-[#f97316]"></div>' +
+                        '<div><label for="thirdparty_jira_email" class="block text-xs font-medium text-[#9ca3af] mb-1">Atlassian email</label><input type="email" id="thirdparty_jira_email" placeholder="your.email@example.com" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm focus:outline-none focus:border-[#f97316]"></div>' +
+                        thirdPartyPasswordFieldHtml('thirdparty_jira_api_token', 'API token', 'Paste your Jira API token') +
+                        '<p id="thirdparty_jira_form_status" class="text-sm min-h-[1.25rem] text-gray-400" role="status" aria-live="polite"></p>' +
+                        '<div class="flex flex-wrap justify-center gap-3"><button type="button" id="thirdparty_jira_save" class="' + thirdPartyConnectActionButtonClasses() + ' disabled:opacity-50">Validate & Save</button></div>' +
                     '</div>' +
                 '</div>' +
             '</div>';
@@ -868,19 +923,28 @@ function thirdPartyConnectDetailMarkup(provider) {
     if (provider.id === 'trello') {
         return '' +
             '<div class="space-y-6 px-1">' +
-                thirdPartyConnectInfoHtml('Add and manage Trello accounts here. Generate the token from Trello, then validate and save it.') +
+                thirdPartyConnectInfoHtml('Get your Trello API key from <a href="https://trello.com/power-ups/admin" target="_blank" rel="noopener">Trello Power-Up Admin</a>, click Generate Token, then validate and save.') +
                 '<div class="rounded-xl border border-[#565869] bg-[#0d1117] p-5 space-y-5">' +
                     '<div id="thirdparty_trello_accounts" class="text-sm text-[#ececf1]">Loading accounts…</div>' +
                     '<div class="border-t border-white/10 pt-5 space-y-3">' +
                         '<div class="flex items-center justify-between gap-3"><h3 id="thirdparty_trello_form_title" class="text-sm font-semibold text-white">Add Trello Account</h3><button type="button" id="thirdparty_trello_reset" class="' + thirdPartyConnectActionButtonClasses('secondary') + '">New</button></div>' +
-                        '<input type="text" id="thirdparty_trello_account_name" placeholder="Account name" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' +
-                        '<input type="text" id="thirdparty_trello_api_key" placeholder="API key" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' +
-                        '<div class="flex flex-wrap gap-3">' +
-                            '<input type="password" id="thirdparty_trello_api_token" placeholder="API token" class="min-w-[16rem] flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' +
-                            '<button type="button" id="thirdparty_trello_generate" class="' + thirdPartyConnectActionButtonClasses('secondary') + '">Generate Token</button>' +
+                        '<div><label for="thirdparty_trello_account_name" class="block text-xs font-medium text-[#9ca3af] mb-1">Account name</label><input type="text" id="thirdparty_trello_account_name" placeholder="e.g. Work Trello" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm focus:outline-none focus:border-[#f97316]"></div>' +
+                        '<div><label for="thirdparty_trello_api_key" class="block text-xs font-medium text-[#9ca3af] mb-1">API key</label><input type="text" id="thirdparty_trello_api_key" placeholder="Paste your Trello API key" autocomplete="off" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm focus:outline-none focus:border-[#f97316]"></div>' +
+                        '<div>' +
+                            '<label for="thirdparty_trello_api_token" class="block text-xs font-medium text-[#9ca3af] mb-1">API token</label>' +
+                            '<div class="flex flex-wrap gap-3">' +
+                                '<div class="relative min-w-[16rem] flex-1">' +
+                                    '<input type="password" id="thirdparty_trello_api_token" placeholder="Paste token after generating" autocomplete="off" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 pr-10 text-white text-sm focus:outline-none focus:border-[#f97316]">' +
+                                    '<button type="button" class="toggle-password-btn" onclick="togglePasswordVisibility(\'thirdparty_trello_api_token\')" aria-label="Show or hide Trello API token" title="Show or hide Trello API token">' +
+                                        '<svg class="eye-icon eye-closed" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>' +
+                                        '<svg class="eye-icon eye-open hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>' +
+                                    '</button>' +
+                                '</div>' +
+                                '<button type="button" id="thirdparty_trello_generate" class="' + thirdPartyConnectActionButtonClasses('secondary') + '">Generate Token</button>' +
+                            '</div>' +
                         '</div>' +
-                        '<p id="thirdparty_trello_form_status" class="text-sm min-h-[1.25rem] text-gray-400"></p>' +
-                        '<div class="flex flex-wrap justify-center gap-3"><button type="button" id="thirdparty_trello_save" class="' + thirdPartyConnectActionButtonClasses() + '">Validate & Save</button></div>' +
+                        '<p id="thirdparty_trello_form_status" class="text-sm min-h-[1.25rem] text-gray-400" role="status" aria-live="polite"></p>' +
+                        '<div class="flex flex-wrap justify-center gap-3"><button type="button" id="thirdparty_trello_save" class="' + thirdPartyConnectActionButtonClasses() + ' disabled:opacity-50">Validate & Save</button></div>' +
                     '</div>' +
                 '</div>' +
             '</div>';
@@ -889,29 +953,34 @@ function thirdPartyConnectDetailMarkup(provider) {
     const isDiscord = provider.id === 'discord';
     const isClickUp = provider.id === 'clickup';
     const isMonday = provider.id === 'monday';
+    const showDisconnect = thirdPartyConnectorHasStoredConfig(provider.id) || thirdPartyConnectIsConnected(provider.id);
     return '' +
         '<div class="space-y-6 px-1">' +
             thirdPartyConnectInfoHtml(
                 isDiscord
-                    ? 'Save the Discord bot token here. Restart the DecisionsAI desktop app after changing the token so the bot reconnects.'
+                    ? 'Create a bot in the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a> &rarr; Bot &rarr; Reset Token, then validate and save it here. Restart the desktop app after changing the token.'
                     : isSlack
-                        ? 'Save the Slack bot token and signing secret here. Environment variables override saved values when they are set.'
+                        ? 'Get your Bot User OAuth Token (<code>xoxb-...</code>) and Signing Secret from <a href="https://api.slack.com/apps" target="_blank" rel="noopener">api.slack.com/apps</a>. Point Slack Events API Request URL to <code>/hooks/slack/events</code>.'
                         : isClickUp
-                            ? 'Save the ClickUp API token used for connected work sources and initiative workflows.'
-                            : 'Save the Monday API token used for connected boards and initiative workflows.'
+                            ? 'Generate a personal API token in <a href="https://app.clickup.com/settings/apps" target="_blank" rel="noopener">ClickUp Settings &rarr; Apps</a>, then validate and save it here.'
+                            : 'Copy your API v2 token from <a href="https://monday.com/developers/v2" target="_blank" rel="noopener">Monday.com Developers</a> (Avatar &rarr; Developers &rarr; My Access Tokens), then validate and save it here.'
             ) +
             '<div class="rounded-xl border border-[#565869] bg-[#0d1117] p-5 space-y-4">' +
                 '<p class="text-sm ' + (thirdPartyConnectIsConnected(provider.id) ? 'text-green-300' : 'text-gray-400') + '">Status: ' + escapeThirdPartyHtml(thirdPartyConnectStatusText(provider.id)) + '</p>' +
-                (isDiscord ? '<input type="password" id="thirdparty_discord_bot_token" placeholder="Discord bot token" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' : '') +
-                (isSlack ? '<div class="space-y-3"><input type="password" id="thirdparty_slack_bot_token" placeholder="Slack bot token" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm"><input type="password" id="thirdparty_slack_signing_secret" placeholder="Slack signing secret" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm"></div>' : '') +
-                (isClickUp ? '<input type="password" id="thirdparty_clickup_api_token" placeholder="ClickUp API token" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' : '') +
-                (isMonday ? '<input type="password" id="thirdparty_monday_api_token" placeholder="Monday API token" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm">' : '') +
-                '<p id="thirdparty_connector_status" class="text-sm min-h-[1.25rem] text-gray-400"></p>' +
+                (isDiscord ? thirdPartyPasswordFieldHtml('thirdparty_discord_bot_token', 'Discord bot token', 'Paste bot token from Discord Developer Portal') : '') +
+                (isSlack
+                    ? '<div class="space-y-3">' +
+                        thirdPartyPasswordFieldHtml('thirdparty_slack_bot_token', 'Slack bot token (xoxb-...)', 'Paste Bot User OAuth Token') +
+                        thirdPartyPasswordFieldHtml('thirdparty_slack_signing_secret', 'Slack signing secret', 'Paste Signing Secret for Events API verification') +
+                      '</div>'
+                    : '') +
+                (isClickUp ? thirdPartyPasswordFieldHtml('thirdparty_clickup_api_token', 'ClickUp API token', 'Paste your ClickUp API token') : '') +
+                (isMonday ? thirdPartyPasswordFieldHtml('thirdparty_monday_api_token', 'Monday API token', 'Paste your Monday API v2 token') : '') +
+                '<p id="thirdparty_connector_status" class="text-sm min-h-[1.25rem] text-gray-400" role="status" aria-live="polite"></p>' +
                 '<div class="flex flex-wrap justify-center gap-3">' +
-                    '<button type="button" id="thirdparty_connector_save" class="' + thirdPartyConnectActionButtonClasses() + '">Save</button>' +
-                    (thirdPartyConnectorHasStoredConfig(provider.id)
-                        ? '<button type="button" id="thirdparty_connector_disconnect" class="' + thirdPartyConnectActionButtonClasses('danger') + '">Disconnect</button>'
-                        : '') +
+                    '<button type="button" id="thirdparty_connector_validate" class="' + thirdPartyConnectActionButtonClasses('secondary') + ' disabled:opacity-50">Validate</button>' +
+                    '<button type="button" id="thirdparty_connector_save" class="' + thirdPartyConnectActionButtonClasses() + ' disabled:opacity-50">Save</button>' +
+                    '<button type="button" id="thirdparty_connector_disconnect" class="' + thirdPartyConnectActionButtonClasses('danger') + (showDisconnect ? '' : ' hidden') + '">Disconnect</button>' +
                 '</div>' +
             '</div>' +
         '</div>';
@@ -929,8 +998,16 @@ function bindThirdPartyConnectDetail(provider) {
     if (!provider) return;
     if (provider.id === 'google') {
         const actionBtn = document.getElementById('thirdparty_connect_google_action');
+        const configBtn = document.getElementById('thirdparty_connect_google_config');
         const disconnectBtn = document.getElementById('thirdparty_connect_google_disconnect');
         if (actionBtn) actionBtn.addEventListener('click', function () { window.connectGoogle(); });
+        if (configBtn) {
+            configBtn.addEventListener('click', function () {
+                if (typeof window.openGoogleSetupModal === 'function') {
+                    window.openGoogleSetupModal(window.location.origin, window.location.origin + '/api/advanced/google/callback');
+                }
+            });
+        }
         if (disconnectBtn) disconnectBtn.addEventListener('click', disconnectThirdPartyGoogle);
         return;
     }
@@ -990,9 +1067,16 @@ function bindThirdPartyConnectDetail(provider) {
             const input = document.getElementById('thirdparty_monday_api_token');
             if (input) input.value = draft.monday_api_token || '';
         }
+        const discBtn = document.getElementById('thirdparty_connector_disconnect');
+        if (discBtn) {
+            const hasConfig = thirdPartyConnectorHasStoredConfig(provider.id) || thirdPartyConnectIsConnected(provider.id);
+            discBtn.classList.toggle('hidden', !hasConfig);
+        }
     });
+    const validateBtn = document.getElementById('thirdparty_connector_validate');
     const saveBtn = document.getElementById('thirdparty_connector_save');
     const disconnectBtn = document.getElementById('thirdparty_connector_disconnect');
+    if (validateBtn) validateBtn.addEventListener('click', function () { validateThirdPartyConnectorInline(provider.id); });
     if (saveBtn) saveBtn.addEventListener('click', function () { saveThirdPartyConnectorInline(provider.id); });
     if (disconnectBtn) disconnectBtn.addEventListener('click', function () { disconnectThirdPartyConnectorInline(provider.id); });
 }
@@ -1036,7 +1120,7 @@ function startThirdPartyTelegramConnect() {
             qrContainer.appendChild(img);
         }
         if (statusEl) {
-            statusEl.textContent = 'Scan the QR code with your Telegram app.';
+            statusEl.textContent = 'Scan the QR code with your phone camera, or click Open in Telegram and tap Start.';
             statusEl.className = 'text-sm text-green-400 text-center';
         }
         if (data.link && linkEl) {
@@ -1051,6 +1135,14 @@ function startThirdPartyTelegramConnect() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ token: thirdPartyTelegramSession.token })
             }).then(function (response) { return response.json(); }).then(function (status) {
+                if (status.status === 'expired') {
+                    resetThirdPartyTelegramPolling();
+                    if (statusEl) {
+                        statusEl.textContent = 'QR code expired. Click Connect to generate a fresh code.';
+                        statusEl.className = 'text-sm text-amber-300 text-center';
+                    }
+                    return;
+                }
                 if (status.status !== 'connected') return;
                 resetThirdPartyTelegramPolling();
                 return fetch(settingsBase + '/api/advanced/telegram/save', {
@@ -1058,16 +1150,28 @@ function startThirdPartyTelegramConnect() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         token: thirdPartyTelegramSession.token,
-                        app_user_id: thirdPartyTelegramSession.appUserId,
+                        app_user_id: status.app_user_id || thirdPartyTelegramSession.appUserId,
                         user_id: status.user_id
                     })
-                }).then(function () {
+                }).then(function (resp) {
+                    return resp.json().catch(function () { return {}; }).then(function (saveData) {
+                        if (!resp.ok || !saveData.success) {
+                            throw new Error(saveData.error || 'Could not save Telegram connection');
+                        }
+                        if (statusEl) {
+                            statusEl.textContent = 'Telegram connected successfully.';
+                            statusEl.className = 'text-sm text-green-400 text-center';
+                        }
+                        if (qrContainer) qrContainer.innerHTML = '<p class="text-green-500 text-lg">✓ Connected</p>';
+                        loadThirdPartyConnectStatus();
+                        if (typeof window.showNotification === 'function') window.showNotification('Telegram connected', 'success');
+                    });
+                }).catch(function (err) {
                     if (statusEl) {
-                        statusEl.textContent = 'Telegram connected successfully.';
-                        statusEl.className = 'text-sm text-green-400 text-center';
+                        statusEl.textContent = (err && err.message) || 'Could not save Telegram connection.';
+                        statusEl.className = 'text-sm text-red-400 text-center';
                     }
-                    loadThirdPartyConnectStatus();
-                    if (typeof window.showNotification === 'function') window.showNotification('Telegram connected', 'success');
+                    if (typeof window.showNotification === 'function') window.showNotification((err && err.message) || 'Telegram save failed', 'error');
                 });
             }).catch(function () {});
         }, 2000);
@@ -1120,6 +1224,14 @@ function startThirdPartyMobileConnect() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ token: thirdPartyMobileSession.token })
             }).then(function (response) { return response.json(); }).then(function (status) {
+                if (status.status === 'expired') {
+                    resetThirdPartyMobilePolling();
+                    if (statusEl) {
+                        statusEl.textContent = 'QR code expired. Click Connect to generate a fresh code.';
+                        statusEl.className = 'text-sm text-amber-300 text-center';
+                    }
+                    return;
+                }
                 if (status.status !== 'connected') return;
                 resetThirdPartyMobilePolling();
                 const conn = status.connection || {};
@@ -1130,14 +1242,24 @@ function startThirdPartyMobileConnect() {
                         app_user_id: thirdPartyMobileSession.appUserId,
                         device_name: conn.device_name || ''
                     })
-                }).then(function () {
+                }).then(function (resp) {
+                    return resp.json().catch(function () { return {}; }).then(function (saveData) {
+                        if (!resp.ok || !saveData.success) {
+                            throw new Error(saveData.error || 'Could not save Mobile App connection');
+                        }
+                        if (statusEl) {
+                            statusEl.textContent = 'Mobile App connected.';
+                            statusEl.className = 'text-sm text-green-400 text-center';
+                        }
+                        if (qrContainer) qrContainer.innerHTML = '<p class="text-green-500 text-lg">✓ Connected</p>';
+                        loadThirdPartyConnectStatus();
+                        if (typeof window.showNotification === 'function') window.showNotification('Mobile App connected', 'success');
+                    });
+                }).catch(function (err) {
                     if (statusEl) {
-                        statusEl.textContent = 'Mobile App connected.';
-                        statusEl.className = 'text-sm text-green-400 text-center';
+                        statusEl.textContent = (err && err.message) || 'Could not save Mobile App connection.';
+                        statusEl.className = 'text-sm text-red-400 text-center';
                     }
-                    if (qrContainer) qrContainer.innerHTML = '<p class="text-green-500 text-lg">✓ Connected</p>';
-                    loadThirdPartyConnectStatus();
-                    if (typeof window.showNotification === 'function') window.showNotification('Mobile App connected', 'success');
                 });
             }).catch(function () {});
         }, 2000);
@@ -1150,20 +1272,33 @@ function startThirdPartyMobileConnect() {
 }
 
 function disconnectThirdPartyMobile() {
-    resetThirdPartyMobilePolling();
-    fetch(settingsBase + '/api/advanced/mobile/disconnect', { method: 'POST' })
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-            if (data.success) {
-                if (typeof window.showNotification === 'function') window.showNotification('Mobile App disconnected', 'success');
-                loadThirdPartyConnectStatus();
-            } else if (typeof window.showNotification === 'function') {
-                window.showNotification(data.error || 'Disconnect failed', 'error');
-            }
-        })
-        .catch(function () {
-            if (typeof window.showNotification === 'function') window.showNotification('Disconnect failed', 'error');
+    var runDisconnect = function () {
+        resetThirdPartyMobilePolling();
+        fetch(settingsBase + '/api/advanced/mobile/disconnect', { method: 'POST' })
+            .then(function (r) { return r.json().catch(function () { return {}; }); })
+            .then(function (data) {
+                if (data.success) {
+                    if (typeof window.showNotification === 'function') window.showNotification('Mobile App disconnected', 'success');
+                    loadThirdPartyConnectStatus();
+                } else if (typeof window.showNotification === 'function') {
+                    window.showNotification(data.error || 'Disconnect failed', 'error');
+                }
+            })
+            .catch(function () {
+                if (typeof window.showNotification === 'function') window.showNotification('Disconnect failed', 'error');
+            });
+    };
+    if (window.DecisionsAPI && typeof window.DecisionsAPI.confirm === 'function') {
+        window.DecisionsAPI.confirm({
+            title: 'Disconnect Mobile App',
+            message: 'Disconnect the paired Mobile App? You will need to scan a new QR code on your phone to reconnect.',
+            confirmLabel: 'Disconnect',
+            danger: true,
+            onConfirm: runDisconnect
         });
+        return;
+    }
+    runDisconnect();
 }
 
 function loadThirdPartyWhatsAppInline() {
@@ -1278,7 +1413,11 @@ function loadThirdPartyWhatsAppInline() {
     }).then(function (data) {
         const state = renderWhatsAppState(data);
         if (state === 'connected') {
-            loadThirdPartyConnectStatus(false);
+            if (!thirdPartyConnectIsConnected('whatsapp') && data.phone) {
+                saveConnectedWhatsApp(data);
+            } else {
+                loadThirdPartyConnectStatus(false);
+            }
             return;
         }
         if (state === 'error') return;
@@ -1326,7 +1465,7 @@ function populateThirdPartyJiraForm(account) {
     if (emailEl) emailEl.value = '';
     if (tokenEl) tokenEl.value = '';
     if (statusEl) {
-        statusEl.textContent = thirdPartyJiraEditingName ? 'Re-enter email and API token to update this account.' : '';
+        statusEl.textContent = thirdPartyJiraEditingName ? 'Leave email or API token blank to keep the saved credentials.' : '';
         statusEl.className = 'text-sm min-h-[1.25rem] text-gray-400';
     }
 }
@@ -1384,42 +1523,59 @@ function saveThirdPartyJiraAccountInline() {
     const email = ((document.getElementById('thirdparty_jira_email') || {}).value || '').trim();
     const apiToken = ((document.getElementById('thirdparty_jira_api_token') || {}).value || '').trim();
     const statusEl = document.getElementById('thirdparty_jira_form_status');
-    if (!name || !serverUrl || !email || !apiToken) {
+    const saveBtn = document.getElementById('thirdparty_jira_save');
+    const isEditing = !!thirdPartyJiraEditingName;
+    if (!name || !serverUrl || (!isEditing && (!email || !apiToken))) {
         if (statusEl) {
-            statusEl.textContent = 'Please fill in all fields.';
+            statusEl.textContent = isEditing ? 'Account name and server URL are required.' : 'Please fill in all fields.';
             statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
         }
         return;
     }
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Validating...';
+    }
     if (statusEl) {
-        statusEl.textContent = 'Validating…';
+        statusEl.textContent = 'Validating...';
         statusEl.className = 'text-sm min-h-[1.25rem] text-[#9ca3af]';
     }
-    fetch(settingsBase + '/api/advanced/validate/jira', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ server_url: serverUrl, email: email, api_token: apiToken })
-    }).then(function (response) { return response.json(); }).then(function (result) {
+    const restoreBtn = function () {
+        if (saveBtn && document.contains(saveBtn)) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Validate & Save';
+        }
+    };
+    const payload = {
+        provider: 'jira',
+        name: name,
+        server_url: serverUrl,
+        email: email,
+        api_token: apiToken
+    };
+    if (thirdPartyJiraEditingName) payload.original_name = thirdPartyJiraEditingName;
+    const preflight = (!isEditing || (email && apiToken))
+        ? fetch(settingsBase + '/api/advanced/validate/jira', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ server_url: serverUrl, email: email, api_token: apiToken })
+        }).then(function (response) { return response.json(); })
+        : Promise.resolve({ valid: true });
+    preflight.then(function (result) {
         if (!result.valid) {
             if (statusEl) {
                 statusEl.textContent = result.error || 'Validation failed';
                 statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
             }
+            restoreBtn();
             return;
         }
-        const payload = {
-            provider: 'jira',
-            name: name,
-            server_url: serverUrl,
-            email: email,
-            api_token: apiToken
-        };
-        if (thirdPartyJiraEditingName) payload.original_name = thirdPartyJiraEditingName;
         return fetch(settingsBase + '/api/advanced/accounts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         }).then(function (response) { return response.json(); }).then(function (saveResult) {
+            restoreBtn();
             if (!saveResult.success) {
                 if (statusEl) {
                     statusEl.textContent = saveResult.error || 'Save failed';
@@ -1437,6 +1593,7 @@ function saveThirdPartyJiraAccountInline() {
             if (typeof window.showNotification === 'function') window.showNotification('Jira account saved', 'success');
         });
     }).catch(function () {
+        restoreBtn();
         if (statusEl) {
             statusEl.textContent = 'Request failed';
             statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
@@ -1456,7 +1613,7 @@ function populateThirdPartyTrelloForm(account) {
     if (keyEl) keyEl.value = '';
     if (tokenEl) tokenEl.value = '';
     if (statusEl) {
-        statusEl.textContent = thirdPartyTrelloEditingName ? 'Re-enter the API key and token to update this account.' : '';
+        statusEl.textContent = thirdPartyTrelloEditingName ? 'Leave API key or token blank to keep the saved credentials.' : '';
         statusEl.className = 'text-sm min-h-[1.25rem] text-gray-400';
     }
 }
@@ -1527,41 +1684,58 @@ function saveThirdPartyTrelloAccountInline() {
     const apiKey = ((document.getElementById('thirdparty_trello_api_key') || {}).value || '').trim();
     const apiToken = ((document.getElementById('thirdparty_trello_api_token') || {}).value || '').trim();
     const statusEl = document.getElementById('thirdparty_trello_form_status');
-    if (!name || !apiKey || !apiToken) {
+    const saveBtn = document.getElementById('thirdparty_trello_save');
+    const isEditing = !!thirdPartyTrelloEditingName;
+    if (!name || (!isEditing && (!apiKey || !apiToken))) {
         if (statusEl) {
-            statusEl.textContent = 'Please fill in all fields.';
+            statusEl.textContent = isEditing ? 'Account name is required.' : 'Please fill in all fields.';
             statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
         }
         return;
     }
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Validating...';
+    }
     if (statusEl) {
-        statusEl.textContent = 'Validating…';
+        statusEl.textContent = 'Validating...';
         statusEl.className = 'text-sm min-h-[1.25rem] text-[#9ca3af]';
     }
-    fetch(settingsBase + '/api/advanced/validate/trello', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: apiKey, api_token: apiToken })
-    }).then(function (response) { return response.json(); }).then(function (result) {
+    const restoreBtn = function () {
+        if (saveBtn && document.contains(saveBtn)) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Validate & Save';
+        }
+    };
+    const payload = {
+        provider: 'trello',
+        name: name,
+        api_key: apiKey,
+        api_token: apiToken
+    };
+    if (thirdPartyTrelloEditingName) payload.original_name = thirdPartyTrelloEditingName;
+    const preflight = (!isEditing || (apiKey && apiToken))
+        ? fetch(settingsBase + '/api/advanced/validate/trello', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ api_key: apiKey, api_token: apiToken })
+        }).then(function (response) { return response.json(); })
+        : Promise.resolve({ valid: true });
+    preflight.then(function (result) {
         if (!result.valid) {
             if (statusEl) {
                 statusEl.textContent = result.error || 'Validation failed';
                 statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
             }
+            restoreBtn();
             return;
         }
-        const payload = {
-            provider: 'trello',
-            name: name,
-            api_key: apiKey,
-            api_token: apiToken
-        };
-        if (thirdPartyTrelloEditingName) payload.original_name = thirdPartyTrelloEditingName;
         return fetch(settingsBase + '/api/advanced/accounts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         }).then(function (response) { return response.json(); }).then(function (saveResult) {
+            restoreBtn();
             if (!saveResult.success) {
                 if (statusEl) {
                     statusEl.textContent = saveResult.error || 'Save failed';
@@ -1579,6 +1753,7 @@ function saveThirdPartyTrelloAccountInline() {
             if (typeof window.showNotification === 'function') window.showNotification('Trello account saved', 'success');
         });
     }).catch(function () {
+        restoreBtn();
         if (statusEl) {
             statusEl.textContent = 'Request failed';
             statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
@@ -1586,8 +1761,67 @@ function saveThirdPartyTrelloAccountInline() {
     });
 }
 
+function validateThirdPartyConnectorInline(providerId) {
+    const statusEl = document.getElementById('thirdparty_connector_status');
+    const validateBtn = document.getElementById('thirdparty_connector_validate');
+    let token = '';
+    if (providerId === 'discord') token = ((document.getElementById('thirdparty_discord_bot_token') || {}).value || '').trim();
+    else if (providerId === 'slack') token = ((document.getElementById('thirdparty_slack_bot_token') || {}).value || '').trim();
+    else if (providerId === 'clickup') token = ((document.getElementById('thirdparty_clickup_api_token') || {}).value || '').trim();
+    else if (providerId === 'monday') token = ((document.getElementById('thirdparty_monday_api_token') || {}).value || '').trim();
+    if (!token) {
+        if (statusEl) {
+            statusEl.textContent = 'Enter a token first to validate.';
+            statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
+        }
+        return;
+    }
+    if (validateBtn) {
+        validateBtn.disabled = true;
+        validateBtn.textContent = 'Validating...';
+    }
+    if (statusEl) {
+        statusEl.textContent = 'Validating...';
+        statusEl.className = 'text-sm min-h-[1.25rem] text-[#9ca3af]';
+    }
+    fetch(settingsBase + '/api/advanced/validate/connector', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: providerId, token: token })
+    }).then(function (response) { return response.json(); }).then(function (result) {
+        if (validateBtn && document.contains(validateBtn)) {
+            validateBtn.disabled = false;
+            validateBtn.textContent = 'Validate';
+        }
+        if (result.valid) {
+            if (statusEl) {
+                statusEl.textContent = 'Credentials validated. Click Save to store them.';
+                statusEl.className = 'text-sm min-h-[1.25rem] text-green-400';
+            }
+            if (typeof window.showNotification === 'function') window.showNotification('Connector credentials validated', 'success');
+        } else {
+            const err = result.error || 'Validation failed';
+            if (statusEl) {
+                statusEl.textContent = err;
+                statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
+            }
+            if (typeof window.showNotification === 'function') window.showNotification(err, 'error');
+        }
+    }).catch(function () {
+        if (validateBtn && document.contains(validateBtn)) {
+            validateBtn.disabled = false;
+            validateBtn.textContent = 'Validate';
+        }
+        if (statusEl) {
+            statusEl.textContent = 'Validation request failed.';
+            statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
+        }
+    });
+}
+
 function saveThirdPartyConnectorInline(providerId) {
     const statusEl = document.getElementById('thirdparty_connector_status');
+    const saveBtn = document.getElementById('thirdparty_connector_save');
     const payload = {};
     if (providerId === 'discord') {
         payload.discord_bot_token = ((document.getElementById('thirdparty_discord_bot_token') || {}).value || '').trim();
@@ -1599,27 +1833,48 @@ function saveThirdPartyConnectorInline(providerId) {
     } else if (providerId === 'monday') {
         payload.monday_api_token = ((document.getElementById('thirdparty_monday_api_token') || {}).value || '').trim();
     }
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving...';
+    }
     if (statusEl) {
-        statusEl.textContent = 'Saving…';
+        statusEl.textContent = 'Saving...';
         statusEl.className = 'text-sm min-h-[1.25rem] text-[#9ca3af]';
     }
     fetch(settingsBase + '/api/advanced/integration-connectors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
-    }).then(function (response) { return response.json(); }).then(function (result) {
+    }).then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (result) {
+            if (!response.ok || result.success === false) {
+                throw new Error(result.error || result.detail || 'Save failed');
+            }
+            return result;
+        });
+    }).then(function (result) {
+        if (saveBtn && document.contains(saveBtn)) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Save';
+        }
         if (statusEl) {
-            statusEl.textContent = result.restart_note || 'Saved.';
+            statusEl.textContent = (providerId === 'discord' && result.restart_note) ? result.restart_note : 'Saved.';
             statusEl.className = 'text-sm min-h-[1.25rem] text-green-400';
         }
         loadThirdPartyConnectorDraft(false);
         loadThirdPartyConnectStatus();
         if (typeof window.showNotification === 'function') window.showNotification('Connector settings saved', 'success');
-    }).catch(function () {
+    }).catch(function (err) {
+        if (saveBtn && document.contains(saveBtn)) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Save';
+        }
+        const msg = (err && err.message) || 'Save failed';
         if (statusEl) {
-            statusEl.textContent = 'Save failed';
+            statusEl.textContent = msg;
             statusEl.className = 'text-sm min-h-[1.25rem] text-red-400';
         }
+        if (typeof window.showNotification === 'function') window.showNotification(msg, 'error');
     });
 }
 
@@ -1684,13 +1939,19 @@ async function saveThirdPartySettings(options) {
             return false;
         }
 
+        const activeProvider = currentThirdPartyProvider();
+        const saveBtn = activeProvider ? document.getElementById(activeProvider.id + '_save') : null;
+        if (saveBtn) {
+            saveBtn.disabled = true;
+            saveBtn.textContent = 'Saving...';
+        }
         const response = await fetch('/api/thirdparty', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(buildThirdPartyPayload())
         });
         if (!response.ok) {
-            const error = await response.json();
+            const error = await response.json().catch(function () { return {}; });
             throw new Error(error.detail || 'Failed to save settings');
         }
         await response.json();
@@ -1717,6 +1978,12 @@ async function saveThirdPartySettings(options) {
         } catch (_) {}
         return true;
     } catch (error) {
+        const activeProvider = currentThirdPartyProvider();
+        const saveBtn = activeProvider ? document.getElementById(activeProvider.id + '_save') : null;
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Save';
+        }
         console.error('Error saving settings:', error);
         if (!silent) showNotification('Failed to save settings: ' + error.message, 'error');
         return false;
@@ -1750,14 +2017,17 @@ async function validateProvider(providerId) {
         });
         const result = await response.json();
         if (result.valid) {
-            setValidationIndicator(providerId, 'valid', 'Validated');
+            setValidationIndicator(providerId, 'valid', 'Validated. Click Save to store.');
             showNotification(provider.name + ' key validated', 'success');
         } else {
-            setValidationIndicator(providerId, 'invalid', result.error || 'Invalid key');
+            const errMsg = result.error || 'Invalid key';
+            setValidationIndicator(providerId, 'invalid', errMsg);
+            showNotification(provider.name + ': ' + errMsg, 'error');
         }
     } catch (error) {
         console.error('Validation error for ' + providerId + ':', error);
         setValidationIndicator(providerId, 'invalid', 'Validation failed');
+        showNotification(provider.name + ' validation failed', 'error');
     }
 
     renderThirdPartyScreen();
@@ -1849,22 +2119,6 @@ function renderThirdPartyScreen() {
             connectDetailEl.innerHTML = '';
         }
     }
-    if (!gridEl || !detailEl) return;
-    if (activeThirdPartySubtab !== 'api_keys') {
-        gridEl.classList.remove('hidden');
-        detailEl.classList.add('hidden');
-        detailEl.innerHTML = '';
-        return;
-    }
-    if (thirdPartyDetailOpen) {
-        gridEl.classList.add('hidden');
-        detailEl.classList.remove('hidden');
-        renderThirdPartyProviderDetail();
-    } else {
-        gridEl.classList.remove('hidden');
-        detailEl.classList.add('hidden');
-        detailEl.innerHTML = '';
-    }
 }
 
 function initThirdPartySettingsUi() {
@@ -1883,6 +2137,7 @@ function initThirdPartySettingsUi() {
             if (activeThirdPartySubtab === 'connect' && button.dataset.thirdpartySubtab !== 'connect') {
                 resetThirdPartyTelegramPolling();
                 resetThirdPartyWhatsAppPolling();
+                resetThirdPartyMobilePolling();
             }
             activeThirdPartySubtab = button.dataset.thirdpartySubtab || 'api_keys';
             if (activeThirdPartySubtab === 'api_keys') {

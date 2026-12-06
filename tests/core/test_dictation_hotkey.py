@@ -22,7 +22,7 @@ def test_dictation_hotkey_defaults_in_hotkeys_py():
 
 
 def test_oracle_emits_dictation_signal_before_player_dismissal():
-    source = Path("distr/gui/oracle/window.py").read_text()
+    source = "\n".join(Path(p).read_text() for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     method = source[
         source.index("    def _on_dictation_hotkey_pressed"):
         source.index("    def _on_ticket_dictation_hotkey_pressed")
@@ -34,7 +34,7 @@ def test_oracle_emits_dictation_signal_before_player_dismissal():
 
 
 def test_oracle_emits_ticket_dictation_signal_before_player_dismissal():
-    source = Path("distr/gui/oracle/window.py").read_text()
+    source = "\n".join(Path(p).read_text() for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     method = source[
         source.index("    def _on_ticket_dictation_hotkey_pressed"):
         source.index("    def _on_dictation_hotkey_released")
@@ -46,7 +46,7 @@ def test_oracle_emits_ticket_dictation_signal_before_player_dismissal():
 
 
 def test_oracle_debounces_dictation_repress_after_release():
-    source = Path("distr/gui/oracle/window.py").read_text()
+    source = "\n".join(Path(p).read_text() for p in ("distr/gui/oracle/window.py", "distr/gui/oracle/skin_mixin.py", "distr/gui/oracle/voice_state_mixin.py", "distr/gui/oracle/hotkey_position_mixin.py"))
     pressed_method = source[
         source.index("    def _on_dictation_hotkey_pressed"):
         source.index("    def _on_ticket_dictation_hotkey_pressed")

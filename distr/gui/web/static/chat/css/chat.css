@@ -3229,3 +3229,150 @@ body.group-mode #emptyState, body.group-mode #ttsPlayerCard { display: none !imp
     border-top: 1px solid rgba(255, 255, 255, 0.10);
 }
 .chat-config-modal-content .modal-footer-actions { margin-left: auto; }
+
+/* Antigravity-style inline Steps Checklist Card inside Oracle / Orchestrator chat */
+.chat-steps-wrap {
+    width: 100%;
+    max-width: 780px;
+    margin: 8px 0 12px;
+}
+.chat-steps-wrap .ag-steps-card {
+    padding: 14px 16px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: rgba(11, 18, 52, 0.72);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+.chat-steps-wrap .ag-steps-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+}
+.chat-steps-wrap .ag-step-row {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-size: 13.5px;
+    line-height: 1.38;
+}
+.chat-steps-wrap .ag-step-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+}
+.chat-steps-wrap .ag-step-icon svg {
+    width: 16px;
+    height: 16px;
+    display: block;
+}
+.chat-steps-wrap .ag-step-icon.is-done { color: rgba(148, 160, 196, 0.68); }
+.chat-steps-wrap .ag-step-row.status-done .ag-step-title {
+    color: #8b95b5;
+    font-weight: 400;
+}
+.chat-steps-wrap .ag-step-icon.is-active { color: #ffffff; }
+.chat-steps-wrap .ag-step-icon.is-active .ag-dot {
+    fill: currentColor;
+    opacity: 0.25;
+    animation: chat-ag-step-dot-pulse 1.1s ease-in-out infinite;
+}
+.chat-steps-wrap .ag-step-icon.is-active .ag-dot.d1 { animation-delay: 0s; }
+.chat-steps-wrap .ag-step-icon.is-active .ag-dot.d2 { animation-delay: 0.275s; }
+.chat-steps-wrap .ag-step-icon.is-active .ag-dot.d3 { animation-delay: 0.55s; }
+.chat-steps-wrap .ag-step-icon.is-active .ag-dot.d4 { animation-delay: 0.825s; }
+@keyframes chat-ag-step-dot-pulse {
+    0%, 100% { opacity: 0.22; }
+    35% { opacity: 1; }
+}
+.chat-steps-wrap .ag-step-row.status-in_progress .ag-step-title {
+    color: #ffffff;
+    font-weight: 600;
+}
+.chat-steps-wrap .ag-step-icon.is-pending { color: rgba(255, 255, 255, 0.42); }
+.chat-steps-wrap .ag-step-row.status-pending .ag-step-title {
+    color: #eef2fc;
+    font-weight: 500;
+}
+.chat-steps-wrap .ag-step-icon.is-failed { color: #f87171; }
+.chat-steps-wrap .ag-step-row.status-failed .ag-step-title {
+    color: #fca5a5;
+    font-weight: 500;
+}
+.chat-steps-wrap .ag-step-icon.is-skipped { color: rgba(148, 160, 196, 0.45); }
+.chat-steps-wrap .ag-step-row.status-skipped .ag-step-title {
+    color: #8b95b5;
+    font-weight: 400;
+    text-decoration: line-through;
+}
+.chat-steps-wrap .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+.chat-steps-wrap .ag-steps-card.is-collapsed {
+    display: none;
+}
+.chat-steps-wrap .ag-steps-footer {
+    margin-top: 8px;
+    padding: 4px 2px;
+    border: none;
+    background: transparent;
+    color: rgba(182, 193, 224, 0.82);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.35;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    cursor: pointer;
+    text-align: left;
+    transition: color 0.15s ease;
+}
+.chat-steps-wrap .ag-steps-footer:hover {
+    color: #ffffff;
+}
+.chat-steps-wrap .ag-steps-focus {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.chat-steps-wrap .ag-steps-elapsed {
+    color: rgba(148, 160, 196, 0.72);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+.chat-steps-wrap .ag-steps-chevron {
+    color: rgba(148, 160, 196, 0.72);
+    font-size: 15px;
+    line-height: 1;
+    flex-shrink: 0;
+    transition: transform 0.15s ease;
+}
+.chat-steps-wrap .ag-steps-footer:not(.is-collapsed) .ag-steps-chevron {
+    transform: rotate(90deg);
+}
+@media (max-width: 640px) {
+    .chat-steps-wrap .ag-steps-card {
+        padding: 12px 13px;
+    }
+    .chat-steps-wrap .ag-step-row {
+        font-size: 13px;
+        gap: 9px;
+    }
+    .chat-steps-wrap .ag-steps-footer {
+        font-size: 12.5px;
+    }
+}

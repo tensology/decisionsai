@@ -559,7 +559,7 @@ def test_recommendations_setting_is_wired():
     assert hasattr(Settings, "initiative_recommendations")
     assert "initiative_recommendations" in route_mod.INITIATIVE_FIELDS
     assert route_mod.DEFAULTS["initiative_recommendations"] is False
-    mig = (REPO / "distr/core/db/migrations.py").read_text()
+    mig = "\n".join(p.read_text() for p in sorted((REPO / "distr/core/db/migrations").glob("*.py")))
     assert '("initiative_recommendations", "BOOLEAN DEFAULT 0")' in mig
     html = (REPO / "distr/gui/web/templates/settings/sections/initiative.html").read_text()
     assert 'id="initiative_recommendations"' in html
@@ -612,7 +612,7 @@ def test_ignore_flag_is_wired_through_project_ui():
 
     assert hasattr(Project, "agent_ignored")
     assert "agent_ignored" in ProjectUpdate.model_fields
-    assert "ALTER TABLE projects ADD COLUMN agent_ignored BOOLEAN DEFAULT 0" in (REPO / "distr/core/db/migrations.py").read_text()
+    assert "ALTER TABLE projects ADD COLUMN agent_ignored BOOLEAN DEFAULT 0" in "\n".join(p.read_text() for p in sorted((REPO / "distr/core/db/migrations").glob("*.py")))
     assert 'id="detail-agent-ignored"' in (REPO / "distr/gui/web/templates/projects/tabs/details.html").read_text()
     js = (REPO / "distr/gui/web/static/projects/js/projects.js").read_text()
     assert "project.agent_ignored === true" in js and "agent_ignored: !!(" in js

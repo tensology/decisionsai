@@ -1,9 +1,9 @@
 @import './shell.css?v=20261123-menu-consistency';
 @import './shared/components.css?v=20261102-verify';
-@import './threads/styles.css?v=20261205-ag-overview';
+@import './threads/styles.css?v=20261205-ps9';
 @import './sidebar/styles.css?v=20261204-tablet-consistency';
 @import './boards/styles.css?v=20261203-legacy-qa';
-@import './planning/styles.css?v=20261130-stencil-comparisons';
+@import './planning/styles.css?v=20261206-compare-polish2';
 @import './incoming/styles.css?v=20261118-message-copy';
 @import './automations/styles.css?v=20261204-tablet-consistency';
 @import './workflows/styles.css?v=20261120-wfplan';

@@ -423,6 +423,28 @@ export function createThreadStickyInfo({ context, actions, el }) {
                   .join('')}</div>`
             : '';
 
+        const activeRun = context.currentRun || context.currentChat?.run || null;
+        const rawSteps = Array.isArray(context.currentSteps) && context.currentSteps.length
+            ? context.currentSteps
+            : (Array.isArray(activeRun?.steps) ? activeRun.steps : []);
+        const chunkSteps = rawSteps.map((s) => ({
+            title: String(s.title || s.name || s.label || 'Step'),
+            status: String(s.status || 'pending'),
+        }));
+        const stepsSectionHtml = chunkSteps.length
+            ? `<div class="overview-divider"></div>
+            <div class="overview-section-block" aria-label="Execution steps">
+                <div class="overview-section-row">
+                    <span class="overview-section-label">Steps</span>
+                    <span class="overview-count-pill">${chunkSteps.filter((s) => s.status === 'done' || s.status === 'completed').length}/${chunkSteps.length}</span>
+                </div>
+                <div class="overview-steps-list">${chunkSteps.slice(0, 8).map((s) => {
+                    const mark = (s.status === 'done' || s.status === 'completed') ? '✓' : (s.status === 'in_progress' || s.status === 'running') ? '●' : '○';
+                    return `<div class="overview-step-item status-${esc(s.status)}"><span class="overview-step-mark" aria-hidden="true">${mark}</span><span class="overview-step-title">${esc(s.title)}</span></div>`;
+                }).join('')}</div>
+            </div>`
+            : '';
+
         return `<div class="overview-card" role="region" aria-label="Thread overview">
             <div class="overview-card-header">
                 <span class="overview-card-title">Overview</span>
@@ -468,6 +490,7 @@ export function createThreadStickyInfo({ context, actions, el }) {
                 </button>
                 ${artifactRows}
             </div>
+            ${stepsSectionHtml}
         </div>`;
     }
 

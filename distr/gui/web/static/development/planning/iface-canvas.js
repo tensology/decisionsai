@@ -1,5 +1,5 @@
 // Planning board. The host supplies the graph and persists edits and viewport state.
-import { SHAPE_KIND, layoutIface, NODE } from './iface-model.js?v=20261125-canvas-workspace';
+import { SHAPE_KIND, layoutIface, NODE } from './iface-model.js?v=20261206-stencil-compare';
 import { shapeGlyph } from './flow-nodes.js?v=20261103-ifaces3';
 import { esc, availableBottom } from './canvas-chrome.js?v=20261103-ifaces3';
 

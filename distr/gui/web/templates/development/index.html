@@ -5,7 +5,7 @@
 {% block head_styles %}
 {{ super() }}
 <script>(function(){try{var p=location.pathname||"",s=location.search||"";if(/\/(?:development\/)?calendar(?:\/|$)/.test(p)){document.documentElement.classList.add("calendar-page");}if(/\/development\/(new)(?:\/|$)/.test(p)||/\/development\/threads\/\d+/.test(p)||/[?&]chat=/.test(s)||/[?&]new=1(?:&|$)/.test(s)||p==="/development/"||p==="/development"){document.documentElement.classList.add("dev-chat-route");if(/\/development\/new(?:\/|$)/.test(p)||/[?&]new=1(?:&|$)/.test(s))document.documentElement.classList.add("dev-new-route");}else if(/\/development\/boards\//.test(p)||/\/development\/terminals\/\d+/.test(p)||/\/development\/plan\/?$/.test(p))document.documentElement.classList.add("dev-board-route");}catch(e){}})();</script>
-<link rel="stylesheet" href="/static/development/styles.css?v=20261205-ag-overview">
+<link rel="stylesheet" href="/static/development/styles.css?v={{ static_v('development/styles.css') }}">
 <link rel="stylesheet" href="/static/vendor/xterm/xterm.min.css">
 {% endblock %}
 
@@ -39,7 +39,7 @@
                     <span class="board-chrome-play-group" id="chrome-play-group">
                         <button type="button" class="icon-button" id="development-kanban-more" aria-label="Project actions" title="Project actions" aria-haspopup="menu">⋯</button>
                         <button type="button" class="terminal-project-action start thread-terminal-button" id="thread-terminal-button" aria-haspopup="menu" aria-controls="thread-terminal-menu" aria-expanded="false" data-running="false" aria-label="Start terminal" title="Start terminal"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M7 5.5v9l7-4.5z"></path></svg></button>
-                        <div class="board-context-menu thread-terminal-menu hidden" id="thread-terminal-menu" role="menu" aria-label="Project terminal"><button type="button" id="thread-menu-terminal" role="menuitem"><span class="context-menu-label">Go to terminals</span></button><div class="context-menu-divider" role="separator"></div><button type="button" id="thread-menu-startup-terminals" class="thread-menu-check" role="menuitemcheckbox" aria-checked="true" title="When on, opening Development and pressing play (header or sidebar) take you to that project's terminals"><span class="thread-menu-check-box" aria-hidden="true"></span><span class="context-menu-label">On startup, go to terminals.</span></button></div>
+                        <div class="board-context-menu thread-terminal-menu hidden" id="thread-terminal-menu" role="menu" aria-label="Project terminal"><button type="button" id="thread-menu-terminal" role="menuitem"><span class="context-menu-label">Go to terminals</span></button><div class="context-menu-divider" role="separator"></div><button type="button" id="thread-menu-startup-terminals" class="thread-menu-check" role="menuitemcheckbox" aria-checked="false" title="When on, opening Development and pressing play (header or sidebar) take you to that project's terminals"><span class="thread-menu-check-box" aria-hidden="true"></span><span class="context-menu-label">On startup, go to terminals.</span></button></div>
                     </span>
                     <span class="board-view-switch" data-board-view-switch role="group" aria-label="Board view"></span>
                 </div>
@@ -131,5 +131,5 @@
 <script src="/static/vendor/xterm/xterm.js"></script>
 <script src="/static/shared/js/assistant_identity.js?v={{ app_version or 'dev' }}-20261115"></script>
 <script src="/static/shared/js/notification_sound.js?v=20261030-crossroads"></script>
-<script type="module" src="/static/development/app.js?v=20261205-ag-overview"></script>
+<script type="module" src="/static/development/app.js?v={{ static_v('development/app.js') }}"></script>
 {% endblock %}
