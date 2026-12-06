@@ -370,6 +370,45 @@ def show_rename_preview_via_queue(
     return False
 
 
+def _request_confirmation_via_chat(
+    operation_type: str,
+    source_path: Optional[str],
+    destination_path: Optional[str],
+    task: str,
+    originating_pathway: str,
+    plan: Optional[Dict],
+    file_safety,
+) -> Tuple[bool, Optional[Dict]]:
+    """Fallback to in-chat Approve/Deny card when no Qt GUI or IPC queue is attached."""
+    try:
+        from distr.core.chat_approvals import current_chat_id, request_in_chat
+
+        chat_id = current_chat_id()
+        if not chat_id:
+            return (False, plan)
+        summary = (task or f"{operation_type} {source_path or ''}").strip()[:200]
+        args = {
+            "operation_type": str(operation_type or ""),
+            "source_path": str(source_path or ""),
+            "destination_path": str(destination_path or ""),
+            "files": list((plan or {}).get("files") or [])[:20],
+        }
+        decision = request_in_chat(
+            originating_pathway or "file_operations",
+            str(operation_type or "write").lower(),
+            args,
+            summary,
+            {"plan_intent": (plan or {}).get("intent", ""), "file_count": (plan or {}).get("file_count", 0)},
+            chat_id=chat_id,
+        )
+        if decision.approved:
+            file_safety.log_operation("confirmed_in_chat", {"plan": plan, "originating_pathway": originating_pathway})
+            return (True, plan)
+    except Exception as exc:
+        logger.debug("[FILE SAFETY] In-chat approval fallback unavailable: %s", exc)
+    return (False, plan)
+
+
 def check_and_confirm_code_execution(
     code: str, 
     language: str, 
@@ -587,6 +626,12 @@ def check_and_confirm_code_execution(
                         confirmation_results_dict, file_safety
                     )
                 else:
+                    approved_in_chat, chat_plan = _request_confirmation_via_chat(
+                        op_type.value, '(dynamic paths)', None, task,
+                        'code_execution', generic_plan, file_safety,
+                    )
+                    if approved_in_chat:
+                        return (True, chat_plan)
                     logger.warning(f"[FILE SAFETY] ❌ No event_queue or confirmation_results_dict - cannot show dialog. event_queue={event_queue is not None}, confirmation_results_dict={confirmation_results_dict is not None}")
                     file_safety.log_operation('blocked_no_gui', {'plan': generic_plan})
                     return (False, generic_plan)
@@ -689,6 +734,13 @@ def check_and_confirm_code_execution(
                     confirmation_results_dict, file_safety
                 )
             else:
+                first_op = operations[0] if operations else {}
+                approved_in_chat, chat_plan = _request_confirmation_via_chat(
+                    op_type.value, first_op.get('path', '(multiple files)'), None, task,
+                    'code_execution', plan, file_safety,
+                )
+                if approved_in_chat:
+                    return (True, chat_plan)
                 logger.warning(f"[FILE SAFETY] ❌ No event_queue or confirmation_results_dict - cannot show dialog. event_queue={event_queue is not None}, confirmation_results_dict={confirmation_results_dict is not None}")
                 file_safety.log_operation('blocked_no_gui', {'plan': plan})
                 return (False, plan)
@@ -937,6 +989,12 @@ def check_and_confirm_direct_file_operation(
                     confirmation_results_dict, file_safety
                 )
             else:
+                approved_in_chat, chat_plan = _request_confirmation_via_chat(
+                    operation_type, source_path, destination_path, task,
+                    originating_pathway, plan, file_safety,
+                )
+                if approved_in_chat:
+                    return (True, chat_plan)
                 logger.warning(f"[GUARDRAIL] No QApplication found and missing required queues (event_queue={event_queue is not None}, confirmation_results_dict={confirmation_results_dict is not None}) - cannot show dialog, denying file operations for safety")
                 file_safety.log_operation('blocked_no_gui', {
                     'operation_type': operation_type,

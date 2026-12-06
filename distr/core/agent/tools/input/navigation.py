@@ -545,10 +545,26 @@ class ModeControlTool(BaseTool):
             from distr.core.agent.input_mode import requested_input_mode
 
             user_message = kwargs.get("last_user_message")
+            model_action = str(action or "").strip().lower()
             if user_message is not None:
-                # The current user's request is authoritative even if the model
-                # supplies a conflicting action or paraphrases a bug report.
-                action = requested_input_mode(str(user_message))
+                # The current user's request is authoritative when recognized;
+                # if paraphrased (e.g. Whisper phrasing) with a clear mode-change imperative
+                # and not a question/bug report, fall back to the model's explicit valid action.
+                parsed_action = requested_input_mode(str(user_message))
+                if parsed_action:
+                    action = parsed_action
+                else:
+                    raw_msg = str(user_message).strip()
+                    low_msg = raw_msg.lower()
+                    is_question_or_meta = (
+                        raw_msg.endswith("?")
+                        or bool(re.search(r"\b(?:why|what|how|when|did|was|is it|hate|bug|broken|issue|problem)\b", low_msg))
+                    )
+                    has_mode_intent = bool(
+                        re.search(r"\b(?:switch|change|toggle|flip|turn|enable|disable|put|go back|use)\b", low_msg)
+                        and re.search(r"\b(?:mode|ptt|push|continuous|hands[\s-]?free|mic|microphone|listening)\b", low_msg)
+                    )
+                    action = model_action if (not is_question_or_meta and has_mode_intent and model_action in {"ptt", "continuous", "toggle"}) else ""
             elif not action:
                 action = requested_input_mode(text)
             if not action:

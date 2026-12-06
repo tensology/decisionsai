@@ -21,11 +21,39 @@ _NO_ACTION_PATTERNS = (
 # "Do not touch any other board" / "Do not delete anything on another board"
 # are scope limits, not a global freeze.
 _SCOPED_RESTRICTION_RE = re.compile(
-    r"\b(?:do not|don't|dont)\s+"
+    r"\b(?:do not|don['’]?t)\s+"
     r"(?:try\s+to\s+)?"
     r"(?:do|change|create|make|send|write|delete|move|touch|run|execute|modify|update)\s+"
     r"(?:any(?:thing)?(?:\s+on)?\s+)?"
     r"(?:any\s+)?(?:other|another)\b",
+    re.IGNORECASE,
+)
+
+# Style or tone constraints ("don't make it too long", "don't write a novel") are not no-action freezes.
+_STYLE_CONSTRAINT_RE = re.compile(
+    r"\b(?:do not|don['’]?t)\s+"
+    r"(?:make\s+(?:it|that|this|the\s+\w+)\s+(?:too\s+)?(?:long|short|formal|casual|pushy|rude|verbose|wordy|complicated|messy|weird|awkward|huge|big|small|stiff|robotic)"
+    r"|write\s+(?:a\s+)?(?:novel|essay|wall\s+of\s+text|too\s+much))\b",
+    re.IGNORECASE,
+)
+
+# Positive imperative verbs indicating the user IS asking to perform an action in this turn.
+_POSITIVE_ACTION_RE = re.compile(
+    r"(?:^|[.!?]\s+|\bthen\s+|\bplease\s+)"
+    r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:create|make|draft|compose|write|update|edit|modify|set|move|copy|rename|open|close|play|pause|"
+    r"send|reply|add|remove|delete|archive|merge|fix|build|run|start|toggle|turn|switch|save|upload|schedule)\b",
+    re.IGNORECASE,
+)
+
+# Scoped preservation clauses when paired with a positive action ("Update the title, don't change the priority",
+# "Set volume to 50%, don't touch Spotify", "Move report.pdf, don't delete the notes").
+_SCOPED_PRESERVE_RE = re.compile(
+    r"\b(?:do not|don['’]?t)\s+"
+    r"(?:change|touch|delete|overwrite|modify|update|remove|alter|edit|send|cc|bcc)\s+"
+    r"(?!anything\b|any\s+(?:changes?|actions?|files?)\b|it\b[.!?]*$|that\b[.!?]*$)"
+    r"(?:the\s+|my\s+|his\s+|her\s+|their\s+|our\s+)?"
+    r"[a-z0-9_'-]+(?:\s+[a-z0-9_'-]+){0,3}",
     re.IGNORECASE,
 )
 
@@ -101,7 +129,10 @@ _MUTATION_ACTION_PREFIXES = (
 )
 
 _MULTIPLE_MUTATION_RE = re.compile(
-    r"\b(?:multiple|several|both|all|each|every|batch|bulk|two|three|four|five|six|seven|eight|nine|ten|[2-9]|\d{2,})\b",
+    r"\b(?:multiple|several|both|all|each|every|batch|bulk|two|three|four|five|six|seven|eight|nine|ten|[2-9]|\d{2,}"
+    r"|a\s+couple|a\s+few|and\s+another|and\s+then|as\s+well\s+as|plus)\b"
+    r"|\balso\s+(?:create|make|write|move|copy|open|close|draft|add|update|delete|send|set|archive|merge)\b"
+    r"|\b(?:open|close|quit|write|create|move|copy|delete|draft|send|update|add|remove|archive|set)\s+[^,;!?]{1,45}\s+and\s+(?:also\s+|then\s+)?(?!not\b|don['’]?t\b|do\s+not\b|keep\b|leave\b)",
     re.IGNORECASE,
 )
 
@@ -121,6 +152,12 @@ def no_action_requested(user_text: str) -> bool:
     if not text:
         return False
     residual = _SCOPED_RESTRICTION_RE.sub(" ", text)
+    residual = _STYLE_CONSTRAINT_RE.sub(" ", residual)
+    # Strip negative clauses before checking whether a positive action request exists,
+    # so "Don't delete the ticket" is never mistaken for a positive "delete" request.
+    positive_probe = re.sub(r"\b(?:do not|don['’]?t|never)\s+(?:try\s+to\s+)?\w+", " ", residual, flags=re.IGNORECASE)
+    if _POSITIVE_ACTION_RE.search(positive_probe):
+        residual = _SCOPED_PRESERVE_RE.sub(" ", residual)
     return any(re.search(pattern, residual, re.IGNORECASE) for pattern in _NO_ACTION_PATTERNS)
 
 
@@ -298,6 +335,12 @@ def tool_execution_block_reason(
     user_text: str,
 ) -> str:
     """Block forbidden mutations and successful mutation replays within one user turn."""
+    try:
+        from distr.core.chat_approvals import set_approval_surface
+
+        set_approval_surface("telegram" if getattr(owner, "_is_telegram_request", False) else "web")
+    except Exception:
+        pass
     args = arguments if isinstance(arguments, dict) else {}
     # Hard guard (2026-10-22): instructions never spawn chats, whatever the wording.
     if is_new_chat_tool_call(tool_name, args):

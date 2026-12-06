@@ -39,6 +39,7 @@ HIGH_IMPACT_TOOLS: dict[str, str] = {
 _SEND_ACTION_RE = re.compile(r"^(?:send|reply|post|publish|forward)", re.IGNORECASE)
 _SEND_TOOLS = {"google_workspace", "tensology_workspace", "whatsapp", "telegram", "slack"}
 _SEND_VERBS = r"\b(?:send|reply|respond|post|publish|forward|email|mail|message|text|tell|share)\b"
+_EXPLICIT_SEND_ONLY_RE = re.compile(r"\b(?:send|forward|post|publish)\b", re.IGNORECASE)
 
 _AFFIRMATIVE_TOKEN = (
     r"(?:yes|yep|yeah|ya|sure|ok(?:ay)?|confirm(?:ed)?|go\s+ahead|go\s+for\s+it|go|start\s+it|yes\s+do\s+it|do\s+it|please\s+do|"
@@ -52,12 +53,55 @@ PENDING_TTL_SEC = 15 * 60
 _PENDING_ATTR = "_pending_side_effect_confirmation"
 
 
+_REVOCATION_RE = re.compile(
+    r"\b(?:stop|hold(?:\s+(?:on|off|it))?|cancel|abort)\b"
+    r"|^\s*no\b(?!\s+(?:problem|worries|rush|hurry|need|cc|bcc|changes?|edits?)\b)"
+    r"|\b(?:say|said)\s+no\b"
+    r"|\bno[,.!]*\s*$",
+    re.IGNORECASE,
+)
+
+_TARGET_IDENTITY_KEYS = (
+    "action", "operation", "op", "method",
+    "ticket_id", "run_id", "workflow_id",
+    "recipient", "to", "cc", "bcc",
+    "jid", "jid_phone", "chat_id", "message_id", "inReplyTo",
+    "channel", "file_path", "action_name", "name",
+)
+
+
+def _flat_params(arguments: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(arguments or {})
+    nested = merged.get("params")
+    if isinstance(nested, str):
+        try:
+            nested = json.loads(nested)
+        except ValueError:
+            nested = None
+    if isinstance(nested, dict):
+        merged = {**merged, **nested}
+    return merged
+
+
 def _action(arguments: dict[str, Any]) -> str:
+    flat = _flat_params(arguments)
     for key in ("action", "operation", "op", "method"):
-        value = arguments.get(key)
+        value = flat.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip().lower()
     return ""
+
+
+def _confirmation_identity(tool_name: str, arguments: dict[str, Any]) -> str:
+    """Bind pending confirmations to action + target identifiers, not cosmetic body/subject phrasing."""
+    flat = _flat_params(arguments)
+    keyed = {k: flat[k] for k in _TARGET_IDENTITY_KEYS if k in flat and flat[k] not in (None, "", [])}
+    if not keyed:
+        keyed = {
+            k: v for k, v in flat.items()
+            if k not in {"last_user_message", "is_telegram_request", "idempotency_key", "body", "subject", "text", "params"}
+        }
+    return json.dumps(keyed, sort_keys=True, default=str)
 
 
 def gated_verbs(tool_name: str, arguments: dict[str, Any] | None) -> str:
@@ -86,7 +130,8 @@ def confirmation_block_reason(owner: Any, tool_name: str, arguments: dict[str, A
     if getattr(owner, "_is_automation_turn", False):
         return ""
     args = arguments if isinstance(arguments, dict) else {}
-    identity = json.dumps(args, sort_keys=True, default=str)
+    identity = _confirmation_identity(tool_name, args)
+    raw_identity = json.dumps(args, sort_keys=True, default=str)
     pending = getattr(owner, _PENDING_ATTR, None) if owner is not None else None
     now = time.time()
     messages = getattr(owner, "_messages", []) or []
@@ -96,15 +141,17 @@ def confirmation_block_reason(owner: Any, tool_name: str, arguments: dict[str, A
     history = history[-20:]
     if tool_name not in HIGH_IMPACT_TOOLS or tool_name in {"play_action", "start_recording"}:
         history = [text]
-    target_ids = {str(args[key]) for key in ("ticket_id", "run_id", "workflow_id") if args.get(key) is not None}
+    flat = _flat_params(args)
+    target_ids = {str(flat[key]) for key in ("ticket_id", "run_id", "workflow_id") if flat.get(key) is not None}
+    pending_args = pending.get("arguments", identity) if isinstance(pending, dict) else None
     matched_action = bool(
         isinstance(pending, dict) and pending.get("tool") == str(tool_name)
-        and pending.get("arguments", identity) == identity
+        and pending_args in {identity, raw_identity}
         and now - float(pending.get("at") or 0) <= PENDING_TTL_SEC
     )
     allowed = False
     for message in history:
-        if re.search(r"\b(?:stop|hold|no|cancel|abort)\b", message, re.I):
+        if _REVOCATION_RE.search(message):
             allowed = False
             matched_action = False
             # A stop tool still requires the explicit stop request itself.
@@ -116,7 +163,12 @@ def confirmation_block_reason(owner: Any, tool_name: str, arguments: dict[str, A
             matched_action = False
             allowed = False
             continue
-        if re.search(verbs, message, re.I):
+        is_draft_only_msg = (
+            verbs == _SEND_VERBS
+            and bool(re.search(r"\bdraft\b", message, re.I))
+            and not _EXPLICIT_SEND_ONLY_RE.search(message)
+        )
+        if not is_draft_only_msg and re.search(verbs, message, re.I):
             matched_action = True
             allowed = True
         elif is_affirmative(message) and matched_action:

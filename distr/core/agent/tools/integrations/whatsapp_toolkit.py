@@ -21,7 +21,12 @@ from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
 
 
-_APPROVAL_PHRASES = {"approved", "send", "send it", "go ahead", "yes send"}
+_APPROVAL_PHRASES = {
+    "approved", "approve", "confirm", "confirmed",
+    "send", "send it", "send now", "go ahead", "go for it",
+    "yes", "yeah", "yep", "yes send", "yes send it", "yeah send it",
+    "yes do it", "yeah do it", "do it", "yes please", "sure send", "sure send it",
+}
 
 
 def _status_payload(text: str, audience_jids: list[str], media_path: str) -> dict[str, Any]:
@@ -54,7 +59,8 @@ def _approval_token(jid_phone: str, text: str) -> str:
 
 
 def _approval_is_explicit(approval_phrase: str) -> bool:
-    normalized = re.sub(r"\s+", " ", (approval_phrase or "").strip().lower())
+    normalized = re.sub(r"[.!?,]+", " ", (approval_phrase or "").strip().lower())
+    normalized = re.sub(r"\s+", " ", normalized).strip()
     return normalized in _APPROVAL_PHRASES
 
 
