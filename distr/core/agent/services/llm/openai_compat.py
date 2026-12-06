@@ -755,14 +755,20 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 and my_generation == self._response_generation
                 and not self._cancelled
             ):
-                follow_up_content = "This request stopped before I could verify a result. Please try again or narrow what you want me to check."
-                if not remote_request_id or remote_request_id == getattr(self, "_external_request_id", None):
-                    self._telegram_fallback_text = follow_up_content
+                notice = "This request stopped before I could verify a result. Please try again or narrow what you want me to check."
+                is_active_remote = bool(
+                    remote_request_id and remote_request_id == getattr(self, "_external_request_id", None)
+                )
+                is_desktop_turn = not getattr(self, "_is_telegram_request", False)
+                if is_active_remote or is_desktop_turn:
+                    follow_up_content = notice
+                    if is_active_remote:
+                        self._telegram_fallback_text = follow_up_content
                     try:
                         self._save_assistant_message(follow_up_content)
                     except Exception:
                         logger.debug("Could not save progress-stopped notice", exc_info=True)
-                    if self._speaker_enabled and not getattr(self, "_is_telegram_request", False):
+                    if self._speaker_enabled and is_desktop_turn:
                         try:
                             await self._push_pipeline_frame(TextFrame(text=follow_up_content))
                         except Exception:

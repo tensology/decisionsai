@@ -488,10 +488,13 @@ class BaseLLMService(LLMSharedMixin, LLMService):
     def _save_assistant_message(self, content: str):
         """Save assistant message to history and chat manager."""
         from distr.core.agent.services.llm.text_utils import (
+            normalize_user_facing_dashes,
             redact_filesystem_paths_for_conversation,
         )
 
-        display = redact_filesystem_paths_for_conversation(content or "")
+        display = normalize_user_facing_dashes(
+            redact_filesystem_paths_for_conversation(content or "")
+        )
         self._messages.append({"role": "assistant", "content": display})
         if self.chat_manager:
             current_chat = self.chat_manager.get_current_chat()

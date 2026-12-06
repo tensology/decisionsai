@@ -201,6 +201,22 @@ def _path_or_basename(path: str) -> str:
     return _PATH_REDACT_PLACEHOLDER
 
 
+def normalize_user_facing_dashes(text: str) -> str:
+    """Replace Unicode em/en dashes in prose with plain ASCII punctuation, preserving fenced code blocks."""
+    if not text or not any(ch in text for ch in ("\u2014", "\u2013", "\u2015")):
+        return text or ""
+    parts = re.split(r"(```[\s\S]*?```)", text)
+    for idx in range(0, len(parts), 2):
+        seg = parts[idx]
+        if not seg:
+            continue
+        seg = re.sub(r"\s*[\u2014\u2015]\s*", " - ", seg)
+        seg = re.sub(r"(?<=\d)\u2013(?=\d)", "-", seg)
+        seg = re.sub(r"\s*\u2013\s*", " - ", seg)
+        parts[idx] = seg
+    return "".join(parts)
+
+
 def redact_filesystem_paths_for_conversation(text: str) -> str:
     """Replace local filesystem paths with plain prose.
 
