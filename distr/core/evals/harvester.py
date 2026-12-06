@@ -83,7 +83,17 @@ def harvest_conversation_mistakes(
             }
 
         turn_errors: dict[int, list[str]] = {}
+        cancelled_turn_ids: set[int] = set()
         if "chat_turn_events" in tables:
+            cancel_rows = cur.execute(
+                """
+                SELECT DISTINCT turn_id
+                FROM chat_turn_events
+                WHERE created_date >= ? AND event_type = 'turn_cancelled' AND status = 'cancelled'
+                """,
+                (cutoff,),
+            ).fetchall()
+            cancelled_turn_ids = {int(r["turn_id"]) for r in cancel_rows if r["turn_id"] is not None}
             ev_rows = cur.execute(
                 """
                 SELECT turn_id, event_type, status, title, summary
@@ -135,7 +145,7 @@ def harvest_conversation_mistakes(
             if errors:
                 categories.append("tool_or_turn_failure")
 
-            if user_in.strip() and not resp.strip():
+            if user_in.strip() and not resp.strip() and turn_id not in cancelled_turn_ids:
                 categories.append("empty_response")
 
             report = grade_response(resp, surface=surface, user_prompt=user_in, allow_empty=not bool(user_in.strip()))

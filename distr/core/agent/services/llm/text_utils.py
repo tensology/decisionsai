@@ -201,6 +201,13 @@ def _path_or_basename(path: str) -> str:
     return _PATH_REDACT_PLACEHOLDER
 
 
+def normalize_stream_token_dashes(token: str) -> str:
+    """Replace Unicode em/en dashes inside a single streamed delta while preserving boundary spaces."""
+    if not token or not any(ch in token for ch in ("\u2014", "\u2013", "\u2015")):
+        return token or ""
+    return token.replace("\u2014", "-").replace("\u2015", "-").replace("\u2013", "-")
+
+
 def normalize_user_facing_dashes(text: str) -> str:
     """Replace Unicode em/en dashes in prose with plain ASCII punctuation, preserving fenced code blocks."""
     if not text or not any(ch in text for ch in ("\u2014", "\u2013", "\u2015")):

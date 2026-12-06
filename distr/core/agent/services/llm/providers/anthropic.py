@@ -233,11 +233,13 @@ class AnthropicLLMService(BaseLLMService):
                         delta = event.delta
                         if delta.type == "text_delta":
                             round_text += delta.text
+                            from distr.core.agent.services.llm.text_utils import normalize_stream_token_dashes
+                            clean_delta = normalize_stream_token_dashes(delta.text)
                             # Only push to TTS if no tool use detected (don't read "I'll search for that")
                             if self._speaker_enabled and not tool_use_detected and not getattr(self, '_is_telegram_request', False):
-                                await self.push_frame(TextFrame(text=delta.text), self._pipeline_direction)
+                                await self.push_frame(TextFrame(text=clean_delta), self._pipeline_direction)
                             if self.event_queue:
-                                self.event_queue.put(('chat_stream_token', {'token': delta.text}), block=False)
+                                self.event_queue.put(('chat_stream_token', {'token': clean_delta}), block=False)
                         elif delta.type == "input_json_delta" and current_tool_use:
                             current_tool_use["input_json"] += delta.partial_json
 

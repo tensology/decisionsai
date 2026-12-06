@@ -45,7 +45,11 @@ _AUDIO_ARTIFACTS = {a.lower() for a in [
     "[coughing]", "[tapping]", "(beatboxing)", "(tapping)",
     "[dog barks]", "(cough)", "(breathing heavily)",
     "[BLANK_AUDIO]", "[BLANK]", "blank_audio", "blankaudio", "blank",
-    "thank you", "thanks", "(dramatic music)", "(soft music)",
+    "thank you", "thanks", "thank you very much", "thanks so much", "thank you so much",
+    "thanks for watching", "thank you for watching", "thanks for listening",
+    "subscribe", "like and subscribe", "please subscribe", "see you next time",
+    "subtitles by", "captions by", "you", "bye", "bye bye",
+    "(dramatic music)", "(soft music)",
     "(gentle music)", "(background music)", "(upbeat music)",
     "(calm music)", "(intro music)", "(outro music)",
     "dramatic music", "soft music", "gentle music", "background music",
@@ -211,9 +215,14 @@ class BaseSTTService(STTService):
         if text_stripped in self._audio_artifacts:
             return False
         text_no_punct = text_lower.translate(
-            str.maketrans("", "", string.punctuation)
+            str.maketrans("", "", string.punctuation + "\u2014\u2013\u2022\u2026")
         ).strip()
-        if text_no_punct in self._filler_words:
+        text_no_punct = re.sub(r"\s+", " ", text_no_punct)
+        if not text_no_punct:
+            return False
+        if text_no_punct in self._filler_words or text_no_punct in self._audio_artifacts:
+            return False
+        if text_no_punct.startswith(("subtitles by ", "captions by ", "transcribed by ")):
             return False
         # Catch bracket-wrapped artifacts not in the list (e.g. "[inaudible]", "(noise)")
         if text_stripped.startswith(('[', '(')) and text_stripped.endswith((']', ')')):

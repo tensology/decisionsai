@@ -710,7 +710,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 tool_calls = follow_up_tool_calls or []
 
                 # If the LLM returned text but no more tool calls, we're done
-                if not tool_calls and full_content:
+                if not tool_calls and full_content.strip():
                     self._handle_follow_up_content(full_content)
                     # Follow-up already pushes Start/Text/End for TTS — do not call
                     # _send_done_after_tools() afterwards or the user hears an extra \"Done\".
@@ -718,7 +718,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     break
 
                 # If LLM returned neither text nor tool calls, we're done
-                if not tool_calls and not full_content:
+                if not tool_calls and not full_content.strip():
                     end_frame_sent = await self._send_done_after_tools()
                     break
 

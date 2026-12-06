@@ -967,19 +967,25 @@ class OllamaResponseMixin:
         return None
 
     def _emit_ollama_stream_token(self, token):
+        from distr.core.agent.services.llm.text_utils import normalize_stream_token_dashes
+
+        clean_tok = normalize_stream_token_dashes(token)
         if self.event_queue:
-            self.event_queue.put(("chat_stream_token", {"token": token}), block=False)
+            self.event_queue.put(("chat_stream_token", {"token": clean_tok}), block=False)
         else:
-            signal_manager.chat_stream_token.emit(token)
+            signal_manager.chat_stream_token.emit(clean_tok)
 
     def _save_and_signal(self, chat_id, text):
         if self.chat_manager and chat_id:
             try:
-                chat_row_id = self.chat_manager.add_assistant_message(chat_id, text)
+                from distr.core.agent.services.llm.text_utils import normalize_user_facing_dashes
+
+                clean_text = normalize_user_facing_dashes(text)
+                chat_row_id = self.chat_manager.add_assistant_message(chat_id, clean_text)
                 signal_manager.chat_message_added.emit(
-                    chat_id, "assistant", text, chat_row_id
+                    chat_id, "assistant", clean_text, chat_row_id
                 )
-                self._emit_chat_stream_finished(text)
+                self._emit_chat_stream_finished(clean_text)
             except (RuntimeError, Exception) as e:
                 logger.warning("LLM: Could not save/signal: %s", e)
 
