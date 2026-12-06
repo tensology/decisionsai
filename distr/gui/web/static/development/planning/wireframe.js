@@ -930,7 +930,7 @@ function layoutRender(page, { responsive, prefix, themed = false, standalone = f
         const copies = Math.max(1, Number(base.rep || 1));
         const tag = { header: 'header', nav: 'nav', main: 'main', sidebar: 'aside', footer: 'footer', form: 'div' }[node.type] || 'div';
         const label = shown(node);
-        const attrs = ` class="${name}"${show && show !== 'any' ? ` data-show="${esc(show)}"` : ''} data-type="${esc(node.type)}"${node.projectShell ? ' data-project-shell' : ''}${change ? ` data-change="${esc(change)}"` : ''}${spec ? ` data-spec="${esc(spec)}" title="${esc(spec)}"` : ''}${label && leaf ? ` data-label="${esc(label.slice(0, 80))}"` : ''}${node.attrs.route && leaf ? ` data-route="${esc(node.attrs.route)}"` : ''}`;
+        const attrs = ` class="node ${name}" data-line="${node.line}"${show && show !== 'any' ? ` data-show="${esc(show)}"` : ''} data-type="${esc(node.type)}"${node.projectShell ? ' data-project-shell' : ''}${change ? ` data-change="${esc(change)}"` : ''}${spec ? ` data-spec="${esc(spec)}" title="${esc(spec)}"` : ''}${label && leaf ? ` data-label="${esc(label.slice(0, 80))}"` : ''}${node.attrs.route && leaf ? ` data-route="${esc(node.attrs.route)}"` : ''}`;
         const route = node.attrs.route;
         const badgeText = change === 'add' ? 'New' : change === 'edit' ? 'Changed' : change === 'remove' ? 'Remove' : '';
         const badgeBg = change === 'add' ? '#16a34a' : change === 'edit' ? '#d97706' : '#dc2626';

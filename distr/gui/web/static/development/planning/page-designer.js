@@ -1,13 +1,19 @@
-import { renderWireframe } from './wireframe.js?v=20261130-stencil-comparisons';
-import { addWidget, designPage, editWidgetLabel, editWidgetLayout, insertionLayout, moveWidget, removeWidget, WIDGETS } from './page-designer-source.js?v=20261130-project-stencil-base';
+import { renderWireframe } from './wireframe.js?v=20261206-stencil-v2';
+import { addWidget, designPage, editWidgetLabel, editWidgetLayout, insertionLayout, moveWidget, removeWidget, WIDGETS } from './page-designer-source.js?v=20261206-stencil-v2';
 import { openSourceDrawer } from './canvas-chrome.js?v=20261125-artboard-continuity';
 
-const PALETTE = { row: 'Row', stack: 'Stack', heading: 'Heading', text: 'Text', button: 'Button', input: 'Field' };
+const PALETTE = {
+    row: 'Row', stack: 'Stack', card: 'Card', header: 'Header', footer: 'Footer',
+    heading: 'Heading', text: 'Text', button: 'Button', input: 'Field', link: 'Link', image: 'Image', note: 'Agent note',
+};
 const WIDGET_DRAG = 'application/x-decisions-widget';
 const labelOf = node => node.label || node.attrs.label || '';
 const SPACING = { width: [80, 1600], height: [0, 20000], gap: [0, 80], padding: [0, 80] };
-const CONTAINERS = new Set(['screen', 'content', 'main', 'section', 'row', 'stack', 'card', 'form', 'grid', 'header', 'footer', 'hero']);
-const GLYPHS = { row: '▥', stack: '▤', heading: 'H', text: 'T', button: '⊡', input: '▭' };
+const CONTAINERS = new Set(['screen', 'content', 'main', 'section', 'row', 'stack', 'card', 'form', 'grid', 'header', 'footer', 'hero', 'nav', 'sidebar', 'box']);
+const GLYPHS = {
+    row: '▥', stack: '▤', card: '▢', header: '▔', footer: '▁',
+    heading: 'H', text: 'T', button: '⊡', input: '▭', link: '↗', image: '▧', note: '✎',
+};
 
 export function artboardWidthControls() {
     return `<div class="plan-design-viewport" role="group" aria-label="Artboard width">
@@ -98,13 +104,38 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
                 <h3>Properties</h3>
                 <div class="plan-design-selection"><strong></strong><small></small></div>
                 <form class="plan-design-properties">
-                    <label>Label<input maxlength="160" aria-label="Widget label" autocomplete="off"></label>
-                    <button type="submit" class="header-button">Apply label</button>
+                    <label>Visible text<input maxlength="160" aria-label="Visible text" autocomplete="off"></label>
+                    <button type="submit" class="header-button">Apply text</button>
+                </form>
+                <form class="plan-design-spec">
+                    <h4>Agent instruction</h4>
+                    <label>Change
+                        <select name="change" aria-label="Change status">
+                            <option value="">Existing</option>
+                            <option value="add">Add (new)</option>
+                            <option value="edit">Edit (changed)</option>
+                            <option value="remove">Remove</option>
+                        </select>
+                    </label>
+                    <label>Instruction
+                        <textarea name="spec" rows="3" maxlength="600" placeholder="What should the coding agent build or change here?"></textarea>
+                    </label>
+                    <button type="submit" class="header-button" disabled>Apply instruction</button>
                 </form>
                 <form class="plan-design-layout">
-                    <h4>Layout</h4>
+                    <h4>Layout &amp; position</h4>
                     <div class="plan-design-dimensions">
                         ${Object.entries(SPACING).map(([key, [min, max]]) => `<label>${key}<input name="${key}" type="number" min="${min}" max="${max}" step="any" placeholder="Auto"></label>`).join('')}
+                        <label data-v2-only>Position
+                            <select name="pos" aria-label="Position">
+                                <option value="">Normal</option>
+                                <option value="sticky">Sticky</option>
+                                <option value="fixed">Fixed</option>
+                                <option value="abs">Absolute</option>
+                            </select>
+                        </label>
+                        <label data-v2-only>Top<input name="top" type="number" min="-2000" max="20000" step="1" placeholder="Auto"></label>
+                        <label data-v2-only>Bottom<input name="bottom" type="number" min="-2000" max="20000" step="1" placeholder="Auto"></label>
                     </div>
                     <button type="submit" class="header-button" disabled>Apply layout</button>
                 </form>
@@ -124,11 +155,20 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
     const editTemplate = inheritance.querySelector('button');
     const layers = root.querySelector('[role=tree]');
     const field = root.querySelector('input');
-    const form = root.querySelector('form');
+    const form = root.querySelector('.plan-design-properties');
     const applyLabel = form.querySelector('[type=submit]');
+    const specForm = root.querySelector('.plan-design-spec');
+    const changeSelect = specForm.querySelector('select[name="change"]');
+    const specInput = specForm.querySelector('textarea[name="spec"]');
+    const applySpec = specForm.querySelector('button[type="submit"]');
     const layout = root.querySelector('.plan-design-layout');
-    const layoutFields = [...layout.querySelectorAll('input')];
+    const layoutFields = [...layout.querySelectorAll('input, select')];
     const applyLayout = layout.querySelector('button');
+    const isV2 = () => model?.layers?.values().next().value?.node?.attrs?.layout === 'v2';
+    const layoutAttrName = (name) => {
+        if (!isV2()) return name;
+        return ({ width: 'w', height: 'h', padding: 'pad' })[name] || name;
+    };
     const selectionName = root.querySelector('.plan-design-selection strong');
     const selectionType = root.querySelector('.plan-design-selection small');
     const save = root.querySelector('[data-design-save]');
@@ -155,12 +195,22 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         selectionName.textContent = node ? labelOf(node) || node.type : 'No layer selected';
         selectionType.textContent = node?.type || '';
         layout.hidden = !entry?.parent;
+        specForm.hidden = !entry?.parent;
+        const v2 = isV2();
+        for (const el of layout.querySelectorAll('[data-v2-only]')) el.hidden = !v2;
         for (const input of layoutFields) {
-            input.value = node?.attrs[input.name] ?? '';
+            const attrKey = layoutAttrName(input.name);
+            const rawVal = node?.attrs[attrKey] ?? '';
+            input.value = (input.type === 'number' && !/^-?\d+(?:\.\d+)?$/.test(String(rawVal))) ? '' : rawVal;
             input.disabled = busy || !model.valid || !entry?.parent || (input.name === 'gap' && !CONTAINERS.has(node.type));
-            input.parentElement.hidden = input.name === 'gap' && input.disabled;
+            if (input.name === 'gap') input.parentElement.hidden = input.disabled;
         }
         applyLayout.disabled = true;
+        changeSelect.value = node?.attrs.change || '';
+        changeSelect.disabled = busy || !model.valid || !entry?.parent;
+        specInput.value = node?.attrs.spec || '';
+        specInput.disabled = busy || !model.valid || !entry?.parent;
+        applySpec.disabled = true;
         const siblings = entry?.parent?.children || [];
         const position = siblings.indexOf(node);
         field.value = node ? labelOf(node) : '';
@@ -414,7 +464,8 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
                 ignoreClick = true;
                 if (Math.abs(event.clientX - x) >= 3) {
                     const [min, max] = SPACING.width;
-                    change(editWidgetLayout(source(), node, { width: String(Math.round(Math.max(min, Math.min(max, width + event.clientX - x)))) }));
+                    const key = isV2() ? 'w' : 'width';
+                    change(editWidgetLayout(source(), node, { [key]: String(Math.round(Math.max(min, Math.min(max, width + event.clientX - x)))) }));
                 }
                 return;
             }
@@ -482,13 +533,36 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         const next = rows[rows.indexOf(event.target) + step];
         if (next) { next.click(); next.focus(); }
     };
-    const layoutValues = () => Object.fromEntries(layoutFields.filter(input => !input.disabled).map(input => [input.name, input.value]));
-    layout.oninput = () => {
-        applyLayout.disabled = !layout.checkValidity() || Object.entries(layoutValues()).every(([key, value]) => value === (selected().node.attrs[key] ?? ''));
+    const layoutValues = () => Object.fromEntries(
+        layoutFields
+            .filter(input => !input.disabled && !input.parentElement.hidden)
+            .map(input => [layoutAttrName(input.name), input.value.trim()])
+    );
+    const syncLayoutDirty = () => {
+        const node = selected()?.node;
+        applyLayout.disabled = !node || !layout.checkValidity() || Object.entries(layoutValues()).every(([key, value]) => value === String(node.attrs[key] ?? ''));
     };
+    layout.oninput = syncLayoutDirty;
+    layout.onchange = syncLayoutDirty;
     layout.onsubmit = event => {
         event.preventDefault();
         if (!applyLayout.disabled) change(editWidgetLayout(source(), selected().node, layoutValues()));
+    };
+    const syncSpecDirty = () => {
+        const node = selected()?.node;
+        const nextChange = changeSelect.value;
+        const nextSpec = specInput.value.trim();
+        applySpec.disabled = !node || (nextChange === String(node.attrs.change || '') && nextSpec === String(node.attrs.spec || ''));
+    };
+    specForm.oninput = syncSpecDirty;
+    specForm.onchange = syncSpecDirty;
+    specForm.onsubmit = event => {
+        event.preventDefault();
+        if (applySpec.disabled) return;
+        change(editWidgetLayout(source(), selected().node, {
+            change: changeSelect.value,
+            spec: specInput.value.trim(),
+        }));
     };
     field.oninput = () => { applyLabel.disabled = !field.value.trim() || field.value.trim() === labelOf(selected().node); };
     form.onsubmit = event => {

@@ -359,55 +359,49 @@ class AboutWindow(QtWidgets.QMainWindow):
 
         about_paragraphs_text = [
             (
-                "Once upon a time, Winamp ruled the desktop. Software had a personality, a skin "
-                "folder you could wreck, an equaliser you fiddled with for no reason, and a llama "
-                "that really whips. Then the industry went beige and started renting everything by "
-                "the month. We just kept the bit we actually liked: your tools should feel like yours."
+                "DecisionsAI is a free, open-source AI workspace, development environment, and "
+                "personal assistant that sits on your computer and connects all of your AI tools "
+                "into one place."
             ),
             (
-                "Fast forward to your machine right now. Pi is chewing through one terminal, Codex "
-                "is rewriting something in another window, Claude has its own tab, Telegram is "
-                "buzzing in the corner, the inbox is stacking up, WhatsApp is doing whatever "
-                "WhatsApp does, and you are the glue holding it together by hand. Copy, paste, "
-                "remember, repeat. It works right up until it doesn't."
+                "Most people using AI today end up juggling half a dozen windows at once: "
+                "Antigravity or Cursor in one place, Codex or Claude Code in a terminal, ChatGPT "
+                "or local Ollama models in another tab, plus email, WhatsApp, and Telegram pulling "
+                "them in every direction. DecisionsAI sits in the middle of all of that as one "
+                "calm layer that coordinates the whole crew for you."
             ),
             (
-                "DecisionsAI is the part that was missing. It sits in the middle of all of that, "
-                "the middle layer, and turns a pile of scattered tools into one crew. It runs "
-                "local-first, because that is the only honest way we know how: your machine, your "
-                "models, your data, and it keeps going when the internet and the power are both "
-                "having a bad day. Reach for the cloud when you want it, stay local when you need it."
+                "For everyday work, it is a voice-first desktop agent. A small floating Oracle "
+                "stays on your screen so you can talk instead of typing. Hold Option and Command "
+                "to ask DecisionsAI a question or kick off a task, or hold Control and Command to "
+                "dictate cleanly into any app you are already using. It connects to Gmail, Google "
+                "Workspace, MailShot, and WhatsApp, runs scheduled automations, stores reusable "
+                "snippets, and replays recorded desktop actions."
             ),
             (
-                "It's voice-first, because that's where all of this is heading. Typing is friction; "
-                "talking isn't. Hold a key, say the thing, and get on with your day."
+                "For software projects, it is a full development environment. Planning turns your "
+                "ideas into sitemaps, interface sketches, and tickets. Development gives every "
+                "task a durable thread with live chunked step checklists, parallel workstreams, "
+                "file diff reviews, terminals, and verification checks, routing work to whichever "
+                "model or coding harness fits the job best."
             ),
             (
-                "It's an orchestrator, so every piece pulls out and swaps. Brain, voice, ears. "
-                "OpenAI today, Ollama tomorrow, Kokoro or some vendor you found on a Tuesday. "
-                "Nothing here is welded shut. And it's open source, so the codebase is yours to poke "
-                "at and run however you like. It already talks to Jira, Trello, WhatsApp (relayer "
-                "and all), Telegram and Gmail, and it gets along with most of the code CLIs, so you "
-                "can work out which model and which tool actually earns its keep. The good bits are a "
-                "hotkey away, and there's a phone app if you'd rather boss it around from the couch."
+                "It is local-first and completely swappable. Your speech recognition, language "
+                "models, and voices can all run privately on your own machine with tools like "
+                "Whisper, Ollama, and Kokoro, or connect to cloud providers whenever you want more "
+                "power. Nothing is locked in, and guardrails always ask before spending money or "
+                "sending messages on your behalf."
             ),
             (
-                "Every third-party vendor arrives with its own rules, quotas and quirks, and a fair "
-                "bit of the work in here is smoothing that over so you don't have to fight each one "
-                "yourself. It handles the small, real jobs too: post a WhatsApp Status, move the "
-                "mouse, put work where it belongs. And it carries guardrails of its own, so it asks "
-                "before it spends your money or sends your message."
+                "It also comes with a mobile remote control. Link Telegram and open the Remote app "
+                "from your phone to talk to your agents, approve or steer active development work, "
+                "and view or control your desktop from anywhere."
             ),
             (
-                "And because we never got over Winamp, go and mess with the avatars and the oracles. "
-                "Codex calls them pets. Call them whatever you want. Make it look ridiculous on "
-                "purpose. And yes, it really whips Ollama's ass."
-            ),
-            (
-                "Right, off you go. Right-click the oracle to start your journey. Hold Control and "
-                "Command to dictate straight into whatever you're typing in, or hold Option and "
-                "Command to speak to me directly. Then just say what you want, and I'll help you "
-                "along the way."
+                "And because desktop software should still feel fun and personal, just like Winamp "
+                "did back in the day, you can customize your Oracle avatars, skins, and voices "
+                "however you like. Right-click the Oracle to explore, or hold Option and Command "
+                "and say what you want to work on next."
             ),
         ]
         about_paragraphs = [_html_paragraph(p) for p in about_paragraphs_text]

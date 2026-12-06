@@ -1706,7 +1706,23 @@ button.plan-doc-add:hover { color: var(--studio-text); }
 .plan-design-palette .header-button:hover:not(:disabled), .plan-design-palette .header-button:focus-visible { background: #414b5e; }
 .plan-design-palette button[draggable="true"] { cursor: grab; }
 .plan-design-controls :is(form, .plan-design-selection, .plan-design-arrange, .plan-design-status) { padding: 9px 14px; }
-.plan-design-properties, .plan-design-layout { display: grid; justify-items: start; gap: 8px; }
+.plan-design-properties, .plan-design-layout, .plan-design-spec { display: grid; justify-items: start; gap: 8px; }
+.plan-design-spec { width: 100%; justify-items: stretch; }
+.plan-design-spec h4 { margin: 4px 0 0; font-size: 11px; color: var(--studio-muted); text-transform: uppercase; letter-spacing: .04em; }
+.plan-design-spec label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--studio-muted); width: 100%; }
+.plan-design-spec select, .plan-design-spec textarea, .plan-design-dimensions select {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid var(--studio-line);
+    border-radius: 6px;
+    padding: 6px 8px;
+    background: var(--studio-bg);
+    color: var(--studio-text);
+    font: inherit;
+    font-size: 12px;
+}
+.plan-design-spec textarea { resize: vertical; min-height: 60px; line-height: 1.4; }
+.plan-design-spec button { justify-self: start; }
 .plan-design-selection { display: flex; align-items: baseline; justify-content: space-between; gap: 5px; }
 .plan-design-selection strong { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
 .plan-design-selection small { color: var(--studio-muted); font: 10px ui-monospace, monospace; text-transform: uppercase; }
