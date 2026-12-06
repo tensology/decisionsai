@@ -327,12 +327,17 @@ def _route_stop_notice(message, *, report=None):
                 delivery.update(receipt_id=receipt_id, recipient_digest=_recipient_digest(receipt_id, recipient))
                 if _save_notice_routing(scope, delivery) is None:
                     return {"channel": None, "state": "unrouted", "failures": [*failures, "stop receipt could not be registered"]}
-            accepted = record_run_update(
-                run_id=scope.get("run_id"), execution_session_id=scope.get("execution_session_id"),
-                event_type="failed", status=scope.get("state", "failed"),
-                summary=scope.get("reason") or message,
-                stop_receipt_id=receipt_id,
-            )
+            if scope.get("run_id") or scope.get("execution_session_id"):
+                accepted = record_run_update(
+                    run_id=scope.get("run_id"), execution_session_id=scope.get("execution_session_id"),
+                    event_type="failed", status=scope.get("state", "failed"),
+                    summary=scope.get("reason") or message,
+                    stop_receipt_id=receipt_id,
+                )
+            elif callable(getattr(manager, "send_to_telegram", None)):
+                accepted = bool(manager.send_to_telegram(text=message))
+            else:
+                accepted = False
             if accepted:
                 # Shared run transport owns the receipt/card, never claim delivery before its ACK.
                 return delivery

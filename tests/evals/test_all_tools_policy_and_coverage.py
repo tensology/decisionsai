@@ -628,3 +628,18 @@ def test_execution_lease_detects_read_only_monitors_and_expires_stale_zombie_row
     zombie_row = SimpleNamespace(updated_at=now - timedelta(seconds=STALE_LEASE_AGE_SECONDS + 60))
     assert _is_stale_lease_row(fresh_row, now=now) is False
     assert _is_stale_lease_row(zombie_row, now=now) is True
+
+
+# --- Phase 14: Assistant prose dash normalization & zero-warning migration import hygiene ---
+
+def test_save_assistant_message_normalizes_unicode_dashes_while_preserving_code_blocks():
+    from distr.core.agent.services.llm.base_service import BaseLLMService
+
+    svc = SimpleNamespace(_messages=[], chat_manager=None)
+    raw = "Right \u2014 checked 10\u201320 items.\n```python\ns = 'keep \u2014 inside code'\n```"
+    BaseLLMService._save_assistant_message(svc, raw)
+    saved = svc._messages[-1]["content"]
+    prose, code = saved.split("```python", 1)
+    assert "\u2014" not in prose and "\u2013" not in prose
+    assert "Right - checked 10-20 items." in prose
+    assert "\u2014" in code
