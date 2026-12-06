@@ -82,14 +82,27 @@ def _owner() -> str:
     return owner_label()
 
 
-def _notify_telegram_approval_pending(label: str, timeout_s: float) -> None:
-    """Best-effort notice to Telegram when a desktop/Remote approval card is waiting."""
+def _notify_telegram_approval_pending(label: str, timeout_s: float, request_id: str = "") -> None:
+    """Best-effort inline Approve/Deny card to Telegram when an approval request is waiting."""
     try:
-        from distr.core.human_engagement import HumanEngagementService
+        from distr.core.kanban.ticket_workflow_engagement import _telegram_manager_from_app
 
-        HumanEngagementService().deliver_to_telegram(
-            f"Approval needed: {label}. Open DecisionsAI or Remote to approve within {int(timeout_s)}s."
+        manager = _telegram_manager_from_app()
+        if manager is None or not hasattr(manager, "send_to_telegram"):
+            return
+        reply_markup = None
+        if request_id:
+            reply_markup = {
+                "inline_keyboard": [[
+                    {"text": "Approve", "callback_data": f"devapr:approve:{request_id}"},
+                    {"text": "Deny", "callback_data": f"devapr:deny:{request_id}"},
+                ]]
+            }
+        text = (
+            f"Approval needed: {label}. "
+            f"Tap Approve or Deny below, or reply approve/deny within {int(timeout_s)}s."
         )
+        manager.send_to_telegram(text, reply_markup=reply_markup)
     except Exception:
         logger.debug("could not send Telegram approval notice", exc_info=True)
 
@@ -117,7 +130,7 @@ def request_in_chat(tool: str, action: str, args: dict[str, Any], summary: str,
             return Decision(False, f"Not done: the approval card could not be shown ({req.get('error') or 'no id'}). Do not retry.")
         rid = req["request_id"]
         if surface == "telegram":
-            _notify_telegram_approval_pending(label, effective_timeout)
+            _notify_telegram_approval_pending(label, effective_timeout, request_id=rid)
         st = dev_approvals.wait(rid, effective_timeout)
         status = st.get("status")
         if status == "approved" and st.get("approval_id") and dev_approvals.consume(

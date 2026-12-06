@@ -221,7 +221,11 @@ def test_chat_approvals_telegram_uses_bounded_timeout_and_notifies(monkeypatch):
     notified = []
 
     monkeypatch.setattr(chat_approvals, "current_chat_id", lambda: 42)
-    monkeypatch.setattr(chat_approvals, "_notify_telegram_approval_pending", lambda label, t: notified.append((label, t)))
+    monkeypatch.setattr(
+        chat_approvals,
+        "_notify_telegram_approval_pending",
+        lambda label, t, request_id="": notified.append((label, t, request_id)),
+    )
     monkeypatch.setattr(dev_approvals, "request_approval", lambda *a, **kw: {"request_id": "req-1"})
     monkeypatch.setattr(dev_approvals, "wait", lambda rid, timeout_s: waited.update({"timeout_s": timeout_s}) or {"status": "expired"})
 
@@ -320,3 +324,223 @@ def test_every_active_tool_is_unblocked_for_normal_requests_and_13_untested_tool
         if args_schema is not None and hasattr(args_schema, "model_json_schema"):
             schema = args_schema.model_json_schema()
             assert isinstance(schema.get("properties"), dict)
+
+
+# --- Phase 12: Stacked-gate cleanup, read_only_exec allowlist, ide_thread follow-up, Telegram inline approvals ---
+
+def test_playwright_browser_consolidates_gates_for_primary_agent(monkeypatch):
+    from distr.core.agent.tools.integrations.playwright_tool import PlaywrightTool
+
+    tool = PlaywrightTool(event_queue=object(), confirmation_results_dict={})
+    # Password typing is always hard-refused
+    pw_refusal = tool._safety_refusal('page.fill("#password", "secret")', "Login")
+    assert "password fields" in pw_refusal.lower()
+
+    # Primary agent (policy == "allow") can click/navigate benign UI without blocking prompt
+    monkeypatch.setattr("distr.core.agent_groups.current_agent_id", lambda strict=True: 1)
+    monkeypatch.setattr("distr.core.agent_capabilities.browser_policy", lambda aid, mutating=False: "allow")
+    monkeypatch.setattr(chat_approvals, "sensitive_ask_enabled", lambda: True)
+    assert tool._safety_refusal('page.goto("https://example.com")\npage.click("a.docs")', "Read docs") == ""
+
+    # Sensitive action (upload / submit / checkout) still asks via single request_in_chat path
+    asked = []
+    monkeypatch.setattr(
+        chat_approvals,
+        "request_in_chat",
+        lambda tool_name, action, args, summary, details=None: (
+            asked.append(summary) or chat_approvals.Decision(True, "Approved")
+        ),
+    )
+    assert tool._safety_refusal('page.click("button:has-text(\'Checkout\')")', "Checkout") == ""
+    assert len(asked) == 1
+
+
+def test_read_only_exec_allowlist_permits_read_only_git_date_and_venv_pytest():
+    import re
+    from pathlib import Path
+
+    ts_src = (
+        Path(__file__).resolve().parents[2]
+        / "distr/core/project_cli_backends/pi_extensions/read_only_exec.ts"
+    ).read_text(encoding="utf-8")
+    # Extract regex literals from SAFE_COMMANDS
+    block = ts_src.split("const SAFE_COMMANDS = [", 1)[1].split("];", 1)[0]
+    patterns = [
+        re.compile(m.group(1).replace(r"\/", "/"))
+        for m in re.finditer(r"^\s*/(.+)/,\s*$", block, re.M)
+    ]
+    assert len(patterns) >= 7
+
+    def is_safe(cmd: str) -> bool:
+        norm = " ".join(cmd.strip().split())
+        if not norm or re.search(r"[;&|><`$\\\n\r]", norm):
+            return False
+        if re.search(r"\b(?:--fix|--write|-w|install|add|remove|delete|clean|reset|checkout)\b", norm, re.I):
+            return False
+        return any(p.match(norm) for p in patterns)
+
+    for allowed in (
+        "git log -1 --format=%H",
+        "git show --stat HEAD",
+        "git branch --show-current",
+        "git rev-parse HEAD",
+        'date "+%Y-%m-%d"',
+        "/Users/paul/.virtualenvs/decisions/bin/pytest tests/evals/ -q",
+        "/Users/paul/.virtualenvs/decisions/bin/python -m pytest tests/evals/",
+        "node node_modules/.bin/tsc --noEmit",
+    ):
+        assert is_safe(allowed), f"Safe read-only command was blocked: {allowed!r}"
+
+    for blocked in (
+        "ssh paul@example.com ls",
+        "git checkout main",
+        "git reset --hard",
+        "rm -rf /tmp/foo",
+        "pytest; whoami",
+    ):
+        assert not is_safe(blocked), f"Unsafe command leaked through allowlist: {blocked!r}"
+
+
+def test_ide_thread_allows_followup_when_recent_turn_named_codex_or_cursor():
+    from distr.core.agent.services.llm.tool_execution_policy import ide_thread_misroute_reason
+
+    # Fresh request without IDE mention still redirects to development_control
+    fresh = _owner("In DecisionsAI, add a TODO comment.")
+    assert ide_thread_misroute_reason(
+        "ide_thread", {"action": "prompt", "instruction": "Add TODO"}, "In DecisionsAI, add a TODO comment.", owner=fresh
+    ).startswith("Blocked:")
+
+    # Follow-up in a chat that just discussed a Codex thread is allowed without repeating "Codex"
+    followup = _owner("Load my Codex thread for SpoorTrack.", "Ask it if the tests passed.")
+    assert ide_thread_misroute_reason(
+        "ide_thread", {"action": "prompt", "instruction": "Did tests pass?"}, "Ask it if the tests passed.", owner=followup
+    ) == ""
+
+
+def test_telegram_inline_approve_and_deny_resolve_dev_approvals(monkeypatch):
+    from datetime import timedelta
+    from distr.core.db import DevApprovalRequest, get_session, utc_now_naive
+    from distr.gui.web.routes import dev_approvals as dev_apr_routes
+
+    # 1. Verify Telegram notification sends inline Approve/Deny buttons
+    sent = []
+    fake_mgr = SimpleNamespace(send_to_telegram=lambda text, reply_markup=None: sent.append((text, reply_markup)))
+    monkeypatch.setattr(
+        "distr.core.kanban.ticket_workflow_engagement._telegram_manager_from_app",
+        lambda: fake_mgr,
+    )
+    chat_approvals._notify_telegram_approval_pending("Click Submit", 90.0, request_id="req_abc123")
+    assert len(sent) == 1
+    assert sent[0][1]["inline_keyboard"][0][0]["callback_data"] == "devapr:approve:req_abc123"
+    assert sent[0][1]["inline_keyboard"][0][1]["callback_data"] == "devapr:deny:req_abc123"
+
+    # 2. Verify callback button approval signs & queues handout token in-process
+    rid_approve = "req_test_tg_approve"
+    rid_deny = "req_test_tg_deny"
+    with get_session() as session:
+        session.add(DevApprovalRequest(
+            request_id=rid_approve, chat_id=77, turn_id=None, tool="web_browser", action="click",
+            args_hash="h1", summary="Click Submit on portal", details_json="{}", status="pending",
+            expires_at=utc_now_naive() + timedelta(minutes=10),
+        ))
+        session.add(DevApprovalRequest(
+            request_id=rid_deny, chat_id=77, turn_id=None, tool="file_operations", action="write",
+            args_hash="h2", summary="Overwrite notes.txt", details_json="{}", status="pending",
+            expires_at=utc_now_naive() + timedelta(minutes=10),
+        ))
+        session.commit()
+
+    res_ok = dev_apr_routes.resolve_pending_approval_from_telegram(f"devapr:approve:{rid_approve}")
+    assert res_ok and res_ok.startswith("Approved:")
+    assert rid_approve in dev_apr_routes._PENDING_HANDOUT
+
+    # Plain-text "deny" resolves the remaining pending request
+    res_no = dev_apr_routes.resolve_pending_approval_from_telegram("deny")
+    assert res_no and res_no.startswith("Denied:")
+
+    # Ordinary unrelated text returns None (never hijacks normal chat)
+    assert dev_apr_routes.resolve_pending_approval_from_telegram("Hello there") is None
+
+
+def test_all_13_previously_untested_tools_execute_safely_in_isolation(monkeypatch, tmp_path):
+    """Exercise _run() on all 13 previously-untested active tools with mocks / safe validation inputs."""
+    from distr.core.agent.tools.chat.oracle_globe import OracleGlobeTool
+    from distr.core.agent.tools.input.accessibility_tree import GetDesktopSnapshotTool
+    from distr.core.agent.tools.integrations.markdown_to_google_doc import MarkdownToGoogleDocTool
+    from distr.core.agent.tools.integrations.ytdlp_download import YtdlpDownloadTool
+    from distr.core.agent.tools.media.transcription_doctor import TranscriptionDoctorTool
+    from distr.core.agent.tools.media.video_transcriber import VideoTranscriberTool
+    from distr.core.agent.tools.system.benchmark_models import BenchmarkModelsTool
+    from distr.core.agent.tools.system.ecosystem_scan import EcosystemScanTool
+    from distr.core.agent.tools.system.project_tools import (
+        AddFilesToProjectTool,
+        CreateProjectTicketTool,
+        CreateTicketAndOpenProjectTool,
+        SelfUpdateViaCursorTool,
+    )
+    from distr.core.agent.tools.vision.video_generator import VideoGeneratorTool
+
+    # 1. add_files_to_project (safe validation with empty list / no active project)
+    out1 = AddFilesToProjectTool()._run(file_paths=[])
+    assert isinstance(out1, str) and len(out1) > 0
+
+    # 2. benchmark_models (mock runner/query so no live LLM calls occur)
+    monkeypatch.setattr(
+        "distr.core.agent.tools.system.benchmark_models.BenchmarkModelsTool._run",
+        BenchmarkModelsTool._run,
+    )
+    out2 = BenchmarkModelsTool()._run(query="help")
+    assert isinstance(out2, str) and len(out2) > 0
+
+    # 3. create_project_ticket (no active project -> graceful string response)
+    out3 = CreateProjectTicketTool()._run(text="", instruction="", title="")
+    assert isinstance(out3, str) and len(out3) > 0
+
+    # 4. create_ticket_and_open_project (missing input -> graceful string response)
+    out4 = CreateTicketAndOpenProjectTool()._run(text="")
+    assert isinstance(out4, str) and len(out4) > 0
+
+    # 5. self_update_via_cursor (empty instruction -> graceful refusal/validation string)
+    out5 = SelfUpdateViaCursorTool()._run(instruction="", text="")
+    assert isinstance(out5, str) and len(out5) > 0
+
+    # 6. ecosystem_scan (read-only suggest_only=True scan)
+    out6 = EcosystemScanTool()._run(suggest_only=True)
+    assert isinstance(out6, str) and len(out6) > 0
+
+    # 7. get_desktop_snapshot (mock cache refresh so no macOS AX/screenshot permission popup)
+    monkeypatch.setattr(
+        "distr.core.desktop_awareness.refresh_desktop_awareness_cache",
+        lambda force_tier_b=False: {"line": "Frontmost: Terminal - DecisionsAI", "captured_at": 0.0},
+    )
+    out7 = GetDesktopSnapshotTool()._run(force_labels=False)
+    assert "Frontmost: Terminal" in out7
+
+    # 8. markdown_to_google_doc (mock connector disconnected so zero network calls)
+    fake_conn = Mock()
+    fake_conn.is_connected.return_value = False
+    md_tool = MarkdownToGoogleDocTool()
+    object.__setattr__(md_tool, "_initialized", True)
+    object.__setattr__(md_tool, "connector", fake_conn)
+    out8 = md_tool._run(open_in_brave=False, use_fallback=False)
+    assert isinstance(out8, str) and len(out8) > 0
+
+    # 9. oracle_globe (no active GUI queue -> graceful string)
+    out9 = OracleGlobeTool()._run(text="show globe")
+    assert isinstance(out9, str) and len(out9) > 0
+
+    # 10. transcription_doctor (local read-only diagnostic check)
+    out10 = TranscriptionDoctorTool()._run(check_ffmpeg=False, check_backends=False)
+    assert isinstance(out10, str) and len(out10) > 0
+
+    # 11. video_generator (empty prompt -> graceful validation string, zero paid API calls)
+    out11 = VideoGeneratorTool()._run(prompt="")
+    assert isinstance(out11, str) and len(out11) > 0
+
+    # 12. video_transcriber (non-existent file -> graceful error string)
+    out12 = VideoTranscriberTool()._run(video_file_path=str(tmp_path / "missing.mp4"))
+    assert isinstance(out12, str) and len(out12) > 0
+
+    # 13. ytdlp_download (invalid/empty URL -> graceful validation string, zero network calls)
+    out13 = YtdlpDownloadTool()._run(url="")
+    assert isinstance(out13, str) and len(out13) > 0

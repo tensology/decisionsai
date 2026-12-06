@@ -546,3 +546,99 @@ async def deny(request_id: str, request: Request):
             _forget_dev_approval_notice(row.request_id)
             _emit_approval_topic_event(row, "dev_approval_updated")
         return JSONResponse(_view(row), headers=_NO_STORE)
+
+
+_TG_CALLBACK_RE = __import__("re").compile(r"^devapr:(approve|deny):(req_[A-Za-z0-9_-]+)$")
+_TG_APPROVE_WORDS = {
+    "approve", "approved", "yes", "yeah", "yep", "yes approve", "go ahead",
+    "allow", "confirm", "confirmed", "ok", "okay",
+}
+_TG_DENY_WORDS = {
+    "deny", "denied", "reject", "rejected", "no", "cancel", "stop", "dont", "don't",
+}
+
+
+def resolve_pending_approval_from_telegram(text: str) -> Optional[str]:
+    """Resolve a pending non-managed tool approval card from Telegram inline buttons or replies.
+
+    Runs only inside the app process so approvals remain signed by ``_BOOT_KEY``.
+    Returns a short confirmation line if handled, or ``None`` to let the message flow normally.
+    """
+    import re
+
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+
+    target_request_id: Optional[str] = None
+    decision: Optional[str] = None
+    cb = _TG_CALLBACK_RE.match(raw)
+    if cb:
+        decision = cb.group(1)
+        target_request_id = cb.group(2)
+    else:
+        norm = re.sub(r"[.!?,]+", " ", raw.lower())
+        norm = re.sub(r"\s+", " ", norm).strip()
+        if norm in _TG_APPROVE_WORDS:
+            decision = "approve"
+        elif norm in _TG_DENY_WORDS:
+            decision = "deny"
+        else:
+            return None
+
+    from distr.core.db import DevApprovalRequest, get_session
+
+    with get_session() as session:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        if target_request_id:
+            row = (
+                session.query(DevApprovalRequest)
+                .filter(DevApprovalRequest.request_id == target_request_id)
+                .first()
+            )
+            if not row:
+                return "That approval request is no longer active."
+            _expire(session, row)
+            if row.status != "pending":
+                return f"That approval request is already {row.status}."
+            if _managed_details(row) is not None:
+                return "Please review and confirm that closing reply inside DecisionsAI."
+        else:
+            candidates = (
+                session.query(DevApprovalRequest)
+                .filter(DevApprovalRequest.status == "pending")
+                .order_by(DevApprovalRequest.id.desc())
+                .limit(5)
+                .all()
+            )
+            row = None
+            for cand in candidates:
+                _expire(session, cand)
+                if cand.status == "pending" and _managed_details(cand) is None:
+                    row = cand
+                    break
+            if row is None:
+                return None
+
+        label = str(row.summary or f"{row.tool} {row.action}").strip()[:180]
+        if decision == "approve":
+            approval_id = "apr_" + secrets.token_urlsafe(18)
+            row.approval_id_hash = _sha(approval_id)
+            row.signature = _sign(row, row.approval_id_hash)
+            row.status = "approved"
+            row.decided_date = _now()
+            row.expires_at = _now() + APPROVAL_TTL
+            session.commit()
+            _PENDING_HANDOUT[row.request_id] = approval_id
+            _update_card(row)
+            _forget_dev_approval_notice(row.request_id)
+            _emit_approval_topic_event(row, "dev_approval_updated")
+            return f"Approved: {label}"
+
+        row.status = "denied"
+        row.decided_date = _now()
+        session.commit()
+        _update_card(row)
+        _forget_dev_approval_notice(row.request_id)
+        _emit_approval_topic_event(row, "dev_approval_updated")
+        return f"Denied: {label}"

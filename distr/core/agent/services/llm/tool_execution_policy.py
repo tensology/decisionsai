@@ -286,7 +286,12 @@ IDE_MISROUTE_REASON = (
 )
 
 
-def ide_thread_misroute_reason(tool_name: str, arguments: dict[str, Any] | None, user_text: str) -> str:
+def ide_thread_misroute_reason(
+    tool_name: str,
+    arguments: dict[str, Any] | None,
+    user_text: str,
+    owner: Any = None,
+) -> str:
     """routee2e 2026-10-22: 'in the DecisionsAI project, add a TODO...' went to ide_thread and spawned
     a 'Codex IDE: DecisionsAI' chat instead of Development thread 1746."""
     if str(tool_name or "").strip().lower() != "ide_thread":
@@ -296,6 +301,15 @@ def ide_thread_misroute_reason(tool_name: str, arguments: dict[str, Any] | None,
         return ""
     if not str(user_text or "").strip() or _IDE_NAMED_RE.search(str(user_text)):
         return ""
+    # Allow follow-up prompts/amendments in a conversation already focused on a Codex/Cursor/IDE thread.
+    if owner is not None:
+        recent_users = [
+            str(m.get("content") or "")
+            for m in (getattr(owner, "_messages", None) or [])
+            if m.get("role") == "user"
+        ][-3:]
+        if any(_IDE_NAMED_RE.search(msg) for msg in recent_users):
+            return ""
     return IDE_MISROUTE_REASON + development_redirect_hint(args, user_text)
 
 
@@ -346,7 +360,7 @@ def tool_execution_block_reason(
     if is_new_chat_tool_call(tool_name, args):
         return NEW_CHAT_BLOCK_REASON
     user_text = _latest_user_instruction(user_text)
-    ide_reason = ide_thread_misroute_reason(tool_name, args, user_text)
+    ide_reason = ide_thread_misroute_reason(tool_name, args, user_text, owner=owner)
     if ide_reason:
         return ide_reason
     name = str(tool_name or "").strip().lower()

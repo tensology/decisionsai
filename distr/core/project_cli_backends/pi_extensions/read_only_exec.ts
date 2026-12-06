@@ -3,12 +3,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { resolve, sep } from "node:path";
 
 const SAFE_COMMANDS = [
-	/^node\s+--test(?:\s+[A-Za-z0-9_./*?@:-]+)*$/,
-	/^(?:python3?|pytest|\.venv\/bin\/python|\/(?:Users|home)\/[A-Za-z0-9._-]+\/\.virtualenvs\/[A-Za-z0-9._-]+\/bin\/python)\s+(?:-m\s+pytest\s+)?[A-Za-z0-9_./*?=@:+-]*(?:\s+[A-Za-z0-9_./*?=@:+-]+)*$/,
+	/^node\s+(?:--test|node_modules\/\.bin\/(?:tsc|eslint|vitest|jest))(?:\s+[A-Za-z0-9_./*?=@:+-]+)*$/,
+	/^(?:python3?|pytest|\.venv\/bin\/(?:python3?|pytest|ruff|mypy|pyright)|\/(?:Users|home)\/[A-Za-z0-9._-]+\/\.virtualenvs\/[A-Za-z0-9._-]+\/bin\/(?:python3?|pytest|ruff|mypy|pyright))(?:\s+(?:-m\s+(?:pytest|unittest)\s+)?[A-Za-z0-9_./*?=@:+-]+)*$/,
 	/^(?:npm|pnpm|yarn)\s+(?:test|run\s+(?:test|lint|typecheck|check))(?:\s+--?[A-Za-z0-9_.:=+-]+)*$/,
 	/^npx\s+(?:eslint|tsc|vitest|jest)(?:\s+[A-Za-z0-9_./*?=@:+-]+)*$/,
 	/^(?:ruff\s+check|mypy|pyright)(?:\s+[A-Za-z0-9_./*?=@:+-]+)*$/,
-	/^git\s+(?:status|diff)(?:\s+[A-Za-z0-9_./*?=@:+-]+)*$/,
+	/^git\s+(?:status|diff|log|show|branch|rev-parse)(?:\s+[A-Za-z0-9_./*?=@:%+-]+)*$/,
+	/^date(?:\s+(?:--iso-8601|--rfc-3339|-u|--utc|\+[A-Za-z0-9_%:/-]+|"[A-Za-z0-9_%:+/ -]+"))*$/,
 ];
 
 function inspectionTool(command: string): string | undefined {

@@ -441,6 +441,16 @@ class TelegramMessagesMixin:
 
 
             try:
+                from distr.gui.web.routes.dev_approvals import resolve_pending_approval_from_telegram
+
+                dev_approval_reply = resolve_pending_approval_from_telegram(text)
+                if dev_approval_reply:
+                    self.send_to_telegram(dev_approval_reply)
+                    return
+            except Exception as exc:
+                logger.error("[Telegram] Pending dev approval routing failed: %s", exc, exc_info=True)
+
+            try:
                 # Proposals on demand (/proposals or plain English), Accept/Decline
                 # buttons, Standard-mode Continue/Check/Send buttons, project
                 # round-ups, and "it's not done" follow-ups. Works in every posture.
@@ -1380,6 +1390,16 @@ class TelegramMessagesMixin:
             # actionable after transcription, so resolve pending approvals here.
             if input_type == "voice":
                 voice_chat_id = getattr(self, "_telegram_batch_thread_id", None)
+                try:
+                    from distr.gui.web.routes.dev_approvals import resolve_pending_approval_from_telegram
+
+                    dev_approval_reply = resolve_pending_approval_from_telegram(combined)
+                    if dev_approval_reply:
+                        self._stop_typing_loop()
+                        self.send_to_telegram(dev_approval_reply)
+                        return
+                except Exception as exc:
+                    logger.error("[Telegram] Voice pending dev approval routing failed: %s", exc, exc_info=True)
                 try:
                     # A spoken answer to "What should I change?" belongs to the held client draft.
                     # Typed text already reaches this through handle_telegram_text; spoken text did not.
