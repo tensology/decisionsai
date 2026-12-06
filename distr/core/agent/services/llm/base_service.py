@@ -282,6 +282,7 @@ class BaseLLMService(LLMSharedMixin, LLMService):
             )
 
         if schema is not None:
+            BaseLLMService._clamp_numeric_schema_bounds(schema, normalized)
             try:
                 if hasattr(schema, "model_validate"):
                     schema.model_validate(normalized)
@@ -295,6 +296,36 @@ class BaseLLMService(LLMSharedMixin, LLMService):
                 ) from exc
 
         return normalized
+
+    @staticmethod
+    def _clamp_numeric_schema_bounds(schema, normalized: dict) -> None:
+        """Clamp out-of-range numeric LLM guesses (e.g. limit=50 when le=30) instead of failing the tool call."""
+        fields = getattr(schema, "model_fields", None)
+        if not isinstance(fields, dict):
+            return
+        for field_name, field_info in fields.items():
+            if field_name not in normalized:
+                continue
+            val = normalized[field_name]
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                continue
+            metadata = getattr(field_info, "metadata", None) or ()
+            clamped = val
+            for meta in metadata:
+                ge = getattr(meta, "ge", None)
+                le = getattr(meta, "le", None)
+                gt = getattr(meta, "gt", None)
+                lt = getattr(meta, "lt", None)
+                if ge is not None and clamped < ge:
+                    clamped = ge
+                if le is not None and clamped > le:
+                    clamped = le
+                if gt is not None and clamped <= gt:
+                    clamped = gt + (1 if isinstance(val, int) else 1e-6)
+                if lt is not None and clamped >= lt:
+                    clamped = lt - (1 if isinstance(val, int) else 1e-6)
+            if clamped != val:
+                normalized[field_name] = int(clamped) if isinstance(val, int) else clamped
 
     async def _execute_tool_calls(self, tool_calls: list) -> list:
         """Execute tool calls and return results. Works for OpenAI-compatible format."""

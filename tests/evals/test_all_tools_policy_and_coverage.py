@@ -544,3 +544,87 @@ def test_all_13_previously_untested_tools_execute_safely_in_isolation(monkeypatc
     # 13. ytdlp_download (invalid/empty URL -> graceful validation string, zero network calls)
     out13 = YtdlpDownloadTool()._run(url="")
     assert isinstance(out13, str) and len(out13) > 0
+
+
+# --- Phase 13: Run reliability, anti-wedge progress, numeric bound clamping, and stale write-lease recovery ---
+
+def test_record_provider_stop_separates_user_interrupts_from_provider_failures(monkeypatch):
+    from contextlib import nullcontext
+    from distr.core.agent.loop_guard import record_provider_stop
+
+    events = []
+    db = Mock()
+    db.query.return_value.filter_by.return_value.first.return_value = None
+    monkeypatch.setattr("distr.core.db.get_session", lambda: nullcontext(db))
+    monkeypatch.setattr(
+        "distr.core.chat_turns.create_event",
+        lambda chat_id, event_type, **kw: events.append((event_type, kw)),
+    )
+
+    record_provider_stop(42, {"outcome": "INCOMPLETE", "run_status": "interrupted"})
+    assert events[-1][0] == "turn_cancelled"
+    assert events[-1][1]["status"] == "cancelled"
+    assert events[-1][1]["title"] == "Interrupted"
+
+    record_provider_stop(42, {"outcome": "INCOMPLETE", "run_status": "wedged_tool"})
+    assert events[-1][0] == "turn_failed"
+    assert events[-1][1]["status"] == "failed"
+    assert events[-1][1]["title"] == "Provider run incomplete"
+
+
+def test_progress_watch_refreshes_progress_when_non_duplicate_tool_completes():
+    from distr.core.project_cli_backends.progress_watch import ProgressWatch
+    from distr.core.workflow.run_limits import RunLimits
+
+    watch = ProgressWatch(RunLimits(300, 40, 1800), 0, {})
+    call = {"toolName": "bash", "toolCallId": "c1", "args": {"command": "pytest -q"}}
+    watch.observe({"type": "tool_execution_start", **call}, 10)
+    # Tool runs for 350s (within hard_seconds=1800) and finishes cleanly
+    watch.observe({"type": "tool_execution_end", **call}, 360)
+    # Immediately after completion, watch must NOT trip stale_seconds (300s)
+    assert watch.stop(365) is None
+    assert watch.last_progress_at == 360
+
+
+def test_normalize_tool_kwargs_clamps_numeric_schema_bounds_instead_of_crashing():
+    from distr.core.agent.services.llm.base_service import BaseLLMService
+    from distr.core.agent.tools.chat.read_conversation import ReadConversationTool
+    from distr.core.agent.tools.system.ide_thread import IdeThreadTool
+    from distr.core.agent.tools.system.memory_tools import MemorySearchTool
+
+    clamped_ide = BaseLLMService._normalize_tool_kwargs(
+        IdeThreadTool(), {"action": "list", "limit": 50, "limit_messages": 0},
+    )
+    assert clamped_ide["limit"] == 30
+    assert clamped_ide["limit_messages"] == 1
+
+    clamped_conv = BaseLLMService._normalize_tool_kwargs(
+        ReadConversationTool(), {"limit": 99},
+    )
+    assert clamped_conv["limit"] == 30
+
+    clamped_mem = BaseLLMService._normalize_tool_kwargs(
+        MemorySearchTool(), {"query": "test", "top_k": 50},
+    )
+    assert clamped_mem["top_k"] == 20
+
+
+def test_execution_lease_detects_read_only_monitors_and_expires_stale_zombie_rows():
+    from datetime import timedelta
+    from distr.core.db import utc_now_naive
+    from distr.core.workflow.execution_lease import (
+        STALE_LEASE_AGE_SECONDS,
+        _is_stale_lease_row,
+        is_read_only_execution,
+    )
+
+    assert is_read_only_execution({"execution_mode": "monitor"}) is True
+    assert is_read_only_execution({"mode": "audit"}) is True
+    assert is_read_only_execution({"execution_policy": {"mode": "read_only"}}) is True
+    assert is_read_only_execution({"execution_mode": "write"}) is False
+
+    now = utc_now_naive()
+    fresh_row = SimpleNamespace(updated_at=now - timedelta(minutes=5))
+    zombie_row = SimpleNamespace(updated_at=now - timedelta(seconds=STALE_LEASE_AGE_SECONDS + 60))
+    assert _is_stale_lease_row(fresh_row, now=now) is False
+    assert _is_stale_lease_row(zombie_row, now=now) is True
