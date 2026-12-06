@@ -62,7 +62,7 @@ Development brings these surfaces together:
 
 The agent chooses the lightest route that fits the request. A bounded edit can run directly in a Development thread. Repeatable or independently verifiable work can use a workflow. A completed run is still checked against the original request before it is treated as done.
 
-![The Development workflow editor showing the steps from understanding a ticket to reporting the result](assets/readme/steprunner.webp)
+![The Development workspace showing live threads, humanized date badges, and the sticky Overview card](assets/readme/development.webp)
 
 ## Use it away from your desk
 
