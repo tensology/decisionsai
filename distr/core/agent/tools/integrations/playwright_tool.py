@@ -110,17 +110,9 @@ class PlaywrightTool(BaseTool):
     )
     args_schema: type[BaseModel] = PlaywrightInput
 
-    event_queue: Optional[Any] = Field(default=None, exclude=True)
-    command_queue: Optional[Any] = Field(default=None, exclude=True)
-    confirmation_results_dict: Optional[Any] = Field(default=None, exclude=True)
-
     def __init__(self, event_queue=None, command_queue=None, confirmation_results_dict=None, **kwargs):
-        super().__init__(
-            event_queue=event_queue,
-            command_queue=command_queue,
-            confirmation_results_dict=confirmation_results_dict,
-            **kwargs,
-        )
+        # Legacy queue kwargs are accepted for loader compatibility; approval uses request_in_chat only.
+        super().__init__(**kwargs)
 
     # ------------------------------------------------------------------
     # Console log capture
@@ -528,6 +520,18 @@ _pw_sync.BrowserContext.new_page = _patched_context_new_page
         return any(marker in lowered for marker in mutation_markers)
 
     @staticmethod
+    def _is_sensitive_action(code: str) -> bool:
+        """True for scripts that submit forms, upload files, handle dialogs, or trigger purchase/delete/send actions."""
+        lowered = (code or "").lower()
+        sensitive_markers = (
+            ".set_input_files(", "expect_download", 'page.on("dialog"', "page.on('dialog'",
+            "submit", "checkout", "purchase", "buy now", "pay now", "place order",
+            "delete", "remove", "publish", "send", "confirm",
+            '.press(', 'keyboard.press("enter")', "keyboard.press('enter')",
+        )
+        return any(marker in lowered for marker in sensitive_markers)
+
+    @staticmethod
     def _types_into_password(code: str) -> bool:
         """Never type into password fields from a script."""
         lowered = (code or "").lower()
@@ -583,7 +587,9 @@ _pw_sync.BrowserContext.new_page = _patched_context_new_page
             return "Not run: this agent is not permitted to use the browser."
         if not mutating:
             return ""
-        if policy == "allow" and not sensitive_ask_enabled():
+        # Primary/loaded agents (policy == "allow") may navigate and inspect pages freely;
+        # only sensitive actions (submits, uploads, purchases, deletes, sends) prompt when sensitive_ask_enabled() is on.
+        if policy == "allow" and (not sensitive_ask_enabled() or not self._is_sensitive_action(code)):
             return ""
         name = "The agent"
         try:
