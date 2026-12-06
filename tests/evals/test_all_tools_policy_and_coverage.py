@@ -643,3 +643,64 @@ def test_save_assistant_message_normalizes_unicode_dashes_while_preserving_code_
     assert "\u2014" not in prose and "\u2013" not in prose
     assert "Right - checked 10-20 items." in prose
     assert "\u2014" in code
+
+
+# --- Phase 15: Whisper silence hallucination filter, streamed dash normalization & clean barge-in harvest ---
+
+def test_stt_filters_whisper_silence_hallucinations_with_leading_punctuation():
+    from distr.core.agent.services.stt.base import BaseSTTService, _AUDIO_ARTIFACTS, _FILLER_WORDS
+
+    stt = SimpleNamespace(_audio_artifacts=_AUDIO_ARTIFACTS, _filler_words=_FILLER_WORDS)
+    for phantom in (
+        "- Thank you.",
+        "-- Thanks!",
+        "\u2022 Thank you very much.",
+        "Thanks for watching.",
+        "Subtitles by Amara.org",
+        "Captions by YouTube",
+        "You.",
+        "...",
+        "\u2014",
+    ):
+        assert not BaseSTTService._is_meaningful_text(stt, phantom), f"Phantom transcript leaked: {phantom!r}"
+
+    for real in ("Yes.", "No.", "Stop.", "Pause.", "Do it.", "Thank you, now send it."):
+        assert BaseSTTService._is_meaningful_text(stt, real), f"Real speech wrongly filtered: {real!r}"
+
+
+def test_stream_token_and_ollama_save_normalize_unicode_dashes():
+    from queue import Queue
+    from distr.core.agent.services.llm.mixins.ollama_response import OllamaResponseMixin
+    from distr.core.agent.services.llm.text_utils import normalize_stream_token_dashes
+
+    assert normalize_stream_token_dashes(" \u2014 ") == " - "
+    assert normalize_stream_token_dashes("10\u201320") == "10-20"
+
+    q = Queue()
+    saved_rows = []
+    svc = SimpleNamespace(
+        event_queue=q,
+        chat_manager=SimpleNamespace(add_assistant_message=lambda cid, txt: saved_rows.append(txt) or 1),
+        _emit_chat_stream_finished=lambda txt=None: None,
+    )
+    OllamaResponseMixin._emit_ollama_stream_token(svc, "Wait \u2014 checking")
+    assert q.get_nowait() == ("chat_stream_token", {"token": "Wait - checking"})
+    OllamaResponseMixin._save_and_signal(svc, 10, "Done \u2014 checked 1\u20133 files.")
+    assert saved_rows == ["Done - checked 1-3 files."]
+
+
+def test_harvester_ignores_clean_user_bargein_cancelled_turns(tmp_path):
+    import sqlite3
+    from distr.core.evals.harvester import harvest_conversation_mistakes
+
+    db_file = tmp_path / "harvest.db"
+    conn = sqlite3.connect(db_file)
+    cur = conn.cursor()
+    cur.execute("CREATE TABLE chats (id INTEGER PRIMARY KEY, parent_id INTEGER, input TEXT, response TEXT, params TEXT, created_date TEXT)")
+    cur.execute("CREATE TABLE chat_turn_events (id INTEGER PRIMARY KEY, turn_id INTEGER, event_type TEXT, status TEXT, title TEXT, summary TEXT, created_date TEXT)")
+    cur.execute("INSERT INTO chats VALUES (21, 10, 'Hold on.', '', '{}', datetime('now'))")
+    cur.execute("INSERT INTO chat_turn_events VALUES (1, 21, 'turn_cancelled', 'cancelled', 'Interrupted', 'Stopped because the turn was interrupted.', datetime('now'))")
+    conn.commit()
+    conn.close()
+
+    assert harvest_conversation_mistakes(db_path=db_file, days=7) == []
