@@ -790,7 +790,7 @@ function layoutDeclarations(node, props, parentFlow, leaf) {
     return d;
 }
 
-function leafInner(node, props, surface = '') {
+function leafInner(node, props, surface = '', parentFlow = '') {
     const type = node.type;
     const fs = Number(props.fs || (type === 'heading' ? 20 : 14)), lh = Number(props.lh || Math.round(fs * 1.4));
     const fw = props.fw || (type === 'heading' || props.bold === 'true' ? 600 : 400);
@@ -812,9 +812,10 @@ function leafInner(node, props, surface = '') {
         if (label) {
             const align = props.ta ? `text-align:${props.ta};` : '';
             const deco = type === 'link' ? 'text-decoration:underline;text-underline-offset:2px;' : '';
+            const nowrap = (parentFlow === 'row' && (!props.lines || Number(props.lines) === 1)) ? 'white-space:nowrap;' : 'overflow-wrap:anywhere;';
             return {
                 style: props.h ? 'display:flex;align-items:center;' : '',
-                inner: `<span style="display:block;width:100%;font-size:${fs}px;line-height:${lh}px;font-weight:${fw};color:${textInk};${align}${deco}overflow-wrap:anywhere;">${esc(label)}</span>`,
+                inner: `<span style="display:block;width:100%;font-size:${fs}px;line-height:${lh}px;font-weight:${fw};color:${textInk};${align}${deco}${nowrap}">${esc(label)}</span>`,
             };
         }
         const lines = Number(props.lines || 1);
@@ -886,7 +887,7 @@ function layoutRender(page, { responsive, prefix, themed = false, standalone = f
         const flow = base.flow || (node.type === 'row' ? 'row' : node.type === 'grid' ? 'grid' : 'block');
         const decls = layoutDeclarations(node, isRoot ? { ...base, w: undefined, mar: undefined, pos: undefined } : base, parentFlow, leaf);
         const here = base.fill && base.fill !== 'none' ? base.fill : surface;
-        const extra = leaf ? leafInner(node, base, here) : { style: '', inner: '' };
+        const extra = leaf ? leafInner(node, base, here, parentFlow) : { style: '', inner: '' };
         const change = base.change && base.change !== 'existing' ? base.change : '';
         const spec = base.spec || '';
         const changeStyle = change === 'add'

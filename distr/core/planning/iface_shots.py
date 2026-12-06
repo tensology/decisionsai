@@ -695,8 +695,8 @@ def _grab(url: str, dest: Path, allowed_hosts: set[str], storage_state: str | No
                     if state or not storage_state or _same_page(page, url):
                         break
                     context.close()
-                # Viewport PNG at device_scale_factor 2 (2880x1800). Not a full-page shot, to keep size reasonable.
-                page.screenshot(path=str(dest), type="png")
+                # Full-page PNG so Final render matches the full scrollable Stencil layout height.
+                page.screenshot(path=str(dest), type="png", full_page=True)
                 try:
                     from distr.core.planning.dom_cues import _JS_READ, _normalise
 

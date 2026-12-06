@@ -1,5 +1,5 @@
 // Planning board. The host supplies the graph and persists edits and viewport state.
-import { SHAPE_KIND, layoutIface, NODE } from './iface-model.js?v=20261206-stencil-compare';
+import { SHAPE_KIND, layoutIface, NODE } from './iface-model.js?v=20261206-sitemap-stencils';
 import { shapeGlyph } from './flow-nodes.js?v=20261103-ifaces3';
 import { esc, availableBottom } from './canvas-chrome.js?v=20261103-ifaces3';
 
@@ -53,11 +53,31 @@ export function createIfaceCanvas(opts) {
         : model.nodes;
     const lastCardBottom = orderedNodes.reduce((bottom, node) => Math.max(bottom, node.y + node.h), 0);
     let activeKey = selectedKey || orderedNodes[0]?.key;
+    const miniStencilHtml = (n) => {
+        if (n.shot?.stencil) {
+            return `<img class="iface-shot iface-stencil-thumb" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(n.shot.stencil)}"${n.shot?.captured_at ? ` title="Stencil captured ${esc(n.shot.captured_at)}"` : ''}>`;
+        }
+        const blocks = Array.isArray(n.stencilBlocks) && n.stencilBlocks.length
+            ? n.stencilBlocks
+            : [{ type: 'header', label: '' }, { type: 'heading', label: n.label || '' }, { type: 'card', label: '' }, { type: 'footer', label: '' }];
+        const hasFooter = blocks.some((b) => b.type === 'footer');
+        const body = blocks.filter((b) => b.type !== 'footer').slice(0, 7).map((b) => {
+            if (b.type === 'header' || b.type === 'nav') return `<div class="ms-header"><i></i><span></span><span></span></div>`;
+            if (b.type === 'hero') return `<div class="ms-hero">${b.label ? `<span>${esc(b.label)}</span>` : '<i></i>'}</div>`;
+            if (b.type === 'heading') return `<div class="ms-heading">${esc(b.label || n.label || '')}</div>`;
+            if (b.type === 'input' || b.type === 'textarea' || b.type === 'select') return `<div class="ms-input">${esc(b.label || '')}</div>`;
+            if (b.type === 'button') return `<div class="ms-button">${esc(b.label || 'Action')}</div>`;
+            if (b.type === 'image') return `<div class="ms-image"></div>`;
+            if (b.type === 'table' || b.type === 'list') return `<div class="ms-list"><i></i><i></i><i></i></div>`;
+            return `<div class="ms-card">${b.label ? `<span>${esc(b.label)}</span>` : '<i></i><i></i>'}</div>`;
+        }).join('');
+        const footer = hasFooter ? '<div class="ms-footer"></div>' : '';
+        return `<div class="iface-mini-stencil" aria-hidden="true">${body}${footer}</div>`;
+    };
     nodesEl.innerHTML = orderedNodes.map((n) => {
         const part = n.lane === 'ajax' || n.kind === 'endpoint';
         const comment = n.note && n.kind !== 'endpoint' ? `<small class="iface-note" title="${esc(n.note)}">${esc(n.note)}</small>` : '';
-        const thumb = part || n.quiet || n.lane === 'guidance' ? '' : (n.shot?.image ? `<img class="iface-shot" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(n.shot.image)}"${n.shot?.captured_at ? ` title="Captured ${esc(n.shot.captured_at)}"` : ''}>`
-            : `<div class="iface-card-content">${n.summary?.length ? n.summary.map(value => `<span>${esc(value)}</span>`).join('') : `<span>${n.screenId ? 'Page stencil' : 'Outline needed'}</span>`}</div>`);
+        const thumb = part || n.quiet || n.lane === 'guidance' ? '' : miniStencilHtml(n);
         const method = part && n.method ? `<span class="iface-part-method">${esc(n.method)}</span>` : '';
         const route = esc(n.route || (n.lane === 'guidance' ? 'guidance' : 'no route'));
         const endpoint = n.kind === 'endpoint';
@@ -526,7 +546,7 @@ export function createIfaceCanvas(opts) {
             e.preventDefault();
             const entry = model.byKey.get(node.dataset.node);
             opts.onSelect?.(entry);
-            opts.onOpen?.(entry, 'design');
+            opts.onOpen?.(entry, 'compare');
         }
     });
     viewport.addEventListener('wheel', (e) => {
@@ -605,19 +625,29 @@ export function createIfaceCanvas(opts) {
         node.shot = { ...(node.shot || {}), ...shot };
         const card = byKeyEl.get(key);
         if (!card) return;
-        if (shot?.image) {
-            const existing = card.querySelector('img.iface-shot');
-            if (existing && (existing.getAttribute('src') === shot.image || existing.dataset.shotSrc === shot.image)) {
+        if (shot?.stencil) {
+            const existing = card.querySelector('img.iface-stencil-thumb');
+            if (existing && (existing.getAttribute('src') === shot.stencil || existing.dataset.shotSrc === shot.stencil)) {
                 if (shot.current !== false) existing.classList.add('iface-shot-current');
-                if (shot.captured_at) existing.title = `Captured ${shot.captured_at}`;
+                if (shot.captured_at) existing.title = `Stencil captured ${shot.captured_at}`;
                 return;
             }
             const img = document.createElement('img');
-            img.className = 'iface-shot';
+            img.className = 'iface-shot iface-stencil-thumb';
             img.alt = '';
             img.draggable = false;
             img.decoding = 'async';
             img.loading = 'eager';
+            img.dataset.shotSrc = shot.stencil;
+            img.src = shot.stencil;
+            if (shot.captured_at) img.title = `Stencil captured ${shot.captured_at}`;
+            const slot = card.querySelector('.iface-shot, .iface-mini-stencil, .iface-card-content');
+            if (slot) slot.replaceWith(img);
+            else card.querySelector('.iface-node-head')?.insertAdjacentElement('afterend', img);
+            return;
+        }
+        return;
+        if (false && shot?.image) {
             img.dataset.shotSrc = shot.image;
             img.src = shot.image;
             if (shot.current !== false) img.classList.add('iface-shot-current');

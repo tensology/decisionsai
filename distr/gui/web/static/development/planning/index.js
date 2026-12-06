@@ -1,4 +1,4 @@
-import { createPlanConversation } from './conversation.js?v=20261206-stencil-v2';
+import { createPlanConversation } from './conversation.js?v=20261206-compare-v4';
 import { scanHint, watchPlanScan } from './scan-watch.js?v=20261112-scan-refresh';
 import { createLoadGuard, isAbort } from './load-guard.js?v=20261102-verify';
 
@@ -237,6 +237,8 @@ export function createPlanning(host, root = document.getElementById('plan-root')
     async function beforeLeave() {
         if (!conversation.hasUnsavedEdits?.()) return true;
         if (!window.DecisionsAPI?.confirm) return true;
+        // Close any open Plan drawer backdrop first so it can never block clicks on the confirm dialog.
+        document.querySelectorAll('.plan-drawer-backdrop').forEach((el) => el.remove());
         return Boolean(await window.DecisionsAPI.confirm({
             title: 'Unsaved plan edits',
             message: 'You have unsaved plan edits. Leave Plan without saving? The draft stays until you reload or close Decisions.',

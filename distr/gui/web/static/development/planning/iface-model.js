@@ -184,14 +184,19 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
         const lane = journey ? 'guidance' : pageLayer({ ...base, shape, screenKey }, screen, access);
         const kind = journey ? 'guidance' : (isEndpoint({ ...base, shape, screenKey, method, lane }, screen) || lane === 'ajax' ? 'endpoint' : 'page');
         const summary = [];
+        const stencilBlocks = [];
+        const BLOCK_TYPES = new Set(['header', 'nav', 'hero', 'heading', 'form', 'input', 'textarea', 'select', 'button', 'card', 'section', 'list', 'table', 'image', 'footer']);
         const collect = node => {
-            const label = node.label || node.attrs?.label;
+            const label = node.label || node.attrs?.label || '';
             if (['button', 'link', 'input', 'section', 'form'].includes(node.type) && label && !summary.includes(label)) summary.push(label);
-            for (const child of node.children || []) if (summary.length < 12) collect(child);
+            if (BLOCK_TYPES.has(node.type) && stencilBlocks.length < 10) {
+                stencilBlocks.push({ type: node.type, label: String(label).slice(0, 32) });
+            }
+            for (const child of node.children || []) if (summary.length < 12 || stencilBlocks.length < 10) collect(child);
         };
         if (screen) collect(screen);
         const status = ((base.status === 'missing' || base.status === 'incomplete') && (shot || screen)) ? 'wired' : base.status;
-        nodes.push({ ...base, key: base.key, screenId: screen ? String(screen.id) : '', screenKey, shot, access, status, summary,
+        nodes.push({ ...base, key: base.key, screenId: screen ? String(screen.id) : '', screenKey, shot, access, status, summary, stencilBlocks,
             shape, shapeSource: sidecar?.shape ? 'sidecar' : 'default', note, method, links: sidecar?.links || {},
             lane, kind, quiet: Boolean(shot?.notFound) && !screen });
     };

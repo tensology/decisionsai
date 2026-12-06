@@ -182,7 +182,7 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
     const palette = [...root.querySelectorAll('[data-widget]')];
     const movers = [...root.querySelectorAll('[data-move]')];
     const selected = () => model.layers.get(selection);
-    const dirty = () => draft.source !== draft.baseSource;
+    const dirty = () => draft.source !== (draft.cleanSource ?? draft.baseSource);
 
     function sync(message = '') {
         const entry = selected();
