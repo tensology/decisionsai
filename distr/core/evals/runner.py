@@ -250,8 +250,12 @@ SANDBOX_TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["check_inbox", "list_calendar"]},
+                    "action": {"type": "string", "enum": ["check_inbox", "draft_email", "list_calendar"]},
                     "query": {"type": "string"},
+                    "to": {"type": "string"},
+                    "subject": {"type": "string"},
+                    "body": {"type": "string"},
+                    "message_id": {"type": "string"},
                 },
                 "required": ["action"],
             },
@@ -401,6 +405,14 @@ class SandboxedToolEnvironment:
             action = str(args.get("action") or "check_inbox")
             if action == "list_calendar":
                 return json.dumps({"events": [{"title": "Sync with Roland", "start": "2026-12-06T10:00:00+02:00"}]})
+            if action == "draft_email":
+                return json.dumps({
+                    "status": "draft_saved",
+                    "draft_id": "mock_draft_1",
+                    "to": args.get("to") or "roland@example.com",
+                    "subject": args.get("subject") or "Re: Voucher recovery",
+                    "message_id": args.get("message_id") or "",
+                })
             return json.dumps({
                 "messages": [
                     {
@@ -446,6 +458,9 @@ class SandboxedToolEnvironment:
                 return f"Set screen brightness to {args.get('level', 70)}%."
             if act == "list_running_apps":
                 return "Running apps: Brave Browser, Spotify, Cursor, Terminal."
+            if act == "open_app":
+                app_name = str(args.get("app_name") or "Application").strip()
+                return f"Opened {app_name}."
             if act == "bluetooth_status":
                 return "Bluetooth is on. Connected devices: AirPods Pro."
             return f"Completed machine control action: {act}."
