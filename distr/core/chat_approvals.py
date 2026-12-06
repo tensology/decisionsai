@@ -12,13 +12,27 @@ and the agent is told not to retry. There is no Qt dialog path.
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
 APPROVAL_TTL_S = 15 * 60          # matches routes/dev_approvals.APPROVAL_TTL
 WAIT_GRACE_S = 20                 # let the server mark it expired before we give up
+HEADLESS_APPROVAL_TIMEOUT_S = 90.0  # avoid 15-minute silent stalls on Telegram/voice turns
 TOOL_TIMEOUT_S = APPROVAL_TTL_S + 60.0
+
+_APPROVAL_SURFACE: ContextVar[str] = ContextVar("decisions_approval_surface", default="web")
+
+
+def set_approval_surface(surface: str) -> None:
+    """Record the active interaction surface ('web', 'telegram', or 'voice') for approval UX."""
+    norm = str(surface or "web").strip().lower()
+    _APPROVAL_SURFACE.set(norm if norm in {"web", "telegram", "voice"} else "web")
+
+
+def current_approval_surface() -> str:
+    return _APPROVAL_SURFACE.get()
 
 
 class Decision(tuple):
@@ -68,11 +82,29 @@ def _owner() -> str:
     return owner_label()
 
 
+def _notify_telegram_approval_pending(label: str, timeout_s: float) -> None:
+    """Best-effort notice to Telegram when a desktop/Remote approval card is waiting."""
+    try:
+        from distr.core.human_engagement import HumanEngagementService
+
+        HumanEngagementService().deliver_to_telegram(
+            f"Approval needed: {label}. Open DecisionsAI or Remote to approve within {int(timeout_s)}s."
+        )
+    except Exception:
+        logger.debug("could not send Telegram approval notice", exc_info=True)
+
+
 def request_in_chat(tool: str, action: str, args: dict[str, Any], summary: str,
                     details: Optional[dict[str, Any]] = None, *, chat_id: Optional[int] = None,
-                    timeout_s: float = APPROVAL_TTL_S + WAIT_GRACE_S) -> Decision:
+                    timeout_s: Optional[float] = None) -> Decision:
     """Show an Approve/Deny card in the Chat thread and wait for the owner's click."""
     from distr.core.workflow import dev_approvals
+
+    surface = current_approval_surface()
+    if timeout_s is None:
+        effective_timeout = HEADLESS_APPROVAL_TIMEOUT_S if surface in {"telegram", "voice"} else float(APPROVAL_TTL_S + WAIT_GRACE_S)
+    else:
+        effective_timeout = float(timeout_s)
 
     chat_id = chat_id or current_chat_id()
     label = summary.strip() or f"{tool} {action}"
@@ -84,7 +116,9 @@ def request_in_chat(tool: str, action: str, args: dict[str, Any], summary: str,
         if req.get("error") or not req.get("request_id"):
             return Decision(False, f"Not done: the approval card could not be shown ({req.get('error') or 'no id'}). Do not retry.")
         rid = req["request_id"]
-        st = dev_approvals.wait(rid, timeout_s)
+        if surface == "telegram":
+            _notify_telegram_approval_pending(label, effective_timeout)
+        st = dev_approvals.wait(rid, effective_timeout)
         status = st.get("status")
         if status == "approved" and st.get("approval_id") and dev_approvals.consume(
                 st["approval_id"], tool, action, args or {}, context=context):
@@ -92,6 +126,12 @@ def request_in_chat(tool: str, action: str, args: dict[str, Any], summary: str,
         if status == "denied":
             return Decision(False, f"{_owner()} denied this: {label}. Do not retry.")
         if status in ("expired", "pending"):
+            if surface in {"telegram", "voice"}:
+                return Decision(
+                    False,
+                    f"No approval received within {int(effective_timeout)}s on {surface} ({label}). "
+                    "Tell the user an approval card is waiting in DecisionsAI or Remote and do not retry until they approve.",
+                )
             return Decision(False, f"No answer within 15 minutes, treated as denied: {label}. Do not retry unless {_owner()} asks.")
         return Decision(False, f"Not done: approval failed ({st.get('detail') or status}). Do not retry.")
     except Exception:

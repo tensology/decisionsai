@@ -25,7 +25,12 @@ _CONTINUATION = re.compile(r"^(?:and |okay |ok |yeah |yes )*(?:make it|shorter\b
 _EDIT_DRAFT = re.compile(r"^(?:(?:please|yes|yeah|okay)\b[,\s]+)*(?:make (?:it|the reply|the draft) (?:shorter|longer|clearer|more\b|less\b)|shorter\b|more polite\b)", re.I)
 _DRAFT_OFFER = re.compile(
     r"\b(?:shall I|should I|want me to|would you like me to)\s+"
-    r"(?:draft|compose|write\s+(?:a\s+)?(?:reply|draft)|save\s+(?:a\s+)?draft|prepare\s+(?:a\s+)?(?:reply|draft)|put\s+together\s+(?:a\s+)?(?:reply|draft))\b[^?\n]*\?\s*$",
+    r"(?:draft|compose|write\s+(?:a\s+)?(?:reply|draft)|save\s+(?:a\s+)?draft|prepare\s+(?:a\s+)?(?:reply|draft)|put\s+together\s+(?:a\s+)?(?:reply|draft))\b[^?\n]*\?",
+    re.I,
+)
+_NEW_COMPOSE_TO = re.compile(
+    r"\b(?:draft|compose|write|prepare)\s+(?:an?\s+)?(?:new\s+|fresh\s+|separate\s+)?"
+    r"(?:email|e-mail|mail|draft|message|note)\s+to\s+([A-Za-z][A-Za-z0-9._+-]{1,40}(?:@[\w.-]+\.[A-Za-z]+)?)",
     re.I,
 )
 _YES = re.compile(
@@ -51,7 +56,7 @@ _MAIL_ACTIONS = {
         {"save_draft", "draft_email", "create_draft"}, {"send_mail", "send_email"},
     ),
     "google_workspace": (
-        "gmail", {"read_email", "get_email", "find_and_read_email"},
+        "gmail", {"read_email", "get_email", "find_and_read_email", "get_email_thread"},
         {"check_inbox", "list_emails_by_type", "list_drafts", "get_draft"},
         {"draft_email"}, {"send_email", "reply_email"},
     ),
@@ -223,12 +228,13 @@ def remember_reply_read(owner, tool: str, action: str, args: dict, text: str, re
             ids = frozenset({header[1].strip()})
             recipients = _email_addresses(header[3] or header[2])
         else:
-            from_m = re.search(r"^From:\s*([^\n]+)", output, re.M)
-            id_m = re.search(r"^Message ID:\s*([^\n]+)", output, re.M)
-            if not (from_m and id_m):
+            from_matches = re.findall(r"^From:\s*([^\n]+)", output, re.M)
+            id_matches = re.findall(r"^Message ID:\s*([^\n]+)", output, re.M)
+            if not (from_matches and id_matches):
                 return
-            ids = frozenset({id_m.group(1).strip()})
-            recipients = _email_addresses(from_m.group(1))
+            # For multi-message threads (get_email_thread), anchor to the latest message in the thread.
+            ids = frozenset({id_matches[-1].strip()})
+            recipients = _email_addresses(from_matches[-1])
     else:
         target = _whatsapp_target(args)
         if tool == "whatsapp_toolkit":
@@ -285,8 +291,18 @@ def reply_tool_block_reason(owner, tool: str, action: str, args: dict, text: str
     if channel == "whatsapp" and _EMAIL.search(text) and channel not in explicit:
         return "Blocked WhatsApp for an email request. Use the mailbox already discussed or ask which mailbox."
     params = _mail_params(args)
+    compose_match = _NEW_COMPOSE_TO.search(text)
+    compose_target = compose_match.group(1).strip().casefold() if compose_match else ""
+    verified_recipients = {item.recipient for item in destinations}
+    is_new_person_compose = bool(
+        compose_target
+        and not any(
+            compose_target == rec or (rec and compose_target in rec.split("@", 1)[0])
+            for rec in verified_recipients
+        )
+    )
     if mode in {"read", "discover"}:
-        if draft and not channels:
+        if draft and not channels and not is_new_person_compose:
             return "Blocked lookup for an unscoped draft. Ask which channel and thread to use."
         if draft:
             target = _whatsapp_target(params) if channel == "whatsapp" else str(
@@ -297,9 +313,9 @@ def reply_tool_block_reason(owner, tool: str, action: str, args: dict, text: str
             )
             is_latest = action.removeprefix("whatsapp_").removeprefix("wa_") in {
                 "read_latest_mail", "latest_activity",
-            } or (action == "find_and_read_email" and (bool(destinations) or not has_query))
+            } or (action == "find_and_read_email" and (bool(destinations) or not has_query) and not is_new_person_compose)
             fresh_read = bool(_READ_REQUEST.match(text) and (explicit or target))
-            if not fresh_read and (is_latest or (
+            if not fresh_read and not (is_new_person_compose and has_query) and (is_latest or (
                 mode == "read" and target and len(destinations) == 1
                 and target not in next(iter(destinations)).message_ids
             )):
@@ -308,6 +324,14 @@ def reply_tool_block_reason(owner, tool: str, action: str, args: dict, text: str
     if mode == "draft" and not draft:
         return "Blocked draft: the user has not asked to write or change a draft in this turn."
     if not channels and (mode == "draft" or _is_follow_up(text)):
+        # Allow a brand-new email compose when the user explicitly supplied the recipient's email address
+        # (e.g. "Draft an email to bob@example.com about dinner") even if they said "email" instead of "Gmail".
+        if mode == "draft" and channel in {"gmail", "mailshot"}:
+            requested = _email_addresses(_EMAIL_ADDRESS.findall(text))
+            to = _email_addresses(params.get("to"))
+            copied = _email_addresses(params.get("cc")) | _email_addresses(params.get("bcc"))
+            if requested and to and (to <= requested) and not (copied - requested):
+                return ""
         return "Blocked reply: no channel is established. Ask which channel and thread to use."
     whatsapp_target = _whatsapp_target(params) if channel == "whatsapp" else ""
     if channel == "whatsapp" and params.get("jid"):
@@ -341,6 +365,17 @@ def reply_tool_block_reason(owner, tool: str, action: str, args: dict, text: str
             return "Blocked new copy recipients. Verify who should be copied before saving or sending the reply."
         verified_recipients = {item.recipient for item in destinations}
         if requested and to | copied == requested and not reference and not (to & verified_recipients):
+            return ""
+        # Allow a brand-new compose to a newly named person in the current turn ("Draft an email to Sarah...")
+        # when the recipient address matches that named person and is not an accidental switch on a reply.
+        if (
+            mode == "draft"
+            and is_new_person_compose
+            and to
+            and not reference
+            and not (to & verified_recipients)
+            and all(compose_target in addr.split("@", 1)[0] for addr in to)
+        ):
             return ""
         if len(destinations) == 1:
             selected = next(iter(destinations))
