@@ -1,5 +1,5 @@
 import { renderWireframe } from './wireframe.js?v=20261207-stencil-v3';
-import { addWidget, designPage, duplicateWidget, editWidgetLabel, editWidgetLayout, insertionLayout, moveWidget, removeWidget, WIDGETS, wrapWidget } from './page-designer-source.js?v=20261207-pencil-p1';
+import { addSectionPreset, addWidget, designPage, duplicateWidget, editWidgetLabel, editWidgetLayout, extractNodeSubtree, insertionLayout, moveWidget, removeWidget, SECTION_PRESETS, WIDGETS, wrapWidget } from './page-designer-source.js?v=20261207-pencil-p2';
 import { openSourceDrawer } from './canvas-chrome.js?v=20261125-artboard-continuity';
 
 const PALETTE = {
@@ -15,10 +15,11 @@ const GLYPHS = {
     heading: 'H', text: 'T', button: '⊡', input: '▭', link: '↗', image: '▧', note: '✎',
 };
 
-export function artboardWidthControls() {
+export function artboardWidthControls({ includeBoth = false } = {}) {
     return `<div class="plan-design-viewport" role="group" aria-label="Artboard width">
         <button type="button" data-width="wide">Desktop</button>
         <button type="button" data-width="phone">Phone</button>
+        ${includeBoth ? '<button type="button" data-width="both" title="Edit Desktop alongside a live Phone preview">Both</button>' : ''}
     </div>`;
 }
 
@@ -68,7 +69,7 @@ export async function standalonePageHTML(source, title, page, assets, stencilBas
     return result.html;
 }
 
-export function mountPageDesigner(surface, { item, pageIndex, draft, assets, artboard, stencilBase, onDraft, onSave, onDiscard }) {
+export function mountPageDesigner(surface, { item, pageIndex, draft, assets, artboard, stencilBase, onDraft, onSave, onDiscard, onAskAi }) {
     const source = () => draft.source;
     let selection = draft.line;
     let model;
@@ -80,7 +81,7 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
                 <span>Inherits <strong data-template-name></strong></span>
                 <button type="button" class="header-button" data-template-edit>Edit base template</button>
             </div>
-            ${artboardWidthControls()}
+            ${artboardWidthControls({ includeBoth: true })}
             <div class="plan-design-save">
                 <button type="button" class="header-button" data-design-undo aria-label="Undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
                 <button type="button" class="header-button" data-design-redo aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
@@ -95,14 +96,32 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
             </aside>
             <div class="plan-design-board">
                 <div class="plan-design-artboard-name"></div>
-                <div class="plan-artboard-scroll"><iframe title="Design canvas" sandbox="allow-same-origin allow-scripts" referrerpolicy="no-referrer"></iframe></div>
+                <div class="plan-artboard-scroll">
+                    <iframe class="plan-artboard-main" title="Design canvas" sandbox="allow-same-origin allow-scripts" referrerpolicy="no-referrer"></iframe>
+                    <div class="plan-artboard-phone-pane" aria-label="Live phone preview">
+                        <span class="plan-phone-pill">Phone · 390px</span>
+                        <iframe class="plan-artboard-phone" title="Live phone preview" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+                    </div>
+                </div>
+                <div class="plan-preset-popover" data-preset-popover hidden role="dialog" aria-label="Section presets">
+                    <div class="plan-preset-head">
+                        <strong>Section presets</strong>
+                        <small>1-click responsive blocks</small>
+                    </div>
+                    <div class="plan-preset-grid">
+                        ${Object.entries(SECTION_PRESETS).map(([key, p]) => `<button type="button" class="plan-preset-card" data-preset="${key}"><strong>${p.label}</strong><span>${p.desc}</span></button>`).join('')}
+                    </div>
+                </div>
                 <div class="plan-design-palette" role="toolbar" aria-label="Add widgets">
+                    <button type="button" class="header-button plan-preset-trigger" data-design-presets aria-expanded="false" title="Insert a responsive section block"><strong>+</strong><span>Sections</span></button>
+                    <span class="plan-palette-sep" aria-hidden="true"></span>
                     ${Object.keys(WIDGETS).map(type => `<button type="button" class="header-button" data-widget="${type}" draggable="true" aria-label="Add ${PALETTE[type].toLowerCase()}" title="Add ${PALETTE[type].toLowerCase()}"><strong aria-hidden="true">${GLYPHS[type]}</strong><span>${PALETTE[type]}</span></button>`).join('')}
                 </div>
             </div>
             <aside class="plan-design-controls" aria-label="Layer inspector">
                 <h3>Properties</h3>
                 <div class="plan-design-selection"><strong></strong><small></small></div>
+                ${onAskAi ? '<button type="button" class="header-button plan-ask-ai-btn" data-design-ask-ai title="Send this selected layer to Plan AI (⌘K)">✦ Ask AI on this layer <kbd>⌘K</kbd></button>' : ''}
                 <form class="plan-design-properties">
                     <label>Visible text<input maxlength="160" aria-label="Visible text" autocomplete="off"></label>
                     <button type="submit" class="header-button">Apply text</button>
@@ -177,7 +196,11 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         </div>
     </section>`;
     const root = surface.querySelector('.plan-designer');
-    const frame = root.querySelector('iframe');
+    const frame = root.querySelector('iframe.plan-artboard-main');
+    const phoneFrame = root.querySelector('iframe.plan-artboard-phone');
+    const presetBtn = root.querySelector('[data-design-presets]');
+    const presetPopover = root.querySelector('[data-preset-popover]');
+    const askAiBtn = root.querySelector('[data-design-ask-ai]');
     const inheritance = root.querySelector('.plan-design-template');
     const templateName = inheritance.querySelector('[data-template-name]');
     const editTemplate = inheritance.querySelector('button');
@@ -275,6 +298,8 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         remove.disabled = busy || !model.valid || !entry?.parent || ['screen', 'content'].includes(node?.type);
         if (dupBtn) dupBtn.disabled = remove.disabled;
         if (wrapBtn) wrapBtn.disabled = remove.disabled;
+        if (askAiBtn) askAiBtn.disabled = busy || !model.valid || !node;
+        if (presetBtn) presetBtn.disabled = busy || !model.valid;
         discard.hidden = !dirty();
         discard.disabled = busy;
         editTemplate.disabled = busy;
@@ -343,7 +368,9 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
             button, [role="button"] { border-radius: 8px !important; font-weight: 600 !important; font-size: 14px !important; }
             form, section, .card { border-radius: 12px !important; }
         </style>`;
-        frame.srcdoc = cleanedHtml.includes('</head>') ? cleanedHtml.replace('</head>', `${themeStyle}</head>`) : `${themeStyle}${cleanedHtml}`;
+        const finalDoc = cleanedHtml.includes('</head>') ? cleanedHtml.replace('</head>', `${themeStyle}</head>`) : `${themeStyle}${cleanedHtml}`;
+        frame.srcdoc = finalDoc;
+        if (phoneFrame) phoneFrame.srcdoc = finalDoc;
     }
 
     editTemplate.onclick = () => {
@@ -402,7 +429,21 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         const entry = selected();
         if (wrapBtn && !wrapBtn.disabled && entry) change(wrapWidget(source(), entry.node, entry.parent, wrapper));
     };
-    // Keyboard: Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo, Cmd+D duplicate, Cmd+G wrap, Delete/Backspace removes.
+    const askAiOnSelected = () => {
+        if (!onAskAi || busy) return;
+        const entry = selected();
+        const node = entry?.node;
+        if (!node) return;
+        const screen = model.layers.values().next().value?.node;
+        const subtree = extractNodeSubtree(source(), node);
+        onAskAi({
+            node,
+            subtree,
+            pageLabel: labelOf(screen || { attrs: {} }) || item.title,
+            route: screen?.attrs?.route || '',
+        });
+    };
+    // Keyboard: Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo, Cmd+D duplicate, Cmd+G wrap, Cmd+K Ask AI, Delete/Backspace removes.
     function shortcut(event) {
         const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName || '') || event.target?.isContentEditable;
         const mod = event.metaKey || event.ctrlKey;
@@ -411,6 +452,8 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         else if (mod && key === 'y' && !typing) { event.preventDefault(); step(draft.redo, draft.undo); }
         else if (mod && key === 'd' && !typing) { event.preventDefault(); duplicateSelected(); }
         else if (mod && key === 'g' && !typing) { event.preventDefault(); wrapSelected(event.shiftKey ? 'row' : 'card'); }
+        else if (mod && key === 'k' && onAskAi) { event.preventDefault(); askAiOnSelected(); }
+        else if (event.key === 'Escape' && presetPopover && !presetPopover.hidden) { event.preventDefault(); presetPopover.hidden = true; presetBtn?.setAttribute('aria-expanded', 'false'); }
         else if ((event.key === 'Delete' || event.key === 'Backspace') && !typing && !mod) { event.preventDefault(); removeSelected(); }
     }
     root.addEventListener('keydown', shortcut);
@@ -774,6 +817,28 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
     });
     if (dupBtn) dupBtn.onclick = duplicateSelected;
     if (wrapBtn) wrapBtn.onclick = () => wrapSelected('card');
+    if (askAiBtn) askAiBtn.onclick = askAiOnSelected;
+    if (presetBtn && presetPopover) {
+        presetBtn.onclick = (e) => {
+            e.stopPropagation();
+            const open = presetPopover.hidden;
+            presetPopover.hidden = !open;
+            presetBtn.setAttribute('aria-expanded', String(open));
+        };
+        presetPopover.querySelectorAll('[data-preset]').forEach(btn => {
+            btn.onclick = () => {
+                presetPopover.hidden = true;
+                presetBtn.setAttribute('aria-expanded', 'false');
+                change(addSectionPreset(source(), insertionLayout(model, selection), btn.dataset.preset));
+            };
+        });
+        root.addEventListener('click', (e) => {
+            if (!presetPopover.hidden && !e.target.closest('[data-preset-popover]') && !e.target.closest('[data-design-presets]')) {
+                presetPopover.hidden = true;
+                presetBtn.setAttribute('aria-expanded', 'false');
+            }
+        });
+    }
     undo.onclick = () => step(draft.undo, draft.redo);
     redo.onclick = () => step(draft.redo, draft.undo);
     remove.onclick = removeSelected;
