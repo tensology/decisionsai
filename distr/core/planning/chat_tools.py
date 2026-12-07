@@ -23,6 +23,45 @@ def family_of(item_type: str) -> str | None:
     return next((name for name, kinds in FAMILIES.items() if item_type in kinds), None)
 
 
+def expand_stencil_patches(edits: list[dict], items_by_id: dict[int, dict]) -> list[dict]:
+    """Expand node-level `patch_stencil` / `insert_section` ops into full `update_interface` edits.
+
+    Lets Plan chat and agents patch a single stencil/shot layer cleanly via `stencil_ops`
+    instead of rewriting entire multi-hundred-line `.wire` documents.
+    """
+    from distr.core.planning.stencil_ops import insert_stencil_section, patch_stencil_node
+
+    expanded: list[dict] = []
+    for raw in edits:
+        edit = dict(raw)
+        tool = edit.get("tool")
+        has_node_patches = isinstance(edit.get("node_patches"), list) and bool(edit.get("node_patches"))
+        has_section = isinstance(edit.get("section_insert"), dict) and bool(edit.get("section_insert"))
+        if tool in ("patch_stencil", "insert_section") or has_node_patches or has_section:
+            item_id = edit.get("id")
+            existing = items_by_id.get(int(item_id)) if item_id is not None else None
+            if existing is None:
+                raise ValueError(f"Stencil patch requires an existing wireframe item id (got {item_id!r}).")
+            content = str(existing.get("content") or "")
+            for patch in edit.pop("node_patches", None) or []:
+                content = patch_stencil_node(
+                    content,
+                    int(patch["line"]),
+                    label=patch.get("label"),
+                    attrs=patch.get("attrs"),
+                )
+            sec = edit.pop("section_insert", None)
+            if isinstance(sec, dict) and sec.get("lines"):
+                content = insert_stencil_section(content, int(sec["parent_line"]), list(sec["lines"]))
+            edit["content"] = content
+            edit.setdefault("item_type", existing.get("item_type") or "wireframe")
+            edit.setdefault("title", existing.get("title") or "Interfaces")
+            edit.setdefault("content_format", existing.get("content_format") or "wire")
+            edit["tool"] = "update_interface"
+        expanded.append(edit)
+    return expanded
+
+
 def normalise_tools(edits: list[dict]) -> list[str]:
     """Check/derive each edit's tool name and strip the ``tool`` key (apply_agent_edits rejects it)."""
     names = []

@@ -55,3 +55,20 @@ def test_lint_stencil_flags_missing_mobile_unlabeled_and_anchor():
     assert "UNLABELED_CONTROL" in codes
     assert "POS_NO_ANCHOR" in codes
     assert "NO_FRAC_LINK" in codes
+
+
+def test_chat_tools_expand_stencil_patches():
+    from distr.core.planning.chat_tools import expand_stencil_patches, normalise_tools
+
+    items = {42: {"id": 42, "item_type": "wireframe", "title": "Interfaces", "content_format": "wire", "content": SAMPLE}}
+    edits = [{
+        "id": 42,
+        "tool": "patch_stencil",
+        "node_patches": [{"line": 6, "label": "Buy now", "attrs": {"variant": "primary"}}],
+        "section_insert": {"parent_line": 2, "lines": ['footer w=fill fill=light']},
+    }]
+    expanded = expand_stencil_patches(edits, items)
+    names = normalise_tools(expanded)
+    assert names == ["update_interface"]
+    assert 'button "Buy now"' in expanded[0]["content"]
+    assert 'footer w=fill fill=light' in expanded[0]["content"]
