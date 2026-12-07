@@ -475,7 +475,6 @@ span.plan-sitemap-shot-missing { border-style: dashed; background: transparent; 
     .plan-search { width: 100%; }
     .plan-search input { min-height: 44px; }
     .plan-board-action { min-height: 44px; }
-    .plan-tabs button { min-height: 44px; }
     .plan-language :is(.add-button, .send-button, select) { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .plan-loading span { animation: none; } }
@@ -649,9 +648,10 @@ span.plan-sitemap-shot-missing { border-style: dashed; background: transparent; 
         white-space: nowrap;
     }
     #development-task-header.plan-mode > #board-chrome-unit { grid-column: 2; grid-row: 1; }
-    #development-task-header.plan-mode > .header-context { grid-column: 1 / -1; grid-row: 2; }
-    .plan-context-controls .plan-tabs { flex: 1 1 auto; width: auto; }
-    .plan-context-controls .plan-tabs button { flex: 1 1 auto; min-height: 36px; }
+    #development-task-header.plan-mode > .header-context { grid-column: 1 / -1; grid-row: 2; justify-content: center; padding-bottom: 6px; }
+    #development-task-header.plan-mode .header-context .plan-context-controls { display: flex; justify-content: center; align-items: center; width: 100%; }
+    .plan-context-controls .plan-tabs { flex: 0 1 auto; width: auto; margin-inline: auto; }
+    .plan-context-controls .plan-tabs button { flex: 0 0 auto; height: 28px; min-height: 28px; padding: 0 10px; }
     .plan-context-controls .plan-scan-hint { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 }
 
@@ -2652,7 +2652,10 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     background: rgba(249, 115, 22, 0.16);
     color: #fff;
     font-weight: 600;
+    border-bottom: 0 !important;
 }
+.plan-file-row::after,
+.plan-file-row[aria-selected="true"]::after { display: none !important; }
 .plan-file-name {
     flex: 1 1 auto;
     min-width: 0;
