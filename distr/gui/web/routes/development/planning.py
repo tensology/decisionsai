@@ -1137,4 +1137,108 @@ def register_routes(router, templates):
                 "pages": saved.get("pages") or [],
             }
 
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/project-files")
+    async def workflow_studio_plan_project_files(workspace_id: int, scope: str = "planning"):
+        """List readable documents (.md, .pdf, .docx, .txt, .json) in the project's .planning/ or root."""
+        from pathlib import Path
+        from distr.core.planning.iface_shots import _workspace_dirs
+
+        ALLOWED_EXTS = {".md", ".markdown", ".pdf", ".docx", ".txt", ".json", ".wire"}
+        SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "dist", "build", ".next"}
+
+        def _list():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                return {"scope": scope, "root": "", "files": []}
+            base = Path(folder).resolve()
+            if not base.is_dir():
+                return {"scope": scope, "root": str(base), "files": []}
+            # Prefer .planning/ or planning/ when scope == "planning"
+            scan_root = base
+            resolved_scope = scope
+            if scope == "planning":
+                for cand in (root_path, ".planning", "planning", ".decisions"):
+                    if cand and (base / cand).is_dir():
+                        scan_root = (base / cand).resolve()
+                        break
+                else:
+                    resolved_scope = "root"
+            files = []
+            stack = [scan_root]
+            while stack and len(files) < 200:
+                cur = stack.pop()
+                try:
+                    entries = sorted(cur.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+                except OSError:
+                    continue
+                for entry in entries:
+                    if entry.is_dir():
+                        if entry.name not in SKIP_DIRS and len(entry.relative_to(base).parts) <= 4:
+                            stack.append(entry)
+                    elif entry.is_file() and entry.suffix.lower() in ALLOWED_EXTS:
+                        rel = entry.relative_to(base).as_posix()
+                        files.append({
+                            "path": rel,
+                            "name": entry.name,
+                            "ext": entry.suffix.lower().lstrip("."),
+                            "folder": entry.parent.relative_to(base).as_posix() if entry.parent != base else ".",
+                            "size": entry.stat().st_size,
+                        })
+                        if len(files) >= 200:
+                            break
+            files.sort(key=lambda f: (f["folder"], f["name"].lower()))
+            return {"scope": resolved_scope, "root": scan_root.relative_to(base).as_posix() if scan_root != base else ".", "files": files}
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_list))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/project-file")
+    async def workflow_studio_plan_project_file(workspace_id: int, path: str = ""):
+        """Read a project document (.md, .txt, .json, .docx, or stream .pdf) safely inside project root."""
+        import xml.etree.ElementTree as ET
+        import zipfile
+        from pathlib import Path
+        from fastapi.responses import FileResponse
+        from distr.core.planning.iface_shots import _workspace_dirs
+
+        def _resolve():
+            folder, _ = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Project folder is not configured.")
+            base = Path(folder).resolve()
+            target = (base / str(path or "").lstrip("/")).resolve()
+            if not target.is_relative_to(base) or not target.is_file():
+                raise LookupError("File not found in project.")
+            return target
+
+        try:
+            target = await asyncio.to_thread(_resolve)
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+
+        ext = target.suffix.lower()
+        if ext == ".pdf":
+            return FileResponse(target, media_type="application/pdf")
+        if ext == ".docx":
+            def _read_docx():
+                with zipfile.ZipFile(target) as zf:
+                    xml_bytes = zf.read("word/document.xml")
+                tree = ET.fromstring(xml_bytes)
+                ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+                paras = []
+                for p in tree.findall(".//w:p", ns):
+                    txt = "".join(t.text or "" for t in p.findall(".//w:t", ns)).strip()
+                    if txt:
+                        paras.append(txt)
+                return "\n\n".join(paras)
+            try:
+                text = await asyncio.to_thread(_read_docx)
+                return JSONResponse({"kind": "docx", "path": path, "name": target.name, "text": text})
+            except Exception as e:
+                return JSONResponse({"detail": f"Could not read DOCX: {e}"}, status_code=422)
+        text = await asyncio.to_thread(lambda: target.read_text(encoding="utf-8", errors="replace")[:512_000])
+        return JSONResponse({"kind": "markdown" if ext in (".md", ".markdown") else "text", "path": path, "name": target.name, "text": text})
+
         return JSONResponse(await asyncio.to_thread(_build))
