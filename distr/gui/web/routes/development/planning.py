@@ -1317,4 +1317,51 @@ def register_routes(router, templates):
         except (LookupError, ValueError) as e:
             return JSONResponse({"detail": str(e)}, status_code=404 if isinstance(e, LookupError) else 422)
 
-        return JSONResponse(await asyncio.to_thread(_build))
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/frame-models")
+    async def workflow_studio_plan_frame_models(workspace_id: int):
+        """Return available image generation models sorted cheapest-first with per-frame cost estimates."""
+        from distr.core.planning.frame_regen import list_frame_models
+
+        return JSONResponse({"models": await asyncio.to_thread(list_frame_models)})
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/regenerate-frame")
+    async def workflow_studio_plan_regenerate_frame(workspace_id: int, payload: dict):
+        """Estimate cost (dry_run=true) or regenerate a storyboard keyframe with board-wide consistency notes."""
+        from distr.core.planning.frame_regen import regenerate_frame
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.stencil_ops import load_plan_setup, save_plan_setup
+        import time
+
+        def _run():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise ValueError("Workspace has no project folder configured.")
+            pdir = _planning_dir(folder, root_path)
+            body = payload or {}
+            consistency = str(body.get("board_consistency") or "")
+            if body.get("save_consistency") and consistency.strip():
+                setup = load_plan_setup(pdir)
+                setup["pinned_notes"] = consistency.strip()
+                save_plan_setup(pdir, setup)
+            res = regenerate_frame(
+                pdir,
+                screen_key=str(body.get("screen_key") or ""),
+                shot_label=str(body.get("shot_label") or ""),
+                start_s=body.get("start_s"),
+                end_s=body.get("end_s"),
+                note=str(body.get("note") or ""),
+                board_consistency=consistency,
+                model_id=body.get("model_id"),
+                reference_screens=body.get("reference_screens") or [],
+                dry_run=bool(body.get("dry_run")),
+            )
+            if res.get("ok"):
+                res["thumb_url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{res['screen_key']}?thumb=1&t={int(time.time())}"
+            return res
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_run))
+        except (LookupError, ValueError) as e:
+            return JSONResponse({"detail": str(e)}, status_code=404 if isinstance(e, LookupError) else 422)
+        except Exception as e:
+            return JSONResponse({"detail": str(e)}, status_code=500)
