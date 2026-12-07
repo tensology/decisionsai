@@ -1816,67 +1816,77 @@ export function createPlanConversation(host, root) {
                 });
             }
             const cfg = session.planSetup || { plan_type: 'website', development_phase: 'spec', db_mode: 'ai_derived', notes: '' };
-            const planTypes = [
-                { id: 'website', title: 'Website / Site Map', desc: 'Scrapes routes & templates into layout=v2 stencils across Public, Auth, App, Admin & API bands.' },
-                { id: 'video', title: 'Video Production / Storyboard', desc: 'Organizes shots (/shot/...), frame thumbnails, master .blend & global asset vault continuity.' },
-                { id: 'client_app', title: 'Client-Side Application', desc: 'Maps desktop, mobile, or SPA screens, modals, state flows & local services.' },
-            ];
-            const phases = [
-                { id: 'discovery', label: 'Discovery / Idea' },
-                { id: 'spec', label: 'Architecture & Spec' },
-                { id: 'build', label: 'Active Build' },
-                { id: 'maintenance', label: 'Live / Maintenance' },
-            ];
-            panel.innerHTML = `<div class="plan-setup-view">
-                <section class="plan-setup-section">
-                    <h4>Plan Type</h4>
-                    <div class="plan-setup-cards" role="radiogroup" aria-label="Plan type">
-                        ${planTypes.map((t) => `<button type="button" class="plan-setup-card" data-setup-type="${t.id}" aria-checked="${cfg.plan_type === t.id}" role="radio"><strong>${t.title}</strong><span>${t.desc}</span></button>`).join('')}
+            const typeHints = {
+                website: 'Scrapes routes & templates into layout=v2 stencils across Public, Auth, App, Admin & API bands.',
+                video: 'Organizes storyboard shots (/shot/...), frame thumbnails, master .blend & global asset vault continuity.',
+                client_app: 'Maps desktop, mobile, or SPA screens, modals, state flows & local services.',
+            };
+            panel.innerHTML = `<div class="plan-setup-wrap">
+                <form class="plan-setup-form" data-setup-form>
+                    <div class="plan-setup-grid">
+                        <label>Plan type
+                            <select name="plan_type" data-setup-type-select>
+                                <option value="website"${cfg.plan_type === 'website' ? ' selected' : ''}>Website / Site Map</option>
+                                <option value="video"${cfg.plan_type === 'video' ? ' selected' : ''}>Video Production / Storyboard</option>
+                                <option value="client_app"${cfg.plan_type === 'client_app' ? ' selected' : ''}>Client-Side Application</option>
+                            </select>
+                            <small class="plan-setup-help" data-setup-type-help>${esc(typeHints[cfg.plan_type] || typeHints.website)}</small>
+                        </label>
+                        <label>Development phase
+                            <select name="development_phase">
+                                <option value="discovery"${cfg.development_phase === 'discovery' ? ' selected' : ''}>Discovery / Idea</option>
+                                <option value="spec"${cfg.development_phase === 'spec' ? ' selected' : ''}>Architecture &amp; Spec</option>
+                                <option value="build"${cfg.development_phase === 'build' ? ' selected' : ''}>Active Build</option>
+                                <option value="maintenance"${cfg.development_phase === 'maintenance' ? ' selected' : ''}>Live / Maintenance</option>
+                            </select>
+                            <small class="plan-setup-help">Guides how Plan AI asks questions, preserves live baselines, and scopes edits.</small>
+                        </label>
                     </div>
-                </section>
-                <section class="plan-setup-section">
-                    <h4>Development Phase</h4>
-                    <div class="plan-setup-seg" role="radiogroup" aria-label="Development phase">
-                        ${phases.map((p) => `<button type="button" data-setup-phase="${p.id}" aria-checked="${cfg.development_phase === p.id}" role="radio">${p.label}</button>`).join('')}
-                    </div>
-                </section>
-                <section class="plan-setup-section">
-                    <h4>Data / ERD Strategy</h4>
-                    <div class="plan-setup-seg" role="radiogroup" aria-label="Data strategy">
-                        <button type="button" data-setup-db="existing" aria-checked="${cfg.db_mode === 'existing'}" role="radio">Live Database Introspection</button>
-                        <button type="button" data-setup-db="ai_derived" aria-checked="${cfg.db_mode !== 'existing'}" role="radio">AI-Derived ERD from Interfaces &amp; Notes</button>
-                    </div>
-                </section>
-                <section class="plan-setup-section">
-                    <h4>Pinned Decisions &amp; Standing Notes</h4>
-                    <textarea class="plan-setup-notes" data-setup-notes rows="5" placeholder="Standing product rules, constraints, or preferences (e.g. single .blend file by default, multi-currency invoices, brand voice). Always injected into Plan AI across every phase.">${esc(cfg.notes || '')}</textarea>
-                    <div class="plan-setup-foot">
-                        <button type="button" class="header-button primary" data-setup-save>Save setup</button>
+                    <label>Data / ERD strategy
+                        <select name="db_mode">
+                            <option value="existing"${cfg.db_mode === 'existing' ? ' selected' : ''}>Live Database Introspection</option>
+                            <option value="ai_derived"${cfg.db_mode !== 'existing' ? ' selected' : ''}>AI-Derived ERD from Interfaces &amp; Notes</option>
+                        </select>
+                    </label>
+                    <label>Pinned decisions &amp; standing notes
+                        <textarea name="notes" rows="5" placeholder="Standing product rules, constraints, or preferences (always injected into Plan AI across every phase).">${esc(cfg.notes || '')}</textarea>
+                    </label>
+                    <footer class="plan-setup-foot">
                         <button type="button" class="header-button" data-setup-scaffold>Scaffold starter docs</button>
-                    </div>
-                </section>
+                        <button type="submit" class="header-button primary" data-setup-save>Save setup</button>
+                    </footer>
+                </form>
             </div>`;
-            const persistSetup = async (patch) => {
-                session.planSetup = { ...(session.planSetup || cfg), ...patch };
+            const setupForm = panel.querySelector('[data-setup-form]');
+            const typeSel = setupForm.querySelector('[data-setup-type-select]');
+            const typeHelp = setupForm.querySelector('[data-setup-type-help]');
+            typeSel?.addEventListener('change', () => {
+                if (typeHelp) typeHelp.textContent = typeHints[typeSel.value] || typeHints.website;
+            });
+            setupForm?.addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                const saveBtn = setupForm.querySelector('[data-setup-save]');
+                if (saveBtn) saveBtn.disabled = true;
+                const payload = {
+                    plan_type: setupForm.elements.plan_type.value,
+                    development_phase: setupForm.elements.development_phase.value,
+                    db_mode: setupForm.elements.db_mode.value,
+                    notes: setupForm.elements.notes.value || '',
+                };
+                session.planSetup = { ...(session.planSetup || cfg), ...payload };
                 try {
                     session.planSetup = await api(path(session, '/setup'), { method: 'PUT', body: session.planSetup });
                     host.toast?.('Workspace setup saved.', 'success');
                 } catch (err) {
                     host.toast?.(err?.message || 'Could not save setup.', 'error');
+                } finally {
+                    if (saveBtn) saveBtn.disabled = false;
                 }
-                if (current(session) && session.tab === 'setup') renderArtifacts(session);
-            };
-            panel.querySelectorAll('[data-setup-type]').forEach((b) => { b.onclick = () => persistSetup({ plan_type: b.dataset.setupType }); });
-            panel.querySelectorAll('[data-setup-phase]').forEach((b) => { b.onclick = () => persistSetup({ development_phase: b.dataset.setupPhase }); });
-            panel.querySelectorAll('[data-setup-db]').forEach((b) => { b.onclick = () => persistSetup({ db_mode: b.dataset.setupDb }); });
-            panel.querySelector('[data-setup-save]')?.addEventListener('click', () => {
-                const notes = panel.querySelector('[data-setup-notes]')?.value || '';
-                persistSetup({ notes });
             });
             panel.querySelector('[data-setup-scaffold]')?.addEventListener('click', async (ev) => {
                 ev.currentTarget.disabled = true;
                 try {
-                    const res = await api(path(session, '/scaffold-docs'), { method: 'POST', body: { plan_type: session.planSetup?.plan_type } });
+                    const res = await api(path(session, '/scaffold-docs'), { method: 'POST', body: { plan_type: setupForm.elements.plan_type.value } });
                     const created = res?.created || [];
                     host.toast?.(created.length ? `Created ${created.join(', ')}` : 'All starter docs already exist.', 'success');
                     delete session.projectFiles;
