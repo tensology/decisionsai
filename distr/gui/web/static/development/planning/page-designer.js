@@ -1,5 +1,5 @@
 import { renderWireframe } from './wireframe.js?v=20261207-stencil-v3';
-import { addSectionPreset, addWidget, designPage, duplicateWidget, editWidgetLabel, editWidgetLayout, extractNodeSubtree, insertionLayout, moveWidget, removeWidget, SECTION_PRESETS, WIDGETS, wrapWidget } from './page-designer-source.js?v=20261207-pencil-p2';
+import { addSectionPreset, addWidget, designPage, duplicateWidget, editWidgetLabel, editWidgetLayout, extractNodeSubtree, insertionLayout, lintStencilPage, moveWidget, removeWidget, SECTION_PRESETS, WIDGETS, wrapWidget } from './page-designer-source.js?v=20261207-pencil-p3';
 import { openSourceDrawer } from './canvas-chrome.js?v=20261125-artboard-continuity';
 
 const PALETTE = {
@@ -69,7 +69,7 @@ export async function standalonePageHTML(source, title, page, assets, stencilBas
     return result.html;
 }
 
-export function mountPageDesigner(surface, { item, pageIndex, draft, assets, artboard, stencilBase, onDraft, onSave, onDiscard, onAskAi }) {
+export function mountPageDesigner(surface, { item, pageIndex, draft, assets, artboard, stencilBase, fracText = '', onDraft, onSave, onDiscard, onAskAi }) {
     const source = () => draft.source;
     let selection = draft.line;
     let model;
@@ -82,6 +82,10 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
                 <button type="button" class="header-button" data-template-edit>Edit base template</button>
             </div>
             ${artboardWidthControls({ includeBoth: true })}
+            <div class="plan-design-lint-wrap">
+                <button type="button" class="plan-lint-badge" data-design-lint aria-expanded="false" title="Inspect stencil lint checks">✓ Clean</button>
+                <div class="plan-lint-popover" data-lint-popover hidden role="dialog" aria-label="Stencil lint findings"></div>
+            </div>
             <div class="plan-design-save">
                 <button type="button" class="header-button" data-design-undo aria-label="Undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
                 <button type="button" class="header-button" data-design-redo aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
@@ -201,6 +205,8 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
     const presetBtn = root.querySelector('[data-design-presets]');
     const presetPopover = root.querySelector('[data-preset-popover]');
     const askAiBtn = root.querySelector('[data-design-ask-ai]');
+    const lintBtn = root.querySelector('[data-design-lint]');
+    const lintPopover = root.querySelector('[data-lint-popover]');
     const inheritance = root.querySelector('.plan-design-template');
     const templateName = inheritance.querySelector('[data-template-name]');
     const editTemplate = inheritance.querySelector('button');
@@ -356,6 +362,26 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         const screen = model.layers.values().next().value?.node;
         root.querySelector('.plan-design-artboard-name').textContent = labelOf(screen || { attrs: {} }) || item.title;
         setLayoutArtboard(frame.parentElement, screen);
+        if (lintBtn && lintPopover) {
+            const findings = lintStencilPage(model, fracText);
+            const warnCount = findings.filter(f => f.severity === 'warning').length;
+            lintBtn.dataset.state = warnCount > 0 ? 'warn' : (findings.length > 0 ? 'info' : 'ok');
+            lintBtn.textContent = warnCount > 0 ? `⚠ ${warnCount} lint` : (findings.length > 0 ? `ℹ ${findings.length} note` : '✓ Clean');
+            lintPopover.innerHTML = findings.length
+                ? `<div class="plan-lint-head"><strong>Stencil checks (${findings.length})</strong><small>Click to jump</small></div><div class="plan-lint-list">${findings.map(f => `<button type="button" class="plan-lint-item" data-lint-line="${f.line}" data-sev="${f.severity}"><em>${f.code}</em><span>${f.message}</span></button>`).join('')}</div>`
+                : '<div class="plan-lint-empty">No layout, breakpoint, or label issues found on this page.</div>';
+            lintPopover.querySelectorAll('[data-lint-line]').forEach(btn => {
+                btn.onclick = () => {
+                    const targetLine = Number(btn.dataset.lintLine);
+                    lintPopover.hidden = true;
+                    lintBtn.setAttribute('aria-expanded', 'false');
+                    if (targetLine && model.layers.has(targetLine)) {
+                        choose(targetLine);
+                        highlight(frame.contentDocument, true);
+                    }
+                };
+            });
+        }
         sync();
         if (restoreLayerFocus) layers.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
         // WebKit needs scripting enabled for the host's artboard event handlers.
@@ -837,7 +863,19 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
                 presetPopover.hidden = true;
                 presetBtn.setAttribute('aria-expanded', 'false');
             }
+            if (lintPopover && !lintPopover.hidden && !e.target.closest('[data-lint-popover]') && !e.target.closest('[data-design-lint]')) {
+                lintPopover.hidden = true;
+                lintBtn?.setAttribute('aria-expanded', 'false');
+            }
         });
+    }
+    if (lintBtn && lintPopover) {
+        lintBtn.onclick = (e) => {
+            e.stopPropagation();
+            const open = lintPopover.hidden;
+            lintPopover.hidden = !open;
+            lintBtn.setAttribute('aria-expanded', String(open));
+        };
     }
     undo.onclick = () => step(draft.undo, draft.redo);
     redo.onclick = () => step(draft.redo, draft.undo);

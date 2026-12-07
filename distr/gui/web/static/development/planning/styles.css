@@ -2374,3 +2374,76 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     background: #fff;
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
 }
+
+/* Pencil Builder Phase 3: Live Stencil Linter badge & jump-to-layer popover */
+.plan-design-lint-wrap { position: relative; }
+.plan-lint-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid rgba(34, 197, 94, 0.45);
+    background: rgba(34, 197, 94, 0.14);
+    color: #86efac;
+}
+.plan-lint-badge[data-state="warn"] {
+    border-color: rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+}
+.plan-lint-badge[data-state="info"] {
+    border-color: rgba(56, 189, 248, 0.5);
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
+}
+.plan-lint-popover[hidden] { display: none; }
+.plan-lint-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 30;
+    width: 320px;
+    max-height: 300px;
+    overflow-y: auto;
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.96);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+}
+.plan-lint-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 8px;
+}
+.plan-lint-head strong { font-size: 12px; color: #f8fafc; }
+.plan-lint-head small { font-size: 10px; color: #94a3b8; }
+.plan-lint-list { display: flex; flex-direction: column; gap: 6px; }
+.plan-lint-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    text-align: left;
+    padding: 7px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    background: rgba(30, 41, 59, 0.72);
+    color: #e2e8f0;
+    cursor: pointer;
+}
+.plan-lint-item:hover { border-color: #f97316; background: rgba(249, 115, 22, 0.14); }
+.plan-lint-item em {
+    font-style: normal;
+    font-size: 10px;
+    font-weight: 700;
+    color: #fcd34d;
+}
+.plan-lint-item[data-sev="info"] em { color: #7dd3fc; }
+.plan-lint-item span { font-size: 11px; line-height: 1.35; }
+.plan-lint-empty { font-size: 12px; color: #86efac; padding: 4px; }
