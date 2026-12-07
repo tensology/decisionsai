@@ -1,5 +1,5 @@
 import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20261207-stencil-v3';
-import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261207-pencil-p1';
+import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261207-pencil-p2';
 import { endpointExample, HTTP_METHODS, openEndpointEditor, saveEndpointExample } from './endpoint-editor.js?v=20261125-canvas-workspace';
 import { createPlanPolling } from './polling.js';
 import { mountLibraryPanel } from './library-panel.js?v=20261205-plan1';
@@ -2066,6 +2066,16 @@ export function createPlanConversation(host, root) {
                     mountPageDesigner(preview, {
                         item, pageIndex: screens.indexOf(page), draft, assets: previewAssets, artboard,
                         stencilBase: session.workspace.stencil_base,
+                        onAskAi: ({ node, subtree, pageLabel, route }) => {
+                            const chatInput = root.querySelector('#plan-language-input');
+                            if (!chatInput) return;
+                            const header = `Edit selected ${node.type}${node.label ? ` "${node.label}"` : ''} on page "${pageLabel}"${route ? ` (${route})` : ''}:\n\n\`\`\`wire\n${subtree}\n\`\`\`\n\nChange requested: `;
+                            chatInput.value = header;
+                            chatInput.focus();
+                            chatInput.setSelectionRange(header.length, header.length);
+                            chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+                            host.toast?.('Layer context loaded into Plan chat. Type your change and press Enter.', 'info');
+                        },
                         onDraft: (changed) => {
                             if (changed.source === (changed.cleanSource ?? changed.baseSource)) delete drafts[item.id];
                             else drafts[item.id] = changed;

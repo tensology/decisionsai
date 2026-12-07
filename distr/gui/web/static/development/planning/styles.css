@@ -2257,3 +2257,120 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     outline-offset: -2px;
     background: rgba(56, 189, 248, 0.14);
 }
+
+/* Pencil Builder Phase 2: Section Presets, Ask AI button & Both (Desktop + Phone) viewport */
+.plan-ask-ai-btn {
+    width: 100%;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    border-color: rgba(249, 115, 22, 0.45);
+    background: rgba(249, 115, 22, 0.12);
+    color: #fdba74;
+    font-weight: 600;
+}
+.plan-ask-ai-btn:hover:not(:disabled) {
+    background: rgba(249, 115, 22, 0.22);
+    color: #fff;
+}
+.plan-ask-ai-btn kbd {
+    font-family: inherit;
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(253, 186, 116, 0.3);
+}
+.plan-palette-sep {
+    width: 1px;
+    height: 20px;
+    background: rgba(148, 163, 184, 0.25);
+    margin: 0 2px;
+}
+.plan-preset-trigger {
+    border-color: rgba(249, 115, 22, 0.5) !important;
+    background: rgba(249, 115, 22, 0.15) !important;
+    color: #fdba74 !important;
+}
+.plan-preset-popover[hidden] { display: none; }
+.plan-preset-popover {
+    position: absolute;
+    left: 50%;
+    bottom: 66px;
+    transform: translateX(-50%);
+    z-index: 25;
+    width: min(560px, calc(100% - 24px));
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.96);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+.plan-preset-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 10px;
+}
+.plan-preset-head strong { font-size: 13px; color: #f8fafc; }
+.plan-preset-head small { font-size: 11px; color: #94a3b8; }
+.plan-preset-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 8px;
+}
+.plan-preset-card {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    text-align: left;
+    padding: 9px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(30, 41, 59, 0.72);
+    color: #e2e8f0;
+    cursor: pointer;
+}
+.plan-preset-card:hover {
+    border-color: #f97316;
+    background: rgba(249, 115, 22, 0.14);
+}
+.plan-preset-card strong { font-size: 12px; color: #fff; }
+.plan-preset-card span { font-size: 11px; color: #94a3b8; line-height: 1.3; }
+
+.plan-artboard-phone-pane { display: none; }
+.plan-artboard-scroll[data-width="both"] {
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+    overflow-x: auto;
+}
+.plan-artboard-scroll[data-width="both"] iframe.plan-artboard-main {
+    flex: 0 0 580px;
+    width: 580px;
+    min-width: 580px;
+}
+.plan-artboard-scroll[data-width="both"] .plan-artboard-phone-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 0 0 340px;
+    width: 340px;
+}
+.plan-phone-pill {
+    align-self: flex-start;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.85);
+    color: #e2e8f0;
+}
+.plan-artboard-scroll[data-width="both"] iframe.plan-artboard-phone {
+    width: 340px;
+    min-height: 660px;
+    border: 1px solid #cbd5e1;
+    border-radius: 16px;
+    background: #fff;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+}
