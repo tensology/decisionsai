@@ -10,6 +10,8 @@ const icon = (d) => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden
 //         onSelect(node|null), onViewChange(view), onPin(nodes), panelHtml(node) -> trusted html, onPanel(panelEl, node) }
 export function createIfaceCanvas(opts) {
     const { model } = opts;
+    const isStoryboard = Boolean(opts.isStoryboard) || (model.nodes.length > 0 && model.nodes.some((n) => /^\/shot\//i.test(n.route || '') || /^shot_/i.test(n.screenKey || n.key || '')));
+    const itemNoun = isStoryboard ? 'shot' : 'page';
     const pins = { ...(opts.pinned || {}) };
     let layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins });
     let view = opts.view || null;
@@ -17,14 +19,14 @@ export function createIfaceCanvas(opts) {
     const el = document.createElement('div');
     el.className = 'erd-editor iface-canvas';
     el.innerHTML = `<div class="erd-body">
-        <div class="erd-viewport iface-viewport" tabindex="0" role="application" aria-label="Interfaces canvas: arrow keys pan, plus and minus zoom, Tab to the pages${layout.large ? ', then use arrow keys to browse' : ''}">
-            <div class="erd-stage"><svg class="erd-lines iface-lines" aria-hidden="true"></svg><div class="iface-lanes"></div><div class="erd-nodes iface-nodes" role="list" aria-label="Pages"></div></div>
+        <div class="erd-viewport iface-viewport" tabindex="0" role="application" aria-label="${isStoryboard ? 'Storyboard' : 'Interfaces'} canvas: arrow keys pan, plus and minus zoom, Tab to the ${itemNoun}s${layout.large ? ', then use arrow keys to browse' : ''}">
+            <div class="erd-stage"><svg class="erd-lines iface-lines" aria-hidden="true"></svg><div class="iface-lanes"></div><div class="erd-nodes iface-nodes" role="list" aria-label="${isStoryboard ? 'Shots' : 'Pages'}"></div></div>
         </div>
-        <div class="erd-dock erd-dock-left iface-dock" role="toolbar" aria-label="Edit pages">
+        <div class="erd-dock erd-dock-left iface-dock" role="toolbar" aria-label="Edit ${itemNoun}s">
             <span data-iface="finder-slot"></span>
-            <button type="button" class="erd-dock-button erd-dock-wide" data-iface="add-page" aria-label="Add page" title="Add page">${icon('M8 3v10M3 8h10')}<span class="erd-dock-label">Add page</span></button>
+            <button type="button" class="erd-dock-button erd-dock-wide" data-iface="add-page" aria-label="Add ${itemNoun}" title="Add ${itemNoun}">${icon('M8 3v10M3 8h10')}<span class="erd-dock-label">Add ${itemNoun}</span></button>
             <button type="button" class="erd-dock-button" data-iface="add-assets" aria-label="Attach project files" title="Attach project files">${icon('M8 10V2m-3 3 3-3 3 3M3 10v4h10v-4')}</button>
-            <button type="button" class="erd-dock-button" data-iface="add-endpoint" aria-label="Add endpoint" title="Add endpoint">${icon('M5.5 4 2 8l3.5 4m5-8L14 8l-3.5 4M9 3 7 13')}</button>
+            <button type="button" class="erd-dock-button" data-iface="add-endpoint" aria-label="Add endpoint" title="Add endpoint"${isStoryboard ? ' hidden' : ''}>${icon('M5.5 4 2 8l3.5 4m5-8L14 8l-3.5 4M9 3 7 13')}</button>
             <span class="erd-dock-divider" aria-hidden="true"></span>
             <button type="button" class="erd-dock-button" data-iface="undo" aria-label="Undo" title="Undo (⌘Z)">${icon('M6 4 3 7l3 3M3.5 7H10a3 3 0 0 1 0 6H8')}</button>
             <button type="button" class="erd-dock-button" data-iface="redo" aria-label="Redo" title="Redo (⇧⌘Z)">${icon('M10 4l3 3-3 3M12.5 7H6a3 3 0 0 0 0 6h2')}</button>
@@ -41,10 +43,10 @@ export function createIfaceCanvas(opts) {
             <button type="button" class="erd-dock-button erd-dock-wide" data-iface="fit" aria-label="Fit to view" title="Fit to view"><span class="erd-dock-label erd-dock-label-keep">Fit</span></button>
             <button type="button" class="erd-dock-button erd-dock-wide" data-iface="tidy" aria-label="Tidy layout" title="Reset dragged cards to organized bands">${icon('M2.5 3.5h4.5v4H2.5zM9 3.5h4.5v4H9zM2.5 9.5h4.5v4H2.5zM9 9.5h4.5v4H9z')}<span class="erd-dock-label erd-dock-label-keep">Tidy</span></button>
         </div>
-        <div class="iface-minimap" aria-label="Sitemap minimap" title="Click or drag to pan">
+        <div class="iface-minimap" aria-label="${isStoryboard ? 'Storyboard' : 'Sitemap'} minimap" title="Click or drag to pan">
             <canvas width="180" height="112"></canvas>
         </div>
-        <aside class="erd-panel iface-panel" aria-label="Page details" hidden></aside>
+        <aside class="erd-panel iface-panel" aria-label="${isStoryboard ? 'Shot' : 'Page'} details" hidden></aside>
     </div>`;
     const $ = (s) => el.querySelector(s);
     const viewport = $('.erd-viewport'), stage = $('.erd-stage'), nodesEl = $('.iface-nodes'), lanesEl = $('.iface-lanes'), lines = $('.iface-lines'), panel = $('.iface-panel');

@@ -17,9 +17,9 @@ import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=2026111
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261113-rebuild-map15';
 import { buildIfaceModel, focusIfaceJourney, newScreenSource, SHAPE_KIND, LANES } from './iface-model.js?v=20261206-compare-v4';
-import { createIfaceCanvas } from './iface-canvas.js?v=20261207-storyboard-thumbs';
+import { createIfaceCanvas } from './iface-canvas.js?v=20261207-storyboard-audit';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
-import { mountPagePicker } from './page-picker.js';
+import { mountPagePicker } from './page-picker.js?v=20261207-storyboard-audit';
 import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261207-taste-polish';
 import { rememberedRoute, rememberRoute, routeStore } from './route-memory.js?v=20261102-verify';
 import { chatHeaderHtml, chatStore, rememberChat, rememberedChat, pickActiveChat, validateImageFiles, rejectionMessage, isImageAsset, imageLabel } from './chat-header.js?v=20261113-rebuild-map15';
@@ -316,8 +316,14 @@ export function createPlanConversation(host, root) {
         return () => { unfill?.(); };
     }
 
+    function isStoryboardWorkspace(session, model = null) {
+        if (session?.planSetup?.plan_type === 'video') return true;
+        if (model?.nodes?.some((n) => /^\/shot\//i.test(n.route || '') || /^shot_/i.test(n.screenKey || n.key || ''))) return true;
+        const items = session?.workspace?.items || [];
+        return items.some((it) => it.item_type === 'wireframe' && (/route="\/shot\//i.test(it.content || '') || /\bid=shot_/i.test(it.content || '')));
+    }
     function syncPlanTypeLabels(session) {
-        const ptype = session?.planSetup?.plan_type || 'website';
+        const ptype = session?.planSetup?.plan_type || (isStoryboardWorkspace(session) ? 'video' : 'website');
         const labels = ptype === 'video'
             ? { setup: 'Setup', wireframes: 'Storyboard', erd: 'Assets', requirements: 'Documents' }
             : ptype === 'client_app'
@@ -327,6 +333,17 @@ export function createPlanConversation(host, root) {
             const next = labels[tab.dataset.planTab];
             if (next) tab.textContent = next;
         });
+        const isVideo = ptype === 'video';
+        const rebuildBtn = document.querySelector('#plan-rebuild-sitemap');
+        const rescanBtn = document.querySelector('#plan-rescan-images');
+        if (rebuildBtn) rebuildBtn.hidden = isVideo;
+        if (rescanBtn) rescanBtn.hidden = isVideo;
+        const input = root.querySelector('#plan-language-input');
+        if (input) {
+            input.placeholder = isVideo
+                ? 'Ask about shots, pacing, assets, or storyboard edits.'
+                : 'Ask about pages, data, or what to build.';
+        }
     }
     async function createNewBoard(session, opener) {
         const ptype = session?.planSetup?.plan_type || 'website';
@@ -839,7 +856,7 @@ export function createPlanConversation(host, root) {
                 actions.showToast?.(err?.message || 'Failed to fetch sitemap.');
             } finally {
                 btn.disabled = false;
-                btn.textContent = 'Fetch sitemap';
+                btn.textContent = 'Export to planning/';
             }
         });
         buildActions.querySelector('#plan-clear-sitemap')?.addEventListener('click', async (event) => {
@@ -3080,15 +3097,18 @@ export function createPlanConversation(host, root) {
         renderArtifacts(session);
     }
     function addPageDrawer(session, item, { label = '', route = '', endpoint = false, opener = document.activeElement, linkFrom = null, pinAt = null } = {}) {
-        const title = endpoint ? 'Add endpoint' : (linkFrom ? `Branch page from "${linkFrom.label}"` : (label ? 'Create page outline' : 'Add page'));
+        const isShot = !endpoint && isStoryboardWorkspace(session);
+        const noun = isShot ? 'shot' : 'page';
+        const Noun = isShot ? 'Shot' : 'Page';
+        const title = endpoint ? 'Add endpoint' : (linkFrom ? `Branch ${noun} from "${linkFrom.label}"` : (label ? `Create ${noun} spec` : `Add ${noun}`));
         const { drawer, close } = openDrawer({ title, opener, className: 'iface-add-drawer', html: `
             <form class="iface-add-form">
-                <label>${endpoint ? 'Endpoint name' : 'Page name'}<input name="label" required maxlength="80" value="${esc(label)}" autocomplete="off"></label>
-                <label>Route<input name="route" ${endpoint ? 'required' : ''} maxlength="200" placeholder="${endpoint ? '/api/items' : '/example'}" value="${esc(route)}" autocomplete="off"></label>
+                <label>${endpoint ? 'Endpoint name' : `${Noun} name`}<input name="label" required maxlength="80" placeholder="${isShot ? 'e.g. S05 Closing CTA (7.0s-9.0s)' : ''}" value="${esc(label)}" autocomplete="off"></label>
+                <label>${isShot ? 'Shot path' : 'Route'}<input name="route" ${endpoint ? 'required' : ''} maxlength="200" placeholder="${endpoint ? '/api/items' : (isShot ? '/shot/05-closing' : '/example')}" value="${esc(route)}" autocomplete="off"></label>
                 ${endpoint ? `<label>Method<select name="method">${HTTP_METHODS.map(method => `<option>${method}</option>`).join('')}</select></label>` : ''}
                 <footer class="plan-drawer-foot"><p class="plan-drawer-error" role="alert" hidden></p>
                     <button type="button" class="header-button plan-drawer-cancel">Cancel</button>
-                    <button type="submit" class="header-button primary">${label && !endpoint ? 'Create outline' : title}</button></footer>
+                    <button type="submit" class="header-button primary">${label && !endpoint ? `Create ${noun}` : title}</button></footer>
             </form>` });
         const form = drawer.querySelector('form');
         const error = drawer.querySelector('.plan-drawer-error');
@@ -3257,7 +3277,8 @@ export function createPlanConversation(host, root) {
     }
 
     function ifacePanelHtml(node, model, fromPicker, hasOutlineItem) {
-        const lane = LANES.find((l) => l.id === node.lane)?.label || 'Public';
+        const isShot = /^\/shot\//i.test(node.route || '') || /^shot_/i.test(node.screenKey || node.key || '');
+        const lane = isShot ? 'Storyboard Shots' : (LANES.find((l) => l.id === node.lane)?.label || 'Public');
         const row = (k, v) => (v ? `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>` : '');
         const outgoing = new Set();
         const incoming = new Set();
@@ -3270,19 +3291,19 @@ export function createPlanConversation(host, root) {
         const shotSrc = node.shot?.thumb || (node.shot?.image ? `${node.shot.image}${String(node.shot.image).includes('?') ? '&' : '?'}thumb=1` : '');
         return `<h4 tabindex="-1">${esc(node.label)}</h4>
             ${node.route ? `<p class="iface-selected-route">${esc(node.route)}</p>` : ''}
-            ${shotSrc ? `<img class="iface-panel-shot" alt="Screenshot of ${esc(node.label)}" src="${esc(shotSrc)}">` : ''}
-            ${stencilBits.length ? `<section class="iface-panel-stencil"><h5>Stencil</h5><ul>${stencilBits.map((value) => `<li>${esc(value)}</li>`).join('')}</ul></section>` : ''}
+            ${shotSrc ? `<img class="iface-panel-shot" alt="${isShot ? 'Frame preview' : 'Screenshot'} of ${esc(node.label)}" src="${esc(shotSrc)}">` : ''}
+            ${stencilBits.length ? `<section class="iface-panel-stencil"><h5>${isShot ? 'Direction' : 'Stencil'}</h5><ul>${stencilBits.map((value) => `<li>${esc(value)}</li>`).join('')}</ul></section>` : ''}
             ${hasOutlineItem || fromPicker || node.kind === 'endpoint' || outgoing.size || incoming.size ? `<div class="erd-panel-actions iface-panel-actions">
                 ${node.kind === 'endpoint' ? '<button type="button" class="header-button primary" data-iface-open>Open endpoint</button>' : ''}
-                ${hasOutlineItem && node.kind !== 'endpoint' ? (node.screenId ? '<button type="button" class="header-button primary" data-iface-open>Open page</button><button type="button" class="header-button" data-iface-frac>FRAC</button><button type="button" class="header-button" data-iface-node>Details & note…</button>'
-                    : '<button type="button" class="header-button primary" data-iface-create>Create page outline</button>') : ''}
+                ${hasOutlineItem && node.kind !== 'endpoint' ? (node.screenId ? `<button type="button" class="header-button primary" data-iface-open>Open ${isShot ? 'shot' : 'page'}</button><button type="button" class="header-button" data-iface-frac>FRAC</button><button type="button" class="header-button" data-iface-node>Details & note…</button>`
+                    : `<button type="button" class="header-button primary" data-iface-create>Create ${isShot ? 'shot spec' : 'page outline'}</button>`) : ''}
                 ${outgoing.size || incoming.size ? '<button type="button" class="header-button" data-iface-journey>Focus journey</button>' : ''}
                 ${hasOutlineItem ? '<button type="button" class="header-button" data-iface-source>Source</button>' : ''}
                 ${fromPicker ? '<button type="button" class="header-button" data-iface-results>Back to results</button>' : ''}
             </div>` : ''}
             ${hasOutlineItem && node.screenId ? `<form class="iface-link-picker" data-iface-link-form>
-                <select aria-label="Link to another page">
-                    <option value="">Link to page…</option>
+                <select aria-label="Link to another ${isShot ? 'shot' : 'page'}">
+                    <option value="">Link to ${isShot ? 'shot' : 'page'}…</option>
                     ${model.nodes.filter((other) => other.key !== node.key && other.screenId && other.kind !== 'endpoint').sort((a, b) => a.label.localeCompare(b.label)).map((other) => `<option value="${esc(other.key)}">${esc(other.label)}${other.route ? ` (${esc(other.route)})` : ''}</option>`).join('')}
                 </select>
                 <button type="submit" class="header-button" disabled>Link</button>
@@ -3291,10 +3312,10 @@ export function createPlanConversation(host, root) {
             ${ifaceLinks(model, 'Links both ways', [...outgoing].filter(key => incoming.has(key)))}
             ${ifaceLinks(model, 'Links to', [...outgoing].filter(key => !incoming.has(key)))}
             ${ifaceLinks(model, 'Linked from', [...incoming].filter(key => !outgoing.has(key)))}
-            <dl class="iface-facts">${row('Section', lane)}
-                ${row('Shape', `${SHAPE_KIND[node.shape] || node.shape}${node.shapeSource === 'default' ? ' (default for this page type)' : ''}`)}
-                ${row('Page outline', node.screenId ? (node.screenKey ? `yes · id ${node.screenKey}` : 'yes') : 'not yet')}
-                ${row('View', node.view)}${row('Status', node.status)}${row('Method', node.method)}${row('Screenshot', node.lane === 'ajax' || node.lane === 'guidance' ? '' : (node.shot?.image ? '' : node.shot?.reason || (node.shot ? '' : 'none saved')))}</dl>
+            <dl class="iface-facts">${row(isShot ? 'Band' : 'Section', lane)}
+                ${row('Shape', `${SHAPE_KIND[node.shape] || node.shape}${node.shapeSource === 'default' ? ` (default for this ${isShot ? 'shot' : 'page'} type)` : ''}`)}
+                ${row(isShot ? 'Shot spec' : 'Page outline', node.screenId ? (node.screenKey ? `yes · id ${node.screenKey}` : 'yes') : 'not yet')}
+                ${row('View', node.view)}${row('Status', node.status)}${row('Method', node.method)}${row('Screenshot', isShot || node.lane === 'ajax' || node.lane === 'guidance' ? '' : (node.shot?.image ? '' : node.shot?.reason || (node.shot ? '' : 'none saved')))}</dl>
             ${node.note ? `<p class="iface-note">${esc(node.note)}</p>` : ''}`;
     }
     function openIfacePage(session, item, node, layer = 'compare') {
@@ -3366,8 +3387,9 @@ export function createPlanConversation(host, root) {
         const panelSource = item ? advancedButton({ title: 'Advanced · page source', text: () => item.content || '', onApply: (text) => applyPageSource(session, item, text) }) : null;
         ensureIfaceLayout(session);
         if (session.ifaceLayoutLoaded) session.ifaceLayoutMounted = true;
+        const isStoryboard = isStoryboardWorkspace(session, model);
         const canvas = createIfaceCanvas({
-            model, aspect: Math.min(2.4, Math.max(0.5, width / height)),
+            model, isStoryboard, aspect: Math.min(2.4, Math.max(0.5, width / height)),
             view: session.ifaceView[cameraKey] || null, selectedKey: session.ifaceSel[viewKey] || null,
             pinned: scoped ? {} : session.ifaceLayout || {},
             showAllLinks: allLinks[viewKey],
@@ -3500,7 +3522,9 @@ export function createPlanConversation(host, root) {
         const guidance = model.nodes.filter((node) => node.lane === 'guidance').length;
         const pages = model.nodes.filter((node) => node.lane !== 'guidance' && node.kind !== 'endpoint').length;
         // Quiet one-line status at the end of the bottom-left dock; the detail lives in its tooltip.
-        const countText = `${pages} ${pages === 1 ? 'page' : 'pages'}`;
+        const countText = isStoryboard
+            ? `${pages} ${pages === 1 ? 'shot' : 'shots'}`
+            : `${pages} ${pages === 1 ? 'page' : 'pages'}`;
         const countTitle = [
             `${countText}${endpoints ? ` · ${endpoints} ${endpoints === 1 ? 'endpoint' : 'endpoints'}` : ''}${guidance ? ` · ${guidance} guidance ${guidance === 1 ? 'item' : 'items'}` : ''}${docs ? ` · ${docs} ${docs === 1 ? 'document' : 'documents'}` : ''}`,
             model.hidden?.length ? `${model.hidden.length} placeholder, example, stale or journey-map ${model.hidden.length === 1 ? 'item' : 'items'} hidden` : '',
@@ -4383,6 +4407,12 @@ export function createPlanConversation(host, root) {
         catch { return; }
         session.ifaceShotStatus = status;
         await applyCachedShots(status);
+        const isStoryboard = isStoryboardWorkspace(session, model);
+        if (isStoryboard) {
+            root.querySelectorAll('.iface-shot-eye').forEach((el) => el.remove());
+            canvas.el.querySelectorAll('.iface-shot-eye').forEach((el) => el.remove());
+            return;
+        }
         const canFetch = Boolean(status.production_url || (status.terminals_up && (status.frontend_url || status.backend_url)));
         if (!canFetch) {
             const reason = status.reason || 'Images cannot be fetched because the terminals are down. If they were up, this could show the frontend and the backend.';
