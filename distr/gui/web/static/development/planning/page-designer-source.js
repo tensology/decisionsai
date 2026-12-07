@@ -264,3 +264,42 @@ export function extractNodeSubtree(source, node) {
     const end = blockEnd(lines, node);
     return lines.slice(first, end).join('\n');
 }
+
+const LINT_CONTROLS = new Set(['button', 'link', 'input', 'select', 'textarea', 'checkbox', 'radio']);
+
+export function lintStencilPage(model, fracText = '') {
+    if (!model?.layers?.size) return [];
+    const findings = [];
+    const fracLower = String(fracText || '').toLowerCase();
+    for (const [line, { node }] of model.layers) {
+        const type = node.type;
+        const attrs = node.attrs || {};
+        const label = (node.label || attrs.label || '').trim();
+        if (type === 'screen') {
+            const route = (attrs.route || '').trim();
+            const layer = attrs.layer || '';
+            if (!route && layer !== 'guidance') {
+                findings.push({ severity: 'warning', code: 'MISSING_ROUTE', line, message: 'Page has no route= attribute.' });
+            } else if (route && fracLower && !['ajax', 'guidance'].includes(layer)) {
+                const matched = route === '/' ? /(?:^|[\s(`"'])\/(?:$|[\s)`"',.:;])/.test(fracLower) : fracLower.includes(route.toLowerCase());
+                if (!matched) findings.push({ severity: 'info', code: 'NO_FRAC_LINK', line, message: `Route "${route}" is not referenced in FRAC yet.` });
+            }
+            continue;
+        }
+        if (LINT_CONTROLS.has(type) && !label) {
+            findings.push({ severity: 'warning', code: 'UNLABELED_CONTROL', line, message: `${type[0].toUpperCase() + type.slice(1)} at line ${line} has no visible label.` });
+        }
+        if (type === 'grid') {
+            const cols = Number(attrs.columns || 0);
+            if (cols >= 3 && !attrs.at768) {
+                findings.push({ severity: 'warning', code: 'GRID_NO_MOBILE', line, message: `${cols}-column grid has no at768 mobile breakpoint.` });
+            }
+        }
+        if (['abs', 'fixed', 'sticky'].includes(attrs.pos)) {
+            if (!['top', 'bottom', 'left', 'right'].some(k => attrs[k] !== undefined && attrs[k] !== '')) {
+                findings.push({ severity: 'warning', code: 'POS_NO_ANCHOR', line, message: `Positioned ${type} (pos=${attrs.pos}) has no top/bottom/left/right anchor.` });
+            }
+        }
+    }
+    return findings;
+}

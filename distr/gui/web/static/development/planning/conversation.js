@@ -1,5 +1,5 @@
 import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20261207-stencil-v3';
-import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261207-pencil-p2';
+import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261207-pencil-p3';
 import { endpointExample, HTTP_METHODS, openEndpointEditor, saveEndpointExample } from './endpoint-editor.js?v=20261125-canvas-workspace';
 import { createPlanPolling } from './polling.js';
 import { mountLibraryPanel } from './library-panel.js?v=20261205-plan1';
@@ -2063,9 +2063,11 @@ export function createPlanConversation(host, root) {
                     const useProbedForDesign = Boolean(!drafts[item.id] && page.attrs?.layout !== 'v2' && probed?.has_stencil && probed?.stencil_source);
                     const initialSource = useProbedForDesign ? replaceScreenInWire(item.content, page, probed.stencil_source) : item.content;
                     const draft = drafts[item.id] || { source: initialSource, cleanSource: initialSource, baseSource: item.content, revision: revisionOf(item) };
+                    const fracItem = (session.workspace.items || []).find((entry) => entry.item_type === 'frac' && !entry.archived_at);
                     mountPageDesigner(preview, {
                         item, pageIndex: screens.indexOf(page), draft, assets: previewAssets, artboard,
                         stencilBase: session.workspace.stencil_base,
+                        fracText: fracItem?.content || '',
                         onAskAi: ({ node, subtree, pageLabel, route }) => {
                             const chatInput = root.querySelector('#plan-language-input');
                             if (!chatInput) return;
