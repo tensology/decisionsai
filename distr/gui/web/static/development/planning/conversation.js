@@ -1,5 +1,5 @@
 import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20261207-stencil-v3';
-import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261207-stencil-v3';
+import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261207-pencil-p1';
 import { endpointExample, HTTP_METHODS, openEndpointEditor, saveEndpointExample } from './endpoint-editor.js?v=20261125-canvas-workspace';
 import { createPlanPolling } from './polling.js';
 import { mountLibraryPanel } from './library-panel.js?v=20261205-plan1';

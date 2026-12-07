@@ -1,4 +1,4 @@
-import { parseWireframe } from './wireframe.js?v=20261207-stencil-v21';
+import { parseWireframe } from './wireframe.js?v=20261207-stencil-v3';
 
 export const WIDGETS = {
     row: 'row flow=row gap=12 w=fill change=add',
@@ -120,4 +120,28 @@ export function removeWidget(source, node, parent) {
     const index = siblings.indexOf(node);
     const neighbour = siblings[index - 1] || null;
     return { source: lines.join(newline), line: neighbour ? neighbour.line : parent.line };
+}
+
+export function duplicateWidget(source, node, parent) {
+    if (!node || !parent || node.type === 'screen' || node.type === 'content') return null;
+    const newline = source.includes('\r\n') ? '\r\n' : '\n';
+    const lines = source.split(newline);
+    const first = node.line - 1;
+    const end = blockEnd(lines, node);
+    const clone = lines.slice(first, end);
+    lines.splice(end, 0, ...clone);
+    return { source: lines.join(newline), line: end + 1 };
+}
+
+export function wrapWidget(source, node, parent, wrapper = 'card') {
+    if (!node || !parent || node.type === 'screen' || node.type === 'content') return null;
+    const template = WIDGETS[wrapper] || WIDGETS.card;
+    const newline = source.includes('\r\n') ? '\r\n' : '\n';
+    const lines = source.split(newline);
+    const first = node.line - 1;
+    const end = blockEnd(lines, node);
+    const indent = ' '.repeat(Math.max(0, node.column - 1));
+    const inner = lines.slice(first, end).map(line => (line.trim() ? '  ' + line : line));
+    lines.splice(first, end - first, indent + template, ...inner);
+    return { source: lines.join(newline), line: node.line };
 }
