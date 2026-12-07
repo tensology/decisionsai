@@ -5,12 +5,12 @@
 // ever rewrites that last line (and, when metadata is first attached to a wire screen without id=, that screen's
 // `screen` line); the "#|" page-description lines are never touched. Pure functions, no DOM (node-testable).
 export const SHAPES = ['page', 'rectangle', 'square', 'circle', 'oval', 'diamond'];
-export const NOTE_LIMIT = 500;
+export const NOTE_LIMIT = 2000;
 export const LINK_LABEL_LIMIT = 120;
-export const META_LIMIT_BYTES = 16 * 1024;
+export const META_LIMIT_BYTES = 64 * 1024;
 const PREFIX = { wire: '# decisions-flow:', mermaid: '%% decisions-flow:' };
 const ID = /^[A-Za-z][\w-]{0,63}$/;
-const FIELDS = ['shape', 'image', 'note', 'links', 'state'];
+const FIELDS = ['shape', 'image', 'note', 'links', 'state', 'start_s', 'end_s', 'model'];
 
 export const sidecarPrefix = (format) => PREFIX[format] || null;
 const isSidecar = (line, format) => Boolean(PREFIX[format]) && line.trim().startsWith(PREFIX[format]);
@@ -59,6 +59,9 @@ function cleanNode(meta, format) {
     if (format === 'wire' && SHAPES.includes(meta.shape) && meta.shape !== 'page') node.shape = meta.shape;
     if (meta.image != null && /^[1-9]\d{0,15}$/.test(String(meta.image))) node.image = String(meta.image);
     if (typeof meta.note === 'string' && meta.note.trim()) node.note = meta.note.slice(0, NOTE_LIMIT);
+    if (meta.start_s != null && Number.isFinite(Number(meta.start_s)) && Number(meta.start_s) >= 0) node.start_s = Number(meta.start_s);
+    if (meta.end_s != null && Number.isFinite(Number(meta.end_s)) && Number(meta.end_s) >= 0) node.end_s = Number(meta.end_s);
+    if (typeof meta.model === 'string' && meta.model.trim()) node.model = meta.model.trim().slice(0, 120);
     if (meta.state === 'changed' || meta.state === 'deleted' || meta.state === 'normal') node.state = meta.state;
     if (meta.links && typeof meta.links === 'object') {
         const links = {};

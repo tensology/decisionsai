@@ -15,12 +15,12 @@ import { DOCUMENT_ORDER, orderDocuments, documentLabel, openDocument, moveTab, n
 import { userDocumentsEnabled, USER_DOCUMENT_TYPE } from './documents-config.js?v=20261103-ifaces3';
 import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=20261112-readable-data';
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
-import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261113-rebuild-map15';
+import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261207-frame-regen';
 import { buildIfaceModel, focusIfaceJourney, newScreenSource, SHAPE_KIND, LANES } from './iface-model.js?v=20261206-compare-v4';
 import { createIfaceCanvas } from './iface-canvas.js?v=20261207-storyboard-audit';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js?v=20261207-storyboard-audit';
-import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261207-taste-polish';
+import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261207-frame-regen';
 import { rememberedRoute, rememberRoute, routeStore } from './route-memory.js?v=20261102-verify';
 import { chatHeaderHtml, chatStore, rememberChat, rememberedChat, pickActiveChat, validateImageFiles, rejectionMessage, isImageAsset, imageLabel } from './chat-header.js?v=20261113-rebuild-map15';
 import { toolCardsHtml, draftsPayload } from './chat-tools.js?v=20261113-rebuild-map15';
@@ -3276,9 +3276,183 @@ export function createPlanConversation(host, root) {
         return true;
     }
 
-    function ifacePanelHtml(node, model, fromPicker, hasOutlineItem) {
+    const FALLBACK_FRAME_MODELS = [
+        { id: 'pixazo:sdxl-base', name: 'Pixazo · SDXL Base 1.0', cost_usd: 0, cost_label: '$0.00 (Free)', supports_refs: false, available: true, notes: 'Free fast draft (text-to-image only).' },
+        { id: 'ollama:x/flux2-klein:latest', name: 'Ollama Local · Flux2 Klein', cost_usd: 0, cost_label: '$0.00 (Local)', supports_refs: false, available: true, notes: 'Runs locally via Ollama ($0).' },
+        { id: 'openai:gpt-image-1-mini:low', name: 'OpenAI · GPT Image 1 Mini (low)', cost_usd: 0.005, cost_label: '~$0.005 / frame', supports_refs: true, available: true, notes: 'Cheapest paid model with reference-image consistency.' },
+        { id: 'openai:gpt-image-1:low', name: 'OpenAI · GPT Image 1 (low)', cost_usd: 0.011, cost_label: '~$0.011 / frame', supports_refs: true, available: true, notes: 'Fast OpenAI reference-image edit.' },
+        { id: 'pixazo:nano-banana-2', name: 'Pixazo · Nano Banana 2', cost_usd: 0.03, cost_label: '~$0.030 / frame', supports_refs: false, available: true, notes: 'Closest visual match to Nano Banana style.' },
+        { id: 'openrouter:google/gemini-2.5-flash-image-preview', name: 'OpenRouter · Gemini 2.5 Flash Image', cost_usd: 0.039, cost_label: '~$0.039 / frame', supports_refs: true, available: true, notes: 'Strong character/style continuity with image refs.' },
+        { id: 'openai:gpt-image-1:medium', name: 'OpenAI · GPT Image 1 (medium)', cost_usd: 0.042, cost_label: '~$0.042 / frame', supports_refs: true, available: true, notes: 'High-detail OpenAI render with reference-image locks.' },
+    ];
+    function parseShotTiming(node, itemContent) {
+        const key = node?.screenKey || node?.key || '';
+        const sidecar = readSidecar(itemContent || '', 'wire');
+        const meta = (sidecar.nodes && key && sidecar.nodes[key]) || {};
+        if (meta.start_s != null && meta.end_s != null) {
+            return { start_s: Number(meta.start_s), end_s: Number(meta.end_s), meta };
+        }
+        const m = /\((\d+(?:\.\d+)?)s\s*-\s*(\d+(?:\.\d+)?)s\)/i.exec(node?.label || '');
+        if (m) return { start_s: Number(m[1]), end_s: Number(m[2]), meta };
+        return { start_s: 0.0, end_s: 2.0, meta };
+    }
+    function fmtSec(n) {
+        const v = Number(n);
+        if (!Number.isFinite(v)) return '0.0';
+        return Number.isInteger(v * 10) ? v.toFixed(1) : v.toFixed(2).replace(/0$/, '');
+    }
+    async function saveShotTiming(session, item, node, startS, endS) {
+        const s = Number(startS), e = Number(endS);
+        if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e <= s) {
+            throw new Error('End time must be greater than start time (both >= 0).');
+        }
+        const content = item?.content || '';
+        const key = node?.screenKey || node?.key || '';
+        const rangeStr = `${fmtSec(s)}s-${fmtSec(e)}s`;
+        const baseTitle = String(node.label || '').replace(/\s*\(\d+(?:\.\d+)?s\s*-\s*\d+(?:\.\d+)?s\)\s*$/i, '').trim();
+        const nextTitle = `${baseTitle} (${rangeStr})`;
+        const lines = content.split('\n');
+        const parsed = parseWireframe(content);
+        const screen = (parsed.sourceScreens || []).find((sc) => String(sc.id) === String(node.screenId) || sc.attrs?.id === key);
+        if (screen && lines[screen.line - 1] != null) {
+            lines[screen.line - 1] = lines[screen.line - 1].replace(/^(\s*screen\s+)"[^"]*"/, `$1${JSON.stringify(nextTitle)}`);
+            // Also refresh any header timing string inside the next 5 lines of this screen.
+            for (let i = screen.line; i < Math.min(lines.length, screen.line + 6); i += 1) {
+                if (/^\s*screen\b/.test(lines[i])) break;
+                lines[i] = lines[i].replace(/\d+(?:\.\d+)?s\s*-\s*\d+(?:\.\d+)?s/i, rangeStr);
+            }
+        }
+        const updatedBody = lines.join('\n');
+        const sidecar = readSidecar(updatedBody, 'wire');
+        const nodes = { ...(sidecar.nodes || {}) };
+        if (key) nodes[key] = { ...(nodes[key] || {}), start_s: s, end_s: e };
+        const finalContent = writeSidecar(sidecar.body, 'wire', nodes);
+        await applyPageSource(session, item, finalContent);
+        host.toast?.(`Updated timing to ${rangeStr} (${(e - s).toFixed(2)}s).`, 'success');
+    }
+    async function openRegenerateFrameDrawer(session, item, node, model, opener) {
+        const key = node?.screenKey || node?.key || '';
+        const { start_s, end_s, meta } = parseShotTiming(node, item?.content || '');
+        const dur = Math.max(0, end_s - start_s).toFixed(2);
+        const shotSrc = node.shot?.thumb || (node.shot?.image ? `${node.shot.image}${String(node.shot.image).includes('?') ? '&' : '?'}thumb=1` : '');
+        const boardConsistency = session?.planSetup?.pinned_notes || '';
+        let models = FALLBACK_FRAME_MODELS;
+        try {
+            const res = await api(path(session, '/frame-models'));
+            if (Array.isArray(res?.models) && res.models.length) models = res.models;
+        } catch { /* fallback catalog until server restart */ }
+        const defaultModel = models.find((m) => m.available && m.supports_refs) || models.find((m) => m.available) || models[0];
+        const refCandidates = (model?.nodes || [])
+            .filter((n) => n.screenKey && (n.screenKey === key || /explode|canonical|hero/i.test(n.screenKey)))
+            .map((n) => n.screenKey);
+        const uniqueRefs = [...new Set([key, ...refCandidates].filter(Boolean))];
+
+        const { drawer, close } = openDrawer({
+            title: `Regenerate frame · ${node.label}`,
+            opener,
+            className: 'plan-regen-drawer',
+            html: `<form class="plan-regen-form">
+                <div class="plan-regen-preview">
+                    ${shotSrc ? `<img src="${esc(shotSrc)}" alt="Current frame">` : '<div class="plan-regen-noimg">No frame yet</div>'}
+                    <div class="plan-regen-meta">
+                        <strong>${esc(node.label)}</strong>
+                        <small>${fmtSec(start_s)}s - ${fmtSec(end_s)}s · ${dur}s duration</small>
+                        ${meta.model ? `<small>Last model: ${esc(meta.model)}</small>` : ''}
+                    </div>
+                </div>
+                <label>Shot direction &amp; generation note
+                    <textarea name="note" rows="5" placeholder="Describe camera, subject, action, lighting, and audio beat cue...">${esc(meta.note || node.note || '')}</textarea>
+                </label>
+                <label>Board-wide consistency &amp; asset locks
+                    <textarea name="consistency" rows="4" placeholder="Style lock, canonical character refs, palette, master .blend environment...">${esc(boardConsistency)}</textarea>
+                </label>
+                <label class="plan-regen-check"><input type="checkbox" name="save_consistency" checked> Save consistency updates to board Setup (applies to all frames)</label>
+                <div class="plan-regen-model-row">
+                    <label>Image model (sorted cheapest first)
+                        <select name="model_id">
+                            ${models.map((m) => `<option value="${esc(m.id)}"${m.id === defaultModel.id ? ' selected' : ''}${m.available ? '' : ' disabled'}>${esc(m.name)} — ${esc(m.cost_label)}${m.supports_refs ? ' · Refs ✓' : ' · Text only'}${m.available ? '' : ' (Not configured)'}</option>`).join('')}
+                        </select>
+                    </label>
+                    <div class="plan-regen-cost-bar">
+                        <span class="plan-regen-cost-pill" data-regen-cost>${esc(defaultModel.cost_label)}</span>
+                        <span class="plan-regen-cost-note" data-regen-note>${esc(defaultModel.notes || '')}</span>
+                    </div>
+                </div>
+                <label class="plan-regen-check"><input type="checkbox" name="use_refs"${defaultModel.supports_refs ? ' checked' : ''}> Lock consistency with board reference frames (${esc(uniqueRefs.join(', ') || 'none')})</label>
+                <footer class="plan-drawer-foot">
+                    <p class="plan-drawer-error" role="alert" hidden></p>
+                    <button type="button" class="header-button plan-drawer-cancel">Cancel</button>
+                    <button type="submit" class="header-button primary" data-regen-submit>Regenerate frame (${esc(defaultModel.cost_label)})</button>
+                </footer>
+            </form>`,
+        });
+        const form = drawer.querySelector('form');
+        const errEl = drawer.querySelector('.plan-drawer-error');
+        const costEl = drawer.querySelector('[data-regen-cost]');
+        const noteEl = drawer.querySelector('[data-regen-note]');
+        const submitBtn = drawer.querySelector('[data-regen-submit]');
+        const modelSel = form.elements.model_id;
+        const refsBox = form.elements.use_refs;
+        drawer.querySelector('.plan-drawer-cancel').onclick = close;
+        modelSel.addEventListener('change', () => {
+            const m = models.find((x) => x.id === modelSel.value) || defaultModel;
+            costEl.textContent = m.cost_label;
+            noteEl.textContent = m.notes || '';
+            submitBtn.textContent = `Regenerate frame (${m.cost_label})`;
+            refsBox.disabled = !m.supports_refs;
+            if (!m.supports_refs) refsBox.checked = false;
+        });
+        form.onsubmit = async (ev) => {
+            ev.preventDefault();
+            errEl.hidden = true;
+            const nextNote = form.elements.note.value.trim();
+            const nextConsistency = form.elements.consistency.value.trim();
+            const m = models.find((x) => x.id === modelSel.value) || defaultModel;
+            submitBtn.disabled = true;
+            submitBtn.textContent = `Generating via ${m.name}…`;
+            try {
+                // Persist updated shot note in sidecar first so it is never lost.
+                if (item && key && nextNote !== (meta.note || '')) {
+                    const sidecar = readSidecar(item.content || '', 'wire');
+                    const nodes = { ...(sidecar.nodes || {}) };
+                    nodes[key] = { ...(nodes[key] || {}), note: nextNote, start_s, end_s, model: m.id };
+                    await applyPageSource(session, item, writeSidecar(sidecar.body, 'wire', nodes));
+                }
+                const res = await api(path(session, '/regenerate-frame'), {
+                    method: 'POST',
+                    body: {
+                        screen_key: key,
+                        shot_label: node.label,
+                        start_s,
+                        end_s,
+                        note: nextNote,
+                        board_consistency: nextConsistency,
+                        save_consistency: Boolean(form.elements.save_consistency.checked),
+                        model_id: m.id,
+                        reference_screens: refsBox.checked ? uniqueRefs : [],
+                        dry_run: false,
+                    },
+                });
+                if (form.elements.save_consistency.checked && nextConsistency) {
+                    session.planSetup = { ...(session.planSetup || {}), pinned_notes: nextConsistency };
+                }
+                if (session.ifaceShotBlobs) delete session.ifaceShotBlobs[key];
+                close();
+                host.toast?.(`Regenerated ${node.label} via ${res.model_name || m.name} (${res.cost_label || m.cost_label}).`, 'success');
+                renderArtifacts(session);
+            } catch (err) {
+                errEl.textContent = err?.message || 'Could not regenerate frame (restart Decisions server if /regenerate-frame returned 404).';
+                errEl.hidden = false;
+                submitBtn.disabled = false;
+                submitBtn.textContent = `Regenerate frame (${m.cost_label})`;
+            }
+        };
+    }
+    function ifacePanelHtml(node, model, fromPicker, hasOutlineItem, itemContent = '') {
         const isShot = /^\/shot\//i.test(node.route || '') || /^shot_/i.test(node.screenKey || node.key || '');
         const lane = isShot ? 'Storyboard Shots' : (LANES.find((l) => l.id === node.lane)?.label || 'Public');
+        const timing = isShot ? parseShotTiming(node, itemContent) : null;
+        const timingDur = timing ? Math.max(0, timing.end_s - timing.start_s).toFixed(2) : '';
         const row = (k, v) => (v ? `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>` : '');
         const outgoing = new Set();
         const incoming = new Set();
@@ -3292,10 +3466,16 @@ export function createPlanConversation(host, root) {
         return `<h4 tabindex="-1">${esc(node.label)}</h4>
             ${node.route ? `<p class="iface-selected-route">${esc(node.route)}</p>` : ''}
             ${shotSrc ? `<img class="iface-panel-shot" alt="${isShot ? 'Frame preview' : 'Screenshot'} of ${esc(node.label)}" src="${esc(shotSrc)}">` : ''}
+            ${isShot && hasOutlineItem ? `<form class="plan-shot-timing" data-shot-timing-form>
+                <label><span>Start</span><input type="number" name="start_s" step="0.05" min="0" value="${esc(fmtSec(timing.start_s))}" aria-label="Start seconds"></label>
+                <label><span>End</span><input type="number" name="end_s" step="0.05" min="0.05" value="${esc(fmtSec(timing.end_s))}" aria-label="End seconds"></label>
+                <span class="plan-shot-dur" data-shot-dur>${esc(timingDur)}s</span>
+                <button type="submit" class="header-button">Set</button>
+            </form>` : ''}
             ${stencilBits.length ? `<section class="iface-panel-stencil"><h5>${isShot ? 'Direction' : 'Stencil'}</h5><ul>${stencilBits.map((value) => `<li>${esc(value)}</li>`).join('')}</ul></section>` : ''}
             ${hasOutlineItem || fromPicker || node.kind === 'endpoint' || outgoing.size || incoming.size ? `<div class="erd-panel-actions iface-panel-actions">
                 ${node.kind === 'endpoint' ? '<button type="button" class="header-button primary" data-iface-open>Open endpoint</button>' : ''}
-                ${hasOutlineItem && node.kind !== 'endpoint' ? (node.screenId ? `<button type="button" class="header-button primary" data-iface-open>Open ${isShot ? 'shot' : 'page'}</button><button type="button" class="header-button" data-iface-frac>FRAC</button><button type="button" class="header-button" data-iface-node>Details & note…</button>`
+                ${hasOutlineItem && node.kind !== 'endpoint' ? (node.screenId ? `<button type="button" class="header-button primary" data-iface-open>Open ${isShot ? 'shot' : 'page'}</button>${isShot ? '<button type="button" class="header-button" data-iface-regen>✦ Regenerate</button>' : ''}<button type="button" class="header-button" data-iface-node>Details & note…</button><button type="button" class="header-button" data-iface-frac>FRAC</button>`
                     : `<button type="button" class="header-button primary" data-iface-create>Create ${isShot ? 'shot spec' : 'page outline'}</button>`) : ''}
                 ${outgoing.size || incoming.size ? '<button type="button" class="header-button" data-iface-journey>Focus journey</button>' : ''}
                 ${hasOutlineItem ? '<button type="button" class="header-button" data-iface-source>Source</button>' : ''}
@@ -3444,8 +3624,30 @@ export function createPlanConversation(host, root) {
             onViewChange: (view) => { session.ifaceView[cameraKey] = view; },
             onSelect: (node) => { session.ifaceSel[viewKey] = node?.key || null; },
             onOpen: (node, layer) => { if (!openIfacePage(session, item, node, layer)) canvas.select(node?.key, { focus: true }); },
-            panelHtml: (node) => ifacePanelHtml(node, model, pickerState.hasSelection, Boolean(item)),
+            panelHtml: (node) => ifacePanelHtml(node, model, pickerState.hasSelection, Boolean(item), item?.content || ''),
             onPanel: (box, node) => {
+                const timingForm = box.querySelector('[data-shot-timing-form]');
+                if (timingForm && item) {
+                    const durEl = timingForm.querySelector('[data-shot-dur]');
+                    const recalc = () => {
+                        const d = Number(timingForm.elements.end_s.value) - Number(timingForm.elements.start_s.value);
+                        if (durEl) durEl.textContent = Number.isFinite(d) && d > 0 ? `${d.toFixed(2)}s` : '—';
+                    };
+                    timingForm.elements.start_s.addEventListener('input', recalc);
+                    timingForm.elements.end_s.addEventListener('input', recalc);
+                    timingForm.addEventListener('submit', async (ev) => {
+                        ev.preventDefault();
+                        const btn = timingForm.querySelector('button[type="submit"]');
+                        btn.disabled = true;
+                        try {
+                            await saveShotTiming(session, item, node, timingForm.elements.start_s.value, timingForm.elements.end_s.value);
+                        } catch (err) {
+                            host.toast?.(err?.message || 'Could not update shot timing.', 'error');
+                            btn.disabled = false;
+                        }
+                    });
+                }
+                box.querySelector('[data-iface-regen]')?.addEventListener('click', (ev) => openRegenerateFrameDrawer(session, item, node, model, ev.currentTarget));
                 box.querySelector('[data-iface-journey]')?.addEventListener('click', () => {
                     const { key, route, method, kind, label } = node;
                     journey[viewKey] = { key, route, method, kind, label };
