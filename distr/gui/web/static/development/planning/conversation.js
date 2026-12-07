@@ -20,7 +20,7 @@ import { buildIfaceModel, focusIfaceJourney, newScreenSource, SHAPE_KIND, LANES 
 import { createIfaceCanvas } from './iface-canvas.js?v=20261207-storyboard-thumbs';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js';
-import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261113-rebuild-map15';
+import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261207-taste-polish';
 import { rememberedRoute, rememberRoute, routeStore } from './route-memory.js?v=20261102-verify';
 import { chatHeaderHtml, chatStore, rememberChat, rememberedChat, pickActiveChat, validateImageFiles, rejectionMessage, isImageAsset, imageLabel } from './chat-header.js?v=20261113-rebuild-map15';
 import { toolCardsHtml, draftsPayload } from './chat-tools.js?v=20261113-rebuild-map15';
@@ -3273,12 +3273,12 @@ export function createPlanConversation(host, root) {
             ${shotSrc ? `<img class="iface-panel-shot" alt="Screenshot of ${esc(node.label)}" src="${esc(shotSrc)}">` : ''}
             ${stencilBits.length ? `<section class="iface-panel-stencil"><h5>Stencil</h5><ul>${stencilBits.map((value) => `<li>${esc(value)}</li>`).join('')}</ul></section>` : ''}
             ${hasOutlineItem || fromPicker || node.kind === 'endpoint' || outgoing.size || incoming.size ? `<div class="erd-panel-actions iface-panel-actions">
-                ${outgoing.size || incoming.size ? '<button type="button" class="header-button" data-iface-journey>Focus journey</button>' : ''}
                 ${node.kind === 'endpoint' ? '<button type="button" class="header-button primary" data-iface-open>Open endpoint</button>' : ''}
-                ${hasOutlineItem && node.kind !== 'endpoint' ? (node.screenId ? '<button type="button" class="header-button primary" data-iface-open>Open page</button><button type="button" class="header-button" data-iface-frac>FRAC</button><button type="button" class="header-button" data-iface-node>Name, id, shape…</button>'
+                ${hasOutlineItem && node.kind !== 'endpoint' ? (node.screenId ? '<button type="button" class="header-button primary" data-iface-open>Open page</button><button type="button" class="header-button" data-iface-frac>FRAC</button><button type="button" class="header-button" data-iface-node>Details & note…</button>'
                     : '<button type="button" class="header-button primary" data-iface-create>Create page outline</button>') : ''}
-                ${fromPicker ? '<button type="button" class="header-button" data-iface-results>Back to results</button>' : ''}
+                ${outgoing.size || incoming.size ? '<button type="button" class="header-button" data-iface-journey>Focus journey</button>' : ''}
                 ${hasOutlineItem ? '<button type="button" class="header-button" data-iface-source>Source</button>' : ''}
+                ${fromPicker ? '<button type="button" class="header-button" data-iface-results>Back to results</button>' : ''}
             </div>` : ''}
             ${hasOutlineItem && node.screenId ? `<form class="iface-link-picker" data-iface-link-form>
                 <select aria-label="Link to another page">
