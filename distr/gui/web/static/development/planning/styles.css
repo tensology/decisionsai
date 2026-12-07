@@ -2700,7 +2700,9 @@ button.plan-doc-add:hover { color: var(--studio-text); }
 .plan-setup-form {
     display: grid;
     gap: 14px;
+    width: 100%;
     max-width: 680px;
+    margin: 16px auto;
     padding: 16px;
     border: 1px solid var(--studio-line-soft);
     border-radius: 8px;
