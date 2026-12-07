@@ -54,13 +54,22 @@ export function createIfaceCanvas(opts) {
     let selectedEdge = null;
 
     // ---- nodes, lanes, edges ---------------------------------------------------------
-    lanesEl.innerHTML = layout.lanes.map((l) => `<section class="iface-lane" data-lane="${esc(l.id)}" style="transform: translate(${l.x}px, ${l.y - 4}px); width: ${l.w}px; height: ${l.h}px"><h3>${esc(l.label)} <small>${l.count}</small></h3></section>`).join('');
+    const isShotNode = (n) => /^\/shot\//i.test(n?.route || '') || /^shot_/i.test(n?.screenId || '') || n?.kind === 'shot';
+    const allShotsInPublic = model.nodes.length > 0 && model.nodes.filter((n) => n.lane === 'public').every(isShotNode);
+    lanesEl.innerHTML = layout.lanes.map((l) => {
+        const laneLabel = (l.id === 'public' && allShotsInPublic) ? 'Storyboard Shots' : l.label;
+        return `<section class="iface-lane" data-lane="${esc(l.id)}" style="transform: translate(${l.x}px, ${l.y - 4}px); width: ${l.w}px; height: ${l.h}px"><h3>${esc(laneLabel)} <small>${l.count}</small></h3></section>`;
+    }).join('');
     const orderedNodes = layout.large
         ? [...model.nodes].sort((a, b) => a.y - b.y || a.x - b.x)
         : model.nodes;
     const lastCardBottom = orderedNodes.reduce((bottom, node) => Math.max(bottom, node.y + node.h), 0);
     let activeKey = selectedKey || orderedNodes[0]?.key;
     const miniStencilHtml = (n) => {
+        if (isShotNode(n) && (n.shot?.thumb || n.shot?.image)) {
+            const frameSrc = n.shot.thumb || n.shot.image;
+            return `<img class="iface-shot iface-shot-frame iface-shot-current" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(frameSrc)}"${n.shot?.captured_at ? ` title="Shot frame ${esc(n.shot.captured_at)}"` : ''}>`;
+        }
         if (n.shot?.stencil) {
             return `<img class="iface-shot iface-stencil-thumb" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(n.shot.stencil)}"${n.shot?.captured_at ? ` title="Stencil captured ${esc(n.shot.captured_at)}"` : ''}>`;
         }
@@ -792,6 +801,27 @@ export function createIfaceCanvas(opts) {
         node.shot = { ...(node.shot || {}), ...shot };
         const card = byKeyEl.get(key);
         if (!card) return;
+        const shotFrameSrc = isShotNode(node) ? (shot?.thumb || shot?.image || '') : '';
+        if (shotFrameSrc) {
+            const existing = card.querySelector('img.iface-shot-frame');
+            if (existing && (existing.getAttribute('src') === shotFrameSrc || existing.dataset.shotSrc === shotFrameSrc)) {
+                existing.classList.add('iface-shot-current');
+                return;
+            }
+            const img = document.createElement('img');
+            img.className = 'iface-shot iface-shot-frame iface-shot-current';
+            img.alt = '';
+            img.draggable = false;
+            img.decoding = 'async';
+            img.loading = 'eager';
+            img.dataset.shotSrc = shotFrameSrc;
+            img.src = shotFrameSrc;
+            if (shot?.captured_at) img.title = `Shot frame ${shot.captured_at}`;
+            const slot = card.querySelector('.iface-shot, .iface-mini-stencil, .iface-card-content');
+            if (slot) slot.replaceWith(img);
+            else card.querySelector('.iface-node-head')?.insertAdjacentElement('afterend', img);
+            return;
+        }
         if (shot?.stencil) {
             const existing = card.querySelector('img.iface-stencil-thumb');
             if (existing && (existing.getAttribute('src') === shot.stencil || existing.dataset.shotSrc === shot.stencil)) {
