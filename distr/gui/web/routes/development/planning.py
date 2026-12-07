@@ -1241,4 +1241,80 @@ def register_routes(router, templates):
         text = await asyncio.to_thread(lambda: target.read_text(encoding="utf-8", errors="replace")[:512_000])
         return JSONResponse({"kind": "markdown" if ext in (".md", ".markdown") else "text", "path": path, "name": target.name, "text": text})
 
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/setup")
+    async def workflow_studio_plan_setup_get(workspace_id: int):
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def _get():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                return load_plan_setup("")
+            return load_plan_setup(_planning_dir(folder, root_path))
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_get))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+
+    @router.put("/workflows/studio/plan-workspaces/{workspace_id}/setup")
+    async def workflow_studio_plan_setup_put(workspace_id: int, payload: dict):
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.stencil_ops import save_plan_setup
+
+        def _put():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise ValueError("Workspace has no project folder configured.")
+            return save_plan_setup(_planning_dir(folder, root_path), payload or {})
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_put))
+        except (LookupError, ValueError) as e:
+            return JSONResponse({"detail": str(e)}, status_code=404 if isinstance(e, LookupError) else 422)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/scaffold-docs")
+    async def workflow_studio_plan_scaffold_docs(workspace_id: int, payload: dict | None = None):
+        """Create missing starter documents in the project's planning folder based on plan_type."""
+        from pathlib import Path
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def _scaffold():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise ValueError("Workspace has no project folder configured.")
+            pdir = _planning_dir(folder, root_path)
+            pdir.mkdir(parents=True, exist_ok=True)
+            setup = load_plan_setup(pdir)
+            ptype = (payload or {}).get("plan_type") or setup.get("plan_type") or "website"
+            templates = (
+                {
+                    "PRODUCTION_BIBLE.md": "# Production Bible & Global Asset Vault\n\n- **Default `.blend`:** `media/master.blend`\n- **Master Audio:** `media/audio.mp3`\n- **Palette & Grade:**\n- **Canonical Character / Prop Locks:**\n",
+                    "STORYBOARD.md": "# Storyboard Sequence\n\n- **S01 (0.0s-2.0s):** Opening shot\n",
+                    "SHOT_SPEC.md": "# Shot Continuity & Direction Spec (FRAC)\n\n### FR-001 · S01 Opening\n- **Route:** `/shot/01-opening`\n- **Acceptance Criteria:**\n  - Smooth 1.0x realtime timing.\n",
+                }
+                if ptype == "video"
+                else {
+                    "AGENTS.md": "# Project Agent Entry\n\nRead `.planning/BRIEF.md`, `.planning/PRD.md`, and `.planning/FRAC.md` before modifying code.\n",
+                    "BRIEF.md": "# Outcome Brief\n\n## Goal\n\n## Users & Scope\n",
+                    "PRD.md": "# Product Requirements Document (PRD)\n\n## Core Flows\n\n## Non-Goals\n",
+                    "FRAC.md": "# Functional Requirements & Acceptance Criteria (FRAC)\n\n### FR-001 · Core Flow\n- **Route:** `/`\n- **Acceptance Criteria:**\n  - Given a user visits `/`, then the core screen renders without errors.\n",
+                }
+            )
+            created, skipped = [], []
+            for fname, body in templates.items():
+                target = pdir / fname
+                if target.exists():
+                    skipped.append(fname)
+                else:
+                    target.write_text(body, encoding="utf-8")
+                    created.append(fname)
+            return {"plan_type": ptype, "dir": str(pdir), "created": created, "skipped": skipped}
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_scaffold))
+        except (LookupError, ValueError) as e:
+            return JSONResponse({"detail": str(e)}, status_code=404 if isinstance(e, LookupError) else 422)
+
         return JSONResponse(await asyncio.to_thread(_build))

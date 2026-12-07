@@ -34,6 +34,7 @@ const DISCOVERED_PAGES = 'discovered';
 const workspaceScope = (workspace) => JSON.stringify([workspace.id, workspace.project_id, workspace.board_key]);
 const draftKey = (session, chatId) => `decisions.plan.draft.${session.scope}.${chatId || 'new'}`;
 const TABS = {
+    setup: { label: 'Setup', help: 'Plan type, development phase, data strategy, and standing decisions', types: [] },
     wireframes: { label: 'Interfaces', help: 'Page outlines, sitemap, and how screens fit together', types: ['wireframe', 'flows', 'reviewed_stencil'] },
     erd: { label: 'Data', help: 'Entities and relationships (ERD / architecture)', types: ['erd', 'architecture', 'diagram'] },
     // Internal id stays 'requirements' (session.tab, data-plan-tab, data-hub-tab, saved selections); the UI says Documents.
@@ -326,6 +327,7 @@ export function createPlanConversation(host, root) {
         return `<div class="plan-docs-bar">
             <strong class="plan-docs-active-file" title="${esc(activeTitle)}">${esc(activeTitle)}</strong>
             <span class="plan-docs-actions">
+                <button type="button" class="header-button" data-docs-sync title="Ask Plan AI to sync FRAC & PRD with recent Interface/Data changes">Sync docs</button>
                 ${extFile ? '' : `<span class="plan-doc-modes" role="group" aria-label="Editor mode">
                     <button type="button" data-doc-mode="inline" aria-pressed="${mode === 'inline'}">Editor</button>
                     <button type="button" data-doc-mode="raw" aria-pressed="${mode === 'raw'}">Markdown</button>
@@ -370,6 +372,7 @@ export function createPlanConversation(host, root) {
                     </div>
                 </div>
                 <div class="plan-file-list" data-project-file-list>${projRows}</div>
+                <button type="button" class="plan-file-scaffold-btn" data-docs-scaffold title="Create missing starter files (AGENTS.md, BRIEF.md, PRD.md, FRAC.md or Video specs)">+ Scaffold starter docs</button>
             </div>
         </aside>`;
     }
@@ -410,6 +413,29 @@ export function createPlanConversation(host, root) {
                 session.projectFileScope = btn.dataset.fileScope;
                 renderArtifacts(session);
             };
+        });
+        panel.querySelector('[data-docs-scaffold]')?.addEventListener('click', async (ev) => {
+            const btn = ev.currentTarget;
+            btn.disabled = true;
+            try {
+                const res = await api(path(session, '/scaffold-docs'), { method: 'POST', body: { plan_type: session.planSetup?.plan_type } });
+                const created = res?.created || [];
+                host.toast?.(created.length ? `Created ${created.join(', ')}` : 'All starter docs already exist.', 'success');
+                delete session.projectFiles;
+                renderArtifacts(session);
+            } catch (err) {
+                host.toast?.(err?.message || 'Could not scaffold starter docs.', 'error');
+                btn.disabled = false;
+            }
+        });
+        panel.querySelector('[data-docs-sync]')?.addEventListener('click', () => {
+            const chatInput = root.querySelector('#plan-language-input');
+            if (!chatInput) return;
+            const prompt = 'Review all recent changes in Interfaces (including change=add/edit and spec= notes) and Data (ERD), then update FRAC and PRD so every requirement, route, and acceptance criterion stays in sync without overwriting unchanged production rules.';
+            chatInput.value = prompt;
+            chatInput.focus();
+            chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+            host.toast?.('Document sync prompt loaded into Plan chat. Press Enter to run.', 'info');
         });
         panel.querySelectorAll('[data-project-file]').forEach((btn) => {
             btn.onclick = async () => {
@@ -1775,6 +1801,102 @@ export function createPlanConversation(host, root) {
         const previewAssets = assets.filter(asset => asset.url === `/api/workflows/studio/plan-workspaces/${session.id}/attachments/${asset.id}`)
             .map(asset => ({...asset, url: new URL(asset.url, window.location.origin).href}));
         const docsTab = session.tab === 'requirements';
+        const setupTab = session.tab === 'setup';
+        const erdTab = session.tab === 'erd';
+        if (setupTab) {
+            if (!session.planSetup && !session.planSetupLoading) {
+                session.planSetupLoading = true;
+                api(path(session, '/setup')).then((data) => {
+                    session.planSetup = data || { plan_type: 'website', development_phase: 'spec', db_mode: 'ai_derived', notes: '' };
+                }).catch(() => {
+                    session.planSetup = { plan_type: 'website', development_phase: 'spec', db_mode: 'ai_derived', notes: '' };
+                }).finally(() => {
+                    session.planSetupLoading = false;
+                    if (current(session) && session.tab === 'setup') renderArtifacts(session);
+                });
+            }
+            const cfg = session.planSetup || { plan_type: 'website', development_phase: 'spec', db_mode: 'ai_derived', notes: '' };
+            const planTypes = [
+                { id: 'website', title: 'Website / Site Map', desc: 'Scrapes routes & templates into layout=v2 stencils across Public, Auth, App, Admin & API bands.' },
+                { id: 'video', title: 'Video Production / Storyboard', desc: 'Organizes shots (/shot/...), frame thumbnails, master .blend & global asset vault continuity.' },
+                { id: 'client_app', title: 'Client-Side Application', desc: 'Maps desktop, mobile, or SPA screens, modals, state flows & local services.' },
+            ];
+            const phases = [
+                { id: 'discovery', label: 'Discovery / Idea' },
+                { id: 'spec', label: 'Architecture & Spec' },
+                { id: 'build', label: 'Active Build' },
+                { id: 'maintenance', label: 'Live / Maintenance' },
+            ];
+            panel.innerHTML = `<div class="plan-setup-view">
+                <section class="plan-setup-section">
+                    <h4>Plan Type</h4>
+                    <div class="plan-setup-cards" role="radiogroup" aria-label="Plan type">
+                        ${planTypes.map((t) => `<button type="button" class="plan-setup-card" data-setup-type="${t.id}" aria-checked="${cfg.plan_type === t.id}" role="radio"><strong>${t.title}</strong><span>${t.desc}</span></button>`).join('')}
+                    </div>
+                </section>
+                <section class="plan-setup-section">
+                    <h4>Development Phase</h4>
+                    <div class="plan-setup-seg" role="radiogroup" aria-label="Development phase">
+                        ${phases.map((p) => `<button type="button" data-setup-phase="${p.id}" aria-checked="${cfg.development_phase === p.id}" role="radio">${p.label}</button>`).join('')}
+                    </div>
+                </section>
+                <section class="plan-setup-section">
+                    <h4>Data / ERD Strategy</h4>
+                    <div class="plan-setup-seg" role="radiogroup" aria-label="Data strategy">
+                        <button type="button" data-setup-db="existing" aria-checked="${cfg.db_mode === 'existing'}" role="radio">Live Database Introspection</button>
+                        <button type="button" data-setup-db="ai_derived" aria-checked="${cfg.db_mode !== 'existing'}" role="radio">AI-Derived ERD from Interfaces &amp; Notes</button>
+                    </div>
+                </section>
+                <section class="plan-setup-section">
+                    <h4>Pinned Decisions &amp; Standing Notes</h4>
+                    <textarea class="plan-setup-notes" data-setup-notes rows="5" placeholder="Standing product rules, constraints, or preferences (e.g. single .blend file by default, multi-currency invoices, brand voice). Always injected into Plan AI across every phase.">${esc(cfg.notes || '')}</textarea>
+                    <div class="plan-setup-foot">
+                        <button type="button" class="header-button primary" data-setup-save>Save setup</button>
+                        <button type="button" class="header-button" data-setup-scaffold>Scaffold starter docs</button>
+                    </div>
+                </section>
+            </div>`;
+            const persistSetup = async (patch) => {
+                session.planSetup = { ...(session.planSetup || cfg), ...patch };
+                try {
+                    session.planSetup = await api(path(session, '/setup'), { method: 'PUT', body: session.planSetup });
+                    host.toast?.('Workspace setup saved.', 'success');
+                } catch (err) {
+                    host.toast?.(err?.message || 'Could not save setup.', 'error');
+                }
+                if (current(session) && session.tab === 'setup') renderArtifacts(session);
+            };
+            panel.querySelectorAll('[data-setup-type]').forEach((b) => { b.onclick = () => persistSetup({ plan_type: b.dataset.setupType }); });
+            panel.querySelectorAll('[data-setup-phase]').forEach((b) => { b.onclick = () => persistSetup({ development_phase: b.dataset.setupPhase }); });
+            panel.querySelectorAll('[data-setup-db]').forEach((b) => { b.onclick = () => persistSetup({ db_mode: b.dataset.setupDb }); });
+            panel.querySelector('[data-setup-save]')?.addEventListener('click', () => {
+                const notes = panel.querySelector('[data-setup-notes]')?.value || '';
+                persistSetup({ notes });
+            });
+            panel.querySelector('[data-setup-scaffold]')?.addEventListener('click', async (ev) => {
+                ev.currentTarget.disabled = true;
+                try {
+                    const res = await api(path(session, '/scaffold-docs'), { method: 'POST', body: { plan_type: session.planSetup?.plan_type } });
+                    const created = res?.created || [];
+                    host.toast?.(created.length ? `Created ${created.join(', ')}` : 'All starter docs already exist.', 'success');
+                    delete session.projectFiles;
+                } catch (err) {
+                    host.toast?.(err?.message || 'Could not scaffold starter docs.', 'error');
+                } finally {
+                    ev.currentTarget.disabled = false;
+                }
+            });
+            return;
+        }
+        const dataBarHtml = erdTab
+            ? `<div class="plan-data-bar">
+                <span class="plan-data-bar-hint">Data &amp; ERD</span>
+                <div class="plan-data-bar-actions">
+                    <button type="button" class="header-button" data-erd-derive title="Generate or update the ERD from Interfaces forms, FRAC, and pinned Setup notes">✦ Derive ERD from Interfaces</button>
+                    <button type="button" class="header-button" data-erd-db-sync title="Introspect connected project database links into the ERD">Sync Live DB</button>
+                </div>
+            </div>`
+            : '';
         panel.innerHTML = docsTab
             ? `<div class="plan-docs-shell">
                 ${documentsSidebarHtml(session, choices, item)}
@@ -1785,9 +1907,39 @@ export function createPlanConversation(host, root) {
                     ${assets.length ? `<div class="plan-assets" aria-label="Assets">${assetsHtml(assets)}</div>` : ''}
                 </div>
             </div>`
-            : `${choices.length > 1 || showDiscoveryChoice ? `<label class="plan-artifact-picker"><select id="plan-artifact-select" aria-label="Select artifact">${choices.map((choice) => `<option value="${esc(choice.id)}"${String(choice.id) === String(item?.id) ? ' selected' : ''}>${esc(choice.title)}${choice.is_starter ? ' · needs content' : ''}</option>`).join('')}${discoveryOption}</select></label>` : ''}
+            : `${dataBarHtml}${choices.length > 1 || showDiscoveryChoice ? `<label class="plan-artifact-picker"><select id="plan-artifact-select" aria-label="Select artifact">${choices.map((choice) => `<option value="${esc(choice.id)}"${String(choice.id) === String(item?.id) ? ' selected' : ''}>${esc(choice.title)}${choice.is_starter ? ' · needs content' : ''}</option>`).join('')}${discoveryOption}</select></label>` : ''}
             ${item?.file_sync_error ? `<div class="plan-file-status" role="alert">${esc(item.file_sync_error)}<button type="button" id="plan-review-file">Review file changes</button></div>` : ''}
             <div class="plan-preview" id="plan-preview"></div>`;
+        if (erdTab) {
+            panel.querySelector('[data-erd-derive]')?.addEventListener('click', () => {
+                const chatInput = root.querySelector('#plan-language-input');
+                if (!chatInput) return;
+                const prompt = 'Analyze all pages, forms, fields, bind= annotations, and spec= notes in Interfaces along with FRAC and our Pinned Decisions, then generate or update the Mermaid ERD in Data so every required entity, field, and relationship is cleanly modelled.';
+                chatInput.value = prompt;
+                chatInput.focus();
+                chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+                host.toast?.('ERD derivation prompt loaded into Plan chat. Press Enter to run.', 'info');
+            });
+            panel.querySelector('[data-erd-db-sync]')?.addEventListener('click', async (ev) => {
+                const btn = ev.currentTarget;
+                btn.disabled = true;
+                try {
+                    const data = await api(path(session, '/db-links'));
+                    const links = Array.isArray(data?.links) ? data.links : (Array.isArray(data) ? data : []);
+                    if (!links.length) {
+                        host.toast?.('No live database connected yet. Use "Derive ERD from Interfaces" for greenfield/no-DB planning.', 'info');
+                    } else {
+                        await api(path(session, `/db-links/${encodeURIComponent(links[0].id)}/introspect`), { method: 'POST' });
+                        host.toast?.(`Refreshed live schema snapshot for ${links[0].label || links[0].database || 'database'}.`, 'success');
+                        renderArtifacts(session);
+                    }
+                } catch (err) {
+                    host.toast?.(err?.message || 'Could not sync live database.', 'error');
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+        }
         if (docsTab) wireDocumentsBar(session, panel, choices, item);
         document.querySelectorAll('[data-plan-tab]').forEach((tab) => {
             const info = TABS[tab.dataset.planTab];
