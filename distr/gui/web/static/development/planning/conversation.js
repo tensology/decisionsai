@@ -316,7 +316,64 @@ export function createPlanConversation(host, root) {
         return () => { unfill?.(); };
     }
 
-    // ---- Documents tab: tab bar (role=tablist), Editor / Markdown, Print PDF ------------------
+    function syncPlanTypeLabels(session) {
+        const ptype = session?.planSetup?.plan_type || 'website';
+        const labels = ptype === 'video'
+            ? { setup: 'Setup', wireframes: 'Storyboard', erd: 'Assets', requirements: 'Documents' }
+            : ptype === 'client_app'
+                ? { setup: 'Setup', wireframes: 'Screens', erd: 'Data', requirements: 'Documents' }
+                : { setup: 'Setup', wireframes: 'Interfaces', erd: 'Data', requirements: 'Documents' };
+        document.querySelectorAll('[data-plan-tab]').forEach((tab) => {
+            const next = labels[tab.dataset.planTab];
+            if (next) tab.textContent = next;
+        });
+    }
+    async function createNewBoard(session, opener) {
+        const ptype = session?.planSetup?.plan_type || 'website';
+        const noun = ptype === 'video' ? 'Storyboard board' : (ptype === 'client_app' ? 'Screen board' : 'Sitemap board');
+        const placeholder = ptype === 'video' ? 'e.g. Act 2 - Product Demo' : 'e.g. Admin Portal';
+        const { drawer, close } = openDrawer({
+            title: `New ${noun.toLowerCase()}`,
+            opener,
+            className: 'iface-add-drawer',
+            html: `<form class="iface-add-form">
+                <label>Board name<input name="title" required maxlength="80" placeholder="${placeholder}" autocomplete="off"></label>
+                <footer class="plan-drawer-foot"><p class="plan-drawer-error" role="alert" hidden></p>
+                    <button type="button" class="header-button plan-drawer-cancel">Cancel</button>
+                    <button type="submit" class="header-button primary">Create board</button></footer>
+            </form>`,
+        });
+        const form = drawer.querySelector('form');
+        const errEl = drawer.querySelector('.plan-drawer-error');
+        drawer.querySelector('.plan-drawer-cancel').onclick = close;
+        setTimeout(() => form.elements.title.focus(), 30);
+        form.onsubmit = async (ev) => {
+            ev.preventDefault();
+            const title = form.elements.title.value.trim();
+            if (!title) return;
+            const submit = form.querySelector('[type="submit"]');
+            submit.disabled = true;
+            try {
+                const firstLine = ptype === 'video'
+                    ? `screen "S01 Opening (0.0s-2.0s)" id=shot_01_opening route="/shot/01-opening" layout=v2 vw=1280 ph=720 bg=dark\n  section w=fill pad="24"\n    heading "S01 · Opening Shot" fs=18 tone=light\n`
+                    : `screen "Home" id=home route="/" layout=v2 vw=1440 ph=900\n  main w=fill pad="24"\n    heading "${title.replace(/"/g, '')}" fs=24\n`;
+                const created = await api(path(session, '/items'), {
+                    method: 'POST',
+                    body: { item_type: 'wireframe', title, content_format: 'wire', content: firstLine },
+                });
+                session.workspace.items = [...(session.workspace.items || []), created];
+                session.selection.wireframes = created.id;
+                session.tab = 'wireframes';
+                close();
+                host.toast?.(`Created board "${title}".`, 'success');
+                if (current(session)) renderArtifacts(session);
+            } catch (e) {
+                errEl.textContent = e?.message || 'Could not create board.';
+                errEl.hidden = false;
+                submit.disabled = false;
+            }
+        };
+    }
     const DOC_MODE_KEY = 'decisions.plan.docMode';
     const docMode = () => { try { return normaliseMode(sessionStorage.getItem(DOC_MODE_KEY)); } catch { return 'inline'; } };
     const setDocMode = (mode) => { try { sessionStorage.setItem(DOC_MODE_KEY, normaliseMode(mode)); } catch { /* per view only */ } };
@@ -1876,9 +1933,11 @@ export function createPlanConversation(host, root) {
                 session.planSetup = { ...(session.planSetup || cfg), ...payload };
                 try {
                     session.planSetup = await api(path(session, '/setup'), { method: 'PUT', body: session.planSetup });
+                    syncPlanTypeLabels(session);
                     host.toast?.('Workspace setup saved.', 'success');
                 } catch (err) {
-                    host.toast?.(err?.message || 'Could not save setup.', 'error');
+                    syncPlanTypeLabels(session);
+                    host.toast?.(err?.message || 'Could not save setup (restart Decisions server if /setup returned 404).', 'error');
                 } finally {
                     if (saveBtn) saveBtn.disabled = false;
                 }
@@ -1907,6 +1966,10 @@ export function createPlanConversation(host, root) {
                 </div>
             </div>`
             : '';
+        syncPlanTypeLabels(session);
+        const boardPickerHtml = (session.tab === 'wireframes')
+            ? `<div class="plan-artifact-picker">${choices.length > 0 || showDiscoveryChoice ? `<select id="plan-artifact-select" aria-label="Select board">${choices.map((choice) => `<option value="${esc(choice.id)}"${String(choice.id) === String(item?.id) ? ' selected' : ''}>${esc(choice.title)}${choice.is_starter ? ' · needs content' : ''}</option>`).join('')}${discoveryOption}</select>` : ''}<button type="button" class="header-button plan-new-board-btn" id="plan-new-board" title="Add a new board (collection of nodes)">+ Board</button></div>`
+            : (choices.length > 1 || showDiscoveryChoice ? `<label class="plan-artifact-picker"><select id="plan-artifact-select" aria-label="Select artifact">${choices.map((choice) => `<option value="${esc(choice.id)}"${String(choice.id) === String(item?.id) ? ' selected' : ''}>${esc(choice.title)}${choice.is_starter ? ' · needs content' : ''}</option>`).join('')}${discoveryOption}</select></label>` : '');
         panel.innerHTML = docsTab
             ? `<div class="plan-docs-shell">
                 ${documentsSidebarHtml(session, choices, item)}
@@ -1917,9 +1980,10 @@ export function createPlanConversation(host, root) {
                     ${assets.length ? `<div class="plan-assets" aria-label="Assets">${assetsHtml(assets)}</div>` : ''}
                 </div>
             </div>`
-            : `${dataBarHtml}${choices.length > 1 || showDiscoveryChoice ? `<label class="plan-artifact-picker"><select id="plan-artifact-select" aria-label="Select artifact">${choices.map((choice) => `<option value="${esc(choice.id)}"${String(choice.id) === String(item?.id) ? ' selected' : ''}>${esc(choice.title)}${choice.is_starter ? ' · needs content' : ''}</option>`).join('')}${discoveryOption}</select></label>` : ''}
+            : `${dataBarHtml}${boardPickerHtml}
             ${item?.file_sync_error ? `<div class="plan-file-status" role="alert">${esc(item.file_sync_error)}<button type="button" id="plan-review-file">Review file changes</button></div>` : ''}
             <div class="plan-preview" id="plan-preview"></div>`;
+        panel.querySelector('#plan-new-board')?.addEventListener('click', (ev) => createNewBoard(session, ev.currentTarget));
         if (erdTab) {
             panel.querySelector('[data-erd-derive]')?.addEventListener('click', () => {
                 const chatInput = root.querySelector('#plan-language-input');

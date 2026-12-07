@@ -127,7 +127,7 @@
 .plan-build-results ul { padding-inline-start: 20px; }
 .plan-build-results small { display: block; color: var(--studio-muted); }
 .plan-artifacts { display: flex; min-width: 0; min-height: 0; flex-direction: column; border-right: 1px solid var(--studio-line-soft); }
-.plan-artifact-picker { display: inline-flex; align-items: center; padding: 10px 16px 0; }
+.plan-artifact-picker { display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px 0; }
 .plan-artifact-picker select { width: auto; max-width: 280px; min-width: 140px; height: 30px; line-height: 28px; border: 1px solid var(--studio-line); border-radius: 6px; padding: 0 26px 0 10px; background-color: var(--studio-raised); color: var(--studio-text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%2394a3b8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; }
 .plan-artifact-picker.plan-artifact-picker-inline { padding: 0; }
 .plan-artifact-revision { padding: 8px 16px 0; color: var(--studio-muted); font-size: 11px; }
