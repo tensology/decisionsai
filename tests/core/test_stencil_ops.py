@@ -72,3 +72,23 @@ def test_chat_tools_expand_stencil_patches():
     assert names == ["update_interface"]
     assert 'button "Buy now"' in expanded[0]["content"]
     assert 'footer w=fill fill=light' in expanded[0]["content"]
+
+
+def test_plan_setup_persistence_and_prompt_block(tmp_path):
+    from distr.core.planning.stencil_ops import load_plan_setup, save_plan_setup, setup_prompt_block
+
+    default = load_plan_setup(tmp_path)
+    assert default["plan_type"] == "website"
+    saved = save_plan_setup(tmp_path, {
+        "plan_type": "video",
+        "development_phase": "build",
+        "db_mode": "ai_derived",
+        "notes": "Single master .blend by default; strict character continuity.",
+    })
+    assert saved["plan_type"] == "video"
+    reloaded = load_plan_setup(tmp_path)
+    assert reloaded == saved
+    block = setup_prompt_block(reloaded)
+    assert "VIDEO PRODUCTION / STORYBOARD" in block
+    assert "ACTIVE BUILD" in block
+    assert "Single master .blend by default" in block

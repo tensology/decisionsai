@@ -195,3 +195,91 @@ def lint_stencil(source: str, *, frac_text: str = "") -> list[dict[str, Any]]:
                 })
 
     return findings
+
+
+DEFAULT_PLAN_SETUP: dict[str, Any] = {
+    "plan_type": "website",
+    "development_phase": "spec",
+    "db_mode": "ai_derived",
+    "notes": "",
+}
+_VALID_PLAN_TYPES = {"website", "video", "client_app"}
+_VALID_PHASES = {"discovery", "spec", "build", "maintenance"}
+_VALID_DB_MODES = {"existing", "ai_derived"}
+
+
+def load_plan_setup(planning_dir: str | Any) -> dict[str, Any]:
+    """Read `<planning_dir>/plan-setup.json` with safe defaults."""
+    import json
+    from pathlib import Path
+
+    out = dict(DEFAULT_PLAN_SETUP)
+    if not planning_dir:
+        return out
+    path = Path(planning_dir) / "plan-setup.json"
+    if not path.is_file():
+        return out
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return out
+    if isinstance(raw, dict):
+        if raw.get("plan_type") in _VALID_PLAN_TYPES:
+            out["plan_type"] = raw["plan_type"]
+        if raw.get("development_phase") in _VALID_PHASES:
+            out["development_phase"] = raw["development_phase"]
+        if raw.get("db_mode") in _VALID_DB_MODES:
+            out["db_mode"] = raw["db_mode"]
+        if isinstance(raw.get("notes"), str):
+            out["notes"] = raw["notes"][:8000]
+    return out
+
+
+def save_plan_setup(planning_dir: str | Any, payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate and persist `<planning_dir>/plan-setup.json`."""
+    import json
+    from pathlib import Path
+
+    current = load_plan_setup(planning_dir)
+    if payload.get("plan_type") in _VALID_PLAN_TYPES:
+        current["plan_type"] = payload["plan_type"]
+    if payload.get("development_phase") in _VALID_PHASES:
+        current["development_phase"] = payload["development_phase"]
+    if payload.get("db_mode") in _VALID_DB_MODES:
+        current["db_mode"] = payload["db_mode"]
+    if "notes" in payload and isinstance(payload["notes"], str):
+        current["notes"] = payload["notes"][:8000]
+    root = Path(planning_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = root / "plan-setup.tmp.json"
+    tmp.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(root / "plan-setup.json")
+    return current
+
+
+def setup_prompt_block(setup: dict[str, Any]) -> str:
+    """Format workspace plan_type, development_phase, db_mode, and pinned notes for Plan Chat."""
+    ptype = setup.get("plan_type") or "website"
+    phase = setup.get("development_phase") or "spec"
+    db_mode = setup.get("db_mode") or "ai_derived"
+    notes = str(setup.get("notes") or "").strip()
+    phase_rules = {
+        "discovery": "Phase is DISCOVERY: explore ideas, surface omissions, ask concise clarifying questions before locking schemas.",
+        "spec": "Phase is SPEC & ARCHITECTURE: keep Interfaces, ERD/Data, and FRAC tightly aligned; resolve entity bindings and edge cases.",
+        "build": "Phase is ACTIVE BUILD: treat existing screens/tables as production baselines, mark new/changed elements with change=add|edit and spec=\"...\", and prefer surgical node_patches over full-file rewrites.",
+        "maintenance": "Phase is LIVE / MAINTENANCE: existing live routes, schemas, and production-edited docs are source of truth; make only targeted delta edits and never wipe unchanged pages or tables.",
+    }.get(phase, "")
+    type_rules = {
+        "website": "Plan type is WEBSITE / SITE MAP: organize routes into Public, Auth, App, Admin, and API bands using layout=v2 stencils.",
+        "video": "Plan type is VIDEO PRODUCTION / STORYBOARD: treat screens as storyboard shots (/shot/...) inheriting a default environment .blend and global asset vault (character sheets, audio track, palette), with per-shot context overrides and strict continuity.",
+        "client_app": "Plan type is CLIENT-SIDE APPLICATION: treat screens as app views, modals, and state flows rather than server-rendered URLs.",
+    }.get(ptype, "")
+    db_rule = (
+        "Data mode is EXISTING LIVE DATABASE: preserve introspected live tables/columns and mark only planned new tables/columns for migration."
+        if db_mode == "existing"
+        else "Data mode is AI-DERIVED ERD: proactively derive and maintain Mermaid ERD entities, fields, and relations from Interfaces forms/bindings, FRAC rules, and standing notes."
+    )
+    parts = [f"\nWorkspace Setup: {type_rules} {phase_rules} {db_rule}"]
+    if notes:
+        parts.append(f"Pinned Decisions & Standing Notes (always honour across phases):\n{notes}")
+    return "\n".join(parts) + "\n"
