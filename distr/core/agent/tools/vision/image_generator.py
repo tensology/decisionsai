@@ -301,6 +301,60 @@ class ImageGeneratorTool(BaseTool):
             logger.error(f"Error generating image with Ollama: {e}")
             return None
     
+    def _generate_with_openrouter_images_endpoint(
+        self,
+        prompt: str,
+        model: str,
+        openrouter_key: str,
+        reference_images: Optional[List[str]] = None,
+    ) -> Optional[str]:
+        """Generate or edit an image using OpenRouter's native POST /api/v1/images endpoint."""
+        try:
+            import requests
+            import mimetypes
+
+            payload: dict = {"model": model, "prompt": prompt}
+            if reference_images:
+                refs = []
+                for ref_img in reference_images:
+                    b64 = image_to_base64(ref_img)
+                    if b64:
+                        mime_type, _ = mimetypes.guess_type(ref_img)
+                        if not mime_type or not mime_type.startswith("image/"):
+                            mime_type = "image/jpeg"
+                        refs.append(f"data:{mime_type};base64,{b64}")
+                if refs:
+                    payload["input_references"] = refs
+
+            resp = requests.post(
+                "https://openrouter.ai/api/v1/images",
+                headers={
+                    "Authorization": f"Bearer {openrouter_key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": "https://decisionsai.app",
+                    "X-Title": "DecisionsAI",
+                },
+                json=payload,
+                timeout=120,
+            )
+            if resp.status_code != 200:
+                logger.debug("OpenRouter /api/v1/images returned HTTP %s for %s", resp.status_code, model)
+                return None
+            data = resp.json()
+            items = data.get("data") or data.get("images") or []
+            if isinstance(items, list) and items:
+                first = items[0]
+                if isinstance(first, dict):
+                    if first.get("b64_json"):
+                        return str(first["b64_json"])
+                    url = str(first.get("url") or (first.get("image_url") or {}).get("url") or "")
+                    if url.startswith("data:") and ";base64," in url:
+                        return url.split(";base64,", 1)[1]
+            return None
+        except Exception as exc:
+            logger.debug("OpenRouter /api/v1/images fallback failed for %s: %s", model, exc)
+            return None
+
     def _generate_with_openrouter(self, prompt: str, model: str, reference_images: Optional[List[str]] = None, style: Optional[str] = None) -> Optional[str]:
         """Generate image using OpenRouter chat/completions with modalities.
         
@@ -417,8 +471,21 @@ class ImageGeneratorTool(BaseTool):
                     logger.error(f"OpenRouter: Response missing 'choices' field. Response: {result}")
                     self._last_error = f"Unexpected response format from OpenRouter"
                 
+                # Fall back to OpenRouter's dedicated POST /api/v1/images endpoint
+                # for image-native models that do not return images on chat/completions.
+                fallback_b64 = self._generate_with_openrouter_images_endpoint(
+                    enhanced_prompt, model, openrouter_key, reference_images=reference_images
+                )
+                if fallback_b64:
+                    return fallback_b64
                 return None
             else:
+                if response.status_code in (400, 404, 422):
+                    fallback_b64 = self._generate_with_openrouter_images_endpoint(
+                        enhanced_prompt, model, openrouter_key, reference_images=reference_images
+                    )
+                    if fallback_b64:
+                        return fallback_b64
                 # Log detailed error information
                 error_details = f"Status: {response.status_code}"
                 error_message_for_user = None

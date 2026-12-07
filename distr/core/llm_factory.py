@@ -41,11 +41,11 @@ def normalize_provider(provider: Optional[str]) -> str:
 
 
 def is_openai_model(model_name: str) -> bool:
-    """Check if a model name belongs to OpenAI (gpt-*, o1*, o3*, o4*, chatgpt-*)."""
+    """Check if a model name belongs to OpenAI (gpt-*, o1*, o3*, o4*, o5*, chatgpt-*, astra*)."""
     if not model_name:
         return False
     m = model_name.lower()
-    return m.startswith(('gpt-', 'o1', 'o3', 'o4', 'chatgpt-'))
+    return m.startswith(('gpt-', 'o1', 'o3', 'o4', 'o5', 'chatgpt-', 'astra'))
 
 
 def is_gemini_model(model_name: str) -> bool:

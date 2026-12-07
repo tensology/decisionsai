@@ -60,7 +60,11 @@ class MCPServerSession:
         self.disconnect()
         env_map = os.environ.copy()
         env_map.update(dict(cfg.env))
-        self._stdio = StdioJsonRpcSession(list(cfg.command), env=env_map)
+        self._stdio = StdioJsonRpcSession(
+            list(cfg.command),
+            env=env_map,
+            protocol_version=cfg.protocol,
+        )
         self._stdio.start()
         self.reset_backoff()
         self._publish_connected()
@@ -82,7 +86,10 @@ class MCPServerSession:
                     f"MCP bearer token environment variable {cfg.bearer_token_env_var!r} is not set"
                 )
             headers["Authorization"] = f"Bearer {token}"
-        self._streamable = StreamableSdkSession(cfg.url, headers)
+        if cfg.protocol:
+            self._streamable = StreamableSdkSession(cfg.url, headers, protocol=cfg.protocol)
+        else:
+            self._streamable = StreamableSdkSession(cfg.url, headers)
         self._streamable.start()
         self.reset_backoff()
         self._publish_connected()

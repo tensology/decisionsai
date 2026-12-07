@@ -219,6 +219,7 @@ def _fetch_openrouter_models_from_api(api_key: str):
     try:
         response = requests.get(
             "https://openrouter.ai/api/v1/models",
+            params={"output_modalities": "all"},
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=10
         )
@@ -323,6 +324,7 @@ def fetch_and_cache_openrouter_models(api_key: str = None):
     try:
         response = requests.get(
             "https://openrouter.ai/api/v1/models",
+            params={"output_modalities": "all"},
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=10
         )

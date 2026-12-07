@@ -13,6 +13,13 @@ from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
+_LAST_MCP_CONFIG_ERROR: dict[str, Any] | None = None
+
+
+def last_mcp_config_error() -> dict[str, Any] | None:
+    """Return structured diagnostics (path, lineno, colno, message) from the last malformed mcp_config.json load."""
+    return dict(_LAST_MCP_CONFIG_ERROR) if _LAST_MCP_CONFIG_ERROR else None
+
 try:
     import fcntl  # Unix advisory locks for multi-process writers (R5).
 except ImportError:  # pragma: no cover — Windows
@@ -25,12 +32,13 @@ class MCPServerConfig:
 
     name: str
     enabled: bool = True
-    transport: str = "stdio"  # "stdio" | "sse"
+    transport: str = "stdio"  # "stdio" | "sse" | "streamable_http"
     command: tuple[str, ...] = ()
     env: frozenset[tuple[str, str]] = frozenset()
     url: str = ""
     headers: frozenset[tuple[str, str]] = frozenset()
     bearer_token_env_var: str = ""
+    protocol: str = ""
 
     def fingerprint(self) -> tuple[Any, ...]:
         """Stable tuple for hot-reload: reconnect when this changes for a given name."""
@@ -42,6 +50,7 @@ class MCPServerConfig:
             self.url.strip(),
             self.headers,
             self.bearer_token_env_var.strip(),
+            self.protocol.strip(),
         )
 
 
@@ -81,7 +90,7 @@ def _parse_server(obj: Any) -> MCPServerConfig | None:
         logger.warning("MCP config entry skipped: missing name")
         return None
     transport = obj.get("transport", "stdio")
-    if transport not in ("stdio", "sse"):
+    if transport not in ("stdio", "sse", "streamable_http"):
         logger.warning("MCP server %r: invalid transport %r", name, transport)
         return None
     enabled = bool(obj.get("enabled", True))
@@ -95,11 +104,14 @@ def _parse_server(obj: Any) -> MCPServerConfig | None:
     bearer_token_env_var = ""
     if isinstance(obj.get("bearer_token_env_var"), str):
         bearer_token_env_var = obj["bearer_token_env_var"].strip()
+    protocol = ""
+    if isinstance(obj.get("protocol"), str):
+        protocol = obj["protocol"].strip()
     if transport == "stdio" and len(command) == 0:
         logger.warning("MCP server %r: stdio requires non-empty command", name)
         return None
-    if transport == "sse" and not url.strip():
-        logger.warning("MCP server %r: sse requires url", name)
+    if transport in ("sse", "streamable_http") and not url.strip():
+        logger.warning("MCP server %r: %s requires url", name, transport)
         return None
     return MCPServerConfig(
         name=name.strip(),
@@ -110,6 +122,7 @@ def _parse_server(obj: Any) -> MCPServerConfig | None:
         url=url.strip(),
         headers=_normalize_headers(obj.get("headers")),
         bearer_token_env_var=bearer_token_env_var,
+        protocol=protocol,
     )
 
 
@@ -133,21 +146,39 @@ def parse_config_dict(data: dict[str, Any]) -> MCPConfigDocument:
 
 
 def load_mcp_config(path: Path | None = None) -> MCPConfigDocument:
-    """Load MCP config; malformed file → empty document (R5)."""
+    """Load MCP config; malformed file → empty document (R5), recording line/column diagnostics."""
+    global _LAST_MCP_CONFIG_ERROR
+    _LAST_MCP_CONFIG_ERROR = None
     p = path or default_config_path()
     if not p.is_file():
         return MCPConfigDocument()
     try:
         text = p.read_text(encoding="utf-8")
-    except OSError:
+    except OSError as exc:
+        _LAST_MCP_CONFIG_ERROR = {"path": str(p), "lineno": None, "colno": None, "message": str(exc)}
         logger.exception("MCP config read failed: %s", p)
         return MCPConfigDocument()
     try:
         data = json.loads(text)
-    except json.JSONDecodeError:
-        logger.exception("Malformed mcp_config.json at %s — using empty config", p)
+    except json.JSONDecodeError as exc:
+        _LAST_MCP_CONFIG_ERROR = {
+            "path": str(p),
+            "lineno": exc.lineno,
+            "colno": exc.colno,
+            "message": exc.msg,
+        }
+        logger.error(
+            "Malformed mcp_config.json at %s (line %d, col %d): %s",
+            p, exc.lineno, exc.colno, exc.msg,
+        )
         return MCPConfigDocument()
     if not isinstance(data, dict):
+        _LAST_MCP_CONFIG_ERROR = {
+            "path": str(p),
+            "lineno": 1,
+            "colno": 1,
+            "message": "MCP config root must be a JSON object",
+        }
         logger.error("MCP config root must be object — using empty config")
         return MCPConfigDocument()
     return parse_config_dict(data)
@@ -171,6 +202,8 @@ def document_to_dict(doc: MCPConfigDocument) -> dict[str, Any]:
                 entry["headers"] = dict(sorted(s.headers))
             if s.bearer_token_env_var:
                 entry["bearer_token_env_var"] = s.bearer_token_env_var
+        if s.protocol:
+            entry["protocol"] = s.protocol
         servers.append(entry)
     return {"servers": servers}
 

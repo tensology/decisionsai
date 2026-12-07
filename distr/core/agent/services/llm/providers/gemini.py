@@ -24,7 +24,7 @@ class GeminiLLMService(OpenAICompatibleLLMService):
     """Google Gemini LLM service using OpenAI-compatible API"""
 
     SERVICE_NAME = "GeminiLLMService"
-    DEFAULT_MODEL = "gemini-2.5-flash"
+    DEFAULT_MODEL = "gemini-3.8-flash"
 
     def __init__(self, api_key: str, model_name: str = None, **kwargs):
         if not OPENAI_AVAILABLE:

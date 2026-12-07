@@ -129,16 +129,16 @@ def check_vision_model_support(model_name: str, provider: str) -> bool:
     model_lower = (model_name or "").lower()
     provider_key = (provider or "").lower().replace(" ", "")
     if provider_key == "ollama":
-        vision_models = ['llava', 'bakllava', 'llama-vision', 'moondream', 'minicpm-v', 'vision', 'gemma3', 'gemma-3', 'qwen2.5vl', 'qwen3-vl', 'llama4']
+        vision_models = ['llava', 'bakllava', 'llama-vision', 'moondream', 'minicpm-v', 'vision', 'gemma3', 'gemma-3', 'gemma4', 'gemma-4', 'qwen2.5vl', 'qwen3-vl', 'llama4', 'molmo']
         if any(v in model_lower for v in vision_models):
             return True
         non_vision_models = ['llama', 'mistral', 'phi', 'gemma', 'qwen', 'codellama', 'deepseek']
         return not any(nv in model_lower for nv in non_vision_models)
-    if provider_key == "openai" and _re.search(r"gpt|o1|o3|o4", model_lower):
+    if provider_key == "openai" and _re.search(r"gpt|o1|o3|o4|o5|astra", model_lower):
         return True
-    if provider_key == "anthropic" and _re.search(r"claude-(3|4|opus|sonnet|haiku)", model_lower):
+    if provider_key == "anthropic" and _re.search(r"claude-(3|4|5|opus|sonnet|haiku)", model_lower):
         return True
-    return bool(_re.search(r"(gpt-4|gpt-5|claude-3|claude-4|gemini|gemma-3|llama-4|qwen.*vl|vision|pixtral|llava|moondream)", model_lower))
+    return bool(_re.search(r"(gpt-4|gpt-5|gpt-6|astra|claude-3|claude-4|claude-5|gemini|gemma-3|gemma-4|llama-4|qwen.*vl|vision|pixtral|llava|moondream|molmo)", model_lower))
 
 
 def resolve_vision_model(settings: dict = None) -> Optional[Tuple[str, str]]:

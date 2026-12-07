@@ -116,6 +116,29 @@ def _json_schema_to_model(model_name: str, schema: dict[str, Any] | None) -> typ
     )
 
 
+def _save_mcp_image_block(block: dict[str, Any]) -> str:
+    """Persist an MCP base64 image block to tool_artifacts instead of dumping raw base64 into LLM context."""
+    import base64
+    from pathlib import Path
+    from distr.core.paths import MODELS_DIR
+
+    mime = str(block.get("mimeType") or block.get("mime_type") or "image/png").strip()
+    ext = {"image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}.get(mime.lower(), "png")
+    raw_b64 = str(block.get("data") or "")
+    if not raw_b64:
+        return f"[MCP image ({mime}): empty payload]"
+    try:
+        decoded = base64.b64decode(raw_b64, validate=False)
+        digest = hashlib.sha256(decoded).hexdigest()[:12]
+        out_dir = Path(MODELS_DIR) / "tool_artifacts"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"mcp_image_{digest}.{ext}"
+        out_path.write_bytes(decoded)
+        return f"[MCP image ({mime}, {len(decoded)} bytes) saved to {out_path}]"
+    except Exception as exc:
+        return f"[MCP image ({mime}): failed to decode/save ({exc})]"
+
+
 def _format_mcp_result(raw: dict[str, Any]) -> str:
     content = raw.get("content")
     if isinstance(content, list):
@@ -123,6 +146,8 @@ def _format_mcp_result(raw: dict[str, Any]) -> str:
         for block in content:
             if isinstance(block, dict) and block.get("type") == "text":
                 parts.append(str(block.get("text", "")))
+            elif isinstance(block, dict) and block.get("type") == "image":
+                parts.append(_save_mcp_image_block(block))
             else:
                 parts.append(json.dumps(block, ensure_ascii=False))
         return "\n".join(parts) if parts else json.dumps(raw, ensure_ascii=False)

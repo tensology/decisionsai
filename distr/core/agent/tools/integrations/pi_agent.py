@@ -67,7 +67,7 @@ class PiAgentTool(BaseTool):
         from distr.core.pi_rpc import PiRpcSession
         pi_path = PiRpcSession.find_pi()
         if not pi_path:
-            return "Pi coding agent is not installed. Install it with: npm install -g @mariozechner/pi-coding-agent"
+            return "Pi coding agent is not installed. Install it with: npm install -g @earendil-works/pi-coding-agent"
 
         # Resolve project folder
         folder = self._resolve_project_folder(project_name)

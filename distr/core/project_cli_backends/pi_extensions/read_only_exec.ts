@@ -74,6 +74,7 @@ export default function (pi: ExtensionAPI) {
 				cwd: process.cwd(),
 				signal,
 				timeout: 120_000,
+				maxBuffer: 2 * 1024 * 1024,
 			});
 			const combined = `${result.stdout || ""}${result.stderr || ""}`.slice(-80_000);
 			return {

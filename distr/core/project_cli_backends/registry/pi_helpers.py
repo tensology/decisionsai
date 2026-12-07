@@ -371,11 +371,13 @@ async def _finalize_pi_workflow_session(
     process: asyncio.subprocess.Process | None = None
     finalization_deadline = time.monotonic() + finalization_timeout
     try:
+        pi_env = dict(_reg()._enriched_cli_env())
+        pi_env.setdefault("PI_CACHE_RETENTION", "long")
         process = await _reg().asyncio.create_subprocess_exec(
             *command,
             # ``pi -p`` waits for stdin EOF when stdin is an open pipe/TTY.
             stdin=asyncio.subprocess.DEVNULL,
-            env=_reg()._enriched_cli_env(),
+            env=pi_env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             cwd=task.folder,

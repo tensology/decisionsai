@@ -126,6 +126,7 @@ from .pi_helpers import (
     _workspace_state_snapshot,
 )
 from .backends import (
+    AntigravityBackend,
     ClaudeCodeBackend,
     ClineBackend,
     CodexBackend,
@@ -137,6 +138,7 @@ from .backends import (
     OneShotCliBackend,
     OpenCodeBackend,
     PiBackend,
+    WarpAgentBackend,
 )
 from .runner import (
     _compact_execution_event,
@@ -157,6 +159,8 @@ _BACKENDS: dict[str, ProjectCliBackend] = {
     "claude_code": ClaudeCodeBackend(),
     "codex": CodexBackend(),
     "codex_ide": CodexIdeBackend(),
+    "antigravity": AntigravityBackend(),
+    "warp": WarpAgentBackend(),
     "hermes_agent": HermesAgentBackend(),
     "cline": ClineBackend(),
     "opencode": OpenCodeBackend(),
@@ -187,6 +191,11 @@ def normalize_backend_id(value: str | None) -> str:
         "nous_hermes": "hermes_agent",
         "cline_cli": "cline",
         "open_code": "opencode",
+        "agy": "antigravity",
+        "antigravity_cli": "antigravity",
+        "oz": "warp",
+        "warp_cli": "warp",
+        "warp_agent": "warp",
     }
     backend_id = aliases.get(backend_id, backend_id)
     return backend_id if backend_id in _BACKENDS else DEFAULT_BACKEND_ID

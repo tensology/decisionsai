@@ -33,6 +33,9 @@ def ensure_tables(bind=None) -> None:
                     tokens_in INTEGER,
                     tokens_out INTEGER,
                     tokens_total INTEGER,
+                    cache_read_tokens INTEGER,
+                    cache_write_tokens INTEGER,
+                    reasoning_tokens INTEGER,
                     provider_cost_usd FLOAT NOT NULL DEFAULT 0,
                     resource_cost_usd FLOAT NOT NULL DEFAULT 0,
                     resource_notes TEXT,
@@ -44,6 +47,15 @@ def ensure_tables(bind=None) -> None:
                 """
             )
         )
+        existing_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(cost_ledger_entries)")).fetchall()
+        }
+        for col_name in ("cache_read_tokens", "cache_write_tokens", "reasoning_tokens"):
+            if col_name not in existing_cols:
+                conn.execute(
+                    text(f"ALTER TABLE cost_ledger_entries ADD COLUMN {col_name} INTEGER")
+                )
         conn.execute(
             text(
                 "CREATE INDEX IF NOT EXISTS ix_cost_ledger_entries_run "

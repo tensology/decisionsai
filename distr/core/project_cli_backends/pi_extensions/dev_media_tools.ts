@@ -16,6 +16,7 @@ async function call(pi: ExtensionAPI, tool: string, params: unknown, signal?: Ab
 	const result = await pi.exec(PY, ["-m", "distr.core.workflow.dev_agent_tools", tool, JSON.stringify(params ?? {})], {
 		cwd: REPO || process.cwd(),
 		signal,
+		maxBuffer: 4 * 1024 * 1024,
 		env: { ...process.env, DECISIONS_PROJECT_FOLDER: process.cwd() },
 	} as any);
 	let parsed: any;
