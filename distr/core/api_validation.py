@@ -346,6 +346,34 @@ def validate_pixazo(api_key: str) -> tuple[bool, str]:
         return False, str(e)
 
 
+def validate_kie(api_key: str) -> tuple[bool, str]:
+    """Validate Kie.ai API key via the credit balance endpoint."""
+    try:
+        req = urllib.request.Request(
+            "https://api.kie.ai/api/v1/chat/credit",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Accept": "application/json",
+            },
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=15) as response:
+            if response.status == 200:
+                import json as _json
+                body = _json.loads(response.read().decode("utf-8", errors="replace") or "{}")
+                code = body.get("code")
+                if code in (None, 200):
+                    return True, ""
+                return False, str(body.get("msg") or "Invalid API key")
+        return False, "Invalid API key"
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "Invalid API key"
+        return False, f"HTTP Error: {e.code}"
+    except Exception as e:
+        return False, str(e)
+
+
 def validate_fishaudio(api_key: str) -> tuple[bool, str]:
     """Validate Fish Audio API key via the public voice-model list."""
     from distr.core.agent.services.tts.fishaudio_client import probe_api_key
@@ -582,6 +610,7 @@ def validate_provider(provider: str, key: str) -> tuple[bool, str]:
         "nvidia": validate_nvidia,
         "masko": validate_masko,
         "pixazo": validate_pixazo,
+        "kie": validate_kie,
         "fishaudio": validate_fishaudio,
         "tensology": validate_tensology,
         "jev": validate_jev,

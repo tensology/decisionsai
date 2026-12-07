@@ -89,6 +89,22 @@ def pixazo_enabled() -> bool:
         return bool(pixazo_api_key())
 
 
+def kie_api_key() -> str:
+    return settings_secret("KIE_API_KEY", settings_fields=("kie_key",))
+
+
+def kie_enabled() -> bool:
+    try:
+        from distr.core.settings import load_settings_from_db
+
+        settings = load_settings_from_db() or {}
+        if settings.get("kie_enabled"):
+            return bool((settings.get("kie_key") or "").strip())
+        return bool(kie_api_key())
+    except Exception:
+        return bool(kie_api_key())
+
+
 def sync_third_party_env_keys() -> None:
     """Mirror DB API keys into process env for MCP subprocesses and Cursor merges."""
     fal = fal_api_key()

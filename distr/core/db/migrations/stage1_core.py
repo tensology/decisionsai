@@ -482,6 +482,20 @@ def run_stage1_migrations():
             except Exception as e:
                 logger.warning(f"Could not add pixazo_key column: {e}")
 
+    # Handle database migration for kie_enabled and kie_key columns
+    for col_name, col_def in [("kie_enabled", "BOOLEAN DEFAULT 0"), ("kie_key", "VARCHAR DEFAULT ''")]:
+        try:
+            with Session() as session:
+                session.execute(text(f"SELECT {col_name} FROM settings LIMIT 1"))
+        except Exception:
+            with engine.connect() as conn:
+                try:
+                    conn.execute(text(f"ALTER TABLE settings ADD COLUMN {col_name} {col_def}"))
+                    conn.commit()
+                    logger.info(f"Added {col_name} column to settings table")
+                except Exception as e:
+                    logger.warning(f"Could not add {col_name} column: {e}")
+
     # Handle database migration for pixazo_voice column
     try:
         with Session() as session:

@@ -282,6 +282,7 @@ class Settings(Base):
     gemini_enabled = Column(Boolean, default=False)
     nvidia_enabled = Column(Boolean, default=False)
     pixazo_enabled = Column(Boolean, default=False)
+    kie_enabled = Column(Boolean, default=False)
     fishaudio_enabled = Column(Boolean, default=False)
 
     # Provider Keys/URLs
@@ -298,6 +299,7 @@ class Settings(Base):
     gemini_key = Column(String, default='')
     nvidia_key = Column(String, default='')
     pixazo_key = Column(String, default='')
+    kie_key = Column(String, default='')
     pixazo_voice = Column(String, default='voxcpm')
     pixazo_dit_steps = Column(Integer, default=6)
     dev_files_enabled = Column(Boolean, default=True)
@@ -935,6 +937,8 @@ try:
                 ("nvidia_key", "VARCHAR DEFAULT ''"),
                 ("pixazo_enabled", "BOOLEAN DEFAULT 0"),
                 ("pixazo_key", "VARCHAR DEFAULT ''"),
+                ("kie_enabled", "BOOLEAN DEFAULT 0"),
+                ("kie_key", "VARCHAR DEFAULT ''"),
                 ("pixazo_voice", "VARCHAR DEFAULT 'voxcpm'"),
                 ("pixazo_dit_steps", "INTEGER DEFAULT 6"),
                 ("dev_files_enabled", "BOOLEAN DEFAULT 1"),

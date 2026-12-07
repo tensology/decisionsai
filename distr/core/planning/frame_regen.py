@@ -59,6 +59,17 @@ FRAME_MODEL_CATALOG: list[dict[str, Any]] = [
         "notes": "Fast OpenAI reference-image edit.",
     },
     {
+        "id": "kie:nano-banana-pro",
+        "provider": "kie",
+        "model": "nano-banana-pro",
+        "name": "Kie.ai · Nano Banana Pro",
+        "cost_usd": 0.02,
+        "cost_label": "~$0.020 / frame",
+        "supports_refs": True,
+        "setting_key": "kie_key",
+        "notes": "Exact Lepton/Kie.ai Nano Banana Pro keyframe model.",
+    },
+    {
         "id": "pixazo:nano-banana-2",
         "provider": "pixazo",
         "model": "nano-banana-2",
@@ -235,6 +246,49 @@ def _generate_pixazo(prompt: str, *, model: str, api_key: str, out_path: Path) -
         out_path.write_bytes(r.read())
 
 
+def _generate_kie(prompt: str, *, model: str, api_key: str, out_path: Path) -> None:
+    import time
+    import httpx
+
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {
+        "model": model,
+        "input": {
+            "prompt": prompt,
+            "aspect_ratio": "16:9",
+            "output_format": "png",
+        },
+    }
+    with httpx.Client(timeout=60.0) as client:
+        resp = client.post("https://api.kie.ai/api/v1/jobs/createTask", headers=headers, json=payload)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Kie.ai createTask error ({resp.status_code}): {resp.text[:300]}")
+        body = resp.json()
+        task_id = (body.get("data") or {}).get("taskId") or body.get("taskId")
+        if not task_id:
+            raise RuntimeError(f"Kie.ai returned no taskId: {body}")
+        deadline = time.time() + 180.0
+        while time.time() < deadline:
+            time.sleep(2.5)
+            poll = client.get(f"https://api.kie.ai/api/v1/jobs/recordInfo?taskId={task_id}", headers=headers)
+            if poll.status_code >= 400:
+                continue
+            pdata = (poll.json() or {}).get("data") or {}
+            state = str(pdata.get("state") or "").lower()
+            if state == "success":
+                raw = pdata.get("resultJson") or "{}"
+                parsed = json.loads(raw) if isinstance(raw, str) else raw
+                urls = parsed.get("resultUrls") or parsed.get("urls") or []
+                if not urls:
+                    raise RuntimeError(f"Kie.ai task succeeded without resultUrls: {parsed}")
+                with urllib.request.urlopen(urls[0], timeout=60) as r:
+                    out_path.write_bytes(r.read())
+                return
+            if state in ("fail", "failed", "error"):
+                raise RuntimeError(str(pdata.get("failMsg") or "Kie.ai generation failed."))
+        raise RuntimeError("Kie.ai generation timed out after 180s.")
+
+
 def _generate_via_tool(prompt: str, *, provider: str, model: str, ref_paths: list[Path], out_path: Path) -> None:
     from distr.core.agent.tools.vision.image_generator import ImageGeneratorTool
 
@@ -312,6 +366,13 @@ def regenerate_frame(
             compiled,
             model=spec["model"],
             api_key=str(cfg.get("pixazo_key") or ""),
+            out_path=out_png,
+        )
+    elif provider == "kie":
+        _generate_kie(
+            compiled,
+            model=spec["model"],
+            api_key=str(cfg.get("kie_key") or ""),
             out_path=out_png,
         )
     else:

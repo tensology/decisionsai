@@ -824,6 +824,7 @@ def save_thirdparty_settings(data, resolve_secret_fn) -> None:
         ("gemini_enabled", "gemini_key"),
         ("nvidia_enabled", "nvidia_key"),
         ("pixazo_enabled", "pixazo_key"),
+        ("kie_enabled", "kie_key"),
         ("fishaudio_enabled", "fishaudio_key"),
         ("masko_enabled", "masko_key"),
         ("jev_enabled", "jev_key"),
