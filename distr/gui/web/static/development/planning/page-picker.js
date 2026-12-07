@@ -18,19 +18,21 @@ function routePatternSpecificity(route, segments) {
 }
 
 export function mountPagePicker(container, nodes, onChoose, state) {
+    const isStoryboard = Boolean(state?.isStoryboard) || (nodes.length > 0 && nodes.some((n) => /^\/shot\//i.test(n.route || '') || /^shot_/i.test(n.screenKey || n.key || '')));
+    const noun = isStoryboard ? 'shot' : 'page';
     const trigger = document.createElement('button');
     trigger.type = 'button';
     trigger.className = 'header-button primary plan-find-page';
-    trigger.textContent = 'Find page';
+    trigger.textContent = `Find ${noun}`;
     trigger.setAttribute('aria-haspopup', 'dialog');
 
     const dialog = document.createElement('dialog');
     dialog.className = 'plan-memory-dialog plan-page-picker';
     dialog.setAttribute('aria-labelledby', 'plan-page-picker-title');
-    dialog.innerHTML = `<header><h2 id="plan-page-picker-title">Find page</h2>
-        <button type="button" class="header-button" aria-label="Close page picker">Close</button></header>
-        <input type="search" aria-label="Search pages" placeholder="Search by name, route or template" autocomplete="off" autofocus>
-        <p role="status" class="plan-page-picker-status"></p><ul aria-label="Matching pages"></ul>`;
+    dialog.innerHTML = `<header><h2 id="plan-page-picker-title">Find ${noun}</h2>
+        <button type="button" class="header-button" aria-label="Close ${noun} picker">Close</button></header>
+        <input type="search" aria-label="Search ${noun}s" placeholder="${isStoryboard ? 'Search by shot name or id' : 'Search by name, route or template'}" autocomplete="off" autofocus>
+        <p role="status" class="plan-page-picker-status"></p><ul aria-label="Matching ${noun}s"></ul>`;
     const search = dialog.querySelector('input');
     const status = dialog.querySelector('[role="status"]');
     const list = dialog.querySelector('ul');
