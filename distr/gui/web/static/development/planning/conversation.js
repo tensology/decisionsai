@@ -320,24 +320,58 @@ export function createPlanConversation(host, root) {
     const docMode = () => { try { return normaliseMode(sessionStorage.getItem(DOC_MODE_KEY)); } catch { return 'inline'; } };
     const setDocMode = (mode) => { try { sessionStorage.setItem(DOC_MODE_KEY, normaliseMode(mode)); } catch { /* per view only */ } };
     function documentsBarHtml(session, docs, open) {
-        const userDocs = userDocumentsEnabled();
         const mode = docMode();
-        const tabs = docs.length ? docs.map((doc) => {
-            const on = String(doc.id) === String(open?.id);
-            const unsaved = Boolean(session.inlineDrafts?.[doc.id]);
-            return `<button type="button" role="tab" class="plan-doc-tab" id="plan-doc-tab-${esc(doc.id)}" data-doc="${esc(doc.id)}" aria-selected="${on}" aria-controls="plan-preview" tabindex="${on ? 0 : -1}"${isUserDocument(doc) ? ' data-user-doc="true"' : ''}${unsaved ? ' data-unsaved="true"' : ''} title="${esc(doc.title || '')}">${esc(documentLabel(doc, docs))}<span class="plan-doc-dot" aria-hidden="true"></span><span class="visually-hidden plan-doc-draft-label">${unsaved ? ' (unsaved)' : ''}</span></button>`;
-        }).join('') : '<button type="button" role="tab" class="plan-doc-tab" aria-selected="true" tabindex="0" aria-controls="plan-preview" disabled>FRAC</button>';
-        const addTab = userDocs ? `<button type="button" role="tab" class="plan-doc-tab plan-doc-add" id="plan-doc-add" aria-label="Add document" title="Add document">+</button>` : '';
+        const extFile = session.viewedProjectFile;
+        const activeTitle = extFile ? extFile.path : (open ? documentLabel(open, docs) : 'Documents');
         return `<div class="plan-docs-bar">
-            <div class="plan-doc-tabs" role="tablist" aria-label="Documents">${tabs}${addTab}</div>
+            <strong class="plan-docs-active-file" title="${esc(activeTitle)}">${esc(activeTitle)}</strong>
             <span class="plan-docs-actions">
-                <span class="plan-doc-modes" role="group" aria-label="Editor mode">
+                ${extFile ? '' : `<span class="plan-doc-modes" role="group" aria-label="Editor mode">
                     <button type="button" data-doc-mode="inline" aria-pressed="${mode === 'inline'}">Editor</button>
                     <button type="button" data-doc-mode="raw" aria-pressed="${mode === 'raw'}">Markdown</button>
-                </span>
-                <button type="button" class="header-button plan-doc-print" id="plan-doc-print" aria-label="Print PDF"${open ? '' : ' disabled'}>Print PDF</button>
+                </span>`}
+                <button type="button" class="header-button plan-doc-print" id="plan-doc-print" aria-label="Print PDF"${open && !extFile ? '' : ' disabled'}>Print PDF</button>
             </span>
         </div>`;
+    }
+    function documentsSidebarHtml(session, docs, open) {
+        const userDocs = userDocumentsEnabled();
+        const extPath = session.viewedProjectFile?.path || '';
+        const scope = session.projectFileScope || 'planning';
+        const projFiles = session.projectFiles?.[scope] || null;
+        const docIcon = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 2h5.5L13 5.5V14H4z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M9.5 2v3.5H13" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+        const planRows = docs.map((doc) => {
+            const on = !extPath && String(doc.id) === String(open?.id);
+            const unsaved = Boolean(session.inlineDrafts?.[doc.id]);
+            return `<button type="button" role="tab" class="plan-doc-tab plan-file-row" id="plan-doc-tab-${esc(doc.id)}" data-doc="${esc(doc.id)}" aria-selected="${on}"${isUserDocument(doc) ? ' data-user-doc="true"' : ''}${unsaved ? ' data-unsaved="true"' : ''} title="${esc(doc.title || '')}">${docIcon}<span class="plan-file-name">${esc(documentLabel(doc, docs))}</span><span class="plan-doc-dot" aria-hidden="true"></span></button>`;
+        }).join('');
+        const projRows = projFiles === null
+            ? '<div class="plan-file-empty">Loading files…</div>'
+            : projFiles.length
+                ? projFiles.map((f) => {
+                    const active = extPath === f.path;
+                    return `<button type="button" class="plan-file-row${active ? ' is-active' : ''}" data-project-file="${esc(f.path)}" data-file-ext="${esc(f.ext)}" title="${esc(f.path)}">${docIcon}<span class="plan-file-name">${esc(f.name)}</span><em class="plan-file-ext">${esc(f.ext)}</em></button>`;
+                }).join('')
+                : '<div class="plan-file-empty">No .md, .pdf, or .docx files here.</div>';
+        return `<aside class="plan-docs-sidebar" aria-label="Project documents">
+            <div class="plan-file-section">
+                <div class="plan-file-section-head">
+                    <span>Plan docs</span>
+                    ${userDocs ? '<button type="button" class="plan-file-add-btn" id="plan-doc-add" title="Create document">+ New</button>' : ''}
+                </div>
+                <div class="plan-doc-tabs plan-file-list" role="tablist" aria-label="Plan documents">${planRows || '<div class="plan-file-empty">No plan docs yet.</div>'}</div>
+            </div>
+            <div class="plan-file-section">
+                <div class="plan-file-section-head">
+                    <span>Project files</span>
+                    <div class="plan-file-scope" role="group" aria-label="Folder scope">
+                        <button type="button" data-file-scope="planning" aria-pressed="${scope === 'planning'}">.planning</button>
+                        <button type="button" data-file-scope="root" aria-pressed="${scope === 'root'}">Root</button>
+                    </div>
+                </div>
+                <div class="plan-file-list" data-project-file-list>${projRows}</div>
+            </div>
+        </aside>`;
     }
     function markDocTabs(session) {
         root.querySelectorAll('.plan-doc-tab[data-doc]').forEach((tab) => {
@@ -349,14 +383,57 @@ export function createPlanConversation(host, root) {
     }
     function wireDocumentsBar(session, panel, docs, open) {
         const tabs = [...panel.querySelectorAll('.plan-doc-tab[data-doc]')];
-        const select = (id) => { session.viewedAsset = null; session.selection.requirements = id; renderArtifacts(session); panel.querySelector(`.plan-doc-tab[data-doc="${CSS.escape(String(id))}"]`)?.focus(); };
+        const select = (id) => { session.viewedAsset = null; session.viewedProjectFile = null; session.selection.requirements = id; renderArtifacts(session); panel.querySelector(`.plan-doc-tab[data-doc="${CSS.escape(String(id))}"]`)?.focus(); };
         tabs.forEach((tab, i) => {
-            tab.onclick = () => { if (tab.getAttribute('aria-selected') !== 'true') select(tab.dataset.doc); };
+            tab.onclick = () => { if (tab.getAttribute('aria-selected') !== 'true' || session.viewedProjectFile) select(tab.dataset.doc); };
             tab.onkeydown = (event) => {
                 const next = moveTab(tabs.length, i, event.key);
                 if (next < 0) return;
                 event.preventDefault();
                 select(tabs[next].dataset.doc);        // automatic activation: drafts are kept per document
+            };
+        });
+        const scope = session.projectFileScope || 'planning';
+        if (!session.projectFiles?.[scope] && !session.projectFilesLoading?.[scope]) {
+            (session.projectFilesLoading ||= {})[scope] = true;
+            api(path(session, `/project-files?scope=${encodeURIComponent(scope)}`)).then((res) => {
+                (session.projectFiles ||= {})[scope] = Array.isArray(res?.files) ? res.files : [];
+            }).catch(() => {
+                (session.projectFiles ||= {})[scope] = [];
+            }).finally(() => {
+                delete session.projectFilesLoading[scope];
+                if (current(session) && session.tab === 'requirements') renderArtifacts(session);
+            });
+        }
+        panel.querySelectorAll('[data-file-scope]').forEach((btn) => {
+            btn.onclick = () => {
+                session.projectFileScope = btn.dataset.fileScope;
+                renderArtifacts(session);
+            };
+        });
+        panel.querySelectorAll('[data-project-file]').forEach((btn) => {
+            btn.onclick = async () => {
+                const filePath = btn.dataset.projectFile;
+                const ext = btn.dataset.fileExt;
+                session.viewedAsset = null;
+                if (ext === 'pdf') {
+                    session.viewedProjectFile = {
+                        path: filePath,
+                        kind: 'pdf',
+                        url: `/api${path(session, `/project-file?path=${encodeURIComponent(filePath)}`)}`,
+                    };
+                    renderArtifacts(session);
+                    return;
+                }
+                session.viewedProjectFile = { path: filePath, kind: 'loading', text: '' };
+                renderArtifacts(session);
+                try {
+                    const data = await api(path(session, `/project-file?path=${encodeURIComponent(filePath)}`));
+                    session.viewedProjectFile = { path: filePath, kind: data?.kind || 'text', text: data?.text || '' };
+                } catch (err) {
+                    session.viewedProjectFile = { path: filePath, kind: 'error', text: err?.message || 'Could not open file.' };
+                }
+                if (current(session) && session.tab === 'requirements') renderArtifacts(session);
             };
         });
         panel.querySelector('.plan-doc-tab[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -1698,10 +1775,19 @@ export function createPlanConversation(host, root) {
         const previewAssets = assets.filter(asset => asset.url === `/api/workflows/studio/plan-workspaces/${session.id}/attachments/${asset.id}`)
             .map(asset => ({...asset, url: new URL(asset.url, window.location.origin).href}));
         const docsTab = session.tab === 'requirements';
-        panel.innerHTML = `${docsTab ? documentsBarHtml(session, choices, item) : choices.length > 1 || showDiscoveryChoice ? `<label class="plan-artifact-picker"><select id="plan-artifact-select" aria-label="Select artifact">${choices.map((choice) => `<option value="${esc(choice.id)}"${String(choice.id) === String(item?.id) ? ' selected' : ''}>${esc(choice.title)}${choice.is_starter ? ' · needs content' : ''}</option>`).join('')}${discoveryOption}</select></label>` : ''}
+        panel.innerHTML = docsTab
+            ? `<div class="plan-docs-shell">
+                ${documentsSidebarHtml(session, choices, item)}
+                <div class="plan-docs-main">
+                    ${documentsBarHtml(session, choices, item)}
+                    ${item?.file_sync_error && !session.viewedProjectFile ? `<div class="plan-file-status" role="alert">${esc(item.file_sync_error)}<button type="button" id="plan-review-file">Review file changes</button></div>` : ''}
+                    <div class="plan-preview" id="plan-preview"></div>
+                    ${assets.length ? `<div class="plan-assets" aria-label="Assets">${assetsHtml(assets)}</div>` : ''}
+                </div>
+            </div>`
+            : `${choices.length > 1 || showDiscoveryChoice ? `<label class="plan-artifact-picker"><select id="plan-artifact-select" aria-label="Select artifact">${choices.map((choice) => `<option value="${esc(choice.id)}"${String(choice.id) === String(item?.id) ? ' selected' : ''}>${esc(choice.title)}${choice.is_starter ? ' · needs content' : ''}</option>`).join('')}${discoveryOption}</select></label>` : ''}
             ${item?.file_sync_error ? `<div class="plan-file-status" role="alert">${esc(item.file_sync_error)}<button type="button" id="plan-review-file">Review file changes</button></div>` : ''}
-            <div class="plan-preview" id="plan-preview"></div>
-            ${docsTab && assets.length ? `<div class="plan-assets" aria-label="Assets">${assetsHtml(assets)}</div>` : ''}`;
+            <div class="plan-preview" id="plan-preview"></div>`;
         if (docsTab) wireDocumentsBar(session, panel, choices, item);
         document.querySelectorAll('[data-plan-tab]').forEach((tab) => {
             const info = TABS[tab.dataset.planTab];
@@ -1716,6 +1802,19 @@ export function createPlanConversation(host, root) {
         const review = panel.querySelector('#plan-review-file');
         if (review) { review.disabled = Boolean(session.pending); review.onclick = () => reviewFile(session, item); }
         const preview = panel.querySelector('#plan-preview');
+        if (docsTab && session.viewedProjectFile) {
+            const pf = session.viewedProjectFile;
+            if (pf.kind === 'pdf') {
+                preview.innerHTML = `<iframe class="plan-pdf-frame" src="${esc(pf.url)}" title="${esc(pf.path)}"></iframe>`;
+            } else if (pf.kind === 'loading') {
+                preview.innerHTML = '<div class="plan-document"><p>Loading file…</p></div>';
+            } else if (pf.kind === 'error') {
+                preview.innerHTML = `<div class="plan-document"><p>${esc(pf.text)}</p></div>`;
+            } else {
+                preview.innerHTML = `<div class="plan-document plan-project-file-view"><pre>${esc(pf.text)}</pre></div>`;
+            }
+            return;
+        }
         if (session.tab === 'wireframes' && (session.rebuildingInterfaces || session.rescanningImages)) {
             preview.innerHTML = rebuildStatusHtml(session.rebuildPercent || 0, session.rebuildStatusLabel || (session.rescanningImages ? 'Rescanning images' : 'Rebuilding interface'));
             parkIfaceActions(session, preview);
@@ -2500,7 +2599,7 @@ export function createPlanConversation(host, root) {
                     const nav = document.createElement('div');
                     nav.className = 'plan-frac-nav';
                     nav.innerHTML = `<input type="search" placeholder="Filter FRAC…" aria-label="Filter FRAC requirements">${parsedFrac.sections.map((s) => `<button type="button" class="plan-frac-pill" data-frac-jump="${esc(s.id)}" title="${esc(s.title)}">${esc(s.id)}</button>`).join('')}`;
-                    panel.insertBefore(nav, preview);
+                    (preview.parentElement || panel).insertBefore(nav, preview);
                     const filterInput = nav.querySelector('input');
                     filterInput.addEventListener('input', () => {
                         const q = filterInput.value.trim().toLowerCase();

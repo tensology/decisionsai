@@ -128,7 +128,7 @@
 .plan-build-results small { display: block; color: var(--studio-muted); }
 .plan-artifacts { display: flex; min-width: 0; min-height: 0; flex-direction: column; border-right: 1px solid var(--studio-line-soft); }
 .plan-artifact-picker { display: inline-flex; align-items: center; padding: 10px 16px 0; }
-.plan-artifact-picker select { width: auto; max-width: 260px; min-width: 140px; height: 30px; border: 1px solid var(--studio-line); border-radius: 6px; padding: 0 2rem 0 10px; background-color: var(--studio-raised); color: var(--studio-text); font-size: 12px; }
+.plan-artifact-picker select { width: auto; max-width: 280px; min-width: 140px; height: 30px; line-height: 28px; border: 1px solid var(--studio-line); border-radius: 6px; padding: 0 26px 0 10px; background-color: var(--studio-raised); color: var(--studio-text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%2394a3b8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; }
 .plan-artifact-picker.plan-artifact-picker-inline { padding: 0; }
 .plan-artifact-revision { padding: 8px 16px 0; color: var(--studio-muted); font-size: 11px; }
 .plan-preview-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px 0; }
@@ -194,7 +194,7 @@
 .plan-frac-nav input { height: 28px; width: 180px; padding: 0 8px; border: 1px solid var(--studio-line); border-radius: 6px; background: var(--studio-bg); color: var(--studio-text); font-size: 12px; }
 .plan-frac-pill { height: 24px; padding: 0 8px; border: 1px solid var(--studio-line); border-radius: 999px; background: var(--studio-bg); color: var(--studio-text); font-size: 11px; cursor: pointer; }
 .plan-frac-pill:hover { border-color: var(--studio-accent); }
-.plan-doc-route-link { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; color: #93c5fd; }
+.plan-doc-route-link { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; color: #93c5fd; white-space: nowrap; }
 .plan-page-compare {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -318,11 +318,11 @@
 .plan-frac-nav input { height: 28px; width: 180px; padding: 0 8px; border: 1px solid var(--studio-line); border-radius: 6px; background: var(--studio-bg); color: var(--studio-text); font-size: 12px; }
 .plan-frac-pill { height: 24px; padding: 0 8px; border: 1px solid var(--studio-line); border-radius: 999px; background: var(--studio-bg); color: var(--studio-text); font-size: 11px; cursor: pointer; }
 .plan-frac-pill:hover { border-color: var(--studio-accent); }
-.plan-doc-route-link { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; color: #93c5fd; }
+.plan-doc-route-link { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; color: #93c5fd; white-space: nowrap; }
 .plan-page-compare { grid-template-columns: 1fr; }
 }
 .plan-preview { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 16px; }
-.plan-document { max-width: 75ch; margin: 0 auto; font-size: 13px; line-height: 1.65; }
+.plan-document { max-width: 960px; width: 100%; margin: 0 auto; padding-inline: 12px; font-size: 13px; line-height: 1.65; }
 .plan-document.message-markdown { white-space: normal; }
 .plan-preview iframe { width: 100%; height: 100%; min-height: 280px; border: 0; background: white; }
 .plan-wireframe-preview { width: 100%; }
@@ -746,7 +746,7 @@ span.plan-sitemap-shot-missing { border-style: dashed; background: transparent; 
 }
 
 /* Inline plan editor (inline-edit/*.js): always editable, footer Save, tick on success. */
-.plan-inline-edit { position: relative; max-width: 75ch; margin: 0 auto; padding: 4px 0 0; }
+.plan-inline-edit { position: relative; max-width: 960px; width: 100%; margin: 0 auto; padding: 4px 12px 0; }
 .plan-inline-text { min-height: 160px; padding: 10px 12px; border: 1px solid transparent; border-radius: 8px; outline: none; color: var(--studio-text); font: inherit; font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
 .plan-inline-text:hover { border-color: var(--studio-line-soft); }
 .plan-inline-text:focus { border-color: var(--studio-line); background: rgba(255,255,255,.02); }
@@ -1173,7 +1173,9 @@ span.plan-sitemap-shot-missing { border-style: dashed; background: transparent; 
     background-image: radial-gradient(circle, var(--plan-canvas-dot) 0.8px, transparent 1px);
 }
 .iface-canvas .erd-viewport.iface-grid-quiet { --plan-canvas-dot: transparent; }
-.iface-canvas .erd-dock, .iface-canvas .iface-canvas .erd-body:has(.iface-panel:not([hidden])) .erd-dock-right { right: 288px; }
+.iface-canvas .erd-dock-left { left: 14px; right: auto; }
+.iface-canvas .erd-dock-right { right: 14px; left: auto; }
+.iface-canvas .erd-body:has(.iface-panel:not([hidden])) .erd-dock-right { right: 288px; }
 .erd-editor:not(.iface-canvas) .erd-stage { top: 64px; }
 .plan-actions-divider { height: 1px; margin: 4px 0; background: var(--studio-line-soft); }
 .plan-actions-section-label { padding: 4px 10px 2px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--studio-muted); pointer-events: none; }
@@ -2151,14 +2153,15 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     color: var(--studio-muted, #94a3b8);
 }
 
-/* Sitemap minimap (bottom-left above left dock, never collides with Page details) */
+/* Sitemap minimap (bottom-right above zoom dock so it never covers left lane titles) */
 .iface-minimap {
     position: absolute;
-    left: 14px;
-    bottom: 58px;
+    right: 14px;
+    left: auto;
+    bottom: 56px;
     z-index: 15;
-    width: 184px;
-    height: 116px;
+    width: 156px;
+    height: 96px;
     padding: 2px;
     border-radius: 8px;
     border: 1px solid rgba(148, 163, 184, 0.25);
@@ -2166,12 +2169,16 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     backdrop-filter: blur(8px);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
     cursor: grab;
+    opacity: 0.85;
+    transition: opacity 0.15s ease, right 0.15s ease;
 }
+.iface-minimap:hover { opacity: 1; }
+.iface-canvas .erd-body:has(.iface-panel:not([hidden])) .iface-minimap { right: 288px; }
 .iface-minimap:active { cursor: grabbing; }
 .iface-minimap canvas {
     display: block;
-    width: 180px;
-    height: 112px;
+    width: 152px;
+    height: 92px;
     border-radius: 6px;
 }
 @media (max-width: 760px) {
@@ -2346,9 +2353,9 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     overflow-x: auto;
 }
 .plan-artboard-scroll[data-width="both"] iframe.plan-artboard-main {
-    flex: 0 0 580px;
-    width: 580px;
-    min-width: 580px;
+    flex: 0 0 580px !important;
+    width: 580px !important;
+    min-width: 580px !important;
 }
 .plan-artboard-scroll[data-width="both"] .plan-artboard-phone-pane {
     display: flex;
@@ -2506,4 +2513,178 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     object-position: center;
     background: #0b1120;
     border-radius: 4px;
+}
+
+/* Unified single-chevron, single-line selects across Plan composer, panels, and inspector */
+.plan-artifact-picker select,
+#plan-provider,
+#plan-model,
+.iface-link-picker select,
+.plan-design-controls select {
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    background-image: none !important;
+    padding-right: 24px !important;
+}
+#plan-preview > .plan-inline-edit > .plan-inline-body > .plan-inline-text,
+.plan-inline-text {
+    max-width: 100% !important;
+}
+.iface-panel {
+    max-height: calc(100% - 24px);
+    overflow-y: auto;
+    padding-bottom: 24px;
+}
+.plan-design-palette {
+    max-width: calc(100% - 24px);
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.plan-design-palette::-webkit-scrollbar { display: none; }
+
+/* Documents left-hand File Handler sidebar */
+.plan-docs-shell {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+}
+.plan-docs-sidebar {
+    flex: 0 0 228px;
+    width: 228px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 12px 10px;
+    border-right: 1px solid var(--studio-line-soft);
+    background: rgba(10, 15, 36, 0.45);
+    overflow-y: auto;
+}
+.plan-docs-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.plan-docs-active-file {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--studio-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.plan-file-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.plan-file-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 4px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--studio-muted);
+}
+.plan-file-add-btn {
+    border: 1px solid var(--studio-line);
+    background: transparent;
+    color: var(--studio-text);
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    cursor: pointer;
+}
+.plan-file-add-btn:hover { border-color: var(--studio-accent); color: #fff; }
+.plan-file-scope {
+    display: inline-flex;
+    border: 1px solid var(--studio-line);
+    border-radius: 5px;
+    overflow: hidden;
+}
+.plan-file-scope button {
+    border: 0;
+    background: transparent;
+    color: var(--studio-muted);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 5px;
+    text-transform: none;
+    letter-spacing: 0;
+    cursor: pointer;
+}
+.plan-file-scope button[aria-pressed="true"] {
+    background: var(--studio-accent);
+    color: #0f172a;
+}
+.plan-file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.plan-file-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--studio-muted);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+.plan-file-row:hover { background: rgba(255, 255, 255, 0.05); color: var(--studio-text); }
+.plan-file-row[aria-selected="true"],
+.plan-file-row.is-active {
+    background: rgba(249, 115, 22, 0.16);
+    color: #fff;
+    font-weight: 600;
+}
+.plan-file-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.plan-file-ext {
+    font-style: normal;
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--studio-muted);
+    text-transform: uppercase;
+}
+.plan-file-empty {
+    padding: 4px 6px;
+    font-size: 11px;
+    color: var(--studio-muted);
+}
+.plan-pdf-frame {
+    width: 100%;
+    height: calc(100vh - 200px);
+    border: 0;
+    border-radius: 8px;
+    background: #fff;
+}
+.plan-project-file-view pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    line-height: 1.6;
 }
