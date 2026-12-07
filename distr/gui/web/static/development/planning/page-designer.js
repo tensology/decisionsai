@@ -1,5 +1,5 @@
 import { renderWireframe } from './wireframe.js?v=20261207-stencil-v3';
-import { addWidget, designPage, editWidgetLabel, editWidgetLayout, insertionLayout, moveWidget, removeWidget, WIDGETS } from './page-designer-source.js?v=20261207-stencil-v3';
+import { addWidget, designPage, duplicateWidget, editWidgetLabel, editWidgetLayout, insertionLayout, moveWidget, removeWidget, WIDGETS, wrapWidget } from './page-designer-source.js?v=20261207-pencil-p1';
 import { openSourceDrawer } from './canvas-chrome.js?v=20261125-artboard-continuity';
 
 const PALETTE = {
@@ -123,7 +123,33 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
                     <button type="submit" class="header-button" disabled>Apply instruction</button>
                 </form>
                 <form class="plan-design-layout">
-                    <h4>Layout &amp; position</h4>
+                    <h4>Auto-Layout &amp; size</h4>
+                    <div class="plan-auto-layout" data-v2-only>
+                        <div class="plan-al-group" data-al-dir-group>
+                            <span class="plan-al-label">Flow</span>
+                            <div class="plan-al-seg" role="group" aria-label="Layout direction">
+                                <button type="button" data-al-flow="col" title="Stack vertically">Stack</button>
+                                <button type="button" data-al-flow="row" title="Arrange horizontally">Row</button>
+                                <button type="button" data-al-flow="grid" title="CSS Grid">Grid</button>
+                            </div>
+                        </div>
+                        <div class="plan-al-group" data-al-cols-group hidden>
+                            <span class="plan-al-label">Columns</span>
+                            <div class="plan-al-seg" role="group" aria-label="Grid columns">
+                                <button type="button" data-al-cols="2">2</button>
+                                <button type="button" data-al-cols="3">3</button>
+                                <button type="button" data-al-cols="4">4</button>
+                            </div>
+                        </div>
+                        <div class="plan-al-group">
+                            <span class="plan-al-label">Width</span>
+                            <div class="plan-al-seg" role="group" aria-label="Width sizing mode">
+                                <button type="button" data-al-width="auto">Auto</button>
+                                <button type="button" data-al-width="fill">Fill</button>
+                                <button type="button" data-al-width="fixed">Fixed</button>
+                            </div>
+                        </div>
+                    </div>
                     <div class="plan-design-dimensions">
                         ${Object.entries(SPACING).map(([key, [min, max]]) => `<label>${key}<input name="${key}" type="number" min="${min}" max="${max}" step="any" placeholder="Auto"></label>`).join('')}
                         <label data-v2-only>Position
@@ -142,6 +168,8 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
                 <div class="plan-design-arrange" role="group" aria-label="Arrange layer">
                     <button type="button" class="header-button" data-move="-1" aria-label="Move up" title="Move up">↑</button>
                     <button type="button" class="header-button" data-move="1" aria-label="Move down" title="Move down">↓</button>
+                    <button type="button" class="header-button" data-design-dup aria-label="Duplicate layer" title="Duplicate (⌘D)">⧉</button>
+                    <button type="button" class="header-button" data-design-wrap aria-label="Wrap in card" title="Wrap in card (⌘G)">▢</button>
                     <button type="button" class="header-button" data-design-delete aria-label="Delete widget" title="Delete widget (Delete)">Delete</button>
                 </div>
                 <div class="plan-design-status" role="status"></div>
@@ -163,7 +191,14 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
     const applySpec = specForm.querySelector('button[type="submit"]');
     const layout = root.querySelector('.plan-design-layout');
     const layoutFields = [...layout.querySelectorAll('input, select')];
-    const applyLayout = layout.querySelector('button');
+    const applyLayout = layout.querySelector('button[type="submit"]');
+    const alDirGroup = layout.querySelector('[data-al-dir-group]');
+    const alColsGroup = layout.querySelector('[data-al-cols-group]');
+    const alFlowBtns = [...layout.querySelectorAll('[data-al-flow]')];
+    const alColsBtns = [...layout.querySelectorAll('[data-al-cols]')];
+    const alWidthBtns = [...layout.querySelectorAll('[data-al-width]')];
+    const dupBtn = root.querySelector('[data-design-dup]');
+    const wrapBtn = root.querySelector('[data-design-wrap]');
     const isV2 = () => model?.layers?.values().next().value?.node?.attrs?.layout === 'v2';
     const layoutAttrName = (name) => {
         if (!isV2()) return name;
@@ -197,7 +232,19 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         layout.hidden = !entry?.parent;
         specForm.hidden = !entry?.parent;
         const v2 = isV2();
+        const isContainer = Boolean(node && CONTAINERS.has(node.type));
         for (const el of layout.querySelectorAll('[data-v2-only]')) el.hidden = !v2;
+        if (v2 && node && entry?.parent) {
+            const curFlow = node.attrs.flow || (node.type === 'row' ? 'row' : node.type === 'grid' ? 'grid' : 'col');
+            if (alDirGroup) alDirGroup.hidden = !isContainer;
+            if (alColsGroup) alColsGroup.hidden = !isContainer || curFlow !== 'grid';
+            alFlowBtns.forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.alFlow === curFlow)); b.disabled = busy || !model.valid; });
+            const curCols = String(node.attrs.columns || '');
+            alColsBtns.forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.alCols === curCols)); b.disabled = busy || !model.valid; });
+            const rawW = String(node.attrs.w || '');
+            const wMode = !rawW ? 'auto' : (rawW === 'fill' ? 'fill' : 'fixed');
+            alWidthBtns.forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.alWidth === wMode)); b.disabled = busy || !model.valid; });
+        }
         for (const input of layoutFields) {
             const attrKey = layoutAttrName(input.name);
             const rawVal = node?.attrs[attrKey] ?? '';
@@ -226,6 +273,8 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         undo.disabled = busy || !draft.undo.length;
         redo.disabled = busy || !draft.redo.length;
         remove.disabled = busy || !model.valid || !entry?.parent || ['screen', 'content'].includes(node?.type);
+        if (dupBtn) dupBtn.disabled = remove.disabled;
+        if (wrapBtn) wrapBtn.disabled = remove.disabled;
         discard.hidden = !dirty();
         discard.disabled = busy;
         editTemplate.disabled = busy;
@@ -266,6 +315,8 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
             option.setAttribute('role', 'treeitem');
             option.setAttribute('aria-level', String(depth + 1));
             option.dataset.line = line;
+            option.dataset.container = CONTAINERS.has(node.type) ? '1' : '0';
+            option.draggable = depth > 0 && !['screen', 'content'].includes(node.type);
             option.style.setProperty('--layer-depth', Math.min(depth, 7));
             const title = labelOf(node) || PALETTE[node.type] || node.type;
             option.title = title;
@@ -343,14 +394,23 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         const entry = selected();
         if (!remove.disabled && entry) change(removeWidget(source(), entry.node, entry.parent));
     };
-    // Keyboard: Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo, Delete/Backspace removes the
-    // selected widget unless the person is typing in a field.
+    const duplicateSelected = () => {
+        const entry = selected();
+        if (dupBtn && !dupBtn.disabled && entry) change(duplicateWidget(source(), entry.node, entry.parent));
+    };
+    const wrapSelected = (wrapper = 'card') => {
+        const entry = selected();
+        if (wrapBtn && !wrapBtn.disabled && entry) change(wrapWidget(source(), entry.node, entry.parent, wrapper));
+    };
+    // Keyboard: Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl+Y redo, Cmd+D duplicate, Cmd+G wrap, Delete/Backspace removes.
     function shortcut(event) {
-        const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName || '');
+        const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName || '') || event.target?.isContentEditable;
         const mod = event.metaKey || event.ctrlKey;
         const key = event.key.toLowerCase();
         if (mod && key === 'z' && !typing) { event.preventDefault(); step(event.shiftKey ? draft.redo : draft.undo, event.shiftKey ? draft.undo : draft.redo); }
         else if (mod && key === 'y' && !typing) { event.preventDefault(); step(draft.redo, draft.undo); }
+        else if (mod && key === 'd' && !typing) { event.preventDefault(); duplicateSelected(); }
+        else if (mod && key === 'g' && !typing) { event.preventDefault(); wrapSelected(event.shiftKey ? 'row' : 'card'); }
         else if ((event.key === 'Delete' || event.key === 'Backspace') && !typing && !mod) { event.preventDefault(); removeSelected(); }
     }
     root.addEventListener('keydown', shortcut);
@@ -379,7 +439,8 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
             .node.design-insert-before{box-shadow:0 -3px 0 #315fc0}
             .node.design-insert-after{box-shadow:0 3px 0 #315fc0}
             .row > .node.design-insert-before, .node.design-row-child.design-insert-before{box-shadow:-3px 0 0 #315fc0}
-            .row > .node.design-insert-after, .node.design-row-child.design-insert-after{box-shadow:3px 0 0 #315fc0}`;
+            .row > .node.design-insert-after, .node.design-row-child.design-insert-after{box-shadow:3px 0 0 #315fc0}
+            .design-inline-editor{position:absolute;z-index:9999;box-sizing:border-box;padding:3px 8px;border:2px solid #2563eb;border-radius:6px;background:#ffffff;color:#0f172a;font:600 14px/1.3 Inter,system-ui,sans-serif;box-shadow:0 6px 20px rgba(15,23,42,.22);outline:none}`;
         doc.head.append(style);
         doc.scrollingElement.scrollTop = scroll;
         doc.querySelectorAll('a, button, input, select, textarea').forEach(control => { control.tabIndex = -1; });
@@ -427,10 +488,52 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
             if (horizontal) element.classList.add('design-row-child');
         }
         doc.addEventListener('click', event => {
+            if (event.target?.classList?.contains('design-inline-editor')) return;
             event.preventDefault();
             if (ignoreClick) { ignoreClick = false; return; }
             const line = lineAt(event);
             if (!busy && line) choose(line);
+        });
+        doc.addEventListener('dblclick', event => {
+            if (busy || event.target?.classList?.contains('design-inline-editor')) return;
+            const line = lineAt(event);
+            const entry = model.layers.get(line);
+            if (!entry?.parent || ['screen', 'content'].includes(entry.node.type)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            choose(line);
+            doc.querySelector('.design-inline-editor')?.remove();
+            const targetEl = doc.querySelector(`.node[data-line="${line}"]`);
+            if (!targetEl) return;
+            const rect = targetEl.getBoundingClientRect();
+            const editor = doc.createElement('input');
+            editor.type = 'text';
+            editor.className = 'design-inline-editor';
+            editor.value = labelOf(entry.node);
+            editor.maxLength = 160;
+            editor.style.left = `${Math.max(4, rect.left + doc.scrollingElement.scrollLeft)}px`;
+            editor.style.top = `${Math.max(4, rect.top + doc.scrollingElement.scrollTop)}px`;
+            editor.style.width = `${Math.max(140, Math.min(480, rect.width + 20))}px`;
+            editor.style.minHeight = `${Math.max(28, Math.min(48, rect.height))}px`;
+            let done = false;
+            const commit = (saveIt) => {
+                if (done) return;
+                done = true;
+                const val = editor.value.trim();
+                editor.remove();
+                if (saveIt && val && val !== labelOf(entry.node)) {
+                    change(editWidgetLabel(source(), entry.node, val));
+                }
+            };
+            editor.addEventListener('keydown', (ke) => {
+                ke.stopPropagation();
+                if (ke.key === 'Enter') { ke.preventDefault(); commit(true); }
+                else if (ke.key === 'Escape') { ke.preventDefault(); commit(false); }
+            });
+            editor.addEventListener('blur', () => commit(true));
+            doc.body.append(editor);
+            editor.focus();
+            editor.select();
         });
         doc.addEventListener('pointerdown', event => {
             ignoreClick = false;
@@ -525,6 +628,58 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         choose(Number(row.dataset.line));
         highlight(frame.contentDocument, true);
     };
+    let draggedLayerLine = 0;
+    const clearLayerDrop = () => layers.querySelectorAll('.layer-drop-before, .layer-drop-after, .layer-drop-inside')
+        .forEach(el => el.classList.remove('layer-drop-before', 'layer-drop-after', 'layer-drop-inside'));
+    layers.ondragstart = event => {
+        const row = event.target.closest('[role=treeitem]');
+        if (!row || !row.draggable || busy) return;
+        draggedLayerLine = Number(row.dataset.line);
+        event.dataTransfer.setData('text/plain', String(draggedLayerLine));
+        event.dataTransfer.effectAllowed = 'move';
+        row.classList.add('layer-dragging');
+    };
+    layers.ondragend = () => {
+        draggedLayerLine = 0;
+        clearLayerDrop();
+        layers.querySelectorAll('.layer-dragging').forEach(el => el.classList.remove('layer-dragging'));
+    };
+    layers.ondragover = event => {
+        if (!draggedLayerLine || busy) return;
+        const row = event.target.closest('[role=treeitem]');
+        if (!row || Number(row.dataset.line) === draggedLayerLine) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        clearLayerDrop();
+        const rect = row.getBoundingClientRect();
+        const rel = (event.clientY - rect.top) / Math.max(1, rect.height);
+        const canNest = row.dataset.container === '1';
+        if (canNest && rel > 0.28 && rel < 0.72) row.classList.add('layer-drop-inside');
+        else if (rel <= 0.5) row.classList.add('layer-drop-before');
+        else row.classList.add('layer-drop-after');
+    };
+    layers.ondrop = event => {
+        if (!draggedLayerLine || busy) return;
+        const row = event.target.closest('[role=treeitem]');
+        const mode = row?.classList.contains('layer-drop-inside') ? 'inside'
+            : (row?.classList.contains('layer-drop-before') ? 'before' : 'after');
+        const fromLine = draggedLayerLine;
+        draggedLayerLine = 0;
+        clearLayerDrop();
+        if (!row) return;
+        event.preventDefault();
+        const targetLine = Number(row.dataset.line);
+        if (!targetLine || targetLine === fromLine) return;
+        const dragged = model.layers.get(fromLine);
+        const target = model.layers.get(targetLine);
+        if (!dragged?.parent || !target) return;
+        if (mode === 'inside' && CONTAINERS.has(target.node.type)) {
+            change(moveWidget(source(), dragged.node, target.node, target.node.children.length));
+        } else if (target.parent) {
+            const idx = target.parent.children.indexOf(target.node) + (mode === 'after' ? 1 : 0);
+            change(moveWidget(source(), dragged.node, target.parent, idx));
+        }
+    };
     layers.onkeydown = event => {
         const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
         if (!step) return;
@@ -542,11 +697,54 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         const node = selected()?.node;
         applyLayout.disabled = !node || !layout.checkValidity() || Object.entries(layoutValues()).every(([key, value]) => value === String(node.attrs[key] ?? ''));
     };
+    const commitLayout = () => {
+        if (!applyLayout.disabled) change(editWidgetLayout(source(), selected().node, layoutValues()));
+    };
     layout.oninput = syncLayoutDirty;
-    layout.onchange = syncLayoutDirty;
+    layout.onchange = () => { syncLayoutDirty(); commitLayout(); };
     layout.onsubmit = event => {
         event.preventDefault();
-        if (!applyLayout.disabled) change(editWidgetLayout(source(), selected().node, layoutValues()));
+        commitLayout();
+    };
+    alFlowBtns.forEach(btn => {
+        btn.onclick = () => {
+            const node = selected()?.node;
+            if (!node || busy) return;
+            const flow = btn.dataset.alFlow;
+            const patch = { flow };
+            if (flow === 'grid' && !node.attrs.columns) patch.columns = '3';
+            if (flow !== 'grid' && node.attrs.columns) patch.columns = '';
+            change(editWidgetLayout(source(), node, patch));
+        };
+    });
+    alColsBtns.forEach(btn => {
+        btn.onclick = () => {
+            const node = selected()?.node;
+            if (!node || busy) return;
+            change(editWidgetLayout(source(), node, { flow: 'grid', columns: btn.dataset.alCols }));
+        };
+    });
+    alWidthBtns.forEach(btn => {
+        btn.onclick = () => {
+            const node = selected()?.node;
+            if (!node || busy) return;
+            const mode = btn.dataset.alWidth;
+            if (mode === 'auto') change(editWidgetLayout(source(), node, { w: '' }));
+            else if (mode === 'fill') change(editWidgetLayout(source(), node, { w: 'fill' }));
+            else {
+                const wInput = layout.querySelector('input[name="width"]');
+                const val = wInput?.value?.trim() || '320';
+                change(editWidgetLayout(source(), node, { w: val }));
+                wInput?.focus();
+            }
+        };
+    });
+    const commitSpec = () => {
+        if (applySpec.disabled) return;
+        change(editWidgetLayout(source(), selected().node, {
+            change: changeSelect.value,
+            spec: specInput.value.trim(),
+        }));
     };
     const syncSpecDirty = () => {
         const node = selected()?.node;
@@ -555,16 +753,14 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
         applySpec.disabled = !node || (nextChange === String(node.attrs.change || '') && nextSpec === String(node.attrs.spec || ''));
     };
     specForm.oninput = syncSpecDirty;
-    specForm.onchange = syncSpecDirty;
+    specForm.onchange = () => { syncSpecDirty(); commitSpec(); };
+    specInput.onblur = () => { syncSpecDirty(); commitSpec(); };
     specForm.onsubmit = event => {
         event.preventDefault();
-        if (applySpec.disabled) return;
-        change(editWidgetLayout(source(), selected().node, {
-            change: changeSelect.value,
-            spec: specInput.value.trim(),
-        }));
+        commitSpec();
     };
     field.oninput = () => { applyLabel.disabled = !field.value.trim() || field.value.trim() === labelOf(selected().node); };
+    field.onblur = () => { if (!applyLabel.disabled) change(editWidgetLabel(source(), selected().node, field.value)); };
     form.onsubmit = event => {
         event.preventDefault();
         if (!applyLabel.disabled) change(editWidgetLabel(source(), selected().node, field.value));
@@ -576,6 +772,8 @@ export function mountPageDesigner(surface, { item, pageIndex, draft, assets, art
             change(moveWidget(source(), node, parent, index));
         };
     });
+    if (dupBtn) dupBtn.onclick = duplicateSelected;
+    if (wrapBtn) wrapBtn.onclick = () => wrapSelected('card');
     undo.onclick = () => step(draft.undo, draft.redo);
     redo.onclick = () => step(draft.redo, draft.undo);
     remove.onclick = removeSelected;

@@ -2206,3 +2206,54 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     background: rgba(239, 68, 68, 0.16);
     color: #fca5a5;
 }
+
+/* Pencil Builder Phase 1: Auto-Layout segmented controls & Layers drag-drop */
+.plan-auto-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.plan-al-group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.plan-al-group[hidden] { display: none; }
+.plan-al-label {
+    font-size: 11px;
+    color: var(--studio-muted, #94a3b8);
+    flex: 0 0 auto;
+}
+.plan-al-seg {
+    display: inline-flex;
+    border: 1px solid var(--studio-line, #334155);
+    border-radius: 6px;
+    overflow: hidden;
+    background: rgba(15, 23, 42, 0.6);
+}
+.plan-al-seg button {
+    border: 0;
+    border-right: 1px solid var(--studio-line, #334155);
+    background: transparent;
+    color: var(--studio-muted, #cbd5e1);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+.plan-al-seg button:last-child { border-right: 0; }
+.plan-al-seg button:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
+.plan-al-seg button[aria-pressed="true"] {
+    background: #f97316;
+    color: #0f172a;
+}
+.plan-design-tree [role="treeitem"].layer-dragging { opacity: 0.4; }
+.plan-design-tree [role="treeitem"].layer-drop-before { box-shadow: inset 0 2px 0 #38bdf8; }
+.plan-design-tree [role="treeitem"].layer-drop-after { box-shadow: inset 0 -2px 0 #38bdf8; }
+.plan-design-tree [role="treeitem"].layer-drop-inside {
+    outline: 1.5px dashed #38bdf8;
+    outline-offset: -2px;
+    background: rgba(56, 189, 248, 0.14);
+}
