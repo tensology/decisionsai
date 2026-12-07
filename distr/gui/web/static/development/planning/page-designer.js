@@ -1,5 +1,5 @@
-import { renderWireframe } from './wireframe.js?v=20261206-stencil-v2';
-import { addWidget, designPage, editWidgetLabel, editWidgetLayout, insertionLayout, moveWidget, removeWidget, WIDGETS } from './page-designer-source.js?v=20261206-stencil-v2';
+import { renderWireframe } from './wireframe.js?v=20261207-stencil-v3';
+import { addWidget, designPage, editWidgetLabel, editWidgetLayout, insertionLayout, moveWidget, removeWidget, WIDGETS } from './page-designer-source.js?v=20261207-stencil-v3';
 import { openSourceDrawer } from './canvas-chrome.js?v=20261125-artboard-continuity';
 
 const PALETTE = {

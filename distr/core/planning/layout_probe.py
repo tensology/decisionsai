@@ -62,13 +62,14 @@ def read_page(page: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------- tree
 
 class Node:
-    __slots__ = ("key", "d", "m", "kids", "kind", "rep", "cut", "parent")
+    __slots__ = ("key", "d", "m", "kids", "kind", "rep", "rep_labels", "cut", "parent")
 
     def __init__(self, key: int, d: dict | None, m: dict | None):
         self.key, self.d, self.m = key, d, m
         self.kids: list[Node] = []
         self.kind = ""
         self.rep = 1
+        self.rep_labels: list[str] = []
         self.cut = False
         self.parent: Node | None = None
 
@@ -271,6 +272,20 @@ def _kind_hint(node: Node) -> str:
     return str(rec.get("t") or "") + ("T" if rec.get("tb") else "") + ("M" if rec.get("media") else "")
 
 
+def _primary_label(node: Node) -> str:
+    rec = node.base
+    for key in ("txt", "lab", "ph"):
+        val = " ".join(str(rec.get(key) or "").split())
+        if val:
+            return val
+    for kid in node.kids:
+        found = _primary_label(kid)
+        if found:
+            return found
+    alt = " ".join(str(rec.get("alt") or "").split())
+    return alt
+
+
 def _merge_repeats(node: Node) -> None:
     for kid in node.kids:
         _merge_repeats(kid)
@@ -284,6 +299,13 @@ def _merge_repeats(node: Node) -> None:
         if (prev is not None and _signature(prev, cw) == _signature(kid, cw)
                 and (prev.d is None) == (kid.d is None) and (prev.m is None) == (kid.m is None)
                 and not (_positioned(prev.base) or _positioned(kid.base))):
+            if not prev.rep_labels:
+                first_lbl = _primary_label(prev)
+                if first_lbl:
+                    prev.rep_labels.append(first_lbl)
+            next_lbl = _primary_label(kid)
+            if next_lbl and len(prev.rep_labels) < 16:
+                prev.rep_labels.append(next_lbl)
             prev.rep += kid.rep
             continue
         merged.append(kid)
@@ -471,8 +493,12 @@ def _kind(node: Node, rec: dict, flow: str) -> str:
     if (rec.get("media") or rec.get("ic")) and not node.kids:
         return "image"
     if tag == "a" and rec.get("tb") and not node.kids:
-        deco = _decorated(rec) and any(_border(rec)) or rec.get("bg")
+        deco = bool(rec.get("bg") or any(_border(rec)) or (rec.get("rad") and any(rec.get("pad") or ())))
         return "button" if deco else "link"
+    if tag in ("button", "a") and len(node.kids) <= 2 and all(not k.kids for k in node.kids):
+        deco = bool(rec.get("bg") or any(_border(rec)) or (rec.get("rad") and any(rec.get("pad") or ())))
+        if tag == "button" or deco:
+            return "button"
     if rec.get("tb") and not node.kids:
         return "text"
     if tag == "a" and not node.kids:
@@ -862,7 +888,7 @@ _AUTH_IN = re.compile(r"log ?in|sign ?in|register|sign ?up|create account", re.I
 
 _ORDER = ("w", "grow", "span", "maxw", "h", "minh", "ratio", "mar", "pad", "flow", "columns", "tracks", "gap", "rgap", "cgap",
           "wrap", "justify", "align", "self", "pos", "top", "right", "bottom", "left", "z", "fill", "line", "radius", "shadow",
-          "lines", "tw", "fs", "lh", "fw", "bold", "ta", "tone", "approx", "clip", "change", "spec")
+          "lines", "tw", "fs", "lh", "fw", "bold", "ta", "tone", "approx", "clip", "items", "change", "spec")
 
 
 def _attr_text(attrs: dict[str, str]) -> str:
@@ -991,6 +1017,10 @@ def _emit(node: Node, parent: Node, depth: int, out: list[str], ctx: dict, pinfo
         line += " " + _q(label, 48)
     if node.rep > 1:
         attrs_text = (attrs_text + f" rep={node.rep}").strip()
+        if len(set(node.rep_labels)) > 1:
+            cleaned_items = [lbl.replace("|", "/").strip()[:28] for lbl in node.rep_labels[:16] if lbl.strip()]
+            if len(set(cleaned_items)) > 1:
+                attrs_text = (attrs_text + f" items={_q('|'.join(cleaned_items), 480)}").strip()
     if show:
         attrs_text = (attrs_text + f" show={show}").strip()
     if extra:

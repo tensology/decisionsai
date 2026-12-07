@@ -144,3 +144,57 @@ def test_interface_shot_stencil_returns_richest_probed_layout_with_screen_id(tmp
     assert result["image"] == "/api/workflows/studio/plan-workspaces/2/interface-shots/login"
     assert 'id=login route=/login layout=v2' in result["stencil_source"]
     assert "header flow=row" in result["stencil_source"]
+
+
+def test_interface_shot_stencil_svg_thumbnail(tmp_path, monkeypatch):
+    import json
+    from distr.core.planning import iface_shots
+
+    planning = tmp_path / "planning"
+    planning.mkdir()
+    (planning / "home.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (planning / "home.json").write_text(json.dumps({
+        "captured_at": "2026-12-07T09:00:00Z",
+        "url": "http://example.test/",
+        "layouts": {
+            "120": [
+                'screen "Home" device=desktop route="/" layout=v2 vw=1440 ph=900',
+                '  header flow=row h=64 fill=dark',
+                '  row flow=row gap=16',
+                '    sidebar w=220',
+                '    grid columns=4 gap=16',
+                '      card h=180 rep=4 items="Adhesives|African Pride|Baking|Boxes"',
+            ],
+        },
+        "layout": {"vw": 1440, "ph": 900},
+    }), encoding="utf-8")
+    monkeypatch.setattr(iface_shots, "_workspace_dirs", lambda wid: (str(tmp_path), ""))
+    shot = iface_shots.interface_shot_file(2, "home", stencil=True)
+    assert shot is not None
+    assert shot[1] == "image/svg+xml"
+    svg_text = shot[0].read_text(encoding="utf-8")
+    assert "<svg" in svg_text and "<rect" in svg_text
+
+
+def test_layout_probe_emits_distinct_items_for_repeats():
+    from distr.core.planning.layout_probe import Node, _merge_repeats, to_lines
+
+    root = Node(0, {"t": "body", "r": [0, 0, 1440, 900], "fl": "block"}, None)
+    grid = Node(1, {"t": "div", "r": [0, 0, 1200, 300], "fl": "grid", "cols": 3}, None)
+    grid.parent = root
+    for idx, label in enumerate(("Adhesives", "African Pride", "Baking"), start=2):
+        card = Node(idx * 10, {"t": "div", "r": [idx * 300, 0, 280, 240], "bg": [255, 255, 255, 1], "fl": "col"}, None)
+        card.parent = grid
+        txt = Node(idx * 10 + 1, {"t": "span", "r": [idx * 300 + 12, 200, 200, 20], "txt": label, "tb": 1}, None)
+        txt.parent = card
+        card.kids.append(txt)
+        grid.kids.append(card)
+    root.kids.append(grid)
+
+    _merge_repeats(root)
+    assert len(grid.kids) == 1
+    assert grid.kids[0].rep == 3
+    assert grid.kids[0].rep_labels == ["Adhesives", "African Pride", "Baking"]
+    lines = to_lines(root, {"desktop": {"vw": 1440, "ph": 900}}, title="Home", route="/")
+    joined = "\n".join(lines)
+    assert 'rep=3 items="Adhesives|African Pride|Baking"' in joined
