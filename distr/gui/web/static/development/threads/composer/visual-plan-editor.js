@@ -304,6 +304,7 @@ function renderItem(ctx, item, imageCache) {
 }
 
 export function createVisualPlanEditor(dialog, { onAttach, toast } = {}) {
+    let activeOnAttach = onAttach;
     const canvas = dialog.querySelector('#visual-plan-canvas');
     const stage = dialog.querySelector('#vp-stage');
     const rail = dialog.querySelector('#vp-tool-rail');
@@ -2093,7 +2094,7 @@ export function createVisualPlanEditor(dialog, { onAttach, toast } = {}) {
             const file = new File([blob], `visual-plan-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`, { type: 'image/png' });
             dialog.close();
             try {
-                await onAttach?.(file);
+                await activeOnAttach?.(file);
                 resetDocument();
             } catch (error) {
                 toast?.(error?.message || 'Could not attach the sketch.', 'error');
@@ -2106,7 +2107,9 @@ export function createVisualPlanEditor(dialog, { onAttach, toast } = {}) {
     syncContextualOptions();
 
     return {
-        open() {
+        open(opts = {}) {
+            activeOnAttach = opts?.onAttach || onAttach;
+            if (dialog.parentElement !== document.body) document.body.append(dialog);
             syncContextualOptions();
             renderLayersPanel();
             render();

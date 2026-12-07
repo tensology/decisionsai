@@ -18,6 +18,7 @@ import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, 
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261113-rebuild-map15';
 import { buildIfaceModel, focusIfaceJourney, newScreenSource, SHAPE_KIND, LANES } from './iface-model.js?v=20261206-compare-v4';
 import { createIfaceCanvas } from './iface-canvas.js?v=20261207-flow-v4';
+import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js';
 import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261113-rebuild-map15';
 import { rememberedRoute, rememberRoute, routeStore } from './route-memory.js?v=20261102-verify';
@@ -538,10 +539,18 @@ export function createPlanConversation(host, root) {
                     <div id="plan-operation-status" role="status" aria-live="polite"></div>
                     <div class="plan-composer-wrap">
                         <form class="studio-composer plan-language" id="plan-language">
+                            <div id="plan-draft-skills" class="plan-draft-skills" hidden aria-label="Selected skills"></div>
                             <div id="plan-draft-assets" class="composer-context"></div>
                             <textarea id="plan-language-input" rows="2" placeholder="Ask about pages, data, or what to build." aria-label="Message"></textarea>
                             <div class="composer-toolbar">
-                                <button type="button" class="add-button" id="plan-attach" aria-label="Attach files"><span aria-hidden="true">+</span></button>
+                                <div class="plan-attach-wrap">
+                                    <button type="button" class="add-button" id="plan-attach" aria-label="Add to message" aria-haspopup="menu" aria-expanded="false" title="Upload file, choose skills, or open Art Studio"><span aria-hidden="true">+</span></button>
+                                    <div class="composer-action-menu plan-attach-menu hidden" id="plan-attach-menu" role="menu" aria-label="Add to message">
+                                        <button type="button" role="menuitem" data-plan-attach-action="files"><span aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 10V2.5M5 5.5 8 2.5l3 3M3 10.5v3h10v-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span><strong>Upload a file</strong><small>Attach images or reference files</small></span></button>
+                                        <button type="button" role="menuitem" data-plan-attach-action="skills"><span aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.25 2.5h3.5v2.25H12v3.5H9.75v2.25h-3.5V8.25H4v-3.5h2.25z" fill="none" stroke="currentColor" stroke-width="1.4"></path><path d="M6.25 4.75h3.5v3.5h-3.5z" fill="none" stroke="currentColor" stroke-width="1.4"></path></svg></span><span><strong>Choose skills</strong><small>Browse and attach installed skills</small></span></button>
+                                        <button type="button" role="menuitem" data-plan-attach-action="visual"><span aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2.75" y="3.25" width="10.5" height="9.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"></rect><path d="m4.5 10 2.25-2.25 1.8 1.8L10 8l2.25 2.25M10.75 5.5h.01" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span><strong>Art Studio (Visual plan)</strong><small>Sketch artwork or mockups and attach</small></span></button>
+                                    </div>
+                                </div>
                                 <input type="file" id="plan-attachment" hidden multiple>
                                 <div class="composer-route">
                                     <select id="plan-provider" aria-label="Provider">${providerOptions(session)}</select>
@@ -817,7 +826,132 @@ export function createPlanConversation(host, root) {
             controls(session);
         };
         wireImageDrop(session, root.querySelector('.plan-conversation'), input);
-        root.querySelector('#plan-attach').onclick = () => root.querySelector('#plan-attachment').click();
+        const attachBtn = root.querySelector('#plan-attach');
+        const attachMenu = root.querySelector('#plan-attach-menu');
+        const skillsStrip = root.querySelector('#plan-draft-skills');
+        session.selectedSkills ||= [];
+        const renderDraftSkills = () => {
+            if (!skillsStrip) return;
+            const list = session.selectedSkills || [];
+            skillsStrip.hidden = !list.length;
+            skillsStrip.innerHTML = list.map((sk) => `<span class="plan-skill-chip"><strong>${esc(sk.name || sk.id)}</strong><button type="button" data-remove-plan-skill="${esc(sk.id)}" aria-label="Remove ${esc(sk.name || sk.id)}">&times;</button></span>`).join('');
+            skillsStrip.querySelectorAll('[data-remove-plan-skill]').forEach((btn) => {
+                btn.onclick = () => {
+                    session.selectedSkills = (session.selectedSkills || []).filter((s) => s.id !== btn.dataset.removePlanSkill);
+                    renderDraftSkills();
+                };
+            });
+        };
+        renderDraftSkills();
+        const closeAttachMenu = () => {
+            attachMenu?.classList.add('hidden');
+            attachBtn?.setAttribute('aria-expanded', 'false');
+        };
+        attachBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            if (!attachMenu) { root.querySelector('#plan-attachment').click(); return; }
+            const opening = attachMenu.classList.contains('hidden');
+            attachMenu.classList.toggle('hidden', !opening);
+            attachBtn.setAttribute('aria-expanded', String(opening));
+            if (opening) setTimeout(() => attachMenu.querySelector('[role="menuitem"]')?.focus(), 0);
+        };
+        document.addEventListener('click', (ev) => {
+            if (attachMenu && !attachMenu.classList.contains('hidden') && !ev.target.closest('#plan-attach-menu') && !ev.target.closest('#plan-attach')) {
+                closeAttachMenu();
+            }
+        });
+        attachMenu?.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape') { ev.preventDefault(); closeAttachMenu(); attachBtn?.focus(); }
+        });
+        const openPlanSkillsModal = async () => {
+            let skills = Array.isArray(host.skills) && host.skills.length ? host.skills : [];
+            if (!skills.length) {
+                try {
+                    const data = await api('/skills');
+                    skills = Array.isArray(data?.skills) ? data.skills : (Array.isArray(data) ? data : []);
+                } catch { skills = []; }
+            }
+            let dialog = document.getElementById('plan-skills-dialog');
+            if (!dialog) {
+                dialog = document.createElement('dialog');
+                dialog.id = 'plan-skills-dialog';
+                dialog.className = 'skills-browser-dialog';
+                dialog.setAttribute('aria-labelledby', 'plan-skills-title');
+                dialog.innerHTML = `<header class="skills-browser-head"><div><h2 id="plan-skills-title">Choose skills</h2><p>Attach installed skills to your Plan message.</p></div><button type="button" class="dialog-close" data-plan-skills-close aria-label="Close skills">&times;</button></header>
+                    <div class="skills-browser-tools"><label class="composer-skill-search"><input id="plan-skill-search" type="search" placeholder="Search skills" aria-label="Search installed skills"></label></div>
+                    <div class="composer-skill-list skills-card-grid" id="plan-skill-list" role="group" aria-label="Installed skills"></div>
+                    <footer class="visual-plan-footer skills-browser-footer"><span id="plan-skills-count" aria-live="polite">0 selected</span><button type="button" data-plan-skills-close>Cancel</button><button type="button" id="plan-skills-apply">Add</button></footer>`;
+                document.body.append(dialog);
+            }
+            const pending = new Set((session.selectedSkills || []).map((s) => String(s.id)));
+            const searchEl = dialog.querySelector('#plan-skill-search');
+            const listEl = dialog.querySelector('#plan-skill-list');
+            const countEl = dialog.querySelector('#plan-skills-count');
+            const applyBtn = dialog.querySelector('#plan-skills-apply');
+            const renderList = () => {
+                const q = String(searchEl.value || '').trim().toLowerCase();
+                const rows = skills.filter((s) => !q || `${s.name || ''} ${s.id || ''} ${s.description || ''}`.toLowerCase().includes(q));
+                listEl.innerHTML = rows.length
+                    ? rows.map((s) => {
+                        const id = String(s.id || s.name || '');
+                        const on = pending.has(id);
+                        return `<button type="button" class="skill-card${on ? ' selected' : ''}" role="checkbox" aria-checked="${on}" data-plan-skill-id="${esc(id)}"><header><span class="skill-card-check" aria-hidden="true"></span><strong>${esc(s.name || id)}</strong></header><p>${esc(s.description || 'No description.')}</p></button>`;
+                    }).join('')
+                    : '<div class="model-menu-note">No matching skills.</div>';
+                listEl.querySelectorAll('[data-plan-skill-id]').forEach((card) => {
+                    card.onclick = () => {
+                        const id = card.dataset.planSkillId;
+                        if (pending.has(id)) pending.delete(id); else pending.add(id);
+                        renderList();
+                    };
+                });
+                countEl.textContent = `${pending.size} selected`;
+                applyBtn.disabled = false;
+            };
+            searchEl.value = '';
+            searchEl.oninput = renderList;
+            dialog.onclick = (ev) => {
+                if (ev.target === dialog || ev.target.closest('[data-plan-skills-close]')) dialog.close();
+            };
+            applyBtn.onclick = () => {
+                session.selectedSkills = [...pending].map((id) => {
+                    const found = skills.find((s) => String(s.id || s.name) === id);
+                    return { id, name: found?.name || id };
+                });
+                renderDraftSkills();
+                dialog.close();
+                input.focus();
+            };
+            renderList();
+            dialog.showModal();
+            searchEl.focus();
+        };
+        const openPlanVisualStudio = () => {
+            const dialog = document.getElementById('visual-plan-dialog');
+            if (!dialog) {
+                host.toast?.('Art Studio dialog is unavailable on this page.', 'error');
+                return;
+            }
+            const onAttachPlanFile = async (file) => {
+                await upload(session, [file]);
+            };
+            if (!dialog.__visualPlanEditor) {
+                dialog.__visualPlanEditor = createVisualPlanEditor(dialog, {
+                    toast: (msg, level) => host.toast?.(msg, level),
+                    onAttach: onAttachPlanFile,
+                });
+            }
+            dialog.__visualPlanEditor.open({ onAttach: onAttachPlanFile });
+        };
+        attachMenu?.querySelectorAll('[data-plan-attach-action]').forEach((itemBtn) => {
+            itemBtn.onclick = () => {
+                const action = itemBtn.dataset.planAttachAction;
+                closeAttachMenu();
+                if (action === 'files') root.querySelector('#plan-attachment').click();
+                else if (action === 'skills') openPlanSkillsModal();
+                else if (action === 'visual') openPlanVisualStudio();
+            };
+        });
         root.querySelector('#plan-attachment').onchange = (event) => {
             const files = [...event.target.files];
             event.target.value = '';
@@ -3370,7 +3504,10 @@ export function createPlanConversation(host, root) {
         if (blocked(session) || !session.draft.trim() || !modelAvailable(session)) return;
         const attachments = [...new Set([...session.attachments.map((asset) => asset.id), ...(session.viewedAsset ? [Number(session.viewedAsset)] : [])])];
         const selectedItem = session.viewedAsset ? null : selected(session);
-        const body = { message: session.draft.trim(), provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts) };
+        const skillPrefix = (session.selectedSkills || []).length
+            ? `[Use skills: ${(session.selectedSkills || []).map((s) => s.id).join(', ')}]\n\n`
+            : '';
+        const body = { message: `${skillPrefix}${session.draft.trim()}`, provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts) };
         const payload = JSON.stringify(body);
         const previous = session.messageRequest;
         const request = {

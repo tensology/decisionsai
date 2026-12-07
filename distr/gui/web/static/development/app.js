@@ -26,7 +26,7 @@ import {
 } from './shell/board-storage.js';
 import { createThreadDialogsController } from './shell/thread-dialogs.js';
 import { catalogModels, providerLabel } from './shared/models.js';
-import { createPlanning } from './planning/index.js?v=20261207-pencil-p3';
+import { createPlanning } from './planning/index.js?v=20261207-plan-plus-menu2';
 import { seedPlanHistory } from './planning/back.js?v=20261102-verify';
 import { planCrumbs, renderPlanCrumbs, clearPlanCrumbs } from './planning/breadcrumb.js?v=20261111-nav-apply-chrome4';
 import { setOverflowLabel } from './shared/overflow-names.js?v=20261111-overflow-names3';
@@ -3324,6 +3324,9 @@ async function openPlanTicket(boardKey, ticketId) {
 const planning = createPlanning({
     api,
     escapeHtml,
+    get skills() {
+        return state.skills;
+    },
     openBoardPlan,
     openPlanTicket,
     openHome: () => setWorkspaceMode('plan'),
