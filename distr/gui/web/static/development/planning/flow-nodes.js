@@ -207,8 +207,11 @@ export function openNodePopover(opener, node, ctx) {
 
         // Note: shared inline editor (plain text), 500-character cap.
         const noteBox = h('section', 'plan-node-section plan-node-note');
-        noteBox.append(h('h5', '', 'Note'));
+        const noteHead = h('div', 'plan-node-section-head');
+        noteHead.append(h('h5', '', 'Note'));
         const count = h('small', 'plan-node-count', `${(m.note || '').length} / ${NOTE_LIMIT}`);
+        noteHead.append(count);
+        noteBox.append(noteHead);
         editor = createInlineEditor({
             value: m.note || '', format: 'text', label: `Note for ${node.label}`, toast: ctx.toast,
             save: async (text) => {
@@ -218,7 +221,7 @@ export function openNodePopover(opener, node, ctx) {
             },
         });
         editor.el.addEventListener('input', () => { const n = editor.value.replace(/\n+$/, '').length; count.textContent = `${n} / ${NOTE_LIMIT}`; count.dataset.over = String(n > NOTE_LIMIT); });
-        noteBox.append(editor.el, count);
+        noteBox.append(editor.el);
         pop.append(noteBox);
 
         // Image: existing attachment upload; the sidecar keeps only the asset id.
@@ -285,9 +288,23 @@ export function openNodePopover(opener, node, ctx) {
 
 function place(pop, opener) {
     if (window.matchMedia('(max-width: 600px)').matches) { pop.classList.add('plan-node-sheet'); return; }   // bottom sheet
-    const r = opener?.getBoundingClientRect?.() || { left: 16, bottom: 16, right: 16 };
-    const width = Math.min(360, window.innerWidth - 24);
+    const r = opener?.getBoundingClientRect?.() || { left: 16, bottom: 16, right: 16, top: 16 };
+    const width = Math.min(344, window.innerWidth - 24);
     pop.style.width = `${width}px`;
+    const hostPanel = opener?.closest?.('.iface-panel');
+    if (hostPanel) {
+        const pr = hostPanel.getBoundingClientRect();
+        const spaceLeft = pr.left - 20;
+        const left = spaceLeft >= width
+            ? pr.left - width - 10
+            : Math.max(12, Math.min(pr.left - width / 2, window.innerWidth - width - 12));
+        const top = Math.max(12, Math.min(pr.top, window.innerHeight - 260));
+        pop.style.left = `${Math.round(left)}px`;
+        pop.style.top = `${Math.round(top)}px`;
+        pop.style.bottom = '';
+        pop.style.maxHeight = `${Math.max(240, Math.round(window.innerHeight - top - 16))}px`;
+        return;
+    }
     pop.style.left = `${Math.max(12, Math.min(r.left, window.innerWidth - width - 12))}px`;
     const below = window.innerHeight - r.bottom - 18;
     const above = (r.top ?? r.bottom) - 18;
