@@ -102,6 +102,8 @@ DEFAULT_SETTINGS = {
     'nvidia_key': '',
     'pixazo_enabled': False,
     'pixazo_key': '',
+    'kie_enabled': False,
+    'kie_key': '',
     'dev_files_enabled': True,
     'dev_browser_enabled': False,
     'dev_calendar_provider': 'auto',

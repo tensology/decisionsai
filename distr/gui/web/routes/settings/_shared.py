@@ -120,6 +120,8 @@ class ThirdPartySettings(BaseModel):
     nvidia_key: str = ""
     pixazo_enabled: bool = False
     pixazo_key: str = ""
+    kie_enabled: bool = False
+    kie_key: str = ""
     fishaudio_enabled: bool = False
     fishaudio_key: str = ""
     masko_enabled: bool = False

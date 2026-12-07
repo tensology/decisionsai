@@ -170,6 +170,18 @@ const PROVIDERS = [
         iconPath: '/assets/img/providers/pixazo.png'
     },
     {
+        id: 'kie',
+        name: 'Kie.ai',
+        keyField: 'key',
+        blurb: 'Nano Banana Pro, Veo, Kling, and Lepton storyboard image/video generation.',
+        docsLabel: 'Kie.ai API Keys',
+        docsUrl: 'https://kie.ai/api-key',
+        helper: 'Connect Kie.ai to regenerate storyboard keyframes (Nano Banana Pro) and Lepton video clips directly from DecisionsAI.',
+        infoHtml: 'Get your API key at <a href="https://kie.ai/api-key" target="_blank" rel="noopener">kie.ai/api-key</a>. Enable the switch, paste the key, click Validate, then Save.',
+        color: 'from-sky-400/25 to-orange-400/10',
+        iconPath: '/assets/img/providers/kie.svg'
+    },
+    {
         id: 'masko',
         name: 'Masko AI',
         keyField: 'key',

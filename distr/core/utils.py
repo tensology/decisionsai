@@ -38,6 +38,7 @@ SECRET_SETTINGS_FIELDS = {
     "gemini_key",
     "nvidia_key",
     "pixazo_key",
+    "kie_key",
     "tensology_key",
     # 7b: previously stored as plaintext; migrated to enc:v1 by load_settings_from_db's re-save.
     "icloud_app_password",
