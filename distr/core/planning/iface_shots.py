@@ -437,6 +437,9 @@ def interface_shot_status(workspace_id: int) -> dict:
     for name, row in shots.items():
         row["image"] = _image_url(int(workspace_id), name)
         row["thumb"] = row["image"] + "?thumb=1"
+        saved_path = _find_saved(project.folder_location or "", name, root_path)
+        if saved_path is not None and isinstance(_read_meta(saved_path).get("layouts"), dict) and _read_meta(saved_path).get("layouts"):
+            row["stencil"] = row["image"] + "?stencil=1"
     return {
         **targets,
         "saved": _saved_names(project.folder_location or "", root_path),
@@ -493,7 +496,123 @@ def _workspace_dirs(workspace_id: int) -> tuple[str, str]:
     return folder, root
 
 
-def interface_shot_file(workspace_id: int, screen_id: str, *, thumb: bool = False) -> tuple[Path, str]:
+def _render_stencil_svg(lines: list[str]) -> str:
+    """Render a crisp 240x148 miniature wireframe SVG from probed layout-v2 DSL lines."""
+    W, H = 240, 148
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">',
+        f'<rect width="{W}" height="{H}" fill="#f8fafc"/>',
+    ]
+    has_header = any(re.match(r'^\s*(header|nav)\b', l) for l in lines)
+    has_footer = any(re.match(r'^\s*footer\b', l) for l in lines)
+    has_sidebar = any(re.match(r'^\s*sidebar\b', l) for l in lines)
+    grid_match = next((re.search(r'\bcolumns=(\d+)', l) for l in lines if re.match(r'^\s*grid\b', l) and 'columns=' in l), None)
+    grid_cols = max(2, min(4, int(grid_match.group(1)))) if grid_match else 0
+    inputs = sum(1 for l in lines if re.match(r'^\s*(input|textarea|select)\b', l))
+    buttons = sum(1 for l in lines if re.match(r'^\s*button\b', l))
+    images = sum(1 for l in lines if re.match(r'^\s*image\b', l))
+    headings = [m.group(1)[:24] for l in lines for m in [re.match(r'^\s*heading\s+"([^"]+)"', l)] if m]
+
+    y = 6
+    if has_header:
+        parts.append(f'<rect x="6" y="{y}" width="{W - 12}" height="14" rx="3" fill="#475569"/>')
+        parts.append(f'<rect x="12" y="{y + 4}" width="26" height="6" rx="1.5" fill="#e2e8f0"/>')
+        for i in range(3):
+            parts.append(f'<rect x="{W - 22 - i * 18}" y="{y + 5}" width="13" height="4" rx="1" fill="#cbd5e1"/>')
+        y += 19
+
+    footer_h = 12 if has_footer else 0
+    body_h = max(36, H - y - footer_h - 6)
+    main_x = 6
+    main_w = W - 12
+    if has_sidebar:
+        sb_w = 46
+        parts.append(f'<rect x="6" y="{y}" width="{sb_w}" height="{body_h}" rx="3" fill="#ffffff" stroke="#e2e8f0"/>')
+        for i in range(min(6, max(3, body_h // 14))):
+            parts.append(f'<rect x="11" y="{y + 6 + i * 11}" width="{sb_w - 12}" height="5" rx="1.5" fill="#cbd5e1"/>')
+        main_x = 6 + sb_w + 6
+        main_w = W - main_x - 6
+
+    if grid_cols >= 2:
+        # Category / product grid layout
+        parts.append(f'<rect x="{main_x}" y="{y}" width="{main_w}" height="9" rx="2" fill="#94a3b8"/>')
+        gy = y + 13
+        gap = 5
+        cw = (main_w - gap * (grid_cols - 1)) / grid_cols
+        rows_n = 2 if body_h > 64 else 1
+        ch = min(40, (body_h - 15 - gap * (rows_n - 1)) / rows_n)
+        for r in range(rows_n):
+            for c in range(grid_cols):
+                cx = main_x + c * (cw + gap)
+                cy = gy + r * (ch + gap)
+                parts.append(f'<rect x="{cx:.1f}" y="{cy:.1f}" width="{cw:.1f}" height="{ch:.1f}" rx="3" fill="#e2e8f0" stroke="#cbd5e1"/>')
+                parts.append(f'<rect x="{cx + 3:.1f}" y="{cy + ch - 8:.1f}" width="{max(8, cw - 6):.1f}" height="5" rx="1" fill="#94a3b8"/>')
+    elif inputs >= 1:
+        # Centered form / auth card layout
+        fw = min(main_w - 16, 128)
+        fx = main_x + (main_w - fw) / 2
+        fh = min(body_h, 96)
+        fy = y + max(0, (body_h - fh) / 2)
+        parts.append(f'<rect x="{fx:.1f}" y="{fy:.1f}" width="{fw:.1f}" height="{fh:.1f}" rx="5" fill="#ffffff" stroke="#cbd5e1"/>')
+        parts.append(f'<rect x="{fx + 24:.1f}" y="{fy + 9:.1f}" width="{fw - 48:.1f}" height="7" rx="2" fill="#334155"/>')
+        n_in = min(3, max(1, inputs))
+        for i in range(n_in):
+            iy = fy + 22 + i * 16
+            if iy + 11 < fy + fh - 18:
+                parts.append(f'<rect x="{fx + 12:.1f}" y="{iy:.1f}" width="{fw - 24:.1f}" height="11" rx="2" fill="#f8fafc" stroke="#cbd5e1"/>')
+        parts.append(f'<rect x="{fx + 12:.1f}" y="{fy + fh - 18:.1f}" width="{fw - 24:.1f}" height="11" rx="3" fill="#2563eb"/>')
+    else:
+        # Editorial / content sections
+        parts.append(f'<rect x="{main_x}" y="{y}" width="{min(main_w, 120)}" height="8" rx="2" fill="#334155"/>')
+        cy = y + 13
+        if images >= 1:
+            parts.append(f'<rect x="{main_x}" y="{cy}" width="{main_w}" height="34" rx="4" fill="#e2e8f0" stroke="#cbd5e1"/>')
+            cy += 40
+        for i in range(3):
+            if cy + 6 < y + body_h:
+                w_bar = main_w if i < 2 else main_w * 0.65
+                parts.append(f'<rect x="{main_x}" y="{cy}" width="{w_bar:.1f}" height="5" rx="1.5" fill="#cbd5e1"/>')
+                cy += 9
+        if buttons >= 1 and cy + 12 <= y + body_h:
+            parts.append(f'<rect x="{main_x}" y="{cy + 2}" width="48" height="11" rx="3" fill="#2563eb"/>')
+
+    if has_footer:
+        parts.append(f'<rect x="6" y="{H - footer_h - 4}" width="{W - 12}" height="{footer_h}" rx="2" fill="#cbd5e1"/>')
+
+    parts.append('</svg>')
+    return "".join(parts)
+
+
+def _stencil_svg_for(path: Path) -> Path | None:
+    meta = _read_meta(path)
+    layouts = meta.get("layouts") if isinstance(meta.get("layouts"), dict) else {}
+    if not layouts:
+        return None
+    svg_path = path.with_name(f"{path.stem}.stencil.svg")
+    meta_file = _meta_path(path)
+    try:
+        src_mtime = meta_file.stat().st_mtime if meta_file.is_file() else path.stat().st_mtime
+        if svg_path.is_file() and svg_path.stat().st_mtime >= src_mtime and svg_path.stat().st_size > 0:
+            return svg_path
+    except OSError:
+        pass
+    from distr.core.planning.layout_probe import sanitize_lines
+    lines: list[str] = []
+    for tier in sorted(layouts.keys(), key=lambda k: int(k) if str(k).isdigit() else 0, reverse=True):
+        cleaned = sanitize_lines(layouts.get(tier))
+        if cleaned:
+            lines = cleaned
+            break
+    if not lines:
+        return None
+    svg = _render_stencil_svg(lines)
+    tmp = svg_path.with_suffix(".tmp.svg")
+    tmp.write_text(svg, encoding="utf-8")
+    tmp.replace(svg_path)
+    return svg_path
+
+
+def interface_shot_file(workspace_id: int, screen_id: str, *, thumb: bool = False, phone: bool = False, stencil: bool = False) -> tuple[Path, str]:
     """One image already saved for this screen id. No directory walk past planning/."""
     if not _SCREEN.fullmatch(str(screen_id or "")):
         raise ValueError("Invalid page id.")
@@ -501,6 +620,16 @@ def interface_shot_file(workspace_id: int, screen_id: str, *, thumb: bool = Fals
     path = _find_saved(folder, screen_id, root_path)
     if path is None:
         raise LookupError("No screenshot for that page.")
+    if stencil:
+        svg_path = _stencil_svg_for(path)
+        if svg_path is not None:
+            return svg_path, "image/svg+xml"
+        raise LookupError("No stencil thumbnail for that page.")
+    if phone:
+        phone_path = path.with_name(f"{path.stem}.phone.png")
+        if phone_path.is_file():
+            return phone_path, "image/png"
+        raise LookupError("No phone screenshot for that page.")
     if thumb:
         return _thumbnail_for(path), "image/jpeg"
     return path, _IMAGE[path.suffix.lower()]
@@ -698,6 +827,17 @@ def _grab(url: str, dest: Path, allowed_hosts: set[str], storage_state: str | No
                 # Full-page PNG so Final render matches the full scrollable Stencil layout height.
                 page.screenshot(path=str(dest), type="png", full_page=True)
                 try:
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    page.wait_for_timeout(450)
+                    page.screenshot(path=str(dest.with_name(f"{dest.stem}.phone.png")), type="png", full_page=True)
+                except Exception:
+                    logger.debug("Interface shot: phone screenshot skipped", exc_info=True)
+                finally:
+                    try:
+                        page.set_viewport_size(dict(_SHOT_VIEWPORT))
+                    except Exception:
+                        pass
+                try:
                     from distr.core.planning.dom_cues import _JS_READ, _normalise
 
                     cue = _normalise(page.evaluate(_JS_READ))
@@ -893,14 +1033,26 @@ def interface_shot_stencil(workspace_id: int, screen_id: str) -> dict:
         else:
             first = f"{first} id={screen_id}"
         stencil_lines = [first, *stencil_lines[1:]]
+    phone_file = saved.with_name(f"{saved.stem}.phone.png")
+    landmarks = [
+        kind for kind in ("header", "nav", "sidebar", "main", "grid", "form", "footer")
+        if any(re.match(rf"^\s*{kind}\b", ln) for ln in stencil_lines[1:])
+    ]
+    fidelity = {
+        "nodes": max(0, len(stencil_lines) - 1),
+        "landmarks": landmarks,
+        "has_phone": phone_file.is_file(),
+    } if stencil_lines else {}
     return {
         "screen_id": screen_id,
         "image": _image_url(int(workspace_id), screen_id),
+        "phone_image": (_image_url(int(workspace_id), screen_id) + "?phone=1") if phone_file.is_file() else "",
         "captured_at": str(meta.get("captured_at") or ""),
         "url": str(meta.get("url") or ""),
         "has_stencil": bool(stencil_lines),
         "stencil_source": "\n".join(stencil_lines) + ("\n" if stencil_lines else ""),
         "layout": meta.get("layout") if isinstance(meta.get("layout"), dict) else {},
+        "fidelity": fidelity,
     }
 
 

@@ -11,7 +11,7 @@ const LIMIT = { source: 200000, nodes: 5000, depth: 32, expanded: 10000, label: 
 const containers = new Set('screen template slot content main nav sidebar header hero footer section stack row grid card form list item table menu tabs tab modal dialog alert toast draglist box'.split(' '));
 const leaves = 'field input textarea select dropdown option checkbox radio toggle slider date calendar button link column badge avatar image divider spacer chart progress text heading'.split(' ');
 const types = new Set([...containers, ...leaves]);
-const common = 'id label width height gap padding bind binding requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top right bottom left z fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep show at768 change spec'.split(' ');
+const common = 'id label width height gap padding bind binding requirement disabled w h grow span maxw minh ratio mar pad flow columns tracks rgap cgap wrap justify align self pos top right bottom left z fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep items show at768 change spec'.split(' ');
 const attributes = {
     screen: 'device uses route layer method layout vw ph bg note breakpoint', template: 'uses', slot: 'name', content: 'name',
     grid: 'columns', row: '', sidebar: '', header: '', hero: '', footer: '', section: '', input: 'type name value placeholder required min max step',
@@ -626,7 +626,7 @@ const PREVIEW_ROUTE_HASH = 'sha256-Rw4JOvKRX8OTjSnFYUTAK7NOPRcP3lf/c3nafkfNne8='
 //   at768="key:value;..." overrides a node at the screen breakpoint (key:- unsets it);
 //   show=desktop|mobile|auth|guest records when a node is visible.
 // Every value is checked against a strict grammar before it reaches CSS.
-const LAYOUT_ATTRS = 'w h grow span maxw minh ratio mar pad flow columns tracks gap rgap cgap wrap justify align self pos top right bottom left z fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep show at768 change spec'.split(' ');
+const LAYOUT_ATTRS = 'w h grow span maxw minh ratio mar pad flow columns tracks gap rgap cgap wrap justify align self pos top right bottom left z fill line radius shadow lines tw fs lh fw bold ta tone approx clip rep items show at768 change spec'.split(' ');
 const LAYOUT_BREAKPOINT = 768;
 const LAYOUT_FILLS = { none: 'transparent', white: '#ffffff', light: '#f1f3f7', mid: '#e0e4ec', dark: '#5c6574', accent: '#98a2b3', image: '#d9dee6' };
 const LAYOUT_BARS = { '': '#bcc3cf', muted: '#d5dae2', light: 'rgba(255,255,255,.8)', 'muted-light': 'rgba(255,255,255,.5)' };
@@ -657,6 +657,7 @@ function layoutValueError(key, value) {
         case 'top': case 'right': case 'bottom': case 'left': return lengthOK(value, { negative: true, percent: false }) ? '' : bad;
         case 'z': return /^-?\d{1,4}$/.test(value) && Number(value) >= -10 && Number(value) <= 9999 ? '' : bad;
         case 'spec': return typeof value === 'string' && value.length <= 600 && !/[\u0000-\u001f\u007f]/.test(value) ? '' : 'spec must be plain text of at most 600 characters.';
+        case 'items': return typeof value === 'string' && value.length <= 600 && !/[\u0000-\u001f\u007f]/.test(value) ? '' : 'items must be plain text of at most 600 characters.';
         case 'grow': return /^\d{1,2}(?:\.\d{1,2})?$/.test(value) ? '' : bad;
         case 'span': return /^(?:[1-9]|1[0-2])$/.test(value) ? '' : bad;
         case 'ratio': return /^\d{1,2}(?:\.\d{1,3})?$/.test(value) && Number(value) >= .05 && Number(value) <= 50 ? '' : bad;
@@ -730,14 +731,23 @@ function layoutDeclarations(node, props, parentFlow, leaf) {
     d.position = 'relative';
     d['min-width'] = '0';
     const pos = props.pos;
+    const semanticZ = (type, pos) => {
+        if (props.z !== undefined) return String(props.z);
+        if (type === 'dialog') return '50';
+        if (type === 'header' || type === 'nav') return pos === 'fixed' || pos === 'sticky' ? '40' : '20';
+        if (type === 'footer') return pos === 'fixed' || pos === 'sticky' ? '30' : '10';
+        if (pos === 'fixed') return '35';
+        if (pos === 'sticky') return '10';
+        return '1';
+    };
     if (pos === 'abs' || pos === 'fixed') {
         d.position = 'absolute';
         if (props.bottom !== undefined) d.bottom = `${props.bottom}px`;
         if (props.top !== undefined || props.bottom === undefined) d.top = `${props.top || 0}px`;
         if (props.right !== undefined) d.right = `${props.right}px`;
         if (props.left !== undefined || props.right === undefined) d.left = `${props.left || 0}px`;
-        if (props.z !== undefined) d['z-index'] = String(props.z);
-        if (props.w && props.w !== 'fill') d.width = lenCSS(props.w);
+        d['z-index'] = semanticZ(type, pos);
+        if (props.w && props.w !== 'fill') { d.width = lenCSS(props.w); d['max-width'] = '100%'; }
         else if (props.w === 'fill') d.width = '100%';
         if (props.h) d.height = lenCSS(props.h);
     } else {
@@ -745,7 +755,8 @@ function layoutDeclarations(node, props, parentFlow, leaf) {
             d.position = 'sticky';
             if (props.bottom !== undefined) d.bottom = `${props.bottom}px`;
             if (props.top !== undefined || props.bottom === undefined) d.top = `${props.top || 0}px`;
-            d['z-index'] = props.z !== undefined ? String(props.z) : '2';
+            d['z-index'] = semanticZ(type, pos);
+            if (!props.fill && (type === 'header' || type === 'nav' || type === 'footer')) d.background = '#ffffff';
         } else if (props.z !== undefined) {
             d['z-index'] = String(props.z);
         }
@@ -761,14 +772,26 @@ function layoutDeclarations(node, props, parentFlow, leaf) {
     if (props.maxw) d['max-width'] = lenCSS(props.maxw);
     if (props.minh) d['min-height'] = lenCSS(props.minh);
     if (props.clip === 'true') { d.overflow = 'hidden'; d['min-height'] = '0'; d['flex-shrink'] = '0'; }
-    if (props.ratio) d['aspect-ratio'] = props.ratio;
+    if (props.ratio) {
+        d['aspect-ratio'] = props.ratio;
+        if (!props.w) d.width = '100%';
+    }
     if (props.pad) d.padding = spaceCSS(props.pad);
-    if (props.fill) d.background = LAYOUT_FILLS[props.fill];
+    if (props.fill) d.background = (pos === 'abs' && props.bottom !== undefined && props.fill === 'light') ? 'rgba(241,243,247,0.88)' : LAYOUT_FILLS[props.fill];
     if (props.line) {
         const sides = { t: 'top', r: 'right', b: 'bottom', l: 'left' };
         for (const letter of props.line) d[`border-${sides[letter]}`] = '1px solid #cdd3de';
     }
-    if (props.radius) d['border-radius'] = `${props.radius}px`;
+    if (props.radius) {
+        d['border-radius'] = `${props.radius}px`;
+        if (!leaf && (props.shadow === 'true' || props.line)) {
+            d.overflow = 'hidden';
+            d.isolation = 'isolate';
+        }
+    }
+    if (!leaf && !pos && (type === 'card' || type === 'section' || type === 'main' || props.shadow === 'true')) {
+        d.isolation = 'isolate';
+    }
     if (props.shadow === 'true') d['box-shadow'] = '0 2px 8px rgba(24,34,48,.12)';
     if (!leaf) {
         if (flow === 'block') d.display = 'flow-root';
@@ -777,7 +800,7 @@ function layoutDeclarations(node, props, parentFlow, leaf) {
             d['grid-template-columns'] = props.tracks ? props.tracks.split(',').map(t => /^\d+(?:\.\d+)?$/.test(t) ? `${t}px` : t === 'auto' ? 'auto' : t).map(t => /fr$/.test(t) ? `minmax(0,${t})` : t).join(' ') : `repeat(${props.columns || 2},minmax(0,1fr))`;
         } else {
             d.display = 'flex'; d['flex-direction'] = flow === 'col' ? 'column' : 'row';
-            if (props.wrap === 'true') d['flex-wrap'] = 'wrap';
+            if (props.wrap === 'true' && (flow === 'row' || props.h)) d['flex-wrap'] = 'wrap';
         }
         const rowGap = props.rgap ?? props.gap, colGap = props.cgap ?? props.gap;
         if (flow !== 'block') {
@@ -808,7 +831,8 @@ function leafInner(node, props, surface = '', parentFlow = '') {
         ? (props.tone === 'muted' ? 'rgba(255,255,255,.72)' : '#ffffff')
         : (props.tone === 'muted' ? '#64748b' : type === 'link' ? '#2563eb' : '#1e293b');
     const label = shown(node);
-    if (['text', 'heading', 'link'].includes(type)) {
+    const linkLooksLikeButton = type === 'link' && Boolean(props.fill || props.line || (props.radius && props.pad));
+    if (['text', 'heading', 'link'].includes(type) && !linkLooksLikeButton) {
         if (label) {
             const align = props.ta ? `text-align:${props.ta};` : '';
             const deco = type === 'link' ? 'text-decoration:underline;text-underline-offset:2px;' : '';
@@ -824,17 +848,20 @@ function leafInner(node, props, surface = '', parentFlow = '') {
         const rule = `repeating-linear-gradient(to bottom,transparent 0,transparent ${gap}px,${color} ${gap}px,${color} ${gap + ink}px,transparent ${gap + ink}px,transparent ${lh}px)`;
         return { style: props.h ? 'display:flex;align-items:center;' : '', inner: `<i style="display:block;flex:none;width:${width};height:${lines * lh}px;background:${rule};border-radius:2px;${auto}"></i>` };
     }
-    if (type === 'button') {
-        const btnFill = props.fill ? '' : (node.attrs.variant === 'primary' ? 'background:#2563eb;border:1px solid #2563eb;' : 'background:#fff;border:1px solid #cdd3de;');
-        const btnInk = (props.fill === 'dark' || props.fill === 'accent' || (!props.fill && node.attrs.variant === 'primary')) ? '#ffffff' : '#1e293b';
+    if (type === 'button' || linkLooksLikeButton) {
+        const isPrimary = !props.fill && node.attrs.variant === 'primary';
+        const btnFill = props.fill
+            ? (props.line ? '' : 'border:1px solid rgba(15,23,42,.12);')
+            : (isPrimary ? 'background:#2563eb;border:1px solid #2563eb;' : 'background:#ffffff;border:1px solid #cbd5e1;');
+        const btnInk = (props.fill === 'dark' || props.fill === 'accent' || isPrimary) ? '#ffffff' : '#0f172a';
         if (label) {
             return {
-                style: `display:flex!important;align-items:center;justify-content:center;padding:6px 14px;${btnFill}border-radius:${props.radius ? props.radius : 6}px;`,
-                inner: `<span style="font-size:${Math.min(fs, 16)}px;line-height:1.25;font-weight:${Math.max(Number(fw), 500)};color:${btnInk};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(label)}</span>`,
+                style: `display:inline-flex!important;align-items:center;justify-content:center;padding:6px 14px;${btnFill}border-radius:${props.radius ? props.radius : 6}px;box-shadow:0 1px 2px rgba(15,23,42,.06);`,
+                inner: `<span style="font-size:${Math.min(fs, 15)}px;line-height:1.25;font-weight:${Math.max(Number(fw), 600)};color:${btnInk};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(label)}</span>`,
             };
         }
         const tw = props.tw || 50;
-        return { style: `display:flex!important;align-items:center;justify-content:center;${props.fill ? '' : 'background:#fff;border:1px solid #cdd3de;'}border-radius:${props.radius ? props.radius : 6}px;`,
+        return { style: `display:inline-flex!important;align-items:center;justify-content:center;${btnFill}border-radius:${props.radius ? props.radius : 6}px;`,
             inner: `<i style="display:block;width:${tw}%;height:${bar}px;border-radius:2px;background:${props.fill === 'dark' || props.fill === 'accent' ? LAYOUT_BARS.light : LAYOUT_BARS['']}"></i>` };
     }
     if (['input', 'textarea', 'select'].includes(type)) {
@@ -946,6 +973,36 @@ function layoutRender(page, { responsive, prefix, themed = false, standalone = f
         const one = `<${tag}${attrs}>${badges}${content}${kids}</${tag}>`;
         if (copies === 1) return one;
         // Repeated items share one rule set; each copy is its own element.
+        const itemLabels = base.items ? base.items.split('|').map(s => s.trim()).filter(Boolean) : [];
+        if (itemLabels.length > 1) {
+            const findPrimaryLabel = (n, allowImage = false) => {
+                if ((allowImage || n.type !== 'image') && shown(n)) return shown(n);
+                for (const c of n.children || []) {
+                    const found = findPrimaryLabel(c, allowImage);
+                    if (found) return found;
+                }
+                return '';
+            };
+            const firstLabel = label || findPrimaryLabel(node, false) || findPrimaryLabel(node, true);
+            if (firstLabel) {
+                const escapedFirst = esc(firstLabel);
+                const out = [];
+                for (let i = 0; i < copies; i++) {
+                    const next = itemLabels[i];
+                    if (!next || next === firstLabel) {
+                        out.push(one);
+                    } else {
+                        const escapedNext = esc(next);
+                        out.push(
+                            one
+                                .replaceAll(`>${escapedFirst}<`, `>${escapedNext}<`)
+                                .replaceAll(`data-label="${escapedFirst}"`, `data-label="${escapedNext}"`)
+                        );
+                    }
+                }
+                return out.join('');
+            }
+        }
         return one.repeat(copies);
     }
     const root = walk(page, 'block', true);

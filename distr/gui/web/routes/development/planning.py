@@ -306,10 +306,10 @@ def register_routes(router, templates):
         return await _plan_call(interface_shot_stencil, workspace_id, screen_id)
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{screen_id}")
-    async def plan_interface_shot_file(workspace_id: int, screen_id: str, thumb: bool = False):
+    async def plan_interface_shot_file(workspace_id: int, screen_id: str, thumb: bool = False, phone: bool = False, stencil: bool = False):
         from distr.core.planning.iface_shots import interface_shot_file
         try:
-            path, media = await asyncio.to_thread(interface_shot_file, workspace_id, screen_id, thumb=thumb)
+            path, media = await asyncio.to_thread(interface_shot_file, workspace_id, screen_id, thumb=thumb, phone=phone, stencil=stencil)
         except LookupError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=404)
         except ValueError as exc:

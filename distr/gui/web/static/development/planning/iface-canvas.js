@@ -39,12 +39,19 @@ export function createIfaceCanvas(opts) {
             <button type="button" class="erd-dock-button" data-iface="zoom-in" aria-label="Zoom in" title="Zoom in">${icon('M8 3.5v9M3.5 8h9')}</button>
             <span class="erd-dock-divider" aria-hidden="true"></span>
             <button type="button" class="erd-dock-button erd-dock-wide" data-iface="fit" aria-label="Fit to view" title="Fit to view"><span class="erd-dock-label erd-dock-label-keep">Fit</span></button>
+            <button type="button" class="erd-dock-button erd-dock-wide" data-iface="tidy" aria-label="Tidy layout" title="Reset dragged cards to organized bands">${icon('M2.5 3.5h4.5v4H2.5zM9 3.5h4.5v4H9zM2.5 9.5h4.5v4H2.5zM9 9.5h4.5v4H9z')}<span class="erd-dock-label erd-dock-label-keep">Tidy</span></button>
+        </div>
+        <div class="iface-minimap" aria-label="Sitemap minimap" title="Click or drag to pan">
+            <canvas width="180" height="112"></canvas>
         </div>
         <aside class="erd-panel iface-panel" aria-label="Page details" hidden></aside>
     </div>`;
     const $ = (s) => el.querySelector(s);
     const viewport = $('.erd-viewport'), stage = $('.erd-stage'), nodesEl = $('.iface-nodes'), lanesEl = $('.iface-lanes'), lines = $('.iface-lines'), panel = $('.iface-panel');
     const dock = $('.iface-dock');
+    const minimapWrap = $('.iface-minimap');
+    const minimapCanvas = minimapWrap?.querySelector('canvas');
+    let selectedEdge = null;
 
     // ---- nodes, lanes, edges ---------------------------------------------------------
     lanesEl.innerHTML = layout.lanes.map((l) => `<section class="iface-lane" data-lane="${esc(l.id)}" style="transform: translate(${l.x}px, ${l.y - 4}px); width: ${l.w}px; height: ${l.h}px"><h3>${esc(l.label)} <small>${l.count}</small></h3></section>`).join('');
@@ -84,16 +91,15 @@ export function createIfaceCanvas(opts) {
         const kind = part ? (n.kind === 'endpoint' ? 'Endpoint' : 'Part') : (SHAPE_KIND[n.shape] || 'Page');
         const access = n.access || 'public';
         const accessOpen = access === 'public';
-        const accessMark = `<span class="plan-sitemap-access" data-open="${accessOpen ? 'true' : 'false'}" title="${esc(accessOpen ? 'Open' : 'Needs a login')}">${accessOpen
-            ? '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.25" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>'
-            : '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.25" y="7" width="9.5" height="6.25" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5.1a2.5 2.5 0 0 1 5 0V7" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>'}</span>`;
+        // Only show a subtle padlock on login-protected pages; public pages need no mystery open circle.
+        const accessMark = accessOpen ? '' : `<span class="plan-sitemap-access" data-open="false" title="Needs a login"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.25" y="7" width="9.5" height="6.25" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5.1a2.5 2.5 0 0 1 5 0V7" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>`;
         const shotTitle = n.shot?.captured_at ? ` title="Captured ${esc(n.shot.captured_at)}"` : '';
         return `<div class="erd-table iface-node${part ? ' iface-part' : ''}${n.kind === 'endpoint' ? ' iface-endpoint' : ''}${n.quiet ? ' iface-node-quiet' : ''}${n.key === selectedKey ? ' selected' : ''}${n.pinned ? ' iface-pinned' : ''}" role="listitem" tabindex="${layout.large && n.key !== activeKey ? -1 : 0}" data-node="${esc(n.key)}" data-shape="${esc(n.shape)}" data-shape-source="${n.shapeSource}" data-lane="${esc(n.lane)}" data-kind="${esc(n.kind || '')}" data-screen-key="${esc(n.screenKey || '')}" data-access="${esc(access)}" data-outline="${n.screenId ? 'yes' : 'no'}" data-page-state="${esc(n.state || 'normal')}"
             aria-label="${esc(`${n.label}${n.method ? `, ${n.method}` : ''}${n.route ? `, ${n.route}` : ''}${n.note ? `. ${n.note}` : ''}. ${kind}${accessOpen ? ', open' : ', needs a login'}${n.screenId ? '' : ', no page outline yet'}. Enter opens.`)}"
             style="transform: translate(${n.x}px, ${n.y}px); width: ${n.w}px; height: ${n.h}px">
             <header class="erd-table-head iface-node-head"><span class="iface-glyph" title="${esc(kind)}${n.shapeSource === 'default' ? ' (default)' : ''}">${shapeGlyph(n.shape)}</span><strong title="${esc(n.label)}">${esc(n.label)}</strong>${accessMark}</header>
             ${endpoint ? '' : method}${thumb}${comment}<small class="iface-route" title="${esc(n.route)}">${endpoint ? `${method}<span class="iface-endpoint-path">${route}</span>` : route}</small>
-            ${opts.onConnect && n.screenId ? `<button type="button" class="iface-port" data-wire-source aria-label="Connect from ${esc(n.label)}" title="Drag to another card to connect"></button>` : ''}
+            ${opts.onConnect && n.screenId ? `<button type="button" class="iface-port" data-wire-source aria-label="Drag to link from ${esc(n.label)}" title="Drag to link to another page">+</button>` : ''}
         </div>`;
     }).join('');
     const byKeyEl = new Map([...nodesEl.querySelectorAll('[data-node]')].map((n) => [n.dataset.node, n]));
@@ -149,7 +155,7 @@ export function createIfaceCanvas(opts) {
         lines.setAttribute('width', String(layout.width + 40));
         lines.setAttribute('height', String(layout.height + 40));
         lines.innerHTML = `<defs><marker id="iface-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker></defs>` +
-            model.edges.map((e) => {
+            model.edges.map((e, idx) => {
                 const a = model.byKey.get(e.from), b = model.byKey.get(e.to);
                 if (!a || !b) return '';
                 let [x1, y1] = port(a, b.x + b.w / 2, b.y + b.h / 2);
@@ -164,7 +170,8 @@ export function createIfaceCanvas(opts) {
                 const d = e.kind === 'parent' || blocked
                     ? orthogonal(x1, y1, x2, y2, skip)
                     : curve(x1, y1, x2, y2, horizontal);
-                return `<g class="iface-edge${e.chrome ? ' iface-edge-chrome' : ''}" data-kind="${esc(e.kind)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-chrome="${e.chrome ? 'yes' : 'no'}"><path class="erd-line" d="${d}" marker-end="url(#iface-arrow)"/>${e.label ? `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}">${esc(e.label)}</text>` : ''}</g>`;
+                const isSelected = selectedEdge && selectedEdge.from === e.from && selectedEdge.to === e.to;
+                return `<g class="iface-edge${e.chrome ? ' iface-edge-chrome' : ''}${isSelected ? ' selected' : ''}" data-edge-index="${idx}" data-kind="${esc(e.kind)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-chrome="${e.chrome ? 'yes' : 'no'}"><path class="iface-edge-hit" d="${d}"/><path class="erd-line" d="${d}" marker-end="url(#iface-arrow)"/>${e.label ? `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}">${esc(e.label)}</text>` : ''}</g>`;
             }).join('');
         labelsPlaced = false;
         return [...lines.querySelectorAll('.iface-edge')];
@@ -208,6 +215,65 @@ export function createIfaceCanvas(opts) {
         labelsPlaced = true;
     }
 
+    // ---- minimap ------------------------------------------------------------------------
+    let minimapTransform = null;
+    function drawMinimap() {
+        if (!minimapCanvas || !view) return;
+        const ctx = minimapCanvas.getContext('2d');
+        if (!ctx) return;
+        const mw = minimapCanvas.width, mh = minimapCanvas.height;
+        ctx.clearRect(0, 0, mw, mh);
+        const b = contentBounds();
+        const pad = 16;
+        const worldW = Math.max(1, b.w + pad * 2), worldH = Math.max(1, b.h + pad * 2);
+        const scale = Math.min((mw - 8) / worldW, (mh - 8) / worldH);
+        const ox = (mw - worldW * scale) / 2 - (b.x - pad) * scale;
+        const oy = (mh - worldH * scale) / 2 - (b.y - pad) * scale;
+        minimapTransform = { scale, ox, oy };
+        const laneColors = { public: '#64748b', auth: '#a78bfa', app: '#38bdf8', backend: '#f59e0b', ajax: '#475569', guidance: '#334155' };
+        for (const n of model.nodes) {
+            const x = n.x * scale + ox, y = n.y * scale + oy;
+            const w = Math.max(3, n.w * scale), h = Math.max(2, n.h * scale);
+            ctx.fillStyle = n.key === selectedKey ? '#f97316' : (laneColors[n.lane] || '#64748b');
+            ctx.globalAlpha = n.key === selectedKey ? 1 : 0.72;
+            ctx.fillRect(x, y, w, h);
+        }
+        ctx.globalAlpha = 1;
+        const vw = viewport.clientWidth || 800, vh = viewport.clientHeight || 500;
+        const vx = (-view.x / view.zoom) * scale + ox;
+        const vy = (-view.y / view.zoom) * scale + oy;
+        const vrw = (vw / view.zoom) * scale;
+        const vrh = (vh / view.zoom) * scale;
+        ctx.strokeStyle = '#f97316';
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.14)';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(vx, vy, vrw, vrh);
+        ctx.strokeRect(vx, vy, vrw, vrh);
+    }
+    if (minimapCanvas) {
+        let miniDrag = false;
+        const panFromMini = (e) => {
+            if (!minimapTransform || !view) return;
+            const r = minimapCanvas.getBoundingClientRect();
+            const mx = (e.clientX - r.left) * (minimapCanvas.width / r.width);
+            const my = (e.clientY - r.top) * (minimapCanvas.height / r.height);
+            const wx = (mx - minimapTransform.ox) / minimapTransform.scale;
+            const wy = (my - minimapTransform.oy) / minimapTransform.scale;
+            const vw = viewport.clientWidth || 800, vh = viewport.clientHeight || 500;
+            panTo(vw / 2 - wx * view.zoom, vh / 2 - wy * view.zoom);
+        };
+        minimapCanvas.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            miniDrag = true;
+            minimapCanvas.setPointerCapture(e.pointerId);
+            panFromMini(e);
+        });
+        minimapCanvas.addEventListener('pointermove', (e) => { if (miniDrag) panFromMini(e); });
+        minimapCanvas.addEventListener('pointerup', () => { miniDrag = false; });
+        minimapCanvas.addEventListener('pointercancel', () => { miniDrag = false; });
+    }
+
     // ---- view ---------------------------------------------------------------------------
     function applyView() {
         stage.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
@@ -216,6 +282,7 @@ export function createIfaceCanvas(opts) {
         viewport.style.backgroundPosition = `${view.x % grid}px ${view.y % grid}px`;
         viewport.classList.toggle('iface-grid-quiet', view.zoom < 0.4);
         $('.erd-zoom').textContent = `${Math.round(view.zoom * 100)}%`;
+        drawMinimap();
         opts.onViewChange?.(view);
     }
     let fitted = null;
@@ -323,12 +390,82 @@ export function createIfaceCanvas(opts) {
     window.addEventListener('resize', onResize);
 
     // ---- selection + panel -----------------------------------------------------------
+    function selectEdge(edge) {
+        selectedEdge = edge || null;
+        if (selectedEdge) {
+            selectedKey = null;
+            byKeyEl.forEach((node) => node.classList.remove('selected'));
+            opts.onSelect?.(null);
+        }
+        lines.classList.toggle('has-selected-page', Boolean(selectedKey || selectedEdge));
+        edges.forEach((elEdge) => {
+            const match = Boolean(selectedEdge && elEdge.dataset.from === selectedEdge.from && elEdge.dataset.to === selectedEdge.to);
+            elEdge.classList.toggle('selected', match);
+            elEdge.classList.toggle('related', match || Boolean(selectedKey && (elEdge.dataset.from === selectedKey || elEdge.dataset.to === selectedKey)));
+        });
+        if (!selectedEdge) {
+            if (!selectedKey) { panel.hidden = true; panel.innerHTML = ''; }
+            drawMinimap();
+            return;
+        }
+        const fromNode = model.byKey.get(selectedEdge.from);
+        const toNode = model.byKey.get(selectedEdge.to);
+        const canEdit = Boolean(opts.onEdgeUpdate && fromNode?.screenId && toNode?.screenId);
+        const isCustom = Boolean(fromNode?.links && Object.prototype.hasOwnProperty.call(fromNode.links, toNode?.screenId || ''));
+        panel.hidden = false;
+        panel.dataset.mode = 'edge';
+        panel.innerHTML = `<button type="button" class="erd-callout-close iface-panel-close" aria-label="Close link details" title="Close (Esc)">${icon('M4.5 4.5l7 7M11.5 4.5l-7 7')}</button>
+            <div class="iface-edge-panel">
+                <span class="iface-panel-kicker">Connection</span>
+                <h4>${esc(fromNode?.label || selectedEdge.from)} &rarr; ${esc(toNode?.label || selectedEdge.to)}</h4>
+                <div class="iface-edge-jumps">
+                    ${fromNode ? `<button type="button" class="iface-chip-btn" data-edge-jump="${esc(fromNode.key)}">From: ${esc(fromNode.label)}</button>` : ''}
+                    ${toNode ? `<button type="button" class="iface-chip-btn" data-edge-jump="${esc(toNode.key)}">To: ${esc(toNode.label)}</button>` : ''}
+                </div>
+                ${canEdit ? `<form class="iface-edge-form" data-edge-form>
+                    <label>Transition label
+                        <input type="text" name="label" maxlength="80" placeholder="e.g. Submit form, Click Login" value="${esc(selectedEdge.label || '')}" autocomplete="off">
+                    </label>
+                    <div class="iface-edge-actions">
+                        <button type="submit" class="header-button primary">Save label</button>
+                        ${isCustom && opts.onEdgeDelete ? `<button type="button" class="header-button danger" data-edge-delete>Remove link</button>` : ''}
+                    </div>
+                    ${!isCustom ? `<p class="iface-edge-hint">Auto-detected from page routes. Saving a label adds an explicit flow annotation.</p>` : ''}
+                </form>` : `<p class="iface-edge-hint">Read-only route link.</p>`}
+            </div>`;
+        panel.querySelector('.iface-panel-close').onclick = () => selectEdge(null);
+        panel.querySelectorAll('[data-edge-jump]').forEach((btn) => {
+            btn.onclick = () => {
+                const k = btn.dataset.edgeJump;
+                select(k);
+                reveal(k, { readable: true });
+            };
+        });
+        panel.querySelector('[data-edge-form]')?.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const val = ev.currentTarget.elements.label.value.trim();
+            const submit = ev.currentTarget.querySelector('[type="submit"]');
+            if (submit) submit.disabled = true;
+            try { await opts.onEdgeUpdate?.(fromNode, toNode, val); }
+            finally { if (submit) submit.disabled = false; }
+        });
+        panel.querySelector('[data-edge-delete]')?.addEventListener('click', async (ev) => {
+            ev.currentTarget.disabled = true;
+            try { await opts.onEdgeDelete?.(fromNode, toNode); }
+            finally { ev.currentTarget.disabled = false; }
+        });
+        drawMinimap();
+    }
+
     function select(key, { focus = false } = {}) {
+        selectedEdge = null;
         selectedKey = key && model.byKey.has(key) ? key : null;
         byKeyEl.forEach((node, k) => node.classList.toggle('selected', k === selectedKey));
         lines.classList.toggle('has-selected-page', Boolean(selectedKey));
-        edges.forEach(edge => edge.classList.toggle('related',
-            edge.dataset.from === selectedKey || edge.dataset.to === selectedKey));
+        edges.forEach(edge => {
+            edge.classList.remove('selected');
+            edge.classList.toggle('related', edge.dataset.from === selectedKey || edge.dataset.to === selectedKey);
+        });
         const node = selectedKey ? model.byKey.get(selectedKey) : null;
         panel.hidden = !node;
         panel.dataset.mode = node ? 'edit' : '';
@@ -339,6 +476,7 @@ export function createIfaceCanvas(opts) {
             opts.onPanel?.(panel, node);
             if (focus) panel.querySelector('button:not(.iface-panel-close)')?.focus({ preventScroll: true });
         } else panel.innerHTML = '';
+        drawMinimap();
         opts.onSelect?.(node);
     }
     function reveal(key, { readable = false } = {}) {
@@ -395,6 +533,7 @@ export function createIfaceCanvas(opts) {
         }
         edges = drawEdges();
         markRelated();
+        drawMinimap();
     }
     function markRelated() {
         lines.classList.toggle('has-selected-page', Boolean(selectedKey));
@@ -413,6 +552,7 @@ export function createIfaceCanvas(opts) {
         for (const node of model.nodes) placeCard(node);
         edges = drawEdges();
         markRelated();
+        drawMinimap();
     }
 
     // ---- pointer: drag a card to move it, drag empty canvas to pan, click selects, double-click opens
@@ -452,12 +592,20 @@ export function createIfaceCanvas(opts) {
     viewport.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || !view) return;
         clearTimeout(clickTimer);
+        const edgeEl = e.target.closest('.iface-edge');
+        if (edgeEl && !e.target.closest('[data-node]')) {
+            e.stopPropagation();
+            const idx = Number(edgeEl.dataset.edgeIndex);
+            const edgeObj = Number.isInteger(idx) ? model.edges[idx] : null;
+            if (edgeObj) selectEdge(edgeObj);
+            return;
+        }
         const node = e.target.closest('[data-node]');
         const target = node ? model.byKey.get(node.dataset.node) : null;
         if (e.target.closest('[data-wire-source]') && target) {
             e.preventDefault();
             markWire(target.key);
-            wire = { id: e.pointerId, from: target };
+            wire = { id: e.pointerId, from: target, start: [e.clientX, e.clientY] };
             viewport.setPointerCapture(e.pointerId);
             return;
         }
@@ -473,7 +621,7 @@ export function createIfaceCanvas(opts) {
             const bounds = viewport.getBoundingClientRect();
             const x = (e.clientX - bounds.left - view.x) / view.zoom;
             const y = (e.clientY - bounds.top - view.y) / view.zoom;
-            draftWire.firstElementChild.setAttribute('d', curve(wire.from.x + wire.from.w, wire.from.y + 18, x, y));
+            draftWire.firstElementChild.setAttribute('d', curve(wire.from.x + wire.from.w, wire.from.y + wire.from.h / 2, x, y));
             return;
         }
         if (!gesture) return;
@@ -504,10 +652,20 @@ export function createIfaceCanvas(opts) {
     });
     const end = (event) => {
         if (wire?.id === event.pointerId) {
+            const activeWire = wire;
             const key = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-node]')?.dataset.node;
             wire = null;
-            if (key && key !== wireKey) connectTo(key);
-            else draftWire.firstElementChild.removeAttribute('d');
+            if (key && key !== wireKey) {
+                connectTo(key);
+            } else if (!key && activeWire.from && opts.onBranch && Math.hypot(event.clientX - activeWire.start[0], event.clientY - activeWire.start[1]) >= 36) {
+                const bounds = viewport.getBoundingClientRect();
+                const x = Math.round((event.clientX - bounds.left - view.x) / view.zoom);
+                const y = Math.round((event.clientY - bounds.top - view.y) / view.zoom);
+                markWire(null);
+                opts.onBranch(activeWire.from, { x, y });
+            } else {
+                draftWire.firstElementChild.removeAttribute('d');
+            }
             return;
         }
         const g = gesture;
@@ -593,8 +751,9 @@ export function createIfaceCanvas(opts) {
         else if (e.key === '0') { e.preventDefault(); fit(); }
     });
     el.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && selectedKey && !e.defaultPrevented) {
+        if (e.key === 'Escape' && (selectedKey || selectedEdge) && !e.defaultPrevented) {
             e.preventDefault();
+            if (selectedEdge) { selectEdge(null); return; }
             const key = selectedKey;
             select(null);
             byKeyEl.get(key)?.focus({ preventScroll: true });
@@ -611,6 +770,14 @@ export function createIfaceCanvas(opts) {
         'add-endpoint': () => opts.onAddEndpoint?.($('[data-iface="add-endpoint"]')),
         undo: () => opts.onUndo?.(), redo: () => opts.onRedo?.(),
         'zoom-in': () => zoomAt(1.2), 'zoom-out': () => zoomAt(1 / 1.2), 'reset-zoom': () => resetZoom(), fit: () => fit(),
+        tidy: () => {
+            for (const k of Object.keys(pins)) delete pins[k];
+            for (const n of model.nodes) { n.pinned = false; byKeyEl.get(n.key)?.classList.remove('iface-pinned'); }
+            relayoutPinned();
+            fit();
+            opts.onPin?.({});
+            opts.onTidy?.();
+        },
     };
     el.querySelectorAll('[data-iface]').forEach((b) => b.addEventListener('click', () => act[b.dataset.iface]?.()));
     const setHistory = (canUndo, canRedo) => { $('[data-iface="undo"]').disabled = !canUndo; $('[data-iface="redo"]').disabled = !canRedo; };

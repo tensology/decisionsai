@@ -1,5 +1,5 @@
-import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20261206-compare-v4';
-import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261206-compare-v4';
+import { parseWireframe, renderWireframe, explainWireframeDiagnostics } from './wireframe.js?v=20261207-stencil-v3';
+import { artboardWidthControls, bindArtboardWidth, mountPageDesigner, setLayoutArtboard, standalonePageHTML } from './page-designer.js?v=20261207-stencil-v3';
 import { endpointExample, HTTP_METHODS, openEndpointEditor, saveEndpointExample } from './endpoint-editor.js?v=20261125-canvas-workspace';
 import { createPlanPolling } from './polling.js';
 import { mountLibraryPanel } from './library-panel.js?v=20261205-plan1';
@@ -17,7 +17,7 @@ import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=2026111
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261113-rebuild-map15';
 import { buildIfaceModel, focusIfaceJourney, newScreenSource, SHAPE_KIND, LANES } from './iface-model.js?v=20261206-compare-v4';
-import { createIfaceCanvas } from './iface-canvas.js?v=20261206-compare-v4';
+import { createIfaceCanvas } from './iface-canvas.js?v=20261207-flow-v4';
 import { mountPagePicker } from './page-picker.js';
 import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261113-rebuild-map15';
 import { rememberedRoute, rememberRoute, routeStore } from './route-memory.js?v=20261102-verify';
@@ -655,7 +655,7 @@ export function createPlanConversation(host, root) {
         // outstanding pages, asks when a decision is open, and creates or reuses tickets on this project's board.
         const buildActions = document.createElement('span');
         buildActions.className = 'plan-header-actions';
-        buildActions.innerHTML = `<div class="plan-actions-wrap"><button type="button" class="header-button" id="plan-actions-toggle" aria-haspopup="menu" aria-expanded="false" title="Plan actions">Actions ▾</button><div class="plan-actions-dropdown hidden" id="plan-actions-dropdown" role="menu"><button type="button" role="menuitem" id="plan-rebuild-sitemap" title="Re-scan the project and rebuild the sitemap">Rebuild sitemap</button><button type="button" role="menuitem" id="plan-rescan-images" title="Recapture page preview screenshots">Rescan images</button><button type="button" role="menuitem" id="plan-build">Build tickets</button><button type="button" role="menuitem" id="plan-base-template" title="Edit global base template, brand colors, and input style">Base template</button><button type="button" role="menuitem" id="plan-fetch-sitemap" title="Extract sitemap and page pencils into project planning/ folder">Fetch sitemap</button><button type="button" role="menuitem" id="plan-import-tickets" title="Import Markdown tickets from project planning/tickets/ into Backlog">Import tickets</button><button type="button" role="menuitem" id="plan-clear-sitemap" title="Clear sitemap and page pencils in project planning/ folder">Clear sitemap</button></div></div>`;
+        buildActions.innerHTML = `<div class="plan-actions-wrap"><button type="button" class="header-button" id="plan-actions-toggle" aria-haspopup="menu" aria-expanded="false" title="Plan actions">Actions ▾</button><div class="plan-actions-dropdown hidden" id="plan-actions-dropdown" role="menu"><button type="button" role="menuitem" id="plan-rebuild-sitemap" title="Re-scan the project, wipe old shots, and rebuild the sitemap">Rebuild sitemap</button><button type="button" role="menuitem" id="plan-rescan-images" title="Recapture page preview screenshots">Rescan images</button><button type="button" role="menuitem" id="plan-base-template" title="Edit global base template, brand colors, and input style">Base template</button><button type="button" role="menuitem" id="plan-build">Build tickets</button><div class="plan-actions-divider" role="separator"></div><div class="plan-actions-section-label">Folder sync</div><button type="button" role="menuitem" id="plan-fetch-sitemap" title="Export sitemap and page stencils into project planning/ folder">Export to planning/</button><button type="button" role="menuitem" id="plan-import-tickets" title="Import Markdown tickets from project planning/tickets/ into Backlog">Import tickets</button><button type="button" role="menuitem" id="plan-clear-sitemap" title="Clear sitemap and page stencils in project planning/ folder">Clear planning/</button></div></div>`;
         buildActions.querySelector('#plan-rebuild-sitemap')?.addEventListener('click', () => { closePlanMenu(); rebuildSitemap(session); });
         buildActions.querySelector('#plan-rescan-images')?.addEventListener('click', () => { closePlanMenu(); rescanImages(session); });
         buildActions.querySelector('#plan-fetch-sitemap')?.addEventListener('click', async (event) => {
@@ -1706,8 +1706,8 @@ export function createPlanConversation(host, root) {
                 if (page) {
                     const toolbar = document.createElement('div');
                     toolbar.className = 'plan-preview-toolbar plan-page-toolbar';
-                    const activeLayer = layer === 'design' ? 'design' : 'compare';
-                    const refreshIcon = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.8v2.7h-2.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+                    const activeLayer = layer === 'design' ? 'design' : layer === 'frac' ? 'frac' : 'compare';
+                    const pageFracCount = fracMatchesForPage(session, page.attrs?.route, page.label).length;
                     const leftGroup = document.createElement('div');
                     leftGroup.className = 'plan-toolbar-left';
                     if (openId) {
@@ -1729,6 +1729,7 @@ export function createPlanConversation(host, root) {
                     rightGroup.innerHTML = `<div class="plan-page-layers plan-segmented" role="tablist" aria-label="Page view">
                         <button type="button" data-layer="compare" aria-pressed="${activeLayer === 'compare'}">Compare</button>
                         <button type="button" data-layer="design" aria-pressed="${activeLayer === 'design'}">Edit</button>
+                        <button type="button" data-layer="frac" aria-pressed="${activeLayer === 'frac'}">FRAC${pageFracCount ? ` (${pageFracCount})` : ''}</button>
                     </div>${activeLayer === 'compare' ? artboardWidthControls() : ''}`;
                     toolbar.append(leftGroup, rightGroup);
                     panel.insertBefore(toolbar, preview);
@@ -1802,6 +1803,102 @@ export function createPlanConversation(host, root) {
                     return [...lines.slice(0, start), ...nextLines, '', ...lines.slice(end)].join('\n').replace(/\n{3,}/g, '\n\n');
                 };
 
+                if (page && layer === 'frac') {
+                    if (ifaceTools) ifaceTools.remove();
+                    const frac = fracItemFor(session);
+                    const parsedFrac = parseFracSections(frac?.content || '');
+                    const matches = fracMatchesForPage(session, page.attrs?.route, page.label);
+                    const nextNum = (parsedFrac.sections.reduce((max, s) => Math.max(max, s.num), 0) || 0) + 1;
+                    preview.innerHTML = `<div class="plan-page-frac">
+                        <header class="plan-page-frac-head">
+                            <div>
+                                <h3>${esc(page.label || 'Page')} · FRAC</h3>
+                                <p class="plan-empty-hint">${page.attrs?.route ? `Route <code>${esc(page.attrs.route)}</code> · ` : ''}${matches.length ? `${matches.length} linked requirement${matches.length === 1 ? '' : 's'}` : 'No linked FRAC requirements yet'}</p>
+                            </div>
+                            <div class="plan-page-frac-actions">
+                                <button type="button" class="header-button" data-open-full-frac>Open full FRAC</button>
+                                <button type="button" class="header-button primary" data-add-page-frac>+ Add requirement</button>
+                            </div>
+                        </header>
+                        <div class="plan-page-frac-list">
+                            ${matches.length ? matches.map((sec, idx) => `<section class="plan-frac-card" data-frac-idx="${idx}">
+                                <div class="plan-frac-card-head"><strong>${esc(sec.id)} · ${esc(sec.title)}</strong></div>
+                                <textarea class="plan-frac-editor" rows="9" spellcheck="false">${esc(sec.block)}</textarea>
+                                <div class="plan-frac-card-foot">
+                                    <span class="plan-frac-status" role="status"></span>
+                                    <button type="button" class="header-button primary" data-save-frac="${idx}" disabled>Save requirement</button>
+                                </div>
+                            </section>`).join('') : `<div class="plan-frac-empty">
+                                <p>No Feature Requirements &amp; Acceptance Criteria linked to <strong>${esc(page.label || page.attrs?.route || 'this page')}</strong> yet.</p>
+                                <p class="plan-empty-hint">Click <strong>+ Add requirement</strong> to scaffold acceptance criteria for this page right inside FRAC.</p>
+                            </div>`}
+                        </div>
+                    </div>`;
+                    preview.querySelector('[data-open-full-frac]')?.addEventListener('click', () => {
+                        if (frac) { session.tab = 'requirements'; session.selection.requirements = frac.id; }
+                        planBar()?.querySelector('[data-plan-tab="requirements"]')?.click();
+                    });
+                    const saveFracContent = async (nextContent) => {
+                        if (!frac) {
+                            await api(path(session, '/items'), {
+                                method: 'POST',
+                                body: { item_type: 'frac', title: 'FRAC', content: nextContent, content_format: 'markdown' },
+                            });
+                        } else {
+                            await api(`/workflows/studio/plan-items/${encodeURIComponent(frac.id)}`, {
+                                method: 'PATCH',
+                                body: { content: nextContent, expected_revision: revisionOf(frac) },
+                            });
+                        }
+                        await reload(session);
+                        renderArtifacts(session);
+                    };
+                    preview.querySelector('[data-add-page-frac]')?.addEventListener('click', async (ev) => {
+                        const btn = ev.currentTarget;
+                        btn.disabled = true;
+                        btn.textContent = 'Adding…';
+                        try {
+                            const draftBlock = scaffoldPageFrac(nextNum, page.label, page.attrs?.route, page);
+                            const base = String(frac?.content || '').trimEnd();
+                            const nextContent = base ? `${base}\n\n${draftBlock}\n` : `# Functional requirements and acceptance criteria\n\n${draftBlock}\n`;
+                            await saveFracContent(nextContent);
+                            host.toast?.(`Added FR-${String(nextNum).padStart(3, '0')} to FRAC.`, 'success');
+                        } catch (err) {
+                            session.error = err?.message || 'Could not add requirement to FRAC.';
+                            session.errorSource = 'frac';
+                            controls(session);
+                        } finally {
+                            if (btn.isConnected) { btn.disabled = false; btn.textContent = '+ Add requirement'; }
+                        }
+                    });
+                    preview.querySelectorAll('.plan-frac-card').forEach((card) => {
+                        const idx = Number(card.dataset.fracIdx);
+                        const sec = matches[idx];
+                        const area = card.querySelector('textarea');
+                        const saveBtn = card.querySelector('[data-save-frac]');
+                        const statusEl = card.querySelector('.plan-frac-status');
+                        area.addEventListener('input', () => {
+                            saveBtn.disabled = area.value.trimEnd() === sec.block.trimEnd();
+                            statusEl.textContent = saveBtn.disabled ? '' : 'Unsaved';
+                        });
+                        saveBtn.addEventListener('click', async () => {
+                            if (saveBtn.disabled || !frac) return;
+                            saveBtn.disabled = true;
+                            statusEl.textContent = 'Saving…';
+                            try {
+                                const full = String(frac.content || '');
+                                const updated = full.replace(sec.block, area.value.trimEnd());
+                                await saveFracContent(updated);
+                                host.toast?.(`Saved ${sec.id}.`, 'success');
+                            } catch (err) {
+                                statusEl.textContent = err?.message || 'Save failed.';
+                                saveBtn.disabled = false;
+                            }
+                        });
+                    });
+                    return;
+                }
+
                 if (page && layer !== 'design') {
                     if (ifaceTools) ifaceTools.remove();
                     const loadingStencil = Boolean(screenKey && (session.probedStencilLoading?.[screenKey] || !probed));
@@ -1813,6 +1910,8 @@ export function createPlanConversation(host, root) {
                     const stencilBase = session.workspace.stencil_base;
                     const result = !loadingStencil ? renderWireframe(stencilSource, item.title, stencilPage?.id, previewAssets, { interactive: true, stencilBase }) : null;
                     const shotUrl = probed?.image || '';
+                    const phoneShotUrl = probed?.phone_image || '';
+                    const hasThemedPreview = Boolean(!shotUrl && !loadingStencil && result && stencilBase);
                     const stencilTag = loadingStencil ? 'Probing live layout…' : (useProbed ? 'Live layout stencil' : (page.attrs?.layout === 'v2' ? 'Saved layout stencil' : 'Static outline'));
                     const capturedNote = probed?.captured_at ? `Captured ${new Date(probed.captured_at).toLocaleString()}` : '';
                     const refreshIcon = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.8v2.7h-2.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -1821,29 +1920,50 @@ export function createPlanConversation(host, root) {
                         : isDynamicRoute
                             ? `<p>Dynamic route (<code>${esc(page.attrs.route)}</code>) cannot be captured automatically.</p><p class="plan-empty-hint">Concrete URLs (like <code>/login</code> or <code>/shop/basket</code>) capture automatically.</p>`
                             : '<p>No final render captured for this page yet.</p><p class="plan-empty-hint">Click Refresh capture while the app or production site is reachable.</p>';
+                    const rawLines = useProbed ? String(probed?.stencil_source || '').split('\n').filter(Boolean).slice(1) : [];
+                    const fidelity = probed?.fidelity || (rawLines.length ? {
+                        nodes: rawLines.length,
+                        landmarks: ['header', 'nav', 'sidebar', 'main', 'grid', 'form', 'footer']
+                            .filter((k) => rawLines.some((ln) => new RegExp(`^\\s*${k}\\b`).test(ln))),
+                        has_phone: Boolean(phoneShotUrl || probed?.layout?.phone),
+                    } : null);
+                    const fidelityCount = Number(fidelity?.nodes || 0);
+                    const fidelityRegions = Array.isArray(fidelity?.landmarks) ? fidelity.landmarks : [];
+                    const fidelityPillText = fidelityCount > 0
+                        ? `${fidelityCount} nodes${fidelityRegions.length ? ` · ${fidelityRegions.length} regions` : ''}${fidelity?.has_phone ? ' · +Phone' : ''}`
+                        : '';
+                    const fidelitySummary = fidelityCount > 0
+                        ? `${fidelityCount} probed layout nodes${fidelityRegions.length ? ` (${fidelityRegions.join(', ')})` : ''}${probed?.layout?.ph ? ` · ${probed.layout.vw || 1440}x${probed.layout.ph}px` : ''}`
+                        : '';
+                    const fidelityTier = fidelityCount >= 30 && fidelityRegions.length >= 2 ? 'good' : (fidelityCount >= 10 ? 'mid' : 'low');
                     preview.innerHTML = `<div class="plan-page-compare">
                         <section class="plan-compare-pane" aria-label="Stencil layout">
                             <header class="plan-compare-head">
                                 <strong>Stencil layout</strong>
-                                <span class="plan-compare-badge${useProbed || page.attrs?.layout === 'v2' ? ' is-live' : ''}">${esc(stencilTag)}</span>
+                                <div class="plan-compare-head-right">
+                                    <span class="plan-compare-score" data-compare-score${fidelityPillText ? ` data-tier="${fidelityTier}" title="${esc(fidelitySummary)}"` : ' hidden'}>${esc(fidelityPillText)}</span>
+                                    <span class="plan-compare-badge${useProbed || page.attrs?.layout === 'v2' ? ' is-live' : ''}"${fidelitySummary ? ` title="${esc(fidelitySummary)}"` : ''}>${esc(stencilTag)}</span>
+                                </div>
                             </header>
                             <div class="plan-artboard-scroll plan-compare-artboard">${loadingStencil ? '<div class="plan-compare-empty"><p>Probing live page layout…</p></div>' : ''}</div>
                         </section>
-                        <section class="plan-compare-pane" aria-label="Final render">
+                        <section class="plan-compare-pane" aria-label="${hasThemedPreview ? 'Themed preview' : 'Final render'}">
                             <header class="plan-compare-head">
-                                <strong>Final render</strong>
+                                <strong>${hasThemedPreview ? 'Themed preview' : 'Final render'}</strong>
                                 <div class="plan-compare-head-right">
-                                    <span class="plan-compare-meta">${esc(capturedNote || (probed?.url || page.attrs?.route || ''))}</span>
+                                    <span class="plan-compare-meta" data-compare-meta>${esc(capturedNote || (hasThemedPreview ? 'Base template preview' : (probed?.url || page.attrs?.route || '')))}</span>
                                     ${!isDynamicRoute ? `<button type="button" class="plan-refresh-capture plan-refresh-capture-compact" data-recapture-page title="Re-fetch live screenshot and layout stencil">${refreshIcon}<span>Refresh capture</span></button>` : ''}
                                 </div>
                             </header>
                             <div class="plan-compare-render">
                                 ${shotUrl ? `<img class="plan-compare-shot" src="${esc(shotUrl)}" alt="">` : ''}
-                                <div class="plan-compare-empty"${shotUrl ? ' hidden' : ''}>${emptyRenderCopy}</div>
+                                ${hasThemedPreview ? '<div class="plan-artboard-scroll plan-compare-artboard plan-compare-themed"></div>' : ''}
+                                <div class="plan-compare-empty"${(shotUrl || hasThemedPreview) ? ' hidden' : ''}>${emptyRenderCopy}</div>
                             </div>
                         </section>
                     </div>`;
                     const artboardScroll = preview.querySelector('.plan-compare-artboard');
+                    const themedScroll = preview.querySelector('.plan-compare-themed');
                     if (result && artboardScroll) {
                         const frame = document.createElement('iframe');
                         frame.title = `${page?.label || 'Page'} stencil`;
@@ -1852,10 +1972,39 @@ export function createPlanConversation(host, root) {
                         frame.srcdoc = result.html;
                         artboardScroll.append(frame);
                         setLayoutArtboard(artboardScroll, stencilPage || page);
-                        const widthControls = panel.querySelector('.plan-preview-toolbar .plan-design-viewport');
-                        if (widthControls) bindArtboardWidth(widthControls, artboardScroll, artboard);
+                    }
+                    if (hasThemedPreview && themedScroll) {
+                        const themedResult = renderWireframe(stencilSource, item.title, stencilPage?.id, previewAssets, { interactive: true, stencilBase, themed: true });
+                        const tFrame = document.createElement('iframe');
+                        tFrame.title = `${page?.label || 'Page'} themed preview`;
+                        tFrame.setAttribute('sandbox', 'allow-scripts');
+                        tFrame.referrerPolicy = 'no-referrer';
+                        tFrame.srcdoc = themedResult.html;
+                        themedScroll.append(tFrame);
+                        setLayoutArtboard(themedScroll, stencilPage || page);
                     }
                     const img = preview.querySelector('.plan-compare-shot');
+                    const metaEl = preview.querySelector('[data-compare-meta]');
+                    const syncRenderViewport = () => {
+                        const isPhone = artboard.width === 'phone';
+                        if (themedScroll) themedScroll.dataset.width = artboard.width;
+                        if (img) {
+                            img.classList.toggle('is-phone', isPhone && Boolean(phoneShotUrl));
+                            const nextSrc = (isPhone && phoneShotUrl) ? phoneShotUrl : shotUrl;
+                            if (nextSrc && img.getAttribute('src') !== nextSrc) img.src = nextSrc;
+                        }
+                        if (metaEl && shotUrl) {
+                            metaEl.textContent = (isPhone && !phoneShotUrl)
+                                ? `${capturedNote || 'Desktop capture'} · Desktop only (Refresh capture for Phone)`
+                                : (capturedNote || probed?.url || page.attrs?.route || '');
+                        }
+                    };
+                    const widthControls = panel.querySelector('.plan-preview-toolbar .plan-design-viewport');
+                    if (widthControls && artboardScroll) {
+                        bindArtboardWidth(widthControls, artboardScroll, artboard);
+                        widthControls.addEventListener('click', () => requestAnimationFrame(syncRenderViewport));
+                        syncRenderViewport();
+                    }
                     const emptyBox = preview.querySelector('.plan-compare-empty');
                     if (img && emptyBox) {
                         img.addEventListener('error', () => { img.remove(); emptyBox.hidden = false; });
@@ -2157,6 +2306,47 @@ export function createPlanConversation(host, root) {
                     if (session._docAnimPlaying?.gen === renderGen) session._docAnimPlaying = null;
                 });
             } else mountEditor();
+            if (item.item_type === 'frac' && session.tab === 'requirements') {
+                const parsedFrac = parseFracSections(item.content || '');
+                if (parsedFrac.sections.length) {
+                    const nav = document.createElement('div');
+                    nav.className = 'plan-frac-nav';
+                    nav.innerHTML = `<input type="search" placeholder="Filter FRAC…" aria-label="Filter FRAC requirements">${parsedFrac.sections.map((s) => `<button type="button" class="plan-frac-pill" data-frac-jump="${esc(s.id)}" title="${esc(s.title)}">${esc(s.id)}</button>`).join('')}`;
+                    panel.insertBefore(nav, preview);
+                    const filterInput = nav.querySelector('input');
+                    filterInput.addEventListener('input', () => {
+                        const q = filterInput.value.trim().toLowerCase();
+                        nav.querySelectorAll('[data-frac-jump]').forEach((btn) => {
+                            const hit = !q || btn.textContent.toLowerCase().includes(q) || (btn.title || '').toLowerCase().includes(q);
+                            btn.hidden = !hit;
+                        });
+                    });
+                    nav.querySelectorAll('[data-frac-jump]').forEach((btn) => {
+                        btn.addEventListener('click', () => {
+                            const id = btn.dataset.fracJump;
+                            const heading = [...preview.querySelectorAll('h1,h2,h3,h4')].find((h) => h.textContent.includes(id));
+                            heading?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        });
+                    });
+                }
+                // Make route chips inside FRAC clickable to jump straight to that stencil page.
+                const wireFracRouteLinks = () => {
+                    preview.querySelectorAll('code').forEach((el) => {
+                        const txt = el.textContent.trim();
+                        if (/^\/[A-Za-z0-9._:/-]*$/.test(txt) && !el.dataset.fracRouteWired) {
+                            el.dataset.fracRouteWired = '1';
+                            el.classList.add('plan-doc-route-link');
+                            el.title = `Open ${txt} in Interfaces`;
+                            el.addEventListener('click', (ev) => {
+                                ev.preventDefault();
+                                openRouteInInterfaces(session, txt);
+                            });
+                        }
+                    });
+                };
+                requestAnimationFrame(wireFracRouteLinks);
+                setTimeout(wireFracRouteLinks, 250);
+            }
         }
         parkIfaceActions(session, preview);
     }
@@ -2376,8 +2566,8 @@ export function createPlanConversation(host, root) {
         }
         renderArtifacts(session);
     }
-    function addPageDrawer(session, item, { label = '', route = '', endpoint = false, opener = document.activeElement } = {}) {
-        const title = endpoint ? 'Add endpoint' : (label ? 'Create page outline' : 'Add page');
+    function addPageDrawer(session, item, { label = '', route = '', endpoint = false, opener = document.activeElement, linkFrom = null, pinAt = null } = {}) {
+        const title = endpoint ? 'Add endpoint' : (linkFrom ? `Branch page from "${linkFrom.label}"` : (label ? 'Create page outline' : 'Add page'));
         const { drawer, close } = openDrawer({ title, opener, className: 'iface-add-drawer', html: `
             <form class="iface-add-form">
                 <label>${endpoint ? 'Endpoint name' : 'Page name'}<input name="label" required maxlength="80" value="${esc(label)}" autocomplete="off"></label>
@@ -2409,7 +2599,25 @@ export function createPlanConversation(host, root) {
                     ? `screen ${JSON.stringify(name)} id=${id} layer=ajax method=${form.elements.method.value} route=${JSON.stringify(route)}\n`
                     : newScreenSource({ label: name, route, id });
                 const added = `${body ? `${body}\n` : ''}${source}`;
-                const content = !sidecar.error && Object.keys(sidecar.nodes).length ? writeSidecar(added, 'wire', sidecar.nodes) : added;
+                let content = !sidecar.error && Object.keys(sidecar.nodes).length ? writeSidecar(added, 'wire', sidecar.nodes) : added;
+                if (linkFrom?.screenId) {
+                    const parsedNext = parseWireframe(content).screens || [];
+                    const srcScreen = parsedNext.find((s) => s.id === linkFrom.screenId || s.attrs?.id === linkFrom.screenId);
+                    if (srcScreen) {
+                        const links = { ...(linkFrom.links || {}), [id]: '' };
+                        const updated = updateNodeMeta(content, 'wire', {
+                            key: srcScreen.attrs?.id || srcScreen.id,
+                            line: srcScreen.line,
+                            label: srcScreen.label,
+                            patch: { links },
+                        });
+                        content = updated.content;
+                    }
+                }
+                if (pinAt && Number.isFinite(pinAt.x) && Number.isFinite(pinAt.y)) {
+                    session.ifaceLayout = { ...(session.ifaceLayout || {}), [id]: { x: pinAt.x, y: pinAt.y, pinned: true } };
+                    api(path(session, '/interface-layout'), { method: 'PUT', body: { nodes: session.ifaceLayout } }).catch(() => {});
+                }
                 if (!item) {
                     const created = await api(path(session, '/items'), { method: 'POST', body: { item_type: 'wireframe', title: 'Interfaces', content_format: 'wire', content } });
                     session.workspace.items = [...(session.workspace.items || []), created];
@@ -2451,6 +2659,90 @@ export function createPlanConversation(host, root) {
                 <strong>${esc(page.label)}</strong>${page.route ? `<small>${esc(page.route)}</small>` : ''}
             </button></li>`).join('')}</ul></div>`;
     }
+    function parseFracSections(content) {
+        const text = String(content || '');
+        const re = /^(#{1,4}\s+)(FR-(\d+))\b([^\n]*)$/gm;
+        const hits = [];
+        let m;
+        while ((m = re.exec(text)) !== null) {
+            hits.push({ index: m.index, prefix: m[1], id: m[2], num: Number(m[3]), title: m[4].trim().replace(/^[:\-\s]+/, '') });
+        }
+        const sections = hits.map((hit, i) => {
+            const end = i + 1 < hits.length ? hits[i + 1].index : text.length;
+            const block = text.slice(hit.index, end).trimEnd();
+            const routeMatch = /\bRoute\s+`?(\/[^\s`]+)`?/i.exec(block);
+            return { ...hit, end, block, route: routeMatch ? sitemapRouteKey(routeMatch[1]) : '' };
+        });
+        return {
+            preamble: hits.length ? text.slice(0, hits[0].index).trimEnd() : text.trimEnd(),
+            sections: sections.sort((a, b) => a.num - b.num),
+            rawSections: sections,
+        };
+    }
+
+    function fracItemFor(session) {
+        return (session?.workspace?.items || []).find((row) => row.item_type === 'frac') || null;
+    }
+
+    function fracMatchesForPage(session, route, label) {
+        const frac = fracItemFor(session);
+        if (!frac) return [];
+        const { sections } = parseFracSections(frac.content || '');
+        const normRoute = sitemapRouteKey(route || '');
+        const normLabel = String(label || '').trim().toLowerCase();
+        return sections.filter((s) => (normRoute && s.route === normRoute) || (normLabel && s.title.toLowerCase() === normLabel));
+    }
+
+    function scaffoldPageFrac(nextNum, label, route, page) {
+        const id = `FR-${String(nextNum).padStart(3, '0')}`;
+        const title = String(label || 'Page').trim() || 'Page';
+        const r = route || '/';
+        const fields = [];
+        const walk = (n) => {
+            if (!n) return;
+            if (['input', 'textarea', 'select'].includes(n.type) && (n.label || n.attrs?.label) && fields.length < 4) {
+                fields.push(n.label || n.attrs.label);
+            }
+            for (const c of n.children || []) walk(c);
+        };
+        walk(page);
+        const lines = [
+            `## ${id} ${title}`,
+            '',
+            `Route \`${r}\``,
+            '',
+            `- AC-${String(nextNum).padStart(3, '0')}.1: Given the intended actor and access rules, when \`${r}\` is opened, then the ${title} view loads cleanly without errors.`,
+        ];
+        if (fields.length) {
+            lines.push(`- AC-${String(nextNum).padStart(3, '0')}.2: Given valid input for ${fields.map(f => `\`${f}\``).join(', ')}, when the form is submitted, then the action succeeds and confirms the result.`);
+            lines.push(`- AC-${String(nextNum).padStart(3, '0')}.3: Given invalid or missing required fields, when submitted, then inline validation errors appear beside each invalid field.`);
+        } else {
+            lines.push(`- AC-${String(nextNum).padStart(3, '0')}.2: Given the primary user actions on ${title}, when triggered, then each action produces its expected state change and feedback.`);
+        }
+        return lines.join('\n');
+    }
+
+    function openRouteInInterfaces(session, route) {
+        const norm = sitemapRouteKey(route || '');
+        if (!norm) return false;
+        const flow = (session?.workspace?.items || []).find((row) => row.item_type === 'flows' && row.content_format === 'wire');
+        if (!flow) return false;
+        const parsed = parseWireframe(flow.content || '');
+        const screen = (parsed.screens || []).find((s) => sitemapRouteKey(s.attrs?.route || '') === norm);
+        if (!screen) return false;
+        session.tab = 'wireframes';
+        session.selection.wireframes = flow.id;
+        session.openPage ||= {};
+        session.openPage[flow.id] = screen.id;
+        session.openScreenKey ||= {};
+        session.openScreenKey[flow.id] = screen.attrs?.id || slugId(screen.label || norm);
+        session.pageLayers ||= {};
+        session.pageLayers[flow.id] = 'compare';
+        planBar()?.querySelector('[data-plan-tab="wireframes"]')?.click();
+        renderArtifacts(session);
+        return true;
+    }
+
     function ifacePanelHtml(node, model, fromPicker, hasOutlineItem) {
         const lane = LANES.find((l) => l.id === node.lane)?.label || 'Public';
         const row = (k, v) => (v ? `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>` : '');
@@ -2470,11 +2762,18 @@ export function createPlanConversation(host, root) {
             ${hasOutlineItem || fromPicker || node.kind === 'endpoint' || outgoing.size || incoming.size ? `<div class="erd-panel-actions iface-panel-actions">
                 ${outgoing.size || incoming.size ? '<button type="button" class="header-button" data-iface-journey>Focus journey</button>' : ''}
                 ${node.kind === 'endpoint' ? '<button type="button" class="header-button primary" data-iface-open>Open endpoint</button>' : ''}
-                ${hasOutlineItem && node.kind !== 'endpoint' ? (node.screenId ? '<button type="button" class="header-button primary" data-iface-open>Open page</button><button type="button" class="header-button" data-iface-node>Name, id, shape…</button>'
+                ${hasOutlineItem && node.kind !== 'endpoint' ? (node.screenId ? '<button type="button" class="header-button primary" data-iface-open>Open page</button><button type="button" class="header-button" data-iface-frac>FRAC</button><button type="button" class="header-button" data-iface-node>Name, id, shape…</button>'
                     : '<button type="button" class="header-button primary" data-iface-create>Create page outline</button>') : ''}
                 ${fromPicker ? '<button type="button" class="header-button" data-iface-results>Back to results</button>' : ''}
                 ${hasOutlineItem ? '<button type="button" class="header-button" data-iface-source>Source</button>' : ''}
             </div>` : ''}
+            ${hasOutlineItem && node.screenId ? `<form class="iface-link-picker" data-iface-link-form>
+                <select aria-label="Link to another page">
+                    <option value="">Link to page…</option>
+                    ${model.nodes.filter((other) => other.key !== node.key && other.screenId && other.kind !== 'endpoint').sort((a, b) => a.label.localeCompare(b.label)).map((other) => `<option value="${esc(other.key)}">${esc(other.label)}${other.route ? ` (${esc(other.route)})` : ''}</option>`).join('')}
+                </select>
+                <button type="submit" class="header-button" disabled>Link</button>
+            </form>` : ''}
             ${node.template ? `<dl class="iface-facts">${row('Template', node.template)}</dl>` : ''}
             ${ifaceLinks(model, 'Links both ways', [...outgoing].filter(key => incoming.has(key)))}
             ${ifaceLinks(model, 'Links to', [...outgoing].filter(key => !incoming.has(key)))}
@@ -2577,8 +2876,34 @@ export function createPlanConversation(host, root) {
                         const links = { ...from.links, [next.id]: from.links?.[next.id] || '' };
                         const updated = updateNodeMeta(next.content, 'wire', { ...screenNode(source), patch: { links } });
                         await applyPageSource(session, item, updated.content);
+                        host.toast?.(`Linked ${from.label} to ${to.label}.`, 'success');
                     } catch (error) { host.toast?.(error.message || 'Could not connect pages.', 'error'); }
                 },
+                onBranch: (from, pos) => addPageDrawer(session, item, { linkFrom: from, pinAt: pos }),
+                onEdgeUpdate: async (from, to, edgeLabel) => {
+                    try {
+                        const target = byScreen.get(to.screenId), source = byScreen.get(from.screenId);
+                        if (!target || !source || item.content !== content) throw new Error('The outline changed. Reopen the map before editing links.');
+                        const next = target.attrs.id ? { content, id: target.attrs.id } : ensureScreenId(content, target.line);
+                        const links = { ...from.links, [next.id]: edgeLabel };
+                        const updated = updateNodeMeta(next.content, 'wire', { ...screenNode(source), patch: { links } });
+                        await applyPageSource(session, item, updated.content);
+                        host.toast?.('Connection label saved.', 'success');
+                    } catch (error) { host.toast?.(error.message || 'Could not update connection.', 'error'); }
+                },
+                onEdgeDelete: async (from, to) => {
+                    try {
+                        const target = byScreen.get(to.screenId), source = byScreen.get(from.screenId);
+                        if (!target || !source || item.content !== content) throw new Error('The outline changed. Reopen the map before removing links.');
+                        const targetId = target.attrs.id || to.screenId;
+                        const links = { ...from.links };
+                        delete links[targetId];
+                        const updated = updateNodeMeta(content, 'wire', { ...screenNode(source), patch: { links } });
+                        await applyPageSource(session, item, updated.content);
+                        host.toast?.(`Removed link from ${from.label} to ${to.label}.`, 'success');
+                    } catch (error) { host.toast?.(error.message || 'Could not remove connection.', 'error'); }
+                },
+                onTidy: () => host.toast?.('Reset cards to organized bands.', 'success'),
                 onUndo: () => ifaceStep(session, item, 'undo'), onRedo: () => ifaceStep(session, item, 'redo'),
             }),
             onViewChange: (view) => { session.ifaceView[cameraKey] = view; },
@@ -2594,7 +2919,32 @@ export function createPlanConversation(host, root) {
                     renderArtifacts(session);
                 });
                 box.querySelector('[data-iface-results]')?.addEventListener('click', (e) => openPicker(e.currentTarget));
-                box.querySelector('[data-iface-open]')?.addEventListener('click', () => openIfacePage(session, item, node));
+                box.querySelector('[data-iface-open]')?.addEventListener('click', () => openIfacePage(session, item, node, 'compare'));
+                box.querySelector('[data-iface-frac]')?.addEventListener('click', () => openIfacePage(session, item, node, 'frac'));
+                const linkForm = box.querySelector('[data-iface-link-form]');
+                if (linkForm && item && node.screenId) {
+                    const sel = linkForm.querySelector('select');
+                    const btn = linkForm.querySelector('button[type="submit"]');
+                    sel.addEventListener('change', () => { btn.disabled = !sel.value; });
+                    linkForm.addEventListener('submit', async (ev) => {
+                        ev.preventDefault();
+                        const targetNode = model.byKey.get(sel.value);
+                        if (!targetNode || !targetNode.screenId) return;
+                        btn.disabled = true;
+                        try {
+                            const target = byScreen.get(targetNode.screenId), source = byScreen.get(node.screenId);
+                            if (!target || !source || item.content !== content) throw new Error('The outline changed. Reopen the map before linking.');
+                            const next = target.attrs.id ? { content, id: target.attrs.id } : ensureScreenId(content, target.line);
+                            const links = { ...node.links, [next.id]: node.links?.[next.id] || '' };
+                            const updated = updateNodeMeta(next.content, 'wire', { ...screenNode(source), patch: { links } });
+                            await applyPageSource(session, item, updated.content);
+                            host.toast?.(`Linked ${node.label} to ${targetNode.label}.`, 'success');
+                        } catch (error) {
+                            host.toast?.(error.message || 'Could not link pages.', 'error');
+                            btn.disabled = false;
+                        }
+                    });
+                }
                 box.querySelector('[data-iface-create]')?.addEventListener('click', (e) => addPageDrawer(session, item, { label: node.label, route: node.route, opener: e.currentTarget }));
                 box.querySelector('[data-iface-source]')?.addEventListener('click', () => panelSource.click());
                 box.querySelectorAll('[data-iface-follow]').forEach(button => button.addEventListener('click', () => {
