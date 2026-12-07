@@ -2499,3 +2499,11 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     background: rgba(34, 197, 94, 0.24) !important;
     color: #fff !important;
 }
+.iface-node .iface-shot-frame {
+    width: 100%;
+    height: 108px;
+    object-fit: cover;
+    object-position: center;
+    background: #0b1120;
+    border-radius: 4px;
+}

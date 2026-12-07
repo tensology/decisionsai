@@ -17,7 +17,7 @@ import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=2026111
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261113-rebuild-map15';
 import { buildIfaceModel, focusIfaceJourney, newScreenSource, SHAPE_KIND, LANES } from './iface-model.js?v=20261206-compare-v4';
-import { createIfaceCanvas } from './iface-canvas.js?v=20261207-flow-v4';
+import { createIfaceCanvas } from './iface-canvas.js?v=20261207-storyboard-thumbs';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js';
 import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261113-rebuild-map15';
@@ -4006,16 +4006,23 @@ export function createPlanConversation(host, root) {
                     if (!name) { skipped += 1; continue; }
                     const meta = shots[name];
                     const href = (meta && meta.thumb) || `${imageUrl(name)}?thumb=1`;
+                    const isShot = /^\/shot\//i.test(node.route || '') || /^shot_/i.test(node.screenId || name || '');
                     if (canvas.el.isConnected) {
                         canvas.setShot(node.key, {
+                            thumb: href,
                             image: href,
                             stencil: meta?.stencil || '',
                             captured_at: meta?.captured_at || '',
                             current: meta ? meta.current !== false : true,
                         });
                     }
-                    // Keep the miniature stencil preview on sitemap cards; only paint a stencil image, never a final render screenshot.
-                    if (meta?.stencil) {
+                    // Storyboard shot cards show their actual frame thumbnail; web sitemap cards show miniature stencils.
+                    if (isShot && href) {
+                        const card = cardFor(node, name);
+                        paintCardShot(card, href, meta?.captured_at || '');
+                        card?.querySelector('img.iface-shot')?.classList.add('iface-shot-frame');
+                        applied += 1;
+                    } else if (meta?.stencil) {
                         paintCardShot(cardFor(node, name), meta.stencil, meta?.captured_at || '');
                         applied += 1;
                     }
