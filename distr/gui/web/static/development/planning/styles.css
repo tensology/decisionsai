@@ -2489,3 +2489,13 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     cursor: pointer;
 }
 .plan-skill-chip button:hover { color: #fff; }
+.plan-send-build-btn {
+    border-color: rgba(34, 197, 94, 0.48) !important;
+    background: rgba(34, 197, 94, 0.14) !important;
+    color: #86efac !important;
+    font-weight: 600;
+}
+.plan-send-build-btn:hover:not(:disabled) {
+    background: rgba(34, 197, 94, 0.24) !important;
+    color: #fff !important;
+}

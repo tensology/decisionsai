@@ -1864,7 +1864,7 @@ export function createPlanConversation(host, root) {
                         <button type="button" data-layer="compare" aria-pressed="${activeLayer === 'compare'}">Compare</button>
                         <button type="button" data-layer="design" aria-pressed="${activeLayer === 'design'}">Edit</button>
                         <button type="button" data-layer="frac" aria-pressed="${activeLayer === 'frac'}">FRAC${pageFracCount ? ` (${pageFracCount})` : ''}</button>
-                    </div>${activeLayer === 'compare' ? artboardWidthControls() : ''}`;
+                    </div>${activeLayer === 'compare' ? artboardWidthControls() : ''}<button type="button" class="header-button plan-send-build-btn" data-page-send-build title="Create a Development ticket with this page's stencil, specs, and FRAC">Send to Build</button>`;
                     toolbar.append(leftGroup, rightGroup);
                     panel.insertBefore(toolbar, preview);
                     if (item.item_type === 'reviewed_stencil') {
@@ -1891,6 +1891,48 @@ export function createPlanConversation(host, root) {
                     toolbar.querySelector('[data-iface-back]')?.addEventListener('click', () => returnToMap());
                     toolbar.querySelectorAll('[data-layer]').forEach(button => {
                         button.onclick = () => { session.pageLayers[item.id] = button.dataset.layer; renderArtifacts(session); };
+                    });
+                    toolbar.querySelector('[data-page-send-build]')?.addEventListener('click', async (ev) => {
+                        const btn = ev.currentTarget;
+                        btn.disabled = true;
+                        const origText = btn.textContent;
+                        btn.textContent = 'Sending…';
+                        try {
+                            const route = page.attrs?.route || '';
+                            const label = page.label || route || 'Page';
+                            const fracs = fracMatchesForPage(session, route, label);
+                            const fracBlock = fracs.length
+                                ? `\n\n## Linked FRAC Requirements\n${fracs.map((f) => `- **${f.id}** ${f.title}`).join('\n')}`
+                                : '';
+                            const probed = screenKey ? session.probedStencils?.[screenKey] : null;
+                            const stencilText = (session.designerDrafts?.[item.id]?.source || probed?.stencil_source || '').trim();
+                            const changeLines = stencilText.split('\n').filter((ln) => /\b(change=(add|edit|remove)|spec=)/.test(ln));
+                            const changeBlock = changeLines.length
+                                ? `\n\n## Marked Stencil Changes & Agent Instructions\n\`\`\`wire\n${changeLines.slice(0, 40).join('\n')}\n\`\`\``
+                                : '';
+                            const stencilSnippet = stencilText
+                                ? `\n\n## Page Stencil\n\`\`\`wire\n${stencilText.slice(0, 4000)}\n\`\`\``
+                                : '';
+                            const description = `Route: ${route || '(unrouted)'}\nPage: ${label}\nGenerated from DecisionsAI Plan handoff.${changeBlock}${fracBlock}${stencilSnippet}`;
+                            const res = await api(path(session, '/build-sitemap-tickets'), {
+                                method: 'POST',
+                                body: { pages: [{ route, label, changeState: changeLines.some((l) => l.includes('change=add')) ? 'new' : 'updating', description }] },
+                            });
+                            const createdTicket = res?.created?.[0] || res?.skipped?.[0] || null;
+                            if (createdTicket?.id) {
+                                const msg = res?.created?.length
+                                    ? `Created Build ticket #${createdTicket.id}: ${createdTicket.title}`
+                                    : `Build ticket #${createdTicket.id} already exists on board.`;
+                                host.toast?.(msg, 'success');
+                            } else {
+                                host.toast?.('Sent page handoff to Build backlog.', 'success');
+                            }
+                        } catch (error) {
+                            host.toast?.(error?.message || 'Could not create Build ticket.', 'error');
+                        } finally {
+                            btn.disabled = false;
+                            btn.textContent = origText;
+                        }
                     });
                 }
 

@@ -701,6 +701,8 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
                 if response.get("questions") or not response["edits"]:
                     break
                 edits = [dict(edit) for edit in response["edits"]]
+                items_by_id = {int(it["id"]): it for it in (workspace.get("items") or []) if it.get("id") is not None}
+                edits = chat_tools.expand_stencil_patches(edits, items_by_id)
                 names = chat_tools.normalise_tools(edits)
                 edits, names, conflicts = chat_tools.split_dirty(edits, names, drafts)
                 try:

@@ -525,11 +525,13 @@ def register_routes(router, templates):
                             skipped.append({"id": existing.id, "title": existing.title, "route": route})
                             continue
                         prefix = "Build new page" if change_state == "new" else "Update page"
+                        custom_desc = str(page.get("description") or "").strip()
+                        default_desc = f"Change state: {change_state}\nRoute: {route}\nGenerated from Planning sitemap delta."
                         ticket = KanbanTicket(
                             lane_id=backlog.id,
                             linked_project_id=ws.project_id or board.default_project_id,
                             title=f"{prefix}: {label}"[:200],
-                            description=f"Change state: {change_state}\nRoute: {route}\nGenerated from Planning sitemap delta.",
+                            description=(custom_desc or default_desc)[:12000],
                             source_provider="plan_sitemap",
                             source_external_id=ext_id,
                         )
