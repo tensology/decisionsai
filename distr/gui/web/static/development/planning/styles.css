@@ -2692,91 +2692,76 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     line-height: 1.6;
 }
 
-/* Setup tab, Data action bar, and Documents scaffold button */
-.plan-setup-view {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-    max-width: 820px;
-    width: 100%;
-    padding: 20px 24px 32px;
+/* Setup form (matches native DecisionsAI form tokens & density) */
+.plan-setup-wrap {
+    padding: 16px 20px 24px;
     overflow-y: auto;
 }
-.plan-setup-section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-.plan-setup-section h4 {
-    margin: 0;
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--studio-muted);
-}
-.plan-setup-cards {
+.plan-setup-form {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 10px;
+    gap: 14px;
+    max-width: 680px;
+    padding: 16px;
+    border: 1px solid var(--studio-line-soft);
+    border-radius: 8px;
+    background: var(--studio-panel, rgba(15, 23, 42, 0.45));
 }
-.plan-setup-card {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 12px 14px;
-    border-radius: 10px;
-    border: 1px solid var(--studio-line);
-    background: rgba(15, 23, 42, 0.55);
-    color: var(--studio-text);
-    text-align: left;
-    cursor: pointer;
+.plan-setup-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
 }
-.plan-setup-card:hover { border-color: var(--studio-accent); }
-.plan-setup-card[aria-checked="true"] {
-    border-color: var(--studio-accent);
-    background: rgba(249, 115, 22, 0.14);
-    box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.35);
+@media (max-width: 640px) {
+    .plan-setup-grid { grid-template-columns: minmax(0, 1fr); }
 }
-.plan-setup-card strong { font-size: 13px; color: #fff; }
-.plan-setup-card span { font-size: 11px; line-height: 1.4; color: var(--studio-muted); }
-.plan-setup-seg {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-.plan-setup-seg button {
-    padding: 6px 12px;
-    border-radius: 7px;
-    border: 1px solid var(--studio-line);
-    background: rgba(15, 23, 42, 0.55);
+.plan-setup-form label {
+    display: grid;
+    gap: 5px;
+    align-content: start;
     color: var(--studio-muted);
     font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
+    font-weight: 500;
 }
-.plan-setup-seg button:hover { color: #fff; border-color: var(--studio-accent); }
-.plan-setup-seg button[aria-checked="true"] {
-    background: var(--studio-accent);
-    border-color: var(--studio-accent);
-    color: #0f172a;
-}
-.plan-setup-notes {
+.plan-setup-form select,
+.plan-setup-form textarea {
     width: 100%;
-    padding: 10px 12px;
-    border-radius: 8px;
     border: 1px solid var(--studio-line);
-    background: rgba(15, 23, 42, 0.65);
+    border-radius: 6px;
+    background: var(--studio-raised);
     color: var(--studio-text);
     font: inherit;
-    font-size: 12px;
+    font-size: 13px;
+}
+.plan-setup-form select {
+    height: 32px;
+    padding: 0 24px 0 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.plan-setup-form textarea {
+    padding: 8px 10px;
     line-height: 1.5;
     resize: vertical;
 }
+.plan-setup-form select:focus-visible,
+.plan-setup-form textarea:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: -1px;
+}
+.plan-setup-help {
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--studio-dim, var(--studio-muted));
+}
 .plan-setup-foot {
     display: flex;
-    gap: 8px;
+    justify-content: flex-end;
     align-items: center;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--studio-line-soft);
 }
 .plan-data-bar {
     display: flex;
