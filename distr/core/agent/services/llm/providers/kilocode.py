@@ -24,7 +24,7 @@ class KiloCodeLLMService(OpenAICompatibleLLMService):
     """KiloCode-based LLM service using Pipecat (OpenAI-compatible API)"""
 
     SERVICE_NAME = "KiloCodeLLMService"
-    DEFAULT_MODEL = "anthropic/claude-opus-4.5"
+    DEFAULT_MODEL = "anthropic/claude-sonnet-5.5"
 
     def __init__(self, api_key: str, model_name: str = None, **kwargs):
         if not OPENAI_AVAILABLE:

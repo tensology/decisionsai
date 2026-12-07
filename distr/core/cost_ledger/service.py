@@ -96,6 +96,9 @@ def record_usage(
     tokens_in: int | None = None,
     tokens_out: int | None = None,
     tokens_total: int | None = None,
+    cache_read_tokens: int | None = None,
+    cache_write_tokens: int | None = None,
+    reasoning_tokens: int | None = None,
     source: str = "workflow",
     deliverable_ref: str | None = None,
     step_id: int | None = None,
@@ -116,6 +119,26 @@ def record_usage(
     tin = int(tokens_in) if tokens_in is not None else None
     tout = int(tokens_out) if tokens_out is not None else None
     ttotal = int(tokens_total) if tokens_total is not None else None
+    usage_meta = metadata.get("usage") if isinstance(metadata, dict) and isinstance(metadata.get("usage"), dict) else {}
+    tcache_read = (
+        int(cache_read_tokens)
+        if cache_read_tokens is not None
+        else (int(usage_meta["cacheRead"]) if isinstance(usage_meta.get("cacheRead"), (int, float)) else None)
+    )
+    tcache_write = (
+        int(cache_write_tokens)
+        if cache_write_tokens is not None
+        else (int(usage_meta["cacheWrite"]) if isinstance(usage_meta.get("cacheWrite"), (int, float)) else None)
+    )
+    treasoning = (
+        int(reasoning_tokens)
+        if reasoning_tokens is not None
+        else (
+            int(usage_meta["reasoningOutput"])
+            if isinstance(usage_meta.get("reasoningOutput"), (int, float))
+            else (int(usage_meta["reasoning"]) if isinstance(usage_meta.get("reasoning"), (int, float)) else None)
+        )
+    )
     if ttotal is None and (tin is not None or tout is not None):
         ttotal = int(tin or 0) + int(tout or 0)
     if tin is None and tout is None and ttotal is not None:
@@ -161,6 +184,7 @@ def record_usage(
                     worker_id, provider, model,
                     started_at, ended_at, recorded_at, duration_seconds,
                     tokens_in, tokens_out, tokens_total,
+                    cache_read_tokens, cache_write_tokens, reasoning_tokens,
                     provider_cost_usd, resource_cost_usd, resource_notes,
                     source, deliverable_ref, step_id, metadata_json
                 ) VALUES (
@@ -168,6 +192,7 @@ def record_usage(
                     :worker_id, :provider, :model,
                     :started_at, :ended_at, :recorded_at, :duration_seconds,
                     :tokens_in, :tokens_out, :tokens_total,
+                    :cache_read_tokens, :cache_write_tokens, :reasoning_tokens,
                     :provider_cost_usd, :resource_cost_usd, :resource_notes,
                     :source, :deliverable_ref, :step_id, :metadata_json
                 )
@@ -188,6 +213,9 @@ def record_usage(
                 "tokens_in": tin,
                 "tokens_out": tout,
                 "tokens_total": ttotal,
+                "cache_read_tokens": tcache_read,
+                "cache_write_tokens": tcache_write,
+                "reasoning_tokens": treasoning,
                 "provider_cost_usd": provider_cost,
                 "resource_cost_usd": resource_cost,
                 "resource_notes": resource_notes or None,
@@ -471,3 +499,78 @@ def cost_rollups(
         "entry_count": len(rows),
         "total_cost_usd": round(sum(float(r.get("blended_cost_usd") or 0.0) for r in rows), 8),
     }
+
+
+def check_spend_cap(
+    cap_usd: float | None = None,
+    *,
+    run_id: int | None = None,
+    project_id: int | None = None,
+    bind=None,
+) -> dict[str, Any]:
+    """Check durable ledger spend against a USD cap. Fails closed on ledger errors."""
+    import os
+
+    resolved_cap = cap_usd
+    if resolved_cap is None:
+        raw_env = (os.environ.get("DECISIONS_MAX_SPEND_USD") or "").strip()
+        if raw_env:
+            try:
+                resolved_cap = float(raw_env)
+            except ValueError:
+                return {
+                    "allowed": False,
+                    "spent_usd": None,
+                    "cap_usd": None,
+                    "reason": f"Invalid DECISIONS_MAX_SPEND_USD value: {raw_env!r}",
+                }
+    if resolved_cap is None or float(resolved_cap) <= 0:
+        return {"allowed": True, "spent_usd": 0.0, "cap_usd": None, "reason": ""}
+
+    cap_val = float(resolved_cap)
+    try:
+        ensure_tables(bind=bind)
+        target = bind if bind is not None else engine
+        with target.connect() as conn:
+            if run_id is not None:
+                total = conn.execute(
+                    text(
+                        "SELECT COALESCE(SUM(provider_cost_usd + resource_cost_usd), 0.0) "
+                        "FROM cost_ledger_entries WHERE run_id = :run_id"
+                    ),
+                    {"run_id": int(run_id)},
+                ).scalar()
+            elif project_id is not None:
+                total = conn.execute(
+                    text(
+                        "SELECT COALESCE(SUM(provider_cost_usd + resource_cost_usd), 0.0) "
+                        "FROM cost_ledger_entries WHERE project_id = :project_id"
+                    ),
+                    {"project_id": int(project_id)},
+                ).scalar()
+            else:
+                today_label = _sast_date_label(_now())
+                rows = conn.execute(
+                    text("SELECT recorded_at, provider_cost_usd, resource_cost_usd FROM cost_ledger_entries")
+                ).mappings().all()
+                total = sum(
+                    float(r["provider_cost_usd"] or 0.0) + float(r["resource_cost_usd"] or 0.0)
+                    for r in rows
+                    if _sast_date_label(r["recorded_at"]) == today_label
+                )
+        spent = round(float(total or 0.0), 6)
+        if spent >= cap_val:
+            return {
+                "allowed": False,
+                "spent_usd": spent,
+                "cap_usd": cap_val,
+                "reason": f"Spend cap reached: ${spent:.4f} >= ${cap_val:.4f}",
+            }
+        return {"allowed": True, "spent_usd": spent, "cap_usd": cap_val, "reason": ""}
+    except Exception as exc:
+        return {
+            "allowed": False,
+            "spent_usd": None,
+            "cap_usd": cap_val,
+            "reason": f"Spend cap check failed closed: {exc}",
+        }

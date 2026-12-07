@@ -107,6 +107,8 @@ class PiRpcSession:
             os.path.expanduser("~/.local/bin/pi"),
             os.path.expanduser("~/bin/pi"),
             os.path.expanduser("~/.npm-global/bin/pi"),
+            "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/bin/pi",
+            "/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/bin/pi",
             "/usr/local/lib/node_modules/@mariozechner/pi-coding-agent/bin/pi",
         ]:
             if os.path.isfile(common) and os.access(common, os.X_OK):
@@ -170,7 +172,11 @@ class PiRpcSession:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 cwd=self.cwd,
-                env={**os.environ, "TERM": "dumb"},  # Prevent any TUI behavior
+                env={
+                    **os.environ,
+                    "TERM": "dumb",  # Prevent any TUI behavior
+                    "PI_CACHE_RETENTION": os.environ.get("PI_CACHE_RETENTION") or "long",
+                },
                 text=True,
                 encoding="utf-8",
                 errors="replace",

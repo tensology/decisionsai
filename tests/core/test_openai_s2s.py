@@ -50,7 +50,7 @@ def test_completions_twin_uses_globals_when_chat_s2s():
     )
     assert completions_model_for_chat("gpt-4o", "gpt-4o-mini") == "gpt-4o"
     # Global must not be Realtime
-    assert completions_model_for_chat("gpt-realtime-2.1", "gpt-realtime-2.1") == "gpt-4o"
+    assert completions_model_for_chat("gpt-realtime-2.1", "gpt-realtime-2.1") == "gpt-6.2-sol"
 
 
 def test_strip_realtime_from_settings_models():

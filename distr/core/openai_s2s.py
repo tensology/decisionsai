@@ -12,6 +12,7 @@ from typing import Any
 # GA conversation Realtime models (not translate, not transcription-only).
 OPENAI_S2S_MODEL_IDS = frozenset(
     {
+        "gpt-live-1.1",
         "gpt-realtime-2.1",
         "gpt-realtime-2.1-mini",
         "gpt-realtime-2",
@@ -80,7 +81,7 @@ def completions_model_for_chat(
     chat_model: str | None,
     global_conversational_model: str | None,
     *,
-    fallback: str = "gpt-4o",
+    fallback: str = "gpt-6.2-sol",
 ) -> str:
     """Model id safe for Chat Completions when chat may be S2S."""
     global_m = (global_conversational_model or "").strip()
@@ -88,7 +89,7 @@ def completions_model_for_chat(
     if is_openai_s2s_model(chat_m):
         if global_m and not is_openai_s2s_model(global_m):
             return global_m
-        return fallback if not is_openai_s2s_model(fallback) else "gpt-4o"
+        return fallback if not is_openai_s2s_model(fallback) else "gpt-6.2-sol"
     return chat_m or global_m or fallback
 
 

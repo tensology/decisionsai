@@ -40,9 +40,15 @@ def mcp_sdk_available() -> bool:
 class StreamableSdkSession:
     """Runs ``ClientSession`` over ``streamable_http_client`` in a dedicated event-loop thread."""
 
-    def __init__(self, url: str, headers: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+        protocol: str = "",
+    ) -> None:
         self._url = url
         self._headers = dict(headers or {})
+        self._protocol = (protocol or "").strip()
         self._loop = asyncio.new_event_loop()
         self._thread: threading.Thread | None = None
         self._stop_evt: asyncio.Event | None = None
@@ -86,7 +92,14 @@ class StreamableSdkSession:
                 read_stream = streams[0]
                 write_stream = streams[1]
                 async with ClientSession(read_stream, write_stream) as session:
-                    await session.initialize()
+                    if self._protocol != "2026-07-28":
+                        try:
+                            await session.initialize()
+                        except Exception as init_exc:
+                            if "method not found" in str(init_exc).lower() or "-32601" in str(init_exc):
+                                logger.info("MCP streamable server rejected initialize; continuing stateless")
+                            else:
+                                raise
                     self._session = session
                     self._ready.set()
                     await self._stop_evt.wait()

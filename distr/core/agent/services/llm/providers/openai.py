@@ -34,9 +34,9 @@ class OpenAILLMService(OpenAICompatibleLLMService):
     """
 
     SERVICE_NAME = "OpenAILLMService"
-    DEFAULT_MODEL = "gpt-4o"
+    DEFAULT_MODEL = "gpt-6.2-sol"
 
-    def __init__(self, api_key: str, model_name: str = "gpt-4o", system_prompt: str = None,
+    def __init__(self, api_key: str, model_name: str = "gpt-6.2-sol", system_prompt: str = None,
                  event_queue=None, is_listening=True, chat_manager=None, tts_service=None,
                  agent_name: str = "Heart", command_queue=None, confirmation_results_dict=None, **kwargs):
         if not OPENAI_AVAILABLE:

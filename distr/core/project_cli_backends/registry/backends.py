@@ -1447,7 +1447,7 @@ class CodexBackend(OneShotCliBackend):
     name = "Codex CLI"
     description = "OpenAI Codex CLI backend for project implementation tasks."
     executable_candidates = ["codex"]
-    command_args = ["exec", "--skip-git-repo-check"]
+    command_args = ["exec", "--skip-git-repo-check", "--trust"]
     structured_jsonl = True
     setup_instructions = (
         "Install and authenticate Codex CLI, then make sure the codex command is on PATH."
@@ -1624,6 +1624,12 @@ class CodexBackend(OneShotCliBackend):
         effort = (task.codex_reasoning_effort or "").strip()
         if effort:
             cmd += ["-c", f'model_reasoning_effort="{effort}"']
+        summary = (
+            task.codex_reasoning_summary
+            or str(task.adapter_options.get("reasoning_summary") or "")
+        ).strip().lower()
+        if summary in {"auto", "concise", "detailed", "none"}:
+            cmd += ["-c", f'model_reasoning_summary="{summary}"']
         tier = (task.codex_service_tier or "").strip()
         if tier:
             cmd += ["-c", f'service_tier="{tier}"']
@@ -1732,6 +1738,45 @@ class ClineBackend(OneShotCliBackend):
         if task.model and task.model not in ("auto", "default", ""):
             cmd += ["--model", task.model]
         return cmd + [task.instruction]
+
+
+class AntigravityBackend(OneShotCliBackend):
+    """Google Antigravity CLI (agy) headless backend."""
+
+    id = "antigravity"
+    name = "Antigravity CLI"
+    description = "Google Antigravity CLI (agy) headless backend with stream-json output."
+    executable_candidates = ["agy"]
+    command_args = ["--output-format", "stream-json"]
+    structured_jsonl = True
+    setup_instructions = (
+        "Install Google Antigravity CLI (agy) and sign in, then make sure the agy command is on PATH."
+    )
+
+    def _build_command(self, executable: str, task: ProjectTask) -> list[str]:
+        cmd = [executable] + self.command_args
+        if task.model and task.model not in ("auto", "default", ""):
+            cmd += ["--model", task.model]
+        return cmd + ["--print", task.instruction]
+
+
+class WarpAgentBackend(OneShotCliBackend):
+    """Warp Oz headless agent CLI backend."""
+
+    id = "warp"
+    name = "Warp Agent (Oz)"
+    description = "Warp Oz headless coding agent CLI with multi-model routing."
+    executable_candidates = ["oz"]
+    command_args = ["agent", "run"]
+    setup_instructions = (
+        "Install Warp's standalone Oz CLI (oz) and authenticate with WARP_API_KEY or oz login."
+    )
+
+    def _build_command(self, executable: str, task: ProjectTask) -> list[str]:
+        cmd = [executable] + self.command_args
+        if task.model and task.model not in ("auto", "default", ""):
+            cmd += ["--model", task.model]
+        return cmd + ["--prompt", task.instruction]
 
 
 

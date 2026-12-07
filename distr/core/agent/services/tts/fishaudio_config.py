@@ -8,6 +8,7 @@ DEFAULT_FISHAUDIO_AGENT = "Fish Audio"
 
 VALID_FISHAUDIO_TTS_MODELS = (
     "s2.1-pro-free",
+    "s3-pro",
     "s2.1-pro",
     "s2-pro",
     "s1",
@@ -15,9 +16,10 @@ VALID_FISHAUDIO_TTS_MODELS = (
 
 FISHAUDIO_TTS_MODEL_OPTIONS = [
     {"id": "s2.1-pro-free", "name": "s2.1-pro-free (default, fair-use)"},
+    {"id": "s3-pro", "name": "s3-pro (latest)"},
     {"id": "s2.1-pro", "name": "s2.1-pro"},
     {"id": "s2-pro", "name": "s2-pro"},
-    {"id": "s1", "name": "s1"},
+    {"id": "s1", "name": "s1 (deprecated, retires Dec 31, 2026)"},
 ]
 
 

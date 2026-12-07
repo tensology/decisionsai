@@ -24,7 +24,7 @@ class GroqLLMService(OpenAICompatibleLLMService):
     """Groq-based LLM service using Pipecat (OpenAI-compatible API)"""
 
     SERVICE_NAME = "GroqLLMService"
-    DEFAULT_MODEL = "llama-3.3-70b-versatile"
+    DEFAULT_MODEL = "qwen/qwen3.8-27b"
 
     def __init__(self, api_key: str, model_name: str = None, **kwargs):
         if not OPENAI_AVAILABLE:

@@ -44,7 +44,11 @@ def convert_tools_to_anthropic_format(tools: List) -> List[Dict[str, Any]]:
     for tool in tools:
         try:
             if hasattr(tool, 'args_schema') and tool.args_schema:
-                schema = tool.args_schema.schema()
+                schema = (
+                    tool.args_schema.model_json_schema()
+                    if hasattr(tool.args_schema, 'model_json_schema')
+                    else tool.args_schema.schema()
+                )
                 properties = schema.get('properties', {})
                 required = schema.get('required', [])
             else:
@@ -73,9 +77,9 @@ class AnthropicLLMService(BaseLLMService):
     """
 
     SERVICE_NAME = "AnthropicLLMService"
-    DEFAULT_MODEL = "claude-3-5-sonnet-20241022"
+    DEFAULT_MODEL = "claude-sonnet-5-5"
 
-    def __init__(self, api_key: str, model_name: str = "claude-3-5-sonnet-20241022",
+    def __init__(self, api_key: str, model_name: str = "claude-sonnet-5-5",
                  system_prompt: str = None, event_queue=None, is_listening=True,
                  chat_manager=None, tts_service=None, agent_name: str = "Heart",
                  command_queue=None, confirmation_results_dict=None, **kwargs):
@@ -187,13 +191,21 @@ class AnthropicLLMService(BaseLLMService):
                 if self._cancelled:
                     break
 
+                sys_text = system_message["content"] if isinstance(system_message, dict) else str(system_message or "")
+                cached_system = (
+                    [{"type": "text", "text": sys_text, "cache_control": {"type": "ephemeral"}}]
+                    if sys_text
+                    else ""
+                )
                 create_kwargs = dict(
                     model=self._model_name, max_tokens=4096,
-                    system=system_message["content"], messages=anthropic_messages,
+                    system=cached_system, messages=anthropic_messages,
                     stream=True,
                 )
                 if anthropic_tools:
-                    create_kwargs["tools"] = anthropic_tools
+                    cached_tools = [dict(t) for t in anthropic_tools]
+                    cached_tools[-1]["cache_control"] = {"type": "ephemeral"}
+                    create_kwargs["tools"] = cached_tools
 
                 logger.info("Anthropic round %d: %d messages, tools=%s",
                             round_num, len(anthropic_messages), bool(anthropic_tools))
@@ -435,7 +447,16 @@ class AnthropicLLMService(BaseLLMService):
             elif role == "user":
                 anthropic_messages.append({"role": "user", "content": content})
             elif role == "assistant":
-                anthropic_messages.append({"role": "assistant", "content": content or ""})
+                # Strip foreign/legacy thinking blocks so model switches never leak
+                # another model's reasoning trace as plain assistant text.
+                if isinstance(content, list):
+                    cleaned_blocks = [
+                        b for b in content
+                        if not (isinstance(b, dict) and b.get("type") in {"thinking", "redacted_thinking", "reasoning"})
+                    ]
+                    anthropic_messages.append({"role": "assistant", "content": cleaned_blocks or ""})
+                else:
+                    anthropic_messages.append({"role": "assistant", "content": content or ""})
             elif role == "tool":
                 anthropic_messages.append({
                     "role": "user",

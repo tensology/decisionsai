@@ -10,7 +10,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-PROTOCOL_VERSION = "2024-11-05"
+PROTOCOL_VERSION = "2025-06-18"
+STATELESS_PROTOCOL_VERSION = "2026-07-28"
 
 
 class MCPStdioRpcError(RuntimeError):
@@ -31,10 +32,12 @@ class StdioJsonRpcSession:
         command: list[str],
         env: dict[str, str] | None = None,
         cwd: str | None = None,
+        protocol_version: str = "",
     ) -> None:
         self._command = command
         self._env = env
         self._cwd = cwd
+        self._protocol_version = (protocol_version or "").strip() or PROTOCOL_VERSION
         self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
         self._next_id = 1
@@ -166,15 +169,23 @@ class StdioJsonRpcSession:
         self._proc.stdin.flush()
 
     def _handshake(self) -> None:
-        self._send_request(
-            "initialize",
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "decisionsai", "version": "1.0.0"},
-            },
-        )
-        self._send_notification("notifications/initialized")
+        if self._protocol_version == STATELESS_PROTOCOL_VERSION:
+            return
+        try:
+            self._send_request(
+                "initialize",
+                {
+                    "protocolVersion": self._protocol_version,
+                    "capabilities": {},
+                    "clientInfo": {"name": "decisionsai", "version": "1.0.0"},
+                },
+            )
+            self._send_notification("notifications/initialized")
+        except MCPStdioRpcError as exc:
+            if exc.code == -32601:
+                logger.info("MCP server rejected initialize (-32601); continuing in stateless mode")
+                return
+            raise
 
     def list_tools(self) -> dict[str, Any]:
         with self._lock:

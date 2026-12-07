@@ -90,6 +90,7 @@ class ProjectTask:
     board_id: Optional[int] = None
     ticket_complexity: str = "medium"
     codex_reasoning_effort: str = ""
+    codex_reasoning_summary: str = ""
     codex_service_tier: str = ""
     execution_session_id: Optional[int] = None
     required_capabilities: list[str] = field(default_factory=list)
@@ -109,6 +110,8 @@ class ProjectTask:
         # adapter options while older callers migrate off shared fields.
         if self.codex_reasoning_effort:
             self.adapter_options.setdefault("reasoning_effort", self.codex_reasoning_effort)
+        if self.codex_reasoning_summary:
+            self.adapter_options.setdefault("reasoning_summary", self.codex_reasoning_summary)
         if self.codex_service_tier:
             self.adapter_options.setdefault("service_tier", self.codex_service_tier)
 

@@ -146,12 +146,12 @@ except Exception:
 
 DEFAULT_MODELS = {
     "ollama": _ollama_rec["conversational"],
-    "openai": "gpt-4o",
-    "anthropic": "claude-3-5-sonnet-20241022",
-    "openrouter": "openai/gpt-4o",
-    "groq": "llama-3.3-70b-versatile",
-    "kilocode": "anthropic/claude-opus-4.5",
-    "gemini": "gemini-2.5-flash",
+    "openai": "gpt-6.2-sol",
+    "anthropic": "claude-sonnet-5-5",
+    "openrouter": "openai/gpt-6.2-sol",
+    "groq": "qwen/qwen3.8-27b",
+    "kilocode": "anthropic/claude-sonnet-5.5",
+    "gemini": "gemini-3.8-flash",
     "nvidia": "meta/llama-3.3-70b-instruct",
 }
 
@@ -261,7 +261,7 @@ VALID_OPENAI_TRANSCRIPTION_MODELS = [
     "gpt-4o-mini-transcribe",
     "whisper-1",
 ]
-DEFAULT_ASSEMBLYAI_MODEL = "universal-3-5-pro"
+DEFAULT_ASSEMBLYAI_MODEL = "assemblyai-stt-3.7"
 VALID_ASSEMBLYAI_MODELS = ["universal-3-5-pro", "universal-2", "nano", "best"]
 DEFAULT_VOSK_MODEL_DIR = "vosk-model-en-us-0.22"
 
