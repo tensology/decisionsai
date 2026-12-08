@@ -230,23 +230,24 @@ def _planning_dir(folder: str, root_path: str = "") -> Path:
     if str(root_path or "").strip():
         planning = Path(root_path).expanduser().resolve()
         root = Path(folder).expanduser().resolve() if str(folder or "").strip() else planning.parent
-        if folder and (planning.parent != root and planning != root / "planning"):
-            # Allow workspace.root_path when it is folder/planning.
+        if folder and (planning.parent != root and planning not in (root / ".planning", root / "planning")):
+            # Allow workspace.root_path when it is folder/.planning (or a plain folder/planning).
             if planning.parent != root:
                 raise ValueError("Invalid project folder.")
         return planning
     root = Path(folder).expanduser().resolve()
-    planning = (root / "planning").resolve()
+    planning = (root / ".planning").resolve()
     if planning.parent != root:
         raise ValueError("Invalid project folder.")
     return planning
 
 
 def _legacy_dir(folder: str) -> Path | None:
+    """The plain planning/ folder of a project that was not migrated to .planning/ (read only)."""
     if not str(folder or "").strip():
         return None
     root = Path(folder).expanduser().resolve()
-    legacy = (root / ".planning").resolve()
+    legacy = (root / "planning").resolve()
     if legacy.parent != root:
         return None
     return legacy

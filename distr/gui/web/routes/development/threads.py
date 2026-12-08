@@ -631,6 +631,162 @@ def register_routes(router, templates):
             )
 
 
+    @router.post("/development/threads/{chat_id}/confirm-close", summary="Confirm or dismiss client sign-off closeout")
+    @router.post("/workflows/studio/tasks/{chat_id}/confirm-close", include_in_schema=False)
+    async def workflow_studio_confirm_close(chat_id: int, request: Request):
+        """Move the linked ticket to Done (or dismiss sign-off) after explicit human confirmation."""
+        import json as _json
+        from datetime import datetime, timezone
+        from distr.core.chat import _chat_params
+        from distr.core.db import Chat, get_session
+        from distr.core.db.kanban import KanbanLane, KanbanTicket, KanbanTicketAuditEntry
+        from distr.core.db.workflow import DevelopmentWorkItem
+        from distr.core.kanban.lane_history import is_complete_lane_name, request_is_browser_ui
+        from distr.core.kanban.lifecycle import ensure_delivery_lanes
+
+        if not request_is_browser_ui(request):
+            return JSONResponse({"detail": "Confirm ticket completion from the Development thread UI."}, status_code=403)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        action = str((body or {}).get("action") or "close").strip().lower()
+        if action not in {"close", "dismiss"}:
+            return JSONResponse({"detail": "Action must be close or dismiss."}, status_code=422)
+        with get_session() as db:
+            chat = db.get(Chat, int(chat_id))
+            if chat is None or chat.parent_id is not None:
+                return JSONResponse({"detail": "Development thread not found."}, status_code=404)
+            params = _chat_params(chat.params)
+            dev = dict(params.get("development") or {})
+            signoff = dict(dev.get("client_signoff") or {})
+            work_item = db.query(DevelopmentWorkItem).filter(DevelopmentWorkItem.chat_id == int(chat_id)).first()
+            ticket_id = (
+                int(work_item.local_ticket_id)
+                if work_item and work_item.local_ticket_id
+                else (int(dev["ticket_id"]) if dev.get("ticket_id") is not None else None)
+            )
+            ticket = (
+                db.get(KanbanTicket, ticket_id)
+                if ticket_id is not None
+                else db.query(KanbanTicket)
+                .filter(KanbanTicket.source_chat_id == int(chat_id), KanbanTicket.merged_into_ticket_id.is_(None))
+                .order_by(KanbanTicket.id.desc())
+                .first()
+            )
+            if ticket is None:
+                return JSONResponse({"detail": "No linked ticket found for this thread."}, status_code=404)
+            moved_lane = None
+            if action == "close":
+                current_lane = db.get(KanbanLane, int(ticket.lane_id)) if ticket.lane_id else None
+                board_id = int(current_lane.board_id) if current_lane is not None else None
+                if board_id is not None:
+                    lanes = ensure_delivery_lanes(db, board_id)
+                    done_lane = (
+                        lanes.get("done")
+                        or lanes.get("Done")
+                        or next((ln for ln in lanes.values() if is_complete_lane_name(getattr(ln, "name", ""))), None)
+                    )
+                    if done_lane is not None:
+                        ticket.lane_id = int(done_lane.id)
+                        moved_lane = str(done_lane.name or "Done")
+                ticket.workflow_status = "completed"
+                if work_item is not None and moved_lane:
+                    work_item.ticket_lane = moved_lane
+                dev["board_ticket_lane"] = moved_lane or "Done"
+                db.add(KanbanTicketAuditEntry(
+                    ticket_id=int(ticket.id),
+                    execution_lane="development",
+                    status="completed",
+                    summary="client_signoff_closed",
+                    details=f"Paul confirmed moving ticket #{ticket.id} to {moved_lane or 'Done'} after client sign-off.",
+                ))
+            else:
+                db.add(KanbanTicketAuditEntry(
+                    ticket_id=int(ticket.id),
+                    execution_lane="development",
+                    status="completed",
+                    summary="client_signoff_dismissed",
+                    details=f"Paul kept ticket #{ticket.id} open after client sign-off.",
+                ))
+            signoff["pending"] = False
+            signoff["resolved_action"] = action
+            signoff["resolved_at"] = datetime.now(timezone.utc).isoformat()
+            dev["client_signoff"] = signoff
+            params["development"] = dev
+            chat.params = _json.dumps(params, ensure_ascii=False, default=str)
+            resolved_ticket_id = int(ticket.id)
+            db.commit()
+        return JSONResponse({
+            "success": True,
+            "chat_id": int(chat_id),
+            "ticket_id": resolved_ticket_id,
+            "action": action,
+            "lane": moved_lane,
+        })
+
+    @router.post("/development/threads/{chat_id}/approve-go", summary="Approve a queued ticket and start execution")
+    @router.post("/workflows/studio/tasks/{chat_id}/approve-go", include_in_schema=False)
+    async def workflow_studio_approve_go(chat_id: int, request: Request):
+        """Approve a ticket waiting on Paul's go and start its Development execution."""
+        from distr.core.db import Chat, get_session
+        from distr.core.db.kanban import KanbanTicket
+        from distr.core.db.workflow import DevelopmentWorkItem
+        from distr.core.kanban.lane_history import request_is_browser_ui
+        from distr.core.work_intake.service import record_ui_ticket_request
+        from distr.core.workflow.development_harness import dispatch_development_prompt
+        from distr.core.workflow.development_threads import development_thread_metadata
+
+        if not request_is_browser_ui(request):
+            return JSONResponse({"detail": "Approve from the Development thread UI."}, status_code=403)
+        with get_session() as db:
+            chat = db.get(Chat, int(chat_id))
+            if chat is None or chat.parent_id is not None:
+                return JSONResponse({"detail": "Development thread not found."}, status_code=404)
+            metadata = development_thread_metadata(chat)
+            if not metadata:
+                return JSONResponse({"detail": "This conversation is not a development thread."}, status_code=409)
+            work_item = db.query(DevelopmentWorkItem).filter(DevelopmentWorkItem.chat_id == int(chat_id)).first()
+            ticket_id = (
+                int(work_item.local_ticket_id)
+                if work_item and work_item.local_ticket_id
+                else (int(metadata["ticket_id"]) if metadata.get("ticket_id") is not None else None)
+            )
+            ticket = (
+                db.get(KanbanTicket, ticket_id)
+                if ticket_id is not None
+                else db.query(KanbanTicket)
+                .filter(KanbanTicket.source_chat_id == int(chat_id), KanbanTicket.merged_into_ticket_id.is_(None))
+                .order_by(KanbanTicket.id.desc())
+                .first()
+            )
+            if ticket is None:
+                return JSONResponse({"detail": "No linked ticket found for this thread."}, status_code=404)
+            record_ui_ticket_request(ticket, "/workflows/studio/tasks/{chat_id}/approve-go")
+            resolved_ticket_id = int(ticket.id)
+            last_user = (
+                db.query(Chat)
+                .filter(Chat.parent_id == int(chat_id), Chat.is_hidden.is_(False), Chat.input.isnot(None))
+                .order_by(Chat.id.desc())
+                .first()
+            )
+            prompt = str(last_user.input or "").strip() if last_user else ""
+            if not prompt:
+                prompt = f"Start ticket #{resolved_ticket_id}."
+            db.commit()
+        execution = await asyncio.to_thread(
+            dispatch_development_prompt,
+            int(chat_id),
+            prompt,
+            dispatch_async=True,
+        )
+        return JSONResponse({
+            "success": True,
+            "chat_id": int(chat_id),
+            "ticket_id": resolved_ticket_id,
+            "execution": execution,
+        })
+
     @router.post("/development/threads/{chat_id}/messages", summary="Send a message to a Development thread")
     @router.post("/workflows/studio/tasks/{chat_id}/messages", include_in_schema=False)
     async def workflow_studio_message(chat_id: int, data: StudioThreadMessageRequest, wait: bool = False, timeout: Optional[float] = None, request: Request = None):
@@ -638,7 +794,9 @@ def register_routes(router, templates):
         from distr.core.incoming.proposals import (
             MergeHandoffPending, ReviewedMergeAttachmentUnavailable, restore_reviewed_thread_merge_attachments,
         )
-        from distr.core.workflow.development_harness import DevelopmentExecutionBusy, require_direct_execution_available
+        from distr.core.workflow.development_harness import (
+            DevelopmentExecutionBusy, DevelopmentScopeChanged, require_direct_execution_available,
+        )
 
         message = str(data.message or "").strip()
         if not message:
@@ -693,9 +851,22 @@ def register_routes(router, templates):
 
                     try:
                         with get_session() as db:
-                            retry_dispatch_owner = authorize_direct_ticket_retry(db, int(retry[1]), int(chat_id), project_id)
+                            retry_dispatch_owner = authorize_direct_ticket_retry(
+                                db, int(retry[1]), int(chat_id), project_id, allow_completed_followup=True
+                            )
                     except ValueError as exc:
                         return JSONResponse({"detail": str(exc)}, status_code=409)
+                elif metadata.get("ticket_id") is not None and request_is_browser_ui(request):
+                    from distr.core.work_intake.service import authorize_direct_ticket_retry
+
+                    try:
+                        with get_session() as db:
+                            retry_dispatch_owner = authorize_direct_ticket_retry(
+                                db, int(metadata["ticket_id"]), int(chat_id), project_id,
+                                allow_completed_followup=True,
+                            )
+                    except ValueError:
+                        retry_dispatch_owner = None
             elif workflow_id is not None and autonomy_level != "approval" and project_id is not None:
                 await asyncio.to_thread(restore_reviewed_thread_merge_attachments, int(chat_id), project_id)
             turn_id = None
@@ -824,6 +995,8 @@ def register_routes(router, templates):
             return JSONResponse({"code": "proposal_attachment_unavailable", "detail": str(exc)}, status_code=409)
         except MergeHandoffPending as exc:
             return JSONResponse({"detail": str(exc)}, status_code=409)
+        except DevelopmentScopeChanged as exc:
+            return JSONResponse({"code": "development_scope_changed", "detail": str(exc)}, status_code=409)
         except DevelopmentExecutionBusy as exc:
             return JSONResponse({"code": "development_execution_busy", "detail": str(exc)}, status_code=409)
         except Exception as exc:

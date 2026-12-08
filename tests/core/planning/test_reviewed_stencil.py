@@ -6,7 +6,7 @@ from distr.core.planning.interface_conventions import REVIEWED_STENCIL
 from distr.core.planning.service import create_item, get_workspace, update_item
 
 
-def test_reviewed_stencil_is_editable_without_writing_to_the_project(tmp_path):
+def test_reviewed_stencil_is_editable_and_saved_in_the_planning_folder(tmp_path):
     with get_session() as db:
         workspace = PlanWorkspace(board_provider="decisions", board_key="review:stencil", root_path=str(tmp_path))
         db.add(workspace)
@@ -22,4 +22,8 @@ def test_reviewed_stencil_is_editable_without_writing_to_the_project(tmp_path):
     assert edited["revision_count"] == 2
     assert edited["content"].endswith('heading "Hello"\n')
     assert get_workspace(workspace_id)["items"][0]["db_only"] is True
-    assert list(tmp_path.iterdir()) == []
+    # Planning files are the source of truth: the stencil lives in the plan folder (here tmp_path).
+    from pathlib import Path
+    assert Path(edited["file_path"]).parent == tmp_path.resolve()
+    assert Path(edited["file_path"]).read_text().endswith('heading "Hello"\n')
+    assert len(list((tmp_path / "history" / str(item["id"])).iterdir())) == 2

@@ -71,6 +71,31 @@ export function createInlineEditor({ value, format = 'markdown', label = 'Docume
     load(initialDraft ?? saved);
     if (rich) toolbar = createFormatToolbar(text);
     text.addEventListener('input', refresh);
+    if (rich) text.addEventListener('keydown', (e) => {
+        // Enter at the very end of a heading starts a normal paragraph. Enter inside a heading keeps the browser's split.
+        if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+        const sel = window.getSelection();
+        if (!sel || !sel.isCollapsed || !sel.rangeCount) return;
+        const range = sel.getRangeAt(0);
+        const start = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        const heading = start?.closest('.md-e-h');
+        if (!heading || heading.parentElement !== text) return;
+        const after = document.createRange();
+        after.selectNodeContents(heading);
+        after.setStart(range.endContainer, range.endOffset);
+        if (after.toString().replace(/[\u200b\u00a0]/g, ' ').trim() || after.cloneContents().querySelector('img')) return;
+        e.preventDefault();
+        const para = document.createElement('div');
+        para.className = 'md-e-p';
+        para.append(document.createElement('br'));
+        heading.after(para);
+        const caret = document.createRange();
+        caret.setStart(para, 0);
+        caret.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(caret);
+        text.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     if (!raw) text.addEventListener('paste', (e) => {   // plain text only: nothing unsafe enters the document
         e.preventDefault();
         document.execCommand('insertText', false, e.clipboardData?.getData('text/plain') || '');

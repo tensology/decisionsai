@@ -272,7 +272,7 @@ def test_open_plan_can_start_a_new_plan_for_the_current_project(plan_workspace_d
     )
     assert opened["id"] == plan["id"]
     assert opened["project_id"] == replacement_id
-    assert opened["root_path"] == str(plan_workspace_db["folder"] / "other" / "planning")
+    assert opened["root_path"] == str(plan_workspace_db["folder"] / "other" / ".planning")
     assert all("Original plan" not in str(row.get("content") or "") for row in opened["items"])
     assert original_path.read_text() == "Original plan"
 
@@ -311,7 +311,7 @@ def test_board_plan_language_flow_persists_versions_and_project_file(plan_worksp
     assert created["action"] == "created"
     assert item["item_type"] == "prd"
     assert Path(item["file_path"]).is_file()
-    assert Path(item["file_path"]).parent == plan_workspace_db["folder"] / "planning"
+    assert Path(item["file_path"]).parent == plan_workspace_db["folder"] / ".planning"
 
     updated = planning_workspace.apply_instruction(
         workspace["id"],
@@ -343,7 +343,7 @@ def test_wireframe_plan_item_uses_wire_source_and_managed_file(plan_workspace_db
     assert "screen \"New screen\"" in Path(item["file_path"]).read_text(encoding="utf-8")
 
 
-def test_plan_save_stops_when_the_managed_file_changed_outside_decisions(plan_workspace_db):
+def test_outside_file_edit_is_the_truth_and_a_later_save_replaces_it(plan_workspace_db):
     workspace = planning_workspace.ensure_workspace(
         board_key="decisions:10",
         board_provider="decisions",
@@ -352,9 +352,11 @@ def test_plan_save_stops_when_the_managed_file_changed_outside_decisions(plan_wo
     )
     item = planning_workspace.create_item(workspace_id=workspace["id"], item_type="brief")
     Path(item["file_path"]).write_text("Edited outside Decisions", encoding="utf-8")
+    detail = planning_workspace.get_workspace(workspace["id"])
+    assert next(row for row in detail["items"] if row["id"] == item["id"])["content"] == "Edited outside Decisions"
 
-    with pytest.raises(ValueError, match="changed outside Decisions"):
-        planning_workspace.update_item(item["id"], content="Replacement")
+    planning_workspace.update_item(item["id"], content="Replacement")
+    assert Path(item["file_path"]).read_text(encoding="utf-8") == "Replacement"
 
 
 def test_project_discovery_is_concise_repeatable_and_frack_alias_is_understood(plan_workspace_db):
@@ -461,7 +463,7 @@ def test_opening_empty_project_plan_scaffolds_canonical_sections(plan_workspace_
     assert types == list(planning_workspace.SCAFFOLD)
     assert second["item_count"] == len(planning_workspace.SCAFFOLD)
     assert all(row.get("is_starter") for row in detail["items"])
-    planning_root = plan_workspace_db["folder"] / "planning"
+    planning_root = plan_workspace_db["folder"] / ".planning"
     assert planning_root.exists()
     assert any(planning_root.iterdir())
     frac = next(row for row in detail["items"] if row["item_type"] == "frac")

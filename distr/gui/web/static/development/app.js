@@ -1,5 +1,5 @@
 import { installTooltipPortal } from '../shared/tooltip_portal.js?v=20261123-sidebar-read';
-import { createReports } from './reports/index.js?v=20261204-reports-clean';
+import { createReports } from './reports/index.js?v=20261207-week-merge';
 import { createThreadLiveUpdates } from './threads/live.js?v=20261205-ag-overview';
 import { createThreadSession } from './threads/session.js?v=20261115-workflow-display';
 import { createCatalogLoader } from './shell/catalog.js';
@@ -26,13 +26,13 @@ import {
 } from './shell/board-storage.js';
 import { createThreadDialogsController } from './shell/thread-dialogs.js';
 import { catalogModels, providerLabel } from './shared/models.js';
-import { createPlanning } from './planning/index.js?v=20261207-frame-regen';
+import { createPlanning } from './planning/index.js?v=20261208-new-board';
 import { seedPlanHistory } from './planning/back.js?v=20261102-verify';
 import { planCrumbs, renderPlanCrumbs, clearPlanCrumbs } from './planning/breadcrumb.js?v=20261111-nav-apply-chrome4';
 import { setOverflowLabel } from './shared/overflow-names.js?v=20261111-overflow-names3';
-import { rememberBoardThread, boardLastThread, rememberBoardSection, boardLastSection, boardViewOptions, boardViewSwitchHtml, projectClickTarget } from './planning/view-switch.js?v=20261111-nav-apply-chrome3';
+import { rememberBoardThread, boardLastThread, rememberBoardSection, boardLastSection, boardViewOptions, boardViewSwitchHtml, projectClickTarget } from './planning/view-switch.js?v=20261208-board-settings';
 
-import { createSidebar } from './sidebar/index.js?v=20261205-workflows-nullfix';
+import { createSidebar } from './sidebar/index.js?v=20261208-board-settings';
 
 import { createAutomations } from './automations/index.js?v=20261204-tablet-consistency';
 
@@ -41,11 +41,11 @@ import { fileDropZoneHtml, proposalThreadToast } from './shared/ticket-modal.js?
 
 import { createWorkflows } from './workflows/index.js?v=20261120-wfplan';
 
-import { createBoards } from './boards/index.js?v=20261203-legacy-qa';
+import { createBoards } from './boards/index.js?v=20261208-tickets-only';
 
 import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261110-startup-only1';
 
-import { createThreadsTranscript } from './threads/transcript/index.js?v=20261205-ag-overview';
+import { createThreadsTranscript } from './threads/transcript/index.js?v=20261207-ticket-go4';
 import { createDiffDrawer } from './threads/diff-drawer.js?v=20261204-diff-drawer';
 import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261205-ag-overview';
 import { openSourceReply } from './threads/source-reply.js?v=20261112-recipient-select';
@@ -358,11 +358,19 @@ function updateElapsedTime() {
 
 const chatBoardKey = (chat) => (boardByKey(chat?.development_board_key) || boardForProject(chat?.project_id))?.key || '';
 
+function isVideoBoard(board) {
+    if (!board) return false;
+    if (String(board.board_type || '').toLowerCase() === 'video_production') return true;
+    const detail = state.boardDetails?.[board.key];
+    if (detail?.board?.board_type && String(detail.board.board_type).toLowerCase() === 'video_production') return true;
+    return Boolean(detail?.lanes?.some((lane) => String(lane?.name || '').trim().toLowerCase() === 'storyboard'));
+}
+
 // Kanban / Plan / last-thread switcher inside both .task-breadcrumb bars (thread header and Kanban header).
 function syncBoardViewSwitch() {
     const boardKey = state.selectedBoardKey;
     const mode = state.workspaceMode;
-    const current = mode === 'kanban' ? 'kanban' : mode === 'plan' ? 'plan' : mode === 'terminals' ? 'terminals' : mode === 'chat' && state.currentChat ? 'thread' : '';
+    const current = mode === 'kanban' ? 'kanban' : mode === 'plan' ? (state.planSettingsMode ? '' : 'plan') : mode === 'terminals' ? 'terminals' : mode === 'chat' && state.currentChat ? 'thread' : '';
     // Board plan vs plans list comes from the route intent (setWorkspaceMode boardPlan), not from
     // planning.currentView(), which only flips to 'board' after setWorkspaceMode has already synced.
     const planHome = mode === 'plan' && !state.planBoardView;
@@ -372,7 +380,7 @@ function syncBoardViewSwitch() {
     // in that case, which hid the Kanban/Plan/Last thread/Terminals switch.
     const boardMode = mode === 'kanban' || mode === 'plan' || mode === 'terminals' || mode === 'chat';
     const show = Boolean(board && boardMode && !planHome);
-    const html = show ? boardViewSwitchHtml(boardViewOptions(current, boardLastThread(window.localStorage, boardKey, state.chats, chatBoardKey), { canOpenTerminals: boardHasTerminalProject(board) })) : '';
+    const html = show ? boardViewSwitchHtml(boardViewOptions(current, boardLastThread(window.localStorage, boardKey, state.chats, chatBoardKey), { canOpenTerminals: boardHasTerminalProject(board), isVideoBoard: isVideoBoard(board) })) : '';
     document.querySelectorAll('[data-board-view-switch]').forEach((node) => {
         node.classList.toggle('hidden', !show);
         if (node.innerHTML !== html) node.innerHTML = html;
@@ -390,7 +398,7 @@ async function switchBoardView(view) {
     if (!boardByKey(boardKey)) return;
     if (view === 'kanban' && state.workspaceMode !== 'kanban') await openBoardKanban(boardKey);
     // Not awaited: a slow plan load must never hold the switcher.
-    else if (view === 'plan' && state.workspaceMode !== 'plan') openBoardPlan(boardKey).catch(() => {});
+    else if (view === 'plan' && (state.workspaceMode !== 'plan' || state.planSettingsMode)) openBoardPlan(boardKey).catch(() => {});
     else if (view === 'thread') {
         const chatId = boardLastThread(window.localStorage, boardKey, state.chats, chatBoardKey);
         if (chatId && !(state.workspaceMode === 'chat' && Number(state.currentChat?.id) === chatId)) await loadChat(chatId);
@@ -607,9 +615,9 @@ function syncHeader() {
     if (mode === 'plan') {
         el('thread-menu-original-source').classList.add('hidden');
         el('task-state').classList.add('hidden');
-        // Always start from Project / Plan so a previous thread title cannot linger.
+        // Always start from Project / Plan (or Project / Settings) so a previous thread title cannot linger.
         // Planning's setPlanCrumbs may add a section after the workspace loads.
-        renderPlanCrumbs(document, planCrumbs(board?.name));
+        renderPlanCrumbs(document, state.planSettingsMode ? [String(board?.name || 'Development'), 'Settings'] : planCrumbs(board?.name));
         syncBoardChrome();
         syncThreadTerminalButton();
         syncBoardViewSwitch();
@@ -651,11 +659,10 @@ function renderThreadTerminalButton() {
     button.title = label;
     button.innerHTML = terminalProjectActionIcon(action, threadTerminal.pending);
     button.setAttribute('aria-busy', String(threadTerminal.pending));
-    // The Play icon is part of the shared board-chrome unit and must stay visible
-    // on every view so the unit's position does not change. Disable it when this
-    // board has no project terminals to start.
-    button.classList.remove('hidden');
-    button.disabled = threadTerminal.pending || (!threadTerminal.scopeKey || (!threadTerminal.running && !threadTerminal.canStart));
+    const currentBoard = boardByKey(state.selectedBoardKey);
+    const hideForVideo = isVideoBoard(currentBoard);
+    button.classList.toggle('hidden', hideForVideo);
+    button.disabled = hideForVideo || threadTerminal.pending || (!threadTerminal.scopeKey || (!threadTerminal.running && !threadTerminal.canStart));
 }
 
 async function refreshThreadTerminalStatus() {
@@ -967,6 +974,10 @@ async function performBoardLoad(boardKey, options) {
         if (options?.throwOnError) throw error;
     }
     syncTicketSelect();
+    if (state.selectedBoardKey === boardKey) {
+        syncBoardViewSwitch();
+        syncThreadTerminalButton();
+    }
     if (state.workspaceMode === 'kanban' && state.selectedBoardKey === boardKey) boards.renderKanbanWorkspace();
     return state.boardDetails[boardKey] || null;
 }
@@ -1220,6 +1231,7 @@ function setWorkspaceMode(mode, options) {
         state.chatLoadToken++;
     }
     if (state.workspaceMode === 'plan' && mode !== 'plan') planning.leave();
+    if (mode !== 'plan') state.planSettingsMode = false;
     if (['terminals', 'terminals_home'].includes(state.workspaceMode) && !['terminals', 'terminals_home'].includes(mode)) terminals.leave();
     const automationMode = mode === 'automations' || mode === 'automation_rules';
     const calendarMode = mode === 'calendar';
@@ -1441,15 +1453,20 @@ async function openBoardPlan(boardKey, options) {
     const board = boardByKey(boardKey);
     if (!board) return;
     state.selectedBoardKey = board.key;
-    rememberBoardSection(window.localStorage, board.key, 'plan');
+    state.planSettingsMode = Boolean(options?.settingsMode);
+    if (!state.planSettingsMode) rememberBoardSection(window.localStorage, board.key, 'plan');
     const planToken = ++state.planOpenToken;
     setWorkspaceMode('plan', { focus: false, updateUrl: false, boardPlan: true });
     sidebar.closeBoardContextMenu();
     // Push the plan URL now so navigating away mid-load is never overwritten by a late push.
     if (options?.updateUrl !== false) setDevelopmentLocation(developmentBoardPath(board.key, 'plan'), options);
-    await planning.openBoard(board, state.projects);
+    await planning.openBoard(board, state.projects, { settingsMode: state.planSettingsMode });
     // A newer plan open or leaving the plan makes this load stale; planning ignores its result.
     return planToken === state.planOpenToken && state.workspaceMode === 'plan';
+}
+
+function openBoardSettings(boardKey, options) {
+    return openBoardPlan(boardKey, { ...options, settingsMode: true });
 }
 
 async function openBoardTerminals(boardKey, options) {
@@ -2654,7 +2671,9 @@ const sidebar = createSidebar({
         openBoardFromSidebar: (...args) => openBoardFromSidebar(...args),
         openBoardKanban: (...args) => openBoardKanban(...args),
         openBoardPlan: (...args) => openBoardPlan(...args),
+        openBoardSettings: (...args) => openBoardSettings(...args),
         openBoardTerminals: (...args) => openBoardTerminals(...args),
+        isVideoBoard: (...args) => isVideoBoard(...args),
         playOpensTerminals: () => playOpensTerminals(),
         openKanbanTicketDialog: (...args) => boards.openKanbanTicketDialog(...args),
         openRenameThreadDialog: (...args) => openRenameThreadDialog(...args),
@@ -3337,7 +3356,18 @@ const planning = createPlanning({
         const board = boardByKey(state.selectedBoardKey);
         const project = board && projectById(board.project_id);
         const name = project?.name || board?.name || '';
+        if (state.planSettingsMode) {
+            renderPlanCrumbs(document, [String(name || 'Development'), 'Settings']);
+            return;
+        }
         renderPlanCrumbs(document, planCrumbs(name, ...rest));
+    },
+    onBoardTypeSaved: (boardKey, boardType) => {
+        const board = boardByKey(boardKey);
+        if (board) board.board_type = boardType;
+        if (state.boardDetails?.[boardKey]) delete state.boardDetails[boardKey];
+        syncBoardViewSwitch();
+        syncThreadTerminalButton();
     },
     pathForBoard: (boardKey) => developmentBoardPath(boardKey, 'plan'),
     toast

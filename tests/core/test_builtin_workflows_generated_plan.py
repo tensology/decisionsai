@@ -317,7 +317,7 @@ def test_derive_from_design_builds_stable_frac_and_skips_manual_edits(env):
     assert second["requirement_keys"] == ["FR-001", "FR-002"] and second["skipped_manual"] == ["prd"]
 
 
-def test_requirements_pack_is_db_only_and_keeps_new_instructions(env):
+def test_requirements_pack_stays_out_of_the_repo_and_keeps_new_instructions(env):
     from distr.core.planning import service
     from distr.core.planning.requirements_pack import generate_requirements_pack
 
@@ -325,8 +325,10 @@ def test_requirements_pack_is_db_only_and_keeps_new_instructions(env):
     result = generate_requirements_pack(ws, new_instructions="- NEW-001: Offer gift wrap at checkout")
     pack = result["item"]
     assert result["written_to_repo"] is False and result["proposed_path"] == "planning/REQUIREMENTS.md"
-    assert not pack.get("file_path") and not (env.code / "planning" / "REQUIREMENTS.md").exists()
-    assert not any(p.name.endswith("requirements-pack.md") for p in env.code.rglob("*"))
+    # Saved only as the plan's own file in .planning, never as a repo copy.
+    assert not (env.code / "planning" / "REQUIREMENTS.md").exists()
+    assert not (env.code / "REQUIREMENTS.md").exists()
+    assert all(".planning" in p.parts for p in env.code.rglob("*requirements-pack*"))
     content = pack["content"]
     for heading in ("## 1. What this project is (derived)", "## 2. What has been asked so far (derived)",
                     "## 4. Requirements ledger", "## 5. New instructions", "## 6. Conflicts"):

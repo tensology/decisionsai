@@ -74,10 +74,9 @@ more computation. This release offers **English defaults**, not a multilingual
 accuracy guarantee. Accuracy was not benchmarked on Paul's speech in this job.
 Official Whisper model source: https://huggingface.co/ggerganov/whisper.cpp .
 
-Local ignored model inventory: Vosk full English 2,865,977,882 bytes; Qwen3-TTS
-2,498,389,744 bytes; Kokoro ONNX 325,532,387 bytes; voices 28,214,398 bytes.
-None are bundled. Qwen remains an advanced optional provider, not mirrored or
-automatically provisioned by this first-release installer.
+Local ignored model inventory: Vosk full English 2,865,977,882 bytes; Kokoro
+ONNX 325,532,387 bytes; voices 28,214,398 bytes. None are bundled. Qwen3-TTS
+was removed as a voice provider and its local model files were deleted.
 
 The 5.3 GB local `distr/core/agent/models` directory was already ignored, not
 tracked. Tracked tree measured 247,509,074 bytes before cleanup; optional assets

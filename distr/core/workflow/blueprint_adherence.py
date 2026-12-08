@@ -158,7 +158,21 @@ def default_run_power_budget(*, complexity: str = "medium") -> dict[str, Any]:
 
 
 def power_budget_is_exhausted(budget: dict[str, Any]) -> bool:
-    """Budget meters are informational only; never gate, pause, or interrupt a run."""
+    """Return True when a configured USD spend cap or ledger breaker is exhausted."""
+    if not isinstance(budget, dict):
+        return False
+    if budget.get("exhausted") or budget.get("ledger_exhausted"):
+        return True
+    max_cost = budget.get("max_cost_usd")
+    if max_cost is not None:
+        try:
+            cap = float(max_cost)
+            ledger_spent = float(budget.get("ledger_cost_usd") or 0.0)
+            est_spent = float(budget.get("estimated_cost_usd") or 0.0)
+            if cap > 0 and max(ledger_spent, est_spent) >= cap:
+                return True
+        except (TypeError, ValueError):
+            return True
     return False
 
 
@@ -181,8 +195,10 @@ def consume_run_power_budget(
     turns: int = 1,
     tokens: int = 0,
     model_provider: str = "",
+    run_id: int | None = None,
+    max_cost_usd: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Increment run power usage; return (run_data, exhaustion interrupt dict|None)."""
+    """Increment run power usage; enforce durable cost-ledger spend cap when configured."""
     data = dict(run_data or {})
     budget = dict(data.get("power_budget") or {})
     if not budget:
@@ -197,10 +213,45 @@ def consume_run_power_budget(
     budget["tokens_used"] = int(budget.get("tokens_used") or 0) + max(0, int(tokens or 0))
     delta_cost = _estimate_token_cost(int(tokens or 0), model_provider=model_provider)
     budget["estimated_cost_usd"] = round(float(budget.get("estimated_cost_usd") or 0.0) + delta_cost, 6)
-    budget["exhausted"] = False
+
+    cap = max_cost_usd if max_cost_usd is not None else budget.get("max_cost_usd")
+    if cap is not None:
+        budget["max_cost_usd"] = float(cap)
+
+    interrupt: dict[str, Any] | None = None
+    from distr.core.cost_ledger.service import check_spend_cap
+
+    cap_check = check_spend_cap(
+        float(cap) if cap is not None else None,
+        run_id=run_id,
+    )
+    if cap_check.get("cap_usd") is not None:
+        budget["max_cost_usd"] = cap_check["cap_usd"]
+        budget["ledger_cost_usd"] = cap_check.get("spent_usd")
+    if not cap_check.get("allowed", True):
+        budget["exhausted"] = True
+        budget["ledger_exhausted"] = True
+        budget["enforcement"] = "hard"
+        interrupt = {
+            "kind": "spend_cap_exceeded",
+            "reason": str(cap_check.get("reason") or "Spend cap exceeded"),
+            "spent_usd": cap_check.get("spent_usd"),
+            "cap_usd": cap_check.get("cap_usd"),
+        }
+    elif power_budget_is_exhausted(budget):
+        budget["exhausted"] = True
+        budget["enforcement"] = "hard"
+        interrupt = {
+            "kind": "spend_cap_exceeded",
+            "reason": f"Spend cap reached: ${budget.get('estimated_cost_usd', 0):.4f} >= ${budget.get('max_cost_usd', 0):.4f}",
+            "spent_usd": budget.get("estimated_cost_usd"),
+            "cap_usd": budget.get("max_cost_usd"),
+        }
+    else:
+        budget["exhausted"] = False
+
     data["power_budget"] = budget
-    # Cost/usage meters stay on the run for visibility; never interrupt.
-    return data, None
+    return data, interrupt
 
 
 def build_run_version_pin(

@@ -8,7 +8,7 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from distr.core.planning.files import stage_write, finish_write, managed_target, disk_hash
+from distr.core.planning.files import PLAN_DIR, managed_target, read_item_file, write_item_file, content_hash as _file_hash
 import re
 from pathlib import Path
 from typing import Any
@@ -17,7 +17,7 @@ from sqlalchemy import case, func, text
 
 from distr.core.db import get_session
 from distr.core.db.projects import Project
-from distr.core.db.workflow import PlanFileWrite, PlanItem, PlanItemRevision, PlanWorkspace
+from distr.core.db.workflow import PlanItem, PlanItemRevision, PlanWorkspace
 from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
 from distr.core.planning.interface_conventions import INTERFACE_TYPES, REVIEWED_STENCIL
 
@@ -285,7 +285,6 @@ def _clear_workspace_items(db, workspace_id: int) -> None:
     item_ids = [item_id for (item_id,) in db.query(PlanItem.id).filter(PlanItem.workspace_id == int(workspace_id)).all()]
     if not item_ids:
         return
-    db.query(PlanFileWrite).filter(PlanFileWrite.item_id.in_(item_ids)).delete(synchronize_session=False)
     db.query(PlanItemRevision).filter(PlanItemRevision.item_id.in_(item_ids)).delete(synchronize_session=False)
     db.query(PlanItem).filter(PlanItem.id.in_(item_ids)).delete(synchronize_session=False)
 
@@ -313,7 +312,7 @@ def ensure_workspace(*, board_key: str, board_provider: str, board_name: str, pr
     with get_session() as db:
         row = db.query(PlanWorkspace).filter(PlanWorkspace.board_key == clean_key).one_or_none()
         project = db.get(Project, int(project_id)) if project_id else None
-        root_path = str(Path(project.folder_location).expanduser() / "planning") if project and project.folder_location else ""
+        root_path = str(Path(project.folder_location).expanduser() / PLAN_DIR) if project and project.folder_location else ""
         if row is None:
             row = PlanWorkspace(
                 board_key=clean_key,
@@ -602,13 +601,14 @@ def _scan_owned_item_ids(workspace_id: int) -> set[int]:
             func.sum(case((PlanItemRevision.source.in_(("scaffold", "discovery")), 0), else_=1)).label("human"),
         ).join(PlanItem, PlanItem.id == PlanItemRevision.item_id).filter(
             PlanItem.workspace_id == int(workspace_id)).group_by(PlanItemRevision.item_id).subquery()
-        rows = db.query(PlanItem.id).join(lineage, lineage.c.item_id == PlanItem.id).join(
+        rows = db.query(PlanItem.id, PlanItem.file_path, PlanItem.content.label("stored"), PlanItemRevision.content.label("revision_content")).join(
+            lineage, lineage.c.item_id == PlanItem.id).join(
             PlanItemRevision, (PlanItemRevision.item_id == PlanItem.id) & (PlanItemRevision.revision == lineage.c.latest)).filter(
                 lineage.c.human == 0, lineage.c.first == 1, lineage.c.count == lineage.c.latest,
-                PlanItem.content == PlanItemRevision.content,
                 PlanItem.title == PlanItemRevision.title,
                 PlanItem.status == PlanItemRevision.status).all()
-        return {row[0] for row in rows}
+        from distr.core.planning.files import item_text
+        return {row.id for row in rows if item_text(row.file_path, row.stored) == (row.revision_content or "")}
 
 
 def materialize_project_scan(workspace_id: int, *, force: bool = False, instruction: str = "") -> dict[str, Any]:
@@ -869,26 +869,25 @@ def get_workspace(workspace_id: int, include_data_model: bool = False) -> dict[s
 
 
 def reconcile_workspace(workspace_id: int) -> dict[str, Any] | None:
-    """Retry pending file projections for a workspace.
+    """Refresh the index hashes from the planning files.
 
-    Reconciliation is deliberately separate from ``get_workspace``.  Loading
-    the Development UI must not write, replace, or delete project files as a
-    side effect of a GET request.
+    The files are the source of truth, so an edit made outside Decisions is accepted as
+    is: only the stored hash is refreshed. Project files are never written here.
     """
-    workspace = get_workspace(workspace_id)
-    if workspace is None:
-        return None
-    errors = {
-        int(item["id"]): _finish_file_projection(item["id"])
-        for item in workspace["items"]
-    }
-    refreshed = get_workspace(workspace_id)
-    if refreshed is None:
-        return None
-    for item in refreshed["items"]:
-        item["file_sync_error"] = errors.get(int(item["id"]), "")
-    return refreshed
-
+    with get_session() as db:
+        items = db.query(PlanItem).filter(PlanItem.workspace_id == int(workspace_id)).all()
+        changed = False
+        for item in items:
+            text = read_item_file(item.file_path)
+            if text is None:
+                continue
+            fresh = _file_hash(text)
+            if item.content_hash != fresh:
+                item.content_hash = fresh
+                changed = True
+        if changed:
+            db.commit()
+    return get_workspace(workspace_id)
 
 def ensure_plan_scaffold(workspace_id: int) -> list[dict[str, Any]]:
     """Create only missing first-class plan sections, preserving all user content."""
@@ -917,32 +916,55 @@ def _revision_count(db, item_id: int) -> int:
     return int(db.query(func.count(PlanItemRevision.id)).filter(PlanItemRevision.item_id == int(item_id)).scalar() or 0)
 
 
-def _write_managed_file(db, workspace: PlanWorkspace, item: PlanItem, previous_hash: str | None = None) -> None:
-    if not workspace.root_path or item.item_type in DB_ONLY_ITEM_TYPES:
+# Held on Paul's call: keep a copy of each saved text in plan_items.content until the
+# one-time clear is confirmed. Reads always use the file. Set False after the clear.
+KEEP_DB_COPY = True
+
+
+def _write_managed_file(db, workspace: PlanWorkspace, item: PlanItem, revision: int | None = None) -> None:
+    """Write the item's file (the source of truth) and keep only its index in the database.
+
+    The file is written atomically with a dated history copy, the hash is refreshed and the
+    stored database text is emptied. A plan with no project folder keeps its text in the
+    database. A failed write raises, so the database transaction is rolled back.
+    """
+    if not workspace or not workspace.root_path:
         return
-    if not item.file_path:
+    _ensure_file_path(workspace, item)
+    target = managed_target(workspace, item)
+    previous = target.read_text(encoding="utf-8") if target.is_file() else None
+    db.info.setdefault("plan_file_undo", []).append((target, previous))
+    item.content_hash = write_item_file(workspace, item, item.content or "", revision)
+    if not KEEP_DB_COPY:
+        item.stored_content = ""
+
+
+def _commit_plan_files(db) -> None:
+    """Commit; if the commit fails, put back the files written in this transaction."""
+    try:
+        db.commit()
+    except BaseException:
+        _restore_plan_files(db)
+        raise
+    db.info.pop("plan_file_undo", None)
+
+
+def _restore_plan_files(db) -> None:
+    from distr.core.planning.files import atomic_write
+    for target, previous in reversed(db.info.pop("plan_file_undo", [])):
+        try:
+            if previous is None:
+                target.unlink(missing_ok=True)
+            else:
+                atomic_write(target, previous)
+        except OSError:
+            logging.getLogger(__name__).warning("Could not restore planning file after a failed save", exc_info=True)
+
+
+def _ensure_file_path(workspace: PlanWorkspace, item: PlanItem) -> None:
+    if workspace and workspace.root_path and not item.file_path:
         suffix = {"markdown": ".md", "mermaid": ".mmd", "html": ".html", "wire": ".wire"}.get(item.content_format, ".txt")
         item.file_path = str(Path(workspace.root_path).expanduser().resolve() / f"{item.id}-{_slug(item.title)}{suffix}")
-    stage_write(db, workspace, item, previous_hash)
-
-
-def _finish_file_projection(item_id):
-    # Serialize recovery with edits so an older projection cannot overtake a newer revision.
-    with get_session() as db:
-        if db.get_bind().dialect.name == "sqlite":
-            from sqlalchemy import text
-            db.execute(text("BEGIN IMMEDIATE"))
-        item = db.get(PlanItem, int(item_id), with_for_update=True)
-        if item is None:
-            return ""
-        workspace = db.get(PlanWorkspace, item.workspace_id)
-        try:
-            error = finish_write(db, workspace, item)
-            db.commit()
-            return error
-        except (OSError, ValueError) as exc:
-            db.rollback()
-            return f"Saved in Decisions; file synchronization is pending: {exc}"
 
 
 def create_item(*, workspace_id: int, item_type: str, title: str = "", content: str = "", content_format: str = "", source: str = "user", instruction: str = "", outline_scope: tuple[int, int] | None = None) -> dict[str, Any]:
@@ -992,12 +1014,12 @@ def create_item(*, workspace_id: int, item_type: str, title: str = "", content: 
         )
         db.add(item)
         db.flush()
-        _write_managed_file(db, workspace, item)
+        _write_managed_file(db, workspace, item, revision=1)
         db.add(PlanItemRevision(item_id=item.id, revision=1, title=item.title, content=item.content, status=item.status, source=source, instruction=instruction))
-        db.commit()
+        _commit_plan_files(db)
         db.refresh(item)
         payload = _item_payload(item, 1)
-    payload["file_sync_error"] = _finish_file_projection(payload["id"])
+    payload["file_sync_error"] = ""
     return payload
 
 
@@ -1077,7 +1099,6 @@ def update_item(item_id: int, *, title: str | None = None, content: str | None =
                 raise ValueError("This artifact is not an editable page outline.")
             if expected_revision is None or content is None:
                 raise ValueError("Saving an outline requires its current revision and source.")
-        previous_hash = item.content_hash
         changed = (title is not None and (str(title).strip() or item.title) != item.title) or (content is not None and str(content) != item.content)
         if title is not None:
             item.title = str(title).strip() or item.title
@@ -1090,13 +1111,13 @@ def update_item(item_id: int, *, title: str | None = None, content: str | None =
             item.status = clean_status
         if changed:
             item.status = "draft"
-        _write_managed_file(db, workspace, item, previous_hash=previous_hash)
         revision = current_revision + 1
+        _write_managed_file(db, workspace, item, revision=revision)
         db.add(PlanItemRevision(item_id=item.id, revision=revision, title=item.title, content=item.content, status=item.status, source=source, instruction=instruction))
-        db.commit()
+        _commit_plan_files(db)
         db.refresh(item)
         payload = _item_payload(item, revision)
-    payload["file_sync_error"] = _finish_file_projection(payload["id"])
+    payload["file_sync_error"] = ""
     if flow_warnings:
         payload["validation_warnings"] = flow_warnings
     return payload
@@ -1106,9 +1127,8 @@ def apply_agent_edits(workspace_id: int, *, edits: list[dict], expected_revision
                       instruction: str, source: str = "agent") -> list[dict[str, Any]]:
     """Commit a linked set of planning edits together, never an arbitrary file write.
 
-    All input and disk conflicts are checked before committing any revision. File
-    projections are recoverable outbox writes, so a filesystem failure is reported
-    separately and cannot make a partially committed database plan.
+    All input conflicts and references are checked before any file is written. The
+    files are the source of truth; they are written just before the commit.
     """
     if not isinstance(edits, list) or len(edits) > 40:
         raise ValueError("A planning turn can change at most 40 artifacts.")
@@ -1149,6 +1169,7 @@ def apply_agent_edits(workspace_id: int, *, edits: list[dict], expected_revision
         if actual != expected:
             raise ValueError("The plan changed while the agent was responding. No artifact changes were applied. Retry with the current plan.")
         position = max((item.sort_order for item in rows), default=-1) + 1
+        pending_writes = []
         for edit in clean:
             item_id = edit.get("id")
             item = by_id.get(item_id) if item_id is not None else None
@@ -1176,7 +1197,6 @@ def apply_agent_edits(workspace_id: int, *, edits: list[dict], expected_revision
                 if repaired != edit["content"]:
                     carry_warnings.insert(0, "Kept the page descriptions / node metadata that the edit left out.")
                     edit["content"] = repaired
-            previous_hash = item.content_hash if item else None
             if item is None:
                 if not edit.get("title"):
                     raise ValueError("New artifacts need a title.")
@@ -1191,7 +1211,8 @@ def apply_agent_edits(workspace_id: int, *, edits: list[dict], expected_revision
                 item.content = edit["content"]
                 item.status = "draft"
                 revision = actual[str(item.id)] + 1
-            _write_managed_file(db, workspace, item, previous_hash=previous_hash)
+            _ensure_file_path(workspace, item)
+            pending_writes.append((item, revision))
             db.add(PlanItemRevision(item_id=item.id, revision=revision, title=item.title,
                                    content=item.content, status=item.status or "draft",
                                    source=source, instruction=instruction))
@@ -1210,9 +1231,15 @@ def apply_agent_edits(workspace_id: int, *, edits: list[dict], expected_revision
              "content_format": item.content_format, "content": item.content or ""}
             for item in _live(db.query(PlanItem).filter_by(workspace_id=workspace.id)).all()
         ], asset_ids=project_image_ids(db, workspace.project_id))
-        db.commit()
+        try:
+            for item, revision in pending_writes:
+                _write_managed_file(db, workspace, item, revision=revision)
+        except BaseException:
+            _restore_plan_files(db)
+            raise
+        _commit_plan_files(db)
     for result in results:
-        result["file_sync_error"] = _finish_file_projection(result["id"])
+        result["file_sync_error"] = ""
     return results
 
 
@@ -1224,8 +1251,7 @@ def archive_item(workspace_id: int, item_id: int, *, expected_revision: int, all
     """Remove a user document from the plan without losing history.
 
     The row and every PlanItemRevision stay; a final revision records the archive.
-    The managed file is moved (never deleted) into ``<plan root>/.archive/``. A
-    pending file projection blocks the archive so file sync can never be orphaned.
+    The managed file is moved (never deleted) into ``<plan root>/.archive/``.
     """
     if type(expected_revision) is not int or expected_revision < 1:
         raise ValueError("expected_revision is required.")
@@ -1244,9 +1270,6 @@ def archive_item(workspace_id: int, item_id: int, *, expected_revision: int, all
         current_revision = _revision_count(db, item.id)
         if current_revision != expected_revision:
             raise PlanRevisionConflict("This document has a newer revision. Review the newer version before deleting it.")
-        from distr.core.db.workflow import PlanFileWrite
-        if db.get(PlanFileWrite, item.id):
-            raise PlanRevisionConflict("A committed revision of this document is waiting for file synchronization. Reopen the workspace to retry.")
         workspace = db.get(PlanWorkspace, item.workspace_id)
         archive_path = ""
         source = None
@@ -1360,6 +1383,7 @@ def apply_instruction(workspace_id: int, *, instruction: str, item_id: int | Non
 
 
 def review_file(item_id: int) -> dict[str, Any]:
+    """The file is the saved version; show it with its hash and current revision."""
     with get_session() as db:
         item = db.get(PlanItem, int(item_id))
         if item is None:
@@ -1368,12 +1392,15 @@ def review_file(item_id: int) -> dict[str, Any]:
         if not item.file_path or not workspace.root_path:
             raise ValueError("This item has no managed project file.")
         target = managed_target(workspace, item)
-        content = target.read_text(encoding="utf-8") if target.exists() else None
-        return {"item_id": item.id, "title": item.title, "saved_content": item.content or "", "file_content": content, "file_hash": _hash(content) if content is not None else None, "expected_revision": _revision_count(db, item.id)}
+        content = read_item_file(target)
+        return {"item_id": item.id, "title": item.title, "saved_content": content if content is not None else "",
+                "file_content": content, "file_hash": _hash(content) if content is not None else None,
+                "expected_revision": _revision_count(db, item.id)}
 
 
 def reconcile_file(item_id: int, *, expected_revision: int, file_hash: str | None, action: str) -> dict[str, Any]:
-    from distr.core.db.workflow import PlanFileWrite
+    """Record an outside edit as a revision ("import"), or rewrite a missing file from the
+    latest revision ("restore"). Existing files are never replaced here."""
     with get_session() as db:
         if db.get_bind().dialect.name == "sqlite":
             from sqlalchemy import text
@@ -1385,27 +1412,22 @@ def reconcile_file(item_id: int, *, expected_revision: int, file_hash: str | Non
             raise ValueError("The saved item changed. Review both versions again.")
         workspace = db.get(PlanWorkspace, item.workspace_id)
         target = managed_target(workspace, item)
-        external = target.read_text(encoding="utf-8") if target.exists() else None
+        external = read_item_file(target)
         if (_hash(external) if external is not None else None) != file_hash:
             raise ValueError("The file changed after your review. Review both versions again.")
-        pending = db.get(PlanFileWrite, item.id)
         if action == "import" and external is not None:
-            if pending:
-                db.delete(pending)
-            item.content = external
             item.content_hash = _hash(external)
             item.status = "draft"
             revision = expected_revision + 1
-            db.add(PlanItemRevision(item_id=item.id, revision=revision, title=item.title, content=item.content, status=item.status, source="external_file", instruction="Imported the reviewed external file version."))
+            db.add(PlanItemRevision(item_id=item.id, revision=revision, title=item.title, content=external, status=item.status, source="external_file", instruction="Imported the reviewed external file version."))
         elif action == "restore" and external is None:
-            if pending:
-                db.delete(pending)
-                db.flush()
-            stage_write(db, workspace, item, None)
+            latest = db.query(PlanItemRevision).filter_by(item_id=item.id).order_by(PlanItemRevision.revision.desc()).first()
+            item.content = latest.content if latest is not None else (item.stored_content or "")
             revision = expected_revision
+            _write_managed_file(db, workspace, item, revision=revision)
         else:
             raise ValueError("Import an existing file or restore a missing file; existing files are never replaced by reconciliation.")
-        db.commit()
+        _commit_plan_files(db)
         payload = _item_payload(item, revision)
-    payload["file_sync_error"] = _finish_file_projection(item_id)
+    payload["file_sync_error"] = ""
     return payload

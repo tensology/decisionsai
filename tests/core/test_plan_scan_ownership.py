@@ -74,7 +74,7 @@ def test_force_refreshes_proven_generated_content_and_scaffold_but_not_human_lin
     assert _item(scaffold['id'])['content'] == '# Discovered outcome'
 
 
-@pytest.mark.parametrize('mode', ['unknown_source', 'missing_history', 'direct_db_edit', 'revision_gap', 'human_history'])
+@pytest.mark.parametrize('mode', ['unknown_source', 'missing_history', 'direct_file_edit', 'revision_gap', 'human_history'])
 def test_missing_or_inconsistent_ownership_is_preserved(store, mode):
     factory, workspace, root, scan = store
     item = service.create_item(workspace_id=workspace['id'], item_type='prd', content='# Existing intent', source='legacy' if mode == 'unknown_source' else 'discovery')
@@ -82,8 +82,8 @@ def test_missing_or_inconsistent_ownership_is_preserved(store, mode):
         revision = db.query(PlanItemRevision).filter_by(item_id=item['id']).one()
         if mode == 'missing_history':
             db.delete(revision)
-        elif mode == 'direct_db_edit':
-            db.get(PlanItem, item['id']).content = '# Edited directly'
+        elif mode == 'direct_file_edit':
+            Path(db.get(PlanItem, item['id']).file_path).write_text('# Edited directly')
         elif mode == 'revision_gap':
             revision.revision = 3
         elif mode == 'human_history':
@@ -96,14 +96,14 @@ def test_missing_or_inconsistent_ownership_is_preserved(store, mode):
     assert 'prd' in result['skipped'] and _item(item['id'])['content'] == before
 
 
-def test_external_disk_edit_blocks_generated_refresh_without_db_or_file_loss(store):
+def test_external_disk_edit_is_kept_and_skips_generated_refresh(store):
     factory, workspace, root, scan = store
     item = service.create_item(workspace_id=workspace['id'], item_type='prd', content='# Generated original', source='discovery')
     path = Path(item['file_path'])
     path.write_text('# Human external edit')
-    with pytest.raises(ValueError, match='changed outside Decisions'):
-        scan({'prd': '# New generated overwrite'})
-    assert _item(item['id'])['content'] == '# Generated original'
+    result = scan({'prd': '# New generated overwrite'})
+    assert 'prd' in result['skipped']
+    assert _item(item['id'])['content'] == '# Human external edit'
     assert _item(item['id'])['revision_count'] == 1
     assert path.read_text() == '# Human external edit'
 

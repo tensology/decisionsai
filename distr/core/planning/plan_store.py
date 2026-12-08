@@ -5,7 +5,7 @@ plus the ``flows`` item - exactly as the canvas already reads them. The library
 does not keep a parallel plan: dropping a page template creates a ``wireframe``
 item, and dropping a widget appends to that item's wire.
 
-    <project>/planning/            the plan items' files (<id>-<slug>.wire, ...)
+    <project>/.planning/           the plan items' files (<id>-<slug>.wire, ...)
         library/                   entries specific to THIS project (product:<slug>)
         tickets/                   component-level tickets built from the plan
 

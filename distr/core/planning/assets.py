@@ -25,6 +25,8 @@ def _image_signature_ok(suffix, data):
         return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
     return any(data.startswith(magic) for magic in _IMAGE_MAGIC.get(suffix, ()))
 TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json", ".wire", ".mmd"}
+# Binary production files for a storyboard's asset vault (Setup tab). Stored like any attachment but never read as text.
+VAULT_SUFFIXES = {".blend", ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 
 
 def _scope(db, workspace_id):
@@ -82,8 +84,8 @@ def asset_path(workspace_id, asset_id):
 def add_asset(workspace_id, *, name, data):
     name = Path(str(name or "attachment")).name
     suffix = Path(name).suffix.lower()
-    if suffix not in TEXT_SUFFIXES | {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".svg"}:
-        raise ValueError("Attach a PDF, image, SVG, or text document.")
+    if suffix not in TEXT_SUFFIXES | VAULT_SUFFIXES | {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".svg"}:
+        raise ValueError("Attach a PDF, image, SVG, text document, .blend file, or audio file.")
     if not data or len(data) > MAX_FILE_BYTES:
         raise ValueError("Attach a non-empty file smaller than 32 MB.")
     if suffix == ".pdf" and not data.startswith(b"%PDF-"):
@@ -147,6 +149,8 @@ def context_assets(workspace_id, attachment_ids):
             if len(text) > 60_000:
                 raise ValueError("PDF text exceeds the planning context limit. Attach the relevant section.")
             blocks.append({"type": "text", "text": text})
+        elif path.suffix.lower() in VAULT_SUFFIXES:
+            blocks.append({"type": "text", "text": "(Binary production asset from the storyboard asset vault; its contents are not shown here.)"})
         else:
             text = path.read_text(encoding="utf-8")
             if len(text) > 60_000:

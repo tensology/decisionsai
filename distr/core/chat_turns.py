@@ -768,13 +768,23 @@ def get_turns(chat_id: int) -> dict[str, Any]:
     active: Optional[dict[str, Any]] = None
     for turn, events in grouped.items():
         terminal = next((e for e in reversed(events) if e["event_type"] in TERMINAL_TURN_TYPES), None)
+        reaped_terminal = (
+            terminal is None
+            and bool(events)
+            and all(str(e.get("status") or "").lower() in {"cancelled", "failed"} for e in events)
+        )
+        status = terminal["status"] if terminal else (events[-1]["status"] if reaped_terminal else "running")
         item = {
             "turn_id": turn,
-            "status": terminal["status"] if terminal else "running",
-            "active": terminal is None and turn == active_turn_id,
+            "status": status,
+            "active": terminal is None and not reaped_terminal and turn == active_turn_id,
             "last_sequence": events[-1]["sequence"] if events else 0,
             "started_at": events[0]["timestamp"] if events else None,
-            "completed_at": terminal.get("completed_at") if terminal else None,
+            "completed_at": (
+                terminal.get("completed_at")
+                if terminal
+                else (events[-1].get("updated_at") if reaped_terminal else None)
+            ),
             "events": events,
         }
         turns.append(item)

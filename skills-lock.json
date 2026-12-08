@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "ai-video-storyboard": {
+      "commit": "93f8a6d6935858bc4acd7ff3bbea2411edf88caa",
+      "computedHash": "ebca43baf9615ab9dcd1daa232e40c93d9ec1ed31a0a44bdf69651568cf9e4a2",
+      "skillPath": "SKILL.md",
+      "source": "aicontentskills/ai-video-storyboard-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

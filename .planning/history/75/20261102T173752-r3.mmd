@@ -1,0 +1,120 @@
+erDiagram
+    Address {
+        string kind
+        string line1
+        string line2
+        string city
+        string region
+        string postal_code
+        string country
+        bool is_default
+    }
+    Customer {
+        string name
+        string email
+        string phone
+        date created_at
+    }
+    EmailLog {
+        string to_email
+        string subject
+        string template_key
+        string body_preview
+        string status
+        date created_at
+    }
+    LegalPage {
+        string kind
+        string title
+        string slug
+        string body_html
+        date updated_at
+    }
+    PaymentIntent {
+        int amount_minor
+        string currency
+        string status
+        string gateway
+        string gateway_ref
+        string client_secret
+        date created_at
+        date updated_at
+    }
+    PaymentMethod {
+        string brand
+        string last4
+        string token
+        bool is_default
+        date created_at
+    }
+    Cart {
+        string session_key
+        string currency
+        date updated_at
+        date created_at
+    }
+    Category {
+        string name
+        string slug
+    }
+    Fulfillment {
+        string status
+        date created_at
+    }
+    LineItem {
+        int quantity
+        int unit_price_minor
+    }
+    Order {
+        string number
+        string payment_state
+        string fulfillment_state
+        string lifecycle_state
+        string currency
+        int subtotal_minor
+        int shipping_minor
+        int tax_minor
+    }
+    OrderItem {
+        string sku
+        string product_name
+        int quantity
+        int unit_price_minor
+        int line_total_minor
+    }
+    Product {
+        string name
+        string slug
+        string description
+        bool is_active
+        date created_at
+    }
+    Shipment {
+        string carrier
+        string tracking_number
+        date shipped_at
+        date delivered_at
+    }
+    Variant {
+        string sku
+        string label
+        int list_price_minor
+        int sale_price_minor
+        string currency
+        int stock_on_hand
+        bool is_active
+    }
+    Address }o--|| Customer : customer
+    Cart }o--|| Customer : customer
+    Category }o--|| Category : parent
+    Fulfillment }o--|| Order : order
+    LineItem }o--|| Cart : cart
+    LineItem }o--|| Variant : variant
+    Order }o--|| Customer : customer
+    OrderItem }o--|| Order : order
+    OrderItem }o--|| Variant : variant
+    PaymentIntent }o--|| Order : order
+    PaymentMethod }o--|| Customer : customer
+    Product }o--|| Category : category
+    Shipment }o--|| Fulfillment : fulfillment
+    Variant }o--|| Product : product

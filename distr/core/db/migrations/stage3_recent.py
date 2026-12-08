@@ -863,6 +863,46 @@ def run_stage3_migrations():
     except Exception as e:
         logger.warning("Could not add snippets.remote_hotkey column: %s", e)
 
+    # Board type (website | application | video_production)
+    try:
+        with engine.connect() as conn:
+            try:
+                conn.execute(text("ALTER TABLE kanban_boards ADD COLUMN board_type VARCHAR DEFAULT 'website'"))
+                conn.commit()
+                logger.info("Added board_type column to kanban_boards table")
+            except Exception as e:
+                if "duplicate column" not in str(e).lower():
+                    logger.debug(f"Could not add board_type to kanban_boards: {e}")
+            # Backfill video_production from existing plan-setup.json where board_type is still default
+            try:
+                import json as _json
+                from pathlib import Path as _Path
+
+                rows = conn.execute(
+                    text("SELECT board_key, root_path FROM plan_workspaces WHERE root_path IS NOT NULL")
+                ).fetchall()
+                for board_key, root_path in rows:
+                    if not board_key or not str(board_key).startswith("decisions:"):
+                        continue
+                    setup_file = _Path(str(root_path)) / "plan-setup.json"
+                    if not setup_file.is_file():
+                        continue
+                    data = _json.loads(setup_file.read_text(encoding="utf-8") or "{}")
+                    if isinstance(data, dict) and str(data.get("plan_type") or "").strip().lower() == "video":
+                        bid = int(str(board_key).split(":", 1)[1])
+                        conn.execute(
+                            text(
+                                "UPDATE kanban_boards SET board_type = 'video_production' "
+                                "WHERE id = :bid AND (board_type IS NULL OR board_type = '' OR board_type = 'website')"
+                            ),
+                            {"bid": bid},
+                        )
+                conn.commit()
+            except Exception as e:
+                logger.debug(f"Could not backfill kanban_boards.board_type: {e}")
+    except Exception as e:
+        logger.debug(f"Ticket Board board_type migration: {e}")
+
     # Board Hermes policy overrides
     try:
         with engine.connect() as conn:

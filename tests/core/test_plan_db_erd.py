@@ -24,7 +24,7 @@ def env(plan_workspace_db, monkeypatch, caplog):
     ws = service.ensure_workspace(board_key="decisions:67", board_provider="decisions", board_name="ERD", project_id=plan_workspace_db["project_id"])
     link = dl.create_link(ws["id"], {"engine": "postgres", "host": "127.0.0.1", "database": "shop", "username": "dev", "label": "Shop"})
     dl.set_secret(ws["id"], link["id"], SECRET)
-    yield {"ws": ws, "link": link, "connectors": connectors, "answers": answers, "root": plan_workspace_db["folder"] / "planning"}
+    yield {"ws": ws, "link": link, "connectors": connectors, "answers": answers, "root": plan_workspace_db["folder"] / ".planning"}
     ds.set_store(None); ds.clear_session_secrets()
 
 

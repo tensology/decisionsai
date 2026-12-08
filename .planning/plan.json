@@ -1,0 +1,15 @@
+{
+  "format": "decisions-plan-v1",
+  "workspaces": [
+    {
+      "board_key": "decisions:18",
+      "board_name": "DecisionsAI",
+      "board_provider": "decisions",
+      "created_at": "2026-10-22 17:19:41.919332",
+      "id": 12,
+      "modified_at": "2026-10-22 17:19:41.919350",
+      "project_id": 9,
+      "status": "draft"
+    }
+  ]
+}

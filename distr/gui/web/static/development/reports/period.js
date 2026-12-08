@@ -662,7 +662,7 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
         return params;
     }
 
-    async function load({ calendarOnly = false, background = false } = {}) {
+    async function load({ calendarOnly = false, background = false, forceRefresh = false } = {}) {
         state.request?.abort();
         state.request = new AbortController();
         const current = ++state.generation;
@@ -674,6 +674,7 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             // Do not call the cost route here. list_entries and cost_rollups run ensure_tables.
             const params = query(selection);
             if (calendarOnly) params.set('calendar_only', '1');
+            if (calendarOnly || forceRefresh) params.set('force_refresh', '1');
             const data = await api(`/workflows/studio/reports/period?${params}`, { signal: state.request.signal });
             if (!state.visible || current !== state.generation) return;
             state.ledger = null;
@@ -1174,7 +1175,12 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             let current = null;
             for (const seg of list) {
                 const calendar = ['audited_calendar', 'calendar_draft'].includes(seg.block.source);
-                if (!calendar && current && !current.calendar && seg.start <= current.end + 5) {
+                // Same-project calendar entries were left unmerged, so nested
+                // fragments painted as thin side-by-side slivers in the week grid.
+                // Overlapping calendar rows now merge like other sources; a 5-minute
+                // gap still keeps separate calendar sessions apart. The day list is unchanged.
+                const gap = calendar ? 0 : 5;
+                if (current && calendar === current.calendar && seg.start <= current.end + gap) {
                     current.end = Math.max(current.end, seg.end);
                     current.items.push(seg.block);
                 } else {
@@ -1363,18 +1369,7 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
                     const keys = await caches.keys().catch(() => []);
                     await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
                 }
-                const params = new URLSearchParams();
-                if (state.period?.start) params.set('start', state.period.start);
-                if (state.period?.end) params.set('end', state.period.end);
-                params.set('calendar_only', 'true');
-                params.set('force_refresh', 'true');
-                const fresh = await api(`/workflows/studio/reports/period?${params.toString()}`);
-                if (fresh) {
-                    state.data = fresh;
-                    render();
-                } else {
-                    await load({ calendarOnly: true });
-                }
+                await load({ calendarOnly: true, forceRefresh: true });
             } finally {
                 btn.disabled = false;
                 btn.textContent = 'Sync';

@@ -69,9 +69,12 @@ def register_routes(router, templates):
             "openai_voice": settings.get("openai_voice", "alloy"),
             "openai_tts_model": settings.get("openai_tts_model", "tts-1"),
             "openai_tts_instructions": settings.get("openai_tts_instructions", "") or "",
+            "openai_tts_deprecation": __import__(
+                "distr.core.agent.services.tts.openai_tts_config",
+                fromlist=["openai_tts_deprecation_notice"],
+            ).openai_tts_deprecation_notice(),
             "elevenlabs_tts_model": settings.get("elevenlabs_tts_model", "eleven_flash_v2_5"),
             "coqui_voice": settings.get("coqui_voice", "p225"),
-            "qwen3_voice": settings.get("qwen3_voice", "aiden"),
             "f5tts_voice": settings.get("f5tts_voice", "default"),
             "voxcpm_voice": settings.get("voxcpm_voice", "default"),
             "pixazo_voice": settings.get("pixazo_voice", "voxcpm"),

@@ -167,6 +167,7 @@ def sync_ticket_source_context(chat_id: int, ticket_id: int | None = None) -> No
     from distr.core.chat import _chat_params
     from distr.core.db import Chat, get_session
     from distr.core.db.kanban import KanbanTicket
+    from distr.core.kanban.ticket_context_notes import structured_ticket_notes
 
     with get_session() as db:
         chat = db.get(Chat, chat_id)
@@ -178,8 +179,15 @@ def sync_ticket_source_context(chat_id: int, ticket_id: int | None = None) -> No
         if ticket_id is not None:
             query = query.filter(KanbanTicket.id == ticket_id)
         for ticket in query.all():
-            if block not in (ticket.context_notes or ""):
-                ticket.context_notes = (ticket.context_notes or "") + block
+            existing = ticket.context_notes or ""
+            structured = structured_ticket_notes(existing)
+            if structured is not None:
+                notes_text = str(structured.get("notes") or "")
+                if block not in notes_text:
+                    structured["notes"] = notes_text + block
+                    ticket.context_notes = json.dumps(structured, ensure_ascii=False)
+            elif block not in existing:
+                ticket.context_notes = existing + block
         db.commit()
 
 

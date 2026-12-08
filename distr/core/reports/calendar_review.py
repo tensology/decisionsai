@@ -85,28 +85,29 @@ def apply_review(snapshot, *, path=None, data=None, drafts=None, live_projects=N
     def piece(block, start, end):
         return {**block, 'start': start.isoformat()+'Z', 'end': end.isoformat()+'Z',
                 'start_local': local(start), 'end_local': local(end), 'seconds': (end-start).total_seconds()}
-    for block in snapshot['blocks']:
-        if block['project_id'] in hidden_local_projects:
-            continue
-        spans = [(stamp(block['start']), stamp(block['end']))]
-        for start, end, all_projects in regions:
-            if not all_projects and block['project_id'] not in local_ids:
+    if not connected:
+        for block in snapshot['blocks']:
+            if block['project_id'] in hidden_local_projects:
                 continue
-            remaining = []
+            spans = [(stamp(block['start']), stamp(block['end']))]
+            for start, end, all_projects in regions:
+                if not all_projects and block['project_id'] not in local_ids:
+                    continue
+                remaining = []
+                for a, z in spans:
+                    if z <= start or a >= end:
+                        remaining.append((a, z))
+                    else:
+                        if a < start:
+                            remaining.append((a, start))
+                        if z > end:
+                            remaining.append((end, z))
+                spans = remaining
             for a, z in spans:
-                if z <= start or a >= end:
-                    remaining.append((a, z))
+                if a == stamp(block['start']) and z == stamp(block['end']):
+                    rows.append(block)
                 else:
-                    if a < start:
-                        remaining.append((a, start))
-                    if z > end:
-                        remaining.append((end, z))
-            spans = remaining
-        for a, z in spans:
-            if a == stamp(block['start']) and z == stamp(block['end']):
-                rows.append(block)
-            else:
-                rows.append(piece(block, a, z))
+                    rows.append(piece(block, a, z))
     unbilled_ids = set(data.get('unbilled_event_ids', []))
     evidence = data.get('evidence', {})
     draft_by_key = {f"report-draft:{draft['id']}": draft for draft in (drafts or {}).get('entries', [])}
@@ -170,7 +171,7 @@ def apply_review(snapshot, *, path=None, data=None, drafts=None, live_projects=N
             'starts_before_period': stamp(event['start_at']) < lo,
             'ends_after_period': stamp(event['end_at']) > hi,
         }, a, z))
-    if drafts and not invoice_only:
+    if drafts and not invoice_only and not connected:
         from distr.core.reports.calendar_sync import unsaved_drafts
         remote_by_local = {local_id: remote for remote, local_id in project_map.items()}
         for draft in unsaved_drafts(drafts, events):
@@ -229,7 +230,7 @@ def apply_review(snapshot, *, path=None, data=None, drafts=None, live_projects=N
         result['sources'] = [{'source': 'audited_calendar', 'label': 'Tensology calendar',
                               'records': len(events), 'blocks': sum(row['source'] == 'audited_calendar' for row in rows),
                               'state': 'data' if events else 'empty'}]
-        result['notes'] = ['Saved time and projects are loaded from Tensology. Drafts appear until saved. Raw activity is available in History.']
+        result['notes'] = ['Time entries and projects are synced live with Tensology. Raw local activity remains in History.']
     elif calendar_scope and lo >= reviewed_lo and hi <= reviewed_hi:
         result['sources'] = [{'source': 'audited_calendar', 'label': 'Reconciled Tensology calendar',
                               'records': len(rows), 'blocks': len(rows),

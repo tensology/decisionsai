@@ -792,11 +792,18 @@ def run_scheduled_workflow(
         direct_result = _execute_direct_scheduled_action(wf)
         if direct_result is not None:
             ok, message = direct_result
+            from distr.core.receipts import finalize_run_status
+
+            gate = finalize_run_status(
+                "completed" if ok else "failed",
+                worker_output=str(message or ""),
+            )
+            final_message = gate["warning"] or message if gate["status"] != ("completed" if ok else "failed") else message
             _record_scheduled_action_direct_result(
                 session,
                 wf,
-                status="completed" if ok else "failed",
-                message=message,
+                status=gate["status"],
+                message=final_message,
                 due_at=due_at,
                 timing=timing_metadata,
             )

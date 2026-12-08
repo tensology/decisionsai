@@ -681,7 +681,7 @@ def run_stage1_migrations():
             except Exception as e:
                 logger.warning(f"Could not add coqui_voice column: {e}")
 
-    # Handle database migration for qwen3_voice/replicate settings columns (Qwen3-TTS)
+    # Legacy settings columns: qwen3_voice is unused since Qwen3-TTS was removed; kept so existing databases still load. replicate_* columns are still in use.
     for col, dtype, default in [
         ("qwen3_voice", "VARCHAR", "'aiden'"),
         ("replicate_api_token", "VARCHAR", "''"),

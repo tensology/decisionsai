@@ -8,6 +8,7 @@ Named "Auto" to avoid conflict with the existing Workflow model (template/job ca
 """
 from sqlalchemy import CheckConstraint, Column, Index, Integer, String, Text, DateTime, ForeignKey, Boolean, UniqueConstraint
 from sqlalchemy.orm import relationship
+from sqlalchemy.ext.hybrid import hybrid_property
 from . import Base
 from .time import utc_now_naive
 
@@ -359,7 +360,9 @@ class PlanItem(Base):
     workspace_id = Column(Integer, ForeignKey("plan_workspaces.id"), nullable=False)
     item_type = Column(String, nullable=False, default="document")
     title = Column(String, nullable=False, default="Untitled")
-    content = Column(Text, nullable=False, default="")
+    # The planning file is the source of truth. This column is empty for file-backed
+    # items and only holds text for plans that have no project folder.
+    stored_content = Column("content", Text, nullable=False, default="")
     content_format = Column(String, nullable=False, default="markdown")
     status = Column(String, nullable=False, default="draft")
     sort_order = Column(Integer, nullable=False, default=0)
@@ -367,6 +370,28 @@ class PlanItem(Base):
     content_hash = Column(String, nullable=True)
     created_at = Column(DateTime, default=utc_now_naive, nullable=False)
     modified_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive, nullable=False)
+
+    @hybrid_property
+    def content(self):
+        pending = self.__dict__.get("_plan_file_text")
+        if pending is not None:
+            return pending
+        if self.file_path:
+            from distr.core.planning.files import read_item_file
+            text = read_item_file(self.file_path)
+            if text is not None:
+                return text
+        return self.stored_content or ""
+
+    @content.setter
+    def content(self, value):
+        text = "" if value is None else str(value)
+        self.__dict__["_plan_file_text"] = text
+        self.stored_content = text
+
+    @content.expression
+    def content(cls):
+        return cls.stored_content
 
 
 class PlanItemRevision(Base):

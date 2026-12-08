@@ -30,8 +30,9 @@ class DevelopmentControlInput(BaseModel):
             "Action: list_threads, get_thread, create_thread, send_instruction, fork_thread, "
             "archive_thread, delete_thread, thread_state, set_thread_state, run_status, run_control, list_workflows, list_automations, "
             "get_automation, create_automation, update_automation, pause_automation, resume_automation, "
-            "run_automation, delete_automation, import_automations, check_incoming, list_proposals, "
-            "accept_proposal, dismiss_proposal, or list_reports."
+            "run_automation, delete_automation, import_automations, check_incoming, harvest_proposals, list_proposals, "
+            "list_dismissed_proposals, accept_proposal, queue_proposal, run_proposal, dismiss_proposal, "
+            "restore_proposal, or list_reports."
         ),
     )
     thread_id: Optional[int] = None
@@ -42,8 +43,11 @@ class DevelopmentControlInput(BaseModel):
     title: str = ""
     instruction: str = ""
     automation_id: Optional[str] = None
-    proposal_id: str = ""
-    start_work: bool = Field(default=False, description="accept_proposal: start Development execution immediately after opening the proposal thread.")
+    proposal_id: str = Field(default="", description="Proposal id, dismissal key, or numeric request id (e.g. 'tensology:182' or '182').")
+    query: str = Field(default="", description="Optional search text to match a proposal by title, project, or summary (e.g. 'Merrypak').")
+    refresh: bool = Field(default=False, description="list_proposals: force a fresh remote + local scan before listing.")
+    accept: bool = Field(default=False, description="restore_proposal: immediately accept/open a Development thread after restoring.")
+    start_work: bool = Field(default=False, description="accept_proposal / restore_proposal: start Development execution immediately after opening the proposal thread.")
     schedule: dict[str, Any] = Field(default_factory=dict)
     status: str = ""
     provider: str = ""
@@ -63,8 +67,14 @@ class DevelopmentControlInput(BaseModel):
 class DevelopmentControlTool(BaseTool):
     name: str = "development_control"
     description: str = (
-        "Inspect and manage the DecisionsAI Development workspace with explicit target ids. "
-        "Use this for Development threads, workflows, automations, Incoming, and Reports. "
+        "Inspect and manage the DecisionsAI Development workspace from desktop, remote app, or Telegram. "
+        "Use this for Development threads, workflows, automations, Incoming messages, Incoming proposals, and Reports. "
+        "You HAVE full permission and controls to manage Incoming proposals directly on the user's instruction: "
+        "harvest_proposals (scan/refresh fresh proposals), list_proposals (read out pending proposals), "
+        "list_dismissed_proposals (find dismissed proposals), accept_proposal / queue_proposal (create thread/ticket), "
+        "run_proposal (accept and start work immediately with start_work=true), dismiss_proposal (dismiss an active proposal), "
+        "and restore_proposal (restore a dismissed proposal, optionally with accept=true or start_work=true to run it immediately). "
+        "Never tell the user that proposals can only be dismissed or accepted by tapping a UI card. "
         "For scheduled or recurring agent tasks, use this tool to create, inspect, edit, pause, resume, run, or delete the automation. "
         "Automation deletion is completed from the three-dot UI or the automation-owned thread after verified later-turn user confirmation. "
         "Use kanban_ticket for boards/tickets and terminal_overview for project terminals. "
@@ -118,6 +128,136 @@ class DevelopmentControlTool(BaseTool):
             and expected_target == target
             and expected_delete_ticket == bool(delete_linked_ticket)
         )
+
+    @staticmethod
+    def _normalize_proposal_ref(value: str) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return ""
+        cleaned = re.sub(r"^(?:proposal|request|ticket)\s*#?\s*", "", raw, flags=re.IGNORECASE).strip()
+        return cleaned.lstrip("#").strip()
+
+    @classmethod
+    def _proposal_row_matches_id(cls, row: dict[str, Any], target_id: str) -> bool:
+        raw = str(target_id or "").strip()
+        norm = cls._normalize_proposal_ref(raw)
+        if not norm:
+            return False
+        candidates = {
+            str(row.get("id") or "").strip(),
+            str(row.get("review_key") or "").strip(),
+            str(row.get("dedupe_key") or "").strip(),
+            str(row.get("tensology_request_id") or "").strip(),
+            str(row.get("request_id") or "").strip(),
+        }
+        candidates.discard("")
+        if raw in candidates or norm in candidates:
+            return True
+        if norm.isdigit() and f"tensology:{norm}" in candidates:
+            return True
+        return False
+
+    @staticmethod
+    def _proposal_haystack(row: dict[str, Any]) -> str:
+        parts = [
+            row.get("id"),
+            row.get("key"),
+            row.get("project_name"),
+            row.get("project"),
+            row.get("title"),
+            row.get("summary"),
+            row.get("description"),
+            row.get("source"),
+            row.get("sender"),
+            row.get("conversation_key"),
+        ]
+        return " ".join(str(p or "") for p in parts).lower()
+
+    def _resolve_active_proposal(
+        self,
+        list_fn,
+        *,
+        target_id: str = "",
+        query_text: str = "",
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        anaphoric = {"it", "this", "that", "one", "latest", "current", "the proposal"}
+        raw_id = str(target_id or "").strip()
+        if raw_id.lower() in anaphoric:
+            raw_id = ""
+        search_text = str(query_text or "").strip()
+
+        last_proposals: list[dict[str, Any]] = []
+        for refresh_local in (False, True):
+            listing = list_fn(limit=200, refresh_local=refresh_local)
+            proposals = [row for row in (listing.get("proposals") or []) if isinstance(row, dict)]
+            last_proposals = proposals
+            if not proposals:
+                continue
+
+            if raw_id:
+                exact = next((row for row in proposals if self._proposal_row_matches_id(row, raw_id)), None)
+                if exact is not None:
+                    return exact, []
+
+            effective_query = search_text or (raw_id if raw_id and not self._normalize_proposal_ref(raw_id).isdigit() else "")
+            if effective_query:
+                tokens = [tok for tok in re.findall(r"[a-z0-9]+", effective_query.lower()) if len(tok) >= 2]
+                if tokens:
+                    matches = [
+                        row for row in proposals
+                        if all(tok in self._proposal_haystack(row) for tok in tokens)
+                    ]
+                    if len(matches) == 1:
+                        return matches[0], []
+                    if len(matches) > 1:
+                        return None, matches
+            elif not raw_id:
+                if len(proposals) == 1:
+                    return proposals[0], []
+                return None, proposals
+
+        return None, last_proposals if (not raw_id and not search_text and len(last_proposals) > 1) else []
+
+    def _resolve_dismissed_proposal_key(
+        self,
+        list_dismissed_fn,
+        *,
+        target_id: str = "",
+        query_text: str = "",
+    ) -> tuple[str | None, list[dict[str, Any]]]:
+        rows = [row for row in (list_dismissed_fn(limit=100) or []) if isinstance(row, dict)]
+        if not rows:
+            return None, []
+        anaphoric = {"it", "this", "that", "one", "latest", "last"}
+        raw_id = str(target_id or "").strip()
+        if raw_id.lower() in anaphoric:
+            raw_id = ""
+        norm_id = self._normalize_proposal_ref(raw_id)
+        search_text = str(query_text or "").strip()
+
+        if raw_id:
+            for row in rows:
+                key = str(row.get("key") or "").strip()
+                if key == raw_id or key == norm_id or (norm_id.isdigit() and key == f"tensology:{norm_id}"):
+                    return key, []
+
+        effective_query = search_text or (raw_id if raw_id and not norm_id.isdigit() else "")
+        if effective_query:
+            tokens = [tok for tok in re.findall(r"[a-z0-9]+", effective_query.lower()) if len(tok) >= 2]
+            if tokens:
+                matches = [
+                    row for row in rows
+                    if all(tok in self._proposal_haystack(row) for tok in tokens)
+                ]
+                if len(matches) == 1:
+                    return str(matches[0].get("key") or "").strip() or None, []
+                if len(matches) > 1:
+                    return None, matches
+            return None, []
+
+        if len(rows) == 1:
+            return str(rows[0].get("key") or "").strip() or None, []
+        return None, rows
 
     def _operator_action(self, action, thread_id, workflow_id, run_id, operation, user_text):
         from distr.core.workflow import run_control, thread_lifecycle
@@ -569,11 +709,36 @@ class DevelopmentControlTool(BaseTool):
                 from distr.core.incoming.service import list_development_incoming
 
                 return self._json({"surface": "development", **list_development_incoming(limit=limit)})
+            if action == "harvest_proposals":
+                from distr.core.incoming.proposals import list_incoming_proposals, request_forced_triage
+
+                request_forced_triage()
+                listing = list_incoming_proposals(limit=limit, refresh_local=True, force=True)
+                return self._json({"surface": "development", "action": "harvested", **listing})
             if action == "list_proposals":
                 from distr.core.incoming.proposals import list_incoming_proposals
 
-                return self._json({"surface": "development", **list_incoming_proposals(limit=limit)})
-            if action in {"accept_proposal", "dismiss_proposal"}:
+                force_refresh = bool(kwargs.get("refresh", False))
+                return self._json({
+                    "surface": "development",
+                    **list_incoming_proposals(limit=limit, refresh_local=force_refresh, force=force_refresh),
+                })
+            if action == "list_dismissed_proposals":
+                from distr.core.incoming.proposals import list_dismissed_proposals
+
+                rows = list_dismissed_proposals(limit=limit)
+                query_text = str(kwargs.get("query") or kwargs.get("title") or "").strip().lower()
+                if query_text:
+                    tokens = [tok for tok in re.findall(r"[a-z0-9]+", query_text) if len(tok) >= 2]
+                    rows = [
+                        row for row in rows
+                        if all(
+                            tok in f"{row.get('key') or ''} {row.get('title') or ''} {row.get('summary') or ''} {row.get('conversation_key') or ''}".lower()
+                            for tok in tokens
+                        )
+                    ]
+                return self._json({"surface": "development", "dismissed_proposals": rows, "count": len(rows)})
+            if action in {"accept_proposal", "queue_proposal", "run_proposal", "dismiss_proposal"}:
                 from distr.core.incoming.proposals import (
                     create_proposal_thread,
                     dismiss_proposal,
@@ -581,36 +746,97 @@ class DevelopmentControlTool(BaseTool):
                 )
 
                 target_id = str(kwargs.get("proposal_id") or "").strip()
-                if not target_id:
-                    raise ValueError(f"An explicit proposal_id is required for {action}.")
-                listing = list_incoming_proposals(limit=200, refresh_local=False)
-                proposals = listing.get("proposals") or []
-                match = next(
-                    (row for row in proposals if str(row.get("id") or "").strip() == target_id),
-                    None,
+                query_text = str(kwargs.get("query") or kwargs.get("title") or "").strip()
+                match, candidates = self._resolve_active_proposal(
+                    list_incoming_proposals,
+                    target_id=target_id,
+                    query_text=query_text,
                 )
                 if match is None:
-                    listing = list_incoming_proposals(limit=200, refresh_local=True)
-                    proposals = listing.get("proposals") or []
-                    match = next(
-                        (row for row in proposals if str(row.get("id") or "").strip() == target_id),
-                        None,
-                    )
-                if match is None:
-                    raise LookupError(f"Proposal {target_id!r} was not found.")
-                if action == "accept_proposal":
+                    if candidates:
+                        return self._json({
+                            "surface": "development",
+                            "error": "Multiple active proposals match. Specify which proposal_id to act on.",
+                            "candidates": [
+                                {
+                                    "id": row.get("id"),
+                                    "request_id": row.get("tensology_request_id") or row.get("request_id"),
+                                    "project": row.get("project_name") or row.get("project"),
+                                    "title": row.get("title"),
+                                }
+                                for row in candidates[:10]
+                            ],
+                        })
+                    label = target_id or query_text or "requested proposal"
+                    raise LookupError(f"Proposal {label!r} was not found among active incoming proposals.")
+                resolved_id = str(match.get("id") or target_id).strip()
+                if action in {"accept_proposal", "queue_proposal", "run_proposal"}:
+                    should_start = True if action == "run_proposal" else (False if action == "queue_proposal" else bool(kwargs.get("start_work", False)))
                     result = create_proposal_thread(
                         match,
-                        start_work=bool(kwargs.get("start_work", False)),
+                        start_work=should_start,
                     )
-                    return self._json({"surface": "development", "action": "accepted", **result})
+                    return self._json({
+                        "surface": "development",
+                        "action": "started" if should_start else "accepted",
+                        "proposal_id": resolved_id,
+                        **result,
+                    })
                 dismissed = bool(dismiss_proposal(match))
                 return self._json({
                     "surface": "development",
                     "action": "dismissed",
-                    "proposal_id": target_id,
+                    "proposal_id": resolved_id,
+                    "title": match.get("title"),
                     "dismissed": dismissed,
                 })
+            if action == "restore_proposal":
+                from distr.core.incoming.proposals import (
+                    create_proposal_thread,
+                    list_dismissed_proposals,
+                    undismiss_proposal,
+                )
+
+                target_id = str(kwargs.get("proposal_id") or "").strip()
+                query_text = str(kwargs.get("query") or kwargs.get("title") or "").strip()
+                matched_key, candidates = self._resolve_dismissed_proposal_key(
+                    list_dismissed_proposals,
+                    target_id=target_id,
+                    query_text=query_text,
+                )
+                if not matched_key:
+                    if candidates:
+                        return self._json({
+                            "surface": "development",
+                            "error": "Multiple dismissed proposals match. Specify which proposal_id/key to restore.",
+                            "candidates": [
+                                {
+                                    "key": row.get("key"),
+                                    "title": row.get("title"),
+                                    "summary": row.get("summary"),
+                                    "created_at": row.get("created_at"),
+                                }
+                                for row in candidates[:10]
+                            ],
+                        })
+                    label = target_id or query_text or "requested proposal"
+                    raise LookupError(f"Dismissed proposal {label!r} was not found.")
+                restored_result = undismiss_proposal(matched_key)
+                should_start = bool(kwargs.get("start_work", False))
+                should_accept = bool(kwargs.get("accept", False)) or should_start
+                payload: dict[str, Any] = {
+                    "surface": "development",
+                    "action": "restored",
+                    **restored_result,
+                }
+                if should_accept and isinstance(restored_result.get("proposal"), dict):
+                    thread_result = create_proposal_thread(
+                        restored_result["proposal"],
+                        start_work=should_start,
+                    )
+                    payload["action"] = "restored_and_started" if should_start else "restored_and_accepted"
+                    payload["thread_handoff"] = thread_result
+                return self._json(payload)
             if action == "list_reports":
                 return self._json(self._list_reports(limit))
             return self._json({"error": f"Unknown Development action: {action}"})

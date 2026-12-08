@@ -809,20 +809,19 @@ class WhatsAppWebSocketManager(IntegrationReconnectMixin, QObject):
         path_for_db = ""
         try:
             import base64
-            from datetime import datetime
-            from distr.core.paths import DB_DIR
 
             media_bytes = base64.b64decode(data_b64)
-            save_dir = Path(DB_DIR) / "whatsapp_media"
-            save_dir.mkdir(parents=True, exist_ok=True)
 
-            from distr.core.integrations.whatsapp.paths import store_whatsapp_media
+            from distr.core.integrations.whatsapp.paths import (
+                media_path_for_database,
+                safari_m4a_sidecar_path,
+                store_whatsapp_media,
+            )
 
             abs_saved = store_whatsapp_media(
                 media_bytes, message_id=message_id, media_type=media_type, mime_type=mime_type,
             )
             dest = Path(abs_saved)
-            from distr.core.integrations.whatsapp.paths import media_path_for_database
 
             path_for_db = media_path_for_database(abs_saved)
             logger.info(f"WhatsApp: Saved {media_type} ({len(media_bytes)} bytes) → {dest}")
@@ -831,19 +830,24 @@ class WhatsAppWebSocketManager(IntegrationReconnectMixin, QObject):
             if media_type in ("voice", "audio", "ptt") and mime_type in ("audio/ogg", "audio/opus", "audio/ogg; codecs=opus"):
                 try:
                     import shutil, subprocess
-                    ffmpeg_path = shutil.which("ffmpeg")
-                    if ffmpeg_path:
-                        m4a_dest = save_dir / f"whatsapp_{media_type}_{timestamp}.m4a"
-                        result = subprocess.run(
-                            [ffmpeg_path, "-y", "-i", str(dest), "-c:a", "aac", "-b:a", "64k", "-vn", str(m4a_dest)],
-                            capture_output=True, timeout=30
-                        )
-                        if result.returncode == 0 and m4a_dest.exists():
-                            logger.info(f"WhatsApp: Created M4A transcode for Safari: {m4a_dest.name}")
+                    m4a_dest = safari_m4a_sidecar_path(dest)
+                    if m4a_dest.is_file() and m4a_dest.stat().st_size > 0:
+                        logger.debug(f"WhatsApp: M4A transcode already exists: {m4a_dest.name}")
+                    else:
+                        ffmpeg_path = shutil.which("ffmpeg")
+                        if not ffmpeg_path:
+                            logger.warning("WhatsApp: M4A transcode failed: ffmpeg not found")
                         else:
-                            logger.debug(f"WhatsApp: M4A transcode skipped (ffmpeg rc={result.returncode})")
+                            result = subprocess.run(
+                                [ffmpeg_path, "-y", "-i", str(dest), "-c:a", "aac", "-b:a", "64k", "-vn", str(m4a_dest)],
+                                capture_output=True, timeout=30
+                            )
+                            if result.returncode == 0 and m4a_dest.exists():
+                                logger.info(f"WhatsApp: Created M4A transcode for Safari: {m4a_dest.name}")
+                            else:
+                                logger.warning(f"WhatsApp: M4A transcode failed (ffmpeg rc={result.returncode})")
                 except Exception as e:
-                    logger.debug(f"WhatsApp: M4A transcode failed: {e}")
+                    logger.warning(f"WhatsApp: M4A transcode failed: {e}")
 
         except Exception as e:
             logger.error(f"WhatsApp: Failed to save media: {e}", exc_info=True)

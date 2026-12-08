@@ -727,6 +727,46 @@ def _create_proposal_thread(proposal: dict[str, Any], *, start_work: bool, requi
             # An explicit retry resumes the canonical thread, never a duplicate.
             already_started = False
         if not already_started and not development_execution_active(int(chat_id)):
+            # Stamp the human/approved start on the bound Backlog ticket so the
+            # execution precondition does not stall on waiting_for="paul_go".
+            try:
+                from distr.core.db.kanban import KanbanTicket
+                from distr.core.db.workflow import DevelopmentWorkItem
+                from distr.core.work_intake.service import record_ui_ticket_request
+
+                start_route = (
+                    "/telegram/proposal/approve"
+                    if telegram_chat_id is not None
+                    else "/workflows/studio/incoming/proposals/thread"
+                )
+                with get_session() as db:
+                    work_item = db.query(DevelopmentWorkItem).filter(DevelopmentWorkItem.chat_id == int(chat_id)).first()
+                    bound_ticket = (
+                        db.get(KanbanTicket, int(work_item.local_ticket_id))
+                        if work_item and work_item.local_ticket_id
+                        else db.query(KanbanTicket)
+                        .filter(KanbanTicket.source_chat_id == int(chat_id), KanbanTicket.merged_into_ticket_id.is_(None))
+                        .order_by(KanbanTicket.id.desc())
+                        .first()
+                    )
+                    if bound_ticket is not None:
+                        record_ui_ticket_request(bound_ticket, start_route)
+                        try:
+                            from distr.core.kanban.ticket_context_notes import structured_ticket_notes
+
+                            notes = structured_ticket_notes(bound_ticket.context_notes or "") or {}
+                            run_limits = notes.get("run_limits") if isinstance(notes.get("run_limits"), dict) else {}
+                            if "TOOL_ROUNDS_MAX" not in run_limits:
+                                run_limits["TOOL_ROUNDS_MAX"] = 80
+                                notes["run_limits"] = run_limits
+                                bound_ticket.context_notes = json.dumps(notes, ensure_ascii=False)
+                        except Exception:
+                            pass
+                        db.commit()
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Could not record human start on bound ticket for proposal thread %s", chat_id, exc_info=True
+                )
             # Keep the source and thread bound even if launch preparation raises.
             _p()._record_proposal_handoff(int(chat_id), proposal, project_id=int(project_id), start_pending=True)
             settings_map = load_settings_from_db()

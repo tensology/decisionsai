@@ -35,6 +35,17 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "development_control",
+        (
+            r"\b(?:incoming\s+)?proposals?\b",
+            r"\b(?:harvest|scan|refresh|check)\b.{0,30}\b(?:incoming|proposals?)\b",
+            r"\b(?:go\s+and\s+)?harvest\b",
+            r"\bwhat(?:'s|\s+is)\s+(?:new\s+and\s+)?(?:in\s+(?:my\s+)?)?incoming\b",
+            r"\b(?:dismiss|undismiss|restore|accept|approve|queue)\b.{0,40}\b(?:proposal|proposals|dismissed)\b",
+            r"\b(?:restore|undismiss)\b.{0,40}\b(?:that\s+one|the\s+one|it|that)\b",
+        ),
+    ),
+    (
         "self_review",
         (
             r"\breview\s+(?:yourself|your\s+own\s+(?:work|performance|behaviour|behavior))\b",
@@ -47,18 +58,31 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "initiative_attention",
         (
-            r"\b(ignore|stop\s+worrying\s+about|don'?t\s+worry\s+about|set\s+aside|forget\s+about|park)\b.{0,40}\b(client|customer|project|sender|contact)\b",
-            r"\b(client|customer|project)\b.{0,40}\b(ignore|set\s+aside|on\s+hold|not\s+a\s+priority)\b",
+            r"\b(ignore|stop\s+worrying\s+about|don'?t\s+worry\s+about|set\s+aside|forget\s+about|park)\b.{0,40}\b(client|customer|project|sender|contact|e-?mails?|mails?|them|him|her)\b",
+            r"\b(client|customer|project|sender)\b.{0,40}\b(ignore|set\s+aside|on\s+hold|not\s+a\s+priority)\b",
+            r"\bwhat\s+should\s+(?:not\s+)?be\s+ignored\b",
+            r"\b(?:mark|treat|consider|flag|remember)\b.{0,40}\b(?:as\s+)?(?:spam|junk|ignored|not\s+spam|important)\b",
+            r"\b(?:anything|what(?:'s|\s+is))\s+(?:that\s+is\s+)?(?:pressing|urgent)\b.{0,40}\b(?:attend\s+to|handle|deal\s+with|look\s+at|check|e-?mail|mail|inbox)?\b",
             r"\blink\b.{0,40}\b(e-?mail|address|inbox|account|mailbox)\b.{0,40}\bproject\b",
             r"\b(e-?mail|address|inbox|account|mailbox)\b.{0,40}\b(to|with)\b.{0,20}\bproject\b.{0,10}\blink",
             r"\b(who|which\s+clients?)\b.{0,30}\b(waiting|set\s+aside|ignored)\b",
         ),
     ),
     (
+        "send_message_to_telegram",
+        (
+            r"\b(?:text|message|telegram|tg|ping)\s+(?:me|that\s+to\s+me|this\s+to\s+me|it\s+to\s+me)\b",
+            r"\b(?:send|forward|push)\s+(?:that|this|it|a\s+message|a\s+text)\s+to\s+(?:my\s+)?(?:phone|telegram|mobile)\b",
+            r"\btext\s+(?:that|this|it)\s+to\s+(?:my\s+)?(?:phone|mobile)\b",
+            r"\bsend\s+(?:me\s+)?(?:a\s+)?(?:text|telegram(?:\s+message)?)\b",
+        ),
+    ),
+    (
         "whatsapp_toolkit",
         (
-            r"\b(whats\s*app|whatsapp)\b.*\b(messages?|chat|thread|contact|screenshots?|photos?|media|read|search|find|ingest|analy[sz]e|draft|reply|send|status|stories)\b",
-            r"\b(search|find|read|show|ingest|analy[sz]e|draft|write|send|post|publish)\b.*\b(whats\s*app|whatsapp)\b",
+            r"\b(whats\s*app|whatsapp)\b.*\b(messages?|chat|thread|contact|screenshots?|photos?|media|read|search|find|ingest|analy[sz]e|draft|reply|respond|send|status|stories)\b",
+            r"\b(search|find|read|show|ingest|analy[sz]e|draft|write|reply|respond|message|text|send|post|publish)\b.*\b(whats\s*app|whatsapp)\b",
+            r"\b(?:whats\s*app|whatsapp)\s+me\b",
         ),
     ),
     (
@@ -615,6 +639,9 @@ _WORKFLOW_FOLLOW_UP_PATTERNS: tuple[str, ...] = (
     _FOLLOW_UP_LEAD + r"(?:please\s+)?do\s+(?:it|that)(?:\s+again)?[.!?]?$",
     _FOLLOW_UP_LEAD + r"(?:please\s+)?(?:go\s+ahead|continue|finish\s+it)[.!?]?$",
     _FOLLOW_UP_LEAD + r"(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:run|play|execute)(?:\s+it|\s+that)?[.!?]?$",
+    _FOLLOW_UP_LEAD + r"(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:dismiss|accept|approve|queue|restore|undismiss)(?:\s+it|\s+that|\s+this|\s+that\s+one)?(?:\s+as\s+a\s+ticket|\s+and\s+(?:go\s+and\s+)?run(?:\s+it)?)?[.!?]?$",
+    _FOLLOW_UP_LEAD + r"(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:delete|trash|archive|clean\s+up|send|reply\s+to|ignore)(?:\s+it|\s+that|\s+this|\s+them|\s+those|\s+him|\s+her|\s+the\s+reply|\s+the\s+draft)?[.!?]?$",
+    _FOLLOW_UP_LEAD + r"(?:please\s+)?(?:mark|flag)(?:\s+it|\s+that|\s+them|\s+those)?\s+as\s+(?:spam|read)[.!?]?$",
     r"^(?:please\s+)?create\s+the\b.*\bevent\b[.!]?$",
     r"\bclipboard\b.*\bdo\s+it\b",
     r"^(?:i\s+want\s+you\s+to\s+)?(?:perform|do|choose|use|take)?\s*(?:the\s+)?(?:first|second|third|fourth|fifth|last)\s+option[.!]?$",

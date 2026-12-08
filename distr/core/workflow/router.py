@@ -2299,26 +2299,23 @@ class StepRouter:
             if not warning and run_data.get("terminal_warning"):
                 warning = str(run_data.get("terminal_warning"))
         if str(status or "").lower() == "completed":
-            try:
-                from distr.core.receipts import get_run_receipts, verify_step_receipts
+            from distr.core.receipts import finalize_run_status
 
-                step_contract = run_data.get("step_contract") if isinstance(run_data.get("step_contract"), dict) else {}
-                worker_output = str(run_data.get("worker_output") or run_data.get("last_summary") or "")
-                inline_receipts = run_data.get("receipts") if isinstance(run_data.get("receipts"), list) else None
-                if step_contract or worker_output or inline_receipts is not None:
-                    receipts = inline_receipts if inline_receipts is not None else get_run_receipts(run_id=run.id)
-                    check = verify_step_receipts(
-                        receipts=receipts,
-                        step_contract=step_contract,
-                        worker_output=worker_output,
-                    )
-                    run_data["receipt_verification"] = check
-                    if not check["passed"]:
-                        status = "unverified"
-                        reason_text = "; ".join(check["reasons"])
-                        warning = f"{warning}; {reason_text}" if warning else reason_text
-            except Exception:
-                logger.debug("Could not evaluate receipt gate on end_run", exc_info=True)
+            step_contract = run_data.get("step_contract") if isinstance(run_data.get("step_contract"), dict) else {}
+            worker_output = str(run_data.get("worker_output") or run_data.get("last_summary") or "")
+            inline_receipts = run_data.get("receipts") if isinstance(run_data.get("receipts"), list) else None
+            gate = finalize_run_status(
+                status,
+                receipts=inline_receipts,
+                run_id=getattr(run, "id", None),
+                step_contract=step_contract,
+                worker_output=worker_output,
+                warning=warning,
+            )
+            status = gate["status"]
+            warning = gate["warning"]
+            if gate.get("check") is not None:
+                run_data["receipt_verification"] = gate["check"]
         run.status = status
         run.completed_at = utc_now_naive()
         if run_data.get("source_type") == "workflow_queue":

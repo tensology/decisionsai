@@ -1,0 +1,308 @@
+{
+  "audio_path": "/Users/paul/development/TENSOLOGY/DECISIONS/DecisionsAI/assets/sounds/decisions.mp3",
+  "duration_s": 7.08,
+  "onsets_s": [
+    0.116,
+    0.464,
+    1.416,
+    1.811,
+    1.927,
+    2.206,
+    2.415,
+    2.601,
+    2.74,
+    2.856,
+    2.949,
+    3.135,
+    3.344,
+    3.483,
+    3.808,
+    4.319,
+    4.783,
+    6.107
+  ],
+  "buckets_200ms": [
+    {
+      "t": 0.0,
+      "perc_rms": 0.1062,
+      "harm_rms": 0.0084,
+      "centroid_hz": 2272.8,
+      "tags": [
+        "perc_hit"
+      ]
+    },
+    {
+      "t": 0.2,
+      "perc_rms": 0.0429,
+      "harm_rms": 0.0484,
+      "centroid_hz": 2942.6,
+      "tags": []
+    },
+    {
+      "t": 0.4,
+      "perc_rms": 0.0758,
+      "harm_rms": 0.0606,
+      "centroid_hz": 2478.3,
+      "tags": []
+    },
+    {
+      "t": 0.6,
+      "perc_rms": 0.0582,
+      "harm_rms": 0.0865,
+      "centroid_hz": 2113.9,
+      "tags": [
+        "high_vocal_or_scream"
+      ]
+    },
+    {
+      "t": 0.8,
+      "perc_rms": 0.0649,
+      "harm_rms": 0.0719,
+      "centroid_hz": 4283.5,
+      "tags": [
+        "voice_or_tone"
+      ]
+    },
+    {
+      "t": 1.0,
+      "perc_rms": 0.1077,
+      "harm_rms": 0.0696,
+      "centroid_hz": 2644.4,
+      "tags": [
+        "perc_hit",
+        "voice_or_tone"
+      ]
+    },
+    {
+      "t": 1.2,
+      "perc_rms": 0.0816,
+      "harm_rms": 0.0617,
+      "centroid_hz": 2240.7,
+      "tags": []
+    },
+    {
+      "t": 1.4,
+      "perc_rms": 0.0514,
+      "harm_rms": 0.0813,
+      "centroid_hz": 2648.5,
+      "tags": [
+        "high_vocal_or_scream"
+      ]
+    },
+    {
+      "t": 1.6,
+      "perc_rms": 0.0522,
+      "harm_rms": 0.059,
+      "centroid_hz": 4885.2,
+      "tags": []
+    },
+    {
+      "t": 1.8,
+      "perc_rms": 0.0602,
+      "harm_rms": 0.0583,
+      "centroid_hz": 2372.6,
+      "tags": []
+    },
+    {
+      "t": 2.0,
+      "perc_rms": 0.0857,
+      "harm_rms": 0.0442,
+      "centroid_hz": 1911.2,
+      "tags": [
+        "perc_hit"
+      ]
+    },
+    {
+      "t": 2.2,
+      "perc_rms": 0.0163,
+      "harm_rms": 0.0337,
+      "centroid_hz": 3168.3,
+      "tags": []
+    },
+    {
+      "t": 2.4,
+      "perc_rms": 0.0899,
+      "harm_rms": 0.0582,
+      "centroid_hz": 2196.5,
+      "tags": [
+        "perc_hit"
+      ]
+    },
+    {
+      "t": 2.6,
+      "perc_rms": 0.0722,
+      "harm_rms": 0.0647,
+      "centroid_hz": 2230.2,
+      "tags": []
+    },
+    {
+      "t": 2.8,
+      "perc_rms": 0.1179,
+      "harm_rms": 0.0581,
+      "centroid_hz": 2470.8,
+      "tags": [
+        "perc_hit"
+      ]
+    },
+    {
+      "t": 3.0,
+      "perc_rms": 0.0507,
+      "harm_rms": 0.0183,
+      "centroid_hz": 2172.6,
+      "tags": []
+    },
+    {
+      "t": 3.2,
+      "perc_rms": 0.0398,
+      "harm_rms": 0.0209,
+      "centroid_hz": 4734.9,
+      "tags": []
+    },
+    {
+      "t": 3.4,
+      "perc_rms": 0.0897,
+      "harm_rms": 0.0203,
+      "centroid_hz": 1569.1,
+      "tags": [
+        "perc_hit"
+      ]
+    },
+    {
+      "t": 3.6,
+      "perc_rms": 0.053,
+      "harm_rms": 0.0353,
+      "centroid_hz": 1210.4,
+      "tags": []
+    },
+    {
+      "t": 3.8,
+      "perc_rms": 0.1062,
+      "harm_rms": 0.0379,
+      "centroid_hz": 1533.2,
+      "tags": [
+        "perc_hit"
+      ]
+    },
+    {
+      "t": 4.0,
+      "perc_rms": 0.0814,
+      "harm_rms": 0.0673,
+      "centroid_hz": 1530.3,
+      "tags": [
+        "voice_or_tone"
+      ]
+    },
+    {
+      "t": 4.2,
+      "perc_rms": 0.089,
+      "harm_rms": 0.0666,
+      "centroid_hz": 2458.2,
+      "tags": [
+        "perc_hit",
+        "voice_or_tone"
+      ]
+    },
+    {
+      "t": 4.4,
+      "perc_rms": 0.076,
+      "harm_rms": 0.0474,
+      "centroid_hz": 1514.5,
+      "tags": []
+    },
+    {
+      "t": 4.6,
+      "perc_rms": 0.0289,
+      "harm_rms": 0.034,
+      "centroid_hz": 1630.1,
+      "tags": []
+    },
+    {
+      "t": 4.8,
+      "perc_rms": 0.05,
+      "harm_rms": 0.0439,
+      "centroid_hz": 3413.9,
+      "tags": []
+    },
+    {
+      "t": 5.0,
+      "perc_rms": 0.0378,
+      "harm_rms": 0.0586,
+      "centroid_hz": 3330.3,
+      "tags": []
+    },
+    {
+      "t": 5.2,
+      "perc_rms": 0.031,
+      "harm_rms": 0.0751,
+      "centroid_hz": 2422.1,
+      "tags": [
+        "high_vocal_or_scream"
+      ]
+    },
+    {
+      "t": 5.4,
+      "perc_rms": 0.0316,
+      "harm_rms": 0.0809,
+      "centroid_hz": 2370.8,
+      "tags": [
+        "high_vocal_or_scream"
+      ]
+    },
+    {
+      "t": 5.6,
+      "perc_rms": 0.0482,
+      "harm_rms": 0.0461,
+      "centroid_hz": 2524.5,
+      "tags": []
+    },
+    {
+      "t": 5.8,
+      "perc_rms": 0.0305,
+      "harm_rms": 0.0205,
+      "centroid_hz": 2413.5,
+      "tags": []
+    },
+    {
+      "t": 6.0,
+      "perc_rms": 0.0428,
+      "harm_rms": 0.0323,
+      "centroid_hz": 1612.9,
+      "tags": []
+    },
+    {
+      "t": 6.2,
+      "perc_rms": 0.019,
+      "harm_rms": 0.0508,
+      "centroid_hz": 1696.8,
+      "tags": []
+    },
+    {
+      "t": 6.4,
+      "perc_rms": 0.0147,
+      "harm_rms": 0.0446,
+      "centroid_hz": 1687.0,
+      "tags": []
+    },
+    {
+      "t": 6.6,
+      "perc_rms": 0.0129,
+      "harm_rms": 0.0536,
+      "centroid_hz": 1649.7,
+      "tags": []
+    },
+    {
+      "t": 6.8,
+      "perc_rms": 0.0119,
+      "harm_rms": 0.0395,
+      "centroid_hz": 1711.8,
+      "tags": []
+    },
+    {
+      "t": 7.0,
+      "perc_rms": 0.0006,
+      "harm_rms": 0.0042,
+      "centroid_hz": 1387.3,
+      "tags": []
+    }
+  ]
+}

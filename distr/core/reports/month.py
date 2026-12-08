@@ -1814,13 +1814,45 @@ def load_report_disk_cache() -> int:
     return _load()
 
 
+def _connected_snapshot(period: Period, project_ids: list[int] | None, *, include_automations: bool = False,
+                        invoice_only: bool = False) -> dict:
+    """Lightweight empty snapshot when Tensology is connected and owns the calendar view."""
+    projects = load_projects(None)
+    return {
+        "period": {"start": period.start.isoformat(), "end": period.end.isoformat(), "kind": period.kind,
+                   "label": period.label, "key": period.key, "timezone": "Africa/Johannesburg"},
+        "project_ids": project_ids or [],
+        "include_automations": bool(include_automations),
+        "project_key": project_key(project_ids),
+        "projects": [{"id": pid, "name": p["name"]} for pid, p in projects.items()]
+                    + [{"id": UNASSIGNED_ID, "name": UNASSIGNED_NAME}],
+        "totals": {"seconds": 0, "activity_seconds": 0, "blocks": 0, "projects": 0, "active_days": 0},
+        "dedupe": {
+            "wall_clock_seconds": "totals.seconds and by_project.seconds",
+            "activity_seconds": "totals.activity_seconds and by_project.activity_seconds",
+            "rule": "Live time entries are loaded directly from Tensology.",
+        },
+        "collected_at": _utc_iso(datetime.now(UTC).replace(tzinfo=None)),
+        "invoice_only": bool(invoice_only),
+        "invoice_summary": {"ready": 0, "non_billable": 0, "needs_review": 0},
+        "by_project": [],
+        "by_family": [{"family": k, "label": v, "seconds": 0, "blocks": 0} for k, v in FAMILIES.items()],
+        "by_day": [],
+        "sources": [],
+        "highlights": {},
+        "blocks": [],
+        "notes": [],
+    }
+
+
 def get_period_report(period: Period, project_ids: list[int] | None, *, saved_project_ids: list[int] | None = None,
-                      calendar_only: bool = False, **kwargs) -> dict:
+                      calendar_only: bool = False, force_refresh: bool = False, **kwargs) -> dict:
     """Live collation plus the newest saved analysis for this period, projects and automation choice."""
-    allow = _report_memo_allowed(kwargs) and not calendar_only
-    key = _period_cache_key(period, project_ids, saved_project_ids, kwargs) if allow else None
-    disk_key = _period_disk_key(period, project_ids, saved_project_ids, kwargs) if allow else None
-    if key is not None:
+    memo_allowed = _report_memo_allowed(kwargs)
+    read_cache = memo_allowed and not calendar_only and not force_refresh
+    key = _period_cache_key(period, project_ids, saved_project_ids, kwargs) if memo_allowed else None
+    disk_key = _period_disk_key(period, project_ids, saved_project_ids, kwargs) if memo_allowed else None
+    if read_cache and key is not None:
         with _COLLATE_CACHE_LOCK:
             cached = _PERIOD_REPORT_CACHE.get(key)
         if cached is not None:
@@ -1837,10 +1869,19 @@ def get_period_report(period: Period, project_ids: list[int] | None, *, saved_pr
                         _PERIOD_REPORT_CACHE.clear()
                     _PERIOD_REPORT_CACHE[key] = copy.deepcopy(loaded)
                 return copy.deepcopy(loaded)
-    snapshot = _collate_for_report(period, project_ids, calendar_only=calendar_only, **kwargs)
-    from distr.core.reports.calendar_sync import project_report
-    if kwargs.get('get_session') is None:
+    from distr.core.reports.calendar_sync import _client as _tensology_client, project_report
+    use_live_tensology = kwargs.get('get_session') is None and _tensology_client() is not None
+    if use_live_tensology:
+        snapshot = _connected_snapshot(
+            period, project_ids,
+            include_automations=bool(kwargs.get("include_automations", False)),
+            invoice_only=bool(kwargs.get("invoice_only", False)),
+        )
         snapshot = project_report(snapshot, period)
+    else:
+        snapshot = _collate_for_report(period, project_ids, calendar_only=calendar_only, **kwargs)
+        if kwargs.get('get_session') is None:
+            snapshot = project_report(snapshot, period)
     snapshot["saved"] = latest_report(period, saved_project_ids if saved_project_ids is not None else project_ids, kwargs.get("get_session"),
                                       include_automations=kwargs.get("include_automations", False))
     snapshot["default_model"] = default_model()

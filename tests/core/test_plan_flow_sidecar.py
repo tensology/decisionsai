@@ -30,8 +30,13 @@ def test_wire_parser_ignores_description_and_sidecar():
     (PAGE + side({"customers": {"shape": "hexagon"}}), "wire", 'Unknown node shape "hexagon"'),
     ("flowchart LR\n  A{Ok?} --> B\n" + side({"A": {"shape": "diamond"}}, "%% decisions-flow:"), "mermaid", "set in the diagram itself"),
     (PAGE + side({"customers": {"image": "42"}}), "wire", "Image 42 is not an attachment"),
-    (PAGE + side({"customers": {"note": "x" * 501}}), "wire", "longer than 500 characters"),
+    (PAGE + side({"customers": {"note": "x" * 2001}}), "wire", "longer than 2000 characters"),
     (PAGE + side({"customers": {"colour": "red"}}), "wire", 'Unknown flow metadata field "colour"'),
+    (PAGE + side({"customers": {"refs": ["ok", "bad id!"]}}), "wire", '"refs" for "customers" must be a list'),
+    (PAGE + side({"customers": {"refs": "characters"}}), "wire", '"refs" for "customers" must be a list'),
+    (PAGE + side({"customers": {"source": "gen-board"}}), "wire", '"source" for "customers" must be'),
+    (PAGE + side({"customers": {"order": -1}}), "wire", '"order" for "customers" must be a whole number'),
+    (PAGE + side({"customers": {"start_s": -2}}), "wire", '"start_s" for "customers" must be a number'),
     (PAGE + "# decisions-flow: " + json.dumps({"v": 1, "nodes": {}, "extra": 1}) + "\n", "wire", 'Unknown flow metadata field "extra"'),
     (PAGE + "# decisions-flow: " + json.dumps({"v": 2, "nodes": {}}) + "\n", "wire", '"v": 1'),
     (PAGE + side({"9bad": {}}), "wire", "must start with a letter"),
@@ -40,6 +45,13 @@ def test_wire_parser_ignores_description_and_sidecar():
 def test_sidecar_rejections(content, fmt, message):
     with pytest.raises(PlanValidationError, match=message.replace("(", r"\(").replace('"', '"')):
         validate_flow_sidecar(content, fmt, asset_ids={"7"})
+
+
+def test_storyboard_shot_fields_are_accepted():
+    """Shot timing, model, linked assets (refs) and manual frame order live in the board's sidecar and must pass the server check."""
+    shots = 'screen "Intro (0.0s-2.0s)" id=shot_1 route=/shot/1\n  heading "Intro"\n'
+    meta = {"shot_1": {"start_s": 0, "end_s": 2.5, "model": "pixazo:nano-banana-2", "refs": ["characters", "palette"], "source": "41:n3", "order": 0}}
+    assert validate_flow_sidecar(shots + side(meta), "wire", asset_ids=set()) == []
 
 
 def test_valid_sidecar_and_orphan_warnings_only():
@@ -91,3 +103,12 @@ def test_agent_edits_validate_the_sidecar(wire_item):
     results = service.apply_agent_edits(wire_item["workspace_id"], edits=[{"id": wire_item["id"], "content": PAGE + side({"customers": {"shape": "oval"}})}],
                                         expected_revisions=revisions, instruction="t")
     assert results[0]["revision_count"] == 2 and "validation_warnings" not in results[0]
+
+
+def test_generative_board_text_passes_page_outline_checks():
+    """A generative board is a page-outline item whose text is a board-type line plus a graph line."""
+    from distr.core.planning.validation import validate_wireframe
+    graph = {"v": 1, "nodes": [{"id": "n1", "kind": "prompt", "x": 0, "y": 0, "text": "orb"}, {"id": "n2", "kind": "image", "x": 300, "y": 0}], "wires": [{"from": "n1", "to": "n2"}]}
+    text = "# decisions-board: generative\n# decisions-graph: " + json.dumps(graph) + "\n"
+    assert validate_wireframe(text) == []
+    assert validate_flow_sidecar(text, "wire", asset_ids=set()) == []

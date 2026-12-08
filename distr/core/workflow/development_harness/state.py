@@ -333,9 +333,9 @@ def _update_execution(chat_id: int, *, job_id: str | None = None, expected_scope
         next_status = str(execution.get("status") or "").strip().lower()
         if publish_status and ticket is not None and next_status in {
             "initializing", "queued", "running", "waiting", "paused",
-            "completed", "completed_noop", "failed", "blocked", "cancelled",
+            "completed", "completed_noop", "unverified", "failed", "blocked", "cancelled",
         }:
-            ticket.workflow_status = "completed" if next_status == "completed_noop" else next_status
+            ticket.workflow_status = next_status
         db.commit()
     if next_status in {"completed", "completed_noop", "failed", "cancelled", "stopped"}:
         try:
@@ -691,6 +691,21 @@ def development_execution_state(chat_id: int) -> dict[str, Any]:
                     "output_packet": result_packet,
                     "execution_mode_decision": run_data.get("execution_mode_decision") or {},
                     "route_receipt": route_receipt,
+                    "receipt_verification": run_data.get("receipt_verification") or {},
+                    "action_receipts": (
+                        __import__("distr.core.receipts", fromlist=["get_run_receipts"]).get_run_receipts(
+                            run_id=run.id, db=db
+                        )
+                        if run.id
+                        else []
+                    ),
+                    "receipt_footer": (
+                        __import__("distr.core.receipts", fromlist=["get_run_receipt_footer"]).get_run_receipt_footer(
+                            run_id=run.id, db=db
+                        )
+                        if run.id
+                        else ""
+                    ),
                 }
                 if run.completed_at is not None:
                     from distr.core.chat_turns import redact_text

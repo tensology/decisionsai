@@ -77,9 +77,20 @@ def _busy(db, project_id, board_ids, ticket_ids):
         terminal.event_type.in_(('turn_completed', 'turn_failed', 'turn_cancelled')),
     ).exists()
     # A persisted marker alone is not proof of live work. Keep its history.
+    reaped_chat_ids = set()
     for marker in db.query(ChatTurnEvent).filter(ChatTurnEvent.chat_id.in_(chat_ids),
                                                ChatTurnEvent.status.in_(active), ~completed_turn):
         marker.status = 'cancelled'
+        reaped_chat_ids.add(marker.chat_id)
+    if reaped_chat_ids:
+        for chat in db.query(Chat).filter(Chat.id.in_(reaped_chat_ids)):
+            try:
+                params = json.loads(chat.params or '{}')
+            except (TypeError, ValueError):
+                continue
+            if isinstance(params, dict) and 'active_turn_chat_row_id' in params:
+                params.pop('active_turn_chat_row_id', None)
+                chat.params = json.dumps(params, ensure_ascii=False, default=str)
     return False
 
 

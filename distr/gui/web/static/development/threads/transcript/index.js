@@ -694,6 +694,46 @@ export function createThreadsTranscript({ context, actions, el, token }) {
             ${buttons}
         </div>`;
     }
+    function ticketGoApprovalHtml(chat) {
+        const signoff = chat?.development?.client_signoff || context.controlState?.controls?.client_signoff || null;
+        if (signoff && signoff.pending === true) {
+            const ticketId = signoff.ticket_id || context.controlState?.controls?.ticket_id || chat?.development?.ticket_id || '';
+            const who = String(signoff.sender || 'Client').trim();
+            const quote = String(signoff.text || '').trim();
+            const title = ticketId ? `Ticket #${ticketId} · Client sign-off` : 'Client sign-off';
+            const summary = quote ? `${who}: "${quote}". Move this ticket to Done?` : 'Client acknowledged completion. Move this ticket to Done?';
+            return `<article class="studio-message"><div class="turn-activity-block dev-approval-card status-pending" data-ticket-signoff-card role="group" aria-label="Confirm move ticket to Done">
+                <div class="dev-approval-head"><strong>${actions.escapeHtml(title)}</strong><span class="dev-approval-status">Confirm close</span></div>
+                <p class="dev-approval-summary">${actions.escapeHtml(summary)}</p>
+                <div class="dev-approval-actions"><button type="button" class="dev-approval-approve" data-ticket-signoff-action="close" data-chat-id="${actions.escapeHtml(String(chat.id || ''))}">Move to Done</button><button type="button" class="dev-approval-deny" data-ticket-signoff-action="dismiss" data-chat-id="${actions.escapeHtml(String(chat.id || ''))}">Keep open</button></div>
+            </div></article>`;
+        }
+        const exec = context.controlState?.controls?.execution || context.controlState?.execution || context.currentExecution || chat?.development?.execution || {};
+        const liveStatus = String(context.currentExecution?.status || '').toLowerCase();
+        if (['initializing', 'running', 'completed', 'completed_noop'].includes(liveStatus)) return '';
+        const status = String(exec.status || '').toLowerCase();
+        const ticketId = exec.outcome?.waiting_ticket_id || context.controlState?.controls?.ticket_id || chat?.development?.ticket_id || '';
+        if (status === 'waiting') {
+            const waitingFor = String(exec.outcome?.waiting_for || '').toLowerCase();
+            const summary = String(exec.summary || '');
+            if (waitingFor !== 'paul_go' && !/waiting on paul['’]s go/i.test(summary)) return '';
+            const title = ticketId ? `Ticket #${ticketId} · Ready to start` : 'Ticket ready to start';
+            return `<article class="studio-message"><div class="turn-activity-block dev-approval-card status-pending" data-ticket-go-card role="group" aria-label="Approve ticket start">
+                <div class="dev-approval-head"><strong>${actions.escapeHtml(title)}</strong><span class="dev-approval-status">Waiting for you</span></div>
+                <p class="dev-approval-summary">Approve and start this ticket to run the development agent.</p>
+                <div class="dev-approval-actions"><button type="button" class="dev-approval-approve" data-ticket-go-approve data-chat-id="${actions.escapeHtml(String(chat.id || ''))}">Accept and start</button></div>
+            </div></article>`;
+        }
+        if (status === 'failed' && ticketId) {
+            const detail = String(exec.error || exec.summary || 'The previous run did not finish.').trim();
+            return `<article class="studio-message"><div class="turn-activity-block dev-approval-card status-pending" data-ticket-retry-card role="group" aria-label="Retry failed ticket">
+                <div class="dev-approval-head"><strong>${actions.escapeHtml(`Ticket #${ticketId} · Stopped early`)}</strong><span class="dev-approval-status">Needs retry</span></div>
+                <p class="dev-approval-summary">${actions.escapeHtml(detail)}</p>
+                <div class="dev-approval-actions"><button type="button" class="dev-approval-approve" data-ticket-retry-btn data-chat-id="${actions.escapeHtml(String(chat.id || ''))}" data-ticket-id="${actions.escapeHtml(String(ticketId))}">Retry ticket #${actions.escapeHtml(String(ticketId))}</button></div>
+            </div></article>`;
+        }
+        return '';
+    }
     if (!window.__decisionsDevApprovalBound) {
         window.__decisionsDevApprovalBound = true;
         const internalToken = () => (typeof token === 'function' ? token() : token) || document.querySelector('meta[name="decisionsai-internal-api-token"]')?.content || '';
@@ -715,6 +755,127 @@ export function createThreadsTranscript({ context, actions, el, token }) {
             }
         }, 2500);
         document.addEventListener('click', async (e) => {
+            const signoffButton = e.target.closest?.('[data-ticket-signoff-action]');
+            if (signoffButton) {
+                e.preventDefault();
+                const chatId = signoffButton.dataset.chatId;
+                const action = signoffButton.dataset.ticketSignoffAction === 'dismiss' ? 'dismiss' : 'close';
+                if (!chatId || signoffButton.disabled) return;
+                const card = signoffButton.closest('[data-ticket-signoff-card]');
+                card?.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+                const headers = { 'Content-Type': 'application/json', 'X-Decisions-User-Action': 'click' };
+                const tok = internalToken();
+                if (tok) headers['X-DecisionsAI-Internal-Token'] = tok;
+                try {
+                    const resp = await fetch(`/api/workflows/studio/tasks/${encodeURIComponent(chatId)}/confirm-close`, {
+                        method: 'POST', headers, credentials: 'same-origin', body: JSON.stringify({ action }),
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (resp.ok && data.success) {
+                        if (context.currentChat?.development?.client_signoff) context.currentChat.development.client_signoff.pending = false;
+                        if (context.controlState?.controls?.client_signoff) context.controlState.controls.client_signoff.pending = false;
+                        if (card) {
+                            card.classList.remove('status-pending');
+                            card.classList.add('status-approved');
+                            const s = card.querySelector('.dev-approval-status');
+                            if (s) s.textContent = action === 'close' ? 'Moved to Done' : 'Kept open';
+                            card.querySelector('.dev-approval-actions')?.remove();
+                        }
+                        if (typeof actions.refreshThread === 'function') actions.refreshThread();
+                    } else {
+                        card?.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+                        const s = card?.querySelector('.dev-approval-status');
+                        if (s) s.textContent = data.detail || 'Could not update ticket';
+                    }
+                } catch (_) {
+                    card?.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+                }
+                return;
+            }
+            const retryButton = e.target.closest?.('[data-ticket-retry-btn]');
+            if (retryButton) {
+                e.preventDefault();
+                const chatId = retryButton.dataset.chatId;
+                const ticketId = retryButton.dataset.ticketId;
+                if (!chatId || !ticketId || retryButton.disabled) return;
+                const card = retryButton.closest('[data-ticket-retry-card]');
+                retryButton.disabled = true;
+                retryButton.textContent = 'Retrying…';
+                const headers = { 'Content-Type': 'application/json', 'X-Decisions-User-Action': 'click' };
+                const tok = internalToken();
+                if (tok) headers['X-DecisionsAI-Internal-Token'] = tok;
+                try {
+                    const resp = await fetch(`/api/workflows/studio/tasks/${encodeURIComponent(chatId)}/messages`, {
+                        method: 'POST', headers, credentials: 'same-origin',
+                        body: JSON.stringify({ message: `Retry ticket #${ticketId}` }),
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (resp.ok && data.success !== false) {
+                        const nextStatus = data.execution?.status || 'initializing';
+                        if (context.controlState?.controls?.execution) context.controlState.controls.execution.status = nextStatus;
+                        if (context.controlState?.execution) context.controlState.execution.status = nextStatus;
+                        if (context.currentExecution) context.currentExecution.status = nextStatus;
+                        if (card) {
+                            card.classList.remove('status-pending');
+                            card.classList.add('status-approved');
+                            const s = card.querySelector('.dev-approval-status');
+                            if (s) s.textContent = 'Retrying';
+                            retryButton.closest('.dev-approval-actions')?.remove();
+                        }
+                        if (typeof actions.refreshThread === 'function') actions.refreshThread();
+                    } else {
+                        retryButton.disabled = false;
+                        retryButton.textContent = `Retry ticket #${ticketId}`;
+                        const s = card?.querySelector('.dev-approval-status');
+                        if (s) s.textContent = data.detail || 'Could not retry ticket';
+                    }
+                } catch (_) {
+                    retryButton.disabled = false;
+                    retryButton.textContent = `Retry ticket #${ticketId}`;
+                }
+                return;
+            }
+            const goButton = e.target.closest?.('[data-ticket-go-approve]');
+            if (goButton) {
+                e.preventDefault();
+                const chatId = goButton.dataset.chatId;
+                if (!chatId || goButton.disabled) return;
+                const card = goButton.closest('[data-ticket-go-card]');
+                goButton.disabled = true;
+                goButton.textContent = 'Starting…';
+                const headers = { 'Content-Type': 'application/json', 'X-Decisions-User-Action': 'click' };
+                const tok = internalToken();
+                if (tok) headers['X-DecisionsAI-Internal-Token'] = tok;
+                try {
+                    const resp = await fetch(`/api/workflows/studio/tasks/${encodeURIComponent(chatId)}/approve-go`, {
+                        method: 'POST', headers, credentials: 'same-origin', body: '{}',
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (resp.ok && data.success) {
+                        const nextStatus = data.execution?.status || 'initializing';
+                        if (context.controlState?.controls?.execution) context.controlState.controls.execution.status = nextStatus;
+                        if (context.controlState?.execution) context.controlState.execution.status = nextStatus;
+                        if (context.currentExecution) context.currentExecution.status = nextStatus;
+                        if (card) {
+                            card.classList.remove('status-pending');
+                            card.classList.add('status-approved');
+                            const s = card.querySelector('.dev-approval-status');
+                            if (s) s.textContent = 'Started';
+                            goButton.closest('.dev-approval-actions')?.remove();
+                        }
+                        if (typeof actions.refreshThread === 'function') actions.refreshThread();
+                    } else {
+                        goButton.disabled = false;
+                        goButton.textContent = 'Accept and start';
+                        const s = card?.querySelector('.dev-approval-status');
+                        if (s) s.textContent = data.detail || 'Could not start ticket';
+                    }
+                } catch (_) {
+                    goButton.disabled = false;
+                    goButton.textContent = 'Accept and start';
+                }
+                return;
+            }
             const button = e.target.closest?.('[data-dev-approval-action]');
             if (!button) return;
             e.preventDefault();
@@ -1758,7 +1919,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
                 }
                 return `${index === latestAssistantIndex ? completedWorkflowHistory : ''}${index === latestAssistantIndex ? idleStepsHtml : ''}${dayBadge}${rendered}`;
             })
-            .join('')}${latestAssistantIndex < 0 ? `${completedWorkflowHistory}${idleStepsHtml}` : ''}${liveWorkflowRunnerHtml()}${activeHtml}`;
+            .join('')}${latestAssistantIndex < 0 ? `${completedWorkflowHistory}${idleStepsHtml}` : ''}${ticketGoApprovalHtml(chat)}${liveWorkflowRunnerHtml()}${activeHtml}`;
         // 2026-10-22: background polls re-render the same transcript; skip identical rebuilds so the
         // assistant avatar <video>/<img> elements are not re-created (they visibly reset each poll).
         if (list.__lastRenderedHtml === nextHtml && list.childElementCount && !list.classList.contains('hidden')) return;

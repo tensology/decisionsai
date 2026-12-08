@@ -163,7 +163,7 @@ class GoogleWorkspaceInput(BaseModel):
     """Input schema for Google Workspace tool."""
 
     action: str = Field(
-        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event', 'create_calendar_events_batch', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
+        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'trash_emails', 'mark_as_spam', 'archive_email', 'mark_as_read', 'spam_summary', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event', 'create_calendar_events_batch', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
     )
     params: Optional[Dict[str, Any]] = Field(
         default=None,
@@ -221,7 +221,12 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         "- 'get_draft': Get a specific draft by draft_id (params: draft_id). Returns full draft details including body.\n"
         "- 'list_emails_by_type': List emails by type (params: email_type, max_results). Types: 'sent', 'drafts', 'starred', 'important', 'unread', 'read', 'trash', 'spam'.\n"
         "- 'reply_email': Reply to email (params: message_id, body, body_type)\n"
-        "- 'delete_email': Delete email (params: message_id)\n"
+        "- 'delete_email': Move one Gmail email to Trash (params: message_id)\n"
+        "- 'trash_emails': Move multiple Gmail emails to Trash for inbox/spam cleanup (params: message_ids: list of message IDs)\n"
+        "- 'mark_as_spam': Mark one or more Gmail emails as Spam and remove from Inbox (params: message_id or message_ids)\n"
+        "- 'archive_email': Archive one or more Gmail emails (params: message_id or message_ids)\n"
+        "- 'mark_as_read': Mark one or more Gmail emails as read (params: message_id or message_ids)\n"
+        "- 'spam_summary': Check exact INBOX, SPAM, and TRASH counts plus recent spam subjects/senders (params: optional max_results)\n"
         "\n"
         "GOOGLE DRIVE:\n"
         "- 'list_drive_folders': List folders (params: folder_id, default='root')\n"
@@ -824,13 +829,76 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 success = self.connector.reply_to_email(message_id, body, body_type)
                 return "Reply sent successfully" if success else "Error: Failed to send reply"
             
-            elif action == 'delete_email':
+            elif action in ('delete_email', 'trash_email'):
                 message_id = params.get('message_id') or params.get('id')
                 if not message_id:
                     return "Error: message_id is required. Please provide a message_id from the inbox listing."
                 
                 success = self.connector.delete_email(message_id)
-                return "Email deleted successfully" if success else "Error: Failed to delete email"
+                return "Email moved to Trash successfully" if success else f"Error: Failed to move email to Trash ({self.connector.last_error or 'check Gmail connection'})"
+
+            elif action in ('trash_emails', 'delete_emails'):
+                raw_ids = params.get('message_ids') or params.get('ids') or []
+                if isinstance(raw_ids, str):
+                    raw_ids = [item.strip() for item in raw_ids.split(',') if item.strip()]
+                if not isinstance(raw_ids, list) or not raw_ids:
+                    return "Error: message_ids (non-empty list of Gmail message IDs) is required."
+                outcome = self.connector.trash_emails(raw_ids)
+                if outcome["failed"]:
+                    return (
+                        f"Moved {outcome['count']} email(s) to Trash; "
+                        f"failed on {len(outcome['failed'])} ({', '.join(outcome['failed'][:5])})."
+                    )
+                return f"Moved {outcome['count']} email(s) to Trash successfully."
+
+            elif action in ('mark_as_spam', 'mark_spam'):
+                raw_ids = params.get('message_ids') or params.get('ids')
+                if not raw_ids and (params.get('message_id') or params.get('id')):
+                    raw_ids = [params.get('message_id') or params.get('id')]
+                if not isinstance(raw_ids, list) or not raw_ids:
+                    return "Error: message_id or message_ids is required."
+                ok_count = sum(1 for mid in raw_ids if self.connector.mark_as_spam(str(mid).strip()))
+                return f"Marked {ok_count}/{len(raw_ids)} email(s) as Spam."
+
+            elif action == 'archive_email':
+                raw_ids = params.get('message_ids') or params.get('ids')
+                if not raw_ids and (params.get('message_id') or params.get('id')):
+                    raw_ids = [params.get('message_id') or params.get('id')]
+                if not isinstance(raw_ids, list) or not raw_ids:
+                    return "Error: message_id or message_ids is required."
+                ok_count = sum(1 for mid in raw_ids if self.connector.archive_email(str(mid).strip()))
+                return f"Archived {ok_count}/{len(raw_ids)} email(s)."
+
+            elif action == 'mark_as_read':
+                raw_ids = params.get('message_ids') or params.get('ids')
+                if not raw_ids and (params.get('message_id') or params.get('id')):
+                    raw_ids = [params.get('message_id') or params.get('id')]
+                if not isinstance(raw_ids, list) or not raw_ids:
+                    return "Error: message_id or message_ids is required."
+                ok_count = sum(1 for mid in raw_ids if self.connector.mark_as_read(str(mid).strip()))
+                return f"Marked {ok_count}/{len(raw_ids)} email(s) as read."
+
+            elif action == 'spam_summary':
+                max_results = max(1, min(int(params.get('max_results', 10) or 10), 25))
+                counts = self.connector.get_label_counts(["INBOX", "SPAM", "TRASH"])
+                spam_msgs = self.connector.list_emails_by_type("spam", max_results=max_results)
+                return json.dumps(
+                    {
+                        "label_counts": counts,
+                        "recent_spam": [
+                            {
+                                "id": m.get("id"),
+                                "from": m.get("from"),
+                                "subject": m.get("subject"),
+                                "date": m.get("date"),
+                                "snippet": m.get("snippet"),
+                            }
+                            for m in (spam_msgs or [])
+                        ],
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                )
             
             # Google Drive actions
             elif action == 'list_drive_folders':

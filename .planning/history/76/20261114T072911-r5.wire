@@ -1,0 +1,278 @@
+screen "Overview · DecisionsAI" device=desktop route="/"
+  stack
+    heading "DecisionsAI journey map"
+    text "23 routes observed from the project route table."
+    heading "Pages"
+    link "Webhook" route="/webhook/"
+    link "Intents <int:pk>" route="/intents/<int:pk>/"
+    link "Categories" route="/categories/"
+    link "Csrf" route="/csrf/"
+    link "Email change" route="/email/change/"
+    link "Email confirm" route="/email/confirm/"
+    link "Home" route="/home/"
+    link "Legal" route="/legal/"
+    link "Legal <slug:slug>" route="/legal/<slug:slug>/"
+    heading "Commerce"
+    link "Catalog" route="/catalog/"
+    link "Catalog <slug:slug>" route="/catalog/<slug:slug>/"
+    link "Cart" route="/cart/"
+    link "Checkout" route="/checkout/"
+    link "Orders" route="/orders/"
+    link "Orders <str:number>" route="/orders/<str:number>/"
+    heading "Account"
+    link "Register" route="/register/"
+    link "Activate" route="/activate/"
+    link "Login" route="/login/"
+    link "Logout" route="/logout/"
+    link "Profile" route="/profile/"
+    link "Password change" route="/password/change/"
+    link "Password forgot" route="/password/forgot/"
+    link "Password reset" route="/password/reset/"
+
+screen "Webhook" device=desktop route="/webhook/"
+  stack
+    heading "Webhook"
+    text "Route /webhook/ · group Pages"
+    text "No fields or sections were found in this route's own template."
+
+screen "Intents <int:pk>" device=desktop route="/intents/<int:pk>/"
+  stack
+    heading "Intents <int:pk>"
+    text "Route /intents/<int:pk>/ · group Pages"
+    text "No fields or sections were found in this route's own template."
+
+screen "Catalog" device=desktop route="/catalog/"
+  stack
+    heading "Catalog"
+    text "Route /catalog/ · group Commerce"
+    text "No fields or sections were found in this route's own template."
+
+screen "Catalog <slug:slug>" device=desktop route="/catalog/<slug:slug>/"
+  stack
+    heading "Catalog <slug:slug>"
+    text "Route /catalog/<slug:slug>/ · group Commerce"
+    text "No fields or sections were found in this route's own template."
+
+screen "Categories" device=desktop route="/categories/"
+  stack
+    heading "Categories"
+    text "Route /categories/ · group Pages"
+    text "No fields or sections were found in this route's own template."
+
+screen "Cart" device=desktop route="/cart/"
+  stack
+    heading "Cart"
+    text "Route /cart/ · group Commerce"
+    text "No fields or sections were found in this route's own template."
+
+screen "Checkout" device=desktop route="/checkout/"
+  stack
+    heading "Checkout"
+    text "Route /checkout/ · group Commerce"
+    button "Continue to review" variant=primary requirement=FR-004
+    link "Return to cart" route="/cart"
+
+screen "Orders" device=desktop route="/orders/"
+  stack
+    heading "Orders"
+    text "Route /orders/ · group Commerce"
+    section "Your orders"
+
+screen "Orders <str:number>" device=desktop route="/orders/<str:number>/"
+  stack
+    heading "Orders <str:number>"
+    text "Route /orders/<str:number>/ · group Commerce"
+    text "No fields or sections were found in this route's own template."
+
+screen "Csrf" device=desktop route="/csrf/"
+  stack
+    heading "Csrf"
+    text "Route /csrf/ · group Pages"
+    text "No fields or sections were found in this route's own template."
+
+screen "Register" device=desktop route="/register/"
+  stack
+    heading "Register"
+    text "Route /register/ · group Account"
+    section "Create account"
+    button "Register" variant=primary requirement=FR-008
+    link "Already have an account?" route="/login"
+
+screen "Activate" device=desktop route="/activate/"
+  stack
+    heading "Activate"
+    text "Route /activate/ · group Account"
+    text "No fields or sections were found in this route's own template."
+
+screen "Login" device=desktop route="/login/"
+  stack
+    heading "Login"
+    text "Route /login/ · group Account"
+    section "Sign in"
+    button "Sign in" variant=primary requirement=FR-007
+    link "Create account" route="/register"
+    link "Forgot password?" route="/forgot-password"
+
+screen "Logout" device=desktop route="/logout/"
+  stack
+    heading "Logout"
+    text "Route /logout/ · group Account"
+    text "No fields or sections were found in this route's own template."
+
+screen "Profile" device=desktop route="/profile/"
+  stack
+    heading "Profile"
+    text "Route /profile/ · group Account"
+    section "Your profile"
+    button "Save" variant=primary requirement=FR-014
+    link "Change email" route="/change-email"
+    link "Change password" route="/change-password"
+
+screen "Password change" device=desktop route="/password/change/"
+  stack
+    heading "Password change"
+    text "Route /password/change/ · group Account"
+    text "No fields or sections were found in this route's own template."
+
+screen "Password forgot" device=desktop route="/password/forgot/"
+  stack
+    heading "Password forgot"
+    text "Route /password/forgot/ · group Account"
+    text "No fields or sections were found in this route's own template."
+
+screen "Password reset" device=desktop route="/password/reset/"
+  stack
+    heading "Password reset"
+    text "Route /password/reset/ · group Account"
+    text "No fields or sections were found in this route's own template."
+
+screen "Email change" device=desktop route="/email/change/"
+  stack
+    heading "Email change"
+    text "Route /email/change/ · group Pages"
+    text "No fields or sections were found in this route's own template."
+
+screen "Email confirm" device=desktop route="/email/confirm/"
+  stack
+    heading "Email confirm"
+    text "Route /email/confirm/ · group Pages"
+    text "No fields or sections were found in this route's own template."
+
+screen "Home" device=desktop route="/home/"
+  stack
+    heading "Home"
+    text "Route /home/ · group Pages"
+    link "Learn more" route="/about"
+
+screen "Legal" device=desktop route="/legal/"
+  stack
+    heading "Legal"
+    text "Route /legal/ · group Pages"
+    text "No fields or sections were found in this route's own template."
+
+screen "Legal <slug:slug>" device=desktop route="/legal/<slug:slug>/"
+  stack
+    heading "Legal <slug:slug>"
+    text "Route /legal/<slug:slug>/ · group Pages"
+    text "No fields or sections were found in this route's own template."
+
+# @generated scan:/board/test hash:b3a79052
+screen "Test page" device=desktop route="/board/test"
+  stack
+    heading "Test page"
+    text "No fields or sections were found in this route's own template."
+
+# @generated scan:/board hash:45cf31e2
+screen "Root" device=desktop route="/board"
+  stack
+    heading "Root"
+    text "No fields or sections were found in this route's own template."
+
+# @generated scan:/settings hash:1df5bcb8
+screen "Settings" device=desktop route="/settings"
+  stack
+    heading "Settings"
+    button "Reload" variant=primary requirement=FR-010
+    button "Save"
+
+# @generated scan:/chat hash:a1cf0aa2
+screen "Chat" device=desktop route="/chat"
+  stack
+    heading "Chat"
+    form "Chat"
+      input "Send message..."
+      input "Uses voice name"
+      input "e.g. My Voice"
+      input "Search models..."
+      button "0%" variant=primary requirement=FR-005
+      button "Load"
+      button "&times;"
+
+# @generated scan:/diagram hash:171b8fc8
+screen "Diagram" device=desktop route="/diagram"
+  stack
+    heading "Diagram"
+    text "No fields or sections were found in this route's own template."
+
+# @generated scan:/actions hash:7d6fc8be
+screen "Actions" device=desktop route="/actions"
+  stack
+    heading "Actions"
+    form "Actions"
+      input "Search actions..."
+      input "Type a word..."
+      input "What does this action do?"
+      input "Enter your instruction here..."
+      button "+ Add Action" variant=primary requirement=FR-001
+      button "+ Create New Action"
+      button "Back"
+
+# @generated scan:/snippets hash:17d2366c
+screen "Snippets" device=desktop route="/snippets"
+  stack
+    heading "Snippets"
+    button "+ Add Snippet" variant=primary requirement=FR-012
+    link "Connect telegram"
+
+# @generated scan:/skills hash:594b2d12
+screen "Skills" device=desktop route="/skills"
+  stack
+    heading "Skills"
+    form "Skills"
+      input "Search by name, tag, or description…"
+      input "e.g. my-custom-auditor"
+      button "Previous" variant=primary requirement=FR-011
+      button "Next"
+      button "Delete"
+
+# @generated scan:/development hash:60b57780
+screen "Studio" device=desktop route="/development"
+  stack
+    heading "Studio"
+    text "No fields or sections were found in this route's own template."
+
+# @generated scan:/development/:development_path hash:ab51b4a6
+screen "Studio" device=desktop route="/development/:development_path"
+  stack
+    heading "Studio"
+    text "No fields or sections were found in this route's own template."
+
+# @generated scan:/workflows hash:8fdff94e
+screen "Workflows page" device=desktop route="/workflows"
+  stack
+    heading "Workflows page"
+    text "No fields or sections were found in this route's own template."
+
+# @generated scan:/docs hash:4965c54c
+screen "Docs" device=desktop route="/docs"
+  stack
+    heading "Docs"
+    section "API Documentation"
+    button "&times;" variant=primary requirement=FR-009
+    button "Send Request"
+
+# @generated scan:/calendar hash:3fcde092
+screen "Studio" device=desktop route="/calendar"
+  stack
+    heading "Studio"
+    text "No fields or sections were found in this route's own template."

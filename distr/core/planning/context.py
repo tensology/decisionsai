@@ -82,7 +82,7 @@ def planning_snapshot(project_id: int | None, *, workspace_id: int | None = None
                 PlanItem.workspace_id.in_(ids), PlanItem.status != "archived", PlanItem.item_type.notin_(_RETIRED_TYPES)).subquery()
         items = db.query(PlanItem.id, PlanItem.workspace_id, PlanItem.item_type, PlanItem.title,
                          PlanItem.status, PlanItem.file_path, revision.c.revision, PlanItemRevision.source,
-                         func.substr(PlanItem.content, 1, 600).label("excerpt"), func.length(PlanItem.content).label("content_chars")).join(ranked, ranked.c.id == PlanItem.id).outerjoin(
+                         PlanItem.content.label("stored")).join(ranked, ranked.c.id == PlanItem.id).outerjoin(
                              revision, revision.c.item_id == PlanItem.id).outerjoin(PlanItemRevision,
                                  and_(PlanItemRevision.item_id == PlanItem.id, PlanItemRevision.revision == revision.c.revision)).filter(ranked.c.rank <= _ITEMS_PER_SECTION).order_by(PlanItem.workspace_id, ranked.c.rank, ranked.c.section).all()
         safe_params = case((func.json_valid(Chat.params), Chat.params), else_="{}")
@@ -104,24 +104,26 @@ def planning_snapshot(project_id: int | None, *, workspace_id: int | None = None
         coverage["chat_total"] = chats_query.count()
         ranked_chats = chats_query.subquery()
         chats = db.query(ranked_chats).filter(ranked_chats.c.workspace_id.in_(ids), ranked_chats.c.rank <= 3).all()
+        from distr.core.planning.files import item_text
+        texts = {item.id: item_text(item.file_path, item.stored) for item in items}
         for row in workspaces:
             result["workspaces"].append({"id": row.id, "board_key": _text(row.board_key, 80),
                 "name": _text(row.board_name), "status": _text(row.status, 30), "root_path": _text(row.root_path, 180),
                 "items": [{"id": item.id, "revision": item.revision, "type": _text(item.item_type, 30),
                            "title": _text(item.title), "status": _text(item.status, 30), "path": _text(item.file_path, 180),
-                           "source": _text(item.source, 40) or "unknown", "origin": origin_of(item.source), "saved_excerpt": item.excerpt or "",
-                           "excerpt_omitted_chars": max(0, (item.content_chars or 0) - len(item.excerpt or ""))}
+                           "source": _text(item.source, 40) or "unknown", "origin": origin_of(item.source), "saved_excerpt": texts[item.id][:600],
+                           "excerpt_omitted_chars": max(0, len(texts[item.id]) - len(texts[item.id][:600]))}
                           for item in items if item.workspace_id == row.id],
                 "source_chats": [{"id": chat.id, "title": _text(chat.title), "archived": bool(chat.archived)}
                                  for chat in chats if _id(chat.workspace_id) == row.id]})
         try:  # derived-vs-new requirement counts per workspace (Requirements Pack ledger)
             from distr.core.planning.requirements_pack import LEDGER_TYPES, ledger_from_items
-            ledger_rows = db.query(PlanItem.id, PlanItem.workspace_id, PlanItem.item_type, PlanItem.content, PlanItemRevision.source).outerjoin(
+            ledger_rows = db.query(PlanItem.id, PlanItem.workspace_id, PlanItem.item_type, PlanItem.file_path, PlanItem.content.label("stored"), PlanItemRevision.source).outerjoin(
                 revision, revision.c.item_id == PlanItem.id).outerjoin(PlanItemRevision, and_(
                     PlanItemRevision.item_id == PlanItem.id, PlanItemRevision.revision == revision.c.revision)).filter(
                         PlanItem.workspace_id.in_(ids), PlanItem.status != "archived", PlanItem.item_type.in_(LEDGER_TYPES)).all()
             for entry in result["workspaces"]:
-                ledger = ledger_from_items([{"id": r.id, "item_type": r.item_type, "content": r.content or "", "last_source": r.source}
+                ledger = ledger_from_items([{"id": r.id, "item_type": r.item_type, "content": item_text(r.file_path, r.stored), "last_source": r.source}
                                             for r in ledger_rows if r.workspace_id == entry["id"]])
                 if ledger["requirements"]:
                     entry["requirements"] = {**ledger["counts"], "conflict_keys": ledger["conflict_keys"][:5]}

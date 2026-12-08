@@ -122,7 +122,6 @@ def test_plan_scaffold_and_ui_drop_retired_sections(plan_workspace_db, monkeypat
     from distr.core.planning.context import planning_snapshot
 
     monkeypatch.setattr(service, "_write_managed_file", lambda *args, **kwargs: None)
-    monkeypatch.setattr(service, "_finish_file_projection", lambda *args, **kwargs: "")
     plan = service.ensure_workspace(board_key="decisions:9", board_provider="decisions",
                                     board_name="Plan", project_id=plan_workspace_db["project_id"])
     created = {item["item_type"] for item in service.ensure_plan_scaffold(plan["id"])}

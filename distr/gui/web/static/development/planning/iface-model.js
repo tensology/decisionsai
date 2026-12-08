@@ -170,6 +170,7 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
     const nodes = [];
     const takenKeys = new Set();
     for (const screen of screens) if (screen?.attrs?.id) takenKeys.add(screen.attrs.id);
+    const textPos = new Map(screens.map((s, i) => [s, i]));
     const add = (base, screen) => {
         const journey = isJourneyMap(base.label || screen?.label, base.route, screen?.attrs?.layer);
         if (journey) base.route = '';
@@ -198,6 +199,11 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
         const status = ((base.status === 'missing' || base.status === 'incomplete') && (shot || screen)) ? 'wired' : base.status;
         nodes.push({ ...base, key: base.key, screenId: screen ? String(screen.id) : '', screenKey, shot, access, status, summary, stencilBlocks,
             shape, shapeSource: sidecar?.shape ? 'sidecar' : 'default', note, method, links: sidecar?.links || {},
+            // Storyboard shots: position in the board text and the board's manual order (null = none).
+            textIndex: screen ? textPos.get(screen) : 100000 + nodes.length,
+            manualOrder: Number.isInteger(sidecar?.order) ? sidecar.order : null,
+            // Storyboard shots fed by a generative board node ("<board id>:<node id>"); the card shows that node's output.
+            source: typeof sidecar?.source === 'string' ? sidecar.source : '',
             lane, kind, quiet: Boolean(shot?.notFound) && !screen });
     };
     for (const n of graph.nodes) {
@@ -543,10 +549,40 @@ function flowChains(rows, edges) {
     return { chains, rest: rows.filter((n) => !seen.has(n.key)) };
 }
 
+// Storyboard frame sequence. A board's saved manual order (drag-to-reorder) wins; frames without one (newly
+// added) follow in the order they appear in the board text. With no manual order at all the sequence is just the
+// board text order, so the text and the strip can never disagree. Never alphabetical.
+export function storyboardOrder(nodes) {
+    const byText = (a, b) => (a.textIndex ?? 0) - (b.textIndex ?? 0);
+    const manual = nodes.filter((n) => Number.isInteger(n.manualOrder)).sort((a, b) => a.manualOrder - b.manualOrder || byText(a, b));
+    const rest = nodes.filter((n) => !Number.isInteger(n.manualOrder)).sort(byText);
+    return [...manual, ...rest];
+}
+
+// Storyboard boards: every frame in one left-to-right row (a film strip). Pinned positions are ignored here
+// (the pins file is shared by every board in the workspace); the strip order is the frame order.
+function layoutStrip(model) {
+    const step = NODE.w + NODE.gapX;
+    const ordered = storyboardOrder(model.nodes);
+    let height = NODE.h;
+    ordered.forEach((node, i) => {
+        node.x = i * step;
+        node.y = NODE.laneHead;
+        node.w = NODE.w;
+        node.h = cardHeight(node);
+        node.pinned = false;
+        height = Math.max(height, node.h);
+    });
+    const width = Math.max(NODE.w, ordered.length * step - NODE.gapX);
+    const lanes = ordered.length ? [{ id: 'public', label: 'Storyboard Shots', count: ordered.length, x: -14, y: 0, w: width + 28, h: NODE.laneHead + height + 10 }] : [];
+    return { lanes, width, height: NODE.laneHead + height + 10, cols: ordered.length, large: false, strip: true, focus: 'strip' };
+}
+
 // Lanes stacked top to bottom. A connected chain is its own row, with linkGap of open space between cards.
 // Pages with no flow stay in a wrapped grid. Compact "not found" cards start a new row. `aspect` is canvas
 // width / height so the board fits the viewport about right.
-export function layoutIface(model, { aspect = 1.6, pinned = {} } = {}) {
+export function layoutIface(model, { aspect = 1.6, pinned = {}, strip = false } = {}) {
+    if (strip) return layoutStrip(model);
     const large = model.nodes.length > MAX_RADIAL_PAGES;
     const hub = large ? null : hubNode(model.nodes, model.edges || []);
     if (hub) {

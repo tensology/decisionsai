@@ -1,5 +1,37 @@
 """Resolve and append customer follow-ups without replacing earlier work."""
+import re
 from .followup_policy import rank_followups
+
+_SIGNOFF_RE = re.compile(
+    r'^(?:(?:good\s+)?(?:morning|afternoon|evening)[,!.\s]*)?'
+    r'(?:hi|hey|hello)?[,!.\s]*'
+    r'(?:many\s+thanks|thank\s+you(?:\s+so\s+much|\s+very\s+much)?|thanks(?:\s+a\s+lot|\s+so\s+much)?|thx|cheers|awesome|perfect|great|sorted|all\s+good|looks\s+good|works\s+now|got\s+it|appreciated)'
+    r'(?:[\s,!.\-]+(?:paul|team|all|everyone|mate|buddy|again|so\s+much|very\s+much|that\s+works|all\s+sorted|all\s+good|much\s+appreciated|have\s+a\s+great\s+\w+|have\s+a\s+good\s+\w+))*'
+    r'[\s!.\u2705\U0001f44d\U0001f64f]*$',
+    re.I,
+)
+_SIGNOFF_ACTION_RE = re.compile(
+    r'\?|\b(but|however|also|please\s+(?:check|fix|update|send|re-?quote|change|add|remove|look)|can\s+you|could\s+you|still\s+(?:not|broken|wrong|need)|need\s+to|one\s+more|another)\b',
+    re.I,
+)
+
+
+def is_client_signoff_message(proposal) -> bool:
+    """Return True when the inbound client message is a pure thank-you/sign-off with no new ask."""
+    if not isinstance(proposal, dict):
+        return False
+    inbound = [
+        str(row.get('body') or '').strip()
+        for row in (proposal.get('evidence') or [])
+        if isinstance(row, dict) and not row.get('context_only') and row.get('direction') != 'outbound'
+        and str(row.get('body') or '').strip()
+    ]
+    text = ' '.join(inbound).strip() or str(proposal.get('description') or proposal.get('title') or '').strip()
+    if not text or len(text) > 160:
+        return False
+    if _SIGNOFF_ACTION_RE.search(text):
+        return False
+    return bool(_SIGNOFF_RE.match(text))
 
 
 def handoff_receipts(params, *, include_reply_context=True):
@@ -81,29 +113,157 @@ def followup_thread(proposal, *, include_accepted=False):
 
 
 def append_followup(chat_id, proposal, *, start_work):
+    from datetime import datetime, timezone
     from hashlib import sha256
+    import json
     from distr.core.chat import _chat_params
-    from distr.core.db import Chat, get_session
+    from distr.core.db import Chat, SourceReplyDraft, get_session
+    from distr.core.db.kanban import KanbanLane, KanbanTicket, KanbanTicketAuditEntry
+    from distr.core.db.workflow import DevelopmentWorkItem
+    from distr.core.kanban.lane_history import is_complete_lane_name
+    from distr.core.kanban.lifecycle import ensure_delivery_lanes
+    from distr.core.kanban.ticket_context_notes import structured_ticket_notes
     from distr.core.workflow import development_control as control
     from distr.core.workflow.queued_submissions import start_next_followup
     from distr.core.workflow.development_harness import development_execution_active
     from .proposals import _proposal_handoff_key, _proposal_prompt
 
+    signoff_result = None
     with get_session() as db:
         root = db.get(Chat, chat_id)
         if root is None or root.project_id != proposal['project_id']:
             raise ValueError('The follow-up thread belongs to another project.')
-        status = ((_chat_params(root.params).get('development') or {}).get('execution') or {}).get('status')
+        params = _chat_params(root.params)
+        status = ((params.get('development') or {}).get('execution') or {}).get('status')
         if status in {'cancelled', 'canceled', 'archived'}:
             raise ValueError('Archived or cancelled work cannot be reopened by a follow-up.')
         root.is_archived = False
-        db.commit()
+        work_item = db.query(DevelopmentWorkItem).filter(DevelopmentWorkItem.chat_id == int(chat_id)).first()
+        bound_ticket = (
+            db.get(KanbanTicket, int(work_item.local_ticket_id))
+            if work_item and work_item.local_ticket_id
+            else db.query(KanbanTicket)
+            .filter(KanbanTicket.source_chat_id == int(chat_id), KanbanTicket.merged_into_ticket_id.is_(None))
+            .order_by(KanbanTicket.id.desc())
+            .first()
+        )
+        has_sent_reply = bool(
+            db.query(SourceReplyDraft)
+            .filter(SourceReplyDraft.chat_id == int(chat_id), SourceReplyDraft.status == 'sent')
+            .first()
+        )
+        if bound_ticket is not None and has_sent_reply and is_client_signoff_message(proposal):
+            inbound_rows = [
+                row for row in (proposal.get('evidence') or [])
+                if isinstance(row, dict) and not row.get('context_only') and row.get('direction') != 'outbound'
+            ]
+            signoff_text = ' '.join(str(r.get('body') or '').strip() for r in inbound_rows if str(r.get('body') or '').strip())
+            signoff_text = signoff_text or str(proposal.get('description') or proposal.get('title') or '').strip()
+            sender = next(
+                (str(r.get('sender_name') or '').strip() for r in inbound_rows if str(r.get('sender_name') or '').strip()),
+                str(proposal.get('participant') or 'Client').strip() or 'Client',
+            )
+            dev = dict(params.get('development') or {})
+            dev['client_signoff'] = {
+                'pending': True,
+                'ticket_id': int(bound_ticket.id),
+                'text': signoff_text[:280],
+                'sender': sender[:120],
+                'proposal_key': _proposal_handoff_key(proposal),
+                'received_at': datetime.now(timezone.utc).isoformat(),
+            }
+            params['development'] = dev
+            root.params = json.dumps(params, ensure_ascii=False, default=str)
+            db.add(KanbanTicketAuditEntry(
+                ticket_id=int(bound_ticket.id),
+                execution_lane='development',
+                status='completed',
+                summary='client_signoff_received',
+                details=f"{sender}: {signoff_text[:240]}",
+            ))
+            db.commit()
+            signoff_result = {
+                'status': 'signoff_pending',
+                'ticket_id': int(bound_ticket.id),
+                'chat_id': int(chat_id),
+                'sender': sender,
+                'text': signoff_text[:280],
+            }
+        elif bound_ticket is not None:
+            # Amend the bound Kanban ticket with the client follow-up and audit trail.
+            stamp = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+            amend_title = str(proposal.get('title') or 'Client follow-up').strip()
+            amend_desc = str(proposal.get('description') or '').strip()
+            amend_line = f"[{stamp}] Client follow-up: {amend_title}" + (f" - {amend_desc[:240]}" if amend_desc else "")
+            existing_notes = bound_ticket.context_notes or ''
+            structured = structured_ticket_notes(existing_notes)
+            if structured is not None:
+                amendments = list(structured.get('followups') or []) if isinstance(structured.get('followups'), list) else []
+                if amend_line not in amendments:
+                    amendments.append(amend_line)
+                    structured['followups'] = amendments
+                    bound_ticket.context_notes = json.dumps(structured, ensure_ascii=False)
+            elif amend_line not in existing_notes:
+                bound_ticket.context_notes = (existing_notes + '\n' + amend_line).strip()
+            db.add(KanbanTicketAuditEntry(
+                ticket_id=int(bound_ticket.id),
+                execution_lane='development',
+                status='completed',
+                summary='client_followup_amended',
+                details=amend_line[:300],
+            ))
+            if start_work and bound_ticket.lane_id:
+                lane = db.get(KanbanLane, int(bound_ticket.lane_id))
+                lane_name = str(lane.name or '').strip().lower() if lane else ''
+                if lane is not None and (is_complete_lane_name(lane.name) or lane_name in {'qa', 'review', 'done', 'completed'}):
+                    lanes = ensure_delivery_lanes(db, int(lane.board_id))
+                    in_progress = lanes.get('in_progress') or lanes.get('In Progress')
+                    if in_progress is not None:
+                        bound_ticket.lane_id = int(in_progress.id)
+            db.commit()
+        else:
+            db.commit()
+    if signoff_result is not None:
+        try:
+            from distr.core.tensology_notify import notify_thread_needs_attention
+
+            notify_thread_needs_attention(
+                project_name=str(proposal.get('project_name') or ''),
+                thread_title=f"Ticket #{signoff_result['ticket_id']} sign-off",
+                status='waiting',
+                summary=f"{signoff_result['sender']}: {signoff_result['text']} (confirm move to Done)",
+                chat_id=int(chat_id),
+            )
+        except Exception:
+            pass
+        return signoff_result
     content = 'Customer follow-up to the existing work. Retain the previous investigation and results.\n\n' + _proposal_prompt(proposal)
     command = control.enqueue_command(chat_id, content, source='incoming_followup',
         source_ref='proposal:' + sha256(_proposal_handoff_key(proposal).encode()).hexdigest(), command_type='followup', idempotent=True,
         expected_project_id=proposal['project_id'])
     # The prompt joins the transcript when the turn starts. Recording it here as well
     # duplicated it and, while other work ran, made the queue stall after that work.
+    if start_work:
+        try:
+            from distr.core.db.kanban import KanbanTicket
+            from distr.core.db.workflow import DevelopmentWorkItem
+            from distr.core.work_intake.service import record_ui_ticket_request
+
+            with get_session() as db:
+                work_item = db.query(DevelopmentWorkItem).filter(DevelopmentWorkItem.chat_id == int(chat_id)).first()
+                bound_ticket = (
+                    db.get(KanbanTicket, int(work_item.local_ticket_id))
+                    if work_item and work_item.local_ticket_id
+                    else db.query(KanbanTicket)
+                    .filter(KanbanTicket.source_chat_id == int(chat_id), KanbanTicket.merged_into_ticket_id.is_(None))
+                    .order_by(KanbanTicket.id.desc())
+                    .first()
+                )
+                if bound_ticket is not None:
+                    record_ui_ticket_request(bound_ticket, "/workflows/studio/incoming/proposals/followup")
+                    db.commit()
+        except Exception:
+            pass
     if start_work and command.get('status') == 'queued' and not development_execution_active(chat_id):
         start_next_followup(chat_id, command['id'], command['modified_at'])
     return command

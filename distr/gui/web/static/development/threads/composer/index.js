@@ -544,7 +544,7 @@ export function createThreadsComposer({ context, actions, el, token }) {
         return String(el('task-prompt')?.value || '').trim();
     }
 
-    function showComposerBlockedFeedback(prompt) {
+    function showComposerBlockedFeedback(prompt, options = {}) {
         const text = String(prompt || pendingPromptForQueue()).trim();
         if (context.routeLoading || !context.ready) {
             showComposerInlineStatus('busy', 'This thread is still loading. Try sending again in a moment.');
@@ -574,21 +574,56 @@ export function createThreadsComposer({ context, actions, el, token }) {
             );
             return;
         }
+        if (options.fromConflict) {
+            const detail = String(options.detail || '').trim()
+                || 'This thread could not start that message right now. Try sending again.';
+            showComposerInlineStatus(
+                'busy',
+                detail,
+                [
+                    {
+                        label: 'Dismiss',
+                        onClick: () => hideComposerInlineStatus()
+                    }
+                ]
+            );
+            return;
+        }
         if (context.busy || context.submittingPrompt) {
             showComposerInlineStatus(
                 'busy',
-                'The current send is still starting. Your message will stay in the box — send again when this finishes, or stop if it is stuck.',
+                'The current send is still starting. Your message will stay in the box - send again when this finishes, or stop if it is stuck.',
                 [
                     {
                         label: 'Stop',
                         danger: true,
-                        onClick: () => stopRun()
+                        onClick: () => stopOrUnlockComposer()
                     }
                 ]
             );
             return;
         }
         showComposerInlineStatus('busy', 'The composer is busy right now. Wait a moment and try again.');
+    }
+
+    async function stopOrUnlockComposer() {
+        if (context.currentRun && actions.isActiveAgentRun(context.currentRun)) {
+            await stopRun();
+            return;
+        }
+        if (context.currentChat && (context.currentChat.active_turn?.active || context.currentRun?.id)) {
+            try {
+                await requestDirectStop(context.currentChat.id, context.currentRun);
+            } catch (_error) {
+                // Best-effort server stop; always clear local stuck lock below.
+            }
+        }
+        context.busy = false;
+        context.submittingPrompt = false;
+        hideComposerInlineStatus();
+        actions.renderSidebar();
+        actions.syncComposerAvailability();
+        await actions.refreshShell({ preserveConversation: true });
     }
 
     async function sendPrompt(event) {
@@ -772,9 +807,25 @@ export function createThreadsComposer({ context, actions, el, token }) {
             if (['proposal_attachment_unavailable', 'proposal_project_scope_changed', 'development_workflow_launch_blocked'].includes(error.data?.code)) {
                 launchBlockedChatId = submissionChatId;
             }
-            if (error.data?.code === 'development_execution_busy' && context.currentChat?.id === submissionChatId) {
+            if (error.data?.code === 'development_scope_changed' && context.currentChat?.id === submissionChatId) {
+                context.busy = false;
                 await actions.refreshShell({ preserveConversation: true });
-                showComposerBlockedFeedback(prompt);
+                showComposerInlineStatus(
+                    'busy',
+                    error.data?.detail || error.message || 'This thread is linked to a project, board, or ticket that changed or was removed.',
+                    [
+                        {
+                            label: 'Dismiss',
+                            onClick: () => hideComposerInlineStatus()
+                        }
+                    ]
+                );
+                return;
+            }
+            if (error.data?.code === 'development_execution_busy' && context.currentChat?.id === submissionChatId) {
+                context.busy = false;
+                await actions.refreshShell({ preserveConversation: true });
+                showComposerBlockedFeedback(prompt, { fromConflict: true, detail: error.data?.detail || error.message });
                 return;
             }
             if (error.data?.code === 'board_required') {

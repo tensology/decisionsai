@@ -14,8 +14,8 @@ class InitiativeAttentionInput(BaseModel):
     action: str = Field(
         default="list",
         description=(
-            "ignore_client | unignore_client | ignore_project | unignore_project | focus | unfocus | "
-            "link_email | unlink_email | list | waiting"
+            "ignore_client | unignore_client | mark_spam | unmark_spam | ignore_project | unignore_project | "
+            "focus | unfocus | link_email | unlink_email | list | waiting"
         ),
     )
     client: str = Field(default="", description="Client name, email address, phone number or WhatsApp/Telegram chat id")
@@ -28,10 +28,11 @@ class InitiativeAttentionInput(BaseModel):
 class InitiativeAttentionTool(BaseTool):
     name: str = "initiative_attention"
     description: str = (
-        "Use when the user says to ignore, stop worrying about, or set aside a client or project, to focus on one, "
+        "Use when the user says to ignore, mark as spam, stop worrying about, or set aside a sender/client/domain or project, "
+        "or asks what should be ignored vs what should not be ignored, or to focus on an important sender/project, "
         "or to link an email address/account to a project. Saves it durably so it survives new sessions and the "
-        "agent honours it (no proactive work or automatic replies), while still flagging any client who is waiting. "
-        "Also lists what's set aside and who is still waiting."
+        "agent honours it across Gmail, Mailshot, and WhatsApp, while still flagging any client who is waiting. "
+        "Also lists what's set aside/spam and who is still waiting."
     )
     args_schema: type[BaseModel] = InitiativeAttentionInput
 
@@ -41,9 +42,17 @@ class InitiativeAttentionTool(BaseTool):
         from distr.core.tensology_client import TensologyApiError
 
         act = (action or "list").strip().lower().replace("-", "_").replace(" ", "_")
+        if act in {"mark_spam", "ignore_sender", "ignore_spam"}:
+            act = "ignore_client"
+            note = note or "spam"
+        elif act in {"unmark_spam", "unignore_sender", "not_spam"}:
+            act = "unignore_client"
+        elif act in {"mark_important", "do_not_ignore", "dont_ignore"}:
+            act = "focus"
         try:
             if act == "ignore_client":
-                entry = attention.ignore_client(client, label=client, note=note, whole_domain=whole_domain)
+                target = client or email
+                entry = attention.ignore_client(target, label=target, note=note, whole_domain=whole_domain)
                 waiting = [w for w in attention.waiting_tensions() if w["reason"] == "client_ignored"
                            and w["client"] == entry["label"]]
                 spoken = f"Got it. I won't do anything proactive for {entry['label']} or reply to them on my own."
@@ -51,8 +60,9 @@ class InitiativeAttentionTool(BaseTool):
                     spoken += " " + attention.tension_text(waiting[0])
                 result: Any = entry
             elif act == "unignore_client":
-                ok = attention.unignore_client(client)
-                spoken = f"Okay, {client} is back on my radar." if ok else f"{client} wasn't set aside."
+                target = client or email
+                ok = attention.unignore_client(target)
+                spoken = f"Okay, {target} is back on my radar." if ok else f"{target} wasn't set aside."
                 result = {"removed": ok}
             elif act in {"ignore_project", "unignore_project"}:
                 result = attention.set_project_ignored(project, act == "ignore_project", note=note)

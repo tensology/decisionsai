@@ -51,6 +51,49 @@ def test_openai_tts_voice_sets_gate_by_model():
     assert "cedar" in steerable
 
 
+def test_openai_tts_deprecation_warning_before_and_auto_retirement_on_jan_6_2027(monkeypatch):
+    from datetime import date
+    from distr.core.agent.services.tts import openai_descriptor
+    from distr.core.agent.services.tts.openai_tts_config import (
+        OPENAI_TTS_RETIREMENT_DATE,
+        is_openai_tts_retired,
+        openai_tts_deprecation_notice,
+    )
+
+    assert OPENAI_TTS_RETIREMENT_DATE == date(2027, 1, 6)
+    assert is_openai_tts_retired(date(2027, 1, 5)) is False
+    assert is_openai_tts_retired(date(2027, 1, 6)) is True
+    assert is_openai_tts_retired(date(2027, 1, 7)) is True
+
+    before_notice = openai_tts_deprecation_notice(date(2027, 1, 5))
+    assert before_notice["deprecated"] is True
+    assert before_notice["retired"] is False
+    assert before_notice["retirement_date"] == "2027-01-06"
+    assert "January 6, 2027" in before_notice["message"]
+
+    after_notice = openai_tts_deprecation_notice(date(2027, 1, 6))
+    assert after_notice["deprecated"] is True
+    assert after_notice["retired"] is True
+    assert "retired" in after_notice["message"].lower()
+
+    desc = openai_descriptor.OpenAIDescriptor()
+    monkeypatch.setattr(openai_descriptor, "is_openai_tts_retired", lambda: False)
+    assert desc.enabled is True
+
+    monkeypatch.setattr(openai_descriptor, "is_openai_tts_retired", lambda: True)
+    assert desc.enabled is False
+    with pytest.raises(RuntimeError, match="January 6, 2027"):
+        desc.create_service(
+            {"api_key": "sk-test", "voice_id": "alloy"},
+            settings={},
+            stt_service=None,
+            is_hands_free=False,
+            models_dir="",
+        )
+    with pytest.raises(RuntimeError, match="January 6, 2027"):
+        desc.generate_audio("Hello", "alloy", 1.0, "/tmp/unused.wav")
+
+
 def test_openai_tts_upgrades_model_when_realtime_voice_needs_it():
     assert resolve_openai_tts_model_for_voice("tts-1", "marin") == "gpt-4o-mini-tts"
     assert resolve_openai_tts_model_for_voice("tts-1", "coral") == "tts-1"

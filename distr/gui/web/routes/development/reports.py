@@ -172,8 +172,9 @@ def register_routes(router, templates):
     async def development_save_calendar_entry(data: CalendarEntryBody):
         from distr.core.reports.calendar_sync import save_entry
 
-        return JSONResponse(await _calendar_call(save_entry, **data.model_dump()),
-                            headers={"Cache-Control": "no-store"})
+        result = await _calendar_call(save_entry, **data.model_dump())
+        _PERIOD_SWR_CACHE.clear()
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @router.post("/workflows/studio/reports/calendar-entry/delete")
     async def development_delete_calendar_entry(data: CalendarEntryDeleteBody):
@@ -193,6 +194,7 @@ def register_routes(router, templates):
                         return True
                 return False
             result["linked_ticket_deleted"] = await asyncio.to_thread(_archive_linked_ticket, int(data.ticket_id))
+        _PERIOD_SWR_CACHE.clear()
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     _PERIOD_SWR_CACHE: dict[tuple, tuple[float, dict]] = {}
@@ -212,20 +214,22 @@ def register_routes(router, templates):
         force_refresh: bool = Query(False, description="Bypass stale-while-revalidate memory cache"),
     ):
         import time
+        from distr.core.reports.calendar_sync import time_entry_change_version
         from distr.core.reports.month import get_period_report, period_report_etag
 
         period, project_ids = _period_args(month, start, end, projects)
         _, saved_project_ids = _period_args(month, start, end, saved_projects) if saved_projects is not None else (period, None)
+        bypass_cache = bool(force_refresh or calendar_only)
         cache_key = (
             period.start.isoformat(),
             period.end.isoformat(),
             tuple(project_ids) if project_ids is not None else None,
             tuple(saved_project_ids) if saved_project_ids is not None else None,
             bool(include_automations),
-            bool(calendar_only),
+            time_entry_change_version(),
         )
         now = time.monotonic()
-        cached = None if force_refresh else _PERIOD_SWR_CACHE.get(cache_key)
+        cached = None if bypass_cache else _PERIOD_SWR_CACHE.get(cache_key)
 
         async def _refresh_cache():
             if cache_key in _PERIOD_SWR_INFLIGHT:
@@ -235,6 +239,7 @@ def register_routes(router, templates):
                 fresh = await _calendar_call(
                     get_period_report, period, project_ids, saved_project_ids=saved_project_ids,
                     include_automations=include_automations, calendar_only=calendar_only,
+                    force_refresh=True,
                 )
                 _PERIOD_SWR_CACHE[cache_key] = (time.monotonic(), fresh)
             except Exception:
@@ -248,18 +253,21 @@ def register_routes(router, templates):
                 asyncio.create_task(_refresh_cache())
             return JSONResponse(
                 cached_payload,
-                headers={"Cache-Control": "private, max-age=30, stale-while-revalidate=300", "X-Reports-Cache": "hit"},
+                headers={"Cache-Control": "private, no-cache", "X-Reports-Cache": "hit"},
             )
 
         etag = period_report_etag(
             period, project_ids, saved_project_ids=saved_project_ids,
             include_automations=include_automations, calendar_only=calendar_only)
-        headers = {"Cache-Control": "private, max-age=30, stale-while-revalidate=300", "ETag": etag, "X-Reports-Cache": "miss"}
-        if not force_refresh and request.headers.get("if-none-match") == etag:
+        cache_control = "no-store" if bypass_cache else "private, no-cache"
+        headers = {"Cache-Control": cache_control, "ETag": etag, "X-Reports-Cache": "miss"}
+        if not bypass_cache and request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
         payload = await _calendar_call(
             get_period_report, period, project_ids, saved_project_ids=saved_project_ids, include_automations=include_automations,
-            calendar_only=calendar_only)
+            calendar_only=calendar_only, force_refresh=bypass_cache)
+        if bypass_cache:
+            _PERIOD_SWR_CACHE.clear()
         _PERIOD_SWR_CACHE[cache_key] = (time.monotonic(), payload)
         return JSONResponse(payload, headers=headers)
 

@@ -562,13 +562,27 @@ async def _run_execution(
                 return
         elif not _dh()._direct_job_can_start(chat_id, job_id, expected_scope, board_id):
             return
+        from distr.core.repo_lock import track_repo_writer
+
         runtime_started = True
         lane_tracking_started_at = utc_now_naive()
-        result = await execute_turn(
-            request,
-            on_event=on_event,
-            runtime_id=runtime_id,
-        )
+        turn_writer_state: dict[str, Any] = {"shared_tree": False, "external_writers": []}
+        turn_repo_dir = str(project.folder_location or "")
+        turn_writer_id = f"dev_turn:{chat_id}:{job_id}"
+        if turn_repo_dir and receipt_git_before.get("is_git_repo"):
+            with track_repo_writer(turn_repo_dir, turn_writer_id) as tracked:
+                result = await execute_turn(
+                    request,
+                    on_event=on_event,
+                    runtime_id=runtime_id,
+                )
+                turn_writer_state = tracked
+        else:
+            result = await execute_turn(
+                request,
+                on_event=on_event,
+                runtime_id=runtime_id,
+            )
         if scope_changed:
             raise DevelopmentScopeChanged(_DIRECT_RESULT_HELD)
         current = _dh().development_execution_state(chat_id)
@@ -595,6 +609,27 @@ async def _run_execution(
         )
         git_change_count = len(changes.get("files") or [])
         change_expected = bool(request.metadata.get("change_expected"))
+        from distr.core.receipts import (
+            build_receipt_retry_prompt,
+            build_step_contract,
+            capture_git_snapshot,
+            collect_git_receipts,
+            finalize_run_status,
+            output_claims_push,
+            record_receipts,
+            should_retry_receipt_failure,
+        )
+
+        step_contract = build_step_contract(
+            explicit=request.metadata.get("step_contract") if isinstance(request.metadata.get("step_contract"), dict) else None,
+            requires_file_change=bool(change_expected and not audit_only),
+            requires_commit=bool(request.metadata.get("requires_commit")),
+            requires_push=bool(request.metadata.get("requires_push")),
+            required_checks=request.metadata.get("required_checks"),
+            allowed_paths=request.metadata.get("allowed_paths"),
+            max_retries=int(request.metadata.get("max_retries", 1) or 1),
+            allow_noop=bool(audit_only or not change_expected),
+        )
         # Only flag no-ops when we could observe a real git baseline in the project folder.
         git_baseline = _git_project_root(str(project.folder_location or "")) is not None
         noop = bool(
@@ -603,7 +638,7 @@ async def _run_execution(
             and not waiting
             and git_baseline
             and git_change_count == 0
-            and not _output_justifies_noop(output)
+            and not _output_justifies_noop(output, step_contract=step_contract)
         )
         if noop:
             status = "completed_noop"
@@ -614,12 +649,14 @@ async def _run_execution(
             verification = {
                 **verification,
                 "status": "skipped",
-                "skipped_reason": (
-                    "No checks were required for this request, and no checks ran."
+                **(
+                    {"skipped_reason": "No checks were required for this request, and no checks ran."}
+                    if audit_only
+                    else {}
                 ),
             }
         if (success and not waiting
-                and (change_expected or audit_only or verification['required'] or verification['checks'])
+                and (change_expected or audit_only or verification['required'] or (verification['checks'] and git_change_count > 0))
                 and verification['status'] not in {'passed', 'skipped'}):
             status = 'blocked'
             success = False
@@ -639,20 +676,24 @@ async def _run_execution(
                 success = False
                 error = f"Independent verification blocked completion. {gate_blocker}"
                 response = error
-        try:
-            from distr.core.receipts import (
-                capture_git_snapshot,
-                collect_git_receipts,
-                record_receipts,
-                verify_step_receipts,
-            )
+        action_receipts: list[dict[str, Any]] = []
+        receipt_collection_error: str | None = None
+        repo_dir = str(project.folder_location or "")
 
-            repo_dir = str(project.folder_location or "")
+        def _collect_and_record_turn_receipts(turn_output: str) -> list[dict[str, Any]]:
             receipt_git_after = capture_git_snapshot(repo_dir) if receipt_git_before.get("is_git_repo") else {}
-            action_receipts = collect_git_receipts(receipt_git_before, receipt_git_after, repo_dir)
-            if action_receipts:
+            check_remote = bool(step_contract.get("requires_push") or output_claims_push(turn_output))
+            collected = collect_git_receipts(
+                receipt_git_before,
+                receipt_git_after,
+                repo_dir,
+                check_remote=check_remote,
+                shared_tree=bool(turn_writer_state.get("shared_tree")),
+                external_writers=list(turn_writer_state.get("external_writers") or []),
+            )
+            if collected:
                 record_receipts(
-                    action_receipts,
+                    collected,
                     execution_session_id=result.execution_session_id,
                     project_id=getattr(project, "id", None),
                     ticket_id=ticket_id,
@@ -661,9 +702,9 @@ async def _run_execution(
                     from distr.core.receipts import format_receipt_footer
                     from distr.core.workflow.chat_trace import record_chat_workflow_event
 
-                    footer = format_receipt_footer(action_receipts)
-                    details = "; ".join(r["summary"] for r in action_receipts if r.get("summary"))
-                    card_status = "failed" if any(r.get("status") == "failed" for r in action_receipts) else "completed"
+                    footer = format_receipt_footer(collected)
+                    details = "; ".join(r["summary"] for r in collected if r.get("summary"))
+                    card_status = "failed" if any(r.get("status") == "failed" for r in collected) else "completed"
                     record_chat_workflow_event(
                         int(chat_id),
                         "receipt",
@@ -673,19 +714,67 @@ async def _run_execution(
                     )
                 except Exception:
                     logger.debug("Could not record receipt chat_trace card", exc_info=True)
-            if status == "completed" and action_receipts:
-                receipt_check = verify_step_receipts(
+            return collected
+
+        try:
+            action_receipts = _collect_and_record_turn_receipts(output)
+        except Exception as exc:
+            receipt_collection_error = str(exc)
+            logger.warning("Failed collecting action receipts for development turn: %s", exc, exc_info=True)
+
+        if status == "completed":
+            if receipt_collection_error:
+                status = "unverified"
+                success = False
+                error = f"Receipt collection failed closed: {receipt_collection_error}"
+                response = error
+            else:
+                gate = finalize_run_status(
+                    status,
                     receipts=action_receipts,
+                    execution_session_id=result.execution_session_id,
+                    step_contract=step_contract,
                     worker_output=output,
+                    downgrade_status="unverified",
                 )
-                if not receipt_check["passed"]:
-                    status = "blocked"
+                retry_attempt = 0
+                while (
+                    gate["status"] != "completed"
+                    and should_retry_receipt_failure(gate.get("check"), attempt=retry_attempt, step_contract=step_contract)
+                    and not scope_changed
+                ):
+                    retry_attempt += 1
+                    correction_prompt = build_receipt_retry_prompt(
+                        list((gate.get("check") or {}).get("reasons") or []),
+                        attempt=retry_attempt,
+                        max_retries=int(step_contract.get("max_retries", 1)),
+                    )
+                    retry_request = replace(request, prompt=f"{request.prompt}\n\n{correction_prompt}")
+                    retry_result = await execute_turn(
+                        retry_request,
+                        on_event=on_event,
+                        runtime_id=runtime_id,
+                    )
+                    output = str(retry_result.output or output).strip()
+                    response = output or response
+                    try:
+                        action_receipts = _collect_and_record_turn_receipts(output)
+                    except Exception as exc:
+                        gate = {"status": "unverified", "warning": f"Receipt collection failed closed on retry: {exc}", "check": None}
+                        break
+                    gate = finalize_run_status(
+                        "completed" if retry_result.success else "failed",
+                        receipts=action_receipts,
+                        execution_session_id=retry_result.execution_session_id or result.execution_session_id,
+                        step_contract=step_contract,
+                        worker_output=output,
+                        downgrade_status="unverified",
+                    )
+                if gate["status"] != "completed":
+                    status = gate["status"]
                     success = False
-                    reason_text = "; ".join(receipt_check["reasons"])
-                    error = f"Receipt verification blocked completion: {reason_text}"
+                    error = f"Receipt verification blocked completion: {gate['warning']}"
                     response = error
-        except Exception:
-            logger.debug("Could not collect or verify action receipts for development turn", exc_info=True)
         # 2026-11-12 agent-conversational: Paul sees "<pct>% done." then conversational
         # prose, never the raw harness banner. The technical error stays in `error`.
         from distr.core.conversational_progress import conversational_development_reply
@@ -717,6 +806,10 @@ async def _run_execution(
         outcome.update(verification=verification, work_mode='audit' if audit_only else 'implementation',
                        implementation_status='changed' if git_change_count else 'unchanged',
                        deployment_status='not_verified')
+        if isinstance(getattr(result, "evidence", None), dict) and result.evidence.get("waiting_for"):
+            outcome["waiting_for"] = str(result.evidence.get("waiting_for"))
+            if result.evidence.get("ticket_id") is not None:
+                outcome["waiting_ticket_id"] = int(result.evidence["ticket_id"])
         # Environment note: which DB the run used, whether the refresh command ran, prod check.
         try:
             outcome['environment'] = build_environment_note(
@@ -817,6 +910,19 @@ async def _run_execution(
             complete_turn(chat_id, turn_id=turn_id, display_text=response)
         else:
             terminal_turn(chat_id, "turn_failed", turn_id=turn_id, summary=response.split("\n\n", 1)[0] or error)
+        if status in {"waiting", "blocked", "failed"}:
+            try:
+                from distr.core.tensology_notify import notify_thread_needs_attention
+
+                notify_thread_needs_attention(
+                    project_name=str(getattr(project, "name", "") or ""),
+                    thread_title=str(metadata.get("board_ticket_title") or ""),
+                    status=status,
+                    summary=response,
+                    chat_id=int(chat_id),
+                )
+            except Exception:
+                logger.debug("Could not show desktop notification for thread %s", chat_id, exc_info=True)
         if status == "completed" and success and not waiting and not audit_only and git_change_count:
             from distr.core.kanban.thread_lane_tracking import track_work_finished
 

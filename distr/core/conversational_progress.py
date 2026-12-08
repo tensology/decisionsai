@@ -108,9 +108,13 @@ def leading_percent(text: str) -> int | None:
 
 
 def strip_leading_percent(text: str) -> str:
-    raw = str(text or "")
-    match = _PERCENT_LEAD_RE.match(raw)
-    return raw[match.end():].lstrip() if match else raw.strip()
+    raw = str(text or "").strip()
+    while raw:
+        match = _PERCENT_LEAD_RE.match(raw)
+        if not match:
+            break
+        raw = raw[match.end():].lstrip()
+    return raw
 
 
 def format_progress(percent: int | None) -> str:
@@ -173,7 +177,7 @@ def _check_names(rows: Iterable[Mapping[str, Any]], status: str) -> list[str]:
     return [str(row.get("check") or "").strip() for row in rows if str(row.get("status") or "") == status and row.get("check")]
 
 
-def verification_sentence(verification: Mapping[str, Any] | None) -> str:
+def verification_sentence(verification: Mapping[str, Any] | None, *, blocked: bool = False) -> str:
     report = dict(verification or {})
     status = str(report.get("status") or "").lower()
     checks = [row for row in (report.get("checks") or []) if isinstance(row, Mapping)]
@@ -189,6 +193,8 @@ def verification_sentence(verification: Mapping[str, Any] | None) -> str:
     if status in {"incomplete", "not_run", "skipped"} and missing:
         return f"the {' and '.join(missing[:2])} check hasn't run and passed yet"
     if status in {"not_run", "skipped"}:
+        if blocked:
+            return "no verification checks ran yet to confirm the changes"
         why = str(report.get("skipped_reason") or "").strip()
         if why:
             return why[0].lower() + why[1:].rstrip(".")
@@ -228,7 +234,7 @@ def conversational_development_reply(
                 f"Checks were skipped: {verification_sentence(verification)}."
             )
         else:
-            lead_sentence = f"The agent finished the work, but I can't call it done yet because {verification_sentence(verification)}."
+            lead_sentence = f"The agent finished the work, but I can't call it done yet because {verification_sentence(verification, blocked=True)}."
     elif audit or audit_violation:
         report = (audit.group("report").strip() if audit else raw)
         lead_sentence = ("This was meant to be a read-only audit, but project files changed during the run, "
@@ -251,8 +257,10 @@ def conversational_development_reply(
         )
         if status == "waiting" and model_pct is not None:
             pct = min(model_pct, 99)
+    has_explicit_skip_reason = bool(str((verification or {}).get("skipped_reason") or "").strip())
     if complete and verification_can_be_skipped(verification) and not lead_sentence:
-        lead_sentence = f"Checks were skipped: {verification_sentence(verification)}."
+        if has_explicit_skip_reason or change_expected or changed_files > 0:
+            lead_sentence = f"Checks were skipped: {verification_sentence(verification)}."
     if status == "completed_noop" and not lead_sentence:
         lead_sentence = "The agent finished, but no project files changed even though this asked for a change, so I'm not counting it as done."
     if report and lead_sentence and not complete:

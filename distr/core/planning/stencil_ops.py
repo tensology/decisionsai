@@ -207,6 +207,37 @@ _VALID_PLAN_TYPES = {"website", "video", "client_app"}
 _VALID_PHASES = {"discovery", "spec", "build", "maintenance"}
 _VALID_DB_MODES = {"existing", "ai_derived"}
 
+# Video / storyboard asset vault slots (the vault PRODUCTION_BIBLE.md and the video type rules describe).
+# `kind` decides whether a slot can be generated: only image slots go through the frame generator.
+ASSET_SLOTS: tuple[dict[str, str], ...] = (
+    {"id": "environment", "label": "Default environment (.blend)", "kind": "blend"},
+    {"id": "characters", "label": "Character sheets", "kind": "image"},
+    {"id": "audio", "label": "Audio track", "kind": "audio"},
+    {"id": "palette", "label": "Palette", "kind": "image"},
+)
+_ASSET_SLOT_IDS = {slot["id"] for slot in ASSET_SLOTS}
+
+
+def clean_setup_assets(raw: Any) -> dict[str, dict[str, Any]]:
+    """Validate `setup.assets`: slot id -> {name, asset_id (uploaded attachment) or screen_key (generated image)}."""
+    out: dict[str, dict[str, Any]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for slot_id, value in raw.items():
+        if slot_id not in _ASSET_SLOT_IDS or not isinstance(value, dict):
+            continue
+        name = str(value.get("name") or "").strip()[:200]
+        entry: dict[str, Any] = {"name": name}
+        asset_id = value.get("asset_id")
+        if isinstance(asset_id, int) and not isinstance(asset_id, bool) and asset_id > 0:
+            entry["asset_id"] = asset_id
+        elif isinstance(value.get("screen_key"), str) and value["screen_key"] == f"asset_{slot_id}":
+            entry["screen_key"] = value["screen_key"]
+        else:
+            continue
+        out[slot_id] = entry
+    return out
+
 
 def load_plan_setup(planning_dir: str | Any) -> dict[str, Any]:
     """Read `<planning_dir>/plan-setup.json` with safe defaults."""
@@ -214,6 +245,7 @@ def load_plan_setup(planning_dir: str | Any) -> dict[str, Any]:
     from pathlib import Path
 
     out = dict(DEFAULT_PLAN_SETUP)
+    out["assets"] = {}
     if not planning_dir:
         return out
     path = Path(planning_dir) / "plan-setup.json"
@@ -232,6 +264,7 @@ def load_plan_setup(planning_dir: str | Any) -> dict[str, Any]:
             out["db_mode"] = raw["db_mode"]
         if isinstance(raw.get("notes"), str):
             out["notes"] = raw["notes"][:8000]
+        out["assets"] = clean_setup_assets(raw.get("assets"))
     return out
 
 
@@ -249,6 +282,8 @@ def save_plan_setup(planning_dir: str | Any, payload: dict[str, Any]) -> dict[st
         current["db_mode"] = payload["db_mode"]
     if "notes" in payload and isinstance(payload["notes"], str):
         current["notes"] = payload["notes"][:8000]
+    if "assets" in payload:
+        current["assets"] = clean_setup_assets(payload["assets"])
     root = Path(planning_dir)
     root.mkdir(parents=True, exist_ok=True)
     tmp = root / "plan-setup.tmp.json"
@@ -269,17 +304,33 @@ def setup_prompt_block(setup: dict[str, Any]) -> str:
         "build": "Phase is ACTIVE BUILD: treat existing screens/tables as production baselines, mark new/changed elements with change=add|edit and spec=\"...\", and prefer surgical node_patches over full-file rewrites.",
         "maintenance": "Phase is LIVE / MAINTENANCE: existing live routes, schemas, and production-edited docs are source of truth; make only targeted delta edits and never wipe unchanged pages or tables.",
     }.get(phase, "")
+    if ptype == "video":
+        # Storyboards have no ERD/Data tab to keep aligned.
+        phase_rules = phase_rules.replace("Interfaces, ERD/Data, and FRAC", "Interfaces and FRAC")
     type_rules = {
         "website": "Plan type is WEBSITE / SITE MAP: organize routes into Public, Auth, App, Admin, and API bands using layout=v2 stencils.",
         "video": "Plan type is VIDEO PRODUCTION / STORYBOARD: treat screens as storyboard shots (/shot/...) inheriting a default environment .blend and global asset vault (character sheets, audio track, palette), with per-shot context overrides and strict continuity.",
         "client_app": "Plan type is CLIENT-SIDE APPLICATION: treat screens as app views, modals, and state flows rather than server-rendered URLs.",
     }.get(ptype, "")
-    db_rule = (
-        "Data mode is EXISTING LIVE DATABASE: preserve introspected live tables/columns and mark only planned new tables/columns for migration."
-        if db_mode == "existing"
-        else "Data mode is AI-DERIVED ERD: proactively derive and maintain Mermaid ERD entities, fields, and relations from Interfaces forms/bindings, FRAC rules, and standing notes."
-    )
-    parts = [f"\nWorkspace Setup: {type_rules} {phase_rules} {db_rule}"]
+    if ptype == "video":
+        # Storyboards have no ERD strategy; the Plan AI is told which vault assets are attached instead.
+        assets = setup.get("assets") if isinstance(setup.get("assets"), dict) else {}
+        lines = []
+        for slot in ASSET_SLOTS:
+            entry = assets.get(slot["id"]) or {}
+            if entry.get("asset_id") or entry.get("screen_key"):
+                how = "generated image" if entry.get("screen_key") else "attached file"
+                lines.append(f"- {slot['label']}: {how} {entry.get('name') or ''}".rstrip())
+            else:
+                lines.append(f"- {slot['label']}: not attached yet")
+        data_rule = "Asset vault (use these as continuity locks; do not invent replacements):\n" + "\n".join(lines)
+    else:
+        data_rule = (
+            "Data mode is EXISTING LIVE DATABASE: preserve introspected live tables/columns and mark only planned new tables/columns for migration."
+            if db_mode == "existing"
+            else "Data mode is AI-DERIVED ERD: proactively derive and maintain Mermaid ERD entities, fields, and relations from Interfaces forms/bindings, FRAC rules, and standing notes."
+        )
+    parts = [f"\nWorkspace Setup: {type_rules} {phase_rules} {data_rule}"]
     if notes:
         parts.append(f"Pinned Decisions & Standing Notes (always honour across phases):\n{notes}")
     return "\n".join(parts) + "\n"

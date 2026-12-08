@@ -1,9 +1,11 @@
-"""File-backed project planning store under <project>/planning/.
+"""File-backed project planning store under <project>/.planning/.
 
 Stores:
-  <project>/planning/sitemap.json       - extracted/planned sitemap + non-overlapping layout
-  <project>/planning/pages/<slug>.wire  - per-page pencil/wireframe outlines
-  <project>/planning/tickets/<slug>.md  - Markdown ticket files (exportable & importable)
+  <project>/.planning/sitemap.json       - extracted/planned sitemap + non-overlapping layout
+  <project>/.planning/pages/<slug>.wire  - per-page pencil/wireframe outlines
+  <project>/.planning/tickets/<slug>.md  - Markdown ticket files (exportable & importable)
+
+A plain <project>/planning/ folder that was not migrated is still read.
 
 No planning artifacts are written to the database; only Kanban ticket import
 writes into the board's Backlog lane when explicitly requested.
@@ -33,7 +35,14 @@ def _slug(value: str) -> str:
 
 
 def planning_dir(project_root: str | Path) -> Path:
-    return Path(project_root).expanduser().resolve() / "planning"
+    """Where planning files are written: <project>/.planning."""
+    from distr.core.planning.files import project_plan_dir
+    return project_plan_dir(project_root)
+
+
+def _readable_planning_dir(project_root: str | Path) -> Path:
+    from distr.core.planning.files import readable_plan_dir
+    return readable_plan_dir(project_root)
 
 
 def _compute_non_overlapping_layout(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -214,8 +223,8 @@ def clear_folder_sitemap(project_root: str | Path) -> dict[str, Any]:
 
 
 def read_folder_plan(project_root: str | Path) -> dict[str, Any]:
-    """Read sitemap.json, pages/*.wire, and tickets/*.md from <project>/planning/."""
-    pdir = planning_dir(project_root)
+    """Read sitemap.json, pages/*.wire, and tickets/*.md from <project>/.planning/."""
+    pdir = _readable_planning_dir(project_root)
     sitemap_file = pdir / "sitemap.json"
     sitemap = json.loads(sitemap_file.read_text(encoding="utf-8")) if sitemap_file.is_file() else None
     wires = []
@@ -294,9 +303,10 @@ def _parse_frontmatter(md_text: str) -> tuple[dict[str, str], str]:
 
 
 def discover_ticket_markdown_files(project_root: str | Path) -> list[Path]:
-    """Find Markdown ticket files across planning/tickets, tickets/, .tickets/, and docs/tickets/."""
+    """Find Markdown ticket files across .planning/tickets, planning/tickets, tickets/, .tickets/, and docs/tickets/."""
     root = Path(project_root).expanduser().resolve()
     candidates = [
+        root / ".planning" / "tickets",
         root / "planning" / "tickets",
         root / "tickets",
         root / ".tickets",

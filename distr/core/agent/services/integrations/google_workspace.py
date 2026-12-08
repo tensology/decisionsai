@@ -821,7 +821,12 @@ class GoogleWorkspaceConnector:
         }
         
         query = query_map.get(email_type.lower(), f"in:{email_type}")
-        url = f"https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults={max_results}&q={query}"
+        include_spam_trash = email_type.lower() in {"spam", "trash"}
+        url = (
+            f"https://gmail.googleapis.com/gmail/v1/users/me/messages"
+            f"?maxResults={max_results}&q={query}"
+            + ("&includeSpamTrash=true" if include_spam_trash else "")
+        )
         result = self._make_request('GET', url)
         
         if not result:
@@ -879,14 +884,71 @@ class GoogleWorkspaceConnector:
             return False
     
     def delete_email(self, message_id: str) -> bool:
-        """Delete email"""
+        """Move a Gmail message to Trash (works with gmail.modify scope and is recoverable)."""
         if not self._ensure_valid_token():
             return False
-        
-        url = f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}"
-        result = self._make_request('DELETE', url)
-        
+        url = f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}/trash"
+        result = self._make_request('POST', url)
         return result is not None
+
+    def trash_emails(self, message_ids: List[str]) -> Dict[str, Any]:
+        """Move multiple Gmail messages to Trash and report exact per-ID outcomes."""
+        trashed: List[str] = []
+        failed: List[str] = []
+        for raw_id in message_ids or []:
+            mid = str(raw_id or "").strip()
+            if not mid:
+                continue
+            if self.delete_email(mid):
+                trashed.append(mid)
+            else:
+                failed.append(mid)
+        return {"trashed": trashed, "failed": failed, "count": len(trashed)}
+
+    def modify_email_labels(
+        self,
+        message_id: str,
+        *,
+        add_labels: Optional[List[str]] = None,
+        remove_labels: Optional[List[str]] = None,
+    ) -> bool:
+        """Add or remove Gmail labels on a message (e.g. SPAM, INBOX, UNREAD)."""
+        if not self._ensure_valid_token():
+            return False
+        url = f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{message_id}/modify"
+        payload = {
+            "addLabelIds": list(add_labels or []),
+            "removeLabelIds": list(remove_labels or []),
+        }
+        result = self._make_request('POST', url, json=payload)
+        return result is not None
+
+    def mark_as_spam(self, message_id: str) -> bool:
+        """Move a Gmail message out of Inbox into Spam."""
+        return self.modify_email_labels(message_id, add_labels=["SPAM"], remove_labels=["INBOX"])
+
+    def archive_email(self, message_id: str) -> bool:
+        """Archive a Gmail message (remove INBOX label)."""
+        return self.modify_email_labels(message_id, remove_labels=["INBOX"])
+
+    def mark_as_read(self, message_id: str) -> bool:
+        """Mark a Gmail message as read (remove UNREAD label)."""
+        return self.modify_email_labels(message_id, remove_labels=["UNREAD"])
+
+    def get_label_counts(self, label_ids: Optional[List[str]] = None) -> Dict[str, Dict[str, int]]:
+        """Return exact Gmail message/unread counts for labels (INBOX, SPAM, TRASH, UNREAD)."""
+        if not self._ensure_valid_token():
+            return {}
+        counts: Dict[str, Dict[str, int]] = {}
+        for label_id in (label_ids or ["INBOX", "SPAM", "TRASH"]):
+            url = f"https://gmail.googleapis.com/gmail/v1/users/me/labels/{label_id}"
+            res = self._make_request('GET', url)
+            if isinstance(res, dict):
+                counts[label_id] = {
+                    "messages_total": int(res.get("messagesTotal") or 0),
+                    "messages_unread": int(res.get("messagesUnread") or 0),
+                }
+        return counts
     
     # ==================== Google Drive Methods ====================
     

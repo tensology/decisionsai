@@ -123,33 +123,6 @@ def test_ticket_source_uses_canonical_project_conversation_not_workspace_id(stor
         assert db.get(KanbanTicket, result["tasks"][0]["id"]).source_thread_id == ("42" if chat_project == 1 else None)
 
 
-@pytest.mark.parametrize("already_built", [False, True])
-def test_pending_file_projection_blocks_new_and_repeated_builds(store, already_built):
-    if already_built:
-        run([task()])
-    with store() as db:
-        db.add(PlanFileWrite(item_id=1, target_path="/unused/plan.md", desired_hash="pending"))
-        db.commit()
-    with pytest.raises(build.PlanBuildConflict, match="synchronization is pending"):
-        run([task()])
-    with store() as db:
-        assert db.query(KanbanTicket).count() == int(already_built)
-        # Build cannot overwrite a project file to resolve its own blocker.
-        assert db.get(PlanFileWrite, 1) is not None
-        db.delete(db.get(PlanFileWrite, 1))
-        db.commit()
-    result = run([task()])
-    assert result["reused"] == int(already_built)
-    assert result["created"] == int(not already_built)
-
-
-def test_other_workspace_pending_files_do_not_block_build(store):
-    with store() as db:
-        db.add(PlanFileWrite(item_id=2, target_path="/unused/other.md", desired_hash="pending"))
-        db.commit()
-    assert run([task()])["created"] == 1
-
-
 def test_graph_materializes_parents_dependencies_metadata_and_reuses_across_lanes(store, monkeypatch):
     tasks = [task("child", parent_key="parent", depends_on=["parent"], role="testing"), task()]
     first = run(tasks)

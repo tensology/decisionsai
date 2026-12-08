@@ -18,7 +18,7 @@ from sqlalchemy import func, text
 from distr.core.db import Chat, get_session
 from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionSession
 from distr.core.db.projects import Project
-from distr.core.db.workflow import DevelopmentWorkItem, PlanFileWrite, PlanItem, PlanItemRevision, PlanWorkspace
+from distr.core.db.workflow import DevelopmentWorkItem, PlanItem, PlanItemRevision, PlanWorkspace
 from distr.core.kanban.ticket_policy import _global_complexity_route
 from distr.core.project_cli_backends.model_policy import apply_workflow_model_policy
 
@@ -243,13 +243,6 @@ def build_tasks(workspace_id: int, *, tasks: list[dict], expected_revisions: dic
             current_items = db.query(PlanItem).filter(
                 PlanItem.workspace_id == workspace_id, PlanItem.status != 'archived',
                 PlanItem.item_type.notin_(('handover', 'skills'))).all()  # retired types stay stored, outside revision checks
-            pending_files = db.query(PlanFileWrite.item_id).join(
-                PlanItem, PlanItem.id == PlanFileWrite.item_id
-            ).filter(PlanItem.workspace_id == workspace_id, PlanItem.status != 'archived').all()
-            if pending_files:
-                raise PlanBuildConflict(
-                    "Project file synchronization is pending. Review file changes before building tasks."
-                )
             current_revisions = {
                 str(item.id): db.query(func.max(PlanItemRevision.revision)).filter_by(item_id=item.id).scalar() or 0
                 for item in current_items

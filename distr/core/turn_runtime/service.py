@@ -72,6 +72,8 @@ def _create_native_execution_session(request: TurnRequest) -> int | None:
                 "required_capabilities": list(request.required_capabilities),
                 "recovery_version": 1,
                 "resolved_run_limits": asdict(limits),
+                **({"automation_id": request.metadata["automation_id"]}
+                   if request.metadata.get("automation_id") else {}),
                 **({"pmc_preflight": request.metadata["pmc_preflight"]}
                    if request.metadata.get("pmc_preflight") else {}),
             },

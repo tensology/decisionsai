@@ -89,7 +89,25 @@ class StepExecutorMixin(
                 run_id=run_id,
                 label="before",
             )
-        result = handler()
+        repo_dir = self._resolve_step_repo_dir(step_data, config, run_id)
+        receipt_git_before: Dict[str, Any] = {}
+        writer_state: Dict[str, Any] = {"shared_tree": False, "external_writers": []}
+        writer_id = f"run:{run_id}:step:{step_data.get('id')}"
+        if repo_dir and action_type in {"send_to_project_cli", "agent_instruction", "execute_code", "run_command"}:
+            try:
+                from distr.core.receipts import capture_git_snapshot
+
+                receipt_git_before = capture_git_snapshot(repo_dir)
+            except Exception:
+                receipt_git_before = {}
+        if repo_dir and receipt_git_before.get("is_git_repo"):
+            from distr.core.repo_lock import track_repo_writer
+
+            with track_repo_writer(repo_dir, writer_id) as tracked:
+                result = handler()
+                writer_state = tracked
+        else:
+            result = handler()
         if "dispatch_stopped" in result:
             return result
         if wants_ui_capture and not result.get("async"):
@@ -104,9 +122,97 @@ class StepExecutorMixin(
                 after_path=after_path,
                 config=config,
             )
+        if not result.get("async") and repo_dir and receipt_git_before.get("is_git_repo"):
+            self._collect_step_git_receipts(
+                run_id=run_id,
+                step_data=step_data,
+                config=config,
+                repo_dir=repo_dir,
+                before_snapshot=receipt_git_before,
+                result=result,
+                shared_tree=bool(writer_state.get("shared_tree")),
+                external_writers=list(writer_state.get("external_writers") or []),
+            )
         if not result.get("async"):
             self._consume_power_budget_after_step(run_id, step_data, result)
         return result
+
+    def _resolve_step_repo_dir(
+        self,
+        step_data: Dict[str, Any],
+        config: Dict[str, Any],
+        run_id: Optional[int],
+    ) -> str:
+        """Resolve the project git directory for a workflow step when present."""
+        for candidate in (
+            config.get("project_folder"),
+            config.get("working_directory"),
+            config.get("cwd"),
+            step_data.get("project_folder"),
+        ):
+            if candidate and Path(str(candidate)).expanduser().is_dir():
+                return str(Path(str(candidate)).expanduser())
+        if run_id is not None:
+            try:
+                from distr.core.db.projects import Project
+
+                with get_session() as db:
+                    run = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == int(run_id)).first()
+                    if run and run.run_data:
+                        rd = json.loads(run.run_data or "{}") or {}
+                        pid = rd.get("project_id")
+                        if pid:
+                            proj = db.query(Project).filter(Project.id == int(pid)).first()
+                            if proj and proj.folder_location and Path(proj.folder_location).expanduser().is_dir():
+                                return str(Path(proj.folder_location).expanduser())
+            except Exception:
+                logger.debug("Could not resolve repo dir for run=%s", run_id, exc_info=True)
+        return ""
+
+    def _collect_step_git_receipts(
+        self,
+        *,
+        run_id: Optional[int],
+        step_data: Dict[str, Any],
+        config: Dict[str, Any],
+        repo_dir: str,
+        before_snapshot: Dict[str, Any],
+        result: Dict[str, Any],
+        shared_tree: bool = False,
+        external_writers: Optional[List[str]] = None,
+    ) -> None:
+        """Collect and persist git receipts for a completed repo-scoped workflow step."""
+        try:
+            from distr.core.receipts import (
+                capture_git_snapshot,
+                collect_git_receipts,
+                output_claims_push,
+                record_receipts,
+            )
+
+            output_text = str((result or {}).get("output") or "")
+            contract = config.get("step_contract") if isinstance(config.get("step_contract"), dict) else {}
+            check_remote = bool(contract.get("requires_push") or output_claims_push(output_text))
+            after_snapshot = capture_git_snapshot(repo_dir)
+            receipts = collect_git_receipts(
+                before_snapshot,
+                after_snapshot,
+                repo_dir,
+                check_remote=check_remote,
+                shared_tree=shared_tree,
+                external_writers=external_writers,
+            )
+            if receipts:
+                step_id = int(step_data.get("id")) if step_data.get("id") is not None else None
+                record_receipts(
+                    receipts,
+                    run_id=run_id,
+                    step_id=step_id,
+                    project_id=config.get("project_id"),
+                    ticket_id=config.get("ticket_id"),
+                )
+        except Exception:
+            logger.warning("Could not collect step git receipts for run=%s", run_id, exc_info=True)
 
     def _consume_power_budget_after_step(
         self,
@@ -157,15 +263,20 @@ class StepExecutorMixin(
                 if not model_provider:
                     route = run_data.get("execution_route") if isinstance(run_data.get("execution_route"), dict) else {}
                     model_provider = str(route.get("model_provider") or route.get("provider") or "")
-                run_data, _interrupt = consume_run_power_budget(
+                run_data, interrupt = consume_run_power_budget(
                     run_data,
                     turns=1,
                     tokens=tokens,
                     model_provider=model_provider,
+                    run_id=int(run_id),
                 )
                 budget = dict(run_data.get("power_budget") or {})
-                # Budget meters stay informational; never pause the run.
-                run_data.pop("power_budget_pending", None)
+                if interrupt:
+                    run_data["forced_terminal_status"] = "blocked"
+                    run_data["terminal_warning"] = str(interrupt.get("reason") or "Spend cap exceeded")
+                    run_data["power_budget_interrupt"] = interrupt
+                else:
+                    run_data.pop("power_budget_pending", None)
                 run.run_data = json.dumps(run_data, default=str)
                 ledger_ticket_id = int(run.ticket_id) if getattr(run, "ticket_id", None) is not None else None
                 db.commit()

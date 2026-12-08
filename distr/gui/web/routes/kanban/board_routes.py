@@ -131,6 +131,7 @@ def register_board_routes(router: APIRouter) -> None:
                     "position": b.position or 0,
                     "archived": getattr(b, 'archived', False) or False,
                     "in_use": getattr(b, 'in_use', False) or False,
+                    "board_type": getattr(b, 'board_type', None) or "website",
                     "default_project_id": b.default_project_id,
                     **_project_context_payload(default_project, "default"),
                     "folder_location": default_project.folder_location if default_project else "",
@@ -143,8 +144,16 @@ def register_board_routes(router: APIRouter) -> None:
 
     @router.post("/tickets/boards")
     async def create_board(payload: BoardCreate):
+        from distr.core.db.kanban import VIDEO_PRODUCTION_LANES, normalize_board_type
+
         with get_session() as s:
-            board = KanbanBoard(name=payload.name, description=payload.description or "", source="database")
+            resolved_type = normalize_board_type(payload.board_type)
+            board = KanbanBoard(
+                name=payload.name,
+                description=payload.description or "",
+                source="database",
+                board_type=resolved_type,
+            )
             s.add(board)
             s.flush()
             project = Project(
@@ -159,7 +168,11 @@ def register_board_routes(router: APIRouter) -> None:
             s.add(project)
             s.flush()
             board.default_project_id = int(project.id)
-            ensure_delivery_lanes(s, board.id)
+            if resolved_type == "video_production":
+                for idx, lane_name in enumerate(VIDEO_PRODUCTION_LANES):
+                    s.add(KanbanLane(board_id=board.id, name=lane_name, position=idx))
+            else:
+                ensure_delivery_lanes(s, board.id)
             s.flush()
             try:
                 from distr.core.workspace_memory.provision import bootstrap_board
@@ -167,7 +180,14 @@ def register_board_routes(router: APIRouter) -> None:
                 bootstrap_board(board.id)
             except Exception:
                 pass
-            return JSONResponse({"success": True, "id": board.id, "project_id": project.id})
+            return JSONResponse(
+                {
+                    "success": True,
+                    "id": board.id,
+                    "project_id": project.id,
+                    "board_type": resolved_type,
+                }
+            )
 
     # Project Notes (projects.notes): one editable markdown note per project. Development and
     # proposal runs for the project include it in their instruction (see project_notes_block).
@@ -218,6 +238,39 @@ def register_board_routes(router: APIRouter) -> None:
                 board.color = payload.color if payload.color else None
             if payload.position is not None:
                 board.position = payload.position
+            if payload.board_type is not None:
+                from distr.core.db.kanban import VIDEO_PRODUCTION_LANES, normalize_board_type
+
+                new_type = normalize_board_type(payload.board_type)
+                old_type = normalize_board_type(getattr(board, "board_type", None))
+                board.board_type = new_type
+                if new_type != old_type:
+                    ticket_count = (
+                        s.query(KanbanTicket)
+                        .join(KanbanLane, KanbanTicket.lane_id == KanbanLane.id)
+                        .filter(KanbanLane.board_id == int(board.id))
+                        .count()
+                    )
+                    if ticket_count == 0:
+                        target_names = (
+                            list(VIDEO_PRODUCTION_LANES)
+                            if new_type == "video_production"
+                            else ["Backlog", "In Progress", "QA", "Complete"]
+                        )
+                        existing_lanes = (
+                            s.query(KanbanLane)
+                            .filter(KanbanLane.board_id == int(board.id))
+                            .order_by(KanbanLane.position, KanbanLane.id)
+                            .all()
+                        )
+                        for idx, lname in enumerate(target_names):
+                            if idx < len(existing_lanes):
+                                existing_lanes[idx].name = lname
+                                existing_lanes[idx].position = idx
+                            else:
+                                s.add(KanbanLane(board_id=int(board.id), name=lname, position=idx))
+                        for extra in existing_lanes[len(target_names):]:
+                            s.delete(extra)
             if payload.orchestrator_policy is not None:
                 import json as _json
                 board.orchestrator_policy = _json.dumps(payload.orchestrator_policy or {})
@@ -276,7 +329,7 @@ def register_board_routes(router: APIRouter) -> None:
                     sync_projection_for_project(project_id, force=True)
             except Exception:
                 logger.debug("update_board: workspace sync failed", exc_info=True)
-            return JSONResponse({"success": True})
+            return JSONResponse({"success": True, "board_type": board.board_type or "website"})
 
     @router.delete("/tickets/boards/{board_id}")
     async def delete_board(board_id: int, delete_repository: bool = False):
@@ -541,6 +594,7 @@ def register_board_routes(router: APIRouter) -> None:
                 "default_snippet_id": board.default_snippet_id,
                 "default_action_id": board.default_action_id,
                 "color": board.color or "",
+                "board_type": getattr(board, "board_type", None) or "website",
                 "in_use": getattr(board, 'in_use', False) or False,
                 "orchestrator_policy": parse_board_orchestrator_policy(getattr(board, "orchestrator_policy", None)),
                 "whatsapp_links": [{"id": l.id, "phone_number": l.phone_number, "contact_name": l.contact_name, "auto_snapshot": l.auto_snapshot or False} for l in whatsapp_links],

@@ -141,6 +141,30 @@ def show_desktop_notification(title: str, message: str) -> None:
         logger.debug("Desktop notification could not be shown", exc_info=True)
 
 
+def notify_thread_needs_attention(
+    *,
+    project_name: str = "",
+    thread_title: str = "",
+    status: str = "waiting",
+    summary: str = "",
+    chat_id: int | None = None,
+) -> None:
+    """Show a native macOS desktop notification when a Development thread needs input or stops."""
+    label_map = {
+        "waiting": "Waiting for input",
+        "blocked": "Thread blocked",
+        "failed": "Thread failed",
+    }
+    heading = label_map.get(str(status or "").strip().lower(), "Thread needs attention")
+    prefix = f"{project_name}: " if project_name else ""
+    title_part = str(thread_title or (f"Thread #{chat_id}" if chat_id else "Development thread")).strip()
+    detail = " ".join(str(summary or "").split())[:140]
+    body = f"{prefix}{title_part}"
+    if detail:
+        body = f"{body} - {detail}"
+    show_desktop_notification(heading, body)
+
+
 def notify_tensology_ticket_incoming(
     *,
     ticket: dict[str, Any] | None = None,

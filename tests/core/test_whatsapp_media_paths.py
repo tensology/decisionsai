@@ -149,3 +149,110 @@ def test_inbound_same_name_pdfs_register_their_own_bytes(tmp_path, monkeypatch):
     assert registrations[0].args[1] != registrations[1].args[1]
     for call, content in zip(registrations, originals):
         assert (tmp_path / call.args[1]).read_bytes() == content
+
+
+def test_same_content_from_two_message_ids_shares_one_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(wa_paths, 'DB_DIR', str(tmp_path))
+    first = wa_paths.store_whatsapp_media(b'same video bytes', message_id='msg-a', media_type='video', mime_type='video/mp4')
+    second = wa_paths.store_whatsapp_media(b'same video bytes', message_id='msg-b', media_type='video', mime_type='video/mp4')
+    assert first == second
+    files = [p for p in (tmp_path / 'whatsapp_media').iterdir() if p.is_file()]
+    assert files == [Path(first)]
+    assert Path(first).read_bytes() == b'same video bytes'
+
+
+def test_different_content_gets_different_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(wa_paths, 'DB_DIR', str(tmp_path))
+    first = wa_paths.store_whatsapp_media(b'video one', message_id='msg-a', media_type='video', mime_type='video/mp4')
+    second = wa_paths.store_whatsapp_media(b'video two', message_id='msg-a', media_type='video', mime_type='video/mp4')
+    assert first != second
+    assert Path(first).read_bytes() == b'video one'
+    assert Path(second).read_bytes() == b'video two'
+
+
+def test_existing_empty_file_is_rewritten(tmp_path, monkeypatch):
+    import hashlib
+    monkeypatch.setattr(wa_paths, 'DB_DIR', str(tmp_path))
+    content = b'real bytes'
+    identity = hashlib.sha256(content).hexdigest()[:32]
+    media_dir = tmp_path / 'whatsapp_media'
+    media_dir.mkdir()
+    (media_dir / f'whatsapp_video_{identity}.mp4').write_bytes(b'')
+    stored = wa_paths.store_whatsapp_media(content, message_id='msg-a', media_type='video', mime_type='video/mp4')
+    assert Path(stored).read_bytes() == content
+
+
+def test_safari_m4a_sidecar_matches_web_lookup_name(tmp_path):
+    import os
+    saved = tmp_path / 'whatsapp_media' / 'whatsapp_voice_0123456789abcdef0123456789abcdef.ogg'
+    sidecar = wa_paths.safari_m4a_sidecar_path(saved)
+    assert sidecar == saved.with_name('whatsapp_voice_0123456789abcdef0123456789abcdef.m4a')
+    assert str(sidecar) == os.path.splitext(str(saved))[0] + '.m4a'
+
+
+def test_inbound_voice_note_transcodes_to_sidecar_once(tmp_path, monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from distr.core.integrations.whatsapp.manager import WhatsAppWebSocketManager
+    from distr.core.integrations.whatsapp import paths
+
+    monkeypatch.setattr(paths, 'DB_DIR', str(tmp_path))
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        Path(cmd[-1]).write_bytes(b'm4a')
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr('shutil.which', lambda name: '/usr/bin/ffmpeg')
+    monkeypatch.setattr('subprocess.run', fake_run)
+    manager = SimpleNamespace(_update_media_info=Mock(), _mark_relay_processed_by_message_id=Mock(), _schedule_voice_transcription=Mock())
+    for message_id in ('voice-1', 'voice-2'):
+        WhatsAppWebSocketManager._handle_inbound_media(manager, {
+            'message_id': message_id, 'media_type': 'voice', 'mime_type': 'audio/ogg; codecs=opus',
+            'data_b64': base64.b64encode(b'ogg-voice-bytes').decode(), 'file_length': 15,
+        })
+    assert len(calls) == 1
+    saved = Path(manager._update_media_info.call_args_list[0].args[1])
+    assert (tmp_path / saved).with_suffix('.m4a').read_bytes() == b'm4a'
+    registered = [call.args[1] for call in manager._update_media_info.call_args_list]
+    assert registered[0] == registered[1]
+
+
+def test_media_reference_check_matches_relative_and_absolute_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(wa_paths, 'DB_DIR', str(tmp_path))
+    media = tmp_path / 'whatsapp_media' / 'whatsapp_video_abc.mp4'
+    media.parent.mkdir()
+    media.write_bytes(b'v')
+    assert wa_paths.other_whatsapp_messages_reference_media(
+        'whatsapp_media/whatsapp_video_abc.mp4', [str(media)])
+    assert wa_paths.other_whatsapp_messages_reference_media(
+        str(media), ['whatsapp_media/whatsapp_video_abc.mp4'])
+    assert not wa_paths.other_whatsapp_messages_reference_media(
+        'whatsapp_media/whatsapp_video_abc.mp4', ['whatsapp_media/whatsapp_video_other.mp4', None, ''])
+
+
+def test_row_reference_check_ignores_rows_being_removed(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from distr.core.db import Base, WhatsAppMessage
+
+    monkeypatch.setattr(wa_paths, 'DB_DIR', str(tmp_path))
+    engine = create_engine('sqlite://')
+    Base.metadata.create_all(engine, tables=[WhatsAppMessage.__table__])
+    session = sessionmaker(bind=engine)()
+    shared = 'whatsapp_media/whatsapp_video_shared.mp4'
+    session.add_all([
+        WhatsAppMessage(id=1, message_id='a', jid='chat-a@s', media_local_path=shared),
+        WhatsAppMessage(id=2, message_id='b', jid='chat-b@s', media_local_path=str(tmp_path / shared)),
+        WhatsAppMessage(id=3, message_id='c', jid='chat-b@s', media_local_path='whatsapp_media/whatsapp_video_other.mp4'),
+    ])
+    session.commit()
+
+    # Deleting row 1 alone: row 2 (absolute path form) still points at the same file.
+    assert wa_paths.whatsapp_media_referenced_by_other_rows(session, shared, [1])
+    # Deleting rows 1 and 2 together: nothing else references it.
+    assert not wa_paths.whatsapp_media_referenced_by_other_rows(session, shared, [1, 2])
+    assert not wa_paths.whatsapp_media_referenced_by_other_rows(session, '', [1])
+    session.close()

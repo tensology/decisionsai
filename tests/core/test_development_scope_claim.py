@@ -512,3 +512,27 @@ def test_malformed_legacy_execution_blocks_scope_change_readably(intake,invalid)
         root=db.get(Chat,chat_id)
         assert root.project_id==ids[0]
         assert json.loads(root.params)['development']['execution']==invalid
+
+
+def test_deleted_project_returns_scope_changed_not_execution_busy(intake):
+    from distr.core.db.projects import Project
+    from distr.core.db.time import utc_now_naive
+    from distr.gui.web.routes.development.threads import register_routes
+
+    session, proposal, projects = intake
+    chat_id = proposals.create_proposal_thread(proposal)
+    with session() as db:
+        project = db.get(Project, projects[0])
+        project.deleted_at = utc_now_naive()
+        db.commit()
+    app, router = FastAPI(), APIRouter()
+    register_routes(router, None)
+    app.include_router(router)
+    response = TestClient(app).post(
+        f"/workflows/studio/tasks/{chat_id}/messages",
+        json={"message": "what?"},
+    )
+    assert response.status_code == 409, response.text
+    payload = response.json()
+    assert payload["code"] == "development_scope_changed"
+    assert payload["detail"]

@@ -62,18 +62,26 @@ def test_invalid_late_edit_rolls_back_everything(plan_workspace_db):
     assert not (plan_workspace_db["folder"] / "planning").exists()
 
 
-def test_external_file_edit_preserves_entire_linked_plan(plan_workspace_db):
+def test_external_file_edit_is_read_as_the_saved_version(plan_workspace_db):
     plan = _plan(plan_workspace_db)
     first, second = service.apply_agent_edits(plan["id"], edits=[_edit("prd", "Original"), _edit("frac", "Original")],
                                              expected_revisions={}, instruction="Initial")
     Path(second["file_path"]).write_text("User changed this")
-    with pytest.raises(ValueError, match="outside Decisions"):
+    assert [item["content"] for item in service.get_workspace(plan["id"])["items"]] == ["Original", "User changed this"]
+
+
+def test_failed_agent_turn_writes_no_planning_file(plan_workspace_db, monkeypatch):
+    plan = _plan(plan_workspace_db)
+    first, second = service.apply_agent_edits(plan["id"], edits=[_edit("prd", "Original"), _edit("frac", "Original")],
+                                             expected_revisions={}, instruction="Initial")
+    import distr.core.planning.validation as validation
+    monkeypatch.setattr(validation, "validate_plan_references", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad reference")))
+    with pytest.raises(ValueError, match="bad reference"):
         service.apply_agent_edits(plan["id"], edits=[_edit("prd", "Updated", id=first["id"]),
             _edit("frac", "Updated", id=second["id"])],
             expected_revisions={str(first["id"]): 1, str(second["id"]): 1}, instruction="Update both")
-    assert [item["content"] for item in service.get_workspace(plan["id"])["items"]] == ["Original", "Original"]
     assert Path(first["file_path"]).read_text() == "Original"
-    assert Path(second["file_path"]).read_text() == "User changed this"
+    assert Path(second["file_path"]).read_text() == "Original"
 
 
 def test_changed_unselected_artifact_invalidates_context(plan_workspace_db):

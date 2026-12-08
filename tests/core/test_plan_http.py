@@ -71,18 +71,6 @@ def test_http_rejects_missing_model_before_creating_conversation(plan_http):
     assert client.get(base + "/conversation").json()["chat_id"] is None
 
 
-def test_http_reports_saved_but_unsynced_artifact(plan_http, monkeypatch):
-    client, base = plan_http
-    monkeypatch.setattr(service, "_finish_file_projection", lambda item_id: "Disk write failed")
-    monkeypatch.setattr(conversation.llm_factory, "create_stream", lambda *args: iter([json.dumps({
-        "reply": "Recorded", "edits": [{"item_type": "frac", "title": "Requirements", "content": "FR-001", "content_format": "markdown"}]})]))
-    response = client.post(base + "/messages", json={"message": "Record FR-001", "provider": "ollama", "model_name": "fixture-model"})
-    assert response.status_code == 200
-    assert response.json()["status"] == "sync_pending"
-    assert "file synchronization is pending" in response.json()["messages"][-1]["content"]
-    assert client.get(base).json()["items"][0]["content"] == "FR-001"
-
-
 def test_http_build_creates_scoped_hierarchy_and_reuses_tickets(plan_http, monkeypatch):
     from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionSession
     from distr.core.planning import build

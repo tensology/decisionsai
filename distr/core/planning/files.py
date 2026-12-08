@@ -1,14 +1,64 @@
-"""Recoverable file projections. The database revision and pending write commit together."""
+"""Planning files are the source of truth.
+
+Each plan item lives as a file in its project's ``.planning`` folder. The database keeps
+only an index row (id, workspace, type, title, path, content hash, order, timestamps).
+Saves write the file atomically, refresh the hash and keep a dated copy under
+``.planning/history/<item-id>/``. An edit made outside Decisions is simply the truth.
+"""
 from __future__ import annotations
+
 import hashlib
 import os
-from pathlib import Path
 import tempfile
-from distr.core.db.workflow import PlanFileWrite
+import time
+from pathlib import Path
+
+PLAN_DIR = ".planning"
+LEGACY_PLAN_DIR = "planning"
+HISTORY_DIR = "history"
+SUFFIXES = {"markdown": ".md", "mermaid": ".mmd", "html": ".html", "wire": ".wire"}
 
 
 def content_hash(content):
-    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return hashlib.sha256((content or "").encode("utf-8")).hexdigest()
+
+
+def project_plan_dir(project_root) -> Path:
+    """Where new planning files are written: ``<project>/.planning``."""
+    return Path(project_root).expanduser().resolve() / PLAN_DIR
+
+
+def readable_plan_dir(project_root) -> Path:
+    """``.planning``, or the plain ``planning`` folder of a project that was not migrated."""
+    current = project_plan_dir(project_root)
+    legacy = current.parent / LEGACY_PLAN_DIR
+    return legacy if not current.is_dir() and legacy.is_dir() else current
+
+
+def legacy_fallback(path) -> Path | None:
+    """The same file under a plain ``planning`` folder, for folders not yet migrated."""
+    parts = list(Path(path).parts)
+    for index in range(len(parts) - 1, -1, -1):
+        if parts[index] == PLAN_DIR:
+            parts[index] = LEGACY_PLAN_DIR
+            return Path(*parts)
+    return None
+
+
+def read_item_file(file_path) -> str | None:
+    """The item's file text, falling back to plain ``planning/``. None when there is no file."""
+    if not file_path:
+        return None
+    path = Path(file_path).expanduser()
+    for candidate in (path, legacy_fallback(path)):
+        if candidate is None:
+            continue
+        try:
+            with open(candidate, encoding="utf-8", newline="") as stream:
+                return stream.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+    return None
 
 
 def managed_target(workspace, item):
@@ -20,47 +70,47 @@ def managed_target(workspace, item):
 
 
 def disk_hash(target):
-    return content_hash(target.read_text(encoding="utf-8")) if target.exists() else None
+    text = read_item_file(target)
+    return content_hash(text) if text is not None else None
 
 
-def stage_write(db, workspace, item, previous_hash):
-    target = managed_target(workspace, item)
-    if db.get(PlanFileWrite, item.id):
-        raise ValueError("A committed plan revision is waiting for file synchronization. Reopen the workspace to retry.")
-    actual = disk_hash(target)
-    if actual != previous_hash:
-        raise ValueError("This planning file changed outside Decisions AI. Use Review file changes to reconcile it before saving.")
-    item.content_hash = content_hash(item.content or "")
-    db.add(PlanFileWrite(item_id=item.id, target_path=str(target), previous_hash=actual, desired_hash=item.content_hash))
-
-
-def finish_write(db, workspace, item):
-    pending = db.get(PlanFileWrite, item.id)
-    if not pending:
-        return ""
-    target = managed_target(workspace, item)
-    if str(target) != pending.target_path or content_hash(item.content or "") != pending.desired_hash:
-        return "Pending file projection no longer matches this item. Review file changes before saving."
-    actual = disk_hash(target)
-    if actual == pending.desired_hash:
-        db.delete(pending)
-        return ""
-    if actual != pending.previous_hash:
-        return "The file changed after this revision committed. Both versions are retained. Review file changes."
+def atomic_write(target: Path, text: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     staged = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, prefix=".decisions-plan-", delete=False) as stream:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=target.parent,
+                                         prefix=".decisions-plan-", delete=False) as stream:
             staged = Path(stream.name)
-            stream.write(item.content or "")
+            stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        # Recheck after staging so an intervening external edit is not silently replaced.
-        if disk_hash(target) != actual:
-            return "The file changed during synchronization. Review file changes."
         os.replace(staged, target)
-        db.delete(pending)
-        return ""
     finally:
         if staged and staged.exists():
             staged.unlink()
+
+
+def history_copy(workspace, item, text: str, revision: int | None = None) -> Path:
+    """Write ``.planning/history/<item-id>/<timestamp>[-r<revision>].<ext>`` and return it."""
+    root = Path(workspace.root_path).expanduser().resolve()
+    suffix = Path(item.file_path or "").suffix or SUFFIXES.get(item.content_format or "", ".txt")
+    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+    name = f"{stamp}-r{int(revision)}{suffix}" if revision else f"{stamp}{suffix}"
+    target = root / HISTORY_DIR / str(item.id) / name
+    atomic_write(target, text)
+    return target
+
+
+def write_item_file(workspace, item, text: str, revision: int | None = None) -> str:
+    """Atomically write the item's file plus a dated history copy; return the new content hash."""
+    target = managed_target(workspace, item)
+    text = text or ""
+    atomic_write(target, text)
+    history_copy(workspace, item, text, revision)
+    return content_hash(text)
+
+
+def item_text(file_path, stored) -> str:
+    """Content for a query row: the file when present, else the stored database text."""
+    text = read_item_file(file_path)
+    return text if text is not None else (stored or "")

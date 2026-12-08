@@ -156,6 +156,19 @@ export function createThreadsInspector({ context, actions, el, token }) {
         return `<section class="inspect-section"><div class="inspect-title">Workflow <span>${actions.escapeHtml(actions.statusLabel(context.currentRun?.status || 'ready'))}</span></div><button type="button" class="workflow-thread-link" data-open-thread-workflow="${Number(workflow.id)}"><strong>${actions.escapeHtml(workflow.name || 'Workflow')}</strong><small>${steps.length} steps · Open workflow</small></button>${routeRows}<div class="workflow-thread-steps">${steps.map((step, index) => planItemHtml(step, index, currentStepId)).join('')}</div></section>`;
     }
 
+    function actionReceiptsHtml(run) {
+        if (!run) return '';
+        const receipts = Array.isArray(run.action_receipts) ? run.action_receipts : [];
+        const verification = run.receipt_verification && typeof run.receipt_verification === 'object' ? run.receipt_verification : null;
+        const footer = String(run.receipt_footer || verification?.footer || '').trim();
+        if (!receipts.length && !verification && !footer) return '';
+        const statusLabel = verification?.status ? actions.escapeHtml(verification.status) : (receipts.some((r) => r.status === 'failed') ? 'failed' : 'verified');
+        const reasons = Array.isArray(verification?.reasons) ? verification.reasons : [];
+        const itemsHtml = receipts.slice(-8).map((rec) => `<div class="evidence-card"><strong>${actions.escapeHtml(rec.action || 'action')} · ${actions.escapeHtml(rec.status || 'verified')}</strong><span>${actions.escapeHtml(rec.summary || rec.target || '')}</span></div>`).join('');
+        const reasonsHtml = reasons.length ? `<p class="compact-note">${actions.escapeHtml(reasons.join('; '))}</p>` : '';
+        return `<section class="inspect-section"><div class="inspect-title">Action receipts <span>${statusLabel}</span></div>${footer ? `<div class="surface-row">Summary<span>${actions.escapeHtml(footer)}</span></div>` : ''}${reasonsHtml}${itemsHtml}</section>`;
+    }
+
     function learningLedgerHtml() {
         const memory = context.steeringMemory || context.currentRun?.steering_memory || learningLedgerMemory;
         if (!memory) return '';
@@ -200,6 +213,7 @@ export function createThreadsInspector({ context, actions, el, token }) {
                 <div class="inspect-title">Conversation <span>${rows.length} recent</span></div>
                 <div class="inspector-activity-list">${rows.map(inspectorActivityRowHtml).join('') || '<div class="empty-inspector">No conversation activity yet.</div>'}</div>
             </section>
+            ${actionReceiptsHtml(run)}
             ${inspectorPreviewsHtml(run)}`;
     }
 
@@ -250,8 +264,9 @@ export function createThreadsInspector({ context, actions, el, token }) {
                 }
                 if (role === 'workflow') {
                     const workflow = message.workflow_event || {};
+                    const isReceipt = String(workflow.event_type || '').toLowerCase() === 'receipt';
                     return {
-                        kind: 'Progress',
+                        kind: isReceipt ? 'Receipt' : 'Progress',
                         text: inspectorActivitySummary(workflow.summary || message.content),
                         status: workflow.status || '',
                         timestamp: message.timestamp

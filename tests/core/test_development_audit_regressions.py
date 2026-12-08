@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker, Session
 from distr.core.db import Base
 from distr.core.db.projects import Project
 from distr.core.db.automation import Automation, AutomationRun
-from distr.core.db.workflow import PlanFileWrite
+from distr.core.db.workflow import PlanItemRevision
 from distr.core.planning import service as planning
 from tests.core.test_planning_workspace import plan_workspace_db
 
@@ -106,7 +106,7 @@ def test_database_commit_failure_cannot_change_the_project_file(plan_workspace_d
     workspace, item = make_item(plan_workspace_db)
     original = Session.commit
     def fail_pending(db):
-        if any(isinstance(row, PlanFileWrite) for row in db.new):
+        if any(isinstance(row, PlanItemRevision) and row.revision > 1 for row in db.new):
             raise RuntimeError("Injected commit failure")
         return original(db)
     with monkeypatch.context() as patch:
@@ -116,36 +116,6 @@ def test_database_commit_failure_cannot_change_the_project_file(plan_workspace_d
     assert Path(item["file_path"]).read_text() == "Original"
     assert workspace_item(workspace, item["id"])["content"] == "Original"
     assert len(planning.list_revisions(item["id"])) == 1
-
-
-def test_failed_file_projection_recovers_after_the_committed_revision(plan_workspace_db, monkeypatch):
-    workspace, item = make_item(plan_workspace_db)
-    def fail(*args):
-        raise OSError("Injected rename failure")
-    with monkeypatch.context() as patch:
-        patch.setattr("distr.core.planning.files.os.replace", fail)
-        updated = planning.update_item(item["id"], content="Committed revision", expected_revision=1)
-        assert updated["file_sync_error"]
-        assert Path(item["file_path"]).read_text() == "Original"
-    # Reads are pure. Reconciliation is an explicit write-side operation.
-    recovered_items = planning.reconcile_workspace(workspace["id"])["items"]
-    recovered = next(row for row in recovered_items if row["id"] == item["id"])
-    assert recovered["file_sync_error"] == ""
-    assert recovered["revision_count"] == 2
-    assert Path(item["file_path"]).read_text() == "Committed revision"
-
-
-def test_recovery_preserves_external_edits_made_after_commit(plan_workspace_db, monkeypatch):
-    workspace, item = make_item(plan_workspace_db)
-    with monkeypatch.context() as patch:
-        patch.setattr("distr.core.planning.files.os.replace", lambda *args: (_ for _ in ()).throw(OSError("offline")))
-        planning.update_item(item["id"], content="Committed revision", expected_revision=1)
-    Path(item["file_path"]).write_text("External authored edit")
-    recovered_items = planning.reconcile_workspace(workspace["id"])["items"]
-    recovered = next(row for row in recovered_items if row["id"] == item["id"])
-    assert recovered["file_sync_error"]
-    assert recovered["content"] == "Committed revision"
-    assert Path(item["file_path"]).read_text() == "External authored edit"
 
 
 def test_soft_scan_preserves_curated_sections_and_explicit_discovery_refreshes_them(plan_workspace_db):
@@ -193,8 +163,6 @@ def test_missing_file_requires_explicit_restore_and_cannot_overwrite_new_file(pl
     workspace, item = make_item(plan_workspace_db)
     path = Path(item["file_path"])
     path.unlink()
-    with pytest.raises(ValueError, match="changed outside"):
-        planning.update_item(item["id"], content="Replacement", expected_revision=1)
     assert planning.review_file(item["id"])["file_content"] is None
     restored = planning.reconcile_file(item["id"], expected_revision=1, file_hash=None, action="restore")
     assert not restored["file_sync_error"]

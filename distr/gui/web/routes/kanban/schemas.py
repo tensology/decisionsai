@@ -9,6 +9,7 @@ class BoardCreate(BaseModel):
     startup_instructions: Optional[str] = ""
     notes: Optional[str] = ""
     start_time_tracker: bool = True
+    board_type: Optional[str] = "website"
 
 
 class ProjectNotesUpdate(BaseModel):
@@ -28,6 +29,7 @@ class BoardUpdate(BaseModel):
     startup_instructions: Optional[str] = None
     notes: Optional[str] = None
     start_time_tracker: Optional[bool] = None
+    board_type: Optional[str] = None
 
 
 KANBAN_SIDEBAR_DOCUMENTS_KEY = "kanban_sidebar_documents"

@@ -436,6 +436,13 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-4 items-stretch">
                     <!-- OpenAI TTS model / instructions -->
                     <div id="openai_voice_options" class="hidden md:col-span-2 w-full border border-[#565869] rounded-lg p-5 bg-[#1a1f3a]">
+                        <div id="openai_tts_deprecation_banner" role="alert"
+                             class="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                            <strong id="openai_tts_deprecation_title" class="font-semibold text-amber-100">OpenAI TTS deprecates January 6, 2027:</strong>
+                            <span id="openai_tts_deprecation_text">
+                                OpenAI is shutting off legacy TTS models (tts-1, tts-1-hd, gpt-4o-mini-tts) on January 6, 2027. You can continue using them until then, after which OpenAI TTS will automatically retire. Switch to Fish Audio, ElevenLabs, Kokoro, Coqui, or Supertonic before that date.
+                            </span>
+                        </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                             <div>
                                 <label for="openai_tts_model" class="block text-sm font-semibold text-[#ececf1] mb-2">OpenAI TTS model:</label>

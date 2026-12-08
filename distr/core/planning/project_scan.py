@@ -46,6 +46,7 @@ _SKIP_DIR = {
     "vendors",
     "migrations",
     "planning",
+    ".planning",
     "media",
     "staticfiles",
     "tmp",
