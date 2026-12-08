@@ -46,6 +46,7 @@ class AutomationPayload(BaseModel):
     action_config: Dict[str, Any] = Field(default_factory=dict)
     approval_policy: Dict[str, Any] = Field(default_factory=dict)
     notification_policy: Dict[str, Any] = Field(default_factory=dict)
+    context_retention_days: Optional[int] = Field(default=5)
     ticket_creation: Dict[str, Any] = Field(default_factory=dict)
     validation: Dict[str, Any] = Field(default_factory=dict)
 
@@ -65,6 +66,7 @@ class AutomationUpdate(BaseModel):
     optional_snippet_id: Optional[int] = None
     approval_policy: Optional[Dict[str, Any]] = None
     notification_policy: Optional[Dict[str, Any]] = None
+    context_retention_days: Optional[int] = None
     ticket_creation: Optional[Dict[str, Any]] = None
     validation: Optional[Dict[str, Any]] = None
 
@@ -369,6 +371,18 @@ def create_routes() -> APIRouter:
             # gap3 2026-10-29: notification_policy was accepted and dropped; persist it.
             if payload.notification_policy:
                 action_config["notification_policy"] = dict(payload.notification_policy)
+            from distr.core.automation.context_retention import normalize_retention_days
+
+            if "context_retention_days" in payload.model_fields_set:
+                days = normalize_retention_days(payload.context_retention_days)
+                if days is not None:
+                    action_config["context_retention_days"] = days
+                else:
+                    action_config.pop("context_retention_days", None)
+            elif "context_retention_days" not in action_config:
+                days = normalize_retention_days(payload.context_retention_days)
+                if days is not None:
+                    action_config["context_retention_days"] = days
             if payload.linked_project_id is not None:
                 action_config.setdefault("linked_project_id", int(payload.linked_project_id))
             if payload.optional_workflow_id is not None:
@@ -379,8 +393,9 @@ def create_routes() -> APIRouter:
                 automation_type = preset.get("automation_type") or automation_type
                 if not instruction:
                     instruction = preset.get("instruction") or ""
-                if not action_config:
-                    action_config = dict(preset.get("action_config") or {})
+                preset_action_config = dict(preset.get("action_config") or {})
+                if preset_action_config:
+                    action_config = {**preset_action_config, **action_config}
                 if not payload.schedule or payload.schedule == {"kind": "daily", "time": "09:00"}:
                     schedule = normalize_schedule(preset.get("schedule") or schedule, strict=True)
             automation = create_automation(
@@ -448,6 +463,24 @@ def create_routes() -> APIRouter:
         notification_policy_set = isinstance(data.get("notification_policy"), dict)
         if notification_policy_set:
             action_config["notification_policy"] = data.pop("notification_policy")
+        retention_set = "context_retention_days" in payload.model_fields_set
+        if retention_set:
+            from distr.core.automation.context_retention import normalize_retention_days
+
+            days = normalize_retention_days(data.pop("context_retention_days", None))
+            if days is not None:
+                action_config["context_retention_days"] = days
+            else:
+                action_config.pop("context_retention_days", None)
+        elif isinstance(incoming_action_config, dict) and "context_retention_days" in incoming_action_config:
+            from distr.core.automation.context_retention import normalize_retention_days
+
+            days = normalize_retention_days(incoming_action_config.get("context_retention_days"))
+            if days is not None:
+                action_config["context_retention_days"] = days
+            else:
+                action_config.pop("context_retention_days", None)
+            retention_set = True
         # The persisted first-class relation is authoritative. A PUT cannot
         # rebind an automation to a client-selected chat.
         owned_chat_id = existing.get("thread_chat_id")
@@ -455,7 +488,7 @@ def create_routes() -> APIRouter:
             action_config["development_chat_id"] = int(owned_chat_id)
         else:
             action_config.pop("development_chat_id", None)
-        if isinstance(incoming_action_config, dict) or "source_config" in payload.model_fields_set or notification_policy_set:
+        if isinstance(incoming_action_config, dict) or "source_config" in payload.model_fields_set or notification_policy_set or retention_set:
             data["action_config"] = action_config
         # These are first-class ownership fields, not incidental JSON options.
         if "linked_board_id" in data:
@@ -476,6 +509,10 @@ def create_routes() -> APIRouter:
 
             ensure_automation_thread(automation)
             automation = _require_automation(automation_id)
+            if retention_set and automation.get("context_retention_days"):
+                from distr.core.automation.context_retention import prune_automation_context
+
+                prune_automation_context(automation)
         except (AutomationStoreError, ValueError) as exc:
             raise _store_error(exc) from exc
         return JSONResponse({"success": True, "automation": automation})

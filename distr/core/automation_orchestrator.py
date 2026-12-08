@@ -857,8 +857,13 @@ def dispatch_automation_to_current_chat(
         try:
             chat_id = ensure_automation_thread(automation)
             automation = {**automation, "thread_chat_id": chat_id}
+            from distr.core.automation.context_retention import prune_automation_context
             from distr.core.workflow.development_control import resume_thread_time
 
+            try:
+                prune_automation_context(automation)
+            except Exception:
+                logger.debug("Automation context retention prune failed", exc_info=True)
             resume_thread_time(int(chat_id))
         except Exception as exc:
             return {

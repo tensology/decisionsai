@@ -284,6 +284,9 @@ def serialize_automation(row: Automation) -> dict[str, Any]:
         action_config["development_chat_id"] = int(row.thread_chat_id)
     if row.linked_workflow_id is not None:
         action_config["development_workflow_id"] = int(row.linked_workflow_id)
+    from distr.core.automation.context_retention import normalize_retention_days
+
+    context_retention_days = normalize_retention_days(action_config.get("context_retention_days"))
     return {
         "id": public_id(row.id),
         "record_id": row.id,
@@ -293,6 +296,7 @@ def serialize_automation(row: Automation) -> dict[str, Any]:
         "automation_type": row.automation_type or "scheduled_instruction",
         "preset_id": str(row.preset_id or "").strip(),
         "action_config": dict(action_config),
+        "context_retention_days": context_retention_days,
         "linked_board_id": row.board_id,
         "linked_project_id": row.project_id,
         "thread_chat_id": row.thread_chat_id,
