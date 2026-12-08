@@ -191,19 +191,30 @@ class AnthropicLLMService(BaseLLMService):
                 if self._cancelled:
                     break
 
-                sys_text = system_message["content"] if isinstance(system_message, dict) else str(system_message or "")
-                cached_system = (
-                    [{"type": "text", "text": sys_text, "cache_control": {"type": "ephemeral"}}]
-                    if sys_text
-                    else ""
-                )
+                if isinstance(system_message, dict) and system_message.get("static_prefix"):
+                    cached_system = [
+                        {
+                            "type": "text",
+                            "text": str(system_message["static_prefix"]),
+                            "cache_control": {"type": "ephemeral"},
+                        }
+                    ]
+                    if system_message.get("dynamic_suffix"):
+                        cached_system.append({"type": "text", "text": str(system_message["dynamic_suffix"])})
+                else:
+                    sys_text = system_message["content"] if isinstance(system_message, dict) else str(system_message or "")
+                    cached_system = (
+                        [{"type": "text", "text": sys_text, "cache_control": {"type": "ephemeral"}}]
+                        if sys_text
+                        else ""
+                    )
                 create_kwargs = dict(
                     model=self._model_name, max_tokens=4096,
                     system=cached_system, messages=anthropic_messages,
                     stream=True,
                 )
                 if anthropic_tools:
-                    cached_tools = [dict(t) for t in anthropic_tools]
+                    cached_tools = sorted((dict(t) for t in anthropic_tools), key=lambda t: str(t.get("name") or ""))
                     cached_tools[-1]["cache_control"] = {"type": "ephemeral"}
                     create_kwargs["tools"] = cached_tools
 

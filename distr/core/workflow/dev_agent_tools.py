@@ -249,6 +249,7 @@ DISPATCH: dict[str, Callable[..., dict[str, Any]]] = {
 from distr.core.workflow import dev_approvals as _apr  # noqa: E402
 from distr.core.workflow import dev_browser_tools as _brw  # noqa: E402
 from distr.core.workflow import dev_calendar_tools as _cal  # noqa: E402
+from distr.core.workflow import dev_delegate_tools as _del  # noqa: E402
 from distr.core.workflow import dev_file_tools as _fil  # noqa: E402
 from distr.core.workflow import dev_gmail_tools as _gmail  # noqa: E402
 
@@ -258,6 +259,8 @@ for _name, _schema, _fn in (
     ("files", _fil.SCHEMA, _fil.files),
     ("browser", _brw.SCHEMA, _brw.browser),
     ("approval_wait", _apr.APPROVAL_WAIT_SCHEMA, _apr.approval_wait),
+    ("delegate_task", _del.DELEGATE_TASK_SCHEMA, _del.delegate_task),
+    ("visual_verify", _del.VISUAL_VERIFY_SCHEMA, _del.visual_verify),
 ):
     TOOL_SCHEMAS[_name] = _schema
     DISPATCH[_name] = _fn

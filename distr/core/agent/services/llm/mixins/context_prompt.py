@@ -535,7 +535,7 @@ class ContextPromptMixin:
             template = self._condense_for_local(template)
 
         persona = getattr(self, '_persona', None)
-        content = f"{persona}\n\n{template}" if persona else template
+        static_prefix = f"{persona}\n\n{template}" if persona else template
         try:
             from distr.core.agent.owner_identity import owner_identity_block, owner_name
 
@@ -543,9 +543,11 @@ class ContextPromptMixin:
         except Exception:
             owner_block = ""
         if owner_block:
-            content = (
+            static_prefix = (
                 f"{persona}\n\n{owner_block}\n\n{template}" if persona else f"{owner_block}\n\n{template}"
             )
+
+        dynamic_parts = []
         if include_live_context:
             try:
                 from distr.core.agent.memory_capture import memory_prompt_block, remembered_entries
@@ -555,7 +557,7 @@ class ContextPromptMixin:
             except Exception:
                 remembered, memory_block = [], ""
             if memory_block:
-                content = f"{content}\n\n{memory_block}"
+                dynamic_parts.append(memory_block)
                 if len(remembered) != getattr(self, "_last_memory_entry_count", None):
                     logger.info("Memory in prompt: %d remembered entries", len(remembered))
                     self._last_memory_entry_count = len(remembered)
@@ -565,15 +567,15 @@ class ContextPromptMixin:
         if hasattr(self, 'get_session_reflection'):
             reflection = self.get_session_reflection()
             if reflection:
-                content = f"{content}\n\n{reflection}"
+                dynamic_parts.append(reflection)
 
         injected = self._injected_context_prompt(chat_id)
         if injected:
-            content = f"{content}\n\n{injected}"
+            dynamic_parts.append(injected)
 
         telegram_briefing = getattr(self, "_telegram_operational_briefing", "")
         if telegram_briefing:
-            content = f"{content}\n\n{telegram_briefing}"
+            dynamic_parts.append(telegram_briefing)
 
         if chat_id:
             try:
@@ -581,7 +583,7 @@ class ContextPromptMixin:
 
                 checkpoint_prompt = get_compact_checkpoint_prompt(chat_id)
                 if checkpoint_prompt:
-                    content = f"{content}\n\n{checkpoint_prompt}"
+                    dynamic_parts.append(checkpoint_prompt)
             except Exception as e:
                 logger.debug(
                     "%s: compact checkpoint prompt skipped: %s",
@@ -589,7 +591,14 @@ class ContextPromptMixin:
                     e,
                 )
 
-        return {"role": "system", "content": content}
+        dynamic_suffix = "\n\n".join(dynamic_parts)
+        content = f"{static_prefix}\n\n{dynamic_suffix}" if dynamic_suffix else static_prefix
+        return {
+            "role": "system",
+            "content": content,
+            "static_prefix": static_prefix,
+            "dynamic_suffix": dynamic_suffix,
+        }
 
     def _injected_context_prompt(self, chat_id=None) -> str:
         """Background notes from context dictation. Not a turn to answer."""
