@@ -459,6 +459,8 @@ class CliHarnessTurnRuntime:
             options["development_image_paths"] = image_paths
         if request.autonomy_level == "plan":
             options["read_only_expected"] = True
+        if request.metadata.get("automation_id"):
+            options["automation_id"] = request.metadata["automation_id"]
         try:
             handle = await dispatch_harness(
                 HarnessContext(

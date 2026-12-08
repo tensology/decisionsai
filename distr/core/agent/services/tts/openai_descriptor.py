@@ -15,6 +15,8 @@ from typing import Any, Optional
 from distr.core.agent.services.tts.provider_descriptor import TTSProviderDescriptor
 from distr.core.agent.services.tts.openai_tts_config import (
     DEFAULT_OPENAI_TTS_MODEL,
+    is_openai_tts_retired,
+    openai_tts_deprecation_notice,
     openai_tts_supports_instructions,
     resolve_openai_tts_model_for_voice,
     voices_for_openai_tts_model,
@@ -61,7 +63,11 @@ class OpenAIDescriptor(TTSProviderDescriptor):
 
     @property
     def enabled(self) -> bool:
-        return True
+        return not is_openai_tts_retired()
+
+    @staticmethod
+    def _retired_error() -> RuntimeError:
+        return RuntimeError(openai_tts_deprecation_notice()["message"])
 
     @property
     def default_voice(self) -> str:
@@ -105,6 +111,9 @@ class OpenAIDescriptor(TTSProviderDescriptor):
         Replicates the OpenAI branch from service_factory.create_tts_service()
         and session._create_services().
         """
+        if is_openai_tts_retired():
+            raise self._retired_error()
+
         try:
             from distr.core.agent.services import OpenAITTSService
         except ImportError:
@@ -149,6 +158,9 @@ class OpenAIDescriptor(TTSProviderDescriptor):
 
         Replicates _generate_openai() from tts_handler.py.
         """
+        if is_openai_tts_retired():
+            raise self._retired_error()
+
         import soundfile as sf
         from openai import OpenAI
         from distr.core.utils import load_settings_from_db

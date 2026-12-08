@@ -168,6 +168,22 @@ async function loadGeneralSettings() {
         if (openaiInstrEl) {
             openaiInstrEl.value = settings.openai_tts_instructions || '';
         }
+        const openaiDep = settings.openai_tts_deprecation || null;
+        if (openaiDep) {
+            const banner = document.getElementById('openai_tts_deprecation_banner');
+            const titleEl = document.getElementById('openai_tts_deprecation_title');
+            const textEl = document.getElementById('openai_tts_deprecation_text');
+            if (textEl && openaiDep.message) textEl.textContent = openaiDep.message;
+            if (openaiDep.retired) {
+                if (titleEl) titleEl.textContent = 'OpenAI TTS retired (January 6, 2027):';
+                if (banner) {
+                    banner.classList.remove('border-amber-500/40', 'bg-amber-500/10', 'text-amber-200');
+                    banner.classList.add('border-rose-500/50', 'bg-rose-500/15', 'text-rose-200');
+                }
+                if (openaiModelEl) openaiModelEl.disabled = true;
+                if (openaiInstrEl) openaiInstrEl.disabled = true;
+            }
+        }
         const openaiOpts = document.getElementById('openai_voice_options');
         if (openaiOpts) openaiOpts.classList.toggle('hidden', voiceProvider !== 'openai');
 

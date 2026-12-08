@@ -1329,7 +1329,7 @@ def register_routes(router, templates):
         """Estimate cost (dry_run=true) or regenerate a storyboard keyframe with board-wide consistency notes."""
         from distr.core.planning.frame_regen import regenerate_frame
         from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
-        from distr.core.planning.stencil_ops import load_plan_setup, save_plan_setup
+        from distr.core.planning.stencil_ops import ASSET_SLOTS, load_plan_setup, save_plan_setup
         import time
 
         def _run():
@@ -1339,14 +1339,20 @@ def register_routes(router, templates):
             pdir = _planning_dir(folder, root_path)
             body = payload or {}
             consistency = str(body.get("board_consistency") or "")
+            # Setup > Assets: an image slot (character sheets, palette) is generated through the same cheapest-first
+            # catalog and cost preview, saved as asset_<slot>.png beside the storyboard frames.
+            slot = next((s for s in ASSET_SLOTS if s["id"] == body.get("asset_slot")), None)
+            if body.get("asset_slot") and (not slot or slot["kind"] != "image"):
+                raise ValueError("Only image asset slots can be generated.")
+            subject = f"PRODUCTION ASSET" if slot else "STORYBOARD KEYFRAME"
             if body.get("save_consistency") and consistency.strip():
                 setup = load_plan_setup(pdir)
                 setup["pinned_notes"] = consistency.strip()
                 save_plan_setup(pdir, setup)
             res = regenerate_frame(
                 pdir,
-                screen_key=str(body.get("screen_key") or ""),
-                shot_label=str(body.get("shot_label") or ""),
+                screen_key=f"asset_{slot['id']}" if slot else str(body.get("screen_key") or ""),
+                shot_label=slot["label"] if slot else str(body.get("shot_label") or ""),
                 start_s=body.get("start_s"),
                 end_s=body.get("end_s"),
                 note=str(body.get("note") or ""),
@@ -1354,6 +1360,7 @@ def register_routes(router, templates):
                 model_id=body.get("model_id"),
                 reference_screens=body.get("reference_screens") or [],
                 dry_run=bool(body.get("dry_run")),
+                subject=subject,
             )
             if res.get("ok"):
                 res["thumb_url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/interface-shots/{res['screen_key']}?thumb=1&t={int(time.time())}"
@@ -1365,3 +1372,248 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(e)}, status_code=404 if isinstance(e, LookupError) else 422)
         except Exception as e:
             return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/generative-models")
+    async def workflow_studio_plan_generative_models(workspace_id: int):
+        """Generative-board node models: the image catalog plus Kie.ai / Pixazo video and LLM models, with cost data."""
+        from distr.core.planning.gen_models import list_generative_models
+
+        return JSONResponse({"models": await asyncio.to_thread(list_generative_models)})
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/generative-run")
+    async def workflow_studio_plan_generative_run(workspace_id: int, payload: dict):
+        """Run (or price with dry_run=true) one generative-board video or LLM node."""
+        from distr.core.planning.gen_models import run_generative_node
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+
+        def _run():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise ValueError("Workspace has no project folder configured.")
+            body = payload or {}
+            res = run_generative_node(
+                _planning_dir(folder, root_path),
+                screen_key=str(body.get("screen_key") or ""),
+                model_id=str(body.get("model_id") or ""),
+                prompt=str(body.get("prompt") or ""),
+                reference_screens=body.get("reference_screens") or [],
+                dry_run=bool(body.get("dry_run")),
+            )
+            # A finished LLM node output is also stored as one assistant turn in the plan chat, labelled board › node.
+            if res.get("ok") and res.get("kind") == "llm" and str(res.get("text") or "").strip():
+                from distr.core.planning.conversation import append_assistant_turn
+
+                label = " › ".join(x for x in (str(body.get("board_title") or "").strip(), str(body.get("node_title") or "").strip()) if x) or "LLM node"
+                chat_id = body.get("chat_id")
+                try:
+                    res["chat_id"] = append_assistant_turn(workspace_id, f"{label}\n\n{str(res['text']).strip()}",
+                                                           chat_id=int(chat_id) if chat_id not in (None, "") else None)
+                    res["chat_saved"] = True
+                except Exception:
+                    res["chat_saved"] = False
+            return res
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_run))
+        except (LookupError, ValueError) as e:
+            return JSONResponse({"detail": str(e)}, status_code=404 if isinstance(e, LookupError) else 422)
+        except Exception as e:
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/production-stages")
+    async def workflow_studio_plan_production_stages(workspace_id: int):
+        """Video production Kanban: the stored stage of each storyboard shot card in this plan."""
+        from distr.core.kanban.production_stages import list_stages
+
+        try:
+            return JSONResponse({"stages": await asyncio.to_thread(list_stages, workspace_id)})
+        except Exception as e:
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.put("/workflows/studio/plan-workspaces/{workspace_id}/production-stages")
+    async def workflow_studio_plan_production_stage_set(workspace_id: int, payload: dict):
+        """Move one shot card to a production stage (concept, script, storyboard, generate, review, approved)."""
+        from distr.core.kanban.production_stages import set_stage
+
+        body = payload or {}
+        try:
+            return JSONResponse(await asyncio.to_thread(set_stage, workspace_id, body.get("board_id"), body.get("shot_key"), body.get("stage")))
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=422)
+        except Exception as e:
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/generative-video/{screen_key}")
+    async def workflow_studio_plan_generative_video(workspace_id: int, screen_key: str):
+        """The .mp4 a generative-board video node produced."""
+        from distr.core.planning.gen_models import video_path
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+
+        def _find():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder configured.")
+            target = video_path(_planning_dir(folder, root_path), screen_key)
+            if not target.is_file():
+                raise LookupError("No video for that node yet.")
+            return target
+
+        try:
+            target = await asyncio.to_thread(_find)
+        except (LookupError, ValueError) as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        return FileResponse(target, media_type="video/mp4", content_disposition_type="inline",
+                            headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+
+    def _film_bible_dir(workspace_id: int):
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        folder, root_path = _workspace_dirs(workspace_id)
+        if not folder:
+            raise ValueError("Workspace has no project folder configured.")
+        planning_dir = _planning_dir(folder, root_path)
+        if load_plan_setup(planning_dir).get("plan_type") != "video":
+            raise LookupError("The film bible is only available for video production plans.")
+        return planning_dir
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/film-bible")
+    async def workflow_studio_plan_film_bible_get(workspace_id: int):
+        """Video plan film bible (.planning/film-bible.md). Unsaved bibles return the seeded headings; nothing is written."""
+        from distr.core.planning.film_bible import read_film_bible
+
+        try:
+            return JSONResponse(await asyncio.to_thread(lambda: read_film_bible(_film_bible_dir(workspace_id))))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=422)
+
+    @router.put("/workflows/studio/plan-workspaces/{workspace_id}/film-bible")
+    async def workflow_studio_plan_film_bible_put(workspace_id: int, payload: dict):
+        """Save the film bible file and keep a dated history copy under .planning/history/film-bible/."""
+        from distr.core.planning.film_bible import FilmBibleConflict, save_film_bible
+
+        body = payload or {}
+        try:
+            result = await asyncio.to_thread(
+                lambda: save_film_bible(_film_bible_dir(workspace_id), body.get("content"), body.get("expected_hash"))
+            )
+            return JSONResponse(result)
+        except FilmBibleConflict as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=422)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/film-bible/history")
+    async def workflow_studio_plan_film_bible_history(workspace_id: int):
+        """Saved versions of the film bible, newest first."""
+        from distr.core.planning.film_bible import list_film_bible_history
+
+        try:
+            items = await asyncio.to_thread(lambda: list_film_bible_history(_film_bible_dir(workspace_id)))
+            return JSONResponse({"items": items})
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=422)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/export-mp4")
+    async def workflow_studio_plan_export_mp4(workspace_id: int, payload: dict):
+        """Render the storyboard timeline to an H.264 MP4 using local FFmpeg."""
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.timeline_export import export_storyboard_mp4
+
+        def _run():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise ValueError("Workspace has no project folder configured.")
+            body = payload or {}
+            res = export_storyboard_mp4(
+                _planning_dir(folder, root_path),
+                clips=list(body.get("clips") or []),
+                board_name=str(body.get("board_name") or "storyboard"),
+                audio_asset_id=body.get("audio_asset_id"),
+            )
+            res["download_url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/exports/{res['filename']}"
+            return res
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_run))
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=422)
+        except Exception as e:
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/exports/{filename}")
+    async def workflow_studio_plan_export_download(workspace_id: int, filename: str):
+        """Download a previously exported storyboard MP4."""
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.timeline_export import resolve_export_file
+
+        def _find():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder configured.")
+            return resolve_export_file(_planning_dir(folder, root_path), filename)
+
+        try:
+            target = await asyncio.to_thread(_find)
+        except (LookupError, ValueError) as e:
+            return JSONResponse({"detail": str(e)}, status_code=404 if isinstance(e, LookupError) else 422)
+        return FileResponse(
+            target,
+            media_type="video/mp4",
+            filename=target.name,
+            headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/media-files")
+    async def workflow_studio_plan_media_files(workspace_id: int):
+        """List audio/video media files inside the project's media/ folder for timeline auto-discovery."""
+        from distr.core.planning.iface_shots import _workspace_dirs
+
+        audio_exts = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
+
+        def _scan():
+            folder, _ = _workspace_dirs(workspace_id)
+            if not folder:
+                return []
+            media_dir = Path(folder) / "media"
+            if not media_dir.is_dir():
+                return []
+            items = []
+            for p in sorted(media_dir.iterdir()):
+                if not p.is_file():
+                    continue
+                ext = p.suffix.lower()
+                if ext in audio_exts:
+                    items.append({
+                        "name": p.name,
+                        "kind": "audio",
+                        "url": f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/{p.name}",
+                    })
+            return items
+
+        return JSONResponse({"items": await asyncio.to_thread(_scan)})
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/media-files/{filename}")
+    async def workflow_studio_plan_media_file_get(workspace_id: int, filename: str):
+        """Stream an audio file from the project's media/ folder."""
+        import mimetypes
+        from distr.core.planning.iface_shots import _workspace_dirs
+
+        if not filename or "/" in filename or "\\" in filename or ".." in filename:
+            return JSONResponse({"detail": "Invalid filename."}, status_code=422)
+        folder, _ = _workspace_dirs(workspace_id)
+        if not folder:
+            return JSONResponse({"detail": "Workspace has no project folder."}, status_code=404)
+        media_root = (Path(folder) / "media").resolve()
+        target = (media_root / filename).resolve()
+        if media_root not in target.parents or not target.is_file():
+            return JSONResponse({"detail": "Media file not found."}, status_code=404)
+        mime, _ = mimetypes.guess_type(str(target))
+        return FileResponse(target, media_type=mime or "application/octet-stream")

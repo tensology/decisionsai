@@ -54,7 +54,8 @@ export const VIEW_ICONS = {
 
 export function boardViewOptions(current, threadId, options = {}) {
     const canOpenTerminals = options.canOpenTerminals !== false;
-    return [
+    const isVideoBoard = Boolean(options.isVideoBoard);
+    const items = [
         { view: 'kanban', label: 'Kanban', active: current === 'kanban', disabled: false, title: 'Kanban' },
         { view: 'plan', label: 'Plan', active: current === 'plan', disabled: false, title: 'Planning' },
         { view: 'thread', label: 'Last thread', active: current === 'thread', disabled: !threadId,
@@ -62,6 +63,10 @@ export function boardViewOptions(current, threadId, options = {}) {
         { view: 'terminals', label: 'Terminals', active: current === 'terminals', disabled: !canOpenTerminals,
           title: canOpenTerminals ? 'Terminal' : 'Add a project folder to this board first' },
     ];
+    if (isVideoBoard) {
+        return items.filter((item) => item.view !== 'terminals' && !item.disabled);
+    }
+    return items;
 }
 
 // aria-disabled (not disabled) so the tooltip still shows on hover.

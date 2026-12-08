@@ -284,7 +284,7 @@ def release_ticket_dispatch(db, ticket_id, dispatch_owner) -> None:
         db.commit()
 
 
-def _retryable_direct_owner(db, ticket, chat_id, project_id=None, replacement_owner=None):
+def _retryable_direct_owner(db, ticket, chat_id, project_id=None, replacement_owner=None, *, allow_completed_followup=False):
     from distr.core.db.kanban import ProjectExecutionSession
 
     owner = (_request_notes(ticket).get("dispatch") or {}).get("owner")
@@ -298,6 +298,8 @@ def _retryable_direct_owner(db, ticket, chat_id, project_id=None, replacement_ow
     except (TypeError, ValueError):
         inputs = {}
     retryable_status = bool(failed and failed.status == "failed")
+    if failed and failed.status == "completed" and allow_completed_followup:
+        retryable_status = True
     if failed and failed.status == "blocked" and failed.error == (
         "Required verification has not passed. Inspect the recorded checks and rerun them."
     ):
@@ -325,10 +327,12 @@ def _retryable_direct_owner(db, ticket, chat_id, project_id=None, replacement_ow
     return owner
 
 
-def authorize_direct_ticket_retry(db, ticket_id: int, chat_id: int, project_id: int) -> str:
-    """Identify the failed claim to replace when the authorized turn starts."""
+def authorize_direct_ticket_retry(db, ticket_id: int, chat_id: int, project_id: int, *, allow_completed_followup: bool = False) -> str:
+    """Identify the failed or completed claim to replace when the authorized turn starts."""
     ticket = db.get(KanbanTicket, ticket_id)
-    owner = _retryable_direct_owner(db, ticket, chat_id, project_id) if ticket else None
+    owner = _retryable_direct_owner(
+        db, ticket, chat_id, project_id, allow_completed_followup=allow_completed_followup
+    ) if ticket else None
     if not owner:
         raise ValueError("Retry requires the latest failed execution or a verified run missing the new QA contract from this ticket's Development thread.")
     error = ticket_execution_precondition_error(db, ticket_id, dispatch_owner=owner, failed_retry=True)
@@ -347,7 +351,9 @@ def _turn_authorizes_retry(db, ticket, chat_id, turn_id, replacement_owner):
         expected = json.loads(turn.params or "{}").get("development_turn", {}).get("retry_dispatch_owner")
     except (ValueError, TypeError, AttributeError):
         return False
-    return bool(expected and expected == _retryable_direct_owner(db, ticket, chat_id, replacement_owner=replacement_owner))
+    return bool(expected and expected == _retryable_direct_owner(
+        db, ticket, chat_id, replacement_owner=replacement_owner, allow_completed_followup=True
+    ))
 
 
 def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_owner=None,

@@ -23,9 +23,12 @@ from pydantic import BaseModel, Field
 
 _APPROVAL_PHRASES = {
     "approved", "approve", "confirm", "confirmed",
-    "send", "send it", "send now", "go ahead", "go for it",
-    "yes", "yeah", "yep", "yes send", "yes send it", "yeah send it",
-    "yes do it", "yeah do it", "do it", "yes please", "sure send", "sure send it",
+    "send", "send it", "send that", "send now", "send it now", "send the reply", "send the message",
+    "go ahead", "go ahead and send", "go ahead send it", "go for it",
+    "ok", "okay", "ok send", "okay send", "ok send it", "okay send it",
+    "yes", "yeah", "yep", "sure", "yes send", "yes send it", "yes send it please",
+    "yes please send", "yeah send it", "yes do it", "yeah do it", "do it",
+    "yes please", "sure send", "sure send it",
 }
 
 
@@ -112,7 +115,8 @@ def _resolve_contact(query: str, jid_phone: str = "") -> tuple[str, str, str]:
 
     with get_session() as session:
         if jid_phone.strip():
-            phone = jid_phone.strip().split("@", 1)[0]
+            raw_phone = jid_phone.strip().split("@", 1)[0]
+            phone = re.sub(r"[^0-9]", "", raw_phone) or raw_phone
             row = (
                 session.query(WhatsAppMessage)
                 .filter(WhatsAppMessage.jid_phone == phone)
@@ -275,7 +279,7 @@ class WhatsAppToolkitTool(BaseTool):
                 analyses.append({"message": row, "analysis": result})
             return json.dumps({"action": "analyze_media", "items": analyses}, ensure_ascii=False, indent=2, default=str)
 
-        if action_name in {"draft", "prepare_draft", "write_reply"}:
+        if action_name in {"draft", "prepare_draft", "write_reply", "reply"}:
             phone, jid, contact = _resolve_contact(query, jid_phone)
             if not phone:
                 return "I could not resolve a WhatsApp contact. Provide the contact name or phone number."

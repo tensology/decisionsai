@@ -103,11 +103,32 @@ def start_next_followup(chat_id: int, command_id: int, revision: str, *, after_c
             raise ValueError("This follow-up needs a new thread. It remains queued for review.")
         return {"command_id": command_id, **run_submission(command_id, new_thread=True, revision=revision)}
     metadata = submission_metadata(chat_id, metadata)
+    retry_dispatch_owner = None
+    try:
+        from distr.core.db.workflow import DevelopmentWorkItem
+        from distr.core.work_intake.service import authorize_direct_ticket_retry
+
+        with control.get_session() as db:
+            root = db.get(Chat, int(chat_id))
+            work_item = db.query(DevelopmentWorkItem).filter(DevelopmentWorkItem.chat_id == int(chat_id)).first()
+            ticket_id = (
+                int(work_item.local_ticket_id)
+                if work_item and work_item.local_ticket_id
+                else (int(development["ticket_id"]) if development.get("ticket_id") is not None else None)
+            )
+            project_id = int(root.project_id) if root and root.project_id is not None else None
+            if ticket_id is not None and project_id is not None:
+                retry_dispatch_owner = authorize_direct_ticket_retry(
+                    db, ticket_id, int(chat_id), project_id, allow_completed_followup=True
+                )
+    except ValueError:
+        retry_dispatch_owner = None
     execution = harness.dispatch_development_prompt(
         chat_id, content, save_prompt=True, attachments=metadata["attachments"],
         skill_ids=metadata.get("skill_ids") or [], use_playwright=bool(metadata.get("composer", {}).get("use_playwright")),
         queued_followup={"next_followup": True, "command_id": command_id, "modified_at": revision,
                          **({"after_completion": after_completion} if after_completion is not None else {})},
+        retry_dispatch_owner=retry_dispatch_owner,
     )
     receipt = {"chat_id": chat_id, "command_id": command_id, "turn_id": execution.get("turn_id")}
     with control.get_session() as db:

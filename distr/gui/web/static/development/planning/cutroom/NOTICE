@@ -1,0 +1,20 @@
+Cut Room timeline parts used by the DecisionsAI storyboard timeline.
+
+Upstream: https://github.com/MartinDelophy/ai-video-editor (copied into
+~/development/TENSOLOGY/CUTROOM/frontend, commit c5e95ae).
+License: MIT (see LICENSE). Copyright (c) 2026 MartinDelophy.
+The MIT license requires that copyright notice to stay with the code.
+
+Copied here (plain ES modules, no build step, no React):
+- timeline.js        from src/lib/timeline.js        (segment timing, formatTime/formatClock)
+- timelineScale.js   from src/lib/timelineScale.js   (zoom model, ruler ticks, 30 fps frame rate)
+- timelineSnap.js    from src/lib/timelineSnap.js    (snap points, closest-edge snap, snap guides)
+- timelineMarkers.js from src/lib/timelineMarkers.js (beat/cue marker normalization)
+- editor-config.js   the eight plain constants those modules import from src/config/editor.js
+
+Not copied: the React app and Timeline.jsx UI, OpenCV, MediaPipe, ONNX
+Runtime / ort wasm, face-swap weights (MobileFaceSwap, ArcFace, SCRFD),
+ffmpeg/libav, TTS, and every model asset in MODEL_LICENSES.md.
+Nothing here comes from Lepton.
+
+The view that draws the timeline (../shot-timeline.js) is DecisionsAI code.

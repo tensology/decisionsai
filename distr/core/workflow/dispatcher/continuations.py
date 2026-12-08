@@ -1115,6 +1115,28 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                         + "; the run stopped without sign-off."
                     )
                 run.run_data = json.dumps(run_data)
+        if status == "completed":
+            from distr.core.receipts import finalize_run_status
+
+            step_contract = run_data.get("step_contract") if isinstance(run_data.get("step_contract"), dict) else {}
+            worker_output = str(run_data.get("worker_output") or run_data.get("last_summary") or "")
+            inline_receipts = run_data.get("receipts") if isinstance(run_data.get("receipts"), list) else None
+            gate = finalize_run_status(
+                status,
+                receipts=inline_receipts,
+                run_id=run_id,
+                execution_session_id=int(execution_session_id) if str(execution_session_id or "").isdigit() else None,
+                step_contract=step_contract,
+                worker_output=worker_output,
+                warning=run_data.get("terminal_warning"),
+                db=db,
+            )
+            status = gate["status"]
+            if gate.get("check") is not None:
+                run_data["receipt_verification"] = gate["check"]
+            if gate.get("warning"):
+                run_data["terminal_warning"] = gate["warning"]
+            run.run_data = json.dumps(run_data)
         if packet:
             packet = _d()._finalize_result_packet_for_terminal_run(
                 packet,

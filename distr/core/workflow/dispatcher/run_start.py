@@ -418,6 +418,19 @@ def start_workflow_run(
             orphaned_run.status = "cancelled"
             orphaned_run.completed_at = _d().utc_now_naive()
 
+        from distr.core.receipts import build_step_contract
+
+        if not isinstance(normalized_metadata.get("step_contract"), dict):
+            normalized_metadata["step_contract"] = build_step_contract(
+                explicit=normalized_metadata.get("step_contract"),
+                requires_file_change=bool(normalized_metadata.get("requires_file_change")),
+                requires_commit=bool(normalized_metadata.get("requires_commit")),
+                requires_push=bool(normalized_metadata.get("requires_push")),
+                required_checks=normalized_metadata.get("required_checks"),
+                allowed_paths=normalized_metadata.get("allowed_paths"),
+                max_retries=int(normalized_metadata.get("max_retries", 1) or 1),
+            )
+
         run = AutoWorkflowRun(
             workflow_id=workflow_id,
             chat_id=(

@@ -176,6 +176,26 @@ def _run_source_label(source_type: Optional[str], ticket: Optional[KanbanTicket]
     return "Manual"
 
 
+def _load_run_action_receipts(run_id: Optional[int], execution_session_id: Any, db) -> List[Dict[str, Any]]:
+    try:
+        from distr.core.receipts import get_run_receipts
+
+        sess_id = int(execution_session_id) if str(execution_session_id or "").isdigit() else None
+        return get_run_receipts(run_id=run_id, execution_session_id=sess_id, db=db)
+    except Exception:
+        return []
+
+
+def _format_run_receipt_footer(run_id: Optional[int], execution_session_id: Any, db) -> str:
+    try:
+        from distr.core.receipts import get_run_receipt_footer
+
+        sess_id = int(execution_session_id) if str(execution_session_id or "").isdigit() else None
+        return get_run_receipt_footer(run_id=run_id, execution_session_id=sess_id, db=db)
+    except Exception:
+        return ""
+
+
 def _enrich_run_record(db, run: AutoWorkflowRun, run_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     run_data = run_data if isinstance(run_data, dict) else (_safe_json_loads(run.run_data) or {})
     ticket = db.query(KanbanTicket).filter(KanbanTicket.id == run.ticket_id).first() if run.ticket_id else None
@@ -217,6 +237,9 @@ def _enrich_run_record(db, run: AutoWorkflowRun, run_data: Optional[Dict[str, An
         "source_url": getattr(ticket, "source_url", None) if ticket else None,
         "execution_route": run_data.get("execution_route") or {},
         "route_receipt": run_data.get("route_receipt") or {},
+        "receipt_verification": run_data.get("receipt_verification") or {},
+        "action_receipts": _load_run_action_receipts(run.id, run_data.get("execution_session_id"), db),
+        "receipt_footer": _format_run_receipt_footer(run.id, run_data.get("execution_session_id"), db),
         "pending_route_approval": run_data.get("pending_route_approval") or {},
         # Who approved the current provider swap (empty when none was swapped).
         "route_approved_by": ((run_data.get("execution_route") or {}).get("approved_by") or ""),
@@ -2651,16 +2674,36 @@ def complete_step(step_id: int, result_text: str, passed: bool, _from_continue: 
             next_step = db.query(AutoWorkflowStep).filter(AutoWorkflowStep.id == goto).first()
 
         if not next_step:
-            run.status = "completed"
+            from distr.core.receipts import finalize_run_status
+
+            try:
+                rd = json.loads(run.run_data or "{}") or {}
+            except Exception:
+                rd = {}
+            gate = finalize_run_status(
+                "completed",
+                run_id=run.id,
+                step_contract=rd.get("step_contract") if isinstance(rd.get("step_contract"), dict) else {},
+                worker_output=str(result_text or rd.get("worker_output") or rd.get("last_summary") or ""),
+                warning=rd.get("terminal_warning"),
+                db=db,
+            )
+            final_status = gate["status"]
+            if gate.get("check") is not None:
+                rd["receipt_verification"] = gate["check"]
+            if gate.get("warning"):
+                rd["terminal_warning"] = gate["warning"]
+            run.run_data = json.dumps(rd)
+            run.status = final_status
             run.completed_at = utc_now_naive()
             run_id = run.id
             workflow_id = run.workflow_id
             db.commit()
             try:
-                _finalize_terminal_run(run_id, workflow_id, "completed")
+                _finalize_terminal_run(run_id, workflow_id, final_status)
             except Exception:
                 logger.debug("complete_step finalize failed", exc_info=True)
-            return {"done": True, "status": "completed", "run_id": run_id}
+            return {"done": True, "status": final_status, "run_id": run_id}
 
         run.current_step_id = next_step.id
         run_id = run.id

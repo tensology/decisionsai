@@ -271,7 +271,6 @@ def save_general_settings(data) -> None:
         "openai_tts_instructions",
         "elevenlabs_tts_model",
         "coqui_voice",
-        "qwen3_voice",
         "f5tts_voice",
         "voxcpm_voice",
         "pixazo_voice",

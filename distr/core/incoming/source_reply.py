@@ -838,8 +838,15 @@ def send_reply(target, text, key, *, before_send=None, telegram_attempt=None):
         result = send_message_via_relay(jid=target['jid'], text=text, **send_options)
         if result.get('dry_run') is True:
             raise ReplyPreflightError('Nothing was sent. WhatsApp dry-run mode is on. Turn it off before approving again.')
+        if result.get('success') is not True and (
+            result.get('status_code') == 503
+            or 'not connected' in str(result.get('error') or '').lower()
+        ):
+            raise ReplyPreflightError(
+                f"Nothing was sent. {result.get('error') or 'WhatsApp relay is not connected.'}"
+            )
         if result.get('success') is not True or result.get('dry_run'):
-            raise RuntimeError('WhatsApp did not confirm the send.')
+            raise RuntimeError(result.get('error') or 'WhatsApp did not confirm the send.')
         return result
     if target['channel'] == 'telegram':
         # Same channel only: the linked group the request came from. Refusals are checked
@@ -1092,7 +1099,13 @@ def act_on_draft(chat_id, draft_id, action, text='', *, sender=None):
         else:
             _finish_send(draft_id, 'draft')
         raise
-    except Exception:
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Source reply send unconfirmed for chat=%s draft=%s channel=%s: %s",
+            chat_id, draft_id, (draft.get('target') or {}).get('channel'), exc, exc_info=True,
+        )
         _finish_send(draft_id, 'unconfirmed')
         raise RuntimeError('Send was not confirmed. Check the source before sending again; your text is retained.') from None
     _finish_send(draft_id, 'sent')

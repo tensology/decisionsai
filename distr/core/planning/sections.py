@@ -95,8 +95,7 @@ def plan_sections(project_id: Optional[int], *, workspace_id: Optional[int] = No
             workspaces = workspaces.filter(PlanWorkspace.id == (_id(workspace_id) or -1))
         rows = (
             db.query(PlanItem.id, PlanItem.item_type, PlanItem.title, PlanItem.status,
-                     func.substr(PlanItem.content, 1, ITEM_READ_CHARS).label("content"),
-                     func.length(PlanItem.content).label("content_chars"), PlanItem.modified_at)
+                     PlanItem.file_path, PlanItem.content.label("stored"), PlanItem.modified_at)
             .filter(PlanItem.workspace_id.in_(workspaces.scalar_subquery()),
                     PlanItem.status != "archived",
                     PlanItem.item_type.notin_(_RETIRED_TYPES),
@@ -105,18 +104,20 @@ def plan_sections(project_id: Optional[int], *, workspace_id: Optional[int] = No
             .all()
         )
     buckets: dict[str, list[dict[str, Any]]] = {key: [] for key in SECTION_ORDER}
+    from distr.core.planning.files import item_text
     for row in rows:
         section = _section_of(str(row.item_type or ""))
         if not section:
             continue
-        content = str(row.content or "")
+        full_text = item_text(row.file_path, row.stored)
+        content = full_text[:ITEM_READ_CHARS]
         buckets[section].append({
             "id": row.id,
             "type": str(row.item_type),
             "title": " ".join(str(row.title or row.item_type).split())[:120],
             "status": str(row.status or ""),
             "content": content,
-            "content_chars": int(row.content_chars or 0),
+            "content_chars": len(full_text),
             "is_starter": _is_starter(str(row.item_type), content),
         })
     for section, items in buckets.items():

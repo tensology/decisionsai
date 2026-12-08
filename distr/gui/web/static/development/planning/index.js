@@ -1,4 +1,4 @@
-import { createPlanConversation } from './conversation.js?v=20261207-frame-regen';
+import { createPlanConversation } from './conversation.js?v=20261208-new-board';
 import { scanHint, watchPlanScan } from './scan-watch.js?v=20261112-scan-refresh';
 import { createLoadGuard, isAbort } from './load-guard.js?v=20261102-verify';
 
@@ -152,12 +152,13 @@ export function createPlanning(host, root = document.getElementById('plan-root')
             return false;
         }
         const startNewPlan = Boolean(options.startNewPlan);
+        const openOpts = { settingsMode: Boolean(options.settingsMode), board };
         // Reopening a board plan shows the cached plan at once and refreshes it in the
         // background; only the first open waits on the (project-scanning) POST.
         const load = loads.begin();
         const previous = state.details.get(board.key);
         const cached = !startNewPlan && Number(previous?.project_id) === Number(project.id) ? previous : null;
-        if (cached) conversation.open(cached);
+        if (cached) conversation.open(cached, openOpts);
         else root.innerHTML = '<div class="plan-loading" role="status" aria-label="Loading plan"><span></span><span></span><span></span></div>';
         try {
             const detail = await api('/workflows/studio/plan-workspaces', {
@@ -174,7 +175,7 @@ export function createPlanning(host, root = document.getElementById('plan-root')
             if (navigation !== state.navigation || !load.isCurrent()) return false;
             state.details.set(board.key, detail);
             if (cached) conversation.refreshWorkspace(detail);
-            else conversation.open(detail);
+            else conversation.open(detail, openOpts);
             conversation.setScanHint(scanHint(detail.scan));
             if (detail.scan?.state === 'scanning') {
                 watchPlanScan({

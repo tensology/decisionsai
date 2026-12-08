@@ -27,6 +27,7 @@ from distr.core.integrations.whatsapp import RELAY_MEDIA_CHUNK_BYTES
 from distr.core.integrations.whatsapp.paths import (
     media_path_for_database,
     resolve_whatsapp_media_disk_path,
+    whatsapp_media_referenced_by_other_rows,
 )
 from distr.core.integrations.whatsapp.relay_client import whatsapp_send_dry_run_enabled
 from distr.core.kanban.ticket_policy import infer_ticket_complexity
@@ -637,7 +638,11 @@ def register_whatsapp_routes(router, relay_auth_headers, load_or_create_device_i
             if not msg:
                 raise HTTPException(404, "Message not found")
             disk_path = resolve_whatsapp_media_disk_path(msg.media_local_path or "")
-            if disk_path and os.path.exists(disk_path):
+            if (
+                disk_path
+                and os.path.exists(disk_path)
+                and not whatsapp_media_referenced_by_other_rows(s, msg.media_local_path or "", [msg.id])
+            ):
                 try:
                     os.remove(disk_path)
                 except Exception:
@@ -650,9 +655,14 @@ def register_whatsapp_routes(router, relay_auth_headers, load_or_create_device_i
         """Delete all messages from a WhatsApp chat (by phone number)."""
         with get_session() as s:
             msgs = s.query(WhatsAppMessage).filter(WhatsAppMessage.jid_phone == jid_phone).all()
+            removed_ids = [msg.id for msg in msgs]
             for msg in msgs:
                 disk_path = resolve_whatsapp_media_disk_path(msg.media_local_path or "")
-                if disk_path and os.path.exists(disk_path):
+                if (
+                    disk_path
+                    and os.path.exists(disk_path)
+                    and not whatsapp_media_referenced_by_other_rows(s, msg.media_local_path or "", removed_ids)
+                ):
                     try:
                         os.remove(disk_path)
                     except Exception:
@@ -670,9 +680,14 @@ def register_whatsapp_routes(router, relay_auth_headers, load_or_create_device_i
         with get_session() as s:
             msgs = s.query(WhatsAppMessage).all()
             chat_ids = {m.jid_phone for m in msgs if m.jid_phone}
+            removed_ids = [msg.id for msg in msgs]
             for msg in msgs:
                 disk_path = resolve_whatsapp_media_disk_path(msg.media_local_path or "")
-                if disk_path and os.path.exists(disk_path):
+                if (
+                    disk_path
+                    and os.path.exists(disk_path)
+                    and not whatsapp_media_referenced_by_other_rows(s, msg.media_local_path or "", removed_ids)
+                ):
                     try:
                         os.remove(disk_path)
                     except Exception:

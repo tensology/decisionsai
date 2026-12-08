@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import logging
+import os
+import time
 from typing import Any
 
 from distr.core.db import Base, engine, get_session
@@ -60,6 +62,25 @@ def ensure_project_execution_tables() -> None:
     ])
 
 
+class _LeaseBusyError(ValueError):
+    """Raised internally when another mutating execution holds the workspace write lease."""
+
+
+def _automation_lease_wait_seconds(origin: str, input_packet: dict[str, Any], wait_for_lease_seconds: float | None) -> float:
+    if wait_for_lease_seconds is not None:
+        return max(0.0, float(wait_for_lease_seconds))
+    is_automation = (
+        str(origin or "").strip().lower() == "automation"
+        or bool((input_packet or {}).get("automation_id"))
+    )
+    if not is_automation:
+        return 0.0
+    try:
+        return max(0.0, float(os.environ.get("DECISIONS_AUTOMATION_LEASE_WAIT_SECONDS", "300")))
+    except (TypeError, ValueError):
+        return 300.0
+
+
 def create_execution_session(
     *,
     project_id: int,
@@ -76,11 +97,68 @@ def create_execution_session(
     origin: str = "",
     input_packet: dict[str, Any] | None = None,
     local_verification: bool = False,
+    wait_for_lease_seconds: float | None = None,
+    lease_poll_seconds: float = 2.0,
 ) -> int:
     ensure_project_execution_tables()
     safe_input_packet = _redact_persisted_execution_value(input_packet or {})
     safe_input_packet.pop("canonical_launch", None)
     safe_input_packet.pop("canonical_packet", None)
+    max_wait = _automation_lease_wait_seconds(origin, safe_input_packet, wait_for_lease_seconds)
+    poll_interval = max(0.05, float(lease_poll_seconds))
+    deadline = time.monotonic() + max_wait
+    logged_wait = False
+    while True:
+        try:
+            return _create_execution_session_once(
+                project_id=project_id,
+                ticket_id=ticket_id,
+                workflow_id=workflow_id,
+                run_id=run_id,
+                step_id=step_id,
+                audit_id=audit_id,
+                route_type=route_type,
+                route_backend=route_backend,
+                selected_model=selected_model,
+                selection_reason=selection_reason,
+                complexity=complexity,
+                origin=origin,
+                safe_input_packet=dict(safe_input_packet),
+                local_verification=local_verification,
+            )
+        except _LeaseBusyError as exc:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError(str(exc)) from None
+            if not logged_wait:
+                logger.info(
+                    "Waiting up to %.1fs for workspace write lease on project %s (origin=%s): %s",
+                    max_wait,
+                    project_id,
+                    origin or "unknown",
+                    exc,
+                )
+                logged_wait = True
+            time.sleep(min(poll_interval, remaining))
+
+
+def _create_execution_session_once(
+    *,
+    project_id: int,
+    ticket_id: int | None,
+    workflow_id: int | None,
+    run_id: int | None,
+    step_id: int | None,
+    audit_id: int | None,
+    route_type: str,
+    route_backend: str,
+    selected_model: str,
+    selection_reason: str,
+    complexity: str,
+    origin: str,
+    safe_input_packet: dict[str, Any],
+    local_verification: bool,
+) -> int:
     with get_session() as session:
         from distr.core.db.projects import Project
         project = session.get(Project, int(project_id))
@@ -98,7 +176,7 @@ def create_execution_session(
                 raise ValueError("PMC execution ticket no longer exists.")
             error = require_single_execution(session, ticket, int(project_id), local_verification=local_verification)
             if error:
-                raise ValueError(error)
+                raise _LeaseBusyError(error)
         elif project and not local_verification:
             # Generalize single-writer workspace safety beyond PMC: allow parallel
             # work in distinct git worktrees or read-only runs, block competing
@@ -117,7 +195,7 @@ def create_execution_session(
                 run_id=run_id,
             )
             if lease_error:
-                raise ValueError(lease_error)
+                raise _LeaseBusyError(lease_error)
         if local_verification:
             if route_type != "local_browser_verification" or origin != "development" or not ticket_id or run_id:
                 raise ValueError("Local verification requires a standalone Development ticket.")

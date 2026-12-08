@@ -76,3 +76,46 @@ def test_saved_draft_takes_project_billable_flag_and_notifies(calendar, publishe
     assert [body["billable"] for body in calendar.writes] == [True, False]
     assert [payload["origin"] for _, payload in published[-2:]] == ["decisions", "decisions"]
     assert sync.is_local_echo(91) and sync.is_local_echo(92)
+
+
+def test_period_route_invalidates_swr_cache_on_change_and_calendar_only(monkeypatch, published):
+    from fastapi import APIRouter, FastAPI
+    from fastapi.testclient import TestClient
+    import distr.core.reports.month as month_mod
+    from distr.gui.web.routes.development.reports import register_routes
+
+    app = FastAPI()
+    router = APIRouter()
+    register_routes(router, templates=None)
+    app.include_router(router)
+    client = TestClient(app)
+
+    calls = []
+
+    def fake_get_period_report(period, project_ids, **kwargs):
+        calls.append(kwargs)
+        return {"version": len(calls), "period": {"start": period.start.isoformat(), "end": period.end.isoformat()}}
+
+    monkeypatch.setattr(month_mod, "get_period_report", fake_get_period_report)
+    monkeypatch.setattr(month_mod, "period_report_etag", lambda *a, **k: f'"etag-{len(calls)}"')
+
+    r1 = client.get("/workflows/studio/reports/period?start=2026-12-01&end=2026-12-07")
+    assert r1.status_code == 200 and r1.json()["version"] == 1
+    assert r1.headers["cache-control"] == "private, no-cache"
+
+    # Same request hits SWR cache while version is unchanged
+    r2 = client.get("/workflows/studio/reports/period?start=2026-12-01&end=2026-12-07")
+    assert r2.status_code == 200 and r2.json()["version"] == 1
+    assert r2.headers["x-reports-cache"] == "hit"
+
+    # Pushed Tensology change bumps time_entry_change_version -> cache miss
+    sync.notify_time_entry_changed(entry_id=999, event="updated", origin="tensology")
+    r3 = client.get("/workflows/studio/reports/period?start=2026-12-01&end=2026-12-07")
+    assert r3.status_code == 200 and r3.json()["version"] == 2
+    assert r3.headers["x-reports-cache"] == "miss"
+
+    # calendar_only=1 always bypasses SWR cache and returns no-store
+    r4 = client.get("/workflows/studio/reports/period?start=2026-12-01&end=2026-12-07&calendar_only=1")
+    assert r4.status_code == 200 and r4.json()["version"] == 3
+    assert r4.headers["cache-control"] == "no-store"
+    assert calls[-1]["force_refresh"] is True

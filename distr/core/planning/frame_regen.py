@@ -143,6 +143,7 @@ def compile_frame_prompt(
     end_s: float | None = None,
     note: str = "",
     board_consistency: str = "",
+    subject: str = "STORYBOARD KEYFRAME",
 ) -> str:
     parts: list[str] = []
     if shot_label or (start_s is not None and end_s is not None):
@@ -150,7 +151,7 @@ def compile_frame_prompt(
         if start_s is not None and end_s is not None:
             dur = max(0.0, float(end_s) - float(start_s))
             timing = f" ({start_s:.2f}s - {end_s:.2f}s, {dur:.2f}s duration)"
-        parts.append(f"STORYBOARD KEYFRAME: {shot_label}{timing}".strip())
+        parts.append(f"{subject}: {shot_label}{timing}".strip())
     if note and note.strip():
         parts.append(f"SHOT DIRECTION & CONTEXT:\n{note.strip()}")
     if board_consistency and board_consistency.strip():
@@ -235,15 +236,12 @@ def _generate_openai(prompt: str, *, model: str, quality: str, api_key: str, ref
 
 
 def _generate_pixazo(prompt: str, *, model: str, api_key: str, out_path: Path) -> None:
-    from distr.core.pixazo_client import PixazoClient
+    from distr.core.pixazo_client import download_url_to_bytes, pixazo_generate_media_urls
 
-    client = PixazoClient(api_key=api_key)
-    res = client.generate_image(prompt=prompt, model=model)
-    url = res.get("url") or res.get("image_url") or (res.get("urls") or [None])[0]
-    if not url:
-        raise RuntimeError(f"Pixazo returned no image URL: {res}")
-    with urllib.request.urlopen(url, timeout=60) as r:
-        out_path.write_bytes(r.read())
+    urls = pixazo_generate_media_urls(api_key, model, prompt, timeout_sec=180)
+    if not urls:
+        raise RuntimeError("Pixazo returned no image URL.")
+    out_path.write_bytes(download_url_to_bytes(urls[0]))
 
 
 def _generate_kie(prompt: str, *, model: str, api_key: str, out_path: Path) -> None:
@@ -311,6 +309,7 @@ def regenerate_frame(
     model_id: str | None = None,
     reference_screens: list[str] | None = None,
     dry_run: bool = False,
+    subject: str = "STORYBOARD KEYFRAME",
 ) -> dict[str, Any]:
     key = _safe_screen_key(screen_key)
     cfg = _load_settings()
@@ -327,6 +326,7 @@ def regenerate_frame(
         end_s=end_s,
         note=note,
         board_consistency=board_consistency,
+        subject=subject,
     )
 
     if dry_run:

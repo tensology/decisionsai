@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DecisionsAI - Living Design System Contract</title>
+  <style>
+    /* Canonical tokens mirrored from distr/gui/web/static/development/shell.css */
+    :root {
+      color-scheme: dark;
+      --studio-bg: #0d1642;
+      --studio-panel: #1b2140;
+      --studio-raised: #202852;
+      --studio-raised-2: #28315e;
+      --studio-line: rgba(255, 255, 255, 0.20);
+      --studio-line-soft: rgba(255, 255, 255, 0.10);
+      --studio-text: #ececf1;
+      --studio-muted: #a5acc5;
+      --studio-dim: #727b9a;
+      --studio-accent: #f97316;
+      --studio-accent-soft: rgba(249, 115, 22, 0.16);
+      --studio-accent-light: #fb923c;
+      --studio-green: #22c55e;
+      --studio-success-text: #4ade80;
+      --studio-amber: #f59e0b;
+      --studio-warning-text: #fbbf24;
+      --studio-red: #ef4444;
+      --studio-danger-text: #fca5a5;
+      --studio-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --studio-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --studio-radius: 12px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px;
+      background: var(--studio-bg);
+      color: var(--studio-text);
+      font-family: var(--studio-sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+    header {
+      display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+      padding-bottom: 16px; border-bottom: 1px solid var(--studio-line-soft);
+    }
+    h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+    .subtitle { margin: 4px 0 0; color: var(--studio-muted); font-size: 13px; }
+    .meta-pill {
+      font-family: var(--studio-mono); font-size: 11px; color: var(--studio-accent-light);
+      background: var(--studio-accent-soft); border: 1px solid rgba(249, 115, 22, 0.35);
+      padding: 4px 10px; border-radius: 999px; white-space: nowrap;
+    }
+    section {
+      background: var(--studio-panel); border: 1px solid var(--studio-line-soft);
+      border-radius: var(--studio-radius); padding: 20px;
+    }
+    h2 {
+      margin: 0 0 14px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--studio-muted);
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+    .swatch {
+      background: var(--studio-raised); border: 1px solid var(--studio-line-soft);
+      border-radius: 8px; overflow: hidden;
+    }
+    .swatch-color { height: 48px; border-bottom: 1px solid var(--studio-line-soft); }
+    .swatch-info { padding: 8px 10px; font-family: var(--studio-mono); font-size: 11px; }
+    .swatch-name { color: var(--studio-text); font-weight: 600; display: block; }
+    .swatch-val { color: var(--studio-dim); }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .btn {
+      font: inherit; font-weight: 600; font-size: 13px; padding: 8px 14px; border-radius: 8px;
+      border: 1px solid transparent; cursor: pointer; transition: background 0.15s ease;
+    }
+    .btn:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--studio-accent); outline-offset: 2px;
+    }
+    .btn-primary { background: var(--studio-accent); color: #0d1642; }
+    .btn-primary:hover { background: var(--studio-accent-light); }
+    .btn-secondary { background: var(--studio-raised-2); color: var(--studio-text); border-color: var(--studio-line); }
+    .btn-ghost { background: transparent; color: var(--studio-muted); border-color: var(--studio-line-soft); }
+    .btn-danger { background: rgba(239, 68, 68, 0.16); color: var(--studio-danger-text); border-color: rgba(239, 68, 68, 0.4); }
+    .badge {
+      font-family: var(--studio-mono); font-size: 11px; font-weight: 600;
+      padding: 3px 9px; border-radius: 999px; border: 1px solid transparent;
+    }
+    .badge-ok { background: rgba(34, 197, 94, 0.15); color: var(--studio-success-text); border-color: rgba(34, 197, 94, 0.35); }
+    .badge-warn { background: rgba(245, 158, 11, 0.15); color: var(--studio-warning-text); border-color: rgba(245, 158, 11, 0.35); }
+    .badge-err { background: rgba(239, 68, 68, 0.15); color: var(--studio-danger-text); border-color: rgba(239, 68, 68, 0.35); }
+    .badge-info { background: var(--studio-accent-soft); color: var(--studio-accent-light); border-color: rgba(249, 115, 22, 0.35); }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--studio-muted); }
+    input, select {
+      background: var(--studio-bg); color: var(--studio-text); border: 1px solid var(--studio-line);
+      border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 13px;
+    }
+    .card-demo {
+      background: var(--studio-raised); border: 1px solid var(--studio-line-soft);
+      border-radius: 10px; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .rule-list { margin: 0; padding-left: 18px; color: var(--studio-muted); }
+    .rule-list li { margin-bottom: 6px; }
+    code { font-family: var(--studio-mono); font-size: 12px; color: var(--studio-accent-light); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>DecisionsAI Living Design System Contract</h1>
+        <p class="subtitle">Canonical component &amp; token reference mirrored from <code>distr/gui/web/static/development/shell.css</code>. Inspect before creating new UI.</p>
+      </div>
+      <span class="meta-pill">Source of Truth: shell.css + ui-ux-system</span>
+    </header>
+
+    <section>
+      <h2>1. Surface &amp; Brand Color Tokens</h2>
+      <div class="grid">
+        <div class="swatch"><div class="swatch-color" style="background:#0d1642"></div><div class="swatch-info"><span class="swatch-name">--studio-bg</span><span class="swatch-val">#0d1642</span></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#1b2140"></div><div class="swatch-info"><span class="swatch-name">--studio-panel</span><span class="swatch-val">#1b2140</span></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#202852"></div><div class="swatch-info"><span class="swatch-name">--studio-raised</span><span class="swatch-val">#202852</span></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#28315e"></div><div class="swatch-info"><span class="swatch-name">--studio-raised-2</span><span class="swatch-val">#28315e</span></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#f97316"></div><div class="swatch-info"><span class="swatch-name">--studio-accent</span><span class="swatch-val">#f97316</span></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#22c55e"></div><div class="swatch-info"><span class="swatch-name">--studio-green</span><span class="swatch-val">#22c55e</span></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#f59e0b"></div><div class="swatch-info"><span class="swatch-name">--studio-amber</span><span class="swatch-val">#f59e0b</span></div></div>
+        <div class="swatch"><div class="swatch-color" style="background:#ef4444"></div><div class="swatch-info"><span class="swatch-name">--studio-red</span><span class="swatch-val">#ef4444</span></div></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. Buttons &amp; Status Badges</h2>
+      <div class="row" style="margin-bottom: 14px;">
+        <button class="btn btn-primary">Primary Action</button>
+        <button class="btn btn-secondary">Secondary Action</button>
+        <button class="btn btn-ghost">Ghost / Quiet</button>
+        <button class="btn btn-danger">Destructive</button>
+      </div>
+      <div class="row">
+        <span class="badge badge-ok">VERIFIED</span>
+        <span class="badge badge-warn">NEEDS REVIEW</span>
+        <span class="badge badge-err">BLOCKED</span>
+        <span class="badge badge-info">IN PROGRESS</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>3. Inputs &amp; Surface Card</h2>
+      <div class="form-grid" style="margin-bottom: 14px;">
+        <label>Task Title <input type="text" value="Wire agent-browser accessibility-tree skill" /></label>
+        <label>Model Route <select><option>Local: Muse Glimmer</option><option>Hosted Escalation</option></select></label>
+      </div>
+      <div class="card-demo">
+        <div>
+          <strong style="display:block;">Raised Surface Card (--studio-raised)</strong>
+          <span style="color:var(--studio-muted); font-size:12px;">Use 1px --studio-line-soft borders, 10-12px radius, and focus-visible 2px --studio-accent outlines.</span>
+        </div>
+        <span class="badge badge-ok">ACTIVE</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>4. Agent UI Contract Rules</h2>
+      <ul class="rule-list">
+        <li>Reuse existing <code>--studio-*</code> tokens from <code>shell.css</code>; never hardcode one-off hex colors.</li>
+        <li>Keep spatial density crisp and operational (follow <code>ui-ux-system</code>; no marketing hero bloat in app views).</li>
+        <li>Every interactive control must preserve <code>:focus-visible</code> keyboard outlines and readable contrast.</li>
+        <li>When introducing a reusable UI pattern, add it to this file so future agents inherit it cleanly.</li>
+      </ul>
+    </section>
+  </div>
+</body>
+</html>

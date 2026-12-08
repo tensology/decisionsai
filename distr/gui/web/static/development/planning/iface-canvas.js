@@ -1,27 +1,36 @@
 // Planning board. The host supplies the graph and persists edits and viewport state.
-import { SHAPE_KIND, layoutIface, NODE } from './iface-model.js?v=20261206-sitemap-stencils';
-import { shapeGlyph } from './flow-nodes.js?v=20261103-ifaces3';
+import { SHAPE_KIND, layoutIface, storyboardOrder, NODE } from './iface-model.js?v=20261207-shot-cards3';
+import { shapeGlyph } from './flow-nodes.js?v=20261208-slice3c';
 import { esc, availableBottom } from './canvas-chrome.js?v=20261103-ifaces3';
 
 const MIN_ZOOM = 0.05, MAX_ZOOM = 2;
+const STAR_PATH = 'M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z';
 const icon = (d) => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
+// Storyboard shot cards (isStoryboard boards only) also take: onReorder(orderedKeys), onOpenShot(node),
+// focusKey. Each returns a promise; a rejection rolls the card back (the host shows the error).
 // opts: { model, aspect, view, selectedKey, pinned, canUndo, canRedo, onAddPage, onUndo, onRedo, onRebuild, onOpen(node),
 //         onSelect(node|null), onViewChange(view), onPin(nodes), panelHtml(node) -> trusted html, onPanel(panelEl, node) }
 export function createIfaceCanvas(opts) {
     const { model } = opts;
     const isStoryboard = Boolean(opts.isStoryboard) || (model.nodes.length > 0 && model.nodes.some((n) => /^\/shot\//i.test(n.route || '') || /^shot_/i.test(n.screenKey || n.key || '')));
     const itemNoun = isStoryboard ? 'shot' : 'page';
+    const isShotNode = (n) => /^\/shot\//i.test(n?.route || '') || /^shot_/i.test(n?.screenId || '') || n?.kind === 'shot';
+    // Storyboard boards lay frames out as one left-to-right strip; web sitemap boards keep the free-form map.
+    const isFrameNode = (n) => isShotNode(n) || /^shot_/i.test(n?.screenKey || '');
+    const stripMode = isStoryboard && model.nodes.some(isFrameNode);
+    const isFrame = (n) => stripMode && isFrameNode(n) && n.kind !== 'endpoint';
     const pins = { ...(opts.pinned || {}) };
-    let layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins });
+    let layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins, strip: stripMode });
     let view = opts.view || null;
     let selectedKey = opts.selectedKey && model.byKey.get(opts.selectedKey) ? opts.selectedKey : null;
     const el = document.createElement('div');
-    el.className = 'erd-editor iface-canvas';
+    el.className = `erd-editor iface-canvas${stripMode ? ' iface-strip' : ''}`;
     el.innerHTML = `<div class="erd-body">
         <div class="erd-viewport iface-viewport" tabindex="0" role="application" aria-label="${isStoryboard ? 'Storyboard' : 'Interfaces'} canvas: arrow keys pan, plus and minus zoom, Tab to the ${itemNoun}s${layout.large ? ', then use arrow keys to browse' : ''}">
             <div class="erd-stage"><svg class="erd-lines iface-lines" aria-hidden="true"></svg><div class="iface-lanes"></div><div class="erd-nodes iface-nodes" role="list" aria-label="${isStoryboard ? 'Shots' : 'Pages'}"></div></div>
         </div>
+        ${stripMode ? `<button type="button" class="iface-strip-arrow iface-strip-prev" data-strip="-1" aria-label="Scroll frames left" title="Scroll frames left" hidden>${icon('M10 3 5 8l5 5')}</button><button type="button" class="iface-strip-arrow iface-strip-next" data-strip="1" aria-label="Scroll frames right" title="Scroll frames right" hidden>${icon('M6 3l5 5-5 5')}</button>` : ''}
         <div class="erd-dock erd-dock-left iface-dock" role="toolbar" aria-label="Edit ${itemNoun}s">
             <span data-iface="finder-slot"></span>
             <button type="button" class="erd-dock-button erd-dock-wide" data-iface="add-page" aria-label="Add ${itemNoun}" title="Add ${itemNoun}">${icon('M8 3v10M3 8h10')}<span class="erd-dock-label">Add ${itemNoun}</span></button>
@@ -56,16 +65,20 @@ export function createIfaceCanvas(opts) {
     let selectedEdge = null;
 
     // ---- nodes, lanes, edges ---------------------------------------------------------
-    const isShotNode = (n) => /^\/shot\//i.test(n?.route || '') || /^shot_/i.test(n?.screenId || '') || n?.kind === 'shot';
     const allShotsInPublic = model.nodes.length > 0 && model.nodes.filter((n) => n.lane === 'public').every(isShotNode);
     lanesEl.innerHTML = layout.lanes.map((l) => {
         const laneLabel = (l.id === 'public' && allShotsInPublic) ? 'Storyboard Shots' : l.label;
         return `<section class="iface-lane" data-lane="${esc(l.id)}" style="transform: translate(${l.x}px, ${l.y - 4}px); width: ${l.w}px; height: ${l.h}px"><h3>${esc(laneLabel)} <small>${l.count}</small></h3></section>`;
     }).join('');
-    const orderedNodes = layout.large
-        ? [...model.nodes].sort((a, b) => a.y - b.y || a.x - b.x)
-        : model.nodes;
+    // Strip boards: frame order is the strip order (manual order, else board text order), never alphabetical.
+    const roving = layout.large || layout.strip;
+    const sequence = () => (layout.strip ? storyboardOrder(model.nodes)
+        : (layout.large ? [...model.nodes].sort((a, b) => a.y - b.y || a.x - b.x) : model.nodes));
+    let orderedNodes = sequence();
     const lastCardBottom = orderedNodes.reduce((bottom, node) => Math.max(bottom, node.y + node.h), 0);
+    const frameNo = (n) => orderedNodes.indexOf(n) + 1;
+    // Frame cards show only the thumbnail; the shot is announced through aria-label/title instead of visible text.
+    const frameLabel = (n) => `frame ${frameNo(n)}: ${n.label}`;
     let activeKey = selectedKey || orderedNodes[0]?.key;
     const miniStencilHtml = (n) => {
         if (isShotNode(n) && (n.shot?.thumb || n.shot?.image)) {
@@ -94,7 +107,8 @@ export function createIfaceCanvas(opts) {
     };
     nodesEl.innerHTML = orderedNodes.map((n) => {
         const part = n.lane === 'ajax' || n.kind === 'endpoint';
-        const comment = n.note && n.kind !== 'endpoint' ? `<small class="iface-note" title="${esc(n.note)}">${esc(n.note)}</small>` : '';
+        const isFrameCard = isFrame(n);
+        const comment = !isFrameCard && n.note && n.kind !== 'endpoint' ? `<small class="iface-note" title="${esc(n.note)}">${esc(n.note)}</small>` : '';
         const thumb = part || n.quiet || n.lane === 'guidance' ? '' : miniStencilHtml(n);
         const method = part && n.method ? `<span class="iface-part-method">${esc(n.method)}</span>` : '';
         const route = esc(n.route || (n.lane === 'guidance' ? 'guidance' : 'no route'));
@@ -105,17 +119,17 @@ export function createIfaceCanvas(opts) {
         // Only show a subtle padlock on login-protected pages; public pages need no mystery open circle.
         const accessMark = accessOpen ? '' : `<span class="plan-sitemap-access" data-open="false" title="Needs a login"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.25" y="7" width="9.5" height="6.25" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5.1a2.5 2.5 0 0 1 5 0V7" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>`;
         const shotTitle = n.shot?.captured_at ? ` title="Captured ${esc(n.shot.captured_at)}"` : '';
-        return `<div class="erd-table iface-node${part ? ' iface-part' : ''}${n.kind === 'endpoint' ? ' iface-endpoint' : ''}${n.quiet ? ' iface-node-quiet' : ''}${n.key === selectedKey ? ' selected' : ''}${n.pinned ? ' iface-pinned' : ''}" role="listitem" tabindex="${layout.large && n.key !== activeKey ? -1 : 0}" data-node="${esc(n.key)}" data-shape="${esc(n.shape)}" data-shape-source="${n.shapeSource}" data-lane="${esc(n.lane)}" data-kind="${esc(n.kind || '')}" data-screen-key="${esc(n.screenKey || '')}" data-access="${esc(access)}" data-outline="${n.screenId ? 'yes' : 'no'}" data-page-state="${esc(n.state || 'normal')}"
-            aria-label="${esc(`${n.label}${n.method ? `, ${n.method}` : ''}${n.route ? `, ${n.route}` : ''}${n.note ? `. ${n.note}` : ''}. ${kind}${accessOpen ? ', open' : ', needs a login'}${n.screenId ? '' : ', no page outline yet'}. Enter opens.`)}"
+        return `<div class="erd-table iface-node${part ? ' iface-part' : ''}${n.kind === 'endpoint' ? ' iface-endpoint' : ''}${n.quiet ? ' iface-node-quiet' : ''}${n.key === selectedKey ? ' selected' : ''}${n.pinned ? ' iface-pinned' : ''}" role="listitem" tabindex="${roving && n.key !== activeKey ? -1 : 0}" data-node="${esc(n.key)}" data-shape="${esc(n.shape)}" data-shape-source="${n.shapeSource}" data-lane="${esc(n.lane)}" data-kind="${esc(n.kind || '')}" data-screen-key="${esc(n.screenKey || '')}" data-access="${esc(access)}" data-outline="${n.screenId ? 'yes' : 'no'}" data-page-state="${esc(n.state || 'normal')}"
+            ${isFrame(n) ? ` title="${esc(frameLabel(n))}"` : ''} aria-label="${isFrame(n) ? esc(frameLabel(n)) : esc(`${n.label}${n.method ? `, ${n.method}` : ''}${n.route ? `, ${n.route}` : ''}${n.note ? `. ${n.note}` : ''}. ${kind}${accessOpen ? ', open' : ', needs a login'}${n.screenId ? '' : ', no page outline yet'}. Enter opens.`)}"
             style="transform: translate(${n.x}px, ${n.y}px); width: ${n.w}px; height: ${n.h}px">
-            <header class="erd-table-head iface-node-head"><span class="iface-glyph" title="${esc(kind)}${n.shapeSource === 'default' ? ' (default)' : ''}">${shapeGlyph(n.shape)}</span><strong title="${esc(n.label)}">${esc(n.label)}</strong>${accessMark}</header>
-            ${endpoint ? '' : method}${thumb}${comment}<small class="iface-route" title="${esc(n.route)}">${endpoint ? `${method}<span class="iface-endpoint-path">${route}</span>` : route}</small>
+            ${isFrameCard ? '' : `<header class="erd-table-head iface-node-head"><span class="iface-glyph" title="${esc(kind)}${n.shapeSource === 'default' ? ' (default)' : ''}">${shapeGlyph(n.shape)}</span><strong title="${esc(n.label)}">${esc(n.label)}</strong>${accessMark}</header>`}
+            ${endpoint ? '' : method}${thumb}${comment}${isFrameCard ? '' : `<small class="iface-route" title="${esc(n.route)}">${endpoint ? `${method}<span class="iface-endpoint-path">${route}</span>` : route}</small>`}
             ${opts.onConnect && n.screenId ? `<button type="button" class="iface-port" data-wire-source aria-label="Drag to link from ${esc(n.label)}" title="Drag to link to another page">+</button>` : ''}
         </div>`;
     }).join('');
     const byKeyEl = new Map([...nodesEl.querySelectorAll('[data-node]')].map((n) => [n.dataset.node, n]));
     function setActivePage(key) {
-        if (!layout.large || key === activeKey) return;
+        if (!roving || key === activeKey) return;
         const previous = byKeyEl.get(activeKey);
         if (previous) previous.tabIndex = -1;
         byKeyEl.get(key).tabIndex = 0;
@@ -161,12 +175,26 @@ export function createIfaceCanvas(opts) {
         }
         return `M${x1},${y1} L${x2},${y2}`;
     };
+    // Strip boards: one display-only connector between each pair of consecutive frames, derived from the current
+    // frame order (nothing is written to flow-meta). A real link already joining that pair is drawn as the one line.
+    function sequenceEdges() {
+        const frames = storyboardOrder(model.nodes).filter(isFrame);
+        const derived = [], joined = new Set();
+        for (let i = 1; i < frames.length; i += 1) {
+            const a = frames[i - 1], b = frames[i];
+            const link = model.edges.find((e) => !e.chrome && e.kind !== 'parent' && ((e.from === a.key && e.to === b.key) || (e.from === b.key && e.to === a.key)));
+            if (link) joined.add(link);
+            else derived.push({ from: a.key, to: b.key, kind: 'sequence', label: '', journey: false, derived: true });
+        }
+        return { derived, joined };
+    }
     function drawEdges() {
+        const { derived, joined } = layout.strip ? sequenceEdges() : { derived: [], joined: new Set() };
         const directions = new Set(model.edges.filter(edge => edge.kind !== 'parent').map(({ from, to }) => JSON.stringify([from, to])));
         lines.setAttribute('width', String(layout.width + 40));
         lines.setAttribute('height', String(layout.height + 40));
         lines.innerHTML = `<defs><marker id="iface-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker></defs>` +
-            model.edges.map((e, idx) => {
+            [...model.edges, ...derived].map((e, idx) => {
                 const a = model.byKey.get(e.from), b = model.byKey.get(e.to);
                 if (!a || !b) return '';
                 let [x1, y1] = port(a, b.x + b.w / 2, b.y + b.h / 2);
@@ -182,14 +210,14 @@ export function createIfaceCanvas(opts) {
                     ? orthogonal(x1, y1, x2, y2, skip)
                     : curve(x1, y1, x2, y2, horizontal);
                 const isSelected = selectedEdge && selectedEdge.from === e.from && selectedEdge.to === e.to;
-                return `<g class="iface-edge${e.chrome ? ' iface-edge-chrome' : ''}${isSelected ? ' selected' : ''}" data-edge-index="${idx}" data-kind="${esc(e.kind)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-chrome="${e.chrome ? 'yes' : 'no'}"><path class="iface-edge-hit" d="${d}"/><path class="erd-line" d="${d}" marker-end="url(#iface-arrow)"/>${e.label ? `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}">${esc(e.label)}</text>` : ''}</g>`;
+                return `<g class="iface-edge${e.chrome ? ' iface-edge-chrome' : ''}${isSelected ? ' selected' : ''}" ${e.derived ? '' : `data-edge-index="${idx}" `}${joined.has(e) ? 'data-seq="true" ' : ''}data-kind="${esc(e.kind)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-chrome="${e.chrome ? 'yes' : 'no'}"><path class="iface-edge-hit" d="${d}"/><path class="erd-line" d="${d}" marker-end="url(#iface-arrow)"/>${e.label ? `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}">${esc(e.label)}</text>` : ''}</g>`;
             }).join('');
         labelsPlaced = false;
         return [...lines.querySelectorAll('.iface-edge')];
     }
     let labelsPlaced = false;
     let edges = drawEdges();
-    const canFilterLinks = edges.length > 0;
+    const canFilterLinks = edges.some((edge) => edge.dataset.kind !== 'sequence');
     function setAllLinks(show) {
         lines.classList.toggle('selected-links-only', canFilterLinks && !show);
     }
@@ -294,7 +322,16 @@ export function createIfaceCanvas(opts) {
         viewport.classList.toggle('iface-grid-quiet', view.zoom < 0.4);
         $('.erd-zoom').textContent = `${Math.round(view.zoom * 100)}%`;
         drawMinimap();
+        updateStripArrows();
         opts.onViewChange?.(view);
+    }
+    // Left/right buttons appear only while more frames lie beyond that edge of the view.
+    function updateStripArrows() {
+        if (!layout.strip || !view) return;
+        const b = contentBounds(), vw = viewport.clientWidth || 0;
+        const prev = $('[data-strip="-1"]'), next = $('[data-strip="1"]');
+        if (prev) prev.hidden = !(b.x * view.zoom + view.x < -1);
+        if (next) next.hidden = !((b.x + b.w) * view.zoom + view.x > vw + 1);
     }
     let fitted = null;
     function fit({ floor = 0 } = {}) {
@@ -331,11 +368,19 @@ export function createIfaceCanvas(opts) {
         const b = contentBounds();
         const vh = readableHeight();
         const pad = 24;
-        const zoom = Math.min(1, Math.max(layout.large ? 0.82 : 0.55, Math.min((vw - pad * 2) / b.w, (vh - pad * 2) / b.h)));
+        // A frame strip opens at readable size from the first frame; it scrolls sideways when it is wider than the view.
+        const zoom = layout.strip ? 1 : Math.min(1, Math.max(layout.large ? 0.82 : 0.55, Math.min((vw - pad * 2) / b.w, (vh - pad * 2) / b.h)));
         const x = (b.w * zoom + pad * 2 <= vw)
             ? (vw - b.w * zoom) / 2 - b.x * zoom
             : pad - b.x * zoom;
-        const y = Math.max(64, (vh - b.h * zoom) / 2) - b.y * zoom;
+        let y = Math.max(64, (vh - b.h * zoom) / 2) - b.y * zoom;
+        // Storyboard strip: open with the shot row above the bottom-right minimap so no frame sits under it.
+        if (layout.strip && minimapWrap && getComputedStyle(minimapWrap).display !== 'none') {
+            const miniTop = minimapWrap.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+            const rowBottom = (b.y + b.h) * zoom + y;
+            const gap = 12;
+            if (miniTop > 0 && rowBottom > miniTop - gap) y -= rowBottom - (miniTop - gap);
+        }
         view = { zoom, x, y };
         fitted = null;
         applyView();
@@ -352,8 +397,18 @@ export function createIfaceCanvas(opts) {
             dock.offsetHeight + (parseFloat(getComputedStyle(dock).bottom) || 0)), 0);
         return Math.max(1, viewport.clientHeight - dockHeight - 12);
     }
+    // Strip boards: keep the row of frames reachable; it scrolls sideways and cannot be dragged out of view.
+    function clampStrip(x, y) {
+        const b = contentBounds(), margin = 16;
+        const clamp = (pos, start, size, avail) => {
+            const high = margin - start * view.zoom, low = avail - (start + size) * view.zoom - margin;
+            return low > high ? (low + high) / 2 : Math.min(high, Math.max(low, pos));
+        };
+        return [clamp(x, b.x, b.w, viewport.clientWidth), clamp(y, b.y, b.h, readableHeight())];
+    }
     function panTo(x, y) {
-        if (layout.large) {
+        if (layout.strip) [x, y] = clampStrip(x, y);
+        else if (layout.large) {
             const height = readableHeight();
             const margin = 16;
             const clamp = (position, extent, available) => {
@@ -552,7 +607,7 @@ export function createIfaceCanvas(opts) {
             Boolean(selectedKey) && (edge.dataset.from === selectedKey || edge.dataset.to === selectedKey)));
     }
     function relayoutPinned() {
-        layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins });
+        layout = layoutIface(model, { aspect: opts.aspect || 1.6, pinned: pins, strip: stripMode });
         for (const lane of lanesEl.querySelectorAll('.iface-lane')) {
             const row = layout.lanes.find((item) => item.id === lane.dataset.lane);
             if (!row) continue;
@@ -564,6 +619,62 @@ export function createIfaceCanvas(opts) {
         edges = drawEdges();
         markRelated();
         drawMinimap();
+    }
+
+    // ---- storyboard frame cards: reorder (strip boards only) ------------------------------------------------
+    let quietFocus = false;
+    const refreshFrameCard = (n) => {
+        const card = byKeyEl.get(n.key);
+        if (!card) return;
+        card.setAttribute('aria-label', frameLabel(n));
+        card.title = frameLabel(n);
+    };
+    const refreshAllFrameCards = () => { for (const n of model.nodes) if (isFrame(n)) refreshFrameCard(n); };
+    // Drag a frame along the strip: it follows the pointer sideways and a line shows where it will land.
+    const dropLine = document.createElement('div');
+    dropLine.className = 'iface-drop-line';
+    dropLine.hidden = true;
+    if (stripMode) nodesEl.append(dropLine);
+    function dragFrame(g, clientX) {
+        const n = model.byKey.get(g.node);
+        if (!n) return;
+        n.x = g.nodeOrigin[0] + (clientX - g.start[0]) / view.zoom;
+        placeCard(n);
+        const others = orderedNodes.filter((o) => o !== n);
+        const center = n.x + n.w / 2;
+        g.slot = others.filter((o) => o.x + o.w / 2 < center).length;
+        const left = others[g.slot - 1], right = others[g.slot];
+        const lineX = left ? left.x + left.w + NODE.gapX / 2 : (right ? right.x - NODE.gapX / 2 : 0);
+        dropLine.style.transform = `translate(${lineX - 2}px, ${n.y - 6}px)`;
+        dropLine.style.height = `${n.h + 12}px`;
+        dropLine.hidden = false;
+    }
+    function applyOrder(keys) {
+        if (keys) keys.forEach((key, i) => { const n = model.byKey.get(key); if (n) n.manualOrder = i; });
+        relayoutPinned();
+        orderedNodes = sequence();
+        for (const n of orderedNodes) { const card = byKeyEl.get(n.key); if (card) nodesEl.insertBefore(card, dropLine); }
+        refreshAllFrameCards();
+        fitted = null;
+        updateStripArrows();
+    }
+    async function finishReorder(g) {
+        dropLine.hidden = true;
+        const n = model.byKey.get(g.node);
+        byKeyEl.get(g.node)?.classList.remove('iface-dragging');
+        if (!n) return;
+        const before = orderedNodes.map((o) => o.key);
+        const others = before.filter((key) => key !== n.key);
+        const slot = Math.max(0, Math.min(g.slot ?? before.indexOf(n.key), others.length));
+        const after = [...others.slice(0, slot), n.key, ...others.slice(slot)];
+        if (after.join('|') === before.join('|')) { placeCard(n); return; }
+        const previous = new Map(model.nodes.map((o) => [o.key, o.manualOrder]));
+        applyOrder(after);
+        try { await opts.onReorder(after); }
+        catch {
+            for (const o of model.nodes) o.manualOrder = previous.get(o.key) ?? null;
+            applyOrder(null);
+        }
     }
 
     // ---- pointer: drag a card to move it, drag empty canvas to pan, click selects, double-click opens
@@ -643,6 +754,7 @@ export function createIfaceCanvas(opts) {
             if (gesture.node) {
                 gesture.dragging = true;
                 const node = model.byKey.get(gesture.node);
+                gesture.reorder = Boolean(opts.onReorder && layout.strip && node && isFrame(node));
                 gesture.rest = new Map();
                 gesture.springs = neighborsOf(gesture.node).filter((other) => !other.pinned || other.key === gesture.node);
                 for (const other of gesture.springs) gesture.rest.set(other.key, [other.x, other.y]);
@@ -650,6 +762,7 @@ export function createIfaceCanvas(opts) {
                     const card = byKeyEl.get(node.key);
                     if (card) card.classList.add('iface-dragging');
                 }
+                if (gesture.reorder) gesture.springs = [];
             }
         }
         gesture.moved = true;
@@ -657,7 +770,8 @@ export function createIfaceCanvas(opts) {
         if (raf) return;
         raf = requestAnimationFrame(() => {
             raf = 0;
-            if (gesture?.dragging) applyDrag(gesture, gesture.start[0] + gesture.last[0], gesture.start[1] + gesture.last[1]);
+            if (gesture?.reorder) dragFrame(gesture, gesture.start[0] + gesture.last[0]);
+            else if (gesture?.dragging) applyDrag(gesture, gesture.start[0] + gesture.last[0], gesture.start[1] + gesture.last[1]);
             else panGesture();
         });
     });
@@ -682,9 +796,11 @@ export function createIfaceCanvas(opts) {
         const g = gesture;
         if (!g || g.id !== event.pointerId) return;
         if (g.moved) g.last = [event.clientX - g.start[0], event.clientY - g.start[1]];
-        if (g.dragging) applyDrag(g, event.clientX, event.clientY);
+        if (g.reorder) dragFrame(g, event.clientX);
+        else if (g.dragging) applyDrag(g, event.clientX, event.clientY);
         else panGesture();
         gesture = null;
+        if (g.reorder) { finishReorder(g); return; }
         if (g.dragging) {
             const node = model.byKey.get(g.node);
             byKeyEl.get(g.node)?.classList.remove('iface-dragging');
@@ -707,9 +823,24 @@ export function createIfaceCanvas(opts) {
         else select(null);
     };
     viewport.addEventListener('pointerup', end);
-    viewport.addEventListener('pointercancel', () => { gesture = null; wire = null; markWire(null); });
+    viewport.addEventListener('pointercancel', () => {
+        if (gesture?.reorder) {
+            dropLine.hidden = true;
+            byKeyEl.get(gesture.node)?.classList.remove('iface-dragging');
+            relayoutPinned();
+        }
+        gesture = null; wire = null; markWire(null);
+    });
     viewport.addEventListener('dblclick', (e) => {
         const node = e.target.closest('[data-node]');
+        // Storyboard frames: double-click opens the frame's details (the host's modal), not the page editor. It never
+        // starts a drag (a click with no movement never does).
+        if (node && opts.onOpenShot && isFrame(model.byKey.get(node.dataset.node))) {
+            clearTimeout(clickTimer);
+            e.preventDefault();
+            opts.onOpenShot(model.byKey.get(node.dataset.node));
+            return;
+        }
         if (node) {
             clearTimeout(clickTimer);
             e.preventDefault();
@@ -724,13 +855,14 @@ export function createIfaceCanvas(opts) {
         const r = viewport.getBoundingClientRect();
         // Command+scroll zooms (up in, down out). Control and a plain scroll pan. Chrome also sets ctrlKey for Command+scroll, so the check is Meta only.
         if (e.metaKey || e.getModifierState?.('Meta')) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+        else if (layout.strip) panTo(view.x - (e.deltaX || e.deltaY), view.y);
         else panTo(view.x - e.deltaX, view.y - e.deltaY);
     }, { passive: false });
     viewport.addEventListener('focusin', (e) => {
         const node = e.target.closest?.('[data-node]');
         if (node) {
             setActivePage(node.dataset.node);
-            if (node.matches(':focus-visible')) reveal(node.dataset.node, { readable: true });
+            if (!quietFocus && node.matches(':focus-visible')) reveal(node.dataset.node, { readable: true });
         }
     });
     viewport.addEventListener('keydown', (e) => {
@@ -740,12 +872,12 @@ export function createIfaceCanvas(opts) {
         if (node && wireKey && e.key === 'Enter') { e.preventDefault(); connectTo(node.dataset.node); return; }
         if (node && e.key === 'Enter') { e.preventDefault(); opts.onOpen?.(model.byKey.get(node.dataset.node)); return; }
         if (node && e.key === ' ') { e.preventDefault(); select(node.dataset.node, { focus: true }); return; }
-        if (node && layout.large) {
+        if (node && roving) {
             const index = orderedNodes.findIndex((page) => page.key === node.dataset.node);
             const next = {
                 ArrowLeft: index - 1, ArrowUp: index - 1,
                 ArrowRight: index + 1, ArrowDown: index + 1,
-                Home: 0, End: orderedNodes.length - 1,
+                ...(layout.strip ? {} : { Home: 0, End: orderedNodes.length - 1 }),
             }[e.key];
             if (next !== undefined) {
                 e.preventDefault();
@@ -791,6 +923,9 @@ export function createIfaceCanvas(opts) {
         },
     };
     el.querySelectorAll('[data-iface]').forEach((b) => b.addEventListener('click', () => act[b.dataset.iface]?.()));
+    el.querySelectorAll('[data-strip]').forEach((b) => b.addEventListener('click', () => {
+        if (view) panTo(view.x - Number(b.dataset.strip) * (viewport.clientWidth || 800) * 0.8, view.y);
+    }));
     const setHistory = (canUndo, canRedo) => { $('[data-iface="undo"]').disabled = !canUndo; $('[data-iface="redo"]').disabled = !canRedo; };
     setHistory(Boolean(opts.canUndo), Boolean(opts.canRedo));
     if (!opts.onAddPage) $('[data-iface="add-page"]').disabled = true;
@@ -886,6 +1021,8 @@ export function createIfaceCanvas(opts) {
             sizeToWindow();
             if (view) applyView(); else initialView();
             if (selectedKey) select(selectedKey);
+            const focusNode = opts.focusKey && byKeyEl.get(opts.focusKey);
+            if (focusNode) { setActivePage(opts.focusKey); quietFocus = true; focusNode.focus({ preventScroll: true }); quietFocus = false; }
         },
         destroy() { resizeObserver?.disconnect(); window.removeEventListener('resize', onResize); cancelAnimationFrame(frame); cancelAnimationFrame(raf); clearTimeout(clickTimer); el.remove(); },
     };

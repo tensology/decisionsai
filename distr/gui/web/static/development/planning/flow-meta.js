@@ -10,7 +10,7 @@ export const LINK_LABEL_LIMIT = 120;
 export const META_LIMIT_BYTES = 64 * 1024;
 const PREFIX = { wire: '# decisions-flow:', mermaid: '%% decisions-flow:' };
 const ID = /^[A-Za-z][\w-]{0,63}$/;
-const FIELDS = ['shape', 'image', 'note', 'links', 'state', 'start_s', 'end_s', 'model'];
+const FIELDS = ['shape', 'image', 'note', 'links', 'state', 'start_s', 'end_s', 'model', 'refs', 'source', 'order'];
 
 export const sidecarPrefix = (format) => PREFIX[format] || null;
 const isSidecar = (line, format) => Boolean(PREFIX[format]) && line.trim().startsWith(PREFIX[format]);
@@ -61,6 +61,15 @@ function cleanNode(meta, format) {
     if (typeof meta.note === 'string' && meta.note.trim()) node.note = meta.note.slice(0, NOTE_LIMIT);
     if (meta.start_s != null && Number.isFinite(Number(meta.start_s)) && Number(meta.start_s) >= 0) node.start_s = Number(meta.start_s);
     if (meta.end_s != null && Number.isFinite(Number(meta.end_s)) && Number(meta.end_s) >= 0) node.end_s = Number(meta.end_s);
+    // Storyboard shots: a 1-5 `rating` saved by an earlier version is kept as is (nothing writes it any more), the board's
+    // manual frame order, and the Assets-pool slots linked to the shot (`refs`, ids only - the assets themselves are never copied).
+    if (Number.isInteger(meta.rating) && meta.rating >= 1 && meta.rating <= 5) node.rating = meta.rating;
+    if (typeof meta.source === 'string' && /^\d{1,9}:[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(meta.source)) node.source = meta.source;
+    if (Array.isArray(meta.refs)) {
+        const refs = [...new Set(meta.refs.filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(id)))].slice(0, 12);
+        if (refs.length) node.refs = refs;
+    }
+    if (Number.isInteger(meta.order) && meta.order >= 0 && meta.order <= 9999) node.order = meta.order;
     if (typeof meta.model === 'string' && meta.model.trim()) node.model = meta.model.trim().slice(0, 120);
     if (meta.state === 'changed' || meta.state === 'deleted' || meta.state === 'normal') node.state = meta.state;
     if (meta.links && typeof meta.links === 'object') {

@@ -93,12 +93,61 @@ def _ls_remote_head(repo_path: Path, branch: str, *, timeout: float = 3.0) -> st
     return out.split()[0].strip()
 
 
+def build_step_contract(
+    explicit: dict[str, Any] | None = None,
+    *,
+    requires_file_change: bool = False,
+    requires_commit: bool = False,
+    requires_push: bool = False,
+    required_checks: list[str] | None = None,
+    allowed_paths: list[str] | None = None,
+    max_retries: int = 1,
+    allow_noop: bool | None = None,
+) -> dict[str, Any]:
+    """Build a normalized step contract used by the receipt gate and retry loop."""
+    base = dict(explicit) if isinstance(explicit, dict) else {}
+    req_change = bool(base.get("requires_file_change", requires_file_change))
+    req_commit = bool(base.get("requires_commit", requires_commit))
+    req_push = bool(base.get("requires_push", requires_push))
+    checks_raw = base.get("required_checks", required_checks)
+    checks = [str(c).strip() for c in (checks_raw or []) if str(c).strip()]
+    paths_raw = base.get("allowed_paths", allowed_paths)
+    paths = [str(p).strip() for p in (paths_raw or []) if str(p).strip()]
+    retries_raw = base.get("max_retries", max_retries)
+    try:
+        retries = max(0, min(2, int(retries_raw)))
+    except (TypeError, ValueError):
+        retries = 1
+    if "allow_noop" in base and base["allow_noop"] is not None:
+        noop_ok = bool(base["allow_noop"])
+    elif allow_noop is not None:
+        noop_ok = bool(allow_noop)
+    else:
+        noop_ok = not (req_change or req_commit or req_push)
+    return {
+        "requires_file_change": req_change,
+        "requires_commit": req_commit,
+        "requires_push": req_push,
+        "required_checks": checks,
+        "allowed_paths": paths,
+        "max_retries": retries,
+        "allow_noop": noop_ok,
+    }
+
+
+def output_claims_push(text: str) -> bool:
+    """Return True when worker prose claims a git push."""
+    return bool(_PUSH_CLAIM_RE.search(str(text or "")))
+
+
 def collect_git_receipts(
     before: dict[str, Any],
     after: dict[str, Any],
     repo_path: str | Path,
     *,
     check_remote: bool = False,
+    shared_tree: bool = False,
+    external_writers: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Compute system-verified commit, push, and working-tree receipts from before/after snapshots."""
     if not before.get("is_git_repo") or not after.get("is_git_repo"):
@@ -199,6 +248,7 @@ def collect_git_receipts(
 
     # 3. Working tree receipt
     dirty_count = int(after.get("dirty_count") or 0)
+    before_dirty = int(before.get("dirty_count") or 0)
     tree_summary = "tree clean" if dirty_count == 0 else f"tree dirty · {dirty_count} files"
     receipts.append(
         {
@@ -206,9 +256,24 @@ def collect_git_receipts(
             "target": str(path.name),
             "status": "verified",
             "summary": tree_summary,
-            "proof": {"dirty_count": dirty_count},
+            "proof": {
+                "dirty_count": dirty_count,
+                "before_dirty_count": before_dirty,
+                "dirty_delta": dirty_count - before_dirty,
+            },
         }
     )
+
+    if shared_tree:
+        writers = [str(w) for w in (external_writers or []) if str(w).strip()]
+        for rec in receipts:
+            proof = dict(rec.get("proof") or {})
+            proof["shared_tree"] = True
+            if writers:
+                proof["external_writers"] = writers
+            rec["proof"] = proof
+            if "shared_tree" not in str(rec.get("summary") or ""):
+                rec["summary"] = f"{rec['summary']} · shared_tree"
 
     return receipts
 
@@ -238,14 +303,38 @@ def verify_step_receipts(
     contract = step_contract or {}
     text = str(worker_output or "")
     reasons: list[str] = []
+    warnings: list[str] = []
 
+    requires_file_change = bool(contract.get("requires_file_change"))
     requires_commit = bool(contract.get("requires_commit"))
     requires_push = bool(contract.get("requires_push"))
+    required_checks = [str(c).strip() for c in (contract.get("required_checks") or []) if str(c).strip()]
+    allow_noop = bool(contract.get("allow_noop", not (requires_file_change or requires_commit or requires_push)))
     claims_commit = bool(_COMMIT_CLAIM_RE.search(text))
     claims_push = bool(_PUSH_CLAIM_RE.search(text))
 
     verified_commits = [r for r in receipts if r.get("action") == "commit" and r.get("status") == "verified"]
     verified_pushes = [r for r in receipts if r.get("action") == "push" and r.get("status") == "verified"]
+    verified_file_edits = [
+        r for r in receipts
+        if r.get("action") in {"file_edit", "move", "delete"} and r.get("status") == "verified"
+    ]
+    verified_tree_changes = [
+        r for r in receipts
+        if r.get("action") == "working_tree"
+        and r.get("status") == "verified"
+        and (
+            int((r.get("proof") or {}).get("dirty_count") or 0) > 0
+            or int((r.get("proof") or {}).get("dirty_delta") or 0) != 0
+        )
+    ]
+    verified_checks = [
+        r for r in receipts
+        if r.get("action") == "check" and r.get("status") == "verified"
+    ]
+
+    if requires_file_change and not allow_noop and not (verified_commits or verified_file_edits or verified_tree_changes):
+        reasons.append("step contract requires file changes, but no verified change receipt was collected")
 
     if (requires_commit or claims_commit) and not verified_commits:
         source = "step contract requires a commit" if requires_commit else "worker claimed a commit"
@@ -254,6 +343,14 @@ def verify_step_receipts(
     if (requires_push or claims_push) and not verified_pushes:
         source = "step contract requires a push" if requires_push else "worker claimed a push"
         reasons.append(f"{source}, but no verified push receipt was collected")
+
+    if required_checks:
+        passed_targets = {str(r.get("target") or "").strip().lower() for r in verified_checks}
+        for req_check in required_checks:
+            if req_check.lower() not in passed_targets and not any(
+                req_check.lower() in target for target in passed_targets if target
+            ):
+                reasons.append(f"required check {req_check!r} has no verified passing receipt")
 
     # Verify any explicit SHA claimed by the worker against collected commit SHAs
     claimed_shas = [m.group(1).lower() for m in _SHA_CLAIM_RE.finditer(text)]
@@ -268,6 +365,10 @@ def verify_step_receipts(
             if not any(s.startswith(claimed) for s in collected_shas):
                 reasons.append(f"worker claimed commit {claimed}, which was not found in verified git receipts")
 
+    shared_tree_hit = any(bool((r.get("proof") or {}).get("shared_tree")) for r in receipts)
+    if shared_tree_hit:
+        warnings.append("concurrent edits detected on shared working tree; review attributed receipts")
+
     passed = len(reasons) == 0
     counts = {
         "total": len(receipts),
@@ -279,9 +380,85 @@ def verify_step_receipts(
         "passed": passed,
         "status": "verified" if passed else "unverified",
         "reasons": reasons,
+        "warnings": warnings,
+        "shared_tree": shared_tree_hit,
         "counts": counts,
         "footer": format_receipt_footer(receipts),
     }
+
+
+def finalize_run_status(
+    status: str,
+    *,
+    receipts: list[dict[str, Any]] | None = None,
+    run_id: int | None = None,
+    execution_session_id: int | None = None,
+    step_contract: dict[str, Any] | None = None,
+    worker_output: str = "",
+    warning: str | None = None,
+    db=None,
+    downgrade_status: str = "unverified",
+) -> dict[str, Any]:
+    """Single fail-closed completion gate shared by router, dispatcher, scheduler, and dev harness.
+
+    Any verification failure, missing required receipt, or unexpected gate error
+    downgrades a ``completed`` status to ``downgrade_status`` (default ``unverified``).
+    """
+    normalized = str(status or "").strip().lower()
+    if normalized != "completed":
+        return {"status": status, "warning": warning, "check": None}
+
+    contract = step_contract if isinstance(step_contract, dict) else {}
+    text = str(worker_output or "")
+
+    try:
+        loaded_receipts = (
+            list(receipts)
+            if receipts is not None
+            else get_run_receipts(
+                run_id=run_id,
+                execution_session_id=execution_session_id,
+                db=db,
+                strict=True,
+            )
+        )
+        check = verify_step_receipts(
+            receipts=loaded_receipts,
+            step_contract=contract,
+            worker_output=text,
+        )
+    except Exception as exc:
+        reason = f"receipt gate failed closed: {exc}"
+        logger.warning("finalize_run_status failed closed (run=%s session=%s): %s", run_id, execution_session_id, exc)
+        merged_warning = f"{warning}; {reason}" if warning else reason
+        return {
+            "status": downgrade_status,
+            "warning": merged_warning,
+            "check": {
+                "passed": False,
+                "status": downgrade_status,
+                "reasons": [reason],
+                "warnings": [],
+                "shared_tree": False,
+                "counts": {"total": 0, "verified": 0, "unverified": 0, "failed": 0},
+                "footer": "",
+            },
+        }
+
+    if not check["passed"]:
+        reason_text = "; ".join(check["reasons"])
+        merged_warning = f"{warning}; {reason_text}" if warning else reason_text
+        return {
+            "status": downgrade_status,
+            "warning": merged_warning,
+            "check": check,
+        }
+
+    merged_warning = warning
+    if check.get("warnings"):
+        warn_text = "; ".join(check["warnings"])
+        merged_warning = f"{warning}; {warn_text}" if warning else warn_text
+    return {"status": "completed", "warning": merged_warning, "check": check}
 
 
 def record_receipts(
@@ -376,6 +553,7 @@ def get_run_receipts(
     run_id: int | None = None,
     execution_session_id: int | None = None,
     db=None,
+    strict: bool = False,
 ) -> list[dict[str, Any]]:
     """Load persisted receipts for a workflow run or execution session."""
     if not run_id and not execution_session_id:
@@ -415,8 +593,45 @@ def get_run_receipts(
         with get_session() as session:
             return _query(session)
     except Exception:
+        if strict:
+            raise
         logger.debug("Could not load receipts for run=%s session=%s", run_id, execution_session_id, exc_info=True)
         return []
+
+
+def should_retry_receipt_failure(
+    check: dict[str, Any] | None,
+    *,
+    attempt: int,
+    step_contract: dict[str, Any] | None = None,
+) -> bool:
+    """Return True when a failed receipt check still has bounded retry budget remaining."""
+    if not isinstance(check, dict) or check.get("passed"):
+        return False
+    reasons = check.get("reasons") or []
+    if not reasons:
+        return False
+    contract = step_contract if isinstance(step_contract, dict) else {}
+    try:
+        max_retries = max(0, min(2, int(contract.get("max_retries", 1))))
+    except (TypeError, ValueError):
+        max_retries = 1
+    return int(attempt) < max_retries
+
+
+def build_receipt_retry_prompt(
+    reasons: list[str],
+    *,
+    attempt: int,
+    max_retries: int,
+) -> str:
+    """Build a compact correction prompt shared by workflow router and dev harness retries."""
+    bullets = "\n".join(f"- {str(r).strip()}" for r in (reasons or []) if str(r).strip())
+    return (
+        f"Previous attempt failed receipt verification (retry {attempt}/{max_retries}). "
+        f"Fix only the missing verified state below and do not claim actions without performing them:\n"
+        f"{bullets}"
+    )
 
 
 def get_run_receipt_footer(

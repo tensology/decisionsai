@@ -1,0 +1,352 @@
+"""Video and LLM models for generative-board nodes (Kie.ai and Pixazo), with catalog cost data.
+
+Image nodes keep using frame_regen's catalog and /regenerate-frame. This module adds the video and LLM node models.
+Every endpoint, model id and price below comes from the provider's own docs (checked 2026-12-07):
+
+Kie.ai (Authorization: Bearer <kie_key>, https://api.kie.ai)
+  Kling 2.6 text/image to video  POST /api/v1/jobs/createTask  model kling-2.6/text-to-video | kling-2.6/image-to-video
+      https://docs.kie.ai/market/kling/text-to-video  .../image-to-video   price https://kie.ai/kling-2-6
+      (5 s without sound: 63 credits = $0.315)
+  Veo 3.1 (Lite / Fast)          POST /api/v1/jobs/createTask  model veo-3-1, input.model veo3_lite | veo3_fast,
+      generation_type TEXT_2_VIDEO or FIRST_AND_LAST_FRAMES_2_VIDEO (1 image = first frame, 2 = first + last)
+      https://docs.kie.ai/veo3-api/generate-veo-3-video   price https://kie.ai/veo-3-1 (8 s 720p: Lite $0.15, Fast $0.30)
+  Task result                    GET /api/v1/jobs/recordInfo?taskId=  https://docs.kie.ai/market/common/get-task-detail
+  Local frame upload             POST /api/file-base64-upload  https://docs.kie.ai/file-upload-api/upload-file-base-64
+  DeepSeek V4.1 Flash (chat)     POST /openai/v1/responses  model deepseek-v4-1-flash
+      https://docs.kie.ai/market/deepseek-v4-1-flash   price https://kie.ai/deepseek-v4-1-Flash
+      (input $0.12 / 1M tokens, output $0.475 / 1M tokens)
+
+Pixazo (Ocp-Apim-Subscription-Key: <pixazo_key>, https://gateway.pixazo.ai; reuses pixazo_client auth + polling)
+  Seedance 2.5 Flash  POST /seedance-2-5-flash/v1/text-to-video | /seedance-2-5-flash/v1/first-last-frame-to-video
+      https://www.pixazo.ai/models/seedance   price https://www.pixazo.ai/api/pricing-plan (480p $0.070616 / s)
+  Nemotron 3.5 Super Text  POST /nemotron-3-5-super-text/v1/text-to-text  (async, answer in output.output)
+      https://github.com/Pixazo-AI/skills/blob/main/skills/nemotron/SKILL.md   price: not published (unknown)
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import time
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+KIE_BASE = "https://api.kie.ai"
+PIXAZO_SEEDANCE_FLASH = "https://gateway.pixazo.ai/seedance-2-5-flash/v1"
+PIXAZO_NEMOTRON_TEXT = "https://gateway.pixazo.ai/nemotron-3-5-super-text/v1/text-to-text"
+
+# min_images/max_images: how many wired image (or shot) inputs the model uses. 0/0 = text only.
+GEN_MODEL_CATALOG: list[dict[str, Any]] = [
+    # ---- Kie.ai video ----
+    {
+        "id": "kie:kling-2.6/text-to-video", "provider": "kie", "kind": "video", "model": "kling-2.6/text-to-video",
+        "name": "Kie.ai · Kling 2.6 text to video (5 s)", "cost_usd": 0.315, "cost_label": "$0.315 / 5 s video",
+        "min_images": 0, "max_images": 0, "setting_key": "kie_key", "duration_s": 5,
+        "notes": "Text only, 16:9, no sound.", "source": "https://kie.ai/kling-2-6",
+    },
+    {
+        "id": "kie:kling-2.6/image-to-video", "provider": "kie", "kind": "video", "model": "kling-2.6/image-to-video",
+        "name": "Kie.ai · Kling 2.6 image to video (5 s)", "cost_usd": 0.315, "cost_label": "$0.315 / 5 s video",
+        "min_images": 1, "max_images": 1, "setting_key": "kie_key", "duration_s": 5,
+        "notes": "Animates one wired image, no sound.", "source": "https://kie.ai/kling-2-6",
+    },
+    {
+        "id": "kie:veo-3-1:veo3_lite", "provider": "kie", "kind": "video", "model": "veo-3-1", "tier": "veo3_lite",
+        "name": "Kie.ai · Veo 3.1 Lite (8 s, 720p)", "cost_usd": 0.15, "cost_label": "$0.15 / 8 s video",
+        "min_images": 0, "max_images": 2, "setting_key": "kie_key", "duration_s": 8,
+        "notes": "Text to video, or first frame / first + last frame from wired images.", "source": "https://kie.ai/veo-3-1",
+    },
+    {
+        "id": "kie:veo-3-1:veo3_fast", "provider": "kie", "kind": "video", "model": "veo-3-1", "tier": "veo3_fast",
+        "name": "Kie.ai · Veo 3.1 Fast (8 s, 720p)", "cost_usd": 0.30, "cost_label": "$0.30 / 8 s video",
+        "min_images": 0, "max_images": 2, "setting_key": "kie_key", "duration_s": 8,
+        "notes": "Text to video, or first frame / first + last frame from wired images.", "source": "https://kie.ai/veo-3-1",
+    },
+    # ---- Pixazo video ----
+    {
+        "id": "pixazo:seedance-2-5-flash/text-to-video", "provider": "pixazo", "kind": "video", "model": "seedance-2-5-flash",
+        "endpoint": f"{PIXAZO_SEEDANCE_FLASH}/text-to-video",
+        "name": "Pixazo · Seedance 2.5 Flash text to video (4 s, 480p)", "cost_usd": 0.282, "cost_label": "~$0.282 / 4 s video",
+        "min_images": 0, "max_images": 0, "setting_key": "pixazo_key", "duration_s": 4,
+        "notes": "Text only, 16:9, 480p ($0.070616 / s).", "source": "https://www.pixazo.ai/api/pricing-plan",
+    },
+    {
+        "id": "pixazo:seedance-2-5-flash/first-last-frame-to-video", "provider": "pixazo", "kind": "video", "model": "seedance-2-5-flash",
+        "endpoint": f"{PIXAZO_SEEDANCE_FLASH}/first-last-frame-to-video",
+        "name": "Pixazo · Seedance 2.5 Flash image to video (4 s, 480p)", "cost_usd": 0.282, "cost_label": "~$0.282 / 4 s video",
+        "min_images": 1, "max_images": 2, "setting_key": "pixazo_key", "duration_s": 4,
+        "notes": "First frame, or first + last frame, from wired images; 480p ($0.070616 / s).", "source": "https://www.pixazo.ai/api/pricing-plan",
+    },
+    # ---- LLM ----
+    {
+        "id": "kie:deepseek-v4-1-flash", "provider": "kie", "kind": "llm", "model": "deepseek-v4-1-flash",
+        "name": "Kie.ai · DeepSeek V4.1 Flash", "cost_usd": 0.002, "cost_label": "under $0.002 / run (≤4k in, ≤2k out tokens)",
+        "min_images": 0, "max_images": 0, "setting_key": "kie_key",
+        "notes": "$0.12 / 1M input, $0.475 / 1M output tokens.", "source": "https://kie.ai/deepseek-v4-1-Flash",
+    },
+    {
+        "id": "pixazo:nemotron-3-5-super-text", "provider": "pixazo", "kind": "llm", "model": "nemotron-3-5-super-text",
+        "endpoint": PIXAZO_NEMOTRON_TEXT,
+        "name": "Pixazo · Nemotron 3.5 Super", "cost_usd": None, "cost_label": "price unknown",
+        "min_images": 0, "max_images": 0, "setting_key": "pixazo_key",
+        "notes": "Pixazo does not publish a price for this model.", "source": "https://github.com/Pixazo-AI/skills/blob/main/skills/nemotron/SKILL.md",
+    },
+]
+
+_PUBLIC_FIELDS = ("id", "provider", "kind", "model", "name", "cost_usd", "cost_label", "min_images", "max_images", "notes")
+LLM_MAX_TOKENS = 2048
+
+
+def _load_settings() -> dict[str, Any]:
+    try:
+        from distr.core.settings import load_settings_from_db
+
+        return load_settings_from_db() or {}
+    except Exception:
+        return {}
+
+
+def _api_key(setting_key: str, cfg: dict[str, Any]) -> str:
+    value = str(cfg.get(setting_key) or "").strip()
+    if value:
+        return value
+    try:
+        from distr.core import third_party_keys as keys
+
+        return (keys.kie_api_key() if setting_key == "kie_key" else keys.pixazo_api_key() if setting_key == "pixazo_key" else "") or ""
+    except Exception:
+        return ""
+
+
+def list_generative_models(settings: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Image models (frame_regen catalog, kind=image) plus the video and LLM models, each with `available`."""
+    from distr.core.planning.frame_regen import list_frame_models
+
+    cfg = settings if settings is not None else _load_settings()
+    out = [{**m, "kind": "image"} for m in list_frame_models(cfg)]
+    extra = []
+    for entry in GEN_MODEL_CATALOG:
+        row = {k: entry.get(k) for k in _PUBLIC_FIELDS}
+        row["available"] = bool(str(cfg.get(entry["setting_key"]) or "").strip())
+        extra.append(row)
+    extra.sort(key=lambda m: (m["kind"], not m["available"], m["cost_usd"] is None, m["cost_usd"] or 0))
+    return out + extra
+
+
+# ---- HTTP helpers (module level so tests can stub them; nothing here is called by a dry run) ---------------------
+def _http_json(method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None = None, timeout: float = 120) -> dict[str, Any]:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+    return json.loads(raw) if raw else {}
+
+
+def _download(url: str, timeout: float = 300) -> bytes:
+    from distr.core.pixazo_client import download_url_to_bytes
+
+    return download_url_to_bytes(url, timeout=int(timeout))
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _kie_headers(api_key: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+
+
+def _kie_check(body: dict[str, Any], what: str) -> dict[str, Any]:
+    # Kie returns HTTP 200 with an error code in the body (docs.kie.ai "Required Request Headers").
+    code = body.get("code")
+    if code not in (None, 200):
+        raise RuntimeError(f"Kie.ai {what} failed ({code}): {str(body.get('msg') or '')[:200]}")
+    return body.get("data") or {}
+
+
+def _data_uri(path: Path) -> str:
+    mime = mimetypes.guess_type(path.name)[0] or "image/png"
+    return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode()}"
+
+
+def _kie_upload(api_key: str, path: Path) -> str:
+    data = _kie_check(_http_json("POST", f"{KIE_BASE}/api/file-base64-upload", _kie_headers(api_key),
+                                 {"base64Data": _data_uri(path), "uploadPath": "images/decisions-genboard", "fileName": path.name}), "file upload")
+    url = data.get("downloadUrl") or data.get("fileUrl")
+    if not url:
+        raise RuntimeError("Kie.ai file upload returned no URL.")
+    return str(url)
+
+
+def _kie_wait(api_key: str, task_id: str, timeout_s: float = 900, poll_s: float = 5) -> list[str]:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        _sleep(poll_s)
+        try:
+            body = _http_json("GET", f"{KIE_BASE}/api/v1/jobs/recordInfo?taskId={task_id}", _kie_headers(api_key), timeout=30)
+        except Exception:
+            continue
+        data = body.get("data") or {}
+        state = str(data.get("state") or "").lower()
+        if state == "success":
+            raw = data.get("resultJson") or "{}"
+            parsed = json.loads(raw) if isinstance(raw, str) else (raw or {})
+            nested = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
+            urls = parsed.get("resultUrls") or nested.get("result_urls") or nested.get("origin_urls") or []
+            if not urls:
+                raise RuntimeError("Kie.ai task succeeded without result URLs.")
+            return [str(u) for u in urls]
+        if state == "fail":
+            raise RuntimeError(str(data.get("failMsg") or "Kie.ai generation failed."))
+    raise TimeoutError("Kie.ai video timed out.")
+
+
+def _kie_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str) -> bytes:
+    urls = [_kie_upload(api_key, p) for p in images]
+    if spec["model"] == "veo-3-1":
+        inp: dict[str, Any] = {"prompt": prompt, "model": spec["tier"], "aspect_ratio": "16:9", "resolution": "720p",
+                               "generation_type": "FIRST_AND_LAST_FRAMES_2_VIDEO" if urls else "TEXT_2_VIDEO"}
+        if urls:
+            inp["image_urls"] = urls
+    elif spec["model"] == "kling-2.6/image-to-video":
+        inp = {"prompt": prompt, "image_urls": urls[:1], "sound": False, "duration": str(spec["duration_s"])}
+    else:
+        inp = {"prompt": prompt, "sound": False, "aspect_ratio": "16:9", "duration": str(spec["duration_s"])}
+    data = _kie_check(_http_json("POST", f"{KIE_BASE}/api/v1/jobs/createTask", _kie_headers(api_key),
+                                 {"model": spec["model"], "input": inp}), "createTask")
+    task_id = data.get("taskId")
+    if not task_id:
+        raise RuntimeError("Kie.ai returned no taskId.")
+    return _download(_kie_wait(api_key, str(task_id))[0])
+
+
+def _kie_llm(spec: dict[str, Any], prompt: str, api_key: str) -> str:
+    body = _http_json("POST", f"{KIE_BASE}/openai/v1/responses", _kie_headers(api_key),
+                      {"model": spec["model"], "stream": False, "input": [{"role": "user", "content": [{"type": "input_text", "text": prompt}]}]}, timeout=300)
+    if isinstance(body.get("code"), int) and body["code"] != 200 and "output" not in body:
+        raise RuntimeError(f"Kie.ai chat failed ({body['code']}): {str(body.get('msg') or '')[:200]}")
+    if isinstance(body.get("output_text"), str) and body["output_text"].strip():
+        return body["output_text"].strip()
+    parts = [c.get("text", "") for item in (body.get("output") or []) if isinstance(item, dict) and item.get("type") == "message"
+             for c in (item.get("content") or []) if isinstance(c, dict) and c.get("type") == "output_text"]
+    text = "".join(parts).strip()
+    if not text:
+        raise RuntimeError("Kie.ai chat returned no text.")
+    return text
+
+
+def _pixazo_wait(api_key: str, request_id: str, timeout_s: float = 900) -> dict[str, Any]:
+    from distr.core.pixazo_client import pixazo_poll_status
+
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        _sleep(5)
+        data = pixazo_poll_status(api_key, request_id)
+        status = str(data.get("status") or "").upper()
+        if status == "COMPLETED":
+            return data.get("output") or {}
+        if status in {"FAILED", "ERROR"}:
+            raise RuntimeError(str(data.get("error") or "Pixazo generation failed."))
+    raise TimeoutError("Pixazo request timed out.")
+
+
+def _pixazo_submit(api_key: str, url: str, body: dict[str, Any]) -> str:
+    from distr.core.pixazo_client import _auth_headers
+
+    res = _http_json("POST", url, _auth_headers(api_key), body)
+    rid = res.get("request_id") or res.get("job_id")
+    if not rid:
+        raise RuntimeError("Pixazo submit returned no request_id.")
+    return str(rid)
+
+
+def _pixazo_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str) -> bytes:
+    content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+    if spec["max_images"]:
+        for i, p in enumerate(images):
+            if p.stat().st_size > 30 * 1024 * 1024:
+                raise ValueError(f"{p.name} is over Pixazo's 30 MB frame limit.")
+            item: dict[str, Any] = {"type": "image_url", "image_url": {"url": _data_uri(p)}}
+            if len(images) == 2:
+                item["role"] = "first_frame" if i == 0 else "last_frame"
+            content.append(item)
+        body = {"content": content, "resolution": "480p", "ratio": "adaptive", "duration": spec["duration_s"]}
+    else:
+        body = {"content": content, "resolution": "480p", "ratio": "16:9", "duration": spec["duration_s"]}
+    out = _pixazo_wait(api_key, _pixazo_submit(api_key, spec["endpoint"], body))
+    urls = out.get("media_url") or out.get("media_urls") or []
+    urls = [urls] if isinstance(urls, str) else urls
+    if not urls:
+        raise RuntimeError("Pixazo finished without a video URL.")
+    return _download(urls[0])
+
+
+def _pixazo_llm(spec: dict[str, Any], prompt: str, api_key: str) -> str:
+    out = _pixazo_wait(api_key, _pixazo_submit(api_key, spec["endpoint"], {"prompt": prompt, "max_tokens": LLM_MAX_TOKENS}))
+    text = out.get("output")
+    if isinstance(text, str) and text.strip():
+        return text.strip()
+    urls = out.get("media_url") or []
+    urls = [urls] if isinstance(urls, str) else urls
+    if urls:
+        return _download(urls[0], timeout=60).decode("utf-8", errors="replace").strip()
+    raise RuntimeError("Pixazo returned no text.")
+
+
+def video_path(planning_dir: Path, screen_key: str) -> Path:
+    from distr.core.planning.frame_regen import _safe_screen_key
+
+    return planning_dir / f"{_safe_screen_key(screen_key)}.mp4"
+
+
+def run_generative_node(
+    planning_dir: Path,
+    *,
+    screen_key: str,
+    model_id: str,
+    prompt: str,
+    reference_screens: list[str] | None = None,
+    dry_run: bool = False,
+    settings: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run (or with dry_run, only price) one video or LLM node. Video saves <key>.mp4 in the planning folder."""
+    from distr.core.planning.frame_regen import _resolve_reference_files, _safe_screen_key
+
+    key = _safe_screen_key(screen_key)
+    spec = next((e for e in GEN_MODEL_CATALOG if e["id"] == model_id), None)
+    if not spec:
+        raise ValueError("That model is not in the video/LLM catalog.")
+    text = str(prompt or "").strip()
+    if not text:
+        raise ValueError("Add an instruction, or wire a prompt node in.")
+    cfg = settings if settings is not None else _load_settings()
+    images = _resolve_reference_files(planning_dir, key, reference_screens)[: spec["max_images"]] if spec["max_images"] else []
+    if len(images) < spec["min_images"]:
+        raise ValueError(f"{spec['name']} needs {spec['min_images']} wired image input{'s' if spec['min_images'] > 1 else ''} with an output.")
+    api_key = _api_key(spec["setting_key"], cfg)
+    base = {"screen_key": key, "kind": spec["kind"], "model_id": spec["id"], "model_name": spec["name"],
+            "estimated_cost_usd": spec["cost_usd"], "cost_label": spec["cost_label"], "reference_files": [p.name for p in images]}
+    if dry_run:
+        return {"dry_run": True, "available": bool(api_key), **base}
+    if not api_key:
+        raise ValueError(f"{spec['name']} is not configured in DecisionsAI Settings.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if spec["kind"] == "llm":
+        answer = _kie_llm(spec, text, api_key) if spec["provider"] == "kie" else _pixazo_llm(spec, text, api_key)
+        return {"ok": True, "captured_at": now_iso, "text": answer[:8000], **base}
+
+    blob = _kie_video(spec, text, images, api_key) if spec["provider"] == "kie" else _pixazo_video(spec, text, images, api_key)
+    if not blob:
+        raise RuntimeError("The provider returned an empty video.")
+    planning_dir.mkdir(parents=True, exist_ok=True)
+    out = planning_dir / f"{key}.mp4"
+    out.write_bytes(blob)
+    (planning_dir / f"{key}.video.json").write_text(json.dumps({
+        "screen_id": key, "captured_at": now_iso, "prompt": text, "model": spec["id"],
+        "estimated_cost_usd": spec["cost_usd"], "reference_assets": [p.name for p in images],
+    }, indent=2), encoding="utf-8")
+    return {"ok": True, "captured_at": now_iso, **base}

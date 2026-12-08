@@ -236,6 +236,8 @@ def _get_tool_definitions(
         ("WakeUpTool", {}),
         # Speak on Desktop (remote intercom from Telegram)
         ("SpeakOnDesktopTool", dict(event_queue=event_queue)),
+        # Send Message to Telegram
+        ("SendMessageToTelegramTool", dict(event_queue=event_queue)),
         # Send File to Telegram
         ("SendFileToTelegramTool", dict(chat_manager=chat_manager, event_queue=event_queue)),
         # Send Voice Note to Telegram
@@ -621,6 +623,7 @@ TOOL_REGISTRY = {
     "DelegatedWorkflowTool": ("integrations.delegated_workflow", "DelegatedWorkflowTool"),
     "MarkdownToGoogleDocTool": ("integrations.markdown_to_google_doc", "MarkdownToGoogleDocTool"),
     "UploadDocToGoogleTool":   ("integrations.upload_doc_to_google", "UploadDocToGoogleTool"),
+    "SendMessageToTelegramTool": ("integrations.send_message_to_telegram", "SendMessageToTelegramTool"),
     "SendFileToTelegramTool":  ("integrations.send_file_to_telegram", "SendFileToTelegramTool"),
     "SendVoiceNoteToTelegramTool": ("integrations.send_voice_note_to_telegram", "SendVoiceNoteToTelegramTool"),
     "WhatsAppToolkitTool": ("integrations.whatsapp_toolkit", "WhatsAppToolkitTool"),
@@ -825,6 +828,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     ),
     "MarkdownToGoogleDocTool": "Convert Markdown content from the clipboard into a formatted Google Doc and open it in the browser.",
     "UploadDocToGoogleTool": "Upload a local DOC or DOCX file to Google Drive as a Google Doc.",
+    "SendMessageToTelegramTool": "Send a text message directly to the user's phone via Telegram.",
     "SendFileToTelegramTool": "Send a file or image to a Telegram user or group chat.",
     "SendVoiceNoteToTelegramTool": "Record or convert text to a voice note and send it via Telegram.",
     "WhatsAppToolkitTool": (
@@ -847,7 +851,10 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "PlaywrightTool": "Run browser automation scripts using Playwright to interact with web pages, fill forms, and scrape data.",
     "PiAgentTool": "Delegate coding and query tasks to the pi AI coding agent. Sends the instruction to pi, waits for the result, and returns it. Use for any project-level code, query, or terminal task. Can also send screenshot file paths for pi to read and analyze — include the full file path in the instruction. Use when the user says: send screenshot to pi, push to CLI, screenshot and send to pi, analyze this screenshot in context of my project.",
     "TerminalOverviewTool": "Get the current state of a project's terminal session — last command and output. Use when the user asks about terminal activity.",
-    "DevelopmentControlTool": "Inspect and manage Development threads, workflows, automations, Incoming, and Reports through explicit Development surface identifiers.",
+    "DevelopmentControlTool": (
+        "Inspect and manage Development threads, workflows, automations, Incoming messages, Incoming proposals "
+        "(harvest, list, accept, queue, run, dismiss, list dismissed, restore), and Reports from desktop, remote app, or Telegram."
+    ),
     "ReadConversationTool": "Read recent messages of another conversation: a chat agent's chat by name (e.g. what I said to Uncle Roger), or a chat or thread by id or title. Read-only.",
     "PlanningTool": "Read a project's Plan from Development Planning: plan inventory, interfaces, data and documents sections. Read-only. Use for plan status and what the plan says.",
     "LayaSubmitTool": "Hand a request to Laya: route it to a project, select or create a Chat thread, dispatch the agent turn and stream progress.",

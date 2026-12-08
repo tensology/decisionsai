@@ -427,6 +427,14 @@ export function createSidebar({ context, actions, el }) {
         el('board-context-activate').disabled = Boolean(board?.in_use);
         el('board-context-archive').classList.toggle('hidden', board?.provider !== 'decisions');
         el('board-context-delete').classList.toggle('hidden', board?.provider !== 'decisions');
+        const isVideo = Boolean(actions.isVideoBoard?.(board));
+        menu.querySelector('[data-board-menu-terminals]')?.classList.toggle('hidden', isVideo);
+        el('board-context-terminals')?.classList.toggle('hidden', isVideo);
+        el('board-context-terminal-toggle')?.classList.toggle('hidden', isVideo);
+        const settingsButton = el('board-context-settings');
+        if (settingsButton) {
+            settingsButton.disabled = !board?.project_id || !actions.projectById(board.project_id);
+        }
         const project = actions.projectById(board?.project_id);
         const openFolderButton = el('board-context-open-folder');
         openFolderButton.querySelector('.context-menu-label').textContent = `Show in ${actions.systemFileManagerLabel()}`;
@@ -1032,6 +1040,9 @@ export function createSidebar({ context, actions, el }) {
         });
         el('board-context-plan').addEventListener('click', () => {
             if (state.contextBoardKey) actions.openBoardPlan(state.contextBoardKey);
+        });
+        el('board-context-settings')?.addEventListener('click', () => {
+            if (state.contextBoardKey) actions.openBoardSettings?.(state.contextBoardKey);
         });
         el('board-context-activate').addEventListener('click', async () => {
             const board = actions.boardByKey(state.contextBoardKey);

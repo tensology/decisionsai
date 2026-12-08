@@ -1,9 +1,9 @@
-@import './shell.css?v=20261123-menu-consistency';
+@import './shell.css?v=20261208-drawer-select';
 @import './shared/components.css?v=20261102-verify';
 @import './threads/styles.css?v=20261205-ps9';
 @import './sidebar/styles.css?v=20261204-tablet-consistency';
-@import './boards/styles.css?v=20261203-legacy-qa';
-@import './planning/styles.css?v=20261207-frame-regen';
+@import './boards/styles.css?v=20261208-kanban-headers';
+@import './planning/styles.css?v=20261208-nle4';
 @import './incoming/styles.css?v=20261118-message-copy';
 @import './automations/styles.css?v=20261204-tablet-consistency';
 @import './workflows/styles.css?v=20261120-wfplan';

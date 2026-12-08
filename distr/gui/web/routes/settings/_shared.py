@@ -178,7 +178,6 @@ class GeneralSettings(BaseModel):
     openai_tts_instructions: str = ""
     elevenlabs_tts_model: str = "eleven_flash_v2_5"
     coqui_voice: str = "p225"
-    qwen3_voice: str = "aiden"
     f5tts_voice: str = "default"
     voxcpm_voice: str = "default"
     pixazo_voice: str = "voxcpm"

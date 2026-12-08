@@ -84,7 +84,8 @@ button.kanban-run-status:focus-visible { box-shadow: 0 0 0 1px var(--studio-acce
 .development-kanban-list-description.marquee:hover .development-kanban-list-description-track, .development-kanban-card.list-row:focus .development-kanban-list-description-track { animation-play-state: paused; }
 .kanban-list-time { padding: 0 !important; background: transparent !important; color: var(--studio-dim) !important; font: 8px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; text-transform: none !important; }
 .development-kanban-card.list-row footer { display: none; }
-.development-kanban-empty { display: grid; min-width: min(520px, 100%); min-height: 180px; place-items: center; padding: 28px; border: 1px dashed var(--studio-line); border-radius: 10px; color: var(--studio-muted); text-align: center; }
+.development-kanban-empty { display: grid; flex: 1 1 100%; width: 100%; min-height: min(360px, 100%); place-items: center; padding: 28px; color: var(--studio-muted); text-align: center; }
+html.dev-board-route .thread-conversation, html.dev-board-route #development-composer-layer, html.dev-board-route #task-state { display: none !important; }
 .kanban-ticket-dialog { width: var(--ticket-modal-width); height: var(--ticket-modal-height); max-height: var(--ticket-modal-height); border-radius: var(--ticket-modal-radius); }
 .kanban-ticket-dialog form { display: grid; height: 100%; max-height: var(--ticket-modal-height); grid-template-rows: auto auto minmax(0, 1fr) auto; margin: 0; }
 .kanban-ticket-dialog form > header { padding: var(--ticket-modal-header-pad); }
@@ -210,3 +211,29 @@ button.kanban-run-status:focus-visible { box-shadow: 0 0 0 1px var(--studio-acce
     font-size: 11px;
     font-weight: 600;
 }
+
+/* Video production board (storyboard plans): shot cards reuse the Kanban lane and card; only the frame thumbnail and the shot number are added. */
+.development-kanban-card-list[data-production-dropzone] { overflow-x: hidden; }
+.production-card { min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; cursor: grab; }
+.production-card:active { cursor: grabbing; }
+.production-card[aria-busy="true"] { cursor: progress; }
+.production-card-thumb { display: grid; width: 100%; min-width: 0; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--studio-line-soft); border-radius: 6px; background: rgba(255,255,255,.03); }
+.production-card-thumb > * { grid-area: 1 / 1; min-width: 0; min-height: 0; }
+.production-card-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; -webkit-user-drag: none; }
+.production-card-thumb img[hidden], .production-card-thumb [hidden] { display: none; }
+.production-card-number { display: grid; min-width: 22px; height: 20px; flex: 0 0 auto; align-self: flex-start; place-items: center; padding: 0 5px; border-radius: 4px; background: rgba(255,255,255,.06); color: var(--studio-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Shot titles wrap in full: own title row, so the shared one-line clip + hover marquee on ticket titles (overflow-names) does not cut timings like "(1.8s-3.3s)". */
+.production-card-title { display: flex; min-width: 0; align-items: flex-start; gap: 6px; }
+.production-card-title > strong { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.production-card footer { min-width: 0; }
+.production-card footer span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.production-card footer span:first-child { flex: 1 1 auto; }
+.production-card footer span:last-child { flex: 0 0 auto; max-width: 60%; text-align: right; }
+
+/* Slice 3d: video production board only. Six stage columns share the width at 1280 (sidebar open) without a sideways scroll; ticket Kanbans keep their 260px minimum. */
+.development-kanban-lanes:has(> [data-production-lane]) { gap: 10px; }
+.development-kanban-lanes:has(> [data-production-lane]) > .development-kanban-lane { min-width: 0; }
+/* Card footer labels wrap instead of truncating: stack the two labels, each using the full card width. */
+.production-card footer { flex-direction: column; align-items: flex-start; gap: 2px; }
+.production-card footer span { white-space: normal; overflow: visible; text-overflow: clip; }
+.production-card footer span:last-child { max-width: none; text-align: left; }

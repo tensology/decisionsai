@@ -321,7 +321,8 @@ def test_removal_preserves_exact_retained_chronology_including_legacy_execution_
 @pytest.mark.parametrize('event_type', ['turn_started', 'execution_started'])
 def test_stale_active_marker_is_reaped_without_deleting_history(isolated, status, event_type):
     with isolated() as db:
-        db.add(Chat(id=100, project_id=1, title='Retained conversation'))
+        db.add(Chat(id=100, project_id=1, title='Retained conversation',
+                    params=json.dumps({'active_turn_chat_row_id': 100})))
         db.flush()
         marker = ChatTurnEvent(chat_id=100, turn_id=100, sequence=1, event_id='stale',
                                event_type=event_type, status=status)
@@ -331,6 +332,27 @@ def test_stale_active_marker_is_reaped_without_deleting_history(isolated, status
         removals.remove_project(db, 1)
         db.commit()
         assert db.get(Project, 1).deleted_at is not None
-        assert db.get(Chat, 100).title == 'Retained conversation'
+        chat = db.get(Chat, 100)
+        assert chat.title == 'Retained conversation'
+        assert 'active_turn_chat_row_id' not in json.loads(chat.params or '{}')
         assert db.query(ChatTurnEvent).count() == 1
         assert db.get(ChatTurnEvent, marker_id).status == 'cancelled'
+
+
+def test_get_turns_treats_reaped_cancelled_start_marker_as_inactive(isolated, monkeypatch):
+    from distr.core import chat_turns
+
+    monkeypatch.setattr(chat_turns, 'get_session', isolated)
+    with isolated() as db:
+        db.add(Chat(id=100, project_id=1, title='Legacy reaped thread',
+                    params=json.dumps({'active_turn_chat_row_id': 101})))
+        db.add(Chat(id=101, parent_id=100, project_id=1, input='Hello'))
+        db.flush()
+        db.add(ChatTurnEvent(chat_id=100, turn_id=101, sequence=1, event_id='reaped-1',
+                             event_type='turn_started', status='cancelled'))
+        db.commit()
+    result = chat_turns.get_turns(100)
+    assert result['active_turn'] is None
+    assert len(result['turns']) == 1
+    assert result['turns'][0]['active'] is False
+    assert result['turns'][0]['status'] == 'cancelled'

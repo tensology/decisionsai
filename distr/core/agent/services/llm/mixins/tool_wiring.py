@@ -824,20 +824,21 @@ class ToolWiringMixin:
             current_intent_names = intent_tool_names(last_user_message)
             if current_intent_names:
                 self._active_intent_tool_names = list(current_intent_names)
-            elif len(last_user_message.split()) <= 8:
+            elif len(last_user_message.split()) <= 10:
                 # Short conversational answer/follow-up (e.g. "It's Roland." after
-                # discussing Gmail): keep the immediately preceding intent tools
-                # available so the model does not lose the active connector.
+                # discussing Gmail, or "Can you dismiss it?" after a proposal card):
+                # keep the immediately preceding intent tools available so the model
+                # does not lose the active connector or Development proposal controls.
                 carried = list(getattr(self, "_active_intent_tool_names", []) or [])
                 if not carried:
-                    prev_users = [
-                        strip_rag_block(str(m.get("content") or ""))
+                    recent_msgs = [
+                        (m.get("role"), strip_rag_block(str(m.get("content") or "")))
                         for m in (getattr(self, "_messages", None) or [])
-                        if m.get("role") == "user" and isinstance(m.get("content"), str)
+                        if m.get("role") in {"user", "assistant"} and isinstance(m.get("content"), str)
                     ]
-                    if prev_users and prev_users[-1].strip() == last_user_message.strip():
-                        prev_users = prev_users[:-1]
-                    for prev_text in reversed(prev_users[-2:]):
+                    if recent_msgs and recent_msgs[-1][0] == "user" and recent_msgs[-1][1].strip() == last_user_message.strip():
+                        recent_msgs = recent_msgs[:-1]
+                    for role, prev_text in reversed(recent_msgs[-4:]):
                         carried = intent_tool_names(prev_text)
                         if carried:
                             break

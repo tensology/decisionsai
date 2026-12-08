@@ -58,9 +58,23 @@ from .local_workers import (
     resolve_local_harness_selection,
 )
 
-def _output_justifies_noop(output: str) -> bool:
-    lowered = str(output or "").strip().lower()
-    return any(token in lowered for token in ("no changes needed", "already", "nothing to"))
+_MAX_FINGERPRINT_BYTES = 10 * 1024 * 1024
+_MAX_FINGERPRINT_FILES = 500
+_NOOP_PHRASE_RE = re.compile(
+    r"\b(?:no\s+changes?\s+(?:needed|required)|nothing\s+to\s+(?:change|update|modify|do)|"
+    r"already\s+(?:implemented|fixed|present|up\s+to\s+date|in\s+place|resolved))\b",
+    re.IGNORECASE,
+)
+
+
+def _output_justifies_noop(output: str, *, step_contract: dict[str, Any] | None = None) -> bool:
+    if isinstance(step_contract, dict):
+        if step_contract.get("allow_noop") is False:
+            return False
+        if step_contract.get("requires_file_change") and not step_contract.get("allow_noop"):
+            return False
+    lowered = str(output or "").strip()
+    return bool(_NOOP_PHRASE_RE.search(lowered))
 
 
 def _turn_outcome(
@@ -218,6 +232,8 @@ def _git_untracked_fingerprints(folder: str, status: dict[str, str] | None = Non
     snapshot = status if status is not None else _dh()._git_status_snapshot(str(root))
     fingerprints: dict[str, str] = {}
     for relative, entry_status in snapshot.items():
+        if len(fingerprints) >= _MAX_FINGERPRINT_FILES:
+            break
         if entry_status != "??":
             continue
         candidate = (root / relative).resolve()
@@ -236,6 +252,8 @@ def _git_dirty_fingerprints(folder: str, status: dict[str, str]) -> dict[str, st
         return {}
     fingerprints = {}
     for relative in status:
+        if len(fingerprints) >= _MAX_FINGERPRINT_FILES:
+            break
         candidate = (root / relative).resolve()
         if candidate.is_relative_to(root):
             fingerprints[relative] = _file_fingerprint(candidate)
@@ -248,16 +266,46 @@ def _git_head(folder: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else ''
 
 
-def _file_fingerprint(path: Path) -> str:
+def _file_fingerprint(path: Path, *, max_bytes: int = _MAX_FINGERPRINT_BYTES) -> str:
     if not path.exists():
         return "missing"
     if not path.is_file():
         return "unsupported"
+    try:
+        st = path.stat()
+    except OSError:
+        return "missing"
+    if st.st_size > max_bytes:
+        return f"skipped_large:{st.st_size}:{st.st_mtime_ns}"
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _batch_numstat(root: Path, base_ref: str) -> dict[str, tuple[int, int]]:
+    """Collect per-file additions/deletions in one git subprocess instead of one per file."""
+    result = subprocess.run(
+        ["git", "-C", str(root), "diff", "--numstat", base_ref],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    stats: dict[str, tuple[int, int]] = {}
+    if result.returncode != 0 or not result.stdout:
+        return stats
+    for line in result.stdout.splitlines():
+        columns = line.split("\t", 2)
+        if len(columns) < 3:
+            continue
+        add = int(columns[0]) if columns[0].isdigit() else 0
+        delete = int(columns[1]) if columns[1].isdigit() else 0
+        rel = columns[2].strip().strip('"')
+        if rel:
+            stats[rel] = (add, delete)
+    return stats
 
 
 def _turn_change_manifest(
@@ -302,6 +350,8 @@ def _turn_change_manifest(
         for path in set(before) | set(after) | committed
         if path in committed or before.get(path) != after.get(path) or _untracked_content_changed(path) or content_changed(path)
     )
+    head_numstat = _batch_numstat(root, "HEAD") if paths else {}
+    committed_numstat = _batch_numstat(root, before_head) if (paths and committed and before_head) else {}
     files: list[dict[str, Any]] = []
     total_additions = 0
     total_deletions = 0
@@ -315,7 +365,8 @@ def _turn_change_manifest(
         additions = deletions = 0
         if status == "??" and candidate.is_file():
             try:
-                additions = len(candidate.read_text(encoding="utf-8", errors="replace").splitlines())
+                if candidate.stat().st_size <= _MAX_FINGERPRINT_BYTES:
+                    additions = len(candidate.read_text(encoding="utf-8", errors="replace").splitlines())
             except OSError:
                 additions = 0
             # Content-only edits to an already-untracked file still need a
@@ -323,18 +374,9 @@ def _turn_change_manifest(
             if additions == 0 and _untracked_content_changed(relative):
                 additions = 1
         else:
-            result = subprocess.run(
-                ["git", "-C", str(root), "diff", "--numstat", before_head if relative in committed else "HEAD", "--", relative],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            )
-            if result.stdout.strip():
-                columns = result.stdout.splitlines()[-1].split("\t", 2)
-                if len(columns) >= 2:
-                    additions = int(columns[0]) if columns[0].isdigit() else 0
-                    deletions = int(columns[1]) if columns[1].isdigit() else 0
+            stat_map = committed_numstat if relative in committed else head_numstat
+            if relative in stat_map:
+                additions, deletions = stat_map[relative]
         if relative in before and before_fingerprints:
             # HEAD includes the user's pre-existing edits. Do not present
             # those line totals as changes made by this turn.

@@ -321,7 +321,7 @@ def send_message_via_relay(*, jid: str, text: str, caption: str = "", before_sen
             url,
             json=payload,
             headers=headers,
-            timeout=10,
+            timeout=30,
         )
         try:
             data = resp.json()
@@ -331,6 +331,10 @@ def send_message_via_relay(*, jid: str, text: str, caption: str = "", before_sen
                 and data.get("success") is True and not data.get("error")):
             return {"jid": jid, **data}
         error = data.get("error") if isinstance(data, dict) else None
+        logger.warning(
+            "WhatsApp relay send unconfirmed jid=%s status=%s error=%r body=%r",
+            jid, resp.status_code, error, (resp.text or "")[:300],
+        )
         return {"success": False, "error": error or "WhatsApp relay did not acknowledge the send. Check the original conversation before retrying.",
                 "status_code": resp.status_code}
     except Exception as exc:

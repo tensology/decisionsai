@@ -111,14 +111,14 @@ def validate_plan_references(items, *, asset_ids=()):
 
 
 # ---- Interface node metadata sidecar (N6): one trailing line per item --------------------------------
-# wire:    # decisions-flow: {"v":1,"nodes":{"<screen id>":{"shape":..,"image":..,"note":..,"links":{..}}}}
+# wire:    # decisions-flow: {"v":1,"nodes":{"<screen id>":{"shape":..,"image":..,"note":..,"links":{..},"start_s":..,"end_s":..,"rating":1-5,"order":n}}}
 # mermaid: %% decisions-flow: {"v":1,"nodes":{"<node id>":{"image":..,"note":..,"links":{..}}}}
 # Both are comment lines, so the wire parser / renderer / validate_wireframe and Mermaid ignore them.
 FLOW_SIDECAR_PREFIX = {"wire": "# decisions-flow:", "mermaid": "%% decisions-flow:"}
 FLOW_SHAPES = ("page", "rectangle", "square", "circle", "oval", "diamond")
 FLOW_SIDECAR_MAX_BYTES = 16 * 1024
 FLOW_NODE_LIMIT = 500
-FLOW_NOTE_LIMIT = 500
+FLOW_NOTE_LIMIT = 2000   # same cap as flow-meta.js NOTE_LIMIT (shot prompts are long)
 FLOW_LINK_LABEL_LIMIT = 120
 _FLOW_ID = re.compile(r"^[A-Za-z][\w-]{0,63}$")
 _SCREEN_ID = re.compile(r"^\s*screen\b.*?\bid=([A-Za-z][\w-]{0,63})\b")
@@ -179,8 +179,24 @@ def validate_flow_sidecar(content, content_format, *, asset_ids=None):
         if not isinstance(meta, dict):
             raise PlanValidationError(f'Flow metadata for "{node_id}" must be an object.')
         for field in meta:
-            if field not in ("shape", "image", "note", "links"):
+            if field not in ("shape", "image", "note", "links", "start_s", "end_s", "model", "refs", "source", "rating", "order"):
                 raise PlanValidationError(f'Unknown flow metadata field "{field}".')
+        for field in ("start_s", "end_s"):
+            if field in meta and (not isinstance(meta[field], (int, float)) or isinstance(meta[field], bool) or meta[field] < 0):
+                raise PlanValidationError(f'Flow metadata "{field}" for "{node_id}" must be a number of seconds, 0 or more.')
+        if "model" in meta and (not isinstance(meta["model"], str) or len(meta["model"]) > 120):
+            raise PlanValidationError(f'Flow metadata "model" for "{node_id}" must be text of at most 120 characters.')
+        # Storyboard shots: the Assets-pool slots linked to the shot, and the board's manual frame order (0-based position).
+        # `rating` is no longer written by the UI; a value saved earlier is still accepted so old boards keep saving.
+        if "refs" in meta and (not isinstance(meta["refs"], list) or len(meta["refs"]) > 12 or not all(isinstance(r, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", r) for r in meta["refs"])):
+            raise PlanValidationError(f'Flow metadata "refs" for "{node_id}" must be a list of at most 12 asset ids.')
+        # A shot fed by a generative board node: "<board id>:<node id>".
+        if "source" in meta and (not isinstance(meta["source"], str) or not re.fullmatch(r"\d{1,9}:[A-Za-z][A-Za-z0-9_-]{0,63}", meta["source"])):
+            raise PlanValidationError(f'Flow metadata "source" for "{node_id}" must be "<board id>:<node id>".')
+        if "rating" in meta and (not isinstance(meta["rating"], int) or isinstance(meta["rating"], bool) or not 1 <= meta["rating"] <= 5):
+            raise PlanValidationError(f'Flow metadata "rating" for "{node_id}" must be a whole number from 1 to 5.')
+        if "order" in meta and (not isinstance(meta["order"], int) or isinstance(meta["order"], bool) or not 0 <= meta["order"] <= 9999):
+            raise PlanValidationError(f'Flow metadata "order" for "{node_id}" must be a whole number from 0 to 9999.')
         if "shape" in meta:
             if content_format == "mermaid":
                 raise PlanValidationError("Node shapes for Mermaid flows are set in the diagram itself, not in flow metadata.")

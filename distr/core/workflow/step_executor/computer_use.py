@@ -122,7 +122,7 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
         if not goal:
             return {"output": "No goal provided for computer_use step.", "passed": False}
 
-        max_iter = min(int(config.get("max_iterations", 15)), 25)
+        max_iter = min(int(config.get("max_iterations", 8)), 15)
         stuck_threshold = int(config.get("stuck_threshold", 3))
         escalate = bool(config.get("escalate_on_ambiguity", True))
         resize_w = int(config.get("screenshot_resize_width", 1280))
@@ -190,7 +190,27 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
 
             # ── 3. Check terminal states ─────────────────────────────────────
             if action_type == "finished":
-                summary = self._cu_format_summary(goal, iteration_log, action.get("reason", "Goal achieved."))
+                post_ok, post_msg = self._cu_run_post_check(config)
+                if not post_ok:
+                    iteration_log.append({
+                        "i": i + 1,
+                        "type": "post_check_failed",
+                        "description": post_msg,
+                    })
+                    if action_event_id:
+                        from distr.core.chat_turns import finish_tool
+
+                        finish_tool(action_event_id, success=False, summary=post_msg, detail=post_msg)
+                    consecutive_stuck += 1
+                    if consecutive_stuck >= stuck_threshold:
+                        summary = self._cu_format_summary(goal, iteration_log, f"Post-check failed: {post_msg}")
+                        return {"output": summary, "passed": False, "post_check_error": post_msg}
+                    continue
+                summary = self._cu_format_summary(
+                    goal,
+                    iteration_log,
+                    f"{action.get('reason', 'Goal achieved.')} ({post_msg})" if post_msg else action.get("reason", "Goal achieved."),
+                )
                 if action_event_id:
                     from distr.core.chat_turns import finish_tool
 
@@ -292,6 +312,60 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
             ),
             "passed": False,
         }
+
+    @staticmethod
+    def _cu_run_post_check(config: Dict[str, Any]) -> tuple[bool, str]:
+        """Run a deterministic post-check before accepting a vision 'finished' claim."""
+        post_check = config.get("post_check")
+        if not isinstance(post_check, dict) or not post_check:
+            if config.get("require_post_check"):
+                return False, "post_check required but not configured"
+            return True, ""
+
+        check_type = str(post_check.get("type") or "").strip().lower()
+        try:
+            if check_type == "file_exists":
+                target = Path(str(post_check.get("path") or "")).expanduser()
+                if target.exists():
+                    return True, f"verified file exists: {target.name}"
+                return False, f"expected file not found: {target}"
+            if check_type == "http_status":
+                import urllib.request
+
+                url = str(post_check.get("url") or "").strip()
+                expected = int(post_check.get("expected_status", 200))
+                req = urllib.request.Request(url, method="GET")
+                with urllib.request.urlopen(req, timeout=float(post_check.get("timeout", 5.0))) as resp:
+                    code = int(getattr(resp, "status", 0) or 0)
+                if code == expected:
+                    return True, f"verified HTTP {code} from {url}"
+                return False, f"expected HTTP {expected} from {url}, got {code}"
+            if check_type == "command":
+                cmd = post_check.get("cmd")
+                args = cmd if isinstance(cmd, list) else str(cmd or "").split()
+                if not args:
+                    return False, "post_check command is empty"
+                proc = subprocess.run(
+                    args,
+                    cwd=str(post_check.get("cwd")) if post_check.get("cwd") else None,
+                    capture_output=True,
+                    text=True,
+                    timeout=float(post_check.get("timeout", 15.0)),
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    return True, f"verified command exited 0: {' '.join(args[:4])}"
+                return False, f"post_check command exited {proc.returncode}"
+            if check_type == "git_dirty":
+                from distr.core.receipts import capture_git_snapshot
+
+                snap = capture_git_snapshot(str(post_check.get("repo_path") or ""))
+                if snap.get("is_git_repo") and int(snap.get("dirty_count") or 0) > 0:
+                    return True, f"verified git dirty ({snap['dirty_count']} files)"
+                return False, "expected dirty git working tree, none found"
+            return False, f"unknown post_check type: {check_type!r}"
+        except Exception as exc:
+            return False, f"post_check {check_type!r} failed closed: {exc}"
 
     def _cu_capture_screenshot(self, max_width: int = 1280) -> Optional[str]:
         """Capture the screen and return a base64 JPEG resized to max_width."""

@@ -9,6 +9,19 @@ from .time import utc_now_naive
 import json
 
 
+VALID_BOARD_TYPES = ("website", "application", "video_production")
+VIDEO_PRODUCTION_LANES = ("Concept", "Script", "Storyboard", "Generate", "Review", "Approved")
+
+
+def normalize_board_type(value: str | None) -> str:
+    raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in {"video", "video_production", "storyboard", "production", "film"}:
+        return "video_production"
+    if raw in {"application", "app", "client_app", "client_side_application", "software"}:
+        return "application"
+    return "website"
+
+
 class KanbanBoard(Base):
     __tablename__ = 'kanban_boards'
 
@@ -28,6 +41,7 @@ class KanbanBoard(Base):
     in_use = Column(Boolean, default=False)  # only one board can be in_use at a time (default board for agent)
     color = Column(String, nullable=True)  # board accent color (hex, e.g. '#f97316')
     position = Column(Integer, default=0)  # sidebar display order
+    board_type = Column(String, default='website', nullable=False)  # 'website', 'application', 'video_production'
     orchestrator_policy = Column(Text, nullable=True)  # JSON board overrides for routing/corrections
 
     created_date = Column(DateTime, default=utc_now_naive)

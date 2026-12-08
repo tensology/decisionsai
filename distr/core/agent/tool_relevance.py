@@ -81,6 +81,10 @@ DEVELOPMENT_GROUP = IntentGroup(
         r"\bwhich\s+(?:project|thread)\b",
         r"\b(?:status|progress)\s+(?:of|on)\s+(?:the\s+)?(?:project|ticket|thread|build|plan)\b",
         r"\b(?:plan|planning|roadmap|milestones?)\b",
+        r"\bproposals?\b",
+        r"\bincoming\b",
+        r"\bharvest\b",
+        r"\b(?:dismiss|undismiss|restore|accept|approve|queue)\b.{0,40}\b(?:proposal|proposals|incoming|it|that|this|one)\b",
     ),
 )
 
@@ -192,6 +196,14 @@ def intent_groups_for_text(text: str) -> list[str]:
         groups.append("machine")
     explicit_tensology_mail, explicit_google_mail = explicit_mail_providers(qlow)
     mail_delete = mail_delete_request(qlow)
+    mail_triage_or_spam = bool(
+        re.search(
+            r"\b(?:spam|junk\s+mail|clean\s*up\s+(?:my\s+|the\s+)?(?:e-?mail|inbox|mail)|"
+            r"(?:anything|what(?:'s|\s+is))\s+(?:that\s+is\s+)?(?:pressing|urgent)\b)",
+            qlow,
+            re.IGNORECASE,
+        )
+    )
     generic_mail_read = (
         not mail_delete
         and _has(qlow, ("mail", "email", "inbox"))
@@ -202,8 +214,10 @@ def intent_groups_for_text(text: str) -> list[str]:
         groups.append("tensology_mail")
     if explicit_google_mail:
         groups.append("google_workspace")
-    if (generic_mail_read or mail_delete) and not explicit_tensology_mail and not explicit_google_mail:
+    if (generic_mail_read or mail_delete or mail_triage_or_spam) and not explicit_tensology_mail and not explicit_google_mail:
         groups.append("any_mail")
+    if mail_triage_or_spam:
+        groups.append("mail_attention")
     workspace_keywords = GMAIL_KEYWORDS + CALENDAR_KEYWORDS
     if (
         not explicit_tensology_mail
@@ -228,6 +242,7 @@ GROUP_TOOLS: dict[str, tuple[str, ...]] = {
     "machine": MACHINE_GROUP.tools,
     "tensology_mail": ("tensology_workspace",),
     "any_mail": ("tensology_workspace", "google_workspace"),
+    "mail_attention": ("initiative_attention", "development_control"),
     "google_workspace": ("google_workspace",),
     "delegated": ("delegated_workflow",),
 }

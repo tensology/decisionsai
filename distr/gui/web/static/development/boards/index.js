@@ -470,6 +470,7 @@ export function createBoards({ context, actions, el }) {
             return;
         }
         el('development-kanban-board').textContent = board.name || 'Untitled board';
+        el('development-kanban-view-board')?.closest('.development-kanban-view-toggle')?.classList.remove('hidden');
         const detail = context.boardDetails[board.key];
         if (!detail) {
             lanesNode.innerHTML = context.boardLoadErrors?.has(board.key)

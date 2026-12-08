@@ -157,12 +157,28 @@ def _settings() -> dict[str, Any]:
         return {}
 
 
-def _record_file_receipt(action: str, target: str, summary: str, proof: dict[str, Any]) -> None:
+def _record_file_receipt(
+    action: str,
+    target: str,
+    summary: str,
+    proof: dict[str, Any],
+    *,
+    run_id: int | None = None,
+    execution_session_id: int | None = None,
+    step_id: int | None = None,
+    project_id: int | None = None,
+    ticket_id: int | None = None,
+) -> None:
     try:
         from distr.core.receipts import record_receipts
 
         record_receipts(
             [{"action": action, "target": target, "status": "verified", "summary": summary, "proof": proof}],
+            run_id=run_id,
+            execution_session_id=execution_session_id,
+            step_id=step_id,
+            project_id=project_id,
+            ticket_id=ticket_id,
             emit_events=True,
         )
     except Exception:
@@ -171,7 +187,16 @@ def _record_file_receipt(action: str, target: str, summary: str, proof: dict[str
 
 def files(action: str, path: str, destination: str | None = None, content: str | None = None,
           overwrite: bool | None = False, approval_id: str | None = None, *, project_folder: str | None = None,
-          settings: dict[str, Any] | None = None, **_: Any) -> dict[str, Any]:
+          settings: dict[str, Any] | None = None, run_id: int | None = None,
+          execution_session_id: int | None = None, step_id: int | None = None,
+          project_id: int | None = None, ticket_id: int | None = None, **_: Any) -> dict[str, Any]:
+    receipt_ctx = {
+        "run_id": run_id,
+        "execution_session_id": execution_session_id,
+        "step_id": step_id,
+        "project_id": project_id,
+        "ticket_id": ticket_id,
+    }
     s = settings if settings is not None else _settings()
     if s.get("dev_files_enabled") is False:
         return _res(False, "The files tool is turned off (Settings > Development agent tools).")
@@ -225,7 +250,7 @@ def files(action: str, path: str, destination: str | None = None, content: str |
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content or "", encoding="utf-8")
             size = p.stat().st_size if p.exists() else 0
-            _record_file_receipt("file_edit", str(p), f"created {p.name} · {size} B", {"path": str(p), "bytes": size, "op": "create_file"})
+            _record_file_receipt("file_edit", str(p), f"created {p.name} · {size} B", {"path": str(p), "bytes": size, "op": "create_file"}, **receipt_ctx)
             return _res(True, f"created {p}", path=str(p))
 
         # --- approval-gated ---
@@ -244,7 +269,7 @@ def files(action: str, path: str, destination: str | None = None, content: str |
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content or "", encoding="utf-8")
             size = p.stat().st_size if p.exists() else 0
-            _record_file_receipt("file_edit", str(p), f"wrote {p.name} · {size} B", {"path": str(p), "bytes": size, "op": "write"})
+            _record_file_receipt("file_edit", str(p), f"wrote {p.name} · {size} B", {"path": str(p), "bytes": size, "op": "write"}, **receipt_ctx)
             return _res(True, f"wrote {p}", path=str(p))
         if action in ("move", "copy"):
             if not dest:
@@ -267,7 +292,7 @@ def files(action: str, path: str, destination: str | None = None, content: str |
                 trash_path(target)  # the replaced file goes to the Trash too
             if action == "move":
                 shutil.move(str(p), str(target))
-                _record_file_receipt("move", str(target), f"moved {p.name} -> {target.name}", {"from": str(p), "to": str(target), "exists": target.exists()})
+                _record_file_receipt("move", str(target), f"moved {p.name} -> {target.name}", {"from": str(p), "to": str(target), "exists": target.exists()}, **receipt_ctx)
             elif p.is_dir():
                 shutil.copytree(str(p), str(target))
             else:
@@ -283,7 +308,7 @@ def files(action: str, path: str, destination: str | None = None, content: str |
         if blocked:
             return blocked
         where = trash_path(p)
-        _record_file_receipt("delete", str(p), f"trashed {p.name}", {"path": str(p), "trash_location": where, "gone": not p.exists()})
+        _record_file_receipt("delete", str(p), f"trashed {p.name}", {"path": str(p), "trash_location": where, "gone": not p.exists()}, **receipt_ctx)
         return _res(True, f"moved {p} to the Trash", path=str(p), trash_location=where)
     except OSError as exc:
         return _res(False, f"{action} failed: {exc}")

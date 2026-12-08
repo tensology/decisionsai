@@ -834,19 +834,17 @@ def _project_root(workspace):
 
 
 def _planning_images(root):
-    """Image filenames in the linked project's planning/ folder. Names only.
+    """Image filenames in the linked project's .planning/ folder. Names only.
 
-    Also reads a legacy /.planning/ folder so earlier captures are still listed.
+    Also reads a plain planning/ folder that was not migrated, so earlier captures are still listed.
     """
     if not root:
         return []
     base = Path(root).expanduser()
-    folders = [base / "planning"]
-    if base.name != "planning":
-        folders.append(base / ".planning")
+    if base.name in (".planning", "planning"):
+        folders = [base, base.parent / ".planning", base.parent / "planning"]
     else:
-        folders.append(base.parent / ".planning")
-        folders.insert(0, base)
+        folders = [base / ".planning", base / "planning"]
     names = []
     seen = set()
     for folder in folders:
@@ -981,3 +979,43 @@ def rebuild_interfaces(workspace_id, *, provider, model_name, chat_id=None):
         "validation_warnings": warnings,
         "message": response.get("reply") or "Rebuilt the interfaces from the plan model.",
     }
+
+
+def append_assistant_turn(workspace_id, reply, *, chat_id=None):
+    """Store one assistant-only turn in a plan chat (no user message, no model call, no run claim).
+
+    Used for a generative-board LLM node output. It shows in the chat like any assistant turn and is part of the
+    history the next plan turn sends to the model. Returns the chat id it was written to.
+    """
+    body = str(reply or "").strip()
+    if not body:
+        raise ValueError("Nothing to add to the chat.")
+    _workspace(workspace_id)
+    with get_session() as db:
+        if db.get_bind().dialect.name == "sqlite":
+            db.execute(text("BEGIN IMMEDIATE"))
+        workspace = db.get(PlanWorkspace, workspace_id)
+        if workspace is None:
+            raise LookupError("Plan workspace not found.")
+        root = _root(db, workspace_id, chat_id)
+        if root is not None and root.is_archived:
+            root = None
+        if root is None:
+            live = [chat for chat in _workspace_roots(db, workspace_id, include_archived=False)]
+            root = live[-1] if live else None
+        if root is None:
+            from distr.core.planning.chats import new_root
+            provider, model = llm_factory.resolve_settings_keys(load_settings_from_db())
+            root = new_root(db, workspace, provider=str(provider or "").strip().lower() or None, model=model)
+            if _legacy_root(db, workspace_id) is None:
+                # Same link _claim makes for a first chat, so the new root is the workspace's Chat #1.
+                _upsert_work_item(db, root, workflow_id=None, ticket_id=None,
+                                  source_type="plan_workspace", source_ref=str(workspace_id),
+                                  board_key=workspace.board_key, board_provider=workspace.board_provider,
+                                  board_ticket_key=None, board_ticket_title=None, board_ticket_lane=None)
+        child = Chat(parent_id=root.id, project_id=root.project_id, input=None, response=body,
+                     provider=root.provider, model_name=root.model_name, autonomy_level="plan",
+                     params=json.dumps({"status": "complete", "source_type": "plan_workspace", "generative_node": "llm"}))
+        db.add(child)
+        db.commit()
+        return root.id
