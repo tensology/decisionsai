@@ -666,6 +666,8 @@ async def run_project_task(
             "service_tier": task.codex_service_tier,
             "complexity": ticket_complexity,
             "origin": origin,
+            **({"automation_id": task.adapter_options["automation_id"]}
+               if task.adapter_options.get("automation_id") else {}),
             **({"proactive_candidate_id": proactive_candidate_id}
                if origin == "proactive_orchestrator" and proactive_candidate_id is not None else {}),
             "instruction": instruction,
@@ -1053,7 +1055,10 @@ async def run_project_task(
                         raise ValueError(error)
                     db.commit()
             try:
-                return await run_queued_worker() if queued_workflow else await backend.send_task(task, on_event=_tracked_event)
+                from distr.core.keep_awake import keep_awake_lease
+
+                with keep_awake_lease(f"exec-{execution_session_id}"):
+                    return await run_queued_worker() if queued_workflow else await backend.send_task(task, on_event=_tracked_event)
             finally:
                 if ticket_id is not None and not worker_started and not continuation_owner:
                     from distr.core.work_intake.service import release_ticket_dispatch
@@ -1359,7 +1364,58 @@ async def run_project_task(
         )
     except Exception:
         logger.debug("Could not record provider execution certification", exc_info=True)
+    try:
+        from distr.core.agent_trace import record_agent_trace
+
+        record_agent_trace(
+            project_folder=task.folder,
+            harness=backend_id,
+            model=selected_model,
+            prompt=instruction,
+            success=bool(result.success),
+            output=result.output or "",
+            error=result.error or "",
+            usage=result.usage if isinstance(result.usage, dict) else {},
+            git_status_before=git_status_before,
+            git_status_after=git_status_after,
+            project_id=task.project_id,
+            project_name=task.project_name,
+            execution_session_id=execution_session_id,
+            run_id=run_id,
+            ticket_id=ticket_id,
+            origin=origin,
+        )
+    except Exception:
+        logger.debug("Could not record agent trace", exc_info=True)
     return result
+
+
+def build_native_resume_command(
+    backend_id: str,
+    executable: str,
+    session_id: str,
+    *,
+    prompt: str = "",
+) -> list[str]:
+    """Build a native CLI thread-resume command without requiring a manual nudge prompt."""
+    bid = str(backend_id or "").strip().lower().replace("-", "_")
+    sid = str(session_id or "").strip()
+    if not sid:
+        raise ValueError("session_id is required for native thread resume")
+    nudge = (prompt or "").strip() or "Continue from where you left off."
+    if bid in {"claude", "claude_code"}:
+        return [executable, "--resume", sid, "-p", nudge]
+    if bid == "codex":
+        return [executable, "exec", "resume", sid, "--json", "--trust", nudge]
+    if bid == "cursor":
+        return [executable, "--trust", "--force", "--resume", sid, "-p", "--output-format", "stream-json", nudge]
+    if bid == "opencode":
+        return [executable, "run", "--session", sid, nudge]
+    if bid == "pi":
+        return [executable, "-p", "--mode", "json", "--session-id", sid, nudge]
+    if bid in {"antigravity", "agy"}:
+        return [executable, "--output-format", "stream-json", "--resume", sid, "--print", nudge]
+    raise ValueError(f"Native thread resume is not supported for backend {backend_id!r}")
 
 
 def __getattr__(name: str):
