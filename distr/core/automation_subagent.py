@@ -292,10 +292,10 @@ def _execute_tool_automation(
     # gap3: keep the raw tool payload for notification_policy delivery.
     automation["_last_tool_raw"] = tool_result.get("raw") if isinstance(tool_result.get("raw"), dict) else {}
     output = str(tool_result.get("output") or "").strip()
-    spoken = str(tool_result.get("spoken_summary") or output).strip()
+    spoken = str(tool_result.get("spoken_summary") or "").strip()
     success = bool(tool_result.get("success"))
-    summary = spoken or output or ("Tool run finished." if success else "Tool run failed.")
-    return success, summary, spoken or summary
+    summary = output or spoken or ("Tool run finished." if success else "Tool run failed.")
+    return success, summary, spoken or summary[:650]
 
 
 def _execute_instruction_automation(

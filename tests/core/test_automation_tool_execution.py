@@ -514,3 +514,172 @@ def test_create_daily_plan_preset_automation(tmp_path, monkeypatch):
     assert automation["preset_id"] == "daily_plan"
     assert automation["action_config"]["tool"] == "proactive_orchestrator"
     assert automation["schedule"]["time"] == "09:30"
+    assert automation["context_retention_days"] == 5
+
+
+def test_run_automation_tool_strips_reference_json_and_formats_scan_markdown(monkeypatch):
+    from distr.core.automation_tool_runner import run_automation_tool
+
+    fake_scan = {
+        "success": True,
+        "spoken_summary": "I found 2 work items worth reviewing. The most important one is from the board for AuctionNow.",
+        "summary": {
+            "total_candidates": 2,
+            "critical_count": 1,
+            "high_count": 1,
+            "by_source": {"board": 1, "gmail": 1},
+            "by_project": {"AuctionNow": 1, "Merrypak": 1},
+        },
+        "candidates": [
+            {
+                "ticket_id": 166,
+                "title": "Fix auction checkout validation",
+                "project_name": "AuctionNow",
+                "source": "board",
+                "priority": "critical",
+                "recommended_action": "ask_dispatch",
+            },
+            {
+                "ticket_id": 199,
+                "title": "Bounce voucher investigation",
+                "project_name": "Merrypak",
+                "source": "gmail",
+                "priority": "high",
+                "recommended_action": "review_workflow_draft",
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        "distr.core.orchestrator_proactive.run_proactive_check",
+        lambda **kwargs: dict(fake_scan),
+    )
+
+    result = run_automation_tool("proactive_orchestrator", {"action": "scan", "limit": 12, "format": "summary"})
+    assert result["success"] is True
+    assert "REFERENCE:" not in result["output"]
+    assert "REFERENCE:" not in result["spoken_summary"]
+    assert "Fix auction checkout validation" in result["output"]
+    assert "Bounce voucher investigation" in result["output"]
+    assert "AuctionNow" in result["output"]
+
+
+def test_run_automation_tool_preserves_full_daily_plan_markdown_beyond_650_chars(monkeypatch):
+    from distr.core.automation_tool_runner import run_automation_tool
+    from distr.core.agent.tools.system.proactive_orchestrator import ProactiveOrchestratorTool
+
+    long_markdown = "# Daily Plan\n\n" + "\n".join(f"- Task {i}: verify production deployment item {i}" for i in range(1, 35))
+    assert len(long_markdown) > 1000
+    monkeypatch.setattr(
+        ProactiveOrchestratorTool,
+        "_build_daily_plan_result",
+        lambda self, **kwargs: {
+            "success": True,
+            "action": "daily_plan",
+            "spoken_summary": "Your daily plan is ready.",
+            "markdown": long_markdown,
+        },
+    )
+
+    result = run_automation_tool(
+        "proactive_orchestrator",
+        {"action": "daily_plan", "format": "summary", "from_automation_run": True},
+    )
+    assert result["success"] is True
+    assert "REFERENCE:" not in result["output"]
+    assert result["output"] == long_markdown
+    assert result["spoken_summary"] == "Your daily plan is ready."
+
+
+def test_automation_context_retention_prunes_older_than_5_days(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'retention.sqlite3'}")
+    from distr.core.automation.context_retention import prune_automation_context
+    from distr.core.db import Chat, ChatTurnEvent, get_session, init_db
+    from distr.core.db.automation import Automation, AutomationRun
+
+    init_db()
+    now = datetime(2026, 12, 8, 12, 0, 0)
+    old_ts = now - timedelta(days=8)
+    recent_ts = now - timedelta(days=2)
+
+    with get_session() as session:
+        root = Chat(
+            title="Afternoon work scan",
+            input="",
+            response="",
+            params=json.dumps({"development": {"turn_routes": {"old": {}, "recent": {}}}}),
+            created_date=old_ts,
+        )
+        session.add(root)
+        session.flush()
+        old_msg = Chat(parent_id=root.id, input="old", response="old resp", created_date=old_ts)
+        recent_msg = Chat(parent_id=root.id, input="new", response="new resp", created_date=recent_ts)
+        session.add_all([old_msg, recent_msg])
+        session.flush()
+        root.params = json.dumps({"development": {"turn_routes": {str(old_msg.id): {"a": 1}, str(recent_msg.id): {"b": 2}}}})
+
+        session.add(
+            ChatTurnEvent(
+                chat_id=root.id,
+                turn_id=old_msg.id,
+                sequence=1,
+                event_id="evt-old-1",
+                event_type="done",
+                status="completed",
+                title="Old",
+                summary="",
+                detail="",
+                metadata_json="{}",
+                created_date=old_ts,
+                modified_date=old_ts,
+            )
+        )
+        session.add(
+            ChatTurnEvent(
+                chat_id=root.id,
+                turn_id=recent_msg.id,
+                sequence=1,
+                event_id="evt-recent-1",
+                event_type="done",
+                status="completed",
+                title="Recent",
+                summary="",
+                detail="",
+                metadata_json="{}",
+                created_date=recent_ts,
+                modified_date=recent_ts,
+            )
+        )
+
+        auto = Automation(
+            name="Afternoon work scan",
+            automation_type="tool_action",
+            status="active",
+            thread_chat_id=root.id,
+            action_config=json.dumps({"context_retention_days": 5}),
+        )
+        session.add(auto)
+        session.flush()
+        session.add(AutomationRun(automation_id=auto.id, status="completed", started_at=old_ts, completed_at=old_ts, run_data="{}"))
+        session.add(AutomationRun(automation_id=auto.id, status="completed", started_at=recent_ts, completed_at=recent_ts, run_data="{}"))
+        session.commit()
+        auto_id = auto.id
+        root_id = root.id
+        old_msg_id = old_msg.id
+        recent_msg_id = recent_msg.id
+
+    pruned = prune_automation_context(auto_id, now=now)
+    assert pruned == {"messages_deleted": 1, "turn_events_deleted": 1, "runs_deleted": 1}
+
+    with get_session() as session:
+        remaining_msgs = session.query(Chat).filter(Chat.parent_id == root_id).all()
+        assert [m.id for m in remaining_msgs] == [recent_msg_id]
+        remaining_events = session.query(ChatTurnEvent).filter(ChatTurnEvent.chat_id == root_id).all()
+        assert [e.turn_id for e in remaining_events] == [recent_msg_id]
+        remaining_runs = session.query(AutomationRun).filter(AutomationRun.automation_id == auto_id).all()
+        assert len(remaining_runs) == 1
+        refreshed_root = session.get(Chat, root_id)
+        routes = json.loads(refreshed_root.params)["development"]["turn_routes"]
+        assert str(old_msg_id) not in routes
+        assert str(recent_msg_id) in routes

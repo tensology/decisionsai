@@ -121,6 +121,8 @@ class ProactiveOrchestratorTool(BaseTool):
                 project_id=project_id,
                 board_id=board_id,
             )
+            if isinstance(result, dict) and not result.get("markdown"):
+                result["markdown"] = _format_proactive_scan_markdown(result)
 
         if (format or "").strip().lower() == "json":
             return json.dumps(result, ensure_ascii=False, indent=2)
@@ -302,6 +304,53 @@ class ProactiveOrchestratorTool(BaseTool):
             format=format,
             **kwargs,
         )
+
+
+def _format_proactive_scan_markdown(result: dict[str, Any]) -> str:
+    """Format a proactive work scan into clean, scannable Markdown for automation threads."""
+    spoken = str(result.get("spoken_summary") or "").strip()
+    summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+    candidates = result.get("candidates") if isinstance(result.get("candidates"), list) else []
+
+    lines: list[str] = []
+    if spoken:
+        lines.append(spoken)
+
+    total = int(summary.get("total_candidates") or len(candidates))
+    critical = int(summary.get("critical_count") or 0)
+    high = int(summary.get("high_count") or 0)
+    if total:
+        counts = [f"{total} item{'s' if total != 1 else ''}"]
+        if critical:
+            counts.append(f"{critical} critical")
+        if high:
+            counts.append(f"{high} high")
+        lines.append("")
+        lines.append(f"**Summary:** {', '.join(counts)}")
+
+        by_project = summary.get("by_project") if isinstance(summary.get("by_project"), dict) else {}
+        if by_project:
+            proj_parts = [f"{proj} ({cnt})" for proj, cnt in by_project.items()]
+            lines.append(f"**Projects:** {', '.join(proj_parts)}")
+
+    if candidates:
+        lines.append("")
+        for idx, item in enumerate(candidates, 1):
+            if not isinstance(item, dict):
+                continue
+            priority = str(item.get("priority") or "normal").upper()
+            project = str(item.get("project_name") or "Unmatched").strip()
+            source = str(item.get("source") or "board").strip()
+            title = " ".join(str(item.get("title") or "Untitled work item").split())
+            if len(title) > 140:
+                title = title[:137].rstrip() + "..."
+            ticket_id = item.get("ticket_id")
+            ticket_tag = f" #{ticket_id}" if ticket_id else ""
+            action = str(item.get("recommended_action") or "").replace("_", " ").strip()
+            action_suffix = f" | Next: {action}" if action else ""
+            lines.append(f"{idx}. **[{priority}] {project}**{ticket_tag}: {title} ({source}{action_suffix})")
+
+    return "\n".join(lines).strip()
 
 
 def _stale_lane_block(limit: int = 8) -> str:

@@ -105,15 +105,62 @@ def run_automation_tool(tool_name: str, args: dict[str, Any] | None = None, *, r
     if isinstance(raw, dict):
         spoken = str(raw.get("spoken_summary") or "").strip()
         markdown = str(raw.get("markdown") or "").strip()
-        output = spoken or markdown or json.dumps(raw, ensure_ascii=False, default=str)
+        output = markdown or spoken or json.dumps(raw, ensure_ascii=False, default=str)
         return {
             "success": bool(raw.get("success", True)),
             "output": output,
-            "spoken_summary": spoken,
+            "spoken_summary": spoken or output[:650],
             "raw": raw,
         }
 
     text = str(raw or "").strip()
+    return _normalize_tool_text_output(text)
+
+
+def _normalize_tool_text_output(text: str) -> dict[str, Any]:
+    """Strip voice-only REFERENCE: JSON tails and prefer readable markdown when present."""
+    if not text:
+        return {
+            "success": False,
+            "output": "",
+            "spoken_summary": "",
+            "raw": {"text": ""},
+        }
+
+    voice_part = text
+    ref_part = ""
+    for marker in ("\n\nREFERENCE:\n", "\nREFERENCE:\n", "\n\nREFERENCE:", "\nREFERENCE:"):
+        if marker in text:
+            head, tail = text.split(marker, 1)
+            voice_part = head.strip()
+            ref_part = tail.strip()
+            break
+
+    if ref_part:
+        parsed: Any = None
+        if ref_part.startswith("{") or ref_part.startswith("["):
+            try:
+                parsed = json.loads(ref_part)
+            except Exception:
+                parsed = None
+        if isinstance(parsed, dict):
+            spoken = str(parsed.get("spoken_summary") or voice_part).strip()
+            markdown = str(parsed.get("markdown") or "").strip()
+            output = markdown or spoken or voice_part
+            return {
+                "success": bool(parsed.get("success", True)),
+                "output": output,
+                "spoken_summary": spoken or output[:650],
+                "raw": parsed,
+            }
+        clean = voice_part or text
+        return {
+            "success": bool(clean),
+            "output": clean,
+            "spoken_summary": clean[:650],
+            "raw": {"text": text, "reference": ref_part},
+        }
+
     return {
         "success": bool(text),
         "output": text,

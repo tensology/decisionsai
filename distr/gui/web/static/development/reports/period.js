@@ -1179,8 +1179,8 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
                 // fragments painted as thin side-by-side slivers in the week grid.
                 // Overlapping calendar rows now merge like other sources; a 5-minute
                 // gap still keeps separate calendar sessions apart. The day list is unchanged.
-                const gap = calendar ? 0 : 5;
-                if (current && calendar === current.calendar && seg.start <= current.end + gap) {
+                const overlaps = calendar ? seg.start < current.end : seg.start <= current.end + 5;
+                if (current && calendar === current.calendar && overlaps) {
                     current.end = Math.max(current.end, seg.end);
                     current.items.push(seg.block);
                 } else {

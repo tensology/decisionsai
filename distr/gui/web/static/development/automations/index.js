@@ -1300,7 +1300,8 @@ export function createAutomations({ context, actions, el }) {
             instruction: '',
             preset_id: '',
             automation_type: 'scheduled_instruction',
-            action_config: {},
+            action_config: { context_retention_days: 5 },
+            context_retention_days: 5,
             schedule: { kind: 'daily', time: '09:00' },
             next_run_at: null
         };
@@ -1334,6 +1335,29 @@ export function createAutomations({ context, actions, el }) {
         const hidden = document.getElementById('automation-status');
         if (!hidden) return;
         setAutomationStatus(hidden.value === 'active' ? 'paused' : 'active');
+    }
+
+    function setAutomationRetention(days) {
+        const hidden = document.getElementById('automation-retention-days');
+        const toggle = document.getElementById('automation-retention-switch');
+        if (!hidden || !toggle) return;
+        const parsed = parseInt(days, 10);
+        const enabled = !Number.isNaN(parsed) && parsed > 0;
+        const value = enabled ? parsed : 0;
+        hidden.value = String(value);
+        toggle.classList.toggle('is-on', enabled);
+        toggle.setAttribute('aria-checked', enabled ? 'true' : 'false');
+        const label = enabled ? `Keep last ${value} days` : 'Keep all history';
+        toggle.setAttribute('aria-label', label);
+        const text = toggle.querySelector('.automation-status-switch-text');
+        if (text) text.textContent = label;
+    }
+
+    function toggleAutomationRetention() {
+        const hidden = document.getElementById('automation-retention-days');
+        if (!hidden) return;
+        const current = parseInt(hidden.value, 10);
+        setAutomationRetention(current > 0 ? 0 : 5);
     }
 
     function setWeeklyDaySelection(raw) {
@@ -1459,12 +1483,15 @@ export function createAutomations({ context, actions, el }) {
                 schedule.days = monthDays.length ? monthDays.join(',') : '1';
             }
         }
+        const retentionRaw = parseInt(document.getElementById('automation-retention-days')?.value || '0', 10);
+        const contextRetentionDays = !Number.isNaN(retentionRaw) && retentionRaw > 0 ? retentionRaw : null;
         return {
             name: (document.getElementById('automation-name')?.value || 'Untitled Automation').trim(),
             automation_type: state.formAutomation?.automation_type || 'scheduled_instruction',
             status: document.getElementById('automation-status')?.value || 'active',
             instruction: (document.getElementById('automation-instruction')?.value || '').trim(),
             preset_id: document.getElementById('automation-preset-id')?.value || '',
+            context_retention_days: contextRetentionDays,
             schedule
         };
     }
@@ -1515,6 +1542,8 @@ export function createAutomations({ context, actions, el }) {
         const monthlyInput = document.getElementById('automation-monthly-days-input');
         if (monthlyInput) monthlyInput.value = '';
         setAutomationStatus(row.status || 'active');
+        const retentionDays = row.context_retention_days ?? (row.action_config && row.action_config.context_retention_days) ?? 0;
+        setAutomationRetention(retentionDays);
         const title = document.getElementById('automation-detail-title');
         const meta = document.getElementById('automation-detail-meta');
         if (title) title.textContent = row.id ? (row.name || 'Untitled Automation') : 'New Automation';
@@ -1677,6 +1706,7 @@ export function createAutomations({ context, actions, el }) {
             <input type="hidden" id="automation-id" value="${esc(automation?.id || '')}">
             <input type="hidden" id="automation-preset-id" value="${esc(automation?.preset_id || '')}">
             <input type="hidden" id="automation-status" value="${esc(automation?.status || 'active')}">
+            <input type="hidden" id="automation-retention-days" value="${esc(String(automation?.context_retention_days ?? (automation?.action_config?.context_retention_days) ?? (creating ? 5 : 0)))}">
             <header class="scheduled-editor-head">
                 <button type="button" id="automation-back" class="scheduled-editor-back" aria-label="Back to automations">Back</button>
                 <div class="automation-title">
@@ -1703,6 +1733,13 @@ export function createAutomations({ context, actions, el }) {
                         <button type="button" id="automation-status-switch" class="automation-status-switch is-on" role="switch" aria-checked="true" aria-label="Active">
                             <span class="automation-status-switch-track" aria-hidden="true"><span class="automation-status-switch-knob"></span></span>
                             <span class="automation-status-switch-text">Active</span>
+                        </button>
+                    </div>
+                    <div class="scheduled-edit-field automation-status-field">
+                        <span>Context</span>
+                        <button type="button" id="automation-retention-switch" class="automation-status-switch is-on" role="switch" aria-checked="true" aria-label="Keep last 5 days">
+                            <span class="automation-status-switch-track" aria-hidden="true"><span class="automation-status-switch-knob"></span></span>
+                            <span class="automation-status-switch-text">Keep last 5 days</span>
                         </button>
                     </div>
                 </div>
@@ -1794,6 +1831,7 @@ export function createAutomations({ context, actions, el }) {
         root.querySelector('#automation-cancel').addEventListener('click', () => requestCloseEditor({ discard: true }));
         root.querySelectorAll('.automation-tab').forEach((btn) => btn.addEventListener('click', () => setActiveTab(btn.getAttribute('data-tab'))));
         root.querySelector('#automation-status-switch')?.addEventListener('click', toggleAutomationStatus);
+        root.querySelector('#automation-retention-switch')?.addEventListener('click', toggleAutomationRetention);
         root.querySelector('#automation-kind')?.addEventListener('change', updateScheduleControls);
         root.querySelectorAll('.automation-weekday-btn').forEach((btn) => btn.addEventListener('click', () => btn.classList.toggle('is-selected')));
         const monthlyInput = root.querySelector('#automation-monthly-days-input');
@@ -1821,7 +1859,14 @@ export function createAutomations({ context, actions, el }) {
         const current = state.formAutomation || editorSourceAutomation();
         const payload = payloadFromForm();
         // Preserve execution bindings the form does not edit.
-        if (current.action_config) payload.action_config = current.action_config;
+        if (current.action_config) {
+            payload.action_config = Object.assign({}, current.action_config);
+            if (payload.context_retention_days) {
+                payload.action_config.context_retention_days = payload.context_retention_days;
+            } else {
+                delete payload.action_config.context_retention_days;
+            }
+        }
         showEditorSnackbar('');
         const existingId = (document.getElementById('automation-id')?.value || '').trim();
         try {
