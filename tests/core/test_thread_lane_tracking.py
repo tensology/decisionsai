@@ -410,7 +410,7 @@ def test_direct_cli_explains_dispatch_blocker_without_moving_ticket(db, monkeypa
         assert check.query(KanbanTicketLaneHistory).count() == 0
 
 
-def test_direct_cli_rejects_a_fourth_ticket_before_reserving_a_run(db, monkeypatch):
+def test_direct_cli_can_start_when_three_tickets_are_active_on_the_board(db, monkeypatch):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
@@ -445,7 +445,7 @@ def test_direct_cli_rejects_a_fourth_ticket_before_reserving_a_run(db, monkeypat
 
     async def inspect_worker(*args, **kwargs):
         launches.append("worker")
-        return BackendTaskResult(False, "pi", "fixture", error="Unexpected launch.")
+        return BackendTaskResult(False, "pi", "fixture", error="Fixture worker stopped.")
 
     monkeypatch.setattr("distr.core.kanban.ticket_work_thread.ensure_ticket_work_thread",
                         lambda _: launches.append("thread"))
@@ -458,14 +458,11 @@ def test_direct_cli_rejects_a_fourth_ticket_before_reserving_a_run(db, monkeypat
     with TestClient(app) as client:
         response = client.post(f"/tickets/tickets/{requested.id}/send-to-cli", json={"instruction": "Fixture"})
 
-    assert response.status_code == 409, response.text
-    assert response.json()["reason_code"] == "ticket_capacity"
-    assert not launches
+    assert response.status_code == 200, response.text
+    assert launches.count("worker") == 1
+    assert response.json()["error"] == "Fixture worker stopped."
     with provider() as check:
-        assert check.query(AutoWorkflowRun).count() == 3
-        assert check.query(AutoWorkflow).count() == 1
-        assert check.query(KanbanTicketLaneHistory).filter_by(ticket_id=requested.id).count() == 0
-        assert check.get(KanbanTicket, requested.id).lane_id == lanes["Backlog"].id
+        assert check.query(AutoWorkflowRun).filter_by(ticket_id=requested.id).count() == 1
 
 
 @pytest.mark.parametrize("request_options,expected_backend,expected_provider,expected_model,instruction,read_only", [

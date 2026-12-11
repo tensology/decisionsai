@@ -60,19 +60,6 @@ def active_ticket_ids(db, board_id: int | None = None) -> set[int]:
     return execution_ids
 
 
-def shared_ticket_capacity_error(db, ticket_id: int) -> str | None:
-    """Reject new tickets at capacity while allowing an active ticket's worker handoff."""
-    board_id = db.query(KanbanLane.board_id).join(
-        KanbanTicket, KanbanTicket.lane_id == KanbanLane.id,
-    ).filter(KanbanTicket.id == ticket_id).scalar()
-    if board_id is None:
-        return None
-    active = active_ticket_ids(db, board_id)
-    if ticket_id not in active and len(active) >= MAX_ACTIVE_TICKETS:
-        return "This board has reached its active ticket limit."
-    return None
-
-
 def watchdog_scope_error(ticket, *, board_id, workflow_id, project_id, scope, started=False) -> str | None:
     lane = ticket.lane if ticket is not None else None
     board = lane.board if lane else None

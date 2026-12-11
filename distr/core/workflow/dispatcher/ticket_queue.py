@@ -189,7 +189,7 @@ def _record_ticket_queue_hold(
 
 
 def _maybe_auto_start_next_queued_ticket(run_id: int, workflow_id: int) -> bool | None:
-    """In sequential mode, start the next queued ticket after a successful run."""
+    """Advance a ticket chain after its previous ticket completes successfully."""
     from sqlalchemy import and_, func, or_
     from distr.core.workflow.ticket_dispatch import IMPLICIT_QUEUE_TERMINAL, compact_ticket_run_ref, hydrate_ticket_run_ref
 
@@ -200,8 +200,6 @@ def _maybe_auto_start_next_queued_ticket(run_id: int, workflow_id: int) -> bool 
             if not run_rec or run_rec.status != "completed" or not wf or not run_rec.ticket_id:
                 return
             run_settings = _d()._workflow_run_settings(wf)
-            if run_settings.get("execution_mode") != "sequential":
-                return
             if _d()._queue_already_advanced(db, workflow_id, run_id):
                 return
             from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
@@ -226,6 +224,8 @@ def _maybe_auto_start_next_queued_ticket(run_id: int, workflow_id: int) -> bool 
                 if isinstance(run_data.get("ticket_group_items"), list)
                 else []
             )
+            if run_settings.get("execution_mode") != "sequential" and not group_items:
+                return
             group_index = int(run_data.get("ticket_group_index") or 0)
             if group_items and group_index + 1 >= len(group_items):
                 return
@@ -418,7 +418,8 @@ def start_workflow_ticket_group(
         error = workflow_start_error(workflow)
         if error:
             return {"error": error}
-        mode = _d()._workflow_run_settings(workflow)["execution_mode"]
+        settings = _d()._workflow_run_settings(workflow)
+        mode = settings["execution_mode"]
         for index, item in enumerate(normalized):
             try:
                 group_refs.append((index, snapshot_ticket_group_ref(db, item, int(workflow_id))))
@@ -428,10 +429,22 @@ def start_workflow_ticket_group(
                 errors.append({"ticket_id": item["ticket_id"], "error": str(exc)})
 
     group_id = uuid4().hex
-    to_start = group_refs if mode == "parallel" else group_refs[:1]
+    if mode == "parallel":
+        from distr.core.kanban.project_watchdog import MAX_ACTIVE_TICKETS
+
+        board_groups: dict[int, list[tuple[int, dict]]] = {}
+        for item in group_refs:
+            board_groups.setdefault(item[1]["board_id"], []).append(item)
+        width = min(MAX_ACTIVE_TICKETS, settings["max_parallel_tickets"])
+        chains = [items[offset::width] for items in board_groups.values()
+                  for offset in range(min(width, len(items)))]
+    else:
+        chains = [group_refs] if group_refs else []
     started: List[Dict[str, Any]] = []
+    queued_count = 0
     common_metadata = _d()._ticket_group_common_metadata(run_metadata)
-    for index, ref in to_start:
+    for chain in chains:
+        _, ref = chain[0]
         try:
             item = hydrate_ticket_run_ref(ref, int(workflow_id))
         except ValueError as exc:
@@ -442,9 +455,9 @@ def start_workflow_ticket_group(
         metadata.update({
             "ticket_group_id": group_id,
             "ticket_group_scope": ref,
-            "ticket_group_index": index,
-            "ticket_group_size": len(normalized),
-            "ticket_group_items": [item for _, item in group_refs] if mode == "sequential" else [],
+            "ticket_group_index": 0,
+            "ticket_group_size": len(chain),
+            "ticket_group_items": [item for _, item in chain],
             "ticket_group_common_metadata": common_metadata,
         })
         from distr.core.workflow.work_dispatch import dispatch_work_item
@@ -464,6 +477,7 @@ def start_workflow_ticket_group(
             errors.append({"ticket_id": item["ticket_id"], "error": str(result["error"])})
         else:
             started.append({"ticket_id": item["ticket_id"], "run_id": result.get("run_id")})
+            queued_count += len(chain) - 1
 
     return {
         "success": bool(started),
@@ -472,7 +486,7 @@ def start_workflow_ticket_group(
         "ticket_count": len(normalized),
         "started": started,
         "errors": errors,
-        "queued_count": (len(normalized) - len(started)) if mode == "sequential" and started else 0,
+        "queued_count": queued_count,
     }
 
 
