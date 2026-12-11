@@ -52,6 +52,19 @@ def test_grouped_checks_and_virtualenv_commands_have_distinct_receipts():
     assert check_keys('set -e\nnpm test\nnpm run build') == ['npm test', 'npm run build']
 
 
+def test_pytest_receipt_survives_unsetting_the_database_override():
+    receipts = VerificationReceipts('Run the device tests')
+    command = 'cd /project && env -u TEST_DATABASE_URL /venv/bin/python -m pytest -q tests/test_api_v2.py'
+    observe(receipts, command, 0)
+    assert receipts.report()['status'] == 'passed'
+    assert receipts.report()['checks'] == [{
+        'check': 'python -m pytest -q tests/test_api_v2.py',
+        'status': 'passed',
+        'exit_code': 0,
+    }]
+    assert check_keys('env -u TEST_DATABASE_URL echo "pytest passed"') == []
+
+
 def test_project_test_script_records_a_real_failure_and_recovery():
     receipts = VerificationReceipts('Run the export tests')
     command = '/home/user/.virtualenvs/project/bin/python logs/test_export.py'
