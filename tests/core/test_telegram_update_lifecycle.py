@@ -1,6 +1,7 @@
 import contextlib
 import json
 from types import SimpleNamespace
+from subprocess import check_output
 
 import pytest
 from sqlalchemy import create_engine
@@ -37,6 +38,95 @@ def store(monkeypatch, tmp_path):
 def receipt(factory):
     with factory() as db:
         return json.loads(db.get(Chat, 1).params)[updates._KEY]
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_ticket_completion_moves_verified_work_and_notifies_private_telegram(
+    store, monkeypatch, tmp_path, verified,
+):
+    from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionSession
+    from distr.core.db.projects import Project
+    from distr.core.kanban.project_execution import _advance_to_qa, _record_ticket_outcome
+    from distr.core.kanban.released_evidence import record_verified_release
+    from distr.core import telegram_run_record
+    from distr.core.integrations.telegram.manager import TelegramWebSocketManager
+
+    factory, sender = store
+    monkeypatch.setenv("DECISIONS_EVIDENCE_DIR", str(tmp_path / "evidence"))
+    monkeypatch.setenv("DECISIONSAI_INTERNAL_API_TOKEN", "local-test-token-not-for-deployment")
+    monkeypatch.setattr(updates, "_configured_recipient", lambda: sender.telegram_user_id)
+    monkeypatch.setattr("distr.core.kanban.project_execution.get_session", factory)
+    monkeypatch.setattr("distr.core.db.get_session", factory)
+    monkeypatch.setattr("distr.core.kanban.ticket_chat_notify.notify_source_chat_ticket_moved", lambda *a, **k: None)
+
+    def git(*args):
+        return check_output(["git", "-C", str(tmp_path), *args]).decode().strip()
+
+    if verified:
+        git("init", "--initial-branch=main")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+            "commit", "--allow-empty", "-m", "Verified fixture")
+    with factory.begin() as db:
+        project = Project(name="Fixture", folder_location=str(tmp_path))
+        board = KanbanBoard(name="Fixture board")
+        lane = KanbanLane(name="In Progress", board=board)
+        ticket = KanbanTicket(title="Checkout correction", lane=lane, source_chat_id=1,
+                              workflow_status="running", context_notes='{"check":"Passed"}')
+        db.add_all([project, ticket])
+        db.flush()
+        ticket.linked_project_id = project.id
+        worker = ProjectExecutionSession(
+            project_id=project.id, ticket_id=ticket.id, origin="development", route_type="project_cli",
+            route_backend="pi", status="completed",
+            output_packet=json.dumps({"success": True, "workspace_state_delta": {"changed": True}}),
+        )
+        db.add(worker)
+        db.flush()
+        worker_id, ticket_id = worker.id, ticket.id
+        if verified:
+            record_verified_release(ticket, project, board_id=board.id, revision=git("rev-parse", "HEAD"),
+                                    target="qa", note_keys=["check"], review="The deployed fixture passed.",
+                                    owner_request="Move verified work into QA.")
+
+    if verified:
+        with factory() as db:
+            assert _advance_to_qa(db, db.get(ProjectExecutionSession, worker_id), db.get(KanbanTicket, ticket_id))
+            db.rollback()
+        updates.flush_execution_updates()
+        assert sender._message_queue.empty()
+
+    _record_ticket_outcome(worker_id)
+    _record_ticket_outcome(worker_id)
+    with factory() as db:
+        ticket = db.get(KanbanTicket, ticket_id)
+        assert ticket.lane.name == ("QA" if verified else "In Progress")
+        assert ticket.workflow_status == ("completed" if verified else "blocked")
+    assert telegram_run_record.record_run_update(execution_session_id=worker_id,
+        event_type="worker_completed", status="completed", summary="Worker finished.") is True
+    state = receipt(factory)
+    assert not state.get("backlog")
+    assert not sender.websocket_attempts
+
+    with monkeypatch.context() as blocked_transport:
+        blocked_transport.setattr(sender, "send_to_telegram", lambda *args, **kwargs: False)
+        updates.flush_execution_updates()
+    assert not receipt(factory)["pending"].get("awaiting")
+    updates.flush_execution_updates()
+    sender._process_message_queue()
+    delivered, = sender.websocket_attempts
+    assert delivered["chat_id"] == sender.telegram_user_id
+    expected_text = "moved to QA" if verified else "awaiting verification"
+    assert expected_text in delivered["text"]
+    assert "?" not in delivered["text"] and "reply_markup" not in delivered
+    sender._mark_socket_heartbeat_seen = lambda: None
+    TelegramWebSocketManager._on_message(sender, json.dumps({
+        "type": "message_sent", "client_message_id": delivered["client_message_id"],
+        "telegram_message_id": 90, "chat_id": sender.telegram_user_id,
+    }))
+    assert receipt(factory)["sent"]
+    updates.flush_execution_updates()
+    sender._process_message_queue()
+    assert sender.websocket_attempts == [delivered]
 
 
 @pytest.mark.parametrize('first_state,recovery', [
@@ -436,6 +526,7 @@ def test_restart_looks_up_the_exact_receipt_without_resending_the_chunk(store, m
     monkeypatch.setattr(updates, 'owner_is_gone', lambda owner: owner == retired_owner)
     replacement = DummyTelegramSender()
     replacement._mark_socket_heartbeat_seen = lambda: None
+    replacement._reset_reconnect_state = lambda _source: None
     replacement.request_proposal_receipt = lambda token: TelegramWebSocketManager.request_proposal_receipt(replacement, token)
     monkeypatch.setattr(updates, '_manager', lambda: replacement)
 

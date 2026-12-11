@@ -770,7 +770,9 @@ def _record_ticket_outcome(session_id: int) -> None:
                 if newer_run is not None:
                     return
                 try:
-                    moved_to_qa = _run_changed_files(output) and _advance_to_qa(session, row, ticket)
+                    moved_to_qa = (
+                        _run_changed_files(output) or _has_verified_unchanged_result(row, ticket, output)
+                    ) and _advance_to_qa(session, row, ticket)
                 except ValidationBlocked as error:
                     _record_qa_handoff_block(session, row, ticket, str(error))
                     session.commit()
@@ -847,15 +849,28 @@ def _advance_to_qa(session, row, ticket) -> bool:
         execution_lane="cli",
         status="completed",
         final_verdict="completed",
-        summary="Moved to QA: the run finished and changed files.",
+        summary="Moved to QA after verification.",
         details=str((_loads(row.output_packet) or {}).get("summary") or "")[:2000],
     )
     return True
 
 
+def _has_verified_unchanged_result(row, ticket, output):
+    if not isinstance(output, dict) or output.get("waits_for_human") or output.get("success") is False:
+        return False
+    if not ticket.lane or ticket.lane.name.strip().lower() != "in progress":
+        return False
+    from distr.core.kanban.validation import inspect_ticket_validation
+
+    result = inspect_ticket_validation(ticket.id, board_id=ticket.lane.board_id, project_id=row.project_id)
+    return bool(result and result.get("execution_session_id") == row.id
+                and (result.get("state") in {"ready_for_qa", "accepted"} or result.get("stopped_at") == "G5"))
+
+
 def _record_qa_handoff_block(session, row, ticket, reason):
     """Preserve the worker outcome and record why its ticket could not move."""
     from distr.core.kanban.ticket_audit import append_ticket_audit_entry
+    from distr.core.incoming.telegram_updates import retain_qa_verification_failure
 
     ticket.workflow_status = "blocked"
     if session.query(ProjectExecutionEvent.id).filter_by(
@@ -882,6 +897,7 @@ def _record_qa_handoff_block(session, row, ticket, reason):
         summary=message,
         details=f"Worker session #{row.id} completed. The ticket remains in its current lane.",
     )
+    retain_qa_verification_failure(session, ticket, row.id, reason)
 
 
 def _execution_chat_id(session_id: int) -> int | None:

@@ -353,6 +353,22 @@ def record_run_update(*, run_id=None, execution_session_id=None, event_type="pro
             _NOTICES[alias] = seen
     if kind is None:
         return
+    if kind in {"success", "failure", "input"}:
+        from distr.core.db import get_session
+        from distr.core.db.kanban import ProjectExecutionSession
+        from distr.core.db.workflow import AutoWorkflowRun
+        from distr.core.incoming.telegram_updates import has_retained_qa_handoff
+
+        try:
+            with get_session() as db:
+                run = db.get(AutoWorkflowRun, run_id) if run_id else db.get(ProjectExecutionSession, execution_session_id)
+                blocked_id = f"workflow-{run_id}" if run_id else execution_session_id
+                if run and run.ticket_id and has_retained_qa_handoff(
+                        db, run.ticket_id, started_at=run.started_at, execution_id=blocked_id,
+                        include_qa=kind == "success"):
+                    return True
+        except Exception:
+            logger.debug("Could not check for a retained QA handoff", exc_info=True)
     if (kind in {"input", "failure"} and re.search(r"Required verification has not passed", str(summary or "") + "\n" + cause, re.I)
             and _boilerplate_only_block(execution_session_id)):
         kind = "success"
