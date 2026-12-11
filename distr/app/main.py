@@ -1809,6 +1809,12 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             return
             
         self._quitting = True
+        try:
+            from distr.core.project_cli_backends.registry.process_registry import stop_oneshot_workers_on_shutdown
+
+            stop_oneshot_workers_on_shutdown()
+        except Exception:
+            logger.warning("Could not stop CLI workers during application shutdown", exc_info=True)
         self._suspend_monk_mode_for_exit()
         if not read_exit_intent():
             write_exit_intent(

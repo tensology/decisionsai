@@ -46,6 +46,7 @@ READ_ONLY_PREFIX = (
     "stop and describe the change instead.\n\n"
 )
 _LOCK = threading.RLock()
+_MIRROR_DECISIONS_IN_FLIGHT: set[int] = set()
 
 
 def is_write_instruction(text: str) -> bool:
@@ -290,6 +291,7 @@ def _announce(ticket_id: int, project_id: int, project_name: str, title: str, in
     args = (ticket_id, project_id, title, instruction, post_incoming or _default_post_incoming)
     def mirror():
         _mirror_to_incoming(*args)
+        _sync_decision_mirror(ticket_id)
         _notify_ready(ticket_id)
     if sync:
         mirror()
@@ -375,21 +377,31 @@ def _notify_ready(ticket_id: int) -> None:
 
 
 def _sync_decision_mirror(ticket_id: int) -> None:
-    rec = get(ticket_id) or {}
-    if not rec.get("tensology_id") or rec.get("mirror_decision") == rec.get("status"):
-        return
-    try:
-        if rec.get("status") == "approved" and rec.get("dispatched"):
-            result = _default_accept_incoming(int(rec["tensology_id"]), ticket_id)
-        elif rec.get("status") in {"declined", "expired"}:
-            result = _default_dismiss_incoming(int(rec["tensology_id"]))
+    with _LOCK:
+        rec = get(ticket_id) or {}
+        status = rec.get("status")
+        tensology_id = rec.get("tensology_id")
+        if not tensology_id or rec.get("mirror_decision") == status or ticket_id in _MIRROR_DECISIONS_IN_FLIGHT:
+            return
+        if status in {"declined", "expired"}:
+            send = _default_dismiss_incoming
+            args = (int(tensology_id),)
+        elif status == "approved" and rec.get("dispatched"):
+            send = _default_accept_incoming
+            args = (int(tensology_id), ticket_id)
         else:
             return
+        _MIRROR_DECISIONS_IN_FLIGHT.add(ticket_id)
+    try:
+        result = send(*args)
         if not result or (isinstance(result, dict) and (result.get("ok") is False or result.get("status") == "failed")):
             return
-        _set_delivery(ticket_id, mirror_decision=rec["status"])
+        _set_delivery(ticket_id, mirror_decision=status)
     except Exception:
         logger.warning("pi write proposal: mirror decision pending for ticket %s", ticket_id)
+    finally:
+        with _LOCK:
+            _MIRROR_DECISIONS_IN_FLIGHT.discard(ticket_id)
 
 
 def retry_deliveries(*, notify=None, post_incoming=None) -> None:

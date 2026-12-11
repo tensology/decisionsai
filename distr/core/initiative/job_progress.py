@@ -747,10 +747,14 @@ def _map_outcome(etype: str, payload: dict[str, Any], ev: dict[str, Any]) -> lis
     if name == "client_issue_started" and mail_job:
         steps = [{"job": mail_job, "kind": "step", "text": "approved, opening the ticket"}]
         if ticket:
-            steps.append({"job": f"ticket:{int(ticket)}", "kind": "thread", "text": "ticket and thread opened", "parent": mail_job})
+            steps.append({"job": f"ticket:{int(ticket)}", "kind": "thread", "text": "ticket opened and execution accepted", "parent": mail_job})
         else:
             steps.append({"job": mail_job, "kind": "waiting", "text": "which project this belongs to"})
         return steps
+    if name == "client_issue_ticket_created" and mail_job:
+        return [{"job": mail_job, "kind": "blocked", "text": "ticket opened, but execution was not confirmed"}]
+    if name == "client_issue_start_needs_info" and mail_job:
+        return [{"job": mail_job, "kind": "waiting", "text": "more information before the ticket can start"}]
     if name == "client_issue_dismissed" and mail_job:
         return [{"job": mail_job, "kind": "done", "text": "set aside by you, nothing sent"}]
     if ticket and name == "own_client_reply_held_for_approval":

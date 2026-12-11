@@ -686,7 +686,7 @@ def ticket_text(flow: dict[str, Any]) -> str:
 
 
 def start_fix(flow: dict[str, Any]) -> dict[str, Any]:
-    """Create one ticket for the issue through the normal work intake. Sends nothing."""
+    """Route one approved issue through work intake for execution. Sends nothing."""
     from distr.core.work_intake import WorkIntake, get_work_intake_service
 
     sender = str(flow.get("sender") or "")
@@ -699,7 +699,7 @@ def start_fix(flow: dict[str, Any]) -> dict[str, Any]:
     except Exception:
         logger.debug("client mail watch: no project link for sender", exc_info=True)
     intake = WorkIntake.from_payload({
-        "source": "mailshot", "user_text": "Create a ticket: " + ticket_text(flow), "source_user_id": sender,
+        "source": "mailshot", "user_text": "Run this through the workflow: " + ticket_text(flow), "source_user_id": sender,
         "source_thread_id": str(flow.get("thread_id") or ""), "source_message_id": str(flow.get("message_id") or ""),
         "project_hint": project_hint, "urgency": str((flow.get("assessment") or {}).get("urgency") or "normal"),
         "requested_outcome": "Create a ticket for this client issue and work it. Draft only; send nothing.",
@@ -708,5 +708,10 @@ def start_fix(flow: dict[str, Any]) -> dict[str, Any]:
                      "client_mail_watch": True},
     })
     decision = get_work_intake_service().ingest(intake, execute=True)
-    return {"ticket_id": decision.ticket_id, "status": decision.status, "response_text": decision.response_text,
-            "action": getattr(decision.action, "value", str(decision.action))}
+    return {
+        "ticket_id": decision.ticket_id,
+        "status": decision.status,
+        "response_text": decision.response_text,
+        "run_id": decision.workflow_run_id,
+        "development_chat_id": decision.diagnostics.get("development_chat_id"),
+    }

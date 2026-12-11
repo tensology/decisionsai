@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 
 from distr.app.signals import SignalBridgeMixin
@@ -55,6 +57,7 @@ def test_workflow_waiting_nudge_is_actionable():
     )
     assert "continue" in text.lower()
     assert "workflows" in text.lower()
+    assert "telegram" not in text.lower()
     assert "continue" in voice.lower()
     assert "1781725452487" not in voice
 
@@ -185,6 +188,41 @@ def test_workflow_completion_report_sends_concise_telegram_summary():
     assert "Implement" in message
     assert "Validate" in message
     assert "Give a brief" not in message
+
+
+def test_workflow_completion_report_reaches_sender_while_disconnected():
+    manager = DummyTelegramManager(connected=False)
+    app = DummySignalApp(manager)
+
+    app._send_workflow_report_to_telegram(5, "Done. Session 5, run 99.\n  1. Validate: checks passed.")
+
+    assert manager.sent == ["Done. Session 5, run 99.\nValidate: checks passed."]
+
+
+def test_workflow_completion_report_does_not_duplicate_a_run_notice(monkeypatch):
+    manager = DummyTelegramManager()
+    app = DummySignalApp(manager)
+
+    def existing_notice(keys, *, kinds=None):
+        assert keys == ["run:99"]
+        assert kinds == {"success", "failure"}
+        return True
+
+    monkeypatch.setattr("distr.core.telegram_run_record.has_run_notice", existing_notice)
+
+    app._send_workflow_report_to_telegram(5, "Done. Session 5, run 99.\n  1. Validate: checks passed.")
+
+    assert manager.sent == []
+
+
+def test_workflow_completion_report_can_be_retained_without_a_manager(monkeypatch):
+    app = DummySignalApp(None)
+    retain = Mock(return_value=True)
+    monkeypatch.setattr("distr.core.incoming.telegram_updates.queue_ticket_workflow_report", retain)
+
+    app._send_workflow_report_to_telegram(5, "Done. Session 5, run 99.\n  1. Validate: checks passed.")
+
+    retain.assert_called_once_with(99, "Done. Session 5, run 99.\nValidate: checks passed.")
 
 
 def test_workflow_completion_report_does_not_read_voice_note_payload_verbatim():

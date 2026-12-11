@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime, timedelta
 import json
 
 import pytest
@@ -8,15 +9,26 @@ import distr.core.db.kanban  # noqa: F401
 import distr.core.db.projects  # noqa: F401
 import distr.core.db.workflow  # noqa: F401
 from distr.core.db import Base
-from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
+from distr.core.db.kanban import (
+    KanbanBoard,
+    KanbanLane,
+    KanbanTicket,
+    KanbanTicketAuditEntry,
+    ProjectExecutionEvent,
+    ProjectExecutionSession,
+)
 from distr.core.db.projects import Project
 from distr.core.kanban.project_execution import (
+    _record_ticket_outcome,
     cancel_execution_session,
     complete_execution_session,
     create_execution_session,
     execution_activity_message,
     format_execution_session_outcome,
+    list_execution_sessions_for_ticket,
 )
+from distr.core.kanban.project_watchdog import active_ticket_ids
+from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -76,6 +88,101 @@ def _session_ctx(factory):
         raise
     finally:
         session.close()
+
+
+def test_reused_ticket_id_ignores_previous_ticket_history_and_capacity(monkeypatch):
+    factory = _factory()
+    monkeypatch.setattr("distr.core.kanban.project_execution.get_session", lambda: _session_ctx(factory))
+    monkeypatch.setattr("distr.core.kanban.project_execution.ensure_project_execution_tables", lambda: None)
+    created_at = datetime(2026, 12, 11, 12)
+    old_start = created_at - timedelta(days=1)
+    with _session_ctx(factory) as db:
+        project = Project(name="Current project")
+        workflow = AutoWorkflow(name="Verification")
+        board = KanbanBoard(name="Board")
+        db.add_all([project, workflow, board])
+        db.flush()
+        lane = KanbanLane(board_id=board.id, name="Backlog")
+        db.add(lane)
+        db.flush()
+        ticket = KanbanTicket(lane_id=lane.id, title="Current ticket", created_date=created_at)
+        db.add(ticket)
+        db.flush()
+        old = ProjectExecutionSession(
+            ticket_id=ticket.id, project_id=project.id, status="running", started_at=old_start,
+        )
+        current = ProjectExecutionSession(
+            ticket_id=ticket.id, project_id=project.id, status="completed", started_at=created_at,
+        )
+        db.add_all([old, current, AutoWorkflowRun(
+            ticket_id=ticket.id, workflow_id=workflow.id, status="running", started_at=old_start,
+        )])
+        db.flush()
+        ticket_id, current_id = ticket.id, current.id
+        assert active_ticket_ids(db) == set()
+
+    assert [row["id"] for row in list_execution_sessions_for_ticket(ticket_id)] == [current_id]
+
+
+def test_completed_worker_records_blocked_qa_once_and_can_be_reconciled(monkeypatch, tmp_path):
+    from distr.core.kanban import validation
+
+    factory = _factory()
+    monkeypatch.setattr("distr.core.kanban.project_execution.get_session", lambda: _session_ctx(factory))
+    monkeypatch.setattr(validation, "ticket_evidence_dir", lambda ticket_id: tmp_path / str(ticket_id))
+    with _session_ctx(factory) as session:
+        project = Project(name="QA handoff", folder_location=str(tmp_path))
+        session.add(project)
+        session.flush()
+        board = KanbanBoard(name="Handoff", default_project_id=project.id)
+        session.add(board)
+        session.flush()
+        lane = KanbanLane(board_id=board.id, name="In Progress", position=1)
+        session.add(lane)
+        session.flush()
+        ticket = KanbanTicket(lane_id=lane.id, title="Implement report export", workflow_status="running")
+        session.add(ticket)
+        session.flush()
+        worker = ProjectExecutionSession(
+            project_id=project.id, ticket_id=ticket.id, origin="development",
+            route_type="project_cli", route_backend="pi", status="completed",
+            output_packet=json.dumps({"success": True, "workspace_state_delta": {"changed": True}}),
+        )
+        session.add(worker)
+        session.flush()
+        worker_id, ticket_id = worker.id, ticket.id
+
+    _record_ticket_outcome(worker_id)
+    _record_ticket_outcome(worker_id)
+    with _session_ctx(factory) as session:
+        ticket = session.get(KanbanTicket, ticket_id)
+        assert (ticket.lane.name, ticket.workflow_status) == ("In Progress", "blocked")
+        assert session.get(ProjectExecutionSession, worker_id).status == "completed"
+        entry = session.query(KanbanTicketAuditEntry).filter_by(ticket_id=ticket_id).one()
+        assert entry.final_verdict == "blocked"
+        assert "G1: Implementation close-out requires a canonical evidence packet." in entry.summary
+        assert session.query(ProjectExecutionEvent).filter_by(
+            session_id=worker_id, event_type="qa_handoff_blocked",
+        ).count() == 1
+
+    monkeypatch.setattr(validation, "require_validation_lane", lambda *args, **kwargs: None)
+    _record_ticket_outcome(worker_id)
+    with _session_ctx(factory) as session:
+        ticket = session.get(KanbanTicket, ticket_id)
+        assert (ticket.lane.name, ticket.workflow_status) == ("QA", "completed")
+        active_lane = session.query(KanbanLane).filter_by(name="In Progress").one()
+        ticket.lane_id = active_lane.id
+        ticket.workflow_status = "running"
+        previous = session.get(ProjectExecutionSession, worker_id)
+        session.add(ProjectExecutionSession(
+            project_id=previous.project_id, ticket_id=ticket_id, origin="development",
+            route_type="project_cli", route_backend="pi", status="running",
+        ))
+
+    _record_ticket_outcome(worker_id)
+    with _session_ctx(factory) as session:
+        ticket = session.get(KanbanTicket, ticket_id)
+        assert (ticket.lane.name, ticket.workflow_status) == ("In Progress", "running")
 
 
 def test_complete_execution_session_stores_plain_failure_on_the_event(monkeypatch, tmp_path):

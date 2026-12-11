@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import List, Dict, Any, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import exists, or_
 
 from distr.core.db import Chat, get_session
 from distr.core.db.time import utc_now_naive
@@ -222,6 +222,11 @@ def _enrich_run_record(db, run: AutoWorkflowRun, run_data: Optional[Dict[str, An
     from distr.core.workflow.run_health import run_health
     health = run_health(db, run, {**run_data, "project_name": run_data.get("project_name") or (project.name if project else ""),
                                 "ticket_title": run_data.get("ticket_title") or (ticket.title if ticket else "")})
+    waiting_prompt = run_data.get("waiting_prompt") or ""
+    if not waiting_prompt and run.status == "waiting":
+        from distr.core.workflow.run_briefing import saved_review_prompt
+
+        waiting_prompt = saved_review_prompt(run_data)
     return {
         "board_id": board_id,
         "board_name": run_data.get("board_name") or (board.name if board else None),
@@ -269,7 +274,7 @@ def _enrich_run_record(db, run: AutoWorkflowRun, run_data: Optional[Dict[str, An
         "git_status_after": run_data.get("git_status_after") or latest_handoff.get("git_status_after") or [],
         "human_intervention_state": run_data.get("human_intervention_state") or "none",
         "worker_question": run_data.get("worker_question") or "",
-        "waiting_prompt": run_data.get("waiting_prompt") or "",
+        "waiting_prompt": waiting_prompt,
         "next_action": run_data.get("next_action") or decide_workflow_next_action(run_data=run_data).get("action"),
         **health,
     }
@@ -2573,7 +2578,7 @@ def clear_workflow_history(workflow_id: int) -> Dict[str, Any]:
         wf = db.query(AutoWorkflow).filter(AutoWorkflow.id == workflow_id).first()
         if not wf:
             return {"error": "Workflow not found"}
-        active_statuses = ["running", "waiting"]
+        active_statuses = ("initializing", "queued", "running", "waiting", "paused")
         run_rows = (
             db.query(AutoWorkflowRun.id, AutoWorkflowRun.ticket_id)
             .filter(
@@ -2587,9 +2592,16 @@ def clear_workflow_history(workflow_id: int) -> Dict[str, Any]:
         deleted_results = 0
         deleted_ticket_audit_entries = 0
         if run_ids:
+            # SQLite can reuse deleted run IDs. Clear only audit rows whose
+            # ticket and timestamp also match the run being removed.
+            belongs_to_run = exists().where(
+                AutoWorkflowRun.id == KanbanTicketAuditEntry.run_id,
+                AutoWorkflowRun.ticket_id == KanbanTicketAuditEntry.ticket_id,
+                AutoWorkflowRun.started_at <= KanbanTicketAuditEntry.created_date,
+            )
             deleted_ticket_audit_entries = (
                 db.query(KanbanTicketAuditEntry)
-                .filter(KanbanTicketAuditEntry.run_id.in_(run_ids))
+                .filter(KanbanTicketAuditEntry.run_id.in_(run_ids), belongs_to_run)
                 .delete(synchronize_session=False)
             )
             deleted_results = (
@@ -2597,11 +2609,11 @@ def clear_workflow_history(workflow_id: int) -> Dict[str, Any]:
                 .filter(AutoWorkflowStepResult.run_id.in_(run_ids))
                 .delete(synchronize_session=False)
             )
-        # Delete all runs
+        # Delete only runs whose history was selected above.
         deleted_runs = (
             db.query(AutoWorkflowRun)
             .filter(
-                AutoWorkflowRun.workflow_id == workflow_id,
+                AutoWorkflowRun.id.in_(run_ids),
                 ~AutoWorkflowRun.status.in_(active_statuses),
             )
             .delete(synchronize_session=False)
@@ -2620,10 +2632,16 @@ def clear_workflow_history(workflow_id: int) -> Dict[str, Any]:
                 step.status = "pending"
                 step.result = None
             wf.last_run_at = None
+        reset_tickets = 0
         if ticket_ids:
-            (
+            has_remaining_run = exists().where(AutoWorkflowRun.ticket_id == KanbanTicket.id)
+            reset_tickets = (
                 db.query(KanbanTicket)
-                .filter(KanbanTicket.id.in_(ticket_ids))
+                .filter(
+                    KanbanTicket.id.in_(ticket_ids),
+                    ~has_remaining_run,
+                    ~KanbanTicket.workflow_status.in_(active_statuses),
+                )
                 .update({KanbanTicket.workflow_status: None}, synchronize_session=False)
             )
         db.commit()
@@ -2635,7 +2653,7 @@ def clear_workflow_history(workflow_id: int) -> Dict[str, Any]:
         "deleted_results": deleted_results,
         "deleted_ticket_audit_entries": deleted_ticket_audit_entries,
         "deleted_project_sessions": 0,
-        "reset_tickets": len(ticket_ids),
+        "reset_tickets": reset_tickets,
     }
 
 
@@ -2926,6 +2944,7 @@ def start_workflow_run(
     dispatch_async: bool = False,
     *,
     save_prompt: bool = False,
+    _inbox_launch_ref: str = "",
 ):
     """Service-level wrapper preserving legacy patch points for tests/callers."""
     from distr.core.planning.prerequisites import PlanPrerequisiteError, execution_ticket_id, require_plan_prerequisites
@@ -2939,7 +2958,7 @@ def start_workflow_run(
                 project_id=metadata_scope.get('project_id') or getattr(run_ctx, 'active_project_id', None), board_id=board_id, session=db)
     except PlanPrerequisiteError as exc:
         return {'success':False, 'status':'blocked', 'error':str(exc)}
-    if save_prompt or "unittest.mock" not in str(type(_dispatch_step)):
+    if save_prompt or _inbox_launch_ref or "unittest.mock" not in str(type(_dispatch_step)):
         return _dispatcher_start_workflow_run(
             workflow_id=workflow_id,
             context=context,
@@ -2951,6 +2970,7 @@ def start_workflow_run(
             event_queue=event_queue,
             dispatch_async=dispatch_async,
             **({"save_prompt": True} if save_prompt else {}),
+            **({"_inbox_launch_ref": _inbox_launch_ref} if _inbox_launch_ref else {}),
         )
 
     with get_session() as db:

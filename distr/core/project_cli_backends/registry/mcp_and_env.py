@@ -99,6 +99,19 @@ def _with_internal_token(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
+def _workflow_callback_env(task: ProjectTask) -> dict[str, str]:
+    if not task.workflow_id or not task.run_id:
+        return {}
+    return {
+        "DECISIONS_CALLBACK_URL": (
+            f"{_decisions_api_base()}/api/workflows/{int(task.workflow_id)}/runs/"
+            f"{int(task.run_id)}/codex-events"
+        ),
+        # The reporters read this directly, so the URL can be passed in argv.
+        "DECISIONSAI_INTERNAL_API_TOKEN": _internal_api_token(),
+    }
+
+
 def _enriched_cli_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Return subprocess env with standard user/Homebrew/Pi tool directories guaranteed on PATH.
 

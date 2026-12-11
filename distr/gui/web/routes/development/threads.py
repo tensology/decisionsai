@@ -852,7 +852,8 @@ def register_routes(router, templates):
                     try:
                         with get_session() as db:
                             retry_dispatch_owner = authorize_direct_ticket_retry(
-                                db, int(retry[1]), int(chat_id), project_id, allow_completed_followup=True
+                                db, int(retry[1]), int(chat_id), project_id, allow_completed_followup=True,
+                                allow_interrupted_workflow=True,
                             )
                     except ValueError as exc:
                         return JSONResponse({"detail": str(exc)}, status_code=409)

@@ -273,27 +273,28 @@ def workflow_wait_ask(*, waiting_kind: str, ticket_id: Any = None, ticket_title:
     step = str(step_name or "").strip()
     kind = (waiting_kind or "").strip().lower()
     if kind == "approval":
-        return compose_ask(f"carry on with {label}{where}", why=(f"it paused at {step} for your sign-off" if step else
-                                                               "it paused for your sign-off"), surface=surface)
-    if kind == "run_briefing":
-        return compose_ask(f"start work on {label}{where}", why="it is ready to go", surface=surface)
-    if kind == "route_approval":
-        return compose_ask(f"change how {label}{where} is run", why="the planned route needs your okay", surface=surface)
-    if kind == "feedback":
-        return compose_ask(
-            f"continue {label}{where}",
-            why=(f"it paused at {step} waiting for your input" if step else "it paused waiting for your input"),
-            surface=surface,
-        )
-    if kind == "step_review":
-        return compose_ask(
-            f"continue {label}{where}",
-            why=(f"it paused at {step} for your review" if step else "it paused for your review"),
-            surface=surface,
-        )
-    if kind == "":
+        wants = f"carry on with {label}{where}"
+        why = f"it paused at {step} for your sign-off" if step else "it paused for your sign-off"
+    elif kind == "run_briefing":
+        wants, why = f"start work on {label}{where}", "it is ready to go"
+    elif kind == "route_approval":
+        wants, why = f"change how {label}{where} is run", "the planned route needs your okay"
+    elif kind == "feedback":
+        wants = f"continue {label}{where}"
+        why = f"it paused at {step} waiting for your input" if step else "it paused waiting for your input"
+    elif kind == "step_review":
+        wants = f"continue {label}{where}"
+        why = f"it paused at {step} for your review" if step else "it paused for your review"
+    else:
         return None
-    return None
+
+    if surface == "telegram":
+        return compose_ask(wants, why=why, surface=surface)
+    # This can run before the checkpoint notification is sent. Point to the
+    # saved workflow instead of claiming that a Telegram card arrived.
+    body = f"I want to {wants}, {why}."
+    return (f"{body} Open Workflows, then Active Runs, to approve or decline.",
+            f"{body} You can approve or decline in Active Runs in Decisions.")
 
 
 # --- approving / declining from any surface ------------------------------------------------------------------------

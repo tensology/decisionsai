@@ -38,6 +38,7 @@ def start_workflow_run(
     save_prompt: bool = False,
     _approval_session=None,
     _approval_event=None,
+    _inbox_launch_ref: str = "",
 ) -> Dict[str, Any]:
     """Start a full workflow run.
 
@@ -153,6 +154,42 @@ def start_workflow_run(
                 project_id=metadata_scope.get('project_id') or getattr(run_ctx, 'active_project_id', None), board_id=board_id, session=db)
         except PlanPrerequisiteError as exc:
             return {'success':False, 'status':'blocked', 'error':str(exc)}
+        if ticket_id is not None and _inbox_launch_ref:
+            from sqlalchemy import case, func
+
+            # A retry can reach admission before the inbox call saves its receipt.
+            # Reuse the committed run even if it already reached a terminal state.
+            data = case((func.json_valid(AutoWorkflowRun.run_data) == 1, AutoWorkflowRun.run_data), else_="{}")
+            prior_run = db.query(AutoWorkflowRun).filter(
+                AutoWorkflowRun.ticket_id == ticket_id,
+                func.json_extract(data, "$.inbox_launch_ref") == _inbox_launch_ref,
+            ).order_by(AutoWorkflowRun.id).first()
+            if prior_run is not None:
+                return {"run_id": prior_run.id, "status": prior_run.status, "reused_inbox_launch": True}
+
+        from distr.core.kanban.project_watchdog import (
+            WATCHDOG_SOURCE, shared_ticket_capacity_error, watchdog_dispatch_error,
+        )
+
+        watchdog_run = metadata_scope.get("source_type") == WATCHDOG_SOURCE
+        if watchdog_run:
+            error = watchdog_dispatch_error(
+                db, ticket_id=ticket_id, board_id=board_id, workflow_id=workflow_id,
+                project_id=metadata_scope.get("project_id"), scope=metadata_scope.get("watchdog_scope"),
+            )
+            if error:
+                return {"success": False, "status": "blocked", "error": error}
+            from distr.core.work_intake.service import ticket_execution_precondition_error
+
+            authorization = ticket_execution_precondition_error(db, ticket_id)
+            if isinstance(authorization, dict):
+                return authorization
+            if authorization:
+                return {"success": False, "status": "blocked", "error": authorization}
+        elif ticket_id is not None:
+            error = shared_ticket_capacity_error(db, ticket_id)
+            if error:
+                return {"success": False, "status": "blocked", "error": error, "reason_code": "ticket_capacity"}
         wf = db.query(AutoWorkflow).filter(AutoWorkflow.id == workflow_id).first()
         if not wf:
             return {"error": "Workflow not found"}
@@ -165,7 +202,11 @@ def start_workflow_run(
 
         run_settings = _d()._workflow_run_settings(wf)
         normalized_metadata = dict(run_metadata or {})
+        normalized_metadata.pop("inbox_launch_ref", None)
+        if _inbox_launch_ref:
+            normalized_metadata["inbox_launch_ref"] = _inbox_launch_ref
         normalized_metadata.pop("expected_thread_project_id", None)
+        normalized_metadata.pop("ticket_launch_lane_id", None)
         if merged_project_id is not None:
             normalized_metadata["project_id"] = merged_project_id
         process_owner = current_owner()
@@ -470,19 +511,18 @@ def start_workflow_run(
         # Keep step at "pending" until StepDispatcher.run_in_workflow runs — otherwise the
         # run_in_workflow idempotency guard sees running + current_step_id match and skips the
         # initial dispatch (start_workflow_run always loads DB then dispatches once).
+        # A reserved run can still be waiting for its briefing or step approval.
         # Canonical tickets enter In Progress when the linked worker starts its timer.
         if ticket_id:
             from distr.core.db.kanban import KanbanTicket as _KT
             from distr.core.kanban.canonical_launch import has_canonical_contract
-            from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
 
             _ticket = db.query(_KT).filter(_KT.id == ticket_id).first()
             if _ticket:
-                if has_canonical_contract(_ticket):
-                    _ticket.workflow_status = "queued"
-                else:
-                    _ticket.workflow_status = "running"
-                    move_ticket_to_delivery_lane(db, int(ticket_id), "In Progress")
+                _ticket.workflow_status = "queued"
+                if not watchdog_run and not has_canonical_contract(_ticket):
+                    normalized_metadata["ticket_launch_lane_id"] = _ticket.lane_id
+                    run.run_data = json.dumps(normalized_metadata)
         # Publish the local ownership marker before making the row visible.
         # Chat/event recording below can yield to a second launch or cancel.
         with _d()._runs_lock:
@@ -1015,6 +1055,11 @@ def cancel_run(run_id: int, *, workflow_id: Optional[int] = None, expected_check
                     data.setdefault("operator_audit", []).append(control_audit)
                 run.run_data = json.dumps(data)
         run.status = "cancelled"
+        if isinstance(run, AutoWorkflowRun) and isinstance(data, dict):
+            from distr.core.incoming.telegram_updates import retain_ticket_workflow_report
+
+            retain_ticket_workflow_report(run, data, "The workflow was cancelled.")
+            run.run_data = json.dumps(data)
         run.completed_at = _d().utc_now_naive()
         if run.current_step_id:
             step = db.query(AutoWorkflowStep).filter(

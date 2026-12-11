@@ -10,6 +10,7 @@ from distr.core.chat import ChatService
 from distr.core.db import get_session
 from distr.core.db.kanban import ProjectExecutionSession
 from distr.core.db.projects import Project
+from distr.core.db.time import utc_now_naive
 from distr.core.kanban.project_execution import (
     append_execution_event,
     create_execution_session,
@@ -127,9 +128,28 @@ def _session_for_external_thread(project_id: int, source: str, thread_id: str) -
             if current != wanted:
                 continue
             if row.status in TERMINAL_STATUSES:
-                row.status = "running"
-                row.completed_at = None
-                session.commit()
+                from distr.core.workflow.execution_lease import require_workspace_write_lease
+
+                # Check and renew the lease in the same transaction as a new writer.
+                connection = session.connection()
+                if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                session.refresh(row, with_for_update=True)
+                if row.status in TERMINAL_STATUSES:
+                    lease_error = require_workspace_write_lease(
+                        session,
+                        project_id=row.project_id,
+                        input_packet=row.input_packet,
+                        route_type=row.route_type,
+                        ticket_id=row.ticket_id,
+                        run_id=row.run_id,
+                    )
+                    if lease_error:
+                        raise ValueError(lease_error)
+                    row.status = "running"
+                    row.completed_at = None
+                    row.updated_at = utc_now_naive()
+                    session.commit()
             return serialize_execution_session(row, include_events=True)
     return None
 
@@ -215,7 +235,8 @@ def ensure_ide_session(
         if existing:
             return {"project": project, "session": existing, "chat_id": _session_chat_id(existing)}
 
-    if not chat_id and not allow_chat_creation:
+    # An external thread can report without being linked to the open Decisions chat.
+    if not chat_id and not allow_chat_creation and not thread_id:
         chat_id = ChatService.get_current_chat_id()
 
     if not chat_id and allow_chat_creation:
@@ -330,6 +351,7 @@ def record_ide_event(
         event_type,
         status=resolved_status,
         message=body,
+        update_session_status=resolved_status != "observed",
         payload={
             "source": source,
             "surface": source,

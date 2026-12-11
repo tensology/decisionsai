@@ -342,6 +342,26 @@ class TestSelfRoutingGuard:
         assert decision["action"] == "end_run"
         assert "warning" in decision
 
+    @patch("distr.core.workflow.router.increment_workflow_updated")
+    @patch("distr.core.workflow.router.get_session")
+    @patch("distr.core.workflow.router._run_verification", return_value=True)
+    def test_route_commits_the_result_before_emitting_the_ledger_event(self, mock_verify, mock_get_session, mock_ws):
+        step = _make_step(id=5, on_pass_goto=5)
+        run = _make_run(id=10, current_step_id=5)
+        db = mock_get_session.return_value.__enter__.return_value
+        db.get.return_value = run
+        db.query.return_value.filter.return_value.first.side_effect = [step, run, run, step]
+
+        def check_committed(**event):
+            assert db.commit.called
+            assert "result_packet" in json.loads(run.run_data)
+            assert event["event_type"] == "workflow_step_route_decided"
+            assert event["payload"]["decision"]["action"] == "end_run"
+
+        with patch("distr.core.workflow.router.emit_step_activity", side_effect=check_committed) as emit:
+            StepRouter().route(5, "result", True, 10)
+        emit.assert_called_once()
+
     def test_failed_self_route_retries_when_loop_contract_is_bounded(self):
         step = _make_step(id=5, position=2, on_fail_goto=5)
         run = _make_run(run_data=json.dumps({

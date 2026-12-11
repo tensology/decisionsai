@@ -118,6 +118,8 @@ class TelegramMixin:
         if not response_text:
             return
 
+        origin_surface = getattr(self, '_external_surface', None) or getattr(threading.current_thread(), 'external_surface', None)
+
         # Sanitize: strip leaked tool call formatting from the response.
         # Some models hallucinate raw tool call syntax, JSON blocks, and random
         # non-Latin characters in their text output after executing tool calls.
@@ -127,12 +129,12 @@ class TelegramMixin:
         response_text = re.sub(r'\{[^}]*"action"[^}]*\}', '', response_text)
         response_text = re.sub(r'\{[^}]*"ticket_id"[^}]*\}', '', response_text)
         response_text = re.sub(r'json\s*[\n\r]*\s*\{[^}]*\}', '', response_text)
-        response_text = re.sub(r'\bjson\b', '', response_text)
-        # Strip non-ASCII characters that aren't common Latin/Cyrillic
-        response_text = re.sub(r'[^\x00-\x7F\u00C0-\u024F\u0400-\u04FF]+', ' ', response_text)
-        # Strip repeated filler words (e.g. "code code code code")
-        response_text = re.sub(r'\b(\w{2,})\s+(?:\1\s*){2,}', r'\1', response_text)
-        response_text = re.sub(r'\s{2,}', ' ', response_text).strip()
+        if origin_surface != 'remote':
+            response_text = re.sub(r'\bjson\b', '', response_text)
+            response_text = re.sub(r'[^\x00-\x7F\u00C0-\u024F\u0400-\u04FF]+', ' ', response_text)
+            response_text = re.sub(r'\b(\w{2,})\s+(?:\1\s*){2,}', r'\1', response_text)
+            response_text = re.sub(r'\s{2,}', ' ', response_text)
+        response_text = response_text.strip()
 
         if not response_text:
             return
@@ -165,7 +167,7 @@ class TelegramMixin:
             'analyzed_image_path': analyzed_image_path,
             'explicit_artifact_intent': explicit_artifact_intent,
             'input_type': getattr(self, '_telegram_input_type', None) or getattr(threading.current_thread(), 'telegram_input_type', None),
-            'origin_surface': getattr(self, '_external_surface', None) or getattr(threading.current_thread(), 'external_surface', None),
+            'origin_surface': origin_surface,
             'origin_request_id': getattr(self, '_external_request_id', None) or getattr(threading.current_thread(), 'external_request_id', None),
         }), block=False)
         logger.info("%s: Emitted send_to_telegram from LLM (bypassed TTS pipeline)",

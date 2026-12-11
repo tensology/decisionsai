@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -224,6 +225,40 @@ def test_merge_copies_content_repoints_and_archives(monkeypatch):
         # Duplicate row still exists (not hard-deleted) and still has its original attachments.
         assert session.query(KanbanTicket).filter_by(id=dup_id).one()
         assert session.query(KanbanTicketFile).filter_by(ticket_id=dup_id, filename="trace.log").one()
+
+
+def test_merge_preserves_structured_source_and_dispatch_notes(monkeypatch):
+    from distr.core.db import Chat
+    from distr.core.db.workflow import DevelopmentWorkItem
+
+    get_session = _memory_session(monkeypatch)
+    canonical = {"source_request": {"source_turn_id": 17}, "dispatch": {"owner": "session:8"}}
+    original = {"source_request": {"source_turn_id": 22}, "notes": "Original intake"}
+    with get_session() as session:
+        _, keep, duplicate, _ = _board_with_tickets(session)
+        keep.context_notes = json.dumps(canonical)
+        duplicate.context_notes = json.dumps(original)
+        keep_id, dup_id = keep.id, duplicate.id
+        source_chat, dup_chat = Chat(title="Canonical"), Chat(title="Intake")
+        session.add_all([source_chat, dup_chat])
+        session.flush()
+        keep.source_chat_id, duplicate.source_chat_id = source_chat.id, dup_chat.id
+        session.add_all([
+            DevelopmentWorkItem(chat_id=source_chat.id, identity_key=f"ticket:local:{keep_id}", local_ticket_id=keep_id),
+            DevelopmentWorkItem(chat_id=dup_chat.id, identity_key=f"ticket:local:{dup_id}", local_ticket_id=dup_id),
+        ])
+        merge_ticket(session, keep_id, dup_id)
+
+    with get_session() as session:
+        kept = json.loads(session.get(KanbanTicket, keep_id).context_notes)
+        archived = json.loads(session.get(KanbanTicket, dup_id).context_notes)
+        assert {key: kept[key] for key in canonical} == canonical
+        assert {key: archived[key] for key in original} == original
+        assert "Original intake" in kept["merge_notes"]
+        assert f"Merged from #{dup_id}" in kept["merge_notes"]
+        assert archived["merge_notes"] == f"Merged into #{keep_id}"
+        assert session.query(DevelopmentWorkItem).filter_by(local_ticket_id=keep_id).count() == 1
+        assert session.query(DevelopmentWorkItem).filter_by(local_ticket_id=dup_id).count() == 1
 
 
 def test_merge_is_idempotent(monkeypatch):

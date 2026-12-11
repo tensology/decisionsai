@@ -320,6 +320,47 @@ def test_remote_voice_reply_uses_remote_instead_of_telegram(monkeypatch):
     assert app.worker_calls == []
 
 
+@pytest.mark.parametrize("provider", ["kokoro", ""])
+def test_exact_remote_file_reply_is_delivered_with_or_without_voice(monkeypatch, provider):
+    from distr.core.agent.services.llm.mixins.telegram import TelegramMixin
+
+    request_id = "remote-file-audit"
+    other = {"request_id": "unrelated", "created_at": time.time(), "mode": "command"}
+    current = {"request_id": request_id, "created_at": time.time(), "mode": "command"}
+    path = "/Fixtures/会議  notes.json"
+    original_text = f"Found:\n{path}"
+    frames = []
+    manager = DummyTelegramManager(connected=True)
+    manager._pending_remote_agent_responses = [other, current]
+    manager._pending_remote_agent_response = current
+    manager._send_websocket_message = lambda frame: frames.append(frame) or True
+    app = WorkerApp(manager)
+    monkeypatch.setattr("distr.app.events.threading.Thread", ImmediateThread)
+    monkeypatch.setattr(app, "_record_remote_reply_context", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app, "_remote_open_pcm_stream", lambda _text: None)
+    monkeypatch.setattr(
+        "distr.core.agent.services.tts.outbound_voice.resolve_outbound_voice_settings",
+        lambda: (provider, "", ""),
+    )
+    service = SimpleNamespace(
+        _is_telegram_request=True, _external_surface="remote", _external_request_id=request_id,
+        _voice_delivery_provider_for_event=lambda: provider, event_queue=queue.Queue(),
+    )
+    TelegramMixin._emit_telegram_response(service, original_text)
+    event, payload = service.event_queue.get_nowait()
+    assert event == "send_to_telegram"
+    app._evt_send_to_telegram(payload)
+
+    assert len(frames) == (2 if provider else 1)
+    assert all(frame["request_id"] == request_id for frame in frames)
+    assert all(frame["data"]["text"] == original_text for frame in frames)
+    assert frames[-1]["data"]["audio_pending"] is False
+    assert frames[-1]["data"]["audio_streamed"] is False
+    assert len(app.generated_tts) == int(bool(provider))
+    assert manager._pending_remote_agent_responses == [other]
+    assert manager.sent == []
+
+
 def test_remote_voice_reply_still_uses_remote_when_no_telegram_input_type(monkeypatch):
     app = DummyApp(DummyTelegramManager(connected=True))
     remote_calls = []
@@ -1002,6 +1043,44 @@ def test_workflow_callback_edits_card_and_clears_buttons(monkeypatch, tmp_path, 
     assert edits == [("Accepted.", {"message_id": 91, "chat_id": 12345, "reply_markup": {"inline_keyboard": []}})]
     assert manager.sent == []
     engine.dispose()
+
+
+def test_workflow_callback_can_replay_after_worker_failed_to_start(monkeypatch):
+    from distr.core.initiative import outcome_flow
+    from distr.core.workflow import interactions
+
+    manager = DummyTelegramMessages()
+    manager.telegram_user_id = 12345
+    responses = iter([
+        {"error": "Please try again.", "status_code": 503},
+        {"success": True, "action": "approve", "run_id": 92, "queued": True},
+        {"success": True, "action": "approve", "run_id": 92, "idempotent": True},
+    ])
+    monkeypatch.setattr(interactions, "handle_telegram_workflow_reply", lambda *_a, **_kw: next(responses))
+    edits = []
+    monkeypatch.setattr(manager, "edit_telegram_message", lambda body, **kw: edits.append((body, kw)) or True,
+                        raising=False)
+    monkeypatch.setattr(outcome_flow, "_telegram_manager", lambda: manager)
+    monkeypatch.setattr(outcome_flow, "load_settings", lambda: {"initiative_allow_telegram": True})
+    event = {"data": {
+        "message_id": "workflow-replayed",
+        "chat_id": 12345,
+        "from": {"id": 12345},
+        "callback_data": "wf:opaque:approve",
+        "telegram_message_id": 91,
+    }}
+
+    manager._handle_telegram_message(event)
+    assert edits == []
+    assert len(manager.sent) == 1
+    assert "try again" in manager.sent[0]
+    manager._handle_telegram_message(event)
+    assert len(edits) == 1
+    assert edits[0][1]["reply_markup"] == {"inline_keyboard": []}
+    manager._handle_telegram_message(event)
+    assert len(edits) == 1
+    assert len(manager.sent) == 1
+    assert manager.enqueued == []
 
 
 def test_private_text_is_marked_read_on_receipt():

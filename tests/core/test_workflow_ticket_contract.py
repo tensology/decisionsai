@@ -448,7 +448,7 @@ def test_run_completion_speaks_this_run_elapsed_not_cumulative_ticket_time():
         run_data="{}",
         status="completed",
     )
-    ticket = SimpleNamespace(title="Research artist", time_spent="13m 7s")
+    ticket = SimpleNamespace(title="Research artist", time_spent="13m 7s", source_chat_id=None)
     db = MagicMock()
     db.query.return_value.filter.return_value.first.side_effect = [run, ticket]
     session = MagicMock()

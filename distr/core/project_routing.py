@@ -12,9 +12,8 @@ def infer_ticket_project(db, request, *, explicit=None, repo_path=None, source_c
     from distr.core.db.projects import Project
 
     projects = db.query(Project).filter(Project.deleted_at.is_(None)).all()
-    current = next((p for p in projects if p.id == current_project_id), None)
-    if current is None:
-        current = next((p for p in projects if p.in_use), None)
+    scoped_project = next((p for p in projects if p.id == current_project_id), None)
+    current = scoped_project or next((p for p in projects if p.in_use), None)
     def aliases(project):
         try:
             extra = json.loads(project.additional_trigger_words or "[]")
@@ -54,7 +53,7 @@ def infer_ticket_project(db, request, *, explicit=None, repo_path=None, source_c
         chosen = next((p for p in projects if chat and p.id == chat.project_id), None)
         if chosen:
             reason = "source_thread"
-    if chosen is None and not low:
+    if chosen is None and not low and scoped_project is None:
         words = set(re.findall(r"[a-z0-9]+", str(request or "").lower())) - {"the", "my", "a", "an", "and", "project", "app", "for", "to"}
         scored = [(max((len(words.intersection(re.findall(r"[a-z0-9]+", a.lower()))) for a in aliases(p)), default=0), p) for p in projects]
         scored = sorted((row for row in scored if row[0]), key=lambda row: row[0], reverse=True)

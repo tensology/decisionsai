@@ -103,6 +103,9 @@ class _Host(SignalBridgeMixin):
     def _on_interrupt_tts(self):
         return None
 
+    def _on_skin_config_updated_live(self):
+        return None
+
     def _workflow_report_is_automation(self, _summary):
         return False
 

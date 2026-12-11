@@ -178,6 +178,7 @@ def _cleanup_orphaned_runs_on_startup() -> None:
         terminal_orphans = [run for run in orphans if not getattr(run, "current_step_id", None)]
         recoverable_ids = [int(run.id) for run in recoverable]
         orphan_ids = [int(run.id) for run in terminal_orphans]
+        replay_blockers: dict[int, str] = {}
         completed_at = _d().utc_now_naive()
         def hydrate_identity(run, data):
             from distr.core.workflow.service import _enrich_run_record
@@ -226,6 +227,14 @@ def _cleanup_orphaned_runs_on_startup() -> None:
                     "step_id": int(run.current_step_id),
                     "recovered_at": completed_at.isoformat(),
                 }
+                blocked_reason = (
+                    _d().restart_owner_block_reason(db, run, run_data)
+                    or _d().restart_resume_block_reason(db, run, run_data)
+                )
+                if blocked_reason:
+                    replay_blockers[int(run.id)] = blocked_reason
+                    run_data["restart_recovery"].update(available=False, blocked_reason=blocked_reason)
+                    run_data["waiting_prompt"] = blocked_reason
             run.run_data = json.dumps(run_data)
         from distr.core.db.kanban import KanbanTicket
 
@@ -280,19 +289,20 @@ def _cleanup_orphaned_runs_on_startup() -> None:
             )
             for execution in executions:
                 previous_status = str(execution.status or "")
+                blocked_reason = replay_blockers.get(int(execution.run_id))
                 execution.status = "waiting"
-                execution.error = "App restarted; the workflow can retry its saved current step."
+                execution.error = blocked_reason or "App restarted; the workflow can retry its saved current step."
                 execution.updated_at = completed_at
                 execution.completed_at = None
                 db.add(ProjectExecutionEvent(
                     session_id=execution.id,
-                    event_type="restart_recovery_available",
+                    event_type="restart_recovery_blocked" if blocked_reason else "restart_recovery_available",
                     status="waiting",
                     message=execution.error,
                     payload=json.dumps({
                         "run_id": execution.run_id,
                         "previous_status": previous_status,
-                        "recoverable": True,
+                        "recoverable": not blocked_reason,
                     }),
                 ))
                 recovered_execution_ids.append(int(execution.id))

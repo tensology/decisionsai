@@ -29,6 +29,7 @@ def test_projects_navigation_is_replaced_by_the_development_board_surface():
         DictLoader({"base.html": "{% block head_styles %}{% endblock %}{% block content %}{% endblock %}{% block body_scripts %}{% endblock %}"}),
         FileSystemLoader(ROOT / "distr/gui/web/templates"),
     ]))
+    environment.globals["static_v"] = lambda _path: "fixture"
     studio = environment.get_template("development/index.html").render()
 
     assert 'href="/projects/' not in base
@@ -382,7 +383,10 @@ def test_ticket_delete_can_preserve_and_detach_its_linked_thread(board_api):
         assert item.ticket_key is None
 
 
-@pytest.mark.parametrize("change", ["none", "legacy", "wrong_board", "wrong_project", "wrong_owner", "detached", "no_link"])
+@pytest.mark.parametrize("change", [
+    "none", "legacy", "wrong_board", "wrong_project", "wrong_owner", "detached", "no_link",
+    "jira", "jira_local_key", "jira_wrong_key",
+])
 def test_ticket_thread_lookup_checks_the_current_board_project_and_link(board_api, change):
     client, get_session, _ = board_api
     board_data = client.post("/api/tickets/boards", json={"name": "Source Board"}).json()
@@ -390,6 +394,12 @@ def test_ticket_thread_lookup_checks_the_current_board_project_and_link(board_ap
     board_id, project_id = board_data["id"], board_data["project_id"]
     with get_session() as db:
         board = db.get(KanbanBoard, board_id)
+        thread_board_key = f"decisions:{board_id}"
+        if change.startswith("jira"):
+            board.source = "jira"
+            board.external_board_id = "35"
+            if change != "jira_local_key":
+                thread_board_key = "jira:99" if change == "jira_wrong_key" else "jira:35"
         root = Chat(title="Linked work", project_id=project_id)
         db.add(root)
         db.flush()
@@ -397,10 +407,10 @@ def test_ticket_thread_lookup_checks_the_current_board_project_and_link(board_ap
         db.add(ticket)
         db.flush()
         ticket_id, chat_id = ticket.id, root.id
-        root.params = json.dumps({"development": {"ticket_id": ticket_id, "board_key": f"decisions:{board_id}"}})
+        root.params = json.dumps({"development": {"ticket_id": ticket_id, "board_key": thread_board_key}})
         if change not in {"legacy", "no_link"}:
             item = DevelopmentWorkItem(chat_id=chat_id, identity_key=f"ticket:local:{ticket_id}",
-                                       local_ticket_id=ticket_id, project_id=project_id, board_key=f"decisions:{board_id}")
+                                       local_ticket_id=ticket_id, project_id=project_id, board_key=thread_board_key)
             db.add(item)
             if change == "wrong_owner":
                 item.local_ticket_id = None
@@ -412,7 +422,7 @@ def test_ticket_thread_lookup_checks_the_current_board_project_and_link(board_ap
             ticket.source_chat_id = None
     path = f"/api/tickets/boards/{board_id}/tickets/{ticket_id}/development-thread"
     response = client.get(path, params={"expected_chat_id": chat_id})
-    if change in {"none", "legacy"}:
+    if change in {"none", "legacy", "jira", "jira_local_key"}:
         assert response.status_code == 200 and response.json() == {"chat_id": chat_id}
         assert client.get(path).json() == {"chat_id": chat_id}
     else:

@@ -38,7 +38,7 @@ def intake(tmp_path, monkeypatch):
         'distr.core.workflow.development_threads', 'distr.core.workflow.development_harness',
         'distr.core.workflow.development_control', 'distr.core.workflow.dispatcher',
         'distr.core.workflow.service', 'distr.core.workflow.work_dispatch',
-        'distr.core.incoming.media',
+        'distr.core.incoming.media', 'distr.core.planning.prerequisites',
     )]
     for module in modules:
         monkeypatch.setattr(module, 'get_session', session)
@@ -262,6 +262,7 @@ def test_native_telegram_retry_preserves_order_across_queue_failures(intake, mon
 def test_execution_update_holds_the_reply_receipt_write_boundary(intake, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from sqlalchemy.exc import OperationalError
+    from distr.core.workflow.development_harness import state
 
     session, proposal, _ = intake
     chat_id = proposals.create_proposal_thread(proposal)
@@ -271,7 +272,7 @@ def test_execution_update_holds_the_reply_receipt_write_boundary(intake, monkeyp
         reading.set()
         release.wait(5)
 
-    monkeypatch.setattr(harness, "_remember_turn_route", hold_route)
+    monkeypatch.setattr(state, "_remember_turn_route", hold_route)
     with ThreadPoolExecutor(max_workers=1) as worker:
         result = worker.submit(harness._update_execution, chat_id, status="completed", route_receipt={})
         try:

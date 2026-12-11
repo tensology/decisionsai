@@ -12,6 +12,7 @@ import distr.core.db.orchestrator  # noqa: F401
 import distr.core.db.workflow  # noqa: F401
 from distr.core.db import Chat, ChatTurnEvent
 from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+from distr.core.db.orchestrator import OrchestratorEvent
 from distr.core.db.projects import Project
 from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
 from distr.core.project_cli_backends import registry as backend_registry
@@ -210,6 +211,16 @@ def test_sequential_queue_auto_starts_next_ticket(tmp_path):
                     time.sleep(0.05)
                 else:
                     pytest.fail("The queued workflow did not finish publishing its launch turn.")
+
+            with factory() as session:
+                decision_run_ids = {
+                    event.run_id for event in session.query(OrchestratorEvent).filter(
+                        OrchestratorEvent.run_id.in_((first_run_id, second_run_id)),
+                    )
+                    if json.loads(event.payload or "{}").get("orchestration", {}).get("subtype")
+                    == "workflow_step_route_decided"
+                }
+                assert decision_run_ids == {first_run_id, second_run_id}
 
             with _runs_lock:
                 for run_id in list(_active_runs.keys()):

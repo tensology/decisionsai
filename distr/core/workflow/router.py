@@ -890,18 +890,6 @@ class StepRouter:
                 result,
                 validation_snapshot=validation_snapshot,
             )
-            emit_step_activity(
-                run_id=run_id,
-                step_id=step_id,
-                event_type="workflow_step_route_decided",
-                status="running" if decision.get("action") == "next_step" else decision.get("status", status),
-                summary=(
-                    f"Next step: {decision.get('step_id')}"
-                    if decision.get("action") == "next_step"
-                    else f"Run decision: {decision.get('status', status)}"
-                ),
-                payload={"decision": decision, "passed": bool(verified_passed)},
-            )
             # ── update canonical result packet in run_data ──
             try:
                 run_data = json.loads(run.run_data or "{}")
@@ -974,6 +962,18 @@ class StepRouter:
             # Orchestrator validation and event rows cannot be blocked by this write
             # transaction, especially on SQLite-backed local installs.
             db.commit()
+            emit_step_activity(
+                run_id=run_id,
+                step_id=step_id,
+                event_type="workflow_step_route_decided",
+                status="running" if decision.get("action") == "next_step" else decision.get("status", status),
+                summary=(
+                    f"Next step: {decision.get('step_id')}"
+                    if decision.get("action") == "next_step"
+                    else f"Run decision: {decision.get('status', status)}"
+                ),
+                payload={"decision": decision, "passed": bool(verified_passed)},
+            )
             if coordination_revision:
                 try:
                     from distr.core.orchestration_events import emit_orchestration_event

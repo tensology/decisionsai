@@ -223,12 +223,50 @@ def test_not_now_dismisses_and_sends_nothing(env, monkeypatch):
 def test_start_the_fix_opens_one_ticket_and_contacts_no_client(env, monkeypatch):
     key = _raise_card(env)
     started = []
-    monkeypatch.setattr(w, "start_fix", lambda flow: started.append(flow["message_id"]) or {"ticket_id": 77})
+    monkeypatch.setattr(w, "start_fix", lambda flow: started.append(flow["message_id"]) or
+                        {"ticket_id": 77, "run_id": 19, "status": "workflow_started"})
     monkeypatch.setattr(of, "edit_telegram", lambda *a, **k: True)
     out = of.handle_telegram_text(f"oc:{key}:start", chat_id=1, telegram_message_id=5)
     again = of.handle_telegram_text(f"oc:{key}:start", chat_id=1, telegram_message_id=5)
     assert started == ["m-una"] and of.get_flow(key)["status"] == "started"
     assert "Nothing has gone to the client" in out["text"] and "Already started" in again["text"]
+
+
+def test_start_the_fix_routes_to_execution_and_reports_dispatch_id(monkeypatch):
+    from distr.core import work_intake
+    from distr.core.work_intake.service import OrchestratorIntakeService
+
+    service = OrchestratorIntakeService()
+    monkeypatch.setattr(work_intake, "get_work_intake_service", lambda: service)
+    calls = []
+
+    def create_ticket(intake, decision):
+        assert intake.metadata["intake_approval_confirmed"]
+        assert "Send nothing to the client" in intake.text
+        decision.ticket_id = 77
+        calls.append("create")
+
+    def start_thread(intake, decision):
+        assert decision.ticket_id == 77
+        decision.diagnostics["development_chat_id"] = 23
+        calls.append("dispatch")
+
+    monkeypatch.setattr(service, "_create_ticket", create_ticket)
+    monkeypatch.setattr(service, "_start_development_thread", start_thread)
+    monkeypatch.setattr(service, "_log_decision", lambda *args: None)
+    result = w.start_fix({"message_id": "m-una", "subject": "Fix the report"})
+    assert calls == ["create", "dispatch"]
+    assert result["ticket_id"] == 77
+    assert result["development_chat_id"] == 23
+
+
+def test_ticket_without_execution_is_reported_as_ticket_only(env, monkeypatch):
+    key = _raise_card(env)
+    monkeypatch.setattr(w, "start_fix", lambda flow: {"ticket_id": 77, "status": "failed"})
+    monkeypatch.setattr(of, "edit_telegram", lambda *a, **k: True)
+    out = of.handle_telegram_text(f"oc:{key}:start", chat_id=1, telegram_message_id=5)
+    assert "couldn't confirm that the work started" in out["text"]
+    assert of.get_flow(key)["status"] == "ticket_created"
 
 
 def test_start_failure_keeps_the_card_live(env, monkeypatch):

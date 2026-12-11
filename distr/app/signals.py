@@ -1033,15 +1033,8 @@ class SignalBridgeMixin:
         logger.info("Connected workflow_finished signal to system activity delivery")
 
     def _send_workflow_report_to_telegram(self, session_id, report_text):
-        """Send a concise workflow completion report to Telegram when connected."""
+        """Queue a concise completion report when no terminal run notice covers it."""
         manager = getattr(self, "telegram_manager", None)
-        if manager is None:
-            return
-        try:
-            if hasattr(manager, "is_connected") and not manager.is_connected():
-                return
-        except Exception:
-            return
 
         clean = (report_text or "").strip()
         if not clean:
@@ -1052,6 +1045,12 @@ class SignalBridgeMixin:
                 session_id,
             )
             return
+        run_id = self._workflow_report_run_metadata(clean).get("run_id")
+        if run_id:
+            from distr.core.telegram_run_record import has_run_notice
+
+            if has_run_notice([f"run:{run_id}"], kinds={"success", "failure"}):
+                return
         # Keep Telegram completion readable; full step details remain in workflow history.
         lines = [line.strip() for line in clean.splitlines() if line.strip()]
         head = lines[0] if lines else "Workflow finished."
@@ -1079,7 +1078,15 @@ class SignalBridgeMixin:
         if not decision.should_send:
             return
         outbound_text = decision.final_text or decision.final_voice_text or msg
+        if run_id:
+            from distr.core.incoming.telegram_updates import queue_ticket_workflow_report
+
+            if queue_ticket_workflow_report(run_id, outbound_text):
+                return
+        if manager is None:
+            return
         try:
+            # The sender binds the recipient and holds the queue while offline.
             manager.send_to_telegram(text=outbound_text)
         except TypeError:
             manager.send_to_telegram(outbound_text)

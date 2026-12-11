@@ -684,6 +684,8 @@ def register_dispatch_routes(router: APIRouter) -> None:
 
         from distr.core.orchestrator_routing import _resolved_model_provider, saved_project_execution_blocker
         from distr.core.project_cli_backends import normalize_backend_id
+        from distr.core.work_intake.execution_policy import compile_requested_execution_policy
+        from distr.core.work_intake.service import closed_ticket_execution_error
 
         payload = payload or SendToCliRequest()
         with get_session() as s:
@@ -693,6 +695,11 @@ def register_dispatch_routes(router: APIRouter) -> None:
             except PlanPrerequisiteError as exc:
                 return JSONResponse({'success':False, 'status':'blocked', 'error':str(exc), 'detail':str(exc)}, status_code=409)
             ctx = _resolve_ticket_cli_context(s, ticket_id)
+            ticket = ctx["ticket"]
+            blocker = closed_ticket_execution_error(ticket, ticket.lane, ctx["board"])
+            if blocker:
+                return JSONResponse({"success": False, "status": "blocked", "error": blocker,
+                                     "detail": blocker}, status_code=409)
             try:
                 resolved_route = _resolve_ticket_execution_route(s, ctx)
             except Exception:
@@ -713,8 +720,15 @@ def register_dispatch_routes(router: APIRouter) -> None:
                     "codex_reasoning_effort": "",
                     "codex_service_tier": "",
                 }
-            model_for_run = (payload.model or "").strip() or str(resolved_route.get("model") or "").strip()
-            model_provider = str(resolved_route.get("model_provider") or "")
+            requested_model = (payload.model or "").strip()
+            requested_provider = (payload.model_provider or "").strip().lower()
+            if requested_provider:
+                if selected_backend != "pi":
+                    raise HTTPException(422, "An explicit model provider is supported only by the Pi backend.")
+                if requested_model.lower() in {"", "auto", "default"}:
+                    raise HTTPException(422, "An explicit model provider requires an exact model.")
+            model_for_run = requested_model or str(resolved_route.get("model") or "").strip()
+            model_provider = requested_provider or str(resolved_route.get("model_provider") or "")
             blocker = saved_project_execution_blocker(model_provider, model_for_run)
             if blocker:
                 return JSONResponse({"success": False, "status": "blocked", "error": blocker,
@@ -734,7 +748,9 @@ def register_dispatch_routes(router: APIRouter) -> None:
             board_id = int(board.id) if board and getattr(board, "id", None) else None
             ticket = ctx.get("ticket")
             linked_wf = getattr(ticket, "linked_workflow_id", None) if ticket else None
-            instruction = (payload.instruction or "").strip() or ctx["instruction"]
+            instruction_override = (payload.instruction or "").strip()
+            instruction = instruction_override or ctx["instruction"]
+            request_policy = compile_requested_execution_policy(instruction_override or ctx["description"])
 
         from distr.core.project_cli_backends.ide_handoff import is_ide_backend
 
@@ -742,6 +758,7 @@ def register_dispatch_routes(router: APIRouter) -> None:
 
         # Create audit trail + dispatch run (bridge URLs for IDE plugin callbacks)
         from distr.core.db.workflow import AutoWorkflow, AutoWorkflowStep
+        from distr.core.kanban.project_watchdog import shared_ticket_capacity_error
         from distr.core.kanban.ticket_cli_memory import (
             close_unstarted_ticket_cli_dispatch,
             create_ticket_cli_dispatch_run,
@@ -751,6 +768,15 @@ def register_dispatch_routes(router: APIRouter) -> None:
         audit_id = step_id = run_id = None
         try:
             with get_session() as s:
+                connection = s.connection()
+                if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                capacity_error = shared_ticket_capacity_error(s, tid)
+                if capacity_error:
+                    return JSONResponse({
+                        "success": False, "status": "blocked", "reason_code": "ticket_capacity",
+                        "error": capacity_error, "detail": capacity_error,
+                    }, status_code=409)
                 audit = AutoWorkflow(
                     name=f"{project_name} · {title}",
                     status="in_progress",
@@ -891,6 +917,7 @@ def register_dispatch_routes(router: APIRouter) -> None:
                             "required_capabilities": ["code", "files"],
                             "task_intent": (route.get("task_profile") or {}).get("intent") or "implementation",
                             "skills": list(route.get("skills") or []),
+                            **({"read_only_expected": True} if request_policy.get("read_only") else {}),
                         },
                     )
             finally:

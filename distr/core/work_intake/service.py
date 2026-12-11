@@ -327,15 +327,66 @@ def _retryable_direct_owner(db, ticket, chat_id, project_id=None, replacement_ow
     return owner
 
 
-def authorize_direct_ticket_retry(db, ticket_id: int, chat_id: int, project_id: int, *, allow_completed_followup: bool = False) -> str:
+def _retryable_interrupted_workflow_owner(db, ticket, chat_id, project_id=None, replacement_owner=None):
+    from distr.core.db import Chat
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.workflow import AutoWorkflowRun
+
+    owner = (_request_notes(ticket).get("dispatch") or {}).get("owner")
+    original = re.fullmatch(r"workflow:(\d+)", str(owner or ""))
+    if not original or ticket.workflow_status != "cancelled":
+        return None
+    run = db.get(AutoWorkflowRun, int(original[1]))
+    if (not run or run.status != "cancelled" or not run.completed_at
+            or run.ticket_id != ticket.id or not ticket.lane or run.board_id != ticket.lane.board_id):
+        return None
+    thread = db.get(Chat, chat_id)
+    if not thread or thread.is_hidden or thread.parent_id is not None:
+        return None
+    sessions = db.query(ProjectExecutionSession).filter_by(ticket_id=ticket.id)
+    replacement = re.fullmatch(r"session:(\d+)", str(replacement_owner or ""))
+    if replacement_owner and not replacement:
+        return None
+    if replacement:
+        sessions = sessions.filter(ProjectExecutionSession.id != int(replacement[1]))
+    worker = sessions.order_by(ProjectExecutionSession.id.desc()).first()
+    if (not worker or worker.status != "cancelled" or not worker.completed_at
+            or worker.origin != "kanban_ticket"
+            or (worker.run_id, worker.workflow_id, worker.step_id)
+            != (run.id, run.workflow_id, run.current_step_id)
+            or worker.project_id != thread.project_id
+            or worker.project_id != (ticket.linked_project_id or ticket.lane.board.default_project_id)
+            or (project_id is not None and worker.project_id != project_id)
+            or sessions.filter(ProjectExecutionSession.completed_at.is_(None)).first()):
+        return None
+    try:
+        saved = json.loads(run.run_data or "{}")
+        inputs = json.loads(worker.input_packet or "{}")
+        linked_ticket = json.loads(thread.params or "{}").get("development", {}).get("ticket_id")
+        if (saved.get("waiting_kind") == "restart_recovery" and saved.get("cancel_source") == "operator"
+                and isinstance(saved.get("restart_recovery"), dict)
+                and saved.get("project_id") == worker.project_id
+                and inputs.get("board_id") == run.board_id
+                and inputs.get("chat_id") == chat_id and linked_ticket == ticket.id):
+            return owner
+    except (AttributeError, ValueError, TypeError):
+        pass
+    return None
+
+
+def authorize_direct_ticket_retry(db, ticket_id: int, chat_id: int, project_id: int, *,
+                                  allow_completed_followup: bool = False,
+                                  allow_interrupted_workflow: bool = False) -> str:
     """Identify the failed or completed claim to replace when the authorized turn starts."""
     ticket = db.get(KanbanTicket, ticket_id)
     owner = _retryable_direct_owner(
         db, ticket, chat_id, project_id, allow_completed_followup=allow_completed_followup
     ) if ticket else None
+    if ticket and not owner and allow_interrupted_workflow:
+        owner = _retryable_interrupted_workflow_owner(db, ticket, chat_id, project_id)
     if not owner:
         raise ValueError("Retry requires the latest failed execution or a verified run missing the new QA contract from this ticket's Development thread.")
-    error = ticket_execution_precondition_error(db, ticket_id, dispatch_owner=owner, failed_retry=True)
+    error = ticket_execution_precondition_error(db, ticket_id, chat_id=chat_id, dispatch_owner=owner, failed_retry=True)
     if error:
         raise ValueError(error if isinstance(error, str) else error["message"])
     return owner
@@ -351,9 +402,31 @@ def _turn_authorizes_retry(db, ticket, chat_id, turn_id, replacement_owner):
         expected = json.loads(turn.params or "{}").get("development_turn", {}).get("retry_dispatch_owner")
     except (ValueError, TypeError, AttributeError):
         return False
+    if str(expected or "").startswith("workflow:"):
+        explicit = re.match(r"^retry ticket\s*#?(\d+)\b", turn.input or "", re.IGNORECASE)
+        return bool(explicit and int(explicit[1]) == ticket.id and expected == _retryable_interrupted_workflow_owner(
+            db, ticket, chat_id, replacement_owner=replacement_owner,
+        ))
     return bool(expected and expected == _retryable_direct_owner(
-        db, ticket, chat_id, replacement_owner=replacement_owner, allow_completed_followup=True
+        db, ticket, chat_id, replacement_owner=replacement_owner, allow_completed_followup=True,
     ))
+
+
+def closed_ticket_execution_error(ticket, lane, board, *, retrying_closed_run=False) -> str | None:
+    from distr.core.kanban.lane_history import is_complete_lane_name
+    from distr.core.initiative.approval_notice import CLOSED_LANE_WORDS, CLOSED_WORKFLOW_STATES
+
+    lane_name = str(lane.name or "").lower() if lane else ""
+    workflow_status = str(ticket.workflow_status or "").lower()
+    if (is_complete_lane_name(lane_name) or any(word in lane_name for word in CLOSED_LANE_WORDS)
+            or (board and board.archived)):
+        return "The ticket is closed, deprecated or archived."
+    if workflow_status in CLOSED_WORKFLOW_STATES and not retrying_closed_run:
+        if workflow_status == "archived":
+            return "The ticket is closed, deprecated or archived."
+        status = "cancelled" if workflow_status == "canceled" else workflow_status
+        return f"The previous execution is marked {status}. Review its result before retrying."
+    return None
 
 
 def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_owner=None,
@@ -368,19 +441,22 @@ def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_
         return f"Ticket #{ticket.id} was merged into #{ticket.merged_into_ticket_id}."
     lane = db.get(KanbanLane, ticket.lane_id) if ticket.lane_id else None
     board = db.get(KanbanBoard, lane.board_id) if lane else None
-    from distr.core.kanban.lane_history import is_complete_lane_name
-    from distr.core.initiative.approval_notice import CLOSED_LANE_WORDS, CLOSED_WORKFLOW_STATES
-    closed_lane = lane and (is_complete_lane_name(lane.name)
-                           or any(word in str(lane.name or "").lower() for word in CLOSED_LANE_WORDS))
     notes = _request_notes(ticket)
     identity = notes.get("dispatch") or {}
     replacing = bool(identity and identity.get("owner") != str(dispatch_owner or ""))
     authorized_retry = replacing and _turn_authorizes_retry(db, ticket, chat_id, turn_id, dispatch_owner)
     workflow_status = str(ticket.workflow_status or "").lower()
-    retrying_closed_run = workflow_status in {"failed", "completed"} and (authorized_retry or failed_retry)
-    if (closed_lane or (board and board.archived)
-            or (workflow_status in CLOSED_WORKFLOW_STATES and not retrying_closed_run)):
-        return "The ticket is closed, deprecated or archived."
+    retrying_closed_run = (
+        workflow_status in {"failed", "completed"} and (authorized_retry or failed_retry)
+    ) or (
+        workflow_status == "cancelled" and (
+            authorized_retry or (failed_retry and chat_id and dispatch_owner == identity.get("owner")
+                                 and dispatch_owner == _retryable_interrupted_workflow_owner(db, ticket, chat_id))
+        )
+    )
+    closed_error = closed_ticket_execution_error(ticket, lane, board, retrying_closed_run=retrying_closed_run)
+    if closed_error:
+        return closed_error
     source = ticket_request_source(ticket)
     if not source:
         if not _record_human_ticket_start(db, ticket, chat_id=chat_id, turn_id=turn_id):
@@ -407,7 +483,7 @@ def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_
         if not dispatch_owner:
             return "A dispatch owner is required before execution."
         notes["dispatch"] = {"key": f"pi-write-dispatch-{ticket.id}", "owner": str(dispatch_owner or "")}
-        if authorized_retry and workflow_status in {"failed", "blocked", "completed"}:
+        if authorized_retry and workflow_status in {"failed", "blocked", "completed", "cancelled"}:
             ticket.workflow_status = None
         ticket.context_notes = json.dumps(notes, ensure_ascii=False)
         from sqlalchemy.orm.attributes import flag_modified
@@ -1475,7 +1551,9 @@ class OrchestratorIntakeService:
             message_ids=message_ids,
         )
 
-    def _start_workflow(self, intake: WorkIntake, decision: WorkIntakeDecision) -> None:
+    def _start_workflow(
+        self, intake: WorkIntake, decision: WorkIntakeDecision, *, inbox_launch_ref: str = "",
+    ) -> None:
         if not decision.ticket_id or not decision.workflow_id:
             raise ValueError("The selected board has no default workflow")
         # Board/project links can change after their companion workspace was
@@ -1511,11 +1589,27 @@ class OrchestratorIntakeService:
             run_metadata=metadata,
             dispatch_async=True,
             _session_provider=get_session,
+            **({"_inbox_launch_ref": inbox_launch_ref} if inbox_launch_ref else {}),
         )
+        if result.get("reason_code") == "ticket_capacity" and result.get("status") == "blocked":
+            decision.status = "execution_blocked"
+            decision.diagnostics["reason_code"] = "ticket_capacity"
+            if result.get("chat_id"):
+                decision.diagnostics["development_chat_id"] = int(result["chat_id"])
+            decision.response_text = (
+                f"Ticket #{decision.ticket_id} is saved. Three tickets are active on this board. "
+                "Retry this ticket from the inbox when one finishes."
+            )
+            return
         if result.get("error"):
             raise RuntimeError(str(result["error"]))
+        if not result.get("run_id"):
+            raise RuntimeError("The workflow returned no confirmed run.")
         decision.workflow_run_id = int(result.get("run_id")) if result.get("run_id") else None
         decision.status = "workflow_started"
+        if result.get("reused_inbox_launch"):
+            decision.response_text = f"Workflow run #{decision.workflow_run_id} was already started for this inbox item."
+            return
         reason = str(decision.reason or "").strip().rstrip(".")
         decision.response_text = (
             f"Created ticket #{decision.ticket_id} and started workflow run #{decision.workflow_run_id}."
@@ -1648,7 +1742,7 @@ class OrchestratorIntakeService:
             needs_attention = decision.action in {
                 WorkIntakeAction.ASK_MISSING_INFO,
                 WorkIntakeAction.REQUEST_APPROVAL,
-            } or decision.status in {"needs_info", "failed"}
+            } or decision.status in {"needs_info", "failed", "execution_blocked"}
             emit_event(
                 source=str(intake.source.value or "unknown"),
                 event_type="work_intake_decision",
@@ -1885,7 +1979,18 @@ class OrchestratorIntakeService:
                 session.commit()
                 return result
 
-            if clean_action in {"push", "run", "push_to_loop"}:
+            push_actions = {"push", "run", "push_to_loop"}
+            if clean_action in push_actions:
+                if row.status == "resolved" and row.run_id and payload.get("resolved_action") in push_actions:
+                    result["decision"] = payload.get("push_decision") or {
+                        **decision,
+                        "action": WorkIntakeAction.RUN_WORKFLOW.value,
+                        "status": "workflow_started",
+                        "ticket_id": ticket_id,
+                        "workflow_run_id": row.run_id,
+                        "response_text": f"Workflow run #{row.run_id} was already started for this inbox item.",
+                    }
+                    return result
                 if not ticket_id:
                     return {"success": False, "error": "No ticket available to push into a loop"}
                 workflow_id = None
@@ -1915,11 +2020,15 @@ class OrchestratorIntakeService:
                     "user_text": clean_message or intake.get("user_text") or f"Push ticket #{ticket_id} into the workflow",
                     "source": intake.get("source") or row.source or "web",
                 })
-                self._start_workflow(child, push_decision)
+                self._start_workflow(child, push_decision, inbox_launch_ref=row.event_uid)
                 result["decision"] = push_decision.to_dict()
+                if not push_decision.workflow_run_id:
+                    return {**result, "success": False, "error": push_decision.response_text}
+                row.run_id = push_decision.workflow_run_id
                 row.status = "resolved"
                 payload["needs_attention"] = False
                 payload["resolved_action"] = clean_action
+                payload["push_decision"] = result["decision"]
                 row.payload = json.dumps(payload)
                 session.commit()
                 return result

@@ -123,11 +123,13 @@ def test_remote_response_does_not_fall_back_to_unrelated_pending_request():
     ]
     manager._pending_remote_agent_response = manager._pending_remote_agent_responses[-1]
 
-    assert resolve_remote_delivery_context(
-        manager,
-        {"origin_surface": "remote", "origin_request_id": "missing"},
-        consume_pending=True,
-    ) is None
+    for request_id in ("missing", ""):
+        assert resolve_remote_delivery_context(
+            manager,
+            {"origin_surface": "remote", "origin_request_id": request_id},
+            consume_pending=True,
+        ) is None
+    assert manager._pending_remote_agent_response["request_id"] == "other"
 
 
 def test_resolve_remote_delivery_context_drops_stale_command_routes():

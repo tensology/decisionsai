@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import pytest
 from unittest.mock import patch
 
 
@@ -59,6 +60,17 @@ def test_ide_bridge_creates_project_chat_and_appends_prompt_and_response(tmp_pat
         input_text="Please refactor the dashboard.",
     )
     assert prompt_result["chat_id"] == chat_id
+    assert prompt_result["session"]["status"] == "running"
+    assert prompt_result["session"]["events"][-1]["status"] == "observed"
+
+    with pytest.raises(ValueError, match="Another mutating execution"):
+        ensure_ide_session(
+            source="codex",
+            cwd=str(nested_dir),
+            project_id=session_project_id,
+            external_thread_id="other-codex-chat",
+            allow_chat_creation=False,
+        )
 
     complete_result = record_ide_event(
         source="codex",
@@ -189,6 +201,15 @@ def test_plugin_thread_id_stays_on_the_same_session_after_completion(tmp_path):
         input_text="Also add a test",
         payload={"thread_id": "cursor-chat-a", "external_thread_id": "cursor-chat-a"},
     )
+    assert first["session"]["id"] == second["session"]["id"]
+    record_ide_event(
+        source="cursor",
+        cwd=str(project_dir),
+        project_id=project_id,
+        event_type="cursor_completed",
+        output_text="The first chat finished its work.",
+        payload={"external_thread_id": "cursor-chat-a"},
+    )
     other = record_ide_event(
         source="cursor",
         cwd=str(project_dir),
@@ -197,12 +218,43 @@ def test_plugin_thread_id_stays_on_the_same_session_after_completion(tmp_path):
         input_text="Different chat",
         payload={"thread_id": "cursor-chat-b", "external_thread_id": "cursor-chat-b"},
     )
-
-    assert first["session"]["id"] == second["session"]["id"]
     assert other["session"]["id"] != first["session"]["id"]
 
+    with pytest.raises(ValueError, match="Another mutating execution"):
+        record_ide_event(
+            source="cursor",
+            cwd=str(project_dir),
+            project_id=project_id,
+            event_type="cursor_prompt_submitted",
+            input_text="Resume the first chat.",
+            payload={"external_thread_id": "cursor-chat-a"},
+        )
+    with get_session() as session:
+        from distr.core.db.kanban import ProjectExecutionSession
 
-def test_conversation_origin_ide_event_reuses_current_chat_without_creating_one(tmp_path):
+        assert session.get(ProjectExecutionSession, first["session"]["id"]).status == "completed"
+
+    record_ide_event(
+        source="cursor",
+        cwd=str(project_dir),
+        project_id=project_id,
+        event_type="cursor_completed",
+        output_text="The second chat finished its work.",
+        payload={"external_thread_id": "cursor-chat-b"},
+    )
+    resumed = record_ide_event(
+        source="cursor",
+        cwd=str(project_dir),
+        project_id=project_id,
+        event_type="cursor_prompt_submitted",
+        input_text="Resume the first chat.",
+        payload={"external_thread_id": "cursor-chat-a"},
+    )
+    assert resumed["session"]["id"] == first["session"]["id"]
+
+
+@pytest.mark.parametrize("external_thread_id", [None, "saved-codex-chat"])
+def test_conversation_origin_ide_event_respects_chat_scope(tmp_path, external_thread_id):
     import distr.core.db.projects  # noqa: F401
     from distr.core.chat import ChatService
     from distr.core.db import Chat, get_session
@@ -228,10 +280,18 @@ def test_conversation_origin_ide_event_reuses_current_chat_without_creating_one(
         project_id=project_id,
         event_type="codex_prompt_submitted",
         input_text="Let's discuss what needs doing before dispatch.",
+        payload={"external_thread_id": external_thread_id} if external_thread_id else None,
         allow_chat_creation=False,
     )
 
-    assert result["chat_id"] == chat_id
+    expected_chat_id = None if external_thread_id else chat_id
+    assert result["chat_id"] == expected_chat_id
+    expected_message = {
+        "role": "user",
+        "content": "[Codex IDE] Let's discuss what needs doing before dispatch.",
+    }
+    assert (expected_message in ChatService.get_chat_history(chat_id)) is (external_thread_id is None)
+    assert result["session"]["events"][-1]["event_type"] == "codex_prompt_submitted"
     with get_session() as session:
         root_count_after = session.query(Chat).filter(Chat.parent_id.is_(None)).count()
     assert root_count_after == root_count_before

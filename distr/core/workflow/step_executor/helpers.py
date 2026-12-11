@@ -21,6 +21,7 @@ from distr.core.db.workflow import (
     AutoWorkflowStepResult,
 )
 from distr.core.kanban.result_packet import summarize_packet_for_step_context
+from distr.core.paths import CORE_DIR
 
 from ._runtime import se as _se
 
@@ -54,7 +55,7 @@ def _project_python_runtime_hint(project_folder: str, ticket_context: str) -> st
         project_root / ".venv" / "bin" / "python",
         project_root / "venv" / "bin" / "python",
     ]
-    decisions_root = Path(__file__).resolve().parents[3]
+    decisions_root = Path(CORE_DIR).resolve()
     if project_root == decisions_root:
         # Preserve the virtualenv launcher path. Resolving its symlink points
         # at the bare Homebrew interpreter and silently drops the environment's

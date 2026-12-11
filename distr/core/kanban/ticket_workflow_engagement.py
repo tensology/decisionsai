@@ -758,6 +758,7 @@ def notify_ticket_workflow_progress(
             reply_markup = telegram_reply_markup(interaction)
         except Exception:
             logger.warning("Could not create durable workflow interaction for run %s", run_id, exc_info=True)
+            return
     service = HumanEngagementService(
         allow_telegram=True,
         telegram_manager=_telegram_manager_from_app(),

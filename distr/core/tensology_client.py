@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import getpass
+import logging
 import platform
 import re
 import urllib.error
@@ -660,6 +661,20 @@ def _existing_tensology_thread(ticket: dict[str, Any]) -> int | None:
                 DevelopmentWorkItem.identity_key == f'source:incoming_proposal:tensology:{int(proposal_id)}'
             ).first()
         return int(row.chat_id) if row else None
+
+
+def _tensology_thread_unavailable(
+    chat_id: int, project_id: int | None, *, require_existing: bool = False,
+) -> bool:
+    from distr.core.db import Chat, get_session
+
+    if project_id is None and not require_existing:
+        return False
+    with get_session() as db:
+        chat = db.get(Chat, chat_id)
+        if chat is None:
+            return require_existing
+        return project_id is not None and chat.project_id is not None and chat.project_id != project_id
 
 
 def _resolve_tensology_project(ticket: dict[str, Any]):
@@ -1566,6 +1581,12 @@ def _process_tensology_ticket(client: TensologyClient, ticket: dict[str, Any]) -
         _report_tensology_unmatched_project(client, ticket)
         return False
     chat_id = _existing_tensology_thread(ticket)
+    if chat_id is not None and _tensology_thread_unavailable(chat_id, int(project["id"]), require_existing=True):
+        logging.getLogger(__name__).warning(
+            "Tensology ticket %s cannot use Development thread %s for project %s. Review the ticket's thread link.",
+            ticket.get("reference") or ticket.get("id"), chat_id, project["id"],
+        )
+        return False
     created_for_ticket = chat_id is None
     route = {
         "complexity": str(ticket.get("execution_complexity") or ""),
@@ -1589,8 +1610,6 @@ def _process_tensology_ticket(client: TensologyClient, ticket: dict[str, Any]) -
                 first_miss = int(ticket['id']) not in _MEDIA_INCOMPLETE_UNREPORTED
                 _MEDIA_INCOMPLETE_UNREPORTED.add(int(ticket['id']))
             if first_miss:
-                import logging
-
                 logging.getLogger(__name__).warning(
                     "Tensology ticket %s has incomplete media and no Development thread; not reporting it remotely.",
                     ticket.get("reference") or ticket.get("id"),
@@ -1623,8 +1642,6 @@ def _process_tensology_ticket(client: TensologyClient, ticket: dict[str, Any]) -
 
             notify_tensology_ticket_incoming(ticket=ticket, project=project, chat_id=chat_id)
         except Exception:
-            import logging
-
             logging.getLogger(__name__).debug("Incoming ticket notification failed", exc_info=True)
 
     thread_url = f"http://127.0.0.1:8765/development/threads/{chat_id}/"
@@ -1757,7 +1774,11 @@ def sync_tensology_execution_states(*, force: bool = False) -> int:
     import logging
 
     from sqlalchemy.exc import OperationalError
-    from distr.core.incoming.telegram_updates import flush_execution_updates, sync_local_proposal_outcomes
+    from distr.core.incoming.telegram_updates import (
+        flush_execution_updates,
+        flush_retained_workflow_reports,
+        sync_local_proposal_outcomes,
+    )
 
     global _LAST_STATE_SYNC
     now = time.monotonic()
@@ -1770,6 +1791,7 @@ def sync_tensology_execution_states(*, force: bool = False) -> int:
     except OperationalError:
         log.warning("Local Telegram proposal outcome sync could not access SQLite. It will retry on the next pass.")
     try:
+        flush_retained_workflow_reports()
         flush_execution_updates()
     except OperationalError:
         log.warning("Telegram delivery sync could not access SQLite. It will retry on the next pass.")
@@ -1791,6 +1813,8 @@ def sync_tensology_execution_states(*, force: bool = False) -> int:
                 chat_id = _existing_tensology_thread(ticket)
                 thread_id = str(chat_id)
                 if chat_id is None or str(ticket.get("decisions_thread_id") or "") != thread_id:
+                    continue
+                if _tensology_thread_unavailable(chat_id, _safe_int(ticket.get("decisions_project_id"))):
                     continue
                 with _TENSOLOGY_TICKETS_LOCK:
                     if _ORPHANED_TENSOLOGY_THREADS.get(ticket_id) == thread_id:

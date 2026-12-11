@@ -1288,7 +1288,10 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
         run.status = status
         run.completed_at = None if auto_retry else _d().utc_now_naive()
         if isinstance(run, AutoWorkflowRun) and status in {"completed", "failed", "cancelled"}:
+            from distr.core.incoming.telegram_updates import retain_ticket_workflow_report
+
             run_data["terminal_receipt_pending"] = status
+            retain_ticket_workflow_report(run, run_data, (run_data.get("result_packet") or {}).get("summary"))
             run.run_data = json.dumps(run_data)
         elif run_data.get("source_type") == "workflow_queue":
             run.run_data = json.dumps(run_data)

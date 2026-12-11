@@ -11,6 +11,8 @@ import contextlib
 import json
 from unittest.mock import MagicMock, patch
 
+import psutil
+
 import distr.core.db.orchestrator  # noqa: F401
 import distr.core.db.kanban  # noqa: F401
 import distr.core.db.projects  # noqa: F401
@@ -102,3 +104,45 @@ def test_orchestrator_integration_smoke_skills_route_steer(tmp_path, monkeypatch
         data = json.loads(row.run_data or "{}")
         assert data.get("last_harness_steer", {}).get("message") == "Only fix the auth middleware"
         assert not data.get("pending_route_approval")
+
+
+def test_runtime_snapshot_skips_gone_terminals_before_applying_limit(tmp_path, monkeypatch):
+    from distr.core import orchestrator
+    from distr.core.db.orchestrator import ProjectRuntimeSession
+    from distr.core.workflow.verification import _project_runtime_snapshot
+
+    factory = _factory(tmp_path)
+    with _session_ctx(factory) as session:
+        session.add_all([
+            ProjectRuntimeSession(project_id=4, terminal_id="live", pid=2001,
+                                  urls=json.dumps([{"url": "http://localhost:8001"}])),
+            ProjectRuntimeSession(project_id=4, terminal_id="inaccessible", pid=2002),
+            ProjectRuntimeSession(project_id=4, terminal_id="user-owned", pid=2003, owner="user"),
+            ProjectRuntimeSession(project_id=4, terminal_id="gone", pid=2004,
+                                  urls=json.dumps([{"url": "http://localhost:8004"}])),
+        ])
+
+    inspected = []
+
+    def check_pid(pid):
+        inspected.append(pid)
+        if pid == 2002:
+            raise psutil.AccessDenied(pid)
+        return pid != 2004
+
+    monkeypatch.setattr(orchestrator, "get_session", lambda: _session_ctx(factory))
+    monkeypatch.setattr(orchestrator, "ensure_orchestrator_tables", lambda: None)
+    monkeypatch.setattr(psutil, "pid_exists", check_pid)
+
+    active = orchestrator.list_project_runtime_sessions(project_id=4, active_only=True, limit=1)
+    assert [row["terminal_id"] for row in active] == ["user-owned"]
+    evidence = _project_runtime_snapshot(4)
+    assert evidence["active_terminal_count"] == 3
+    assert evidence["urls"] == [{"url": "http://localhost:8001"}]
+    history = orchestrator.list_project_runtime_sessions(project_id=4)
+    assert {row["terminal_id"]: row["status"] for row in history} == {
+        "live": "running", "inaccessible": "running", "user-owned": "running", "gone": "dead",
+    }
+    assert 2003 not in inspected
+    with _session_ctx(factory) as session:
+        assert session.query(ProjectRuntimeSession).filter_by(terminal_id="gone").one().status == "running"
