@@ -268,8 +268,10 @@ def _maybe_auto_start_next_queued_ticket(run_id: int, workflow_id: int) -> bool 
             if next_group_item is None:
                 if queue_board_id is None:
                     return
+                from distr.core.initiative.attention import recorded_ticket_hold_reason
+
                 position = func.coalesce(KanbanTicket.workflow_queue_position, 0)
-                next_ticket = (
+                candidates = (
                     db.query(KanbanTicket)
                     .join(KanbanLane, KanbanTicket.lane_id == KanbanLane.id)
                     .join(KanbanBoard, KanbanLane.board_id == KanbanBoard.id)
@@ -288,8 +290,11 @@ def _maybe_auto_start_next_queued_ticket(run_id: int, workflow_id: int) -> bool 
                     .with_entities(
                         KanbanTicket.id,
                         func.coalesce(KanbanTicket.linked_project_id, KanbanBoard.default_project_id).label("project_id"),
+                        KanbanTicket.context_notes,
                     )
-                    .first()
+                )
+                next_ticket = next(
+                    (row for row in candidates if not recorded_ticket_hold_reason(row.context_notes)), None,
                 )
             if next_group_item is None and not next_ticket:
                 return

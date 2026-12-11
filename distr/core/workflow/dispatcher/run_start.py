@@ -58,6 +58,7 @@ def start_workflow_run(
             db.connection().exec_driver_sql("BEGIN IMMEDIATE")
         metadata_scope = run_metadata if isinstance(run_metadata, dict) else {}
         group_scope = metadata_scope.get("ticket_group_scope")
+        queued_ticket = None
         if metadata_scope.get("source_type") in {"ticket_group", "workflow_queue"} and isinstance(group_scope, dict):
             from distr.core.db.kanban import KanbanTicket
             from distr.core.workflow.ticket_dispatch import ticket_group_scope_error
@@ -146,6 +147,16 @@ def start_workflow_run(
                 error = implicit_queue_ticket_error(queued_ticket, workflow_id, board_id, metadata_scope.get("project_id"))
                 if error:
                     return {"status": "blocked", "error": error}
+            from distr.core.initiative.attention import recorded_ticket_hold_reason
+
+            if queued_ticket is None and ticket_id is not None:
+                from distr.core.db.kanban import KanbanTicket
+
+                queued_ticket = db.get(KanbanTicket, ticket_id, with_for_update=True)
+            if queued_ticket:
+                reason = recorded_ticket_hold_reason(queued_ticket.context_notes)
+                if reason:
+                    return {"status": "blocked", "error": reason}
         try:
             ticket_id = execution_ticket_id(ticket_id, chat_id=metadata_scope.get('chat_id'),
                 scope_ticket_ids=[metadata_scope.get('ticket_id'), getattr(run_ctx, 'ticket_id', None)], session=db)
