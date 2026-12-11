@@ -13,6 +13,7 @@ _CHECK = re.compile(
     r"|node\s+[^\s;|&]*(?:check|test|smoke|probe)[^\s;|&]*|(?:ruff\s+check|mypy|pyright|tsc)\b)"
 )
 _VERIFIER_SCRIPT = re.compile(r"(?:^|/)(?:verify|check)[_-][^/]+\.(?:py|m?js)$")
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 
 def _executed_shell_body(command: str) -> str:
@@ -44,7 +45,11 @@ def check_keys(command: str) -> list[str]:
     keys = []
     for args in segments:
         while args:
-            if re.match(r'^[A-Za-z_][A-Za-z_0-9]*=', args[0]) or args[0] == 'env':
+            if args[0] == 'env':
+                args = args[1:]
+                while len(args) > 1 and args[0] in {'-u', '--unset'} and _ENV_NAME.fullmatch(args[1]):
+                    args = args[2:]
+            elif re.match(r'^[A-Za-z_][A-Za-z_0-9]*=', args[0]):
                 args = args[1:]
             elif args[0] == 'timeout' and len(args) > 2 and re.fullmatch(r'[\d.]+[smhd]?', args[1]):
                 args = args[2:]
