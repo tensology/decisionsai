@@ -180,6 +180,7 @@ class TestWorkflowDispatchIntegration:
     def test_async_start_does_not_block_on_worker_cold_start(self):
         """Agent/tool initialization belongs to the worker thread, not the UI caller."""
         from distr.core.workflow.dispatcher import cancel_run, start_workflow_run
+        from distr.core.db.kanban import KanbanTicket
 
         ids = _seed_db(self.factory)
         initializing = threading.Event()
@@ -210,6 +211,10 @@ class TestWorkflowDispatchIntegration:
             assert result["phase"] == "initializing"
             assert elapsed < 0.5
             assert initializing.wait(timeout=1)
+            with self.factory() as db:
+                ticket = db.get(KanbanTicket, ids["ticket_id"])
+                assert ticket.lane_id == ids["lane_id"]
+                assert ticket.workflow_status == "queued"
             assert cancel_run(result["run_id"]) is True
             release.set()
 
@@ -220,6 +225,15 @@ class TestWorkflowDispatchIntegration:
 
         # Mock only the LLM call — everything else is real
         fake_llm_response = ("The login bug is caused by a missing OAuth redirect URI.", [])
+
+        def check_lane_on_worker_start(*args, **kwargs):
+            from distr.core.db.kanban import KanbanTicket
+
+            with self.factory() as db:
+                ticket = db.get(KanbanTicket, ids["ticket_id"])
+                assert ticket.lane.name == "In Progress"
+                assert ticket.workflow_status == "running"
+            return fake_llm_response
 
         no_op_kanban = MagicMock()
         no_op_workflow = MagicMock()
@@ -233,7 +247,7 @@ class TestWorkflowDispatchIntegration:
             patch("distr.core.workflow.step_executor.get_session", self._patched_get_session),
             # LLM boundary — return a canned response, no tool calls
             patch("distr.core.workflow_agent.WorkflowAgent._call_llm_sync",
-                  return_value=fake_llm_response),
+                  side_effect=check_lane_on_worker_start),
             patch("distr.core.agent.tools.loader.ensure_tool_cache_warmed_if_empty", lambda: None),
             patch("distr.core.workflow_agent.WorkflowAgent._load_tools", lambda self: None),
             patch("distr.core.workflow.step_executor.StepExecutorMixin._get_run_context", lambda self, step_id, run_id: None),

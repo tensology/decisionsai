@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from distr.core.agent.tools.integrations.kanban_ticket import KanbanTicketTool
 from distr.core.db import Base, Chat
@@ -22,8 +21,9 @@ from distr.core.db.workflow import AutoWorkflow, DevelopmentTimeEntry, Developme
 
 
 @pytest.fixture
-def store(monkeypatch):
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def store(monkeypatch, tmp_path):
+    # Ticket workers and proposal mirrors can hold separate sessions at the same time.
+    engine = create_engine(f"sqlite:///{tmp_path / 'ticket-dispatch.sqlite'}")
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
 
@@ -55,9 +55,9 @@ def no_tensology(monkeypatch):
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_post_incoming",
                         lambda payload, key: calls.posted.append((payload, key)) or {"id": 9001})
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_dismiss_incoming",
-                        lambda tid: calls.dismissed.append(tid))
+                        lambda tid: calls.dismissed.append(tid) or {"ok": True})
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_accept_incoming",
-                        lambda tid, ticket=None: calls.accepted.append((tid, ticket)))
+                        lambda tid, ticket=None: calls.accepted.append((tid, ticket)) or {"ok": True})
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_notify",
                         lambda text, markup: {"ok": True, "message_id": 777, "chat_id": 555})
     monkeypatch.setattr("distr.core.initiative.pi_write_proposals._default_edit_card",
@@ -329,7 +329,7 @@ def test_declined_pi_write_proposal_starts_nothing(store, monkeypatch, tmp_path)
     monkeypatch.setenv("DECISIONS_DB_DIR", str(tmp_path))
     ids = _seed(store)
     out = pw.file_write_proposal(ids.project, "Synthetic Shop", "Remove the old banner",
-                                 notify=lambda *a: {"ok": True, "message_id": 777, "chat_id": 555})
+                                 notify=lambda *a: {"ok": True, "message_id": 777, "chat_id": 555}, _sync=True)
     started = []
     monkeypatch.setattr("distr.core.agent.tools.integrations.kanban_ticket.KanbanTicketTool._action_send_to_cli",
                         lambda self, t, approved=False, structured=False: started.append(t))
@@ -513,6 +513,76 @@ def test_telegram_approve_marks_the_tensology_item_accepted_and_edits_the_card(
     # A later Tensology "sent" event must not start it again.
     pw.handle_remote_decision({"request_id": 9001, "status": "sent_to_decisions", "event": "proposal_decided"})
     assert started == [tid]
+
+
+@pytest.mark.parametrize("decision", ["approve", "decline"])
+def test_proposal_replays_the_decision_when_the_mirror_arrives_late(
+        store, monkeypatch, tmp_path, no_tensology, decision):
+    from distr.core.initiative import pi_write_proposals as pw
+
+    monkeypatch.setenv("DECISIONS_DB_DIR", str(tmp_path))
+    ids = _seed(store)
+    post_entered = threading.Event()
+    release_post = threading.Event()
+    decision_send_entered = threading.Event()
+    release_decision_send = threading.Event()
+    mirror_threads = []
+
+    def held_post(_payload, _key):
+        mirror_threads.append(threading.current_thread())
+        post_entered.set()
+        assert release_post.wait(5)
+        return {"id": 9001}
+
+    if decision == "approve":
+        record_send = pw._default_accept_incoming
+        send_name = "_default_accept_incoming"
+    else:
+        record_send = pw._default_dismiss_incoming
+        send_name = "_default_dismiss_incoming"
+
+    def held_decision_send(*args):
+        if not decision_send_entered.is_set():
+            decision_send_entered.set()
+            assert release_decision_send.wait(5)
+        return record_send(*args)
+
+    monkeypatch.setattr(pw, send_name, held_decision_send)
+
+    started = []
+
+    def start_ticket(_tool, ticket_id, **_kwargs):
+        started.append(ticket_id)
+        return {"status": "accepted", "started": True, "message": "Ticket is running."}
+
+    monkeypatch.setattr(KanbanTicketTool, "_action_send_to_cli", start_ticket)
+    out = pw.file_write_proposal(
+        ids.project, "Synthetic Shop", "Replace the card form", post_incoming=held_post,
+    )
+    ticket_id = out["ticket_id"]
+    try:
+        assert post_entered.wait(5)
+        pw.decide(ticket_id, decision)
+        assert not no_tensology.accepted and not no_tensology.dismissed
+        release_post.set()
+        assert decision_send_entered.wait(5)
+        pw.retry_deliveries()
+        assert not no_tensology.accepted and not no_tensology.dismissed
+    finally:
+        release_post.set()
+        release_decision_send.set()
+        if mirror_threads:
+            mirror_threads[0].join(5)
+            assert not mirror_threads[0].is_alive()
+
+    if decision == "approve":
+        assert started == [ticket_id]
+        assert no_tensology.accepted == [(9001, ticket_id)]
+        assert pw.get(ticket_id)["mirror_decision"] == "approved"
+    else:
+        assert started == []
+        assert no_tensology.dismissed == [9001]
+        assert pw.get(ticket_id)["mirror_decision"] == "declined"
 
 
 def test_tensology_send_edits_the_card_and_dispatches_only_once(store, monkeypatch, tmp_path, no_tensology):

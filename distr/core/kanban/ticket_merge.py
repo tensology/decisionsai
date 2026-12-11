@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from importlib import import_module
 from typing import Any, Optional
@@ -74,6 +75,22 @@ def _append_unique(existing: Optional[str], addition: str) -> str:
     if not current:
         return block
     return f"{current}\n\n{block}"
+
+
+def _append_context_note(existing: Optional[str], addition: Optional[str]) -> str:
+    """Keep structured execution and source metadata readable after a merge."""
+    try:
+        notes = json.loads(existing or "")
+    except ValueError:
+        notes = None
+    if not isinstance(notes, dict):
+        return _append_unique(existing, addition)
+
+    history = notes.get("merge_notes")
+    if history is not None and not isinstance(history, str):
+        history = json.dumps(history, ensure_ascii=False)
+    notes["merge_notes"] = _append_unique(history, addition)
+    return json.dumps(notes, ensure_ascii=False)
 
 
 def _project_id(ticket: KanbanTicket) -> Optional[int]:
@@ -209,9 +226,9 @@ def merge_ticket(
 
     if duplicate.context_notes and (duplicate.context_notes or "").strip():
         if (duplicate.context_notes or "").strip() not in (keep.context_notes or ""):
-            keep.context_notes = _append_unique(keep.context_notes, duplicate.context_notes)
+            keep.context_notes = _append_context_note(keep.context_notes, duplicate.context_notes)
             copied["notes"] = True
-    keep.context_notes = _append_unique(keep.context_notes, merged_from_note(duplicate_ticket_id))
+    keep.context_notes = _append_context_note(keep.context_notes, merged_from_note(duplicate_ticket_id))
 
     if not (keep.source_label or "").strip() and (duplicate.source_label or "").strip():
         keep.source_label = duplicate.source_label
@@ -290,7 +307,12 @@ def merge_ticket(
         next_pos += 1
         copied["todos"] += 1
 
-    if keep.source_chat_id is None and duplicate.source_chat_id is not None:
+    from distr.core.db.workflow import DevelopmentWorkItem
+
+    kept_thread_exists = keep.source_chat_id is not None or session.query(DevelopmentWorkItem.id).filter(
+        DevelopmentWorkItem.local_ticket_id == keep_ticket_id,
+    ).first() is not None
+    if not kept_thread_exists and duplicate.source_chat_id is not None:
         chat_id = int(duplicate.source_chat_id)
         duplicate.source_chat_id = None
         session.flush()
@@ -301,6 +323,10 @@ def merge_ticket(
 
     repointed: dict[str, int] = {}
     for module_name, class_name, column_name in _REFERENCE_TARGETS:
+        # A merged card can retain its original discussion. Repointing it when
+        # the kept ticket has a thread would create two execution owners.
+        if class_name == "DevelopmentWorkItem" and kept_thread_exists:
+            continue
         try:
             model = getattr(import_module(module_name), class_name)
             column = getattr(model, column_name)
@@ -328,7 +354,7 @@ def merge_ticket(
         if updated:
             repointed[f"{class_name}.{column_name}"] = updated
 
-    duplicate.context_notes = _append_unique(
+    duplicate.context_notes = _append_context_note(
         duplicate.context_notes, merged_into_note(keep_ticket_id)
     )
     duplicate.description = _append_unique(

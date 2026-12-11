@@ -156,6 +156,8 @@ class EventsTelegramMixin:
     # ------------------------------------------------------------------
 
     def _evt_send_to_telegram(self, data):
+        from distr.core.agent.services.tts.outbound_voice import is_voice_delivery_provider
+
         text = data.get('text', '')
         is_done = data.get('is_done', False)
         provider = data.get('provider', '')
@@ -171,8 +173,6 @@ class EventsTelegramMixin:
             from distr.core.integrations.telegram.remote_tts_delivery import (
                 resolve_remote_delivery_context,
             )
-            from distr.core.agent.services.tts.outbound_voice import is_voice_delivery_provider
-
             # Peek only: the remote worker consumes the context once delivery succeeds.
             remote_ctx = resolve_remote_delivery_context(
                 self.telegram_manager,
@@ -185,6 +185,8 @@ class EventsTelegramMixin:
             data.get("explicit_notification_intent") and str(text or "").strip()
         )
         origin_surface = str(data.get("origin_surface") or "").strip().lower()
+        voice_supported = is_voice_delivery_provider(provider)
+        remote_text_only = origin_surface == "remote" and bool(str(text or "").strip()) and not voice_supported
         telegram_delivery_allowed = (
             force_telegram or origin_surface in {"", "telegram"}
         )
@@ -195,7 +197,7 @@ class EventsTelegramMixin:
         if (
             remote_ctx
             and origin_surface in {"", "remote"}
-            and is_voice_delivery_provider(provider)
+            and (voice_supported or remote_text_only)
             and has_telegram_manager
             and not force_telegram
             and not telegram_chat_voice_reply
@@ -206,7 +208,7 @@ class EventsTelegramMixin:
 
             def send_to_remote_thread():
                 try:
-                    app_ref._send_to_remote_worker(data, remote_ctx)
+                    app_ref._send_to_remote_worker({**data, "remote_text_only": True} if remote_text_only else data, remote_ctx)
                 except Exception as e:
                     logger.error(f"Error in send_to_remote thread: {e}", exc_info=True)
 
@@ -220,7 +222,7 @@ class EventsTelegramMixin:
         if (
             telegram_delivery_allowed
             and (
-                is_voice_delivery_provider(provider)
+                voice_supported
                 or data.get('input_type') == 'text'
                 or explicit_text_notification
             )
@@ -242,7 +244,7 @@ class EventsTelegramMixin:
             if data.get('input_type') == 'text' and not has_telegram_manager:
                 logger.warning("[EVENT QUEUE] ⚠️ Ignoring plain-text send_to_telegram (Telegram manager not available)")
             elif (
-                not is_voice_delivery_provider(provider)
+                not voice_supported
                 and data.get('input_type') != 'text'
                 and not explicit_text_notification
             ):
@@ -365,6 +367,7 @@ class EventsTelegramMixin:
                 cleanup_files=self._telegram_cleanup_temp_files,
                 send_text_first=True,
                 open_pcm_stream=self._remote_open_pcm_stream,
+                include_audio=not data.get("remote_text_only", False),
             ),
             str(remote_ctx.get("request_id") or ""),
         )

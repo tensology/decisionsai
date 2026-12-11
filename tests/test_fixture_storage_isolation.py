@@ -3,6 +3,7 @@ import io
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 
 import pytest
@@ -121,6 +122,29 @@ def test_default_storage_is_temporary(live_storage_guard):
         live_storage_guard.check(path)
         assert any(prefix in str(path) for prefix in ("decisions-tests-", "decisions-storage"))
     assert live_storage_guard.home_data == "/Users/paul/.decisions"
+
+
+@pytest.mark.parametrize("module", ["distr.core.paths", "distr.core.db"])
+def test_pytest_exits_before_collection_when_storage_was_preloaded(module, tmp_path):
+    probe = tmp_path / "test_probe.py"
+    marker = tmp_path / "collected"
+    probe.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n", encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+    command = (
+        "import sys, types, pytest; "
+        "sys.modules[sys.argv[1]] = types.ModuleType(sys.argv[1]); "
+        "raise SystemExit(pytest.main(sys.argv[2:]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", command, module, "-q", "--collect-only",
+         "-c", str(root / "pytest.ini"), "--confcutdir", str(root / "tests"),
+         str(Path(__file__).resolve()), str(probe)],
+        cwd=root, capture_output=True, text=True, timeout=25,
+    )
+    assert result.returncode == 4, result.stdout + result.stderr
+    assert "storage was imported before test isolation" in result.stderr
+    assert module in result.stderr
+    assert not marker.exists()
 
 
 def test_shared_session_factory_is_isolated(isolated_decisions_storage):

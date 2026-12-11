@@ -373,10 +373,11 @@ def test_startup_recovery_preserves_run_with_durable_current_step(monkeypatch, w
         run = session.get(AutoWorkflowRun, ids["run"])
         ticket = session.get(KanbanTicket, ids["ticket"])
         execution = session.get(ProjectExecutionSession, ids["execution"])
+        event_type = "restart_recovery_blocked" if worker_started else "restart_recovery_available"
         event = (
             session.query(ProjectExecutionEvent)
             .filter(ProjectExecutionEvent.session_id == ids["execution"])
-            .filter(ProjectExecutionEvent.event_type == "restart_recovery_available")
+            .filter(ProjectExecutionEvent.event_type == event_type)
             .one()
         )
         run_data = __import__("json").loads(run.run_data)
@@ -388,7 +389,14 @@ def test_startup_recovery_preserves_run_with_durable_current_step(monkeypatch, w
         assert ticket.workflow_status == "waiting"
         assert execution.status == "waiting"
         assert execution.completed_at is None
-        assert event.event_type == "restart_recovery_available"
+        assert run_data["restart_recovery"]["available"] is not worker_started
+        assert __import__("json").loads(event.payload)["recoverable"] is not worker_started
+        if worker_started:
+            reason = run_data["restart_recovery"]["blocked_reason"]
+            assert "Inspect its effects" in reason
+            assert execution.error == event.message == run_data["waiting_prompt"] == reason
+        else:
+            assert "can retry" in execution.error
 
     dispatch = Mock(return_value={"success": True, "status": "started"})
     monkeypatch.setattr("distr.core.workflow.dispatcher._dispatch_workflow_step", dispatch)

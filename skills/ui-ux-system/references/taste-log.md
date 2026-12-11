@@ -223,3 +223,7 @@ Record only user corrections, rejections, or requested rework. Do not record inf
 2026-12-03 | Did: Decisions AI pinned the Echo Cancellation override across listening modes | Wanted: Continuous mode starts with AEC on, push-to-talk starts with AEC off, and the switch beneath Hands-Free Mode can override the current mode | Why: Paul asked for predictable mode defaults and an immediate way to switch AEC off.
 
 2026-12-03 | Did: Verified only the AEC microphone bypass while TTS stayed on the Apple voice-processing output | Wanted: Hot-swap the actual audio path when switching listening modes, including TTS playback | Why: Paul heard the playback path change as soon as TTS began in push-to-talk.
+
+2026-12-09 | Did: Wrapped the Itinerary and Guest Brochure Studio Charter Assistant inside a full-height dark navy SidePanel with a dimmed page backdrop | Wanted: A right-side portable pop-out white chat card identical to the Today dashboard assistant with no dark SidePanel background wall or dimmed backdrop | Why: The dark navy side panel framing a stark white box looked foreign and obscured the working screen beside it
+
+2026-12-11 | Did: Treated the PlanMyCharter tutorial index as a layout reference | Wanted: Use PlanMyCharter for the backend production process and match the Decisions AI website for the tutorial design | Why: Paul clarified that the reusable part was the mechanical process, and wants the tutorials to look like the Decisions AI website.

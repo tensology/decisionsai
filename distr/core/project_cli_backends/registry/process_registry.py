@@ -55,6 +55,7 @@ DEFAULT_BACKEND_ID = "pi"
 
 _ONE_SHOT_PROCESS_LOCK = threading.RLock()
 _ONE_SHOT_PROCESSES: dict[tuple[int, str, int | None, str | None, int | None], asyncio.subprocess.Process] = {}
+_ONE_SHOT_STOPPING = False
 _BACKEND_STATUS_CACHE_LOCK = threading.RLock()
 _BACKEND_STATUS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _BACKEND_STATUS_CACHE_TTL_SECONDS = 30.0
@@ -172,9 +173,48 @@ def _register_oneshot_process(
     execution_kind: str | None = None,
 ) -> None:
     with _ONE_SHOT_PROCESS_LOCK:
-        _reg()._ONE_SHOT_PROCESSES[
-            _oneshot_key(project_id, backend_id, board_id, execution_id, execution_kind)
-        ] = process
+        if not _ONE_SHOT_STOPPING:
+            _reg()._ONE_SHOT_PROCESSES[
+                _oneshot_key(project_id, backend_id, board_id, execution_id, execution_kind)
+            ] = process
+            return
+    _stop_owned_worker_tree(process)
+    raise RuntimeError("Decisions is shutting down.")
+
+
+def _stop_owned_worker_tree(process: asyncio.subprocess.Process) -> None:
+    import psutil
+
+    if process.returncode is not None:
+        return
+    try:
+        root = psutil.Process(process.pid)
+        if root.ppid() != os.getpid():
+            return
+        workers = (root, *root.children(recursive=True))
+    except psutil.NoSuchProcess:
+        return
+    for worker in workers:
+        try:
+            worker.kill()
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.Error:
+            logger.warning("Could not stop Decisions worker PID %s", worker.pid, exc_info=True)
+
+
+def stop_oneshot_workers_on_shutdown() -> None:
+    """Stop registered one-shot workers before the desktop exit loses their ownership."""
+    global _ONE_SHOT_STOPPING
+    with _ONE_SHOT_PROCESS_LOCK:
+        _ONE_SHOT_STOPPING = True
+        workers = tuple(_reg()._ONE_SHOT_PROCESSES.values())
+        _reg()._ONE_SHOT_PROCESSES.clear()
+    for process in workers:
+        try:
+            _stop_owned_worker_tree(process)
+        except Exception:
+            logger.warning("Could not clean up a registered Decisions worker", exc_info=True)
 
 
 def _clear_oneshot_process(

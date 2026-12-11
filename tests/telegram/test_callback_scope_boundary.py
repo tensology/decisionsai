@@ -16,6 +16,7 @@ def test_callback_token_wins_over_unrelated_text(checkpoint):
     other_control=interactions.create_workflow_interaction(workflow_id=scope['workflow_id'],run_id=other_id,
         step_id=next_step,kind='approval',telegram_chat_id=123)
     manager=DummyTelegramMessages()
+    manager.telegram_user_id=123
     previous=set(threading.enumerate())
     manager._handle_telegram_message({'data':{'message_id':1101,'chat_id':123,'from':{'id':123},
         'callback_data':f"wf:{item['token']}:stop",'text':f"wf:{other_control['token']}:stop"}})
@@ -32,6 +33,7 @@ def test_callback_token_wins_over_unrelated_text(checkpoint):
 def test_malformed_button_never_becomes_stop_for_other_pending_run(checkpoint):
     session,_,scope,_,_=checkpoint
     manager=DummyTelegramMessages()
+    manager.telegram_user_id=123
     manager._handle_telegram_message({'data':{'message_id':1102,'chat_id':123,'from':{'id':123},
         'callback_data':'wf:old-token:stop:unsupported'}})
     with session() as db:assert db.get(AutoWorkflowRun,scope['run_id']).status=='waiting'
@@ -42,6 +44,7 @@ def test_malformed_button_never_becomes_stop_for_other_pending_run(checkpoint):
 def test_unrecognized_callback_never_becomes_typed_stop(checkpoint):
     session,_,scope,_,_=checkpoint
     manager=DummyTelegramMessages()
+    manager.telegram_user_id=123
     manager._handle_telegram_message({'data':{'message_id':1103,'chat_id':123,'from':{'id':123},
         'callback_data':'legacy:stop'}})
     with session() as db:assert db.get(AutoWorkflowRun,scope['run_id']).status=='waiting'

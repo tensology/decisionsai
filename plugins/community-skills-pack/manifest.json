@@ -29,11 +29,6 @@
       "note": "Marketing skills foundation; skip if user already has a copy in harness."
     },
     {
-      "id": "cro",
-      "source": "marketingskills/cro",
-      "overwrite": false
-    },
-    {
       "id": "copywriting",
       "source": "marketingskills/copywriting",
       "overwrite": false
@@ -43,41 +38,6 @@
       "source": "marketingskills/seo-audit",
       "overwrite": false,
       "note": "ECC has seo skill; seo-audit is the fuller marketing audit workflow."
-    },
-    {
-      "id": "ai-seo",
-      "source": "marketingskills/ai-seo",
-      "overwrite": false
-    },
-    {
-      "id": "competitors",
-      "source": "marketingskills/competitors",
-      "overwrite": false
-    },
-    {
-      "id": "minimal",
-      "source": "awesome_design/minimal",
-      "overwrite": true
-    },
-    {
-      "id": "enterprise",
-      "source": "awesome_design/enterprise",
-      "overwrite": true
-    },
-    {
-      "id": "professional",
-      "source": "awesome_design/professional",
-      "overwrite": true
-    },
-    {
-      "id": "shadcn",
-      "source": "awesome_design/shadcn",
-      "overwrite": true
-    },
-    {
-      "id": "bento",
-      "source": "awesome_design/bento",
-      "overwrite": true
     },
     {
       "id": "design-taste-frontend",
@@ -110,85 +70,13 @@
       "note": "Terminal browser QA with https://github.com/microsoft/playwright-cli. Decisions workflows can use decisions-playwright."
     },
     {
-      "id": "web-design-guidelines",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
       "id": "modern-web-guidance",
       "source": "vendored",
       "overwrite": false,
       "note": "Browser support and native web patterns via GoogleChrome/modern-web-guidance CLI 1.0.3. Local integration based on upstream 9eb7c2884b645e85d6da1731fcaa96f5146f01a6."
     },
     {
-      "id": "perfect-ui",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "redesign-existing-projects",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "minimalist-ui",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "industrial-brutalist-ui",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "high-end-visual-design",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "image-to-code",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "stitch-design-taste",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "design-taste",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "emil-design-eng",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
       "id": "animate",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "review-animations",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "improve-animations",
       "source": "vendored",
       "overwrite": true,
       "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
@@ -200,42 +88,6 @@
       "note": "Fallback copy. The pulled reference/apple-design-skill source takes precedence when present."
     },
     {
-      "id": "pick-ui-library",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "prototype",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "find-animation-opportunities",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "animation-vocabulary",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "break-ui",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "mobile-native",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
       "id": "ui-ux-pro-max",
       "source": "vendored",
       "overwrite": true,
@@ -243,78 +95,6 @@
     },
     {
       "id": "vercel-react-best-practices",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "vercel-composition-patterns",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "bencium-controlled-ux-designer",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "bencium-innovative-ux-designer",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "bencium-impact-designer",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "design-audit",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "ui-typography",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "relationship-design",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "accessibility-audit",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "accessibility-diff",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "accessibility-fix",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "accessibility-inspect",
-      "source": "vendored",
-      "overwrite": true,
-      "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
-    },
-    {
-      "id": "accessibility-scan",
       "source": "vendored",
       "overwrite": true,
       "note": "Design craft skill. Explicit use except impeccable and web-design-guidelines."
@@ -332,58 +112,10 @@
       "note": "From https://github.com/jakubkrehel/skills at 6c2120103600407a1a9986afd834e73144ef8998 (skills/better-interface)."
     },
     {
-      "id": "better-accessibility",
-      "source": "vendored",
-      "overwrite": false,
-      "note": "From https://github.com/jakubkrehel/skills at 6c2120103600407a1a9986afd834e73144ef8998 (skills/better-accessibility)."
-    },
-    {
-      "id": "better-colors",
-      "source": "vendored",
-      "overwrite": false,
-      "note": "From https://github.com/jakubkrehel/skills at 6c2120103600407a1a9986afd834e73144ef8998 (skills/better-colors)."
-    },
-    {
-      "id": "better-layout",
-      "source": "vendored",
-      "overwrite": false,
-      "note": "From https://github.com/jakubkrehel/skills at 6c2120103600407a1a9986afd834e73144ef8998 (skills/better-layout)."
-    },
-    {
-      "id": "better-typography",
-      "source": "vendored",
-      "overwrite": false,
-      "note": "From https://github.com/jakubkrehel/skills at 6c2120103600407a1a9986afd834e73144ef8998 (skills/better-typography)."
-    },
-    {
-      "id": "better-ui",
-      "source": "vendored",
-      "overwrite": false,
-      "note": "From https://github.com/jakubkrehel/skills at 6c2120103600407a1a9986afd834e73144ef8998 (skills/better-ui)."
-    },
-    {
-      "id": "better-writing",
-      "source": "vendored",
-      "overwrite": false,
-      "note": "From https://github.com/jakubkrehel/skills at 6c2120103600407a1a9986afd834e73144ef8998 (skills/better-writing)."
-    },
-    {
-      "id": "interface-review",
-      "source": "vendored",
-      "overwrite": false,
-      "note": "From https://github.com/jakubkrehel/skills at 6c2120103600407a1a9986afd834e73144ef8998 (skills/interface-review)."
-    },
-    {
       "id": "product-design",
       "source": "vendored",
       "overwrite": false,
       "note": "From https://github.com/mblode/agent-skills at 7df4b7edff1dc1c991331061373d4ba42ecacdbe (skills/product-design)."
-    },
-    {
-      "id": "ui-design",
-      "source": "vendored",
-      "overwrite": false,
-      "note": "From https://github.com/mblode/agent-skills at 7df4b7edff1dc1c991331061373d4ba42ecacdbe (skills/ui-design)."
     },
     {
       "id": "ui-verification",

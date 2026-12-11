@@ -137,9 +137,23 @@ class AnthropicLLMService(BaseLLMService):
     async def _generate_response(self):
         """Generate LLM response using Anthropic streaming API with multi-step tool chaining."""
         import time as _time
+        from distr.core.project_cli_backends.progress_watch import ProgressStopped, ProgressWatch
+
         _t0 = _time.time()
         full_content = ""
         final_text = ""
+        remote_request_id = (
+            getattr(self, "_external_request_id", None)
+            if getattr(self, "_external_surface", None) == "remote" else None
+        )
+        remote_cancelled = False
+
+        def owns_request():
+            return not remote_request_id or (
+                getattr(self, "_external_surface", None) == "remote"
+                and getattr(self, "_external_request_id", None) == remote_request_id
+            )
+
         try:
             await self.push_frame(LLMFullResponseStartFrame(), self._pipeline_direction)
 
@@ -179,8 +193,6 @@ class AnthropicLLMService(BaseLLMService):
 
             from distr.core.agent.loop_guard import record_round_limit
             from distr.core.workflow.run_limits import run_limits_for_chat
-
-            from distr.core.project_cli_backends.progress_watch import ProgressWatch
 
             limits = await asyncio.to_thread(run_limits_for_chat, chat_id)
             watch = await asyncio.to_thread(ProgressWatch.for_chat, limits, chat_id)
@@ -419,12 +431,28 @@ class AnthropicLLMService(BaseLLMService):
                     if cid:
                         self.chat_manager.add_assistant_message(cid, done_text)
 
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as stop:
+            if remote_request_id:
+                remote_cancelled = True
+                full_content = final_text = ""
             if "watch" in locals():
                 await watch.record_stop("interrupted", chat_id)
             logger.warning("Anthropic: _generate_response cancelled (%.3fs)", _time.time() - _t0)
-            # Don't emit telegram response for cancelled tasks, but stop typing indicator
-            if self.event_queue:
+            if remote_request_id:
+                task = asyncio.current_task()
+                # A cancelled provider await does not cancel the owning response task.
+                provider_stopped = not isinstance(stop, ProgressStopped) or stop.report.get("run_status") in {
+                    "stale", "wedged_tool", "run_cap", "round_limit",
+                }
+                if owns_request() and not self._cancelled and task and not task.cancelling() and provider_stopped:
+                    final_text = "This request stopped before I could verify a result. Please try again or narrow what you want me to check."
+                    self._messages.append({"role": "assistant", "content": final_text})
+                    if self.chat_manager and chat_id:
+                        try:
+                            self.chat_manager.add_assistant_message(chat_id, final_text)
+                        except Exception:
+                            logger.debug("Could not save remote stop notice", exc_info=True)
+            if self.event_queue and owns_request():
                 self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
             return
         except Exception as e:
@@ -435,17 +463,19 @@ class AnthropicLLMService(BaseLLMService):
             final_text = await self._surface_model_error(e, operation="generate an Anthropic response")
         finally:
             logger.info("Anthropic: total generation: %.3fs", _time.time() - _t0)
-            self._emit_telegram_response(full_content, final_text)
-            self._cleanup_telegram_flags()
-            await self.push_frame(LLMFullResponseEndFrame(), self._pipeline_direction)
-            if self.event_queue:
-                self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
-                current_chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
-                if current_chat_id:
-                    self.event_queue.put(('chat_stream_finished', {
-                        'chat_id': current_chat_id,
-                        'response_text': final_text or full_content or '',
-                    }), block=False)
+            if owns_request():
+                if not remote_cancelled or final_text:
+                    self._emit_telegram_response(full_content, final_text)
+                self._cleanup_telegram_flags()
+                await self.push_frame(LLMFullResponseEndFrame(), self._pipeline_direction)
+                if self.event_queue:
+                    self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
+                    current_chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
+                    if current_chat_id:
+                        self.event_queue.put(('chat_stream_finished', {
+                            'chat_id': current_chat_id,
+                            'response_text': final_text or full_content or '',
+                        }), block=False)
 
     def _build_anthropic_messages(self):
         """Convert internal messages to Anthropic format."""

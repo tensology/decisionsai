@@ -526,12 +526,67 @@ def intake_db():
     engine.dispose()
 
 
-def test_run_resolves_named_project_before_ambient_board_and_preserves_media(intake_db):
+def test_inbox_push_keeps_capacity_block_open_until_retry_starts(intake_db, monkeypatch):
+    from distr.core.db.kanban import KanbanLane, KanbanTicket
+    from distr.core.db.orchestrator import OrchestratorEvent
+
+    factory, ids = intake_db
+    with factory.begin() as db:
+        lane = db.query(KanbanLane).filter_by(board_id=ids["pizza_board"]).one()
+        ticket = KanbanTicket(lane_id=lane.id, title="Fixture", linked_workflow_id=ids["workflow"],
+                              linked_project_id=ids["pizza_project"])
+        db.add(ticket)
+        db.flush()
+        event = OrchestratorEvent(event_uid="capacity-fixture", source="telegram",
+                                  ticket_id=ticket.id, status="needs_attention",
+                                  payload=json.dumps({"needs_attention": True}))
+        db.add(event)
+        db.flush()
+        event_id = event.id
+
+    monkeypatch.setattr("distr.core.db.get_session", lambda: _session_ctx(factory))
+    monkeypatch.setattr("distr.core.orchestrator.ensure_orchestrator_tables", Mock())
+    service = OrchestratorIntakeService()
+
+    def block(intake, decision, *, inbox_launch_ref):
+        assert inbox_launch_ref == "capacity-fixture"
+        decision.status = "execution_blocked"
+        decision.response_text = "Three tickets are active."
+
+    def start(intake, decision, *, inbox_launch_ref):
+        assert inbox_launch_ref == "capacity-fixture"
+        decision.status = "workflow_started"
+        decision.workflow_run_id = 84
+
+    monkeypatch.setattr(service, "_start_workflow", block)
+    assert service.resolve_inbox_item(event_id, action="push_to_loop")["success"] is False
+    with factory() as db:
+        event = db.get(OrchestratorEvent, event_id)
+        assert event.status == "needs_attention" and event.run_id is None
+
+    start_once = Mock(side_effect=start)
+    monkeypatch.setattr(service, "_start_workflow", start_once)
+    started = service.resolve_inbox_item(event_id, action="push_to_loop")
+    assert started["success"] is True
+    with factory() as db:
+        event = db.get(OrchestratorEvent, event_id)
+        assert event.status == "resolved" and event.run_id == 84
+    replayed = service.resolve_inbox_item(event_id, action="run")
+    assert replayed["success"] is True
+    assert replayed["decision"] == started["decision"]
+    start_once.assert_called_once()
+
+
+@pytest.mark.parametrize("at_capacity", [False, True])
+def test_run_resolves_named_project_before_ambient_board_and_preserves_media(intake_db, at_capacity):
     from distr.core.db.kanban import KanbanTicket
 
     factory, ids = intake_db
     session_provider = lambda: _session_ctx(factory)
-    start = Mock(return_value={"run_id": 84, "status": "started", "phase": "initializing"})
+    start = Mock(return_value=(
+        {"status": "blocked", "reason_code": "ticket_capacity", "error": "The cross-board ticket limit has been reached."}
+        if at_capacity else {"run_id": 84, "status": "started", "phase": "initializing"}
+    ))
     ensure_thread = Mock(return_value=77)
     intake = WorkIntake(
         source="telegram",
@@ -553,7 +608,13 @@ def test_run_resolves_named_project_before_ambient_board_and_preserves_media(int
          patch("distr.core.orchestrator.emit_channel_intake_event"):
         decision = OrchestratorIntakeService().ingest(intake)
 
-    assert decision.status == "workflow_started"
+    assert decision.status == ("execution_blocked" if at_capacity else "workflow_started")
+    if at_capacity:
+        assert decision.ticket_id and decision.workflow_run_id is None
+        assert decision.diagnostics["development_chat_id"] == 77
+        assert "Retry this ticket from the inbox" in decision.response_text
+        with factory() as db:
+            assert db.get(KanbanTicket, decision.ticket_id) is not None
     assert decision.board_id == ids["pizza_board"]
     assert decision.board_id != ids["unrelated_board"]
     assert decision.project_id == ids["pizza_project"]

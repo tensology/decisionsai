@@ -736,7 +736,7 @@ def test_automatic_resume_launch_failure_reopens_review_and_recovers_the_other_r
         return SimpleNamespace(start=start)
 
     dispatch = Mock(return_value={"success": True})
-    monkeypatch.setattr(dispatcher, "threading", SimpleNamespace(Thread=launch))
+    monkeypatch.setattr("distr.core.workflow.dispatcher.recovery.threading", SimpleNamespace(Thread=launch))
     monkeypatch.setattr(dispatcher, "_dispatch_workflow_step", dispatch)
     monkeypatch.setattr(dispatcher, "record_workflow_chat_event", lambda *_, **__: None)
     dispatcher._auto_resume_interrupted_runs()
@@ -1360,7 +1360,8 @@ def test_workflow_receipt_migrates_an_existing_interaction_without_losing_its_co
     assert pending_interactions(chat_id=123)[0]["telegram_message_id"] == "989"
 
 
-def test_reissue_preserves_pending_checkpoint_and_resends_exact_question(monkeypatch):
+@pytest.mark.parametrize("expired", [False, True])
+def test_reissue_preserves_checkpoint_recipient_and_resends_exact_question(monkeypatch, expired):
     from types import SimpleNamespace
 
     from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
@@ -1389,10 +1390,18 @@ def test_reissue_preserves_pending_checkpoint_and_resends_exact_question(monkeyp
         kind="approval",
         telegram_chat_id=123,
     )
+    if expired:
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE workflow_interactions SET expires_at=0 WHERE token=:token"),
+                         {"token": interaction["token"]})
     captured = {}
 
     def fake_notify(**kwargs):
         captured.update(kwargs)
+        create_workflow_interaction(
+            workflow_id=workflow_id, run_id=run_id, step_id=None, kind="approval",
+            telegram_chat_id=manager.telegram_user_id,
+        )
 
     monkeypatch.setattr(
         "distr.core.kanban.ticket_workflow_engagement.notify_ticket_workflow_progress",
@@ -1407,22 +1416,97 @@ def test_reissue_preserves_pending_checkpoint_and_resends_exact_question(monkeyp
     assert wrong_recipient["status_code"] == 409
     assert "original Telegram account" in wrong_recipient["error"]
     assert captured == {}
+    if expired:
+        with pytest.raises(ValueError, match="original Telegram account"):
+            create_workflow_interaction(
+                workflow_id=workflow_id, run_id=run_id, step_id=None, kind="approval",
+                telegram_chat_id=456,
+            )
 
     manager.telegram_user_id = 123
+    if expired:
+        with monkeypatch.context() as overrides:
+            overrides.setattr(
+                "distr.core.kanban.ticket_workflow_engagement.notify_ticket_workflow_progress",
+                lambda **_kwargs: None,
+            )
+            missing = reissue_workflow_interaction(run_id, workflow_id=workflow_id)
+            assert missing["status_code"] == 409
+            assert "No replacement" in missing["error"]
     result = reissue_workflow_interaction(run_id, workflow_id=workflow_id)
 
     assert result["success"] is True
-    assert result["interaction_id"] == pending_interactions(chat_id=123)[0]["id"]
-    assert pending_interactions(chat_id=123)[0]["token"] == interaction["token"]
+    pending, = pending_interactions(chat_id=123)
+    assert result["interaction_id"] == pending["id"]
+    assert pending["telegram_chat_id"] == "123"
+    if expired:
+        assert pending["token"] != interaction["token"]
+        assert resolve_interaction(
+            token=interaction["token"], action="approve", chat_id=123, source="telegram_callback",
+        )["status_code"] == 409
+    else:
+        assert pending["token"] == interaction["token"]
     assert captured["body"] == "Approve the proposed route or stop this run."
     assert captured["requires_response"] is True
     assert captured["state_fingerprint"].startswith(
         f"workflow-interaction:{run_id}:approval:reissue:"
     )
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE workflow_interactions SET status='resolving' WHERE id=:id"),
+                     {"id": pending["id"]})
+    captured.clear()
+    assert reissue_workflow_interaction(run_id, workflow_id=workflow_id)["status_code"] == 409
+    assert captured == {}
 
     with Session(engine) as db:
         db.query(AutoWorkflow).filter(AutoWorkflow.id == workflow_id).delete()
         db.commit()
+
+
+@pytest.mark.parametrize("kind", ["run_briefing", "step_review"])
+def test_reissue_uses_the_saved_review_question(monkeypatch, kind):
+    from distr.core.kanban import ticket_workflow_engagement as engagement
+    from distr.core.db.workflow import AutoWorkflowRun
+
+    _seed(kind=kind)
+    with Session(engine) as db:
+        run = db.get(AutoWorkflowRun, 20)
+        run.run_data = json.dumps({"waiting_kind": kind, f"{kind}_text": "Review the saved proposal."})
+        db.commit()
+    interaction = create_workflow_interaction(workflow_id=10, run_id=20, step_id=30, kind=kind)
+    notifications = []
+    monkeypatch.setattr(engagement, "notify_ticket_workflow_progress", lambda **kw: notifications.append(kw))
+
+    result = reissue_workflow_interaction(20, workflow_id=10)
+
+    assert result["success"] is True
+    assert result["prompt"] == "Review the saved proposal."
+    assert len(notifications) == 1
+    assert notifications[0]["body"] == result["prompt"]
+    assert pending_interactions(run_id=20)[0]["token"] == interaction["token"]
+
+
+def test_expired_checkpoint_cannot_fall_back_to_delivery_without_account_binding(monkeypatch):
+    from types import SimpleNamespace
+    from distr.core.kanban import ticket_workflow_engagement as engagement
+
+    original = _create()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE workflow_interactions SET expires_at=0 WHERE token=:token"),
+                     {"token": original["token"]})
+    monkeypatch.setattr(engagement, "_run_context", lambda _run_id: {
+        "workflow_id": 10, "run_data": {"waiting_kind": "approval"},
+    })
+    monkeypatch.setattr(engagement, "_telegram_manager_from_app", lambda: SimpleNamespace(telegram_user_id=456))
+    attempts = []
+    monkeypatch.setattr(engagement, "HumanEngagementService", lambda **kwargs: attempts.append(kwargs))
+
+    engagement.notify_ticket_workflow_progress(
+        run_id=20, step_id=30, body="Approve the fixture?", state_fingerprint="expired", requires_response=True,
+    )
+
+    assert attempts == []
+    assert pending_interactions(run_id=20) == []
 
 
 def test_pending_interaction_expires_when_run_is_no_longer_waiting():

@@ -42,6 +42,22 @@ def test_ambiguous_followup_uses_most_recent_best_match():
     assert rank_followups(question, candidates)[0]['thread_id'] == 1
 
 
+def test_named_checkout_followup_needs_its_own_topic_or_source_reference():
+    delivery = source(thread_id=12, description="Trace the order's delivery-code selection and charge.")
+    date_question = source(
+        title="Investigate the incorrect date shown for today's order",
+        description="Find where the displayed date comes from.",
+        evidence=[{"direction": "inbound", "body": "Why is today's order showing the 23rd?"}],
+        message_ids=["date-question"],
+    )
+    assert rank_followups(date_question, [delivery]) == []
+
+    matching = source(thread_id=13, title="Fix incorrect date shown for an order", message_ids=["date-original"])
+    assert [row["thread_id"] for row in rank_followups(date_question, [delivery, matching])] == [13]
+    date_question["source_context_message_ids"] = ["original"]
+    assert rank_followups(date_question, [delivery, matching])[0]["thread_id"] == 12
+
+
 def test_description_overlap_alone_cannot_attach_unrelated_work():
     otp = source(thread_id=12, title='Use OTP codes instead of links',
                  description='The client wants the mobile API to keep the existing account flows.')

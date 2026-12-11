@@ -239,6 +239,55 @@ def test_selected_current_step_starts_without_repeating_the_first_step(monkeypat
     engine.dispose()
 
 
+@pytest.mark.parametrize("run_status", ["running", "completed"])
+def test_inbox_launch_reuses_run_before_receipt_is_written(monkeypatch, run_status):
+    from unittest.mock import MagicMock
+    from distr.core.db.workflow import AutoWorkflowRun, AutoWorkflowStep
+    from distr.core.workflow import dispatcher
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(dispatcher, "get_session", lambda: _session(factory))
+    timer = MagicMock()
+    monkeypatch.setattr(dispatcher.threading, "Timer", timer)
+    monkeypatch.setattr(dispatcher, "_initializing_runs", set())
+    monkeypatch.setattr(dispatcher, "_active_runs", {})
+    with factory.begin() as db:
+        workflow = AutoWorkflow(name="Inbox retry")
+        board = KanbanBoard(name="Inbox board")
+        db.add_all([workflow, board])
+        db.flush()
+        lane = KanbanLane(name="Backlog", board_id=board.id)
+        db.add(lane)
+        db.flush()
+        ticket = KanbanTicket(title="Saved ticket", lane_id=lane.id)
+        db.add_all([ticket, AutoWorkflowStep(workflow_id=workflow.id, position=0, name="Action",
+                                             action_type="run_command", code="Never execute")])
+        db.flush()
+        scope = {"workflow_id": workflow.id, "board_id": board.id, "ticket_id": ticket.id}
+
+    first = dispatcher.start_workflow_run(**scope, _inbox_launch_ref="test-inbox-event", dispatch_async=True)
+    assert first["status"] == "started"
+    with factory.begin() as db:
+        db.get(AutoWorkflowRun, first["run_id"]).status = run_status
+
+    retry = dispatcher.start_workflow_run(**scope, _inbox_launch_ref="test-inbox-event", dispatch_async=True)
+    assert retry["run_id"] == first["run_id"]
+    assert retry["status"] == run_status
+    timer.return_value.start.assert_called_once()
+    with factory() as db:
+        assert db.query(AutoWorkflowRun).count() == 1
+    if run_status == "completed":
+        independent = dispatcher.start_workflow_run(
+            **scope, run_metadata={"inbox_launch_ref": "test-inbox-event"}, dispatch_async=True,
+        )
+        assert independent["run_id"] != first["run_id"]
+        with factory() as db:
+            assert "inbox_launch_ref" not in json.loads(db.get(AutoWorkflowRun, independent["run_id"]).run_data)
+    engine.dispose()
+
+
 @pytest.mark.parametrize('cancel_before_release', [False, True])
 def test_launch_after_run_commit_cannot_replace_a_worker_still_initializing(tmp_path, monkeypatch, cancel_before_release):
     import threading

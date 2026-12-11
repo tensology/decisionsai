@@ -16,6 +16,20 @@ logger = logging.getLogger(__name__)
 
 HumanWorkflowAction = Literal["confirm", "continue", "steer", "stop", "unclear"]
 
+
+def saved_review_prompt(run_data: dict[str, Any]) -> str:
+    """Return the saved briefing or step review for the current checkpoint."""
+    kind = run_data.get("waiting_kind")
+    if kind not in ("run_briefing", "step_review"):
+        return ""
+    prompt = run_data.get(f"{kind}_text")
+    if not isinstance(prompt, str):
+        return ""
+    from distr.core.chat_turns import redact_text
+
+    return redact_text(prompt, limit=3000)
+
+
 _STOP_RE = re.compile(
     r"\b("
     r"stop|cancel|abort|hold off|don't run|do not run|not now|pause the run|"

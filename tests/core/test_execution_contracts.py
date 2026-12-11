@@ -2801,19 +2801,23 @@ def test_read_only_execution_rejects_a_workspace_change():
     assert error == "Worker claimed success without the required read-only workspace boundary."
 
 
-@pytest.mark.parametrize("backend_class", ["CodexBackend", "CursorBackend"])
+@pytest.mark.parametrize(("backend_class", "plugin"), [
+    ("CodexBackend", "codex-ide"),
+    ("CursorBackend", "cursor-ide"),
+])
 def test_cli_callback_token_is_not_exposed_in_process_arguments(
     monkeypatch,
     tmp_path,
     backend_class,
+    plugin,
 ):
+    from runpy import run_path
+
     from distr.core.project_cli_backends import registry
 
-    monkeypatch.setattr(
-        registry,
-        "_with_internal_token",
-        lambda url: f"{url}?internal_token=super-secret",
-    )
+    monkeypatch.setenv("DECISIONS_API_BASE", "http://127.0.0.1:9")
+    fixture_token = "fixture-callback-credential"
+    monkeypatch.setenv("DECISIONSAI_INTERNAL_API_TOKEN", fixture_token)
     task = ProjectTask(
         project_id=4,
         project_name="Pizza House",
@@ -2828,9 +2832,15 @@ def test_cli_callback_token_is_not_exposed_in_process_arguments(
     command = backend._build_command(backend.id, task)
     environment = backend._task_subprocess_env(task)
 
-    assert "super-secret" not in " ".join(command)
+    assert fixture_token not in " ".join(command)
     assert "$DECISIONS_CALLBACK_URL" in command[-1]
-    assert environment["DECISIONS_CALLBACK_URL"].endswith("internal_token=super-secret")
+    target = "http://127.0.0.1:9/api/workflows/8/runs/9/codex-events"
+    assert environment["DECISIONS_CALLBACK_URL"] == target
+    assert environment["DECISIONSAI_INTERNAL_API_TOKEN"] == fixture_token
+
+    reporter = Path(__file__).resolve().parents[2] / "plugins" / plugin / "scripts" / "report_decisions_event.py"
+    authenticate_url = run_path(str(reporter))["_with_internal_token"]
+    assert authenticate_url(target) == f"{target}?internal_token={fixture_token}"
 
 
 def test_pi_reasoning_payload_is_never_exposed_as_execution_message():

@@ -201,6 +201,7 @@ class SendToCliRequest(BaseModel):
     workflow_id: Optional[int] = None
     backend_id: Optional[str] = None
     model: Optional[str] = None
+    model_provider: Optional[str] = None
     instruction: Optional[str] = None
     codex_reasoning_effort: Optional[str] = None
     codex_service_tier: Optional[str] = None

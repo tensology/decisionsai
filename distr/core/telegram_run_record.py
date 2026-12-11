@@ -130,8 +130,12 @@ def _telegram_summary(report, kind, title=""):
         requests = [s for s in sentences if re.search(r"\b(?:please|can you|could you|need you|need your|which|approve|approval|choose|confirm|required|missing)\b|hasn't run|did not run|\?$", s, re.I)
                     and not re.search(r"\b(?:no input|nothing|no action)\b", s, re.I)]
         return named(requests[0] if requests else "I need your input before the work can continue.")
-    outcomes = [s for s in sentences if re.search(r"\b(?:finished|succeeded|completed|fixed|updated|restored|resolved|now match|is working|is ready|are ready)\b", s, re.I)
-                and not re.search(r"\b(?:I'm|I am|now I'm|will|going to)\b", s, re.I)]
+    outcomes = [
+        s for s in sentences
+        if re.search(r"\b(?:finished|succeeded|completed|fixed|updated|restored|resolved|verified|now match|is working|is ready|are ready)\b", s, re.I)
+        and not re.search(r"\b(?:I'm|I am|now I'm|will|going to)\b", s, re.I)
+        and not re.search(r"\b(?:no|not|never|yet to)\b[^.!?]*\bverified\b", s, re.I)
+    ]
     if not outcomes:
         return ""
     requests = [s for s in sentences if re.search(r"\b(?:please|need your|need you to|you need to|required|failed|incomplete|did not run)\b", s, re.I)
@@ -384,6 +388,12 @@ def record_run_update(*, run_id=None, execution_session_id=None, event_type="pro
         metadata["kinds"][text] = kind
     payload = {"key": key, "text": text}
     try:
+        if (run_id and kind in {"success", "failure"} and not stop_receipt_id
+                and event_type in {"completed", "workflow_run_completed", "workflow_run_failed"}):
+            from distr.core.incoming.telegram_updates import queue_ticket_workflow_report
+
+            if queue_ticket_workflow_report(run_id, text):
+                return True
         from distr.core.signals import get_agent_event_queue
         queue = get_agent_event_queue()
         if queue is not None:
@@ -409,11 +419,16 @@ def record_run_update(*, run_id=None, execution_session_id=None, event_type="pro
 _CARD_CONTEXT = {}
 
 
-def has_run_notice(keys):
-    """Let delayed progress events yield to the terminal summary for this run."""
+def has_run_notice(keys, *, kinds=None):
+    """Check whether the same run already has a notice of the requested kind."""
+    keys = set(keys)
     with _NOTICE_LOCK:
-        return any(set(keys).intersection(meta["keys"]) for meta in _CARD_CONTEXT.values()
-                   if meta.get("keys") and meta["group"] and any(meta["group"] is group for group in _NOTICES.values()))
+        return any(
+            keys.intersection(meta["keys"])
+            and (meta["group"] if kinds is None else meta["group"].intersection(kinds))
+            and any(meta["group"] is group for group in _NOTICES.values())
+            for meta in _CARD_CONTEXT.values()
+        )
 
 
 def run_record_for(manager):

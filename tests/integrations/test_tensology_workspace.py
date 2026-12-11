@@ -144,6 +144,7 @@ def test_existing_ticket_thread_syncs_completed_execution_to_done():
             "id": 8, "name": "Snuza", "folder_location": "/tmp/snuza", "start_time_tracker": True,
         }),
         patch("distr.core.tensology_client._existing_tensology_thread", return_value=42),
+        patch("distr.core.tensology_client._tensology_thread_unavailable", return_value=False),
         patch("distr.core.workflow.development_harness.development_execution_state", return_value={
             "status": "completed",
             "summary": "Tests and final verification passed.",

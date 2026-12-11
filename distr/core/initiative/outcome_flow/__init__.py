@@ -738,14 +738,18 @@ def _own_accept(token: str, ctx: dict[str, Any], settings: dict[str, Any]) -> di
     )
     result = _execute_ready(token, chat_id=None) or {}
     key = _flow_key("intake", token)
+    capacity_blocked = result.get("reason_code") == "ticket_capacity"
+    status = "blocked" if capacity_blocked else "running" if result.get("action") == "ready" else "failed"
     save_flow(key, kind="intake", level="own", source=ctx["source"], client=ctx["client"],
               project=ctx.get("project"), ticket_id=result.get("ticket_id"),
               chat_id=result.get("development_chat_id"), run_id=result.get("workflow_run_id"),
-              status="running" if result.get("action") == "ready" else "failed")
+              status=status)
     audit("own_intake_accepted", source=ctx["source"], client=ctx["client"], project=ctx.get("project"),
           ticket_id=result.get("ticket_id"), development_chat_id=result.get("development_chat_id"),
-          status=result.get("action"))
-    if result.get("action") != "ready":
+          status="blocked" if capacity_blocked else result.get("action"))
+    if capacity_blocked:
+        notify_owner(result["text"], settings, kind="own_blocked", source=ctx["source"], client=ctx["client"])
+    elif result.get("action") != "ready":
         notify_owner(
             f"I'm blocked on {ctx['client']}'s request from {ctx['source_label']}: I couldn't get it started yet. "
             "It's still waiting in Incoming. You can start it from there, or tell me to try again.",
@@ -760,14 +764,18 @@ def humanize_intake_result(result: dict[str, Any]) -> dict[str, Any]:
     token = str(result.get("token") or "")
     raw_text = str(result.get("text") or "")
     if action == "ready":
-        if not result.get("workflow_run_id") and not result.get("development_chat_id"):
+        capacity_blocked = result.get("reason_code") == "ticket_capacity"
+        if not capacity_blocked and not result.get("workflow_run_id") and not result.get("development_chat_id"):
             return {**result, "text": raw_text or "The ticket was created. Execution has not started.",
                     "reply_markup": None}
         ctx = _intake_context(token) if token else {"client": "the client", "source": "unknown"}
         key = _flow_key("intake", token or result.get("ticket_id"))
         save_flow(key, kind="intake", level="operate", source=ctx.get("source"), client=ctx.get("client"),
                   project=ctx.get("project"), ticket_id=result.get("ticket_id"),
-                  chat_id=result.get("development_chat_id"), run_id=result.get("workflow_run_id"), status="running")
+                  chat_id=result.get("development_chat_id"), run_id=result.get("workflow_run_id"),
+                  status="blocked" if capacity_blocked else "running")
+        if capacity_blocked:
+            return {**result, "text": raw_text, "reply_markup": None}
         return {**result, "text": "Great, I'm on it. I've set up the work and started it, and I'll keep you "
                                   "posted here as it moves along.", "reply_markup": None}
     if action == "no":

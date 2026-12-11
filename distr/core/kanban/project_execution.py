@@ -14,6 +14,8 @@ import os
 import time
 from typing import Any
 
+from sqlalchemy import true
+
 from distr.core.db import Base, engine, get_session
 from distr.core.db.kanban import KanbanTicket, ProjectExecutionEvent, ProjectExecutionSession
 from distr.core.db.time import utc_now_naive
@@ -22,6 +24,11 @@ from distr.core.secret_redaction import redact_stop_report
 from .ticket_cli_memory import close_finished_ticket_cli_dispatch
 
 logger = logging.getLogger(__name__)
+
+
+def ticket_history_age_filter(started_at, created_at):
+    """Older ledger rows can share a recycled SQLite ticket ID."""
+    return true() if created_at is None else started_at >= created_at
 
 
 def _json_dumps(value: Any) -> str:
@@ -161,6 +168,18 @@ def _create_execution_session_once(
 ) -> int:
     with get_session() as session:
         from distr.core.db.projects import Project
+
+        if ticket_id is not None:
+            from .project_watchdog import shared_ticket_capacity_error
+
+            # Count and reserve under the same writer lock as workflow admission.
+            connection = session.connection()
+            if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            capacity_error = shared_ticket_capacity_error(session, int(ticket_id))
+            if capacity_error:
+                raise ValueError(capacity_error)
+
         project = session.get(Project, int(project_id))
         if project is not None and project.deleted_at is not None:
             raise ValueError("Project has been removed from active work")
@@ -739,29 +758,45 @@ def _record_ticket_outcome(session_id: int) -> None:
     try:
         from distr.core.db.kanban import KanbanTicket
         from distr.core.kanban.ticket_audit import append_ticket_audit_entry
+        from distr.core.kanban.validation import ValidationBlocked
 
         with get_session() as session:
-            row = session.get(ProjectExecutionSession, int(session_id))
+            row = _execution_session_for_write(session, session_id)
             if row is None or not row.ticket_id:
                 return
             ticket = session.get(KanbanTicket, int(row.ticket_id))
-            if ticket is None:
+            if ticket is None or (
+                ticket.created_date and (not row.started_at or row.started_at < ticket.created_date)
+            ):
                 return
             output = _loads(row.output_packet) or {}
             if isinstance(output, dict) and (output.get("fallback_model") or output.get("fallback_backend")) and row.status != "completed":
                 return
             reason = ""
             if row.status == "completed":
-                if str(ticket.workflow_status or "") in {"failed", "blocked", "cancelled", "interrupted"}:
+                newer_run = session.query(ProjectExecutionSession.id).filter(
+                    ProjectExecutionSession.ticket_id == row.ticket_id,
+                    ProjectExecutionSession.id > row.id,
+                ).first()
+                if newer_run is not None:
+                    return
+                try:
+                    moved_to_qa = _run_changed_files(output) and _advance_to_qa(session, row, ticket)
+                except ValidationBlocked as error:
+                    _record_qa_handoff_block(session, row, ticket, str(error))
+                    session.commit()
+                    return
+                if moved_to_qa or str(ticket.workflow_status or "") in {"failed", "blocked", "cancelled", "interrupted"}:
                     ticket.workflow_status = "completed"
-                if _run_changed_files(output):
-                    _advance_to_qa(session, row, ticket)
             elif row.status == "blocked":
                 reason = str(row.error or "Waiting on your input.")
             elif row.status == "failed":
                 recent = (
                     session.query(ProjectExecutionSession.status, ProjectExecutionSession.error)
-                    .filter(ProjectExecutionSession.ticket_id == int(row.ticket_id))
+                    .filter(
+                        ProjectExecutionSession.ticket_id == int(row.ticket_id),
+                        ticket_history_age_filter(ProjectExecutionSession.started_at, ticket.created_date),
+                    )
                     .order_by(ProjectExecutionSession.id.desc())
                     .limit(SAME_FAILURE_BLOCK_AFTER)
                     .all()
@@ -806,33 +841,58 @@ def _run_changed_files(output: dict) -> bool:
 
 def _advance_to_qa(session, row, ticket) -> bool:
     """In Progress -> QA once the work is done; Complete stays Paul's call."""
-    try:
-        from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
-        from distr.core.kanban.ticket_audit import append_ticket_audit_entry
+    from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+    from distr.core.kanban.ticket_audit import append_ticket_audit_entry
 
-        lane = getattr(getattr(ticket, "lane", None), "name", "") or ""
-        if lane.strip().lower() != "in progress":
-            return False
-        if not move_ticket_to_delivery_lane(session, int(ticket.id), "QA"):
-            return False
-        append_ticket_audit_entry(
-            session,
-            ticket_id=int(ticket.id),
-            run_id=row.run_id,
-            step_id=row.step_id,
-            step_result_id=None,
-            execution_lane="cli",
-            status="completed",
-            final_verdict="completed",
-            summary="Moved to QA: the run finished and changed files.",
-            details=str((_loads(row.output_packet) or {}).get("summary") or "")[:2000],
-        )
-        return True
-    except ValueError:
+    lane = getattr(getattr(ticket, "lane", None), "name", "") or ""
+    if lane.strip().lower() != "in progress":
         return False
-    except Exception:
-        logger.debug("QA move failed for ticket %s", getattr(ticket, "id", None), exc_info=True)
+    if not move_ticket_to_delivery_lane(session, int(ticket.id), "QA", raise_on_validation_failure=True):
         return False
+    append_ticket_audit_entry(
+        session,
+        ticket_id=int(ticket.id),
+        run_id=row.run_id,
+        step_id=row.step_id,
+        step_result_id=None,
+        execution_lane="cli",
+        status="completed",
+        final_verdict="completed",
+        summary="Moved to QA: the run finished and changed files.",
+        details=str((_loads(row.output_packet) or {}).get("summary") or "")[:2000],
+    )
+    return True
+
+
+def _record_qa_handoff_block(session, row, ticket, reason):
+    """Preserve the worker outcome and record why its ticket could not move."""
+    from distr.core.kanban.ticket_audit import append_ticket_audit_entry
+
+    ticket.workflow_status = "blocked"
+    if session.query(ProjectExecutionEvent.id).filter_by(
+        session_id=row.id, event_type="qa_handoff_blocked",
+    ).first():
+        return
+    message = f"QA handoff blocked: {redact_stop_report(reason)}"
+    session.add(ProjectExecutionEvent(
+        session_id=row.id,
+        event_type="qa_handoff_blocked",
+        status="blocked",
+        message=message,
+        payload=_json_dumps({"ticket_id": ticket.id, "target_lane": "QA"}),
+    ))
+    append_ticket_audit_entry(
+        session,
+        ticket_id=ticket.id,
+        run_id=row.run_id,
+        step_id=row.step_id,
+        step_result_id=None,
+        execution_lane="cli",
+        status="blocked",
+        final_verdict="blocked",
+        summary=message,
+        details=f"Worker session #{row.id} completed. The ticket remains in its current lane.",
+    )
 
 
 def _execution_chat_id(session_id: int) -> int | None:
@@ -900,13 +960,18 @@ def list_execution_sessions_for_ticket(ticket_id: int, limit: int = 20) -> list[
     ensure_project_execution_tables()
     with get_session() as session:
         ticket = session.get(KanbanTicket, int(ticket_id))
-        lane = session.get(KanbanLane, ticket.lane_id) if ticket else None
+        if ticket is None:
+            return []
+        lane = session.get(KanbanLane, ticket.lane_id)
         board = session.get(KanbanBoard, lane.board_id) if lane else None
         project_id = (ticket.linked_project_id if ticket and ticket.linked_project_id is not None
                       else board.default_project_id if board else None)
         rows = (
             session.query(ProjectExecutionSession)
-            .filter(ProjectExecutionSession.ticket_id == int(ticket_id))
+            .filter(
+                ProjectExecutionSession.ticket_id == int(ticket_id),
+                ticket_history_age_filter(ProjectExecutionSession.started_at, ticket.created_date),
+            )
             .order_by(ProjectExecutionSession.started_at.desc())
             .yield_per(max(20, limit))
         )

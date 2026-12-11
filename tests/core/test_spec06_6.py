@@ -31,6 +31,17 @@ def test_ambiguous_current_flagged(db):
     assert result["low_confidence"] and result["flagged"]
 
 
+def test_keyword_fragment_cannot_override_project_scope(db):
+    db.add(Project(id=706, name="ThatShirtShow", additional_trigger_words='["that shirt show"]'))
+    db.commit()
+    result = infer_ticket_project(
+        db, "Leave tickets that lack a worker route in Backlog", current_project_id=702,
+    )
+    assert result["project_id"] == 702
+    assert result["reason"] == "current"
+    assert not result["mismatch"]
+
+
 def test_explicit_wins_over_content(db):
     assert infer_ticket_project(db, "Decisions orchestrator controls", explicit="Plan My Charter", current_project_id=701)["project_id"] == 703
 

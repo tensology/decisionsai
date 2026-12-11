@@ -1,9 +1,10 @@
 """Portable incoming follow-up policy, kept identical in Tensology and DecisionsAI."""
 import re
 
-POLICY_VERSION = 'incoming-followup-v3'
+POLICY_VERSION = 'incoming-followup-v4'
 _FOLLOWUP = re.compile(r'\b(any idea|how (?:did|has|this|that)|why (?:did|does|is|was|has)|following up|follow[ -]?up|still (?:not|broken|wrong)|happened|same (?:issue|problem)|thanks.{0,30}\bbut)\b', re.I)
 _STOP = set('the a an this that it is was are be to of and in on for with please investigate check request customer reply update about how why did has any idea happened from not still'.split())
+_GENERIC_TOPIC_TERMS = set('follow following issue problem error incorrect wrong same order'.split())
 
 
 def _tokens(text):
@@ -13,11 +14,12 @@ def _tokens(text):
 def rank_followups(proposal, candidates):
     """Rank related work in the exact project and source conversation.
 
-    Unreferenced topic matches need overlap with the new proposal's title.
-    A follow-up cue in the title or original inbound text can also qualify.
+    A named topic needs a source reference, a shared topic in the titles, or
+    multiple topic words in the older work. Generic questions still use cues.
     """
     title = str(proposal.get('title') or '')
     title_terms = _tokens(title)
+    named_topic = title_terms - _GENERIC_TOPIC_TERMS
     text = f"{title} {proposal.get('description') or ''}"
     bodies = ' '.join(str(row.get('body') or '') for row in proposal.get('evidence') or []
                       if isinstance(row, dict) and not row.get('context_only') and row.get('direction') != 'outbound')
@@ -34,9 +36,13 @@ def rank_followups(proposal, candidates):
             continue
         previous = set(map(str, candidate.get('message_ids') or []))
         candidate_title = str(candidate.get('title') or '')
+        candidate_title_terms = _tokens(candidate_title) | _tokens(re.sub(r'(?<=[a-zA-Z])(?=\d)', ' ', candidate_title))
         candidate_terms = _tokens(f"{candidate_title} {candidate.get('description') or ''}")
         overlap = len(tokens & candidate_terms)
         references = len(context & previous)
+        if named_topic and not (references or named_topic & candidate_title_terms
+                                or len(named_topic & candidate_terms) >= 2):
+            continue
         corroborated = bool(references or title_terms & candidate_terms)
         if not explicit_followup and not (corroborated and (followup or overlap >= 2)):
             continue

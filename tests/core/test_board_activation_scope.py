@@ -9,6 +9,8 @@ project. This is the stale-pin divergence seen in the live database
 from __future__ import annotations
 
 import contextlib
+import json
+from datetime import datetime
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -94,6 +96,51 @@ def test_board_activation_also_activates_linked_project():
         assert session.get(Project, old_project).in_use is False
         assert session.get(KanbanBoard, new_board).in_use is True
         assert session.get(KanbanBoard, old_board).in_use is False
+
+
+def test_board_reports_pending_workflow_approval_without_changing_ticket_state():
+    from distr.core.db.kanban import KanbanLane, KanbanTicket
+    from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
+    from distr.gui.web.routes.kanban import create_routes
+
+    factory = _make_factory()
+    old_board, board_id, _, project_id = _seed(factory)
+    created = datetime(2026, 12, 10, 12)
+    with _session_ctx(factory) as session:
+        lane = KanbanLane(board_id=board_id, name="Backlog", position=0)
+        workflow = AutoWorkflow(name="Approval test")
+        session.add_all([lane, workflow])
+        session.flush()
+        tickets = [
+            KanbanTicket(
+                lane_id=lane.id, linked_project_id=project_id, title=title,
+                workflow_status="queued", created_date=created, position=position,
+            )
+            for position, title in enumerate(("Current approval", "Reused ticket ID", "Different board"))
+        ]
+        session.add_all(tickets)
+        session.flush()
+        ids = [ticket.id for ticket in tickets]
+        for ticket_id, run_board_id, started_at in (
+            (ids[0], board_id, datetime(2026, 12, 11, 12)),
+            (ids[1], board_id, datetime(2026, 12, 9, 12)),
+            (ids[2], old_board, datetime(2026, 12, 11, 12)),
+        ):
+            session.add(AutoWorkflowRun(
+                workflow_id=workflow.id, ticket_id=ticket_id, board_id=run_board_id,
+                status="waiting", started_at=started_at,
+                run_data=json.dumps({"waiting_kind": "run_briefing"}),
+            ))
+
+    app = FastAPI()
+    with patch("distr.gui.web.routes.kanban.get_session", lambda: _session_ctx(factory)):
+        app.include_router(create_routes(), prefix="/api")
+        response = TestClient(app).get(f"/api/tickets/boards/{board_id}")
+    assert response.status_code == 200, response.text
+    statuses = {ticket["id"]: ticket["workflow_status"] for ticket in response.json()["lanes"][0]["tickets"]}
+    assert statuses == {ids[0]: "waiting", ids[1]: "queued", ids[2]: "queued"}
+    with _session_ctx(factory) as session:
+        assert all(session.get(KanbanTicket, ticket_id).workflow_status == "queued" for ticket_id in ids)
 
 
 def test_board_without_project_only_switches_board():

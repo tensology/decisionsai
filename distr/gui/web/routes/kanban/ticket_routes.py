@@ -161,8 +161,7 @@ def register_ticket_routes(router: APIRouter) -> None:
         with get_session() as s:
             ticket = s.get(KanbanTicket, ticket_id)
             board = development_board(s, ticket_id=ticket_id) if ticket else None
-            board_key = f"decisions:{board_id}"
-            if not board or board.archived or board_key_for(board) != board_key:
+            if not board or board.archived or board.id != board_id:
                 raise HTTPException(404, "This ticket is no longer on the selected board.")
             chat_id = ticket.source_chat_id
             if expected_chat_id is not None and chat_id != expected_chat_id:
@@ -185,7 +184,9 @@ def register_ticket_routes(router: APIRouter) -> None:
                 metadata = development_thread_metadata(root)
                 owner_matches = metadata.get("ticket_id") == ticket_id
                 thread_board = metadata.get("board_key")
-            if not owner_matches or thread_board not in (None, "", board_key):
+            # Imported tickets can retain the local board key from when their thread was linked.
+            board_keys = (None, "", board_key_for(board), f"decisions:{board.id}")
+            if not owner_matches or thread_board not in board_keys:
                 raise HTTPException(409, "The linked Development thread belongs to a different board or ticket.")
             return {"chat_id": chat_id}
 
@@ -790,6 +791,7 @@ def register_ticket_routes(router: APIRouter) -> None:
     @router.get("/tickets/tickets/{ticket_id}/validation")
     async def get_ticket_validation(ticket_id: int):
         from distr.core.kanban.legacy_packet_recovery import describe_legacy_packet_recovery
+        from distr.core.kanban.released_evidence import read_verified_release
 
         with get_session() as s:
             ticket = s.get(KanbanTicket, ticket_id)
@@ -799,6 +801,12 @@ def register_ticket_routes(router: APIRouter) -> None:
             board = s.get(KanbanBoard, lane.board_id) if lane else None
             project_id = ticket.linked_project_id or (board.default_project_id if board else None)
             result = inspect_ticket_validation(ticket_id, board_id=board.id if board else None, project_id=project_id)
+            verified_release = None
+            if board and not board.archived:
+                scope = {"board_id": board.id, "project_id": project_id}
+                receipt = read_verified_release(ticket, **scope) or read_verified_release(ticket, **scope, target="qa")
+                if receipt:
+                    verified_release = {key: receipt[key] for key in ("revision", "target", "recorded_at")}
             if result and board and not board.archived:
                 recovery = describe_legacy_packet_recovery(
                     s, ticket, board_id=board.id, project_id=project_id, packet_sha256=result.get("packet_sha256"),
@@ -807,7 +815,10 @@ def register_ticket_routes(router: APIRouter) -> None:
                     result["legacy_recovery"] = recovery
         if result:
             result.pop("acceptance", None)
-        return JSONResponse({"ticket_id": ticket_id, "validation": result})
+        response = {"ticket_id": ticket_id, "validation": result}
+        if verified_release is not None:
+            response["verified_release"] = verified_release
+        return JSONResponse(response)
 
     @router.post("/tickets/tickets/{ticket_id}/validation/prepare-fresh-run")
     async def prepare_fresh_ticket_validation(ticket_id: int, request: Request):

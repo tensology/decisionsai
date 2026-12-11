@@ -497,7 +497,7 @@ def test_explicit_retry_transfers_only_the_latest_eligible_direct_claim(executio
     with session() as db, pytest.raises(ValueError, match="latest failed"):
         authorize_direct_ticket_retry(db, tid, 99, 9)
     with session() as db:
-        assert "closed" in ticket_execution_precondition_error(db, tid, dispatch_owner="session:99")
+        assert f"marked {terminal_status}" in ticket_execution_precondition_error(db, tid, dispatch_owner="session:99")
     with session() as db:
         assert authorize_direct_ticket_retry(db, tid, chat_id, 9) == owner
         turn = Chat(parent_id=chat_id, input=f"Retry ticket #{tid}", params=json.dumps(
@@ -506,7 +506,7 @@ def test_explicit_retry_transfers_only_the_latest_eligible_direct_claim(executio
         db.flush()
         turn_id = turn.id
     with session() as db:
-        assert "closed" in ticket_execution_precondition_error(db, tid, dispatch_owner="session:99")
+        assert f"marked {terminal_status}" in ticket_execution_precondition_error(db, tid, dispatch_owner="session:99")
     with session() as db:
         assert ticket_execution_precondition_error(db, tid, chat_id=chat_id, turn_id=turn_id) is None
     with session() as db:
@@ -515,6 +515,79 @@ def test_explicit_retry_transfers_only_the_latest_eligible_direct_claim(executio
     with session() as db:
         assert "already been dispatched" in ticket_execution_precondition_error(
             db, tid, chat_id=chat_id, turn_id=turn_id, dispatch_owner="session:100")
+
+
+def test_explicit_retry_replaces_only_an_owned_interrupted_workflow(execution_store):
+    from distr.core.db import Chat
+    from distr.core.db.kanban import ProjectExecutionSession
+    from distr.core.db.time import utc_now_naive
+    from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun, AutoWorkflowStep
+    from distr.core.work_intake.service import authorize_direct_ticket_retry
+
+    session, tid = execution_store
+    with session() as db:
+        ticket = db.get(KanbanTicket, tid)
+        ticket.linked_project_id = 9
+        root = Chat(title="Recovery thread", project_id=9,
+                    params=json.dumps({"development": {"ticket_id": tid}}))
+        workflow = AutoWorkflow(name="Interrupted")
+        db.add_all([root, workflow])
+        db.flush()
+        step = AutoWorkflowStep(workflow_id=workflow.id, position=0, name="Saved step")
+        db.add(step)
+        db.flush()
+        recovery = {"project_id": 9, "waiting_kind": "restart_recovery",
+                    "restart_recovery": {"step_id": step.id}, "cancel_source": "operator"}
+        run = AutoWorkflowRun(workflow_id=workflow.id, ticket_id=tid, board_id=ticket.lane.board_id,
+                              current_step_id=step.id, status="cancelled", completed_at=utc_now_naive(),
+                              run_data=json.dumps(recovery))
+        db.add(run)
+        db.flush()
+        worker = ProjectExecutionSession(
+            ticket_id=tid, project_id=9, origin="kanban_ticket",
+            workflow_id=workflow.id, step_id=step.id, run_id=run.id, status="cancelled",
+            completed_at=utc_now_naive(), input_packet=json.dumps({"chat_id": root.id, "board_id": run.board_id}),
+        )
+        owner = f"workflow:{run.id}"
+        db.add(worker)
+        db.flush()
+        root_id, worker_id, run_id = root.id, worker.id, run.id
+    with session() as db:
+        assert ticket_execution_precondition_error(db, tid, claim=True, dispatch_owner=owner) is None
+        db.get(KanbanTicket, tid).workflow_status = "cancelled"
+
+    with session() as db:
+        with pytest.raises(ValueError):
+            authorize_direct_ticket_retry(db, tid, root_id, 9)
+        with pytest.raises(ValueError):
+            authorize_direct_ticket_retry(db, tid, root_id, 10, allow_interrupted_workflow=True)
+        with pytest.raises(ValueError):
+            authorize_direct_ticket_retry(db, tid, root_id + 99, 9, allow_interrupted_workflow=True)
+        run = db.get(AutoWorkflowRun, run_id)
+        run.run_data = json.dumps({**recovery, "waiting_kind": "step_review"})
+        with pytest.raises(ValueError):
+            authorize_direct_ticket_retry(db, tid, root_id, 9, allow_interrupted_workflow=True)
+        run.run_data = json.dumps(recovery)
+        assert authorize_direct_ticket_retry(db, tid, root_id, 9, allow_interrupted_workflow=True) == owner
+        turn = Chat(parent_id=root_id, input="Continue", params=json.dumps(
+            {"development_turn": {"retry_dispatch_owner": owner}}))
+        db.add(turn)
+        db.flush()
+        turn_id = turn.id
+        assert "marked cancelled" in ticket_execution_precondition_error(
+            db, tid, chat_id=root_id, turn_id=turn_id, dispatch_owner="session:99")
+        turn.input = f"Retry ticket #{tid}"
+
+    with session() as db:
+        assert ticket_execution_precondition_error(db, tid, chat_id=root_id, turn_id=turn_id) is None
+        assert ticket_execution_precondition_error(
+            db, tid, chat_id=root_id, turn_id=turn_id, claim=True, dispatch_owner="session:99") is None
+    with session() as db:
+        assert db.get(KanbanTicket, tid).workflow_status is None
+        assert db.get(ProjectExecutionSession, worker_id).status == "cancelled"
+        assert db.get(AutoWorkflowRun, run_id).status == "cancelled"
+        assert "already been dispatched" in ticket_execution_precondition_error(
+            db, tid, chat_id=root_id, turn_id=turn_id, dispatch_owner="session:100")
 
 
 @pytest.mark.parametrize("lane_name", ["Complete", "Deprecated", "Cancelled", "Archived"])
@@ -543,13 +616,14 @@ def test_ineligible_ticket_does_not_wait_for_or_record_approval(execution_store,
             db.flush()
             ticket.merged_into_ticket_id = canonical.id
             expected = f"Ticket #{tid} was merged into #{canonical.id}."
+        elif state == "cancelled_run":
+            ticket.workflow_status = "cancelled"
+            expected = "The previous execution is marked cancelled. Review its result before retrying."
         else:
             if state == "archived_board":
                 db.get(KanbanBoard, lane.board_id).archived = True
-            elif state == "closed_lane":
-                lane.name = "Complete"
             else:
-                ticket.workflow_status = "cancelled"
+                lane.name = "Complete"
             expected = "The ticket is closed, deprecated or archived."
         assert ticket_execution_precondition_error(db, tid) == expected
         assert ticket.context_notes == "{}"

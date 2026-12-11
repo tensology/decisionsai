@@ -118,6 +118,7 @@ def dispatch_work_item(
     dispatch_async: bool = False,
     save_prompt: bool = False,
     _session_provider=None,
+    _inbox_launch_ref: str = "",
 ) -> dict[str, Any]:
     """Prepare the durable thread, then and only then start its workflow run."""
     from distr.core.workflow.development_threads import (
@@ -130,6 +131,7 @@ def dispatch_work_item(
     from distr.core.planning.prerequisites import PlanPrerequisiteError, execution_ticket_id
     from distr.core.workflow.ticket_dispatch import implicit_queue_ticket_error, ticket_group_scope_error
     from distr.core.workflow.step_validator import WorkflowStartError
+    from distr.core.kanban.project_watchdog import WATCHDOG_SOURCE, watchdog_dispatch_error
 
     queue_metadata = run_metadata if isinstance(run_metadata, dict) else {}
     implicit_queue = source_type == "workflow_queue" and not queue_metadata.get("ticket_group_items")
@@ -147,10 +149,21 @@ def dispatch_work_item(
             return ticket_group_scope_error(ticket, workflow_id, group_scope, automatic=source_type == "workflow_queue")
         return None
 
+    def watchdog_error(db):
+        if source_type == WATCHDOG_SOURCE:
+            return watchdog_dispatch_error(
+                db, ticket_id=ticket_id, board_id=board_id, workflow_id=workflow_id, project_id=project_id,
+                scope=queue_metadata.get("watchdog_scope"),
+            )
+        return None
+
     try:
         if ticket_id is not None or chat_id is not None or queued:
             with (_session_provider or get_session)() as db:
                 ticket_id = execution_ticket_id(ticket_id, chat_id=chat_id, session=db)
+                error = watchdog_error(db)
+                if error:
+                    return {"success": False, "status": "blocked", "error": error}
                 if queued:
                     ticket = db.get(KanbanTicket, ticket_id) if ticket_id is not None else None
                     error = queue_scope_error(ticket)
@@ -272,7 +285,7 @@ def dispatch_work_item(
             if group_scope is not None and db.get_bind().dialect.name == "sqlite":
                 db.connection().exec_driver_sql("BEGIN IMMEDIATE")
             ticket = db.get(KanbanTicket, int(ticket_id), with_for_update=group_scope is not None)
-            error = queue_scope_error(ticket)
+            error = queue_scope_error(ticket) or watchdog_error(db)
             if error:
                 return {"status": "blocked", "error": error}
             if ticket is None:
@@ -376,6 +389,7 @@ def dispatch_work_item(
         event_queue=event_queue,
         dispatch_async=dispatch_async,
         **({"save_prompt": True} if save_prompt else {}),
+        **({"_inbox_launch_ref": _inbox_launch_ref} if _inbox_launch_ref else {}),
     )
     if not isinstance(result, dict):
         result = {"status": "running"}

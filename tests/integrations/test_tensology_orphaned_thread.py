@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import pytest
@@ -71,7 +72,6 @@ def test_relinked_ticket_resumes_sync_and_clears_orphan(state_sync, orphan):
 
 def test_ticket_claimed_on_a_reply_turn_resolves_to_its_thread(monkeypatch):
     """A ticket pointing at a reply turn (child chat) must route follow-ups to the root thread."""
-    from types import SimpleNamespace
     import distr.core.db as db_module
     import distr.core.kanban.proposal_tickets as pt
 
@@ -93,6 +93,68 @@ def test_ticket_claimed_on_a_reply_turn_resolves_to_its_thread(monkeypatch):
     assert tc._existing_tensology_thread({"id": 1179, "decisions_thread_id": "1509"}) == 1509
     monkeypatch.setattr(pt, "find_thread_for_tensology_ticket", lambda ticket: 1561)
     assert tc._existing_tensology_thread({"id": 1179}) == 1509
+
+
+@pytest.fixture
+def cross_project_claim(monkeypatch):
+    import distr.core.db as db_module
+    import distr.core.kanban.proposal_tickets as proposal_tickets
+
+    chats = {
+        42: SimpleNamespace(parent_id=None, project_id=10),
+        43: SimpleNamespace(parent_id=42, project_id=10),
+    }
+    session = MagicMock()
+    session.__enter__.return_value.get.side_effect = lambda model, key: chats.get(key)
+    monkeypatch.setattr(db_module, "get_session", lambda: session)
+    monkeypatch.setattr(proposal_tickets, "find_thread_for_tensology_ticket", lambda ticket: None)
+    return {
+        "id": 81,
+        "reference": "TEST-81",
+        "decisions_thread_id": "43",
+        "decisions_project_id": 2,
+        "execution_status": "development",
+    }
+
+
+def test_reply_claim_in_another_project_never_reaches_media_handling(monkeypatch, cross_project_claim):
+    client = MagicMock()
+    localize = MagicMock(side_effect=AssertionError("cannot handle media for another project"))
+    monkeypatch.setattr(tc, "_resolve_tensology_project", lambda ticket: {"id": 2})
+    monkeypatch.setattr(tc, "_localize_tensology_attachments", localize)
+
+    assert tc._process_tensology_ticket(client, cross_project_claim) is False
+
+    localize.assert_not_called()
+    client.patch.assert_not_called()
+    client.post.assert_not_called()
+
+
+def test_state_sync_never_uses_root_claim_in_another_project(state_sync, cross_project_claim):
+    client, sync = state_sync
+    tc._remember_tensology_tickets([{**cross_project_claim, "decisions_thread_id": "42"}])
+
+    assert tc.sync_tensology_execution_states(force=True) == 0
+
+    sync.assert_not_called()
+    client.patch.assert_not_called()
+
+
+def test_catch_up_preserves_a_claim_whose_thread_is_missing(monkeypatch, cross_project_claim):
+    client = MagicMock()
+    localize = MagicMock(side_effect=AssertionError("cannot handle media for a missing thread"))
+    create = MagicMock()
+    monkeypatch.setattr(tc, "_resolve_tensology_project", lambda ticket: {"id": 2})
+    monkeypatch.setattr(tc, "_localize_tensology_attachments", localize)
+    monkeypatch.setattr(tc, "_create_tensology_thread", create)
+    ticket = {**cross_project_claim, "decisions_thread_id": "44", "execution_status": "blocked"}
+
+    assert tc._process_tensology_ticket(client, ticket) is False
+
+    localize.assert_not_called()
+    create.assert_not_called()
+    client.patch.assert_not_called()
+    client.post.assert_not_called()
 
 
 @pytest.mark.parametrize('dead_id', [42, '42'])

@@ -22,6 +22,7 @@ def _ticket(thread_id=''):
 
 def test_media_incomplete_with_thread_sends_thread_id(monkeypatch):
     monkeypatch.setattr(tc, '_existing_tensology_thread', lambda ticket: 42)
+    monkeypatch.setattr(tc, '_tensology_thread_unavailable', lambda *_args, **_kwargs: False)
     client = MagicMock()
     assert tc._process_tensology_ticket(client, _ticket('42')) is False
     client.patch.assert_called_once()

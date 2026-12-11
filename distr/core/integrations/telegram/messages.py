@@ -95,6 +95,7 @@ class TelegramMessagesMixin:
             inner_data = dict(inner_data)
             inner_data["text"] = str(inner_data.get("callback_data"))
         msg_id = inner_data.get("message_id")
+        workflow_callback = is_callback and str(inner_data["callback_data"]).startswith("wf:")
 
         # Log raw message data for debugging (especially chat_id)
         chat_id_raw = inner_data.get("chat_id")
@@ -104,7 +105,7 @@ class TelegramMessagesMixin:
 
         # 0. A button tap (callback query id) is acted on once, even across a relay
         # replay or an app restart.
-        if is_callback and msg_id:
+        if is_callback and msg_id and not workflow_callback:
             from distr.core.integrations.telegram.seen_callbacks import claim_callback
 
             if not claim_callback(msg_id):
@@ -133,16 +134,19 @@ class TelegramMessagesMixin:
                                   (inner_data.get('from') or {}).get('id')], default=str)
         msg_hash = hashlib.md5(content_str.encode()).hexdigest()
 
-        if msg_hash in self._processed_message_hashes:
-            logger.debug(f"Skipping duplicate message hash: {msg_hash}")
-            return
-        self._processed_message_hashes.add(msg_hash)
-        hash_order = getattr(self, "_processed_message_hash_order", None)
-        if hash_order is not None:
-            hash_order.append(msg_hash)
-        if len(self._processed_message_hashes) > self._max_processed_cache_size:
-            oldest_hash = hash_order.popleft() if hash_order is not None and hash_order else next(iter(self._processed_message_hashes))
-            self._processed_message_hashes.discard(oldest_hash)
+        # The workflow resolver claims decisions atomically. Let a relay replay
+        # reach it when a previous attempt failed before starting the worker.
+        if not workflow_callback:
+            if msg_hash in self._processed_message_hashes:
+                logger.debug(f"Skipping duplicate message hash: {msg_hash}")
+                return
+            self._processed_message_hashes.add(msg_hash)
+            hash_order = getattr(self, "_processed_message_hash_order", None)
+            if hash_order is not None:
+                hash_order.append(msg_hash)
+            if len(self._processed_message_hashes) > self._max_processed_cache_size:
+                oldest_hash = hash_order.popleft() if hash_order is not None and hash_order else next(iter(self._processed_message_hashes))
+                self._processed_message_hashes.discard(oldest_hash)
 
         # 3. Update Chat ID knowledge and detect chat type
         chat_id = inner_data.get("chat_id")
@@ -555,6 +559,11 @@ class TelegramMessagesMixin:
                     background=True,
                 )
                 if workflow_reply:
+                    if workflow_reply.get("idempotent"):
+                        return
+                    if is_callback and workflow_reply.get("status_code") == 503:
+                        self.send_to_telegram(workflow_reply_message(workflow_reply))
+                        return
                     if is_callback:
                         from distr.core.initiative.outcome_flow import _reply_on_card
                         from distr.core.workflow import interactions
@@ -569,9 +578,9 @@ class TelegramMessagesMixin:
                                     "WHERE token=:token AND telegram_chat_id=:chat"
                                 ), {"token": token, "chat": str(chat_id)}).scalar()
                         reply = _reply_on_card(workflow_reply_message(workflow_reply), message_id=mid, chat_id=chat_id)
-                        if not reply.get("suppress") and not workflow_reply.get("idempotent"):
+                        if not reply.get("suppress"):
                             self.send_to_telegram(reply["text"])
-                    elif not workflow_reply.get("idempotent"):
+                    else:
                         self.send_to_telegram(workflow_reply_message(workflow_reply))
                     return
             except Exception as exc:

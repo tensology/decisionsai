@@ -134,6 +134,16 @@ def test_duplicate_terminal_events_share_run_and_session(transport, player1sport
     manager.edit_telegram_message.assert_not_called()
 
 
+def test_success_notice_keeps_verified_outcome():
+    text = records._telegram_summary("Checkout changes verified.", "success", title="Checkout")
+    assert text == "Checkout changes verified. Nothing needs you."
+
+
+@pytest.mark.parametrize("report", ["Checkout changes were not verified.", "No checkout changes were verified."])
+def test_success_notice_omits_unverified_outcome(report):
+    assert records._telegram_summary(report, "success", title="Checkout") == ""
+
+
 @pytest.fixture
 def failure_report():
     return "85% done. The database load failed because the production database could not be reached.\nTraceback (most recent call last):\n" + "raw log detail\n" * 713
@@ -203,9 +213,12 @@ def test_input_then_completion_keeps_alias_deduplication(transport, player1sport
     manager, drain, _ = transport
     records.record_run_update(run_id=701, execution_session_id=900, event_type="needs_input", status="waiting", summary=needs_input_report)
     drain()
+    assert records.has_run_notice(["run:701"])
+    assert not records.has_run_notice(["run:701"], kinds={"success", "failure"})
     for ids in [{"execution_session_id": 900}, {"run_id": 701}, {"execution_session_id": 900}]:
         records.record_run_update(**ids, event_type="thread_response", status="completed", summary=player1sport_report)
         drain()
+    assert records.has_run_notice(["run:701"], kinds={"success", "failure"})
     # One request, one outcome, even when the source switches identity.
     assert manager.send_to_telegram.call_count + manager.edit_telegram_message.call_count == 2
 

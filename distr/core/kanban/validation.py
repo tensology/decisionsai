@@ -1043,6 +1043,13 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
     lane = str(lane or "").strip().lower()
     if lane not in _QA_NAMES | _COMPLETE_NAMES:
         return
+    from .released_evidence import read_verified_release
+
+    scope = {"board_id": board_id, "project_id": project_id}
+    if read_verified_release(ticket, **scope) or (
+        lane in _QA_NAMES and read_verified_release(ticket, **scope, target="qa")
+    ):
+        return
     result = inspect_ticket_validation(ticket_id, board_id=board_id, project_id=project_id)
     if result is None:
         from distr.core.intent_scope import requests_read_only_run

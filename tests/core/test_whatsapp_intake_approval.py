@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+import pytest
 from sqlalchemy import create_engine, text
 
 from distr.core.kanban import whatsapp_intake_approval as wi
@@ -13,10 +14,13 @@ from distr.core.work_intake import WorkIntake, WorkIntakeAction, OrchestratorInt
 
 
 def _iso(monkeypatch, tmp_path):
+    from distr.core.db.kanban import KanbanTicket
+
     monkeypatch.setenv("DECISIONS_DB_DIR", str(tmp_path))
     engine = create_engine(f"sqlite:///{tmp_path / 'wa_intake.db'}")
     monkeypatch.setattr(wi, "engine", engine)
     wi.ensure_tables()
+    KanbanTicket.__table__.create(engine)
     return engine
 
 
@@ -39,6 +43,181 @@ def test_approval_prompt_asks_to_snapshot_and_run_as_a_thread():
     assert "execute it end to end" not in prompt.lower()
     assert "compact this batch into one ticket" not in prompt.lower()
     assert "**Yes**" in prompt and "**No**" in prompt and "**Add**" in prompt
+
+
+def test_repeat_approval_reports_retained_ticket_after_merge(monkeypatch, tmp_path):
+    engine = _iso(monkeypatch, tmp_path)
+    monkeypatch.setattr(wi, "_linked_scope_error", lambda _payload: "")
+    monkeypatch.setattr(wi, "_mark_batch_snapshot", Mock())
+    decision = SimpleNamespace(ticket_id=42, workflow_run_id=None, status="ticket_created",
+                               diagnostics={"development_chat_id": 820})
+    ingest = Mock(return_value=decision)
+    monkeypatch.setattr("distr.core.work_intake.get_work_intake_service", lambda: SimpleNamespace(ingest=ingest))
+    pending = wi.stage_whatsapp_intake(
+        intake_payload={"source": "whatsapp", "user_text": "Check the existing packing record"},
+        classified_action="run_workflow", draft_text="Check the existing packing record",
+    )
+    callback = f"wi:{pending['token']}:yes"
+    initial = wi.handle_telegram_reply(callback, chat_id=11)
+    assert initial["action"] == "ready" and initial["workflow_run_id"] is None
+
+    with engine.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO kanban_tickets (id, lane_id, title, merged_into_ticket_id, source_chat_id)
+            VALUES (42, 1, 'Original', 43, 820), (43, 1, 'Next', 44, 821),
+                   (44, 1, 'Retained', NULL, 822)
+        """))
+    repeated = wi.handle_telegram_reply(callback, chat_id=11)
+    assert repeated["ticket_id"] == 44 and repeated["development_chat_id"] == 822
+    assert "ticket #44" in repeated["text"] and repeated["idempotent"] is True
+    assert wi._row(pending["token"])["ticket_id"] == 42
+    assert "Execution is awaiting confirmation" in initial["text"]
+    assert "time tracking starts" not in initial["text"]
+    ingest.assert_called_once()
+
+
+def test_linked_whatsapp_approval_reuses_a_trimmed_batch(monkeypatch, tmp_path):
+    _iso(monkeypatch, tmp_path)
+
+    def stage(ids, *, board_id=7, transcript=None):
+        return wi.stage_whatsapp_intake(
+            intake_payload={
+                "source": "whatsapp",
+                "source_thread_id": "example@g.us",
+                "requested_outcome": "Run the linked batch",
+                "metadata": {
+                    "linked_intake_authorized": True,
+                    "linked_board_id": board_id,
+                    "linked_project_id": 9,
+                    "message_ids": ids,
+                },
+            },
+            classified_action="run_workflow",
+            draft_text=transcript or "\n".join(f"Client: message {value}" for value in ids),
+            source_fingerprint="whatsapp:" + ",".join(map(str, ids)),
+        )
+
+    original = stage([44, 46, 47, 49])
+    trimmed = stage([46, 47, 49])
+    assert trimmed["deduplicated"] is True
+    assert trimmed["token"] == original["token"]
+    assert trimmed["draft_text"] == original["draft_text"]
+
+    assert stage([46, 47, 49, 50])["deduplicated"] is False
+    assert stage([47, 49], board_id=8)["deduplicated"] is False
+    assert stage([46, 49])["deduplicated"] is False
+    assert stage([49], transcript="Client: changed message")["deduplicated"] is False
+
+
+@pytest.mark.parametrize(("first_is_trimmed", "added_note"), [(False, ""), (True, ""), (False, "Extra context")])
+def test_overlapping_issued_whatsapp_cards_can_only_start_one_run(monkeypatch, tmp_path, first_is_trimmed, added_note):
+    _iso(monkeypatch, tmp_path)
+    monkeypatch.setattr(wi, "_linked_scope_error", lambda payload: "")
+    monkeypatch.setattr(wi, "_mark_batch_snapshot", Mock())
+
+    def stage(ids):
+        return wi.stage_whatsapp_intake(
+            intake_payload={
+                "source": "whatsapp",
+                "source_thread_id": "example@g.us",
+                "requested_outcome": "Run the linked batch",
+                "metadata": {
+                    "linked_intake_authorized": True,
+                    "linked_board_id": 7,
+                    "linked_project_id": 9,
+                    "message_ids": ids,
+                },
+            },
+            classified_action="run_workflow",
+            draft_text="\n".join(f"Client: message {value}" for value in ids),
+            source_fingerprint="whatsapp:" + ",".join(map(str, ids)),
+        )["token"]
+
+    trimmed, full = stage([46, 49]), stage([44, 46, 49])
+    first, second = (trimmed, full) if first_is_trimmed else (full, trimmed)
+    assert first != second
+    if added_note:
+        wi._fold_add(second, added_note, chat_id=11)
+    interleaved_result = []
+
+    def ingest(intake, *, execute):
+        if not interleaved_result:
+            interleaved_result.append(None)
+            interleaved_result[0] = wi.handle_telegram_reply(f"wi:{second}:yes", chat_id=11)
+        return SimpleNamespace(
+            ticket_id=42, workflow_run_id=62, status="workflow_started",
+            diagnostics={"development_chat_id": 82},
+        )
+
+    run = Mock(side_effect=ingest)
+    monkeypatch.setattr("distr.core.work_intake.get_work_intake_service", lambda: SimpleNamespace(ingest=run))
+    result = wi.handle_telegram_reply(f"wi:{first}:yes", chat_id=11)
+    replay = wi.handle_telegram_reply(f"wi:{second}:yes", chat_id=11)
+    assert result["action"] == "ready"
+    assert interleaved_result[0]["action"] == "ready_failed"
+    assert replay["ticket_id"] == 42
+    assert run.call_count == 1
+    if first_is_trimmed or added_note:
+        assert "earlier context" in replay["text"]
+        assert wi._row(second)["status"] == "pending"
+        if added_note:
+            assert json.loads(wi._row(second)["added_instructions"]) == [added_note]
+    else:
+        assert replay["action"] == "already_handled"
+        assert wi._row(second)["status"] == "superseded"
+
+
+def test_approval_at_capacity_keeps_ticket_without_claiming_a_run(monkeypatch, tmp_path):
+    from distr.core.initiative import outcome_flow
+
+    _iso(monkeypatch, tmp_path)
+    monkeypatch.setattr(wi, "_linked_scope_error", lambda payload: "")
+    monkeypatch.setattr(wi, "_mark_batch_snapshot", Mock())
+    staged = wi.stage_whatsapp_intake(
+        intake_payload={"source": "whatsapp", "user_text": "Run the fixture"},
+        classified_action="run_workflow",
+        draft_text="Run the fixture",
+    )
+    token = staged["token"]
+    run = Mock(return_value=SimpleNamespace(
+        ticket_id=42, workflow_run_id=None, status="execution_blocked",
+        diagnostics={"reason_code": "ticket_capacity", "development_chat_id": 82},
+    ))
+    monkeypatch.setattr("distr.core.work_intake.get_work_intake_service", lambda: SimpleNamespace(ingest=run))
+    result = wi.handle_telegram_reply(f"wi:{token}:yes", chat_id=11)
+    assert result["ticket_id"] == 42 and result["workflow_run_id"] is None
+    assert "Three tickets are active" in result["text"]
+    assert wi._row(token)["error"] == "ticket_capacity"
+    save_flow = Mock()
+    monkeypatch.setattr(outcome_flow, "save_flow", save_flow)
+    reply = outcome_flow.humanize_intake_result(result)
+    assert "Three tickets are active" in reply["text"]
+    assert "started it" not in reply["text"]
+    assert save_flow.call_args.kwargs["status"] == "blocked"
+    assert wi.handle_telegram_reply(f"wi:{token}:yes", chat_id=11)["ticket_id"] == 42
+    run.assert_called_once()
+
+
+def test_automatic_intake_reports_a_capacity_hold(monkeypatch):
+    from distr.core.initiative import outcome_flow
+
+    paused = {"action": "ready", "reason_code": "ticket_capacity", "ticket_id": 42,
+              "development_chat_id": 82, "text": "Three tickets are active. Ticket #42 is saved."}
+    monkeypatch.setattr(wi, "_execute_ready", Mock(return_value=paused))
+    monkeypatch.setattr(outcome_flow, "announce_own_start", Mock())
+    monkeypatch.setattr(outcome_flow, "audit", Mock())
+    save_flow = Mock()
+    notify_owner = Mock()
+    monkeypatch.setattr(outcome_flow, "save_flow", save_flow)
+    monkeypatch.setattr(outcome_flow, "notify_owner", notify_owner)
+    ctx = {"client": "Fixture client", "source": "whatsapp", "source_label": "WhatsApp"}
+
+    assert outcome_flow._own_accept("fixture-token", ctx, {}) == paused
+
+    assert save_flow.call_args.kwargs["status"] == "blocked"
+    assert save_flow.call_args.kwargs["run_id"] is None
+    notify_owner.assert_called_once_with(paused["text"], {}, kind="own_blocked",
+                                        source="whatsapp", client="Fixture client")
 
 
 def test_wa_classify_stages_tg_yes_no_add_then_ready_creates_ticket(monkeypatch, tmp_path):

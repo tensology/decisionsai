@@ -139,6 +139,66 @@ def format_approval_prompt(
     return "\n".join(lines)
 
 
+def _matching_whatsapp_batch(conn, payload, action, fingerprint, draft, *, claim_id=None):
+    metadata = payload.get("metadata") or {}
+    if (
+        action != "run_workflow"
+        or payload.get("source") != "whatsapp"
+        or not metadata.get("linked_intake_authorized")
+        or not draft
+    ):
+        return None
+
+    message_ids = metadata.get("message_ids") or []
+    if not message_ids or not all(type(value) is int and value > 0 for value in message_ids):
+        return None
+    suffix = ",".join(map(str, message_ids))
+    if fingerprint != f"whatsapp:{suffix}":
+        return None
+
+    candidates = conn.execute(text("""
+        SELECT * FROM whatsapp_intake_approvals
+        WHERE (source_fingerprint LIKE :ending OR source_fingerprint = :single)
+          AND classified_action = 'run_workflow'
+          AND (
+              (:claim_id IS NULL AND status IN ('pending', 'awaiting_add', 'creating', 'created'))
+              OR (id <> :claim_id AND status IN ('creating', 'created'))
+          )
+        ORDER BY (status = 'created') DESC, id DESC
+    """), {
+        "ending": f"whatsapp:%,{message_ids[-1]}",
+        "single": f"whatsapp:{message_ids[-1]}",
+        "claim_id": claim_id,
+    }).mappings()
+    for candidate in candidates:
+        prior_ids = candidate["source_fingerprint"].removeprefix("whatsapp:")
+        prior_draft = candidate["draft_text"]
+        covered = prior_ids.endswith("," + suffix) and prior_draft.endswith("\n" + draft)
+        if claim_id is not None:
+            covered = covered or (prior_ids == suffix and prior_draft == draft) or (
+                suffix.endswith("," + prior_ids) and draft.endswith("\n" + prior_draft)
+            )
+        if not covered:
+            continue
+        try:
+            earlier = json.loads(candidate["intake_json"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(earlier, dict):
+            continue
+        earlier_meta = earlier.get("metadata") or {}
+        if (
+            earlier.get("source") == "whatsapp"
+            and earlier.get("source_thread_id") == payload.get("source_thread_id")
+            and earlier.get("requested_outcome") == payload.get("requested_outcome")
+            and earlier_meta.get("linked_intake_authorized")
+            and earlier_meta.get("linked_board_id") == metadata.get("linked_board_id")
+            and earlier_meta.get("linked_project_id") == metadata.get("linked_project_id")
+        ):
+            return candidate
+    return None
+
+
 def stage_whatsapp_intake(
     *,
     intake_payload: dict[str, Any],
@@ -155,12 +215,17 @@ def stage_whatsapp_intake(
     fingerprint = str(source_fingerprint or "").strip()
     with engine.begin() as conn:
         if fingerprint:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
             existing = conn.execute(text("""
                 SELECT * FROM whatsapp_intake_approvals
                 WHERE source_fingerprint=:fingerprint
                   AND status IN ('pending', 'awaiting_add', 'creating', 'created')
                 ORDER BY id DESC LIMIT 1
             """), {"fingerprint": fingerprint}).mappings().first()
+            if existing is None:
+                existing = _matching_whatsapp_batch(
+                    conn, intake_payload, classified_action, fingerprint, draft,
+                )
             if existing:
                 row = dict(existing)
                 extras = _parse_added(row)
@@ -544,19 +609,63 @@ def _mark_awaiting_add(token: str, *, chat_id: int | str | None) -> dict[str, An
     }
 
 
+def _receipt_reference(conn, row):
+    receipt = {key: row.get(key) for key in ("ticket_id", "workflow_run_id", "development_chat_id")}
+    original_id = current_id = receipt["ticket_id"]
+    seen = set()
+    while current_id and current_id not in seen:
+        seen.add(current_id)
+        ticket = conn.execute(text("""
+            SELECT merged_into_ticket_id, source_chat_id FROM kanban_tickets WHERE id=:id
+        """), {"id": current_id}).mappings().first()
+        if ticket is None:
+            break
+        target = ticket["merged_into_ticket_id"]
+        if not target:
+            if current_id != original_id:
+                receipt.update(ticket_id=current_id, development_chat_id=ticket["source_chat_id"])
+            break
+        current_id = target
+    reference = f"ticket #{receipt['ticket_id']}" if receipt["ticket_id"] else f"workflow run #{receipt['workflow_run_id']}"
+    return receipt, reference
+
+
+def _reply_for_existing_whatsapp_batch(conn, row, existing, *, now):
+    result = {"handled": True, "token": row["token"], "action": "ready_failed"}
+    if existing["status"] == "creating":
+        return {**result, "text": "I’m already starting this WhatsApp request from another approval.",
+                "reply_markup": intake_markup(row["token"])}
+    receipt, reference = _receipt_reference(conn, existing)
+    draft = row["draft_text"]
+    cover = existing["draft_text"]
+    has_earlier_context = cover != draft and not cover.endswith("\n" + draft)
+    extra = set(_parse_added(row)) - set(_parse_added(existing))
+    if has_earlier_context or extra:
+        return {**result, **receipt,
+                "text": f"This request is already linked to {reference}. Review the earlier context or added notes on that work before proceeding."}
+    conn.execute(text("""
+        UPDATE whatsapp_intake_approvals
+        SET status='superseded', ticket_id=:ticket_id, workflow_run_id=:workflow_run_id,
+            development_chat_id=:development_chat_id, updated_at=:now, error=NULL
+        WHERE token=:token AND status IN ('pending', 'awaiting_add')
+    """), {**receipt, "token": row["token"], "now": now})
+    return {**result, **receipt, "action": "already_handled", "idempotent": True,
+            "text": f"This WhatsApp request is already linked to {reference}."}
+
+
 def _execute_ready(token: str, *, chat_id: int | str | None) -> dict[str, Any]:
     """Readiness signal: create ticket, Development thread, start time via WorkIntake."""
     row = _row(token)
     if not row:
         return {"handled": True, "text": "That WhatsApp intake approval no longer exists."}
     if row["status"] not in {"pending", "awaiting_add"}:
-        if row.get("ticket_id"):
+        if row.get("ticket_id") or row.get("workflow_run_id"):
+            with engine.connect() as conn:
+                receipt, reference = _receipt_reference(conn, row)
             return {
                 "handled": True,
-                "text": f"Already created ticket #{row['ticket_id']}.",
-                "ticket_id": row["ticket_id"],
-                "workflow_run_id": row.get("workflow_run_id"),
-                "development_chat_id": row.get("development_chat_id"),
+                "text": f"This WhatsApp request is already linked to {reference}.",
+                **receipt,
                 "action": "already_handled",
                 "idempotent": True,
             }
@@ -583,6 +692,20 @@ def _execute_ready(token: str, *, chat_id: int | str | None) -> dict[str, Any]:
 
     now = time.time()
     with engine.begin() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        pending = conn.execute(text("""
+            SELECT * FROM whatsapp_intake_approvals
+            WHERE token=:token AND status IN ('pending', 'awaiting_add')
+        """), {"token": token}).mappings().first()
+        if pending is None:
+            return {"handled": True, "text": "That WhatsApp intake was already handled."}
+        row = dict(pending)
+        matching = _matching_whatsapp_batch(
+            conn, payload, row["classified_action"], row["source_fingerprint"], row["draft_text"],
+            claim_id=row["id"],
+        )
+        if matching:
+            return _reply_for_existing_whatsapp_batch(conn, row, matching, now=now)
         claimed = conn.execute(text("""
             UPDATE whatsapp_intake_approvals
             SET status='creating', telegram_chat_id=COALESCE(:chat, telegram_chat_id),
@@ -654,16 +777,21 @@ def _execute_ready(token: str, *, chat_id: int | str | None) -> dict[str, Any]:
             except Exception:
                 logger.debug("Could not resolve Development chat for intake readiness", exc_info=True)
 
+        capacity_blocked = (
+            decision.status == "execution_blocked"
+            and decision.diagnostics.get("reason_code") == "ticket_capacity"
+        )
         with engine.begin() as conn:
             conn.execute(text("""
                 UPDATE whatsapp_intake_approvals
                 SET status='created', ticket_id=:ticket_id, workflow_run_id=:run_id,
-                    development_chat_id=:dev, updated_at=:now, error=NULL
+                    development_chat_id=:dev, updated_at=:now, error=:error
                 WHERE token=:token
             """), {
                 "ticket_id": int(ticket_id) if ticket_id is not None else None,
                 "run_id": int(run_id) if run_id is not None else None,
                 "dev": int(dev_chat) if dev_chat is not None else None,
+                "error": "ticket_capacity" if capacity_blocked else None,
                 "now": time.time(),
                 "token": token,
             })
@@ -672,15 +800,19 @@ def _execute_ready(token: str, *, chat_id: int | str | None) -> dict[str, Any]:
             bits.append(f"workflow run #{run_id}")
         if dev_chat:
             bits.append(f"Development thread #{dev_chat}")
-        bits.append("time tracking starts with the Development thread.")
+        if capacity_blocked:
+            bits.append("Three tickets are active on this board. Start the saved ticket in Decisions when a slot opens")
+        elif row.get("classified_action") == "run_workflow" and not run_id and decision.status != "completed":
+            bits.append("Execution is awaiting confirmation")
         return {
             "handled": True,
-            "text": ". ".join(bits),
+            "text": ". ".join(bits) + ".",
             "action": "ready",
             "token": token,
             "ticket_id": ticket_id,
             "workflow_run_id": run_id,
             "development_chat_id": dev_chat,
+            **({"reason_code": "ticket_capacity"} if capacity_blocked else {}),
             "decision": decision.to_dict() if hasattr(decision, "to_dict") else None,
         }
     except Exception as exc:

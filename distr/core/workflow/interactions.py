@@ -270,6 +270,17 @@ def create_workflow_interaction(
                 if _scope_matches(conn,dict(existing)):
                     return dict(existing)
                 conn.execute(text("UPDATE workflow_interactions SET status='expired' WHERE id=:id AND status='pending'"),{'id':existing['id']})
+            previous = conn.execute(text("""
+                SELECT * FROM workflow_interactions
+                WHERE status='expired' AND run_id=:run_id
+                  AND COALESCE(step_id, -1)=COALESCE(:step_id, -1) AND kind=:kind
+                ORDER BY id DESC LIMIT 1
+            """), {"run_id": int(run_id), "step_id": step_id, "kind": normalized_kind}).mappings().first()
+            bound_recipient = recipient
+            if previous and previous["telegram_chat_id"] is not None and _scope_matches(conn, dict(previous)):
+                bound_recipient = _recipient_id(previous["telegram_chat_id"])
+                if recipient is not None and recipient != bound_recipient:
+                    raise ValueError(TELEGRAM_CHECKPOINT_RECIPIENT_CHANGED)
             token = secrets.token_urlsafe(12)
             conn.execute(text("""
                 INSERT INTO workflow_interactions(
@@ -283,7 +294,7 @@ def create_workflow_interaction(
                 "token": token, "workflow_id": int(workflow_id), "run_id": int(run_id),
                 "step_id": step_id, "kind": normalized_kind,
                 "actions": json.dumps(current_actions), "scope":json.dumps(scope,sort_keys=True),
-                "chat_id": str(recipient) if recipient is not None else None,
+                "chat_id": str(bound_recipient) if bound_recipient is not None else None,
                 "created_at": now, "expires_at": now + max(60, int(ttl_s)),
             })
         return {
@@ -302,7 +313,7 @@ def reissue_workflow_interaction(
     *,
     workflow_id: int | None = None,
 ) -> dict[str, Any]:
-    """Re-send a waiting prompt while preserving its original checkpoint token."""
+    """Re-send a waiting prompt for the account bound to its current checkpoint."""
     from distr.core.incoming.telegram_updates import _recipient_id
     from distr.core.kanban.ticket_workflow_engagement import (
         _telegram_manager_from_app,
@@ -330,24 +341,30 @@ def reissue_workflow_interaction(
             run_data = {}
         waiting_kind = str(run_data.get("waiting_kind") or "feedback").strip() or "feedback"
         prompt = str(run_data.get("waiting_prompt") or "").strip()
-        pending = conn.execute(
+        if waiting_kind in {"run_briefing", "step_review"}:
+            prompt = str(run_data.get(f"{waiting_kind}_text") or "").strip() or prompt
+        previous = conn.execute(
             text(
                 "SELECT * FROM workflow_interactions "
-                "WHERE run_id=:run_id AND status='pending' AND expires_at>:now "
+                "WHERE run_id=:run_id AND status IN ('pending','expired','resolving','unconfirmed') "
+                "AND COALESCE(step_id,-1)=COALESCE(:step_id,-1) AND kind=:kind "
                 "ORDER BY id DESC LIMIT 1"
             ),
-            {"run_id": int(run_id), "now": time.time()},
+            {"run_id": int(run_id), "step_id": run["current_step_id"], "kind": waiting_kind},
         ).mappings().first()
-        if pending and not _scope_matches(conn, dict(pending)):
-            pending = None
+        if previous and not _scope_matches(conn, dict(previous)):
+            previous = None
     if not prompt:
         return {"error": "Waiting workflow has no question to reissue", "status_code": 409}
 
-    if pending and pending["telegram_chat_id"] is not None:
+    if previous and previous["status"] in {"resolving", "unconfirmed"}:
+        return {"error": "The previous checkpoint decision is still unresolved.", "status_code": 409}
+    if previous and previous["telegram_chat_id"] is not None:
         recipient = _recipient_id(getattr(_telegram_manager_from_app(), "telegram_user_id", None))
-        if recipient is not None and recipient != _recipient_id(pending["telegram_chat_id"]):
+        if recipient is not None and recipient != _recipient_id(previous["telegram_chat_id"]):
             return {"error": TELEGRAM_CHECKPOINT_RECIPIENT_CHANGED, "status_code": 409}
 
+    pending = previous if previous and previous["status"] == "pending" and previous["expires_at"] > time.time() else None
     notify_ticket_workflow_progress(
         run_id=int(run_id),
         step_id=int(run["current_step_id"]) if run.get("current_step_id") is not None else None,
@@ -362,11 +379,19 @@ def reissue_workflow_interaction(
         audible=False,
         allow_voice=waiting_kind not in {"provider_preflight", "worker_needs_input"},
     )
+    if pending is None:
+        pending = next(
+            (item for item in pending_interactions(run_id=int(run_id), include_decisions=True)
+             if item["kind"] == waiting_kind and item["status"] == "pending"),
+            None,
+        )
+        if pending is None:
+            return {"error": "No replacement workflow checkpoint was created. Review the current run.", "status_code": 409}
     return {
         "success": True,
         "run_id": int(run_id),
         "workflow_id": int(run["workflow_id"]),
-        "interaction_id": int(pending["id"]) if pending else None,
+        "interaction_id": int(pending["id"]),
         "waiting_kind": waiting_kind,
         "prompt": prompt,
         "reissued": True,

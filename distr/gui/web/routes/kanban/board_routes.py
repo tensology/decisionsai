@@ -534,19 +534,32 @@ def register_board_routes(router: APIRouter) -> None:
             from distr.core.db.workflow import AutoWorkflowRun
 
             ticket_ids = [ticket.id for lane in board.lanes for ticket in lane.tickets]
+            waiting_approvals = set()
             interrupted_runs = set()
             if ticket_ids:
-                latest = s.query(func.max(AutoWorkflowRun.id)).filter(
+                latest = s.query(func.max(AutoWorkflowRun.id)).join(
+                    KanbanTicket, KanbanTicket.id == AutoWorkflowRun.ticket_id,
+                ).filter(
                     AutoWorkflowRun.ticket_id.in_(ticket_ids),
+                    or_(KanbanTicket.created_date.is_(None), AutoWorkflowRun.started_at >= KanbanTicket.created_date),
                 ).group_by(AutoWorkflowRun.ticket_id)
                 payload = AutoWorkflowRun.run_data
                 valid_data = func.iif(func.json_valid(payload), payload, "{}")
-                interrupted_runs = {ticket_id for (ticket_id,) in s.query(AutoWorkflowRun.ticket_id).filter(
+                waiting_runs = s.query(
+                    AutoWorkflowRun.ticket_id,
+                    func.json_extract(valid_data, "$.waiting_kind"),
+                    func.json_extract(valid_data, "$.incomplete_report.state"),
+                ).filter(
                     AutoWorkflowRun.id.in_(latest), AutoWorkflowRun.status == "waiting",
                     or_(AutoWorkflowRun.board_id == board_id, AutoWorkflowRun.board_id.is_(None)),
-                    func.json_extract(valid_data, "$.waiting_kind") == "restart_recovery",
-                    func.json_extract(valid_data, "$.incomplete_report.state") == "interrupted",
-                )}
+                ).all()
+                waiting_approvals = {
+                    ticket_id for ticket_id, kind, _ in waiting_runs if kind in {"run_briefing", "step_review"}
+                }
+                interrupted_runs = {
+                    ticket_id for ticket_id, kind, state in waiting_runs
+                    if kind == "restart_recovery" and state == "interrupted"
+                }
             for lane in board.lanes:
                 tickets = []
                 for t in lane.tickets:
@@ -567,7 +580,8 @@ def register_board_routes(router: APIRouter) -> None:
                         "workflow_queue_position": t.workflow_queue_position or 0,
                         "linked_project_id": t.linked_project_id,
                         **_project_context_payload(linked_project, "linked"),
-                        "workflow_status": t.workflow_status,
+                        # Keep the stored queue marker for the worker-start transition.
+                        "workflow_status": "waiting" if t.id in waiting_approvals else t.workflow_status,
                         "workflow_interrupted": t.id in interrupted_runs,
                         "linked_snippet_id": t.linked_snippet_id,
                         "linked_action_id": t.linked_action_id,

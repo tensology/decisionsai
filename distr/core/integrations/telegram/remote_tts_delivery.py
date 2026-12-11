@@ -178,7 +178,10 @@ def resolve_remote_delivery_context(
         or payload.get("external_request_id")
         or ""
     ).strip()
-    explicit_remote_reply = bool(requested_id and payload.get("origin_surface") == "remote")
+    from_remote = payload.get("origin_surface") == "remote"
+    if from_remote and not requested_id and not proactive:
+        return None
+    explicit_remote_reply = bool(requested_id and from_remote)
     now = time.time()
     pending_queue = []
     eligible = []
@@ -274,6 +277,7 @@ def deliver_remote_tts(
     cleanup_files: Callable[..., None],
     send_text_first: bool = True,
     open_pcm_stream: Callable[[str], Any] | None = None,
+    include_audio: bool = True,
 ) -> bool:
     """Send remote text immediately, then stream the audio.
 
@@ -304,13 +308,14 @@ def deliver_remote_tts(
 
     display_text = display_progress(spoken) if proactive else clean
 
-    try:
-        from distr.core.agent.services.tts.outbound_voice import resolve_outbound_voice_settings
+    voice_provider_id = voice_id = ""
+    if include_audio:
+        try:
+            from distr.core.agent.services.tts.outbound_voice import resolve_outbound_voice_settings
 
-        voice_provider_id, voice_id, _voice_label = resolve_outbound_voice_settings()
-    except Exception:
-        voice_provider_id = ""
-        voice_id = ""
+            voice_provider_id, voice_id, _voice_label = resolve_outbound_voice_settings()
+        except Exception:
+            logger.debug("[REMOTE TTS] Could not resolve voice settings", exc_info=True)
 
     def response_data(*, audio_streamed: bool, audio_pending: bool, audio_mime_type: str | None = None) -> dict:
         payload = {
@@ -360,6 +365,15 @@ def deliver_remote_tts(
                 "[REMOTE TTS] Failed pressing Enter after remote agent turn: request_id=%s",
                 request_id,
             )
+
+    if not include_audio:
+        if is_cancelled():
+            return True
+        return manager._send_websocket_message({
+            "type": "remote_agent_response",
+            "request_id": request_id,
+            "data": response_data(audio_streamed=False, audio_pending=False),
+        }) is not False
 
     if send_text_first and not is_cancelled():
         text_sent = manager._send_websocket_message(

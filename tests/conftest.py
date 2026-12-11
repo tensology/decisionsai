@@ -44,6 +44,20 @@ if not ((3, 12, 8) <= tuple(sys.version_info[:3]) < (3, 13, 0)):
         returncode=4,
     )
 
+# Changing the environment and wrapping sqlite3.connect cannot retarget an
+# engine or pooled connection that application code already initialized.
+_preloaded_storage = sorted(
+    name for name in sys.modules
+    if name == "distr.core.paths" or name == "distr.core.db" or name.startswith("distr.core.db.")
+)
+if _preloaded_storage:
+    pytest.exit(
+        "DecisionsAI storage was imported before test isolation. "
+        "Start pytest in a fresh process before importing application storage. "
+        f"Preloaded modules: {', '.join(_preloaded_storage)}",
+        returncode=4,
+    )
+
 class _LiveStorageGuard:
     """Audit before Python file/SQLite access, including already-imported aliases."""
 

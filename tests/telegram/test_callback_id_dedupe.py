@@ -10,6 +10,7 @@ from .test_telegram_delivery_stability import DummyTelegramMessages
 
 
 def _tap(manager, callback_id, data="legacy:stop"):
+    manager.telegram_user_id = 123
     manager._handle_telegram_message({"data": {
         "message_id": callback_id, "chat_id": 123, "from": {"id": 123}, "callback_data": data}})
 

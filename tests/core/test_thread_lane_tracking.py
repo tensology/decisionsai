@@ -305,8 +305,17 @@ def test_project_cli_session_does_not_start_canonical_timer_before_worker(db, mo
     assert _lane_of(session, ticket) == "Backlog"
 
 
-@pytest.mark.parametrize("model_override", [None, "fixture-model"])
-def test_direct_cli_rejects_unavailable_route_before_dispatch(db, monkeypatch, model_override):
+@pytest.mark.parametrize(("request_options", "expected_status", "expected_detail"), [
+    ({}, 409, "fixture-provider/fixture-model"),
+    ({"model": "fixture-model"}, 409, "fixture-provider/fixture-model"),
+    ({"model_provider": "ollama", "model": "ornith:9b"}, 409, "ollama/ornith:9b"),
+    ({"model_provider": "ollama"}, 422, "exact model"),
+    ({"model_provider": "ollama", "model": "auto"}, 422, "exact model"),
+    ({"backend_id": "codex", "model_provider": "ollama", "model": "ornith:9b"}, 422, "Pi"),
+])
+def test_direct_cli_rejects_invalid_or_unavailable_route_before_dispatch(
+    db, monkeypatch, request_options, expected_status, expected_detail,
+):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
@@ -349,21 +358,128 @@ def test_direct_cli_rejects_unavailable_route_before_dispatch(db, monkeypatch, m
     app.include_router(kanban.create_routes())
     with TestClient(app) as client:
         response = client.post(f"/tickets/tickets/{ticket.id}/send-to-cli", json={
-            "instruction": "Fixture", "model": model_override,
+            "instruction": "Fixture", **request_options,
         })
 
-    assert response.status_code == 409, response.text
+    assert response.status_code == expected_status, response.text
     assert worker_calls == []
-    assert response.json()["status"] == "blocked"
-    assert "fixture-provider/fixture-model" in response.json()["detail"]
+    assert expected_detail in response.json()["detail"]
     with provider() as check:
         assert check.query(AutoWorkflowRun).count() == 0
         assert check.query(ProjectExecutionSession).count() == 0
     assert _lane_of(session, ticket) == "Backlog"
 
 
-@pytest.mark.parametrize("requested_model,expected_model", [(None, "auto"), ("gpt-5.4", "gpt-5.4")])
-def test_direct_cli_backend_override_does_not_inherit_unrelated_model(db, monkeypatch, requested_model, expected_model):
+@pytest.mark.parametrize(("lane_name", "workflow_status", "archived", "detail"), [
+    ("Backlog", "completed", False, "The previous execution is marked completed. Review its result before retrying."),
+    ("Backlog", "failed", False, "The previous execution is marked failed. Review its result before retrying."),
+    ("Backlog", "cancelled", False, "The previous execution is marked cancelled. Review its result before retrying."),
+    ("Complete", "completed", False, "The ticket is closed, deprecated or archived."),
+    ("Backlog", None, True, "The ticket is closed, deprecated or archived."),
+])
+def test_direct_cli_explains_dispatch_blocker_without_moving_ticket(db, monkeypatch, lane_name, workflow_status, archived, detail):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from distr.core.db.projects import Project
+    from distr.core.db.workflow import AutoWorkflowRun
+    from distr.gui.web.routes import kanban
+
+    session, provider, _published = db
+    session.add(Project(id=7, name="Pizza House", folder_location="/tmp"))
+    board, lanes = _board(session)
+    board.archived = archived
+    _, ticket = _thread(session, lanes[lane_name], workflow_status=workflow_status)
+    monkeypatch.setattr(kanban, "get_session", provider)
+    monkeypatch.setattr("distr.core.planning.prerequisites.require_plan_prerequisites", lambda *_args, **_: None)
+    monkeypatch.setattr("distr.core.orchestrator_routing.resolve_execution_route",
+                        lambda **_: pytest.fail("Closed tickets must stop before route selection."))
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.start_ticket_run_time",
+                        lambda _: pytest.fail("Closed tickets must not start a timer."))
+
+    app = FastAPI()
+    app.include_router(kanban.create_routes())
+    with TestClient(app) as client:
+        response = client.post(f"/tickets/tickets/{ticket.id}/send-to-cli", json={"instruction": "Fixture"})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == detail
+    assert _lane_of(session, ticket) == lane_name
+    with provider() as check:
+        assert check.query(AutoWorkflowRun).count() == 0
+        assert check.query(KanbanTicketLaneHistory).count() == 0
+
+
+def test_direct_cli_rejects_a_fourth_ticket_before_reserving_a_run(db, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from distr.core.db.projects import Project
+    from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
+    from distr.core.project_cli_backends.base import BackendTaskResult
+    from distr.gui.web.routes import kanban
+
+    session, provider, _published = db
+    session.add(Project(id=7, name="Pizza House", folder_location="/tmp"))
+    board, lanes = _board(session)
+    _, requested = _thread(session, lanes["Backlog"])
+    workflow = AutoWorkflow(name="Existing workload")
+    session.add(workflow)
+    session.flush()
+    for status in ("running", "waiting", "running"):
+        _, active = _thread(session, lanes["In Progress"])
+        session.add(AutoWorkflowRun(
+            workflow_id=workflow.id, ticket_id=active.id, board_id=board.id,
+            status=status, started_at=utc_now_naive(),
+        ))
+    session.commit()
+
+    monkeypatch.setattr(kanban, "get_session", provider)
+    monkeypatch.setattr("distr.core.planning.prerequisites.require_plan_prerequisites", lambda *_args, **_: None)
+    monkeypatch.setattr("distr.core.orchestrator_routing.resolve_execution_route", lambda **_: SimpleNamespace(
+        to_route_dict=lambda: {"backend": "pi"},
+    ))
+    launches = []
+
+    async def inspect_worker(*args, **kwargs):
+        launches.append("worker")
+        return BackendTaskResult(False, "pi", "fixture", error="Unexpected launch.")
+
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.ensure_ticket_work_thread",
+                        lambda _: launches.append("thread"))
+    monkeypatch.setattr("distr.core.kanban.ticket_work_thread.start_ticket_run_time",
+                        lambda _: launches.append("timer"))
+    monkeypatch.setattr("distr.core.project_cli_backends.registry.run_project_task", inspect_worker)
+
+    app = FastAPI()
+    app.include_router(kanban.create_routes())
+    with TestClient(app) as client:
+        response = client.post(f"/tickets/tickets/{requested.id}/send-to-cli", json={"instruction": "Fixture"})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["reason_code"] == "ticket_capacity"
+    assert not launches
+    with provider() as check:
+        assert check.query(AutoWorkflowRun).count() == 3
+        assert check.query(AutoWorkflow).count() == 1
+        assert check.query(KanbanTicketLaneHistory).filter_by(ticket_id=requested.id).count() == 0
+        assert check.get(KanbanTicket, requested.id).lane_id == lanes["Backlog"].id
+
+
+@pytest.mark.parametrize("request_options,expected_backend,expected_provider,expected_model,instruction,read_only", [
+    ({"backend_id": "codex"}, "codex", "openai", "auto",
+     "Implement the ticket. Keep production read-only.", False),
+    ({"backend_id": "codex", "model": "gpt-5.4"}, "codex", "openai", "gpt-5.4",
+     "Run the named tests in read-only mode. Do not edit files.", True),
+    ({"model_provider": " Ollama ", "model": "ornith:9b"}, "pi", "ollama", "ornith:9b",
+     "Run the named tests in read-only mode. Do not edit files.", True),
+    ({}, "pi", "openrouter", "vendor/pi-model", "Implement the ticket.", False),
+])
+def test_direct_cli_preserves_requested_execution_route(
+    db, monkeypatch, request_options, expected_backend, expected_provider, expected_model, instruction, read_only,
+):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
@@ -386,26 +502,34 @@ def test_direct_cli_backend_override_does_not_inherit_unrelated_model(db, monkey
     monkeypatch.setattr("distr.core.orchestrator_routing.resolve_execution_route", lambda **_: SimpleNamespace(
         to_route_dict=lambda: {"backend": "pi", "model_provider": "openrouter", "model": "vendor/pi-model"},
     ))
-    monkeypatch.setattr("distr.core.orchestrator_routing.saved_project_execution_blocker", lambda *_: "")
+    checked_routes = []
+
+    def check_route(provider, model):
+        checked_routes.append((provider, model))
+        return ""
+
+    monkeypatch.setattr("distr.core.orchestrator_routing.saved_project_execution_blocker", check_route)
     worker_args = []
 
     async def inspect_worker(*_args, **kwargs):
         worker_args.append(kwargs)
-        return BackendTaskResult(True, "codex", "fixture", waits_for_human=True)
+        return BackendTaskResult(True, expected_backend, "fixture", waits_for_human=True)
 
     monkeypatch.setattr("distr.core.project_cli_backends.registry.run_project_task", inspect_worker)
     app = FastAPI()
     app.include_router(kanban.create_routes())
     with TestClient(app) as client:
         response = client.post(f"/tickets/tickets/{ticket.id}/send-to-cli", json={
-            "instruction": "Fixture", "backend_id": "codex", "model": requested_model,
+            "instruction": instruction, **request_options,
         })
 
     assert response.status_code == 200, response.text
     sent, = worker_args
-    assert sent["backend_id_override"] == "codex"
+    assert checked_routes == [(expected_provider, expected_model)]
+    assert sent["backend_id_override"] == expected_backend
     assert sent["model_override"] == expected_model
-    assert sent["adapter_options"]["model_provider"] == "openai"
+    assert sent["adapter_options"]["model_provider"] == expected_provider
+    assert sent["adapter_options"].get("read_only_expected", False) is read_only
 
 
 @pytest.mark.parametrize("outcome", ["failed", "needs_approval", "handoff", "exception", "exception_after_start", "packet_conflict"])

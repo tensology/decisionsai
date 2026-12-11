@@ -99,7 +99,7 @@ from .mcp_and_env import (
     _preferred_model_error,
     _toml_str,
     _version_for,
-    _with_internal_token,
+    _workflow_callback_env,
 )
 from .pi_helpers import (
     _CALLBACK_BLOCKER_RE,
@@ -1014,11 +1014,7 @@ class CursorBackend(OneShotCliBackend):
 
     def _task_subprocess_env(self, task: ProjectTask) -> dict[str, str]:
         env = super()._task_subprocess_env(task)
-        if task.workflow_id and task.run_id:
-            env["DECISIONS_CALLBACK_URL"] = _with_internal_token(
-                f"{_decisions_api_base()}/api/workflows/{int(task.workflow_id)}/runs/"
-                f"{int(task.run_id)}/codex-events"
-            )
+        env.update(_workflow_callback_env(task))
         return env
 
     def setup_status(self) -> BackendStatus:
@@ -1526,11 +1522,7 @@ class CodexBackend(OneShotCliBackend):
 
     def _task_subprocess_env(self, task: ProjectTask) -> dict[str, str]:
         env = super()._task_subprocess_env(task)
-        if task.workflow_id and task.run_id:
-            env["DECISIONS_CALLBACK_URL"] = _with_internal_token(
-                f"{_decisions_api_base()}/api/workflows/{int(task.workflow_id)}/runs/"
-                f"{int(task.run_id)}/codex-events"
-            )
+        env.update(_workflow_callback_env(task))
         return env
 
     def _result_output(self, output: str) -> str:

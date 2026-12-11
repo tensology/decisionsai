@@ -404,6 +404,8 @@ def _handle_client_issue_action(key: str, flow: dict[str, Any], action: str, sta
 
     if status in {"started", "starting", "dismissed"}:
         return reply("Already started." if status != "dismissed" else "Set aside. Nothing was sent.")
+    if status == "ticket_created":
+        return reply(f"Ticket #{flow.get('ticket_id')} is already on the board. Check its run status there.")
     if action == "cancel":
         save_flow(key, expected_status=status, status="dismissed")
         audit("client_issue_dismissed", message_id=flow.get("message_id"), status="dismissed")
@@ -420,12 +422,22 @@ def _handle_client_issue_action(key: str, flow: dict[str, Any], action: str, sta
         logger.warning("client issue fix could not start", exc_info=True)
         save_flow(key, expected_status="starting", status=status)
         return reply("I couldn't open the ticket just now. The card is still here, tap Start the fix to try again.")
-    started = bool(result.get("ticket_id"))
-    save_flow(key, expected_status="starting", status="started" if started else status, ticket_id=result.get("ticket_id"))
-    audit("client_issue_started", message_id=flow.get("message_id"), ticket_id=result.get("ticket_id"),
-          status="started" if started else "needs_info")
+    ticket_id = result.get("ticket_id")
+    started = result.get("status") != "failed" and bool(
+        result.get("run_id") or result.get("development_chat_id")
+    )
+    saved_status = "started" if started else "ticket_created" if ticket_id else status
+    save_flow(key, expected_status="starting", status=saved_status, ticket_id=ticket_id)
     if started:
+        audit("client_issue_started", message_id=flow.get("message_id"), ticket_id=ticket_id,
+              run_id=result.get("run_id"), chat_id=result.get("development_chat_id"), status="started")
         return reply("On it. I've opened a ticket and started on the fix. Nothing has gone to the client.")
+    if ticket_id:
+        audit("client_issue_ticket_created", message_id=flow.get("message_id"), ticket_id=ticket_id,
+              status=result.get("status"))
+        return reply(f"Ticket #{ticket_id} is on the board. I couldn't confirm that the work started. "
+                     "Nothing has gone to the client.")
+    audit("client_issue_start_needs_info", message_id=flow.get("message_id"), status=result.get("status"))
     ask = humanize(result.get("response_text") or "", max_len=300)
     return reply(ask or "I need to know which project this belongs to before I can start.")
 

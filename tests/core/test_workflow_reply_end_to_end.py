@@ -355,6 +355,7 @@ def test_previous_send_only_confirms_the_exact_managed_review(store, monkeypatch
 @pytest.mark.parametrize('lost_provider_ack', [False, True])
 def test_real_closing_path_survives_delayed_review_and_app_boot_without_send_replay(store, monkeypatch, lost_provider_ack):
     from distr.core import chat_turns
+    from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
     monkeypatch.setattr(chat_turns, 'get_session', store)
     monkeypatch.setattr(dispatcher, 'get_session', store)
     monkeypatch.setattr(routes, '_require_token', lambda request: None)
@@ -389,6 +390,9 @@ def test_real_closing_path_survives_delayed_review_and_app_boot_without_send_rep
         run = db.get(AutoWorkflowRun, context['run_id'])
         data = json.loads(run.run_data)
         assert data['development_turn_id'] == context['turn_id']
+        # The worker's launch is held above, so record its normal admission
+        # before simulating a completed run and a later move into QA.
+        assert move_ticket_to_delivery_lane(db, ticket, 'In Progress')
         run.status = 'completed'
         data['terminal_receipt'] = {'status': 'completed'}
         run.run_data = json.dumps(data)
@@ -415,10 +419,10 @@ def test_real_closing_path_survives_delayed_review_and_app_boot_without_send_rep
             assert event.chat_id == context['chat_id'] and event.turn_id == context['turn_id']
             assert metadata['approval_request']['details']['body'] == body
             assert metadata['approval_request']['details']['delivery']['resolved_target']['to'] == ['support@example.com']
+            assert metadata['approval_request']['details']['delivery']['resolved_target']['cc'] == []
             # Crash between the durable Chat event and storing its back-link.
             request.event_id = None
             # Workflow has already ended and a new turn is active when the user returns.
-            from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
             assert move_ticket_to_delivery_lane(db, ticket, 'QA')
             db.get(Chat, context['chat_id']).params = '{}'
             db.commit()
@@ -440,7 +444,8 @@ def test_real_closing_path_survives_delayed_review_and_app_boot_without_send_rep
             message = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(payload['raw']))
             assert payload['threadId'] == 'original-thread'
             assert message.get_content().strip() == body
-            assert message['To'] == 'support@example.com' and message['Cc'] == 'reviewer@example.com'
+            assert message['To'] == 'support@example.com'
+            assert message['Cc'] is None
         repeated = dispatcher._deliver_run_reply(ticket, packet,
             **{**context, 'turn_id': None})
         assert repeated.get('approval_request_id') == rid

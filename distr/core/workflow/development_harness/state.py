@@ -722,11 +722,12 @@ def development_execution_state(chat_id: int) -> dict[str, Any]:
                         }
                 if run.status == "waiting" and run.completed_at is None:
                     from distr.core.chat_turns import redact_text
+                    from distr.core.workflow.run_briefing import saved_review_prompt
 
                     approval = run_data.get("pending_route_approval")
                     approval = approval if isinstance(approval, dict) else {}
                     model = approval.get("name") or approval.get("model")
-                    question = run_data.get("waiting_prompt")
+                    question = run_data.get("waiting_prompt") or saved_review_prompt(run_data)
                     if run_data.get('waiting_kind') == 'restart_recovery':
                         from distr.core.workflow.dispatcher import restart_owner_block_reason
 

@@ -1,7 +1,11 @@
 import contextlib
 import json
+import subprocess
+import sys
 from datetime import datetime, timezone
 
+import psutil
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -12,6 +16,7 @@ from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun, AutoWorkflowSt
 from distr.core.workflow import service
 from distr.core.workflow import development_harness, dispatcher
 from distr.core.project_cli_backends import registry
+from distr.core.project_cli_backends.registry import process_registry
 
 
 @contextlib.contextmanager
@@ -142,6 +147,48 @@ def test_development_process_cancellation_is_scoped_to_chat():
     assert first.terminated is True
     assert second.terminated is False
     registry._ONE_SHOT_PROCESSES.clear()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Exercises separate POSIX sessions")
+def test_shutdown_stops_registered_worker_and_detached_child_only(monkeypatch):
+    monkeypatch.setattr(registry, "_ONE_SHOT_PROCESSES", {})
+    monkeypatch.setattr(process_registry, "_ONE_SHOT_STOPPING", False)
+    worker_code = (
+        "import subprocess, sys; "
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], "
+        "start_new_session=True); print(child.pid, flush=True); child.wait()"
+    )
+    with subprocess.Popen([sys.executable, "-c", worker_code], stdout=subprocess.PIPE, text=True,
+                          start_new_session=True) as worker:
+        child = psutil.Process(int(worker.stdout.readline()))
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as unrelated:
+            try:
+                registry._register_oneshot_process(4, "pi", worker, execution_id=263, execution_kind="workflow")
+                process_registry.stop_oneshot_workers_on_shutdown()
+                worker.wait(timeout=5)
+                child.wait(timeout=5)
+                assert unrelated.poll() is None
+                assert not registry._ONE_SHOT_PROCESSES
+            finally:
+                if unrelated.poll() is None:
+                    unrelated.kill()
+                if worker.poll() is None:
+                    worker.kill()
+                with contextlib.suppress(psutil.NoSuchProcess):
+                    child.kill()
+
+
+def test_shutdown_rejects_worker_registered_after_cleanup(monkeypatch):
+    monkeypatch.setattr(registry, "_ONE_SHOT_PROCESSES", {})
+    monkeypatch.setattr(process_registry, "_ONE_SHOT_STOPPING", False)
+    stopped = []
+    monkeypatch.setattr(process_registry, "_stop_owned_worker_tree", stopped.append)
+    process_registry.stop_oneshot_workers_on_shutdown()
+    process = _FakeProcess()
+    with pytest.raises(RuntimeError, match="shutting down"):
+        registry._register_oneshot_process(4, "pi", process)
+    assert stopped == [process]
+    assert not registry._ONE_SHOT_PROCESSES
 
 
 def test_active_execution_projection_deduplicates_workflow_owned_chat(tmp_path, monkeypatch):

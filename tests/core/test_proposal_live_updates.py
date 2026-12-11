@@ -61,6 +61,87 @@ def test_non_telegram_ticket_stays_quiet(store, monkeypatch):
     send.assert_not_called()
 
 
+def test_ticket_workflow_report_is_recovered_only_for_the_original_owner(store, monkeypatch):
+    from distr.core.db.kanban import KanbanLane, KanbanTicket
+    from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun
+    from tests.core.test_reply_delivery import _ticket
+
+    factory, cid = store
+    ticket_id = _ticket(factory, title="Verify ticket", linked_project_id=9)
+    with factory() as db:
+        workflow = AutoWorkflow(name="Verify ticket")
+        db.add(workflow)
+        db.flush()
+        db.get(Chat, cid).project_id = 9
+        board_id = db.get(KanbanLane, db.get(KanbanTicket, ticket_id).lane_id).board_id
+        run = AutoWorkflowRun(
+            workflow_id=workflow.id, chat_id=cid, board_id=board_id, ticket_id=ticket_id, status="waiting",
+            run_data=json.dumps({"source_type": "ticket_send_to_workflow", "board_id": board_id,
+                                 "ticket_id": ticket_id, "project_id": "9"}),
+        )
+        db.add(run)
+        db.commit()
+        run_id = run.id
+    monkeypatch.setattr(updates, "_configured_recipient", lambda: 42)
+    monkeypatch.setattr(updates, "_manager", lambda: None)
+
+    assert not updates.queue_ticket_workflow_report(run_id, "Still waiting.")
+    with factory() as db:
+        db.get(AutoWorkflowRun, run_id).status = "completed"
+        db.get(Chat, cid).project_id = 10
+        db.commit()
+    assert not updates.queue_ticket_workflow_report(run_id, "Wrong project.")
+    with factory() as db:
+        db.get(Chat, cid).project_id = 9
+        run = db.get(AutoWorkflowRun, run_id)
+        scope = json.loads(run.run_data)
+        updates.retain_ticket_workflow_report(run, scope, "Verification passed. Sample record verified.")
+        run.run_data = json.dumps(scope)
+        db.commit()
+
+    # Restart after saving completion but before preparing any Telegram send.
+    monkeypatch.setattr(updates, "_PROCESS", "restarted-workflow-report")
+    monkeypatch.setattr(updates, "_configured_recipient", lambda: 61)
+    updates.flush_retained_workflow_reports()
+    with factory() as db:
+        assert updates._KEY not in json.loads(db.get(Chat, cid).params)
+    monkeypatch.setattr(updates, "_configured_recipient", lambda: 42)
+    updates.flush_retained_workflow_reports()
+    updates.flush_retained_workflow_reports()
+    assert updates.queue_ticket_workflow_report(run_id, "Duplicate result.")
+    with factory() as db:
+        saved = json.loads(db.get(Chat, cid).params)[updates._KEY]
+        scope = json.loads(db.get(AutoWorkflowRun, run_id).run_data)
+        assert scope['terminal_telegram_report']['state'] == 'queued'
+        assert saved["recipient_id"] == 42
+        assert "Sample record verified." in saved["pending"]["text"]
+        assert not saved.get("backlog")
+
+    send = Mock(return_value=True)
+    manager = SimpleNamespace(telegram_user_id=61, send_to_telegram=send)
+    monkeypatch.setattr(updates, "_manager", lambda: manager)
+    updates.flush_execution_updates()
+    send.assert_not_called()
+
+    manager.telegram_user_id = 42
+    updates.flush_execution_updates()
+    updates.flush_execution_updates()
+    send.assert_called_once()
+    assert "Sample record verified." in send.call_args.args[0]
+    token = send.call_args.kwargs["interaction_token"]
+    assert updates.mark_delivery_attempt(token)
+    assert updates.record_delivery(token, telegram_message_id=123, telegram_chat_id=61)
+    with factory() as db:
+        held = json.loads(db.get(Chat, cid).params)[updates._KEY]
+        assert held["pending"]["awaiting"]["state"] == "unconfirmed"
+        assert held["pending"]["offset"] == 0
+    assert updates.record_delivery(token, telegram_message_id=123, telegram_chat_id=42)
+    with factory() as db:
+        saved = json.loads(db.get(Chat, cid).params)[updates._KEY]
+        assert saved["sent"] == f"workflow-report-{run_id}:done"
+        assert saved["pending"] is None
+
+
 def test_only_ack_advances_chunk_and_duplicate_ack_is_ignored(store, monkeypatch):
     factory, cid = store
     send = Mock(return_value=True)

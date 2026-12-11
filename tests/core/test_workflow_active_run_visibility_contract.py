@@ -6,12 +6,15 @@ import json
 import time
 from datetime import timedelta
 
-from distr.core.db import get_session
+import pytest
+
+from distr.core.db import Chat, get_session
 from distr.core.db.kanban import ProjectExecutionEvent, ProjectExecutionSession
-from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun, AutoWorkflowStep
-from distr.core.workflow.service import get_active_run, get_active_runs
-from distr.core.workflow.router import StepRouter
 from distr.core.db.time import utc_now_naive
+from distr.core.db.workflow import AutoWorkflow, AutoWorkflowRun, AutoWorkflowStep
+from distr.core.workflow.development_harness import development_execution_state
+from distr.core.workflow.router import StepRouter
+from distr.core.workflow.service import get_active_run, get_active_runs
 
 
 def _seed_active_loop_run() -> tuple[int, int]:
@@ -99,6 +102,37 @@ def test_active_run_payload_exposes_the_exact_waiting_question():
 
     assert active is not None
     assert active["waiting_prompt"] == question
+
+
+@pytest.mark.parametrize("waiting_kind", ["run_briefing", "step_review"])
+def test_saved_workflow_prompt_is_visible_without_a_checkpoint_row(waiting_kind):
+    workflow_id, run_id = _seed_active_loop_run()
+    briefing = "Verify the queue limit before starting the first step."
+    with get_session() as session:
+        stored = session.get(AutoWorkflowRun, run_id)
+        chat = Chat(title="Saved briefing", params=json.dumps({"development": {"source_type": "prompt"}}))
+        session.add(chat)
+        session.flush()
+        chat_id = chat.id
+        stored.chat_id = chat_id
+        data = json.loads(stored.run_data)
+        data.update({"waiting_kind": waiting_kind, f"{waiting_kind}_text": briefing})
+        stored.run_data = json.dumps(data)
+        stored.status = "waiting"
+        session.commit()
+
+    assert get_active_run(workflow_id)["waiting_prompt"] == briefing
+    assert get_active_runs(workflow_id=workflow_id)[0]["waiting_prompt"] == briefing
+    assert development_execution_state(chat_id)["waiting_prompt"] == briefing
+
+    with get_session() as session:
+        stored = session.get(AutoWorkflowRun, run_id)
+        assert stored.status == "waiting"
+        stored.status = "running"
+        session.commit()
+
+    assert get_active_run(workflow_id)["waiting_prompt"] == ""
+    assert not development_execution_state(chat_id).get("waiting_prompt")
 
 
 def test_active_runs_list_payload_exposes_same_developer_visibility_contract():

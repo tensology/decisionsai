@@ -274,6 +274,60 @@ def queue_execution_update(ticket, chat_id, execution, status):
                             _recipient_id(metadata.get("approval_telegram_chat_id")))
 
 
+def retain_ticket_workflow_report(run, scope, summary):
+    """Save the pending notice in the same transaction as the terminal run."""
+    if (scope.get('source_type') != 'ticket_send_to_workflow'
+            or not run.chat_id or not run.ticket_id or not run.board_id
+            or run.status not in {'completed', 'failed', 'cancelled'}
+            or scope.get('terminal_telegram_report') is not None):
+        return
+    owner = _configured_recipient()
+    if owner is None:
+        return
+    outcome = 'success' if run.status == 'completed' else 'failure'
+    fallback = {'completed': 'The workflow completed.', 'failed': 'The workflow failed.',
+                'cancelled': 'The workflow was cancelled.'}
+    plain = f'Ticket #{run.ticket_id}. {fallback[run.status]}'
+    message = ''
+    try:
+        from distr.core.chat_turns import redact_text
+        from distr.core.secret_redaction import redact_stop_report
+        from distr.core.telegram_run_record import _telegram_summary
+
+        title = str(scope.get('ticket_title') or f'Ticket {run.ticket_id}')
+        safe_summary = redact_text(redact_stop_report(str(summary or '')), limit=20000)
+        message = _telegram_summary(safe_summary, outcome, title=title)
+    except Exception:
+        logger.debug('Could not summarize terminal Telegram report for run %s', run.id, exc_info=True)
+    scope['terminal_telegram_report'] = {
+        'recipient_id': owner, 'status': run.status, 'state': 'pending',
+        'text': message or plain,
+    }
+
+
+def queue_ticket_workflow_report(run_id, message='', *, retained_only=False):
+    """Retain a terminal ticket workflow report for the paired private recipient."""
+    owner = _configured_recipient()
+    if not isinstance(message, str):
+        return False
+    return _queue_execution_update(None, f"workflow-report-{run_id}", None, message, owner,
+                                   workflow_run_id=run_id, retained_only=retained_only) is True
+
+
+def flush_retained_workflow_reports():
+    """Recover a run that stopped after saving its outcome but before enqueue."""
+    from distr.core.db.workflow import AutoWorkflowRun
+
+    valid_data = case((func.json_valid(AutoWorkflowRun.run_data) == 1, AutoWorkflowRun.run_data), else_='{}')
+    with get_session() as db:
+        ids = [run_id for (run_id,) in db.query(AutoWorkflowRun.id).filter(
+            AutoWorkflowRun.status.in_(('completed', 'failed', 'cancelled')),
+            func.json_extract(valid_data, '$.terminal_telegram_report.state') == 'pending',
+        ).order_by(AutoWorkflowRun.id).all()]
+    for run_id in ids:
+        queue_ticket_workflow_report(run_id, retained_only=True)
+
+
 def _execution_header(ticket):
     """Project, reference and title, e.g. 'Merrypak PROJ-175-152: Fix missing CAPTCHA'."""
     project = str(ticket.get("project_name") or "Project").strip()
@@ -349,20 +403,60 @@ def public_proposal_update_status(params):
     return {'state': state, 'message': _PUBLIC_STATUS[state]}
 
 
-def _queue_execution_update(chat_id, job, status, message, approved_owner, *, local_approval=None):
-    manager = _manager()
-    configured_owner = None if approved_owner else (
-        _recipient_id(getattr(manager, 'telegram_user_id', None)) or _configured_recipient())
+def _queue_execution_update(chat_id, job, status, message, approved_owner, *, local_approval=None,
+                            workflow_run_id=None, retained_only=False):
+    configured_owner = None
+    if not approved_owner and workflow_run_id is None:
+        configured_owner = _recipient_id(getattr(_manager(), 'telegram_user_id', None)) or _configured_recipient()
     with _lock, get_session() as db:
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        saved_report = None
+        if workflow_run_id is not None:
+            from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+            from distr.core.db.workflow import AutoWorkflowRun
+
+            run = db.get(AutoWorkflowRun, workflow_run_id)
+            if (run is None or not run.ticket_id or not run.board_id or not run.chat_id
+                    or run.status not in {'completed', 'failed', 'cancelled'}):
+                return False
+            scope = _chat_params(run.run_data)
+            saved_report = scope.get('terminal_telegram_report')
+            if saved_report is not None:
+                if (not isinstance(saved_report, dict) or saved_report.get('state') != 'pending'
+                        or saved_report.get('status') != run.status or approved_owner is None
+                        or saved_report.get('recipient_id') != approved_owner
+                        or not isinstance(saved_report.get('text'), str) or not saved_report['text'].strip()):
+                    return True  # Keep the original binding and avoid legacy fallback delivery.
+                message = saved_report['text']
+            elif retained_only or approved_owner is None or not message.strip():
+                return False
+            if (scope.get('source_type') != 'ticket_send_to_workflow'
+                    or scope.get('ticket_id') != run.ticket_id or scope.get('board_id') != run.board_id
+                    or not scope.get('project_id')):
+                return saved_report is not None
+            ticket = db.get(KanbanTicket, run.ticket_id)
+            lane = db.get(KanbanLane, ticket.lane_id) if ticket else None
+            board = db.get(KanbanBoard, run.board_id)
+            if (lane is None or board is None or lane.board_id != board.id
+                    or str(ticket.linked_project_id or board.default_project_id) != str(scope['project_id'])):
+                return saved_report is not None
+            chat_id = run.chat_id
+            status = 'done' if run.status == 'completed' else 'failed'
         chat = db.get(Chat, int(chat_id))
         if chat is None:
             return
         params = _chat_params(chat.params)
         handoff = params.get("incoming_proposal_handoff")
         saved_approval = handoff.get("telegram_approval") if isinstance(handoff, dict) else None
+        if workflow_run_id is not None and (chat.parent_id is not None or str(chat.project_id) != str(scope['project_id'])):
+            return saved_report is not None
         if local_approval is None and saved_approval is not None:
-            return
+            if saved_report is not None:
+                saved_report['state'] = 'proposal_delivery'
+                saved_report.pop('text', None)
+                run.run_data = json.dumps(scope)
+                db.commit()
+            return workflow_run_id is not None  # The existing approval owns this thread's delivery.
         previous_index = None
         if local_approval is not None:
             if (not isinstance(saved_approval, dict) or chat.project_id != local_approval.get("project_id")
@@ -381,7 +475,7 @@ def _queue_execution_update(chat_id, job, status, message, approved_owner, *, lo
         receipt = params.get(_KEY, {})
         if not valid_delivery_receipt(receipt):
             logger.warning('Thread %s has invalid Telegram delivery state; reconcile it before sending.', chat_id)
-            return
+            return workflow_run_id is not None
         changed = _promote_pending(receipt)
         pending = receipt.get('pending') or {}
         backlog = receipt.get('backlog') or []
@@ -391,7 +485,7 @@ def _queue_execution_update(chat_id, job, status, message, approved_owner, *, lo
             receipt['recipient_id'] = owner
             changed = True
         conflict = approved_owner is not None and receipt.get('recipient_id') != approved_owner
-        if conflict:
+        if conflict and workflow_run_id is None:
             for delivery in retained:
                 if delivery.get('delivery_error') != _APPROVAL_RECIPIENT_CONFLICT:
                     delivery['delivery_error'] = _APPROVAL_RECIPIENT_CONFLICT
@@ -407,9 +501,13 @@ def _queue_execution_update(chat_id, job, status, message, approved_owner, *, lo
             saved_handoff = handoff
         terminal_keys = {job + ':done', job + ':failed'}
         if key in known_keys or (status not in {'done', 'failed'} and known_keys & terminal_keys):
-            if changed or saved_handoff is not None:
+            if saved_report is not None:
+                saved_report['state'] = 'queued'
+                saved_report.pop('text', None)
+                run.run_data = json.dumps(scope)
+            if changed or saved_handoff is not None or saved_report is not None:
                 _write_receipt(db, chat_id, receipt, handoff=saved_handoff)
-            return  # A delayed intermediate stage cannot undo the final result.
+            return True  # A delayed intermediate stage cannot undo the final result.
         update = {"key": key, "text": message, "offset": 0}
         if conflict:
             update['delivery_error'] = _APPROVAL_RECIPIENT_CONFLICT
@@ -429,8 +527,14 @@ def _queue_execution_update(chat_id, job, status, message, approved_owner, *, lo
             receipt['backlog'] = backlog
         else:
             receipt["pending"] = update
+        if saved_report is not None:
+            saved_report['state'] = 'queued'
+            saved_report.pop('text', None)
+            run.run_data = json.dumps(scope)
         _write_receipt(db, chat_id, receipt, handoff=saved_handoff)
-    flush_execution_updates()
+    if workflow_run_id is None:
+        flush_execution_updates()
+    return True
 
 
 def flush_execution_updates():
@@ -733,7 +837,8 @@ def record_delivery(token, *, telegram_message_id=None, telegram_chat_id=None, e
             receipt.update(sent=pending['key'], pending=None)
             _promote_pending(receipt)
     changed = _change_delivery(token, finish)
-    if changed and confirmed and reply_context_payload is not None:
+    if (changed and confirmed and reply_context_payload is not None
+            and not reply_context_payload['delivery_key'].startswith('workflow-report-')):
         try:
             from distr.core.human_engagement import record_remote_reply_context
 

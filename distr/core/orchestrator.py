@@ -19,6 +19,8 @@ import shutil
 import uuid
 from typing import Any
 
+import psutil
+
 from distr.core.db import Base, engine, get_session
 from distr.core.db.orchestrator import (
     OrchestratorCorrectionAttempt,
@@ -725,12 +727,31 @@ def list_project_runtime_sessions(
             query = query.filter(ProjectRuntimeSession.project_id == int(project_id))
         if active_only:
             query = query.filter(ProjectRuntimeSession.status == "running")
-        rows = (
-            query.order_by(ProjectRuntimeSession.last_seen_at.desc(), ProjectRuntimeSession.id.desc())
-            .limit(max(1, min(int(limit or 50), 200)))
-            .all()
-        )
-        return [serialize_project_runtime_session(row) for row in rows]
+        query = query.order_by(ProjectRuntimeSession.last_seen_at.desc(), ProjectRuntimeSession.id.desc())
+        page_size = max(1, min(int(limit or 50), 200))
+        if not active_only:
+            return [serialize_project_runtime_session(row) for row in query.limit(page_size)]
+
+        entries = []
+        for row in query.yield_per(page_size):
+            entry = serialize_project_runtime_session(row)
+            if entry["status"] == "running":
+                entries.append(entry)
+                if len(entries) == page_size:
+                    break
+        return entries
+
+
+def _project_runtime_status(row: ProjectRuntimeSession) -> str:
+    status = row.status or ""
+    if status == "running" and row.owner == "decisions_project_runtime" and row.pid and row.pid > 0:
+        try:
+            if not psutil.pid_exists(row.pid):
+                return "dead"
+        except (OSError, psutil.AccessDenied):
+            # An unreadable process does not establish that the terminal has stopped.
+            pass
+    return status
 
 
 def serialize_project_runtime_session(row: ProjectRuntimeSession) -> dict[str, Any]:
@@ -743,7 +764,7 @@ def serialize_project_runtime_session(row: ProjectRuntimeSession) -> dict[str, A
         "cwd": row.cwd or "",
         "purpose": row.purpose or "",
         "owner": row.owner or "",
-        "status": row.status or "",
+        "status": _project_runtime_status(row),
         "urls": _json_loads(row.urls) or [],
         "last_buffer_preview": row.last_buffer_preview or "",
         "safe_restart_policy": row.safe_restart_policy or "",

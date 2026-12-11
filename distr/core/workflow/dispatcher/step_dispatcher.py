@@ -112,18 +112,21 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
         if paused is not None:
             return paused
         from distr.core.planning.prerequisites import PlanPrerequisiteError, require_plan_prerequisites
+        from distr.core.kanban.project_watchdog import WATCHDOG_SOURCE, watchdog_scope_error
         approved_step = None
         definition_changed = False
         queued_run = False
+        watchdog_run = False
+        run_scope = {}
         with _d().get_session() as db:
             current_run = db.get(AutoWorkflowRun, int(run_id))
             if current_run is not None and current_run.status in {'running', 'waiting'}:
-                run_scope = {}
                 try:
                     run_scope = json.loads(current_run.run_data or '{}')
                     if not isinstance(run_scope, dict):
                         raise ValueError('Invalid run context')
                     queued_run = run_scope.get("source_type") == "workflow_queue"
+                    watchdog_run = run_scope.get("source_type") == WATCHDOG_SOURCE
                     revision = run_scope.get("approved_workflow_revision")
                     approved = revision or run_scope.get("source_type") == "proactive_workflow_draft"
                     if approved:
@@ -324,6 +327,42 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
         try:
             if approved_step is not None:
                 step_data = {**step_data, "_approved_workflow_revision": revision}
+            launch_lane_id = run_scope.get("ticket_launch_lane_id")
+            if watchdog_run or launch_lane_id is not None:
+                from distr.core.kanban.canonical_launch import has_canonical_contract
+                from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
+                from distr.core.db.kanban import KanbanTicket
+
+                with _d().get_session() as db:
+                    connection = db.connection()
+                    if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                        connection.exec_driver_sql("BEGIN IMMEDIATE")
+                    run = db.get(AutoWorkflowRun, run_id)
+                    if not run or run.status not in {"running", "waiting"}:
+                        return {"success": False, "status": "cancelled"}
+                    if run.current_step_id != step_id:
+                        return {"success": False, "status": run.status, "ignored": True}
+                    ticket = db.get(KanbanTicket, run.ticket_id) if run.ticket_id else None
+                    error = watchdog_scope_error(
+                        ticket, board_id=run.board_id, workflow_id=run.workflow_id, project_id=run_scope.get("project_id"),
+                        scope=run_scope.get("watchdog_scope") or {}, started=True,
+                    ) if watchdog_run else None
+                    if error:
+                        self._stop_reassigned_watchdog_run(db, run, step_id, error)
+                        db.commit()
+                    elif (
+                        ticket and ticket.workflow_status == "queued" and not has_canonical_contract(ticket)
+                        and (watchdog_run or ticket.lane_id == launch_lane_id)
+                    ):
+                        reason = "watchdog_worker_started" if watchdog_run else "workflow_worker_started"
+                        move_ticket_to_delivery_lane(db, ticket.id, "In Progress", reason=reason)
+                        ticket.workflow_status = "running"
+                        db.commit()
+                if error:
+                    _d()._cleanup_run(run_id)
+                    _d().increment_workflow_updated()
+                    _d().record_workflow_chat_event(run_id, "step_failed", status="failed", step_id=step_id, summary=error)
+                    return {"success": False, "status": "failed", "error": error}
             result = self._execute(step_data, run_id=run_id)
         except Exception as exc:
             # A backend adapter bug must become a terminal step result. Letting it
@@ -403,6 +442,33 @@ class StepDispatcher(PostExecutionMixin, StepExecutorMixin):
             "success": True, "status": "passed" if result.get("passed") else "failed",
             "output": result.get("output", ""), "passed": result.get("passed", False),
         }
+
+    def _stop_reassigned_watchdog_run(self, db, run, step_id, reason):
+        metadata = json.loads(run.run_data or "{}")
+        metadata.pop("waiting_kind", None)
+        metadata.pop("waiting_prompt", None)
+        metadata["terminal_warning"] = reason
+        run.run_data = json.dumps(metadata)
+        run.status = "failed"
+        run.completed_at = _d().utc_now_naive()
+        _d()._cancel_linked_execution_sessions(
+            db, [run.id], reason=reason, event_type="session_cancelled",
+        )
+        # A workflow can reuse one step definition for several simultaneous runs.
+        step = db.get(AutoWorkflowStep, step_id, with_for_update=True)
+        other_run = db.query(AutoWorkflowRun.id).filter(
+            AutoWorkflowRun.id != run.id,
+            AutoWorkflowRun.current_step_id == step_id,
+            AutoWorkflowRun.status.in_(("running", "waiting")),
+        ).first()
+        if step is not None and step.status == "running" and other_run is None:
+            step.status = "pending"
+        if run.ticket_id is not None:
+            _d().append_ticket_audit_entry(
+                db, ticket_id=run.ticket_id, run_id=run.id, step_id=step_id,
+                step_result_id=None, execution_lane="workflow", status="failed",
+                final_verdict="needs_changes", summary="Watchdog stopped before dispatch", details=reason,
+            )
 
     def _set_run_phase(self, run_id: int, step_data: Dict[str, Any]) -> None:
         """Update run_data with current phase for progress reporting."""

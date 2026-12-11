@@ -384,6 +384,77 @@ def test_background_flag_only_cancel_records_full_interruption(monkeypatch, alre
     assert all(key in stops[0] for key in ("last_tool", "last_file", "last_test", "elapsed_seconds"))
 
 
+@pytest.mark.parametrize("outcome", [
+    "active", "provider_interrupted", "superseded", "cancelled", "task_cancelled",
+])
+def test_anthropic_watchdog_reply_belongs_to_active_remote_request(monkeypatch, outcome):
+    from queue import Queue
+
+    from distr.core.agent.services.llm.mixins.telegram import TelegramMixin
+    from distr.core.agent.services.llm.providers.anthropic import AnthropicLLMService
+
+    stops = []
+    monkeypatch.setattr("distr.core.workflow.run_limits.run_limits_for_chat", lambda _: RunLimits(.02, 40, 1800))
+    monkeypatch.setattr("distr.core.agent.loop_guard.record_provider_stop", lambda chat, report: stops.append(report))
+    provider_started = asyncio.Event()
+    chat_manager = Mock()
+    chat_manager.get_current_chat.return_value = 42
+
+    async def ignore(*args):
+        pass
+
+    async def create(**kwargs):
+        provider_started.set()
+        if outcome == "cancelled":
+            service._cancelled = True
+            raise asyncio.CancelledError
+        if outcome == "provider_interrupted":
+            raise asyncio.CancelledError
+        try:
+            await asyncio.sleep(5)
+        finally:
+            if outcome == "superseded":
+                service._external_request_id = "new-request"
+                service._telegram_fallback_text = "Fallback for the new request"
+
+    service = SimpleNamespace(
+        _pipeline_direction=None, _model_name="synthetic", _messages=[],
+        _cancelled=False, _speaker_enabled=False, event_queue=Queue(), chat_manager=chat_manager,
+        _is_telegram_request=True, _external_surface="remote", _external_request_id="original-request",
+        _telegram_fallback_text="Stale partial fallback",
+        client=SimpleNamespace(messages=SimpleNamespace(create=create)),
+        push_frame=ignore, _check_fast_actions=lambda: None,
+        _build_system_message=lambda **kwargs: {"content": "Synthetic"},
+        _build_anthropic_messages=list, _get_anthropic_tools=lambda message: [],
+        _cleanup_telegram_flags=Mock(), _voice_delivery_provider_for_event=lambda: None,
+    )
+    service._emit_telegram_response = TelegramMixin._emit_telegram_response.__get__(service)
+    async def generate():
+        task = asyncio.create_task(AnthropicLLMService._generate_response(service))
+        if outcome == "task_cancelled":
+            await asyncio.wait_for(provider_started.wait(), timeout=2)
+            task.cancel()
+        await task
+
+    asyncio.run(generate())
+
+    expected_status = "stale" if outcome in {"active", "superseded"} else "interrupted"
+    assert [stop["run_status"] for stop in stops] == [expected_status]
+    replies = [data for event, data in service.event_queue.queue if event == "send_to_telegram"]
+    if outcome in {"active", "provider_interrupted"}:
+        assert len(replies) == 1
+        assert replies[0]["origin_request_id"] == "original-request"
+        assert "stopped before I could verify a result" in replies[0]["text"]
+        assert not replies[0]["is_done"]
+        chat_manager.add_assistant_message.assert_called_once_with(42, replies[0]["text"])
+    else:
+        assert not replies
+        chat_manager.add_assistant_message.assert_not_called()
+    if outcome == "superseded":
+        service._cleanup_telegram_flags.assert_not_called()
+        assert service._telegram_fallback_text == "Fallback for the new request"
+
+
 def test_anthropic_flag_only_cancel_records_full_interruption(monkeypatch):
     from distr.core.agent.services.llm.providers.anthropic import AnthropicLLMService
 
