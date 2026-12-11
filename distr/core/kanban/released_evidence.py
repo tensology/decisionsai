@@ -145,9 +145,13 @@ def move_reviewed_release(db, ticket, *, target):
     max_position = db.query(func.max(KanbanTicket.position)).filter(KanbanTicket.lane_id == lane.id).scalar()
     ticket.lane_id = lane.id
     ticket.position = (max_position + 1) if max_position is not None else 0
-    record_lane_change(
+    lane_change = record_lane_change(
         db, ticket.id, from_lane=current.name, to_lane=lane.name, actor="operator",
         reason=f"Owner-authorized review of deployed release {receipt['revision'][:12]}",
         source="verified_release", publish_change=False,
     )
+    if target == "qa":
+        from distr.core.incoming.telegram_updates import retain_qa_handoff
+
+        retain_qa_handoff(db, ticket, lane_change)
     return lane.name

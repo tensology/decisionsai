@@ -1242,8 +1242,12 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                             db, int(ticket_id), "QA", raise_on_validation_failure=True,
                         )
                     except ValidationBlocked as exc:
+                        from distr.core.incoming.telegram_updates import retain_qa_verification_failure
+
                         status = "failed"
                         warning = f"Independent verification stopped this run at {exc}"
+                        if isinstance(ticket, KanbanTicket):
+                            retain_qa_verification_failure(db, ticket, f"workflow-{run.id}", str(exc))
                         run_data["terminal_warning"] = warning
                         updated_packet = _d()._finalize_result_packet_for_terminal_run(
                             run_data.get("result_packet") or {},
@@ -1292,7 +1296,7 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
             from distr.core.incoming.telegram_updates import retain_ticket_workflow_report
 
             run_data["terminal_receipt_pending"] = status
-            retain_ticket_workflow_report(run, run_data, (run_data.get("result_packet") or {}).get("summary"))
+            retain_ticket_workflow_report(run, run_data, (run_data.get("result_packet") or {}).get("summary"), db=db)
             run.run_data = json.dumps(run_data)
         elif run_data.get("source_type") == "workflow_queue":
             run.run_data = json.dumps(run_data)

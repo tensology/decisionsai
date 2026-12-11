@@ -94,7 +94,7 @@ def valid_delivery_receipt(receipt):
     return True
 
 
-def _write_receipt(db, chat_id, receipt, *, handoff=None):
+def _write_receipt(db, chat_id, receipt, *, handoff=None, commit=True):
     # Execution can advance while Telegram enqueue is in progress. Patch only
     # our JSON member in the local SQLite store rather than replacing a stale
     # copy of all chat parameters (which also holds the execution state).
@@ -105,7 +105,78 @@ def _write_receipt(db, chat_id, receipt, *, handoff=None):
     db.execute(
         update(Chat).where(Chat.id == int(chat_id)).values(params=params).execution_options(synchronize_session=False)
     )
-    db.commit()
+    if commit:
+        db.commit()
+
+
+def retain_qa_handoff(db, ticket, lane_change):
+    """Persist one owner notice with the verified lane change, before it commits."""
+    db.flush()
+    _retain_ticket_handoff(db, ticket, f"ticket-qa-{lane_change.id}:done",
+                           "passed verification and moved to QA.")
+
+
+def retain_qa_verification_failure(db, ticket, execution_id, reason):
+    """Surface a technical blocker without turning it into an owner prompt."""
+    _retain_ticket_handoff(db, ticket, f"ticket-qa-blocked-{execution_id}:failed",
+                           f"is still awaiting verification. {reason}")
+
+
+def _retain_ticket_handoff(db, ticket, key, summary):
+    if not ticket.source_chat_id:
+        return
+    owner = _configured_recipient()
+    if owner is None:
+        return
+    db.flush()
+    chat = db.get(Chat, int(ticket.source_chat_id))
+    if not chat or chat.parent_id is not None:
+        return
+    params = _chat_params(db.query(Chat.params).filter_by(id=chat.id).scalar())
+    receipt = params.get(_KEY, {})
+    if not valid_delivery_receipt(receipt) or receipt.get("recipient_id") not in (None, owner):
+        logger.warning("Ticket %s moved to QA with an unavailable Telegram receipt.", ticket.id)
+        return
+    if key in _delivery_keys(receipt):
+        return
+    from distr.core.chat_turns import redact_text
+    from distr.core.secret_redaction import redact_stop_report
+
+    title = " ".join(redact_text(redact_stop_report(ticket.title or ""), limit=180).split())
+    text = f"Ticket #{ticket.id}"
+    if title:
+        text += f" ({title})"
+    text += " " + " ".join(redact_text(redact_stop_report(summary), limit=480).split())
+    receipt["recipient_id"] = owner
+    _promote_pending(receipt)
+    update = {"key": key, "text": text, "offset": 0}
+    if receipt.get("pending"):
+        receipt.setdefault("backlog", []).append(update)
+    else:
+        receipt["pending"] = update
+    _write_receipt(db, chat.id, receipt, commit=False)
+
+
+def has_retained_qa_handoff(db, ticket_id, *, started_at=None, execution_id=None, include_qa=True):
+    """Keep generic terminal responses from duplicating a retained handoff."""
+    from distr.core.db.kanban import KanbanTicket, KanbanTicketLaneHistory
+
+    ticket = db.get(KanbanTicket, ticket_id)
+    if not ticket or not ticket.source_chat_id:
+        return False
+    params = _chat_params(db.query(Chat.params).filter_by(id=ticket.source_chat_id).scalar())
+    receipt = params.get(_KEY, {})
+    if not valid_delivery_receipt(receipt):
+        return False
+    keys = _delivery_keys(receipt)
+    if execution_id and f"ticket-qa-blocked-{execution_id}:failed" in keys:
+        return True
+    if not include_qa:
+        return False
+    lane_change = db.query(KanbanTicketLaneHistory).filter_by(ticket_id=ticket.id).order_by(
+        KanbanTicketLaneHistory.id.desc()).first()
+    return bool(lane_change and (not started_at or lane_change.created_at >= started_at)
+                and f"ticket-qa-{lane_change.id}:done" in keys)
 
 
 def _confirmed_delivery_keys(receipt):
@@ -274,12 +345,16 @@ def queue_execution_update(ticket, chat_id, execution, status):
                             _recipient_id(metadata.get("approval_telegram_chat_id")))
 
 
-def retain_ticket_workflow_report(run, scope, summary):
+def retain_ticket_workflow_report(run, scope, summary, *, db=None):
     """Save the pending notice in the same transaction as the terminal run."""
     if (scope.get('source_type') != 'ticket_send_to_workflow'
             or not run.chat_id or not run.ticket_id or not run.board_id
             or run.status not in {'completed', 'failed', 'cancelled'}
             or scope.get('terminal_telegram_report') is not None):
+        return
+    if db is not None and has_retained_qa_handoff(
+            db, run.ticket_id, started_at=run.started_at, execution_id=f"workflow-{run.id}",
+            include_qa=run.status == 'completed'):
         return
     owner = _configured_recipient()
     if owner is None:

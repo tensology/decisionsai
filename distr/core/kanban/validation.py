@@ -938,6 +938,9 @@ def inspect_ticket_validation(ticket_id, *, board_id=None, project_id=None):
                  "The evidence packet belongs to a different ticket, board or project.")
         result["packet_sha256"] = hashlib.sha256(raw).hexdigest()
         result["run_status"] = packet.get("run_status")
+        launch = packet.get("launch")
+        if isinstance(launch, dict):
+            result["execution_session_id"] = launch.get("session_id")
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return result
     try:
@@ -1049,7 +1052,7 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
     if read_verified_release(ticket, **scope) or (
         lane in _QA_NAMES and read_verified_release(ticket, **scope, target="qa")
     ):
-        return
+        return True
     result = inspect_ticket_validation(ticket_id, board_id=board_id, project_id=project_id)
     if result is None:
         from distr.core.intent_scope import requests_read_only_run
@@ -1129,7 +1132,7 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
         except (EvidenceMissing, OSError, KeyError, TypeError, ValueError) as exc:
             raise ValidationBlocked(f"Independent close-out: {exc}") from exc
     if lane in _QA_NAMES and result["state"] in {"ready_for_qa", "accepted"}:
-        return
+        return True
     if lane in _COMPLETE_NAMES:
         previous = str(previous_lane or "").strip().lower()
         if previous in _QA_NAMES and result["state"] == "accepted":

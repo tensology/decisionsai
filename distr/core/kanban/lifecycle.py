@@ -218,18 +218,19 @@ def move_ticket_to_delivery_lane(
         board = session.get(KanbanBoard, int(current_lane.board_id))
         project_id = board.default_project_id if board else None
     try:
-        require_validation_lane(ticket.id, target_name, previous_lane=current_name,
-                                board_id=current_lane.board_id, project_id=project_id, ticket=ticket)
+        verified = require_validation_lane(ticket.id, target_name, previous_lane=current_name,
+                                           board_id=current_lane.board_id, project_id=project_id, ticket=ticket)
     except ValidationBlocked:
         if raise_on_validation_failure:
             raise
         return False
     if already_there:
         return False
-    return _record_delivery_lane_move(session, ticket, target, current_name, reason)
+    return _record_delivery_lane_move(session, ticket, target, current_name, reason,
+                                      verified_qa=target_name == "QA" and verified is True)
 
 
-def _record_delivery_lane_move(session, ticket, target, current_name, reason):
+def _record_delivery_lane_move(session, ticket, target, current_name, reason, *, verified_qa=False):
     max_position = (
         session.query(func.max(KanbanTicket.position))
         .filter(KanbanTicket.lane_id == int(target.id))
@@ -239,7 +240,7 @@ def _record_delivery_lane_move(session, ticket, target, current_name, reason):
     ticket.position = (int(max_position) + 1) if max_position is not None else 0
     from distr.core.kanban.lane_history import record_lane_change
 
-    record_lane_change(
+    lane_change = record_lane_change(
         session,
         int(ticket.id),
         from_lane=current_name or None,
@@ -248,6 +249,10 @@ def _record_delivery_lane_move(session, ticket, target, current_name, reason):
         reason=reason,
         source="lifecycle",
     )
+    if verified_qa:
+        from distr.core.incoming.telegram_updates import retain_qa_handoff
+
+        retain_qa_handoff(session, ticket, lane_change)
     if ticket.source_chat_id:
         from distr.core.kanban.ticket_chat_notify import queue_source_chat_ticket_notice
 
