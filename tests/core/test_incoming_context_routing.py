@@ -5,6 +5,26 @@ from distr.core.incoming import proposals, project_links
 from tests.core.test_incoming_project_routing import projects
 
 
+def test_merrypak_delivery_digest_is_not_work_but_same_sender_reply_is(monkeypatch):
+    monkeypatch.setattr(proposals, '_candidate_projects', lambda: [{'id': 2, 'name': 'Merrypak'}])
+    alert = {
+        'source': 'mailshot', 'source_thread_id': 'voucher-monitor', 'source_message_id': 'digest',
+        'sender': 'Merrypak <webmaster@merrypak.co.za>', 'project_id': 2,
+        'subject': 'Merrypak voucher delivery alert: 7 failed email(s)', 'text': 'The batch bounced.',
+    }
+    complete = Mock(side_effect=AssertionError('digest must not go to the model'))
+    assert proposals._triage_conversations([alert], {}, complete=complete) == []
+    complete.assert_not_called()
+
+    reply = {**alert, 'source_message_id': 'reply', 'subject': 'Re: ' + alert['subject'],
+             'text': 'The customer confirmed a replacement address. Please review.'}
+    result = proposals._triage_conversations(
+        [alert, reply], {}, complete=lambda *_: json.dumps({
+            'is_actionable': True, 'project_id': 2, 'title': 'Review replacement address',
+        }),
+    )
+    assert result[0]['message_ids'] == ['reply']
+
 def test_imported_merged_sources_keep_original_references_and_transcripts():
     evidence = [{'id': 'merged:1', 'body': 'First request', 'transcript': 'First transcript.',
                  'original_source': {'channel': 'whatsapp', 'source_thread_id': 'original-wa', 'source_message_id': 'same-id'}},
