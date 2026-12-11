@@ -152,3 +152,6 @@ decisions_stop_sidecar
 rm -f "$RUN_DIR/decisions.pid" "$RUN_DIR/decisions-run.pid" "$WORKER_PID_FILE"
 
 _log "done"
+if [[ "$MAIN_PID" =~ ^[0-9]+$ ]]; then
+    rm -f "$RUN_DIR/restart_cleanup.$MAIN_PID"
+fi

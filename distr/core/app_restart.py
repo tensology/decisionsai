@@ -21,6 +21,7 @@ from distr.core.runtime_lifecycle import append_runtime_event
 logger = logging.getLogger(__name__)
 
 RESTART_SLEEP_SECONDS = 5
+RESTART_SHUTDOWN_TIMEOUT_SECONDS = 45
 RESTART_LOG_NAME = "restart.log"
 RESTART_PENDING_NAME = "restart_pending"
 
@@ -87,28 +88,39 @@ def build_restart_shell_script(
     project_root: Path,
     python_path: str,
     dock_app_bundle: str | None = None,
+    shutdown_wait: tuple[int, int | None, Path] | None = None,
 ) -> str:
     """Build a bash script that relaunches Decisions after the parent exits."""
+    log_path = restart_log_path()
+    lines = ["#!/bin/bash", "set -euo pipefail"]
+    if shutdown_wait is None:
+        lines.append(f"sleep {RESTART_SLEEP_SECONDS}")
+    else:
+        app_pid, runner_pid, cleanup_marker = shutdown_wait
+        conditions = [f"kill -0 {app_pid} 2>/dev/null", f"[ -e {shlex.quote(str(cleanup_marker))} ]"]
+        if runner_pid is not None:
+            conditions.append(f"kill -0 {runner_pid} 2>/dev/null")
+        timeout_message = "Restart stopped because the previous Decisions process did not finish cleanup."
+        lines.extend([
+            f"deadline=$((SECONDS + {RESTART_SHUTDOWN_TIMEOUT_SECONDS}))",
+            f"while {' || '.join(conditions)}; do",
+            '    if [ "$SECONDS" -ge "$deadline" ]; then',
+            f"        echo {shlex.quote(timeout_message)} >> {shlex.quote(str(log_path))}",
+            "        exit 1",
+            "    fi",
+            "    sleep 1",
+            "done",
+        ])
     if dock_app_bundle and Path(dock_app_bundle).is_dir():
-        return "\n".join(
-            [
-                "#!/bin/bash",
-                "set -euo pipefail",
-                f"sleep {RESTART_SLEEP_SECONDS}",
-                f"exec /usr/bin/open -n {shlex.quote(dock_app_bundle)}",
-            ]
-        ) + "\n"
+        lines.append(f"exec /usr/bin/open -n {shlex.quote(dock_app_bundle)}")
+        return "\n".join(lines) + "\n"
 
     start_script = project_root / "bin" / "start.py"
-    log_path = restart_log_path()
     run_script = project_root / "bin" / "decisions-run.sh"
-    lines = [
-        "#!/bin/bash",
-        "set -euo pipefail",
+    lines.extend([
         f"cd {shlex.quote(str(project_root))}",
-        f"sleep {RESTART_SLEEP_SECONDS}",
         "export DECISIONS_RESTARTING=1",
-    ]
+    ])
     if run_script.is_file() and load_dock_launch_preference().get("dock"):
         lines.append("export DECISIONS_DOCK_APP=1")
         lines.append(f"exec /bin/bash {shlex.quote(str(run_script))} >> {shlex.quote(str(log_path))} 2>&1")
@@ -193,25 +205,41 @@ def spawn_restart_process(*, project_root: Path | None = None, python_path: str 
         return
 
     script_path = restart_script_path()
-    script_path.write_text(
-        build_restart_shell_script(
-            project_root=root,
-            python_path=py,
-            dock_app_bundle=resolve_app_bundle_path(root) or None,
-        ),
-        encoding="utf-8",
-    )
-    os.chmod(script_path, 0o755)
-    subprocess.Popen(
-        ["nohup", "/bin/bash", str(script_path)],
-        cwd=str(root),
-        start_new_session=True,
-        close_fds=True,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env={**os.environ, "DECISIONS_RESTARTING": "1"},
-    )
+    run_dir = restart_pending_path().parent
+    app_pid = os.getpid()
+    parent_pid = os.getppid()
+    try:
+        registered_runner = (run_dir / "decisions-run.pid").read_text(encoding="utf-8").strip()
+    except OSError:
+        registered_runner = ""
+    runner_pid = parent_pid if parent_pid > 1 and registered_runner == str(parent_pid) else None
+    cleanup_marker = run_dir / f"restart_cleanup.{app_pid}"
+    cleanup_marker.touch()
+    try:
+        script_path.write_text(
+            build_restart_shell_script(
+                project_root=root,
+                python_path=py,
+                dock_app_bundle=resolve_app_bundle_path(root) or None,
+                shutdown_wait=(app_pid, runner_pid, cleanup_marker),
+            ),
+            encoding="utf-8",
+        )
+        os.chmod(script_path, 0o755)
+        subprocess.Popen(
+            ["nohup", "/bin/bash", str(script_path)],
+            cwd=str(root),
+            start_new_session=True,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={**os.environ, "DECISIONS_RESTARTING": "1"},
+        )
+    except Exception:
+        cleanup_marker.unlink(missing_ok=True)
+        clear_restart_pending()
+        raise
     logger.info(
         "[RESTART] Spawned detached restart script %s (python=%s, log=%s)",
         script_path,
