@@ -270,20 +270,9 @@ def test_concurrent_watchdog_launches_reserve_slots_per_board(monkeypatch, tmp_p
     full = watchdog_http.get(f"{resource}/status?max_concurrent=9").json()
     assert full["max_concurrent"] == 3 and full["available_slots"] == 0
     assert watchdog_http.post(f"{resource}/tick").json()["admitted_runs"] == []
-    approved = dispatcher.start_workflow_run(
-        workflow_id, ticket_id=ticket_id, board_id=board_id, dispatch_async=True,
-        run_metadata={"source_type": "whatsapp", "project_id": project_id},
-    )
-    assert approved["status"] == "blocked" and "this board" in approved["error"].lower()
-    assert approved["reason_code"] == "ticket_capacity"
-
     monkeypatch.setattr(project_execution, "get_session", sessions)
     monkeypatch.setattr(project_execution, "ensure_project_execution_tables", Mock())
     monkeypatch.setattr("distr.core.orchestrator.resolve_board_id_for_ticket", Mock(return_value=board_id))
-    with pytest.raises(ValueError, match="This board"):
-        project_execution.create_execution_session(
-            project_id=project_id, ticket_id=ticket_id, route_type="local", route_backend="fixture",
-        )
     with sessions() as db:
         running_ticket = db.get(AutoWorkflowRun, blocked[5]).ticket_id
     execution_id = project_execution.create_execution_session(

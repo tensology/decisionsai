@@ -1260,7 +1260,8 @@ def complete_run(run_id: int, status: str = "completed", *, approval_definition_
                     if isinstance(ticket, KanbanTicket):
                         run_data["terminal_reply_scope"] = terminal_reply_scope(db, ticket)
                     if (isinstance(ticket, KanbanTicket) and run.workflow is not None
-                            and _d()._workflow_run_settings(run.workflow)["execution_mode"] == "sequential"
+                            and (_d()._workflow_run_settings(run.workflow)["execution_mode"] == "sequential"
+                                 or bool(run_data.get("ticket_group_items")))
                             and run_data.get("skip_ticket_queue_advance") is not True):
                         scope = _d()._ticket_queue_handoff_scope(ticket)
                         if scope is not None and (board_id is None or board_id == scope["board_id"]):

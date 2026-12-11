@@ -169,17 +169,6 @@ def _create_execution_session_once(
     with get_session() as session:
         from distr.core.db.projects import Project
 
-        if ticket_id is not None:
-            from .project_watchdog import shared_ticket_capacity_error
-
-            # Count and reserve under the same writer lock as workflow admission.
-            connection = session.connection()
-            if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
-                connection.exec_driver_sql("BEGIN IMMEDIATE")
-            capacity_error = shared_ticket_capacity_error(session, int(ticket_id))
-            if capacity_error:
-                raise ValueError(capacity_error)
-
         project = session.get(Project, int(project_id))
         if project is not None and project.deleted_at is not None:
             raise ValueError("Project has been removed from active work")

@@ -758,7 +758,6 @@ def register_dispatch_routes(router: APIRouter) -> None:
 
         # Create audit trail + dispatch run (bridge URLs for IDE plugin callbacks)
         from distr.core.db.workflow import AutoWorkflow, AutoWorkflowStep
-        from distr.core.kanban.project_watchdog import shared_ticket_capacity_error
         from distr.core.kanban.ticket_cli_memory import (
             close_unstarted_ticket_cli_dispatch,
             create_ticket_cli_dispatch_run,
@@ -768,15 +767,6 @@ def register_dispatch_routes(router: APIRouter) -> None:
         audit_id = step_id = run_id = None
         try:
             with get_session() as s:
-                connection = s.connection()
-                if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
-                    connection.exec_driver_sql("BEGIN IMMEDIATE")
-                capacity_error = shared_ticket_capacity_error(s, tid)
-                if capacity_error:
-                    return JSONResponse({
-                        "success": False, "status": "blocked", "reason_code": "ticket_capacity",
-                        "error": capacity_error, "detail": capacity_error,
-                    }, status_code=409)
                 audit = AutoWorkflow(
                     name=f"{project_name} · {title}",
                     status="in_progress",

@@ -674,7 +674,30 @@ def test_parallel_ticket_group_attempts_each_ticket_and_reports_partial_errors(m
         "ticket_id": 9, "error": "selected board changed" if stale_selection else "project concurrency guard",
     }]
     assert len(calls) == (2 if stale_selection else 3)
-    assert all(call["run_metadata"]["ticket_group_items"] == [] for call in calls)
+    assert [[item["ticket_id"] for item in call["run_metadata"]["ticket_group_items"]] for call in calls] == (
+        [[8], [10]] if stale_selection else [[8], [9], [10]]
+    )
+
+
+def test_parallel_plan_starts_three_tickets_per_board_and_keeps_the_remainder_queued(monkeypatch):
+    monkeypatch.setattr(dispatcher, "get_session",
+                        _session_for_workflow({"execution_mode": "parallel", "max_parallel_tickets": 12}))
+    monkeypatch.setattr("distr.core.workflow.ticket_dispatch.snapshot_ticket_group_ref",
+                        lambda _db, item, _workflow: item)
+    monkeypatch.setattr("distr.core.workflow.ticket_dispatch.hydrate_ticket_run_ref",
+                        lambda item, _workflow: {**item, "context": "", "run_metadata": {}})
+    calls = []
+    monkeypatch.setattr("distr.core.workflow.work_dispatch.dispatch_work_item",
+                        lambda **call: calls.append(call) or {"run_id": len(calls)})
+    result = dispatcher.start_workflow_ticket_group(
+        2, [{"ticket_id": board * 10 + slot, "board_id": board}
+            for board in (1, 2) for slot in range(1, 6)],
+    )
+    assert [call["ticket_id"] for call in calls] == [11, 12, 13, 21, 22, 23]
+    assert result["queued_count"] == 4
+    assert [[item["ticket_id"] for item in call["run_metadata"]["ticket_group_items"]] for call in calls] == [
+        [11, 14], [12, 15], [13], [21, 24], [22, 25], [23],
+    ]
 
 
 def test_append_ticket_group_extends_live_sequential_run_without_restarting(monkeypatch):
@@ -726,7 +749,8 @@ def test_append_ticket_group_extends_live_sequential_run_without_restarting(monk
     assert stored["ticket_group_items"][1]["project_id"] == 2
 
 
-def test_group_auto_advance_uses_next_selected_ticket_not_global_queue(monkeypatch):
+@pytest.mark.parametrize("mode", ["sequential", "parallel"])
+def test_group_auto_advance_uses_next_selected_ticket_not_global_queue(monkeypatch, mode):
     items = [
         {"ticket_id": 31, "board_id": 4, "context": "First", "run_metadata": {"project_id": "7"}},
         {"ticket_id": 44, "board_id": 5, "context": "Second", "run_metadata": {"project_id": "9"}},
@@ -749,7 +773,7 @@ def test_group_auto_advance_uses_next_selected_ticket_not_global_queue(monkeypat
             },
         }),
     )
-    workflow = SimpleNamespace(run_settings=json.dumps({"execution_mode": "sequential"}))
+    workflow = SimpleNamespace(run_settings=json.dumps({"execution_mode": mode}))
     current_ticket = SimpleNamespace(id=31, workflow_queue_position=100)
     db = MagicMock()
 

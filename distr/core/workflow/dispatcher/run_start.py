@@ -168,7 +168,7 @@ def start_workflow_run(
                 return {"run_id": prior_run.id, "status": prior_run.status, "reused_inbox_launch": True}
 
         from distr.core.kanban.project_watchdog import (
-            WATCHDOG_SOURCE, shared_ticket_capacity_error, watchdog_dispatch_error,
+            WATCHDOG_SOURCE, watchdog_dispatch_error,
         )
 
         watchdog_run = metadata_scope.get("source_type") == WATCHDOG_SOURCE
@@ -186,10 +186,6 @@ def start_workflow_run(
                 return authorization
             if authorization:
                 return {"success": False, "status": "blocked", "error": authorization}
-        elif ticket_id is not None:
-            error = shared_ticket_capacity_error(db, ticket_id)
-            if error:
-                return {"success": False, "status": "blocked", "error": error, "reason_code": "ticket_capacity"}
         wf = db.query(AutoWorkflow).filter(AutoWorkflow.id == workflow_id).first()
         if not wf:
             return {"error": "Workflow not found"}
@@ -212,14 +208,22 @@ def start_workflow_run(
         process_owner = current_owner()
         normalized_metadata["workflow_process_owner"] = process_owner
         requested_project_id = str(normalized_metadata.get("project_id") or "") or None
-        active_workflow_runs = (
+        workflow_runs = (
             db.query(AutoWorkflowRun)
             .filter(
                 AutoWorkflowRun.workflow_id == workflow_id,
                 AutoWorkflowRun.status.in_(["running", "waiting"]),
             )
-            .all()
         )
+        grouped_parallel = board_id is not None and group_scope and run_settings["execution_mode"] == "parallel"
+        if grouped_parallel:
+            from sqlalchemy import case, func
+
+            data = case((func.json_valid(AutoWorkflowRun.run_data) == 1, AutoWorkflowRun.run_data), else_="{}")
+            workflow_runs = workflow_runs.filter(
+                AutoWorkflowRun.board_id == board_id, func.json_array_length(data, "$.ticket_group_items") > 0,
+            )
+        active_workflow_runs = workflow_runs.all()
         orphaned_run = None
         active_run = db.query(AutoWorkflowRun).filter(
             AutoWorkflowRun.workflow_id == workflow_id,
@@ -264,8 +268,13 @@ def start_workflow_run(
             if run is not orphaned_run and _d().workflow_run_occupies_execution_slot(run)
         ]
         if run_settings["execution_mode"] == "parallel":
-            if len(active_workflow_runs) >= run_settings["max_parallel_tickets"]:
-                return {"error": f"Workflow is already running {len(active_workflow_runs)} ticket(s); async limit is {run_settings['max_parallel_tickets']}"}
+            limit = run_settings["max_parallel_tickets"]
+            if grouped_parallel:
+                from distr.core.kanban.project_watchdog import MAX_ACTIVE_TICKETS
+
+                limit = min(limit, MAX_ACTIVE_TICKETS)
+            if len(active_workflow_runs) >= limit:
+                return {"error": f"Workflow is already running {len(active_workflow_runs)} ticket(s); async limit is {limit}"}
         elif run_settings["concurrency_scope"] == "workflow" and active_workflow_runs:
             return {"error": "This workflow is set to run one ticket at a time"}
         if run_settings["concurrency_scope"] == "project" and requested_project_id:
