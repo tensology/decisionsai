@@ -591,8 +591,19 @@ def learned_thread_links(sender_links=None) -> dict[tuple[str, str], set[int]]:
     return out
 
 
+def recorded_ticket_hold_reason(context_notes: str | None) -> str:
+    """Read an explicit automatic-dispatch hold without interpreting historical notes."""
+    try:
+        notes = json.loads(context_notes or "{}")
+    except (TypeError, ValueError):
+        return ""
+    hold = notes.get("automatic_dispatch_hold") if isinstance(notes, dict) else None
+    reason = hold.get("reason") if isinstance(hold, dict) else None
+    return reason.strip() if isinstance(reason, str) else ""
+
+
 def ticket_hold_reason(ticket_id: Any) -> str:
-    """Why automatic work on this ticket is held (ignored project or client), or ''. Never raises."""
+    """Why automatic work on this ticket is held, or ''. Never raises."""
     try:
         from distr.core.db import get_session
         from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
@@ -601,6 +612,9 @@ def ticket_hold_reason(ticket_id: Any) -> str:
             t = db.get(KanbanTicket, int(ticket_id))
             if t is None:
                 return ""
+            reason = recorded_ticket_hold_reason(t.context_notes)
+            if reason:
+                return reason
             pid = t.linked_project_id
             if pid is None and t.lane_id is not None:
                 lane = db.get(KanbanLane, int(t.lane_id))

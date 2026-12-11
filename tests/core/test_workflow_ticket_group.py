@@ -166,7 +166,7 @@ def test_completed_successor_prevents_replay_after_queue_changes(tmp_path, monke
 
 @pytest.mark.parametrize("tied_positions", [False, True])
 @pytest.mark.parametrize("change_project_before_hydration", [False, True])
-def test_implicit_queue_skips_completed_cancelled_and_merged_tickets(
+def test_implicit_queue_skips_completed_cancelled_merged_and_held_tickets(
     tmp_path, monkeypatch, tied_positions, change_project_before_hydration,
 ):
     from sqlalchemy import create_engine
@@ -195,12 +195,15 @@ def test_implicit_queue_skips_completed_cancelled_and_merged_tickets(
                          workflow_queue_position=0 if tied_positions else index, workflow_status=status)
             for index, (target_lane, status) in enumerate([
                 (lane, "completed"), (lane, "completed"), (lane, "cancelled"),
-                (complete_lane, None), (lane, None), (lane, None),
+                (complete_lane, None), (lane, None), (lane, None), (lane, None),
             ])
         ]
         db.add_all(tickets)
         db.flush()
-        tickets[-2].merged_into_ticket_id = tickets[0].id
+        tickets[-3].merged_into_ticket_id = tickets[0].id
+        tickets[-2].context_notes = json.dumps({
+            "automatic_dispatch_hold": {"reason": "Waiting for a replacement address."},
+        })
         run = AutoWorkflowRun(workflow_id=workflow.id, ticket_id=tickets[0].id,
                               board_id=board.id, status="completed")
         db.add(run)
@@ -237,10 +240,15 @@ def test_implicit_queue_skips_completed_cancelled_and_merged_tickets(
     dispatch.assert_called_once()
     assert dispatch.call_args.kwargs["ticket_id"] == tickets[-1].id
     archived = dispatcher.start_workflow_run(
-        workflow.id, ticket_id=tickets[-2].id, board_id=board.id,
+        workflow.id, ticket_id=tickets[-3].id, board_id=board.id,
         run_metadata={"source_type": "workflow_queue", "auto_queued_from_run_id": run.id},
     )
     assert "merged into another ticket" in archived["error"]
+    held = dispatcher.start_workflow_run(
+        workflow.id, ticket_id=tickets[-2].id, board_id=board.id,
+        run_metadata={"source_type": "workflow_queue", "auto_queued_from_run_id": run.id},
+    )
+    assert held["error"] == "Waiting for a replacement address."
     with sessions.begin() as db:
         selected_ticket = db.get(KanbanTicket, tickets[-1].id)
         if tied_positions:
@@ -833,7 +841,7 @@ def test_board_queue_advance_hydrates_the_next_tickets_project(
     ticket_query.filter.return_value.first.return_value = SimpleNamespace(workflow_queue_position=1)
     eligible = ticket_query.join.return_value.join.return_value.filter.return_value
     selected = eligible.order_by.return_value.with_entities.return_value
-    selected.first.return_value = SimpleNamespace(id=44, project_id=9)
+    selected.__iter__.return_value = [SimpleNamespace(id=44, project_id=9, context_notes=None)]
     db = MagicMock()
     queries = {AutoWorkflowRun: MagicMock(), AutoWorkflow: MagicMock(), KanbanTicket: ticket_query}
     queries[AutoWorkflowRun].filter.return_value.first.return_value = run

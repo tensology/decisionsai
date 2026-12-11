@@ -12,7 +12,7 @@ from typing import Any
 from distr.core.db import get_session
 from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionSession
 from distr.core.db.workflow import AutoWorkflowRun
-from distr.core.initiative.attention import ticket_hold_reason
+from distr.core.initiative.attention import recorded_ticket_hold_reason, ticket_hold_reason
 from distr.core.kanban.lifecycle import _record_delivery_lane_move
 from distr.core.kanban.project_execution import ticket_history_age_filter
 from distr.core.kanban.validation import ValidationBlocked, require_validation_lane
@@ -88,6 +88,9 @@ def watchdog_dispatch_error(db, *, ticket_id, board_id, workflow_id, project_id,
                                  project_id=project_id, scope=scope)
     if error:
         return error
+    reason = recorded_ticket_hold_reason(ticket.context_notes)
+    if reason:
+        return reason
     active = active_ticket_ids(db, board_id)
     if ticket_id in active:
         return "This ticket already has an active run."
@@ -262,12 +265,12 @@ def watchdog_tick(board_id: int, max_concurrent: int = 3) -> dict[str, Any]:
         with get_session() as db:
             if len(active_ticket_ids(db, board_id)) >= cap:
                 break
-        if not workflow_id or not project_id:
-            held.append({"id": ticket_id, "reason": "No project or workflow is assigned."})
-            continue
         reason = ticket_hold_reason(ticket_id)
         if reason:
             held.append({"id": ticket_id, "reason": reason})
+            continue
+        if not workflow_id or not project_id:
+            held.append({"id": ticket_id, "reason": "No project or workflow is assigned."})
             continue
         try:
             item = build_ticket_run_item(ticket_id, workflow_id)

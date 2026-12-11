@@ -391,4 +391,21 @@ def test_watchdog_reports_missing_workflow_and_dispatch_hold_without_moving_tick
         "configured": 1, "missing_project": 1, "missing_workflow": 0,
     }
     dispatch.assert_called_once()
+    from distr.core.initiative import attention
+
+    monkeypatch.setattr("distr.core.db.get_session", sessions)
+    monkeypatch.setattr(attention, "ignored_project_ids", lambda: set())
+    monkeypatch.setattr(project_watchdog, "ticket_hold_reason", attention.ticket_hold_reason)
+    with sessions.begin() as db:
+        db.get(KanbanTicket, gated.id).context_notes = (
+            '{"automatic_dispatch_hold":{"reason":"Waiting for a replacement address."}}'
+        )
+        reason = project_watchdog.watchdog_dispatch_error(
+            db, ticket_id=gated.id, board_id=board.id, workflow_id=workflow.id,
+            project_id=project.id, scope={"lane_id": backlog.id},
+        )
+        assert reason == "Waiting for a replacement address."
+    result = project_watchdog.watchdog_tick(board.id)
+    assert {"id": gated.id, "reason": "Waiting for a replacement address."} in result["held_tickets"]
+    dispatch.assert_called_once()
     engine.dispose()
