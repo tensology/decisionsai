@@ -120,6 +120,7 @@ FLOW_SIDECAR_MAX_BYTES = 16 * 1024
 FLOW_NODE_LIMIT = 500
 FLOW_NOTE_LIMIT = 2000   # same cap as flow-meta.js NOTE_LIMIT (shot prompts are long)
 FLOW_LINK_LABEL_LIMIT = 120
+SHOT_FRAME_FIELDS = ("start_frame", "mid_frame", "end_frame")
 _FLOW_ID = re.compile(r"^[A-Za-z][\w-]{0,63}$")
 _SCREEN_ID = re.compile(r"^\s*screen\b.*?\bid=([A-Za-z][\w-]{0,63})\b")
 _MERMAID_TOKEN = re.compile(r"[A-Za-z][\w-]{0,63}")
@@ -179,16 +180,28 @@ def validate_flow_sidecar(content, content_format, *, asset_ids=None):
         if not isinstance(meta, dict):
             raise PlanValidationError(f'Flow metadata for "{node_id}" must be an object.')
         for field in meta:
+            if field in (*SHOT_FRAME_FIELDS, "end_hold") and content_format == "wire":
+                continue
             if field not in ("shape", "image", "note", "links", "start_s", "end_s", "model", "refs", "source", "rating", "order"):
                 raise PlanValidationError(f'Unknown flow metadata field "{field}".')
         for field in ("start_s", "end_s"):
             if field in meta and (not isinstance(meta[field], (int, float)) or isinstance(meta[field], bool) or meta[field] < 0):
                 raise PlanValidationError(f'Flow metadata "{field}" for "{node_id}" must be a number of seconds, 0 or more.')
+        for field in SHOT_FRAME_FIELDS:
+            if field in meta and (not isinstance(meta[field], str) or not _FLOW_ID.fullmatch(meta[field])):
+                raise PlanValidationError(f'Flow metadata "{field}" for "{node_id}" must be a saved image id.')
+        if "end_hold" in meta:
+            hold = meta["end_hold"]
+            if type(hold) not in (int, float) or not 0 <= hold <= 0.95:
+                raise PlanValidationError(f'Flow metadata "end_hold" for "{node_id}" must be a number between 0 and 0.95.')
         if "model" in meta and (not isinstance(meta["model"], str) or len(meta["model"]) > 120):
             raise PlanValidationError(f'Flow metadata "model" for "{node_id}" must be text of at most 120 characters.')
         # Storyboard shots: the Assets-pool slots linked to the shot, and the board's manual frame order (0-based position).
         # `rating` is no longer written by the UI; a value saved earlier is still accepted so old boards keep saving.
-        if "refs" in meta and (not isinstance(meta["refs"], list) or len(meta["refs"]) > 12 or not all(isinstance(r, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", r) for r in meta["refs"])):
+        if "refs" in meta and (not isinstance(meta["refs"], list) or len(meta["refs"]) > 12 or not all(
+            isinstance(ref, str) and (re.fullmatch(r"[A-Za-z0-9_-]{1,40}", ref) or (ref.startswith("image:") and _FLOW_ID.fullmatch(ref[6:])))
+            for ref in meta["refs"]
+        )):
             raise PlanValidationError(f'Flow metadata "refs" for "{node_id}" must be a list of at most 12 asset ids.')
         # A shot fed by a generative board node: "<board id>:<node id>".
         if "source" in meta and (not isinstance(meta["source"], str) or not re.fullmatch(r"\d{1,9}:[A-Za-z][A-Za-z0-9_-]{0,63}", meta["source"])):

@@ -1,4 +1,4 @@
-import { createPlanConversation } from './conversation.js?v=20261208-new-board';
+import { createPlanConversation } from './conversation.js?v=20261212-final-render';
 import { scanHint, watchPlanScan } from './scan-watch.js?v=20261112-scan-refresh';
 import { createLoadGuard, isAbort } from './load-guard.js?v=20261102-verify';
 

@@ -16,15 +16,16 @@ import { FILM_BIBLE_ID, filmBibleDoc, isFilmBibleDoc, parseReferences, addRefere
 import { userDocumentsEnabled, USER_DOCUMENT_TYPE } from './documents-config.js?v=20261103-ifaces3';
 import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=20261112-readable-data';
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
-import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261207-shot-cards3';
-import { buildIfaceModel, focusIfaceJourney, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261207-shot-cards3';
-import { createShotTimeline } from './shot-timeline.js?v=20261208-nle3';
-import { createIfaceCanvas } from './iface-canvas.js?v=20261208-slice3e';
-import { openShotModal as openShotModalView } from './shot-modal.js?v=20261207-shot-cards3';
-import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261208-nle3';
+import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261212-still-fades';
+import { buildIfaceModel, focusIfaceJourney, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261212-still-fades';
+import { createShotTimeline, DEFAULT_END_HOLD } from './shot-timeline.js?v=20261212-still-fades';
+import { openFinalRender } from './final-render.js?v=20261212-final-render';
+import { createIfaceCanvas } from './iface-canvas.js?v=20261212-still-fades';
+import { openShotModal as openShotModalView } from './shot-modal.js?v=20261212-shot-tabs';
+import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261212-still-fades';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js?v=20261207-storyboard-audit';
-import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261208-slice3c';
+import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261212-still-fades';
 import { rememberedRoute, rememberRoute, routeStore } from './route-memory.js?v=20261102-verify';
 import { chatHeaderHtml, chatStore, rememberChat, rememberedChat, pickActiveChat, validateImageFiles, rejectionMessage, isImageAsset, imageLabel } from './chat-header.js?v=20261113-rebuild-map15';
 import { toolCardsHtml, draftsPayload } from './chat-tools.js?v=20261113-rebuild-map15';
@@ -3841,7 +3842,10 @@ export function createPlanConversation(host, root) {
             }
             const refs = Array.isArray(values.refs) ? [...new Set(values.refs.map(String))].slice(0, 12) : null;
             const patch = { note: String(values.note || '').trim() || null, start_s: start, end_s: end, model: String(values.model || '').trim().slice(0, 120) || null };
-            if (refs) patch.refs = refs.length ? refs : null;
+            if (refs) patch.refs = refs;
+            for (const field of ['start_frame', 'mid_frame', 'end_frame', 'end_hold']) {
+                if (Object.hasOwn(values, field)) patch[field] = values[field] ?? null;
+            }
             const text = screen.attrs?.id
                 ? updateNodeMeta(lines.join('\n'), 'wire', { key: screen.attrs.id, patch }).content
                 : updateNodeMeta(lines.join('\n'), 'wire', { screenLine: screen.line, patch }).content;
@@ -3850,48 +3854,104 @@ export function createPlanConversation(host, root) {
     }
     // Double-click on a frame opens shot-modal.js with this board's data. The modal only calls back here to save or to
     // regenerate (the existing /regenerate-frame route, with the model picked in its dropdown).
-    async function openShotModal(session, item, node, canvasEl, model) {
+    async function openShotModal(session, item, node, canvasEl, model, opener) {
+        const timeline = opener?.closest('.shot-tl');
+        const request = (session.shotModalRequest || 0) + 1;
+        session.shotModalRequest = request;
         const key = node.key;
         const screenKey = node.screenKey || node.key;
-        const card = canvasEl?.querySelector?.(`[data-node="${CSS.escape(key)}"]`);
-        const frameSrc = card?.querySelector('img.iface-shot-frame')?.getAttribute('src') || node.shot?.thumb || (node.shot?.image ? `${node.shot.image}${String(node.shot.image).includes('?') ? '&' : '?'}thumb=1` : '');
         const timing = parseShotTiming(node, item?.content || '');
         const caption = String(node.label || '').replace(/\s*\(\d+(?:\.\d+)?s\s*-\s*\d+(?:\.\d+)?s\)\s*$/i, '');
         const stored = readSidecar(item?.content || '', 'wire').nodes[screenKey] || {};
-        let models = FALLBACK_FRAME_MODELS;
-        try {
-            const res = await api(path(session, '/frame-models'));
-            if (Array.isArray(res?.models) && res.models.length) models = res.models;
-        } catch { /* fallback catalog until the server has the route */ }
-        if (!session.planSetup) { try { session.planSetup = await api(path(session, '/setup')); } catch { /* no assets pool yet */ } }
+        const [models, status, setup] = await Promise.all([
+            frameModels(session),
+            api(path(session, '/interface-shots')).catch(() => ({})),
+            session.planSetup || api(path(session, '/setup')).catch(() => null),
+        ]);
+        if (!current(session)) return;
+        session.planSetup ||= setup;
+        const images = Object.entries(status.shots || {}).map(([id, row]) => {
+            const shotLabel = model?.nodes?.find((n) => n.screenKey === id)?.label;
+            const capture = /^intro_(.+)_f(\d+)$/.exec(id);
+            const captureLabel = capture && `${capture[1][0].toUpperCase()}${capture[1].slice(1).replaceAll('_', ' ')} · f${capture[2]}`;
+            return { id, label: shotLabel?.replace(/\s*\(\d+(?:\.\d+)?s\s*-\s*\d+(?:\.\d+)?s\)\s*$/i, '') || captureLabel || row.name || id,
+                thumb: row.thumb, name: row.name };
+        });
+        const baseFrame = matchSavedShot(status, { ...node, startFrame: '' });
+        const readFrameRecord = async (imageKey) => {
+            if (!imageKey) return {};
+            const dir = String(session.workspace?.root_path || '').split('/').filter(Boolean).at(-1) || '.planning';
+            for (const folder of new Set([dir, '.planning', 'planning'])) {
+                try {
+                    const res = await api(path(session, `/project-file?path=${encodeURIComponent(`${folder}/${imageKey}.json`)}`));
+                    return JSON.parse(res.text);
+                } catch { /* this saved still may not have a generation record */ }
+            }
+            return {};
+        };
+        const [startRecord, midRecord, endRecord] = await Promise.all([
+            readFrameRecord(stored.start_frame || baseFrame), readFrameRecord(stored.mid_frame), readFrameRecord(stored.end_frame),
+        ]);
+        if (!current(session) || session.shotModalRequest !== request || (timeline && !timeline.isConnected)) return;
         const assets = session.planSetup?.assets || {};
-        const pool = ASSET_SLOTS.filter((slot) => assets[slot.id]?.asset_id || assets[slot.id]?.screen_key)
+        const pool = ASSET_SLOTS.filter((slot) => slot.kind === 'image' && (assets[slot.id]?.asset_id || assets[slot.id]?.screen_key))
             .map((slot) => ({ id: slot.id, label: slot.label, detail: assetStatusText(assets[slot.id]) }));
+        pool.push(...images.map((im) => ({ id: `image:${im.id}`, label: im.label, detail: 'Saved image' })));
+        const recordedRefs = (record) => (Array.isArray(record?.reference_assets) ? record.reference_assets.filter((name) => typeof name === 'string') : []);
+        const reusableRefs = [...new Set([...recordedRefs(startRecord), ...recordedRefs(endRecord)])]
+            .flatMap((name) => images.filter((im) => im.name === name).map((im) => `image:${im.id}`));
         const boardEnds = (model?.nodes || []).filter((n) => /^\/shot\//i.test(n.route || '') || /^shot_/i.test(n.screenKey || '')).map((n) => parseShotTiming(n, item?.content || '').end_s);
         openShotModalView({
-            node, caption, frameSrc, timing, stored: { note: stored.note || node.note || '', model: stored.model || '', refs: stored.refs || [] },
+            node, caption, timing, images, baseFrame, startRecord, midRecord, endRecord,
+            stored: { ...stored, note: stored.note || node.note || startRecord.prompt || '', model: stored.model || startRecord.model || '', refs: stored.refs || reusableRefs },
             boardEnds, models, pool,
             gen: genLinkApi(session, item, screenKey),
             save: (values) => saveShotDetails(session, item, node, values),
+            discuss: ({ note, target }) => {
+                const composer = root.querySelector('#plan-language-input');
+                if (!composer) return;
+                setChatCollapsed(session, false);
+                const request = `Help refine the ${target} frame prompt for “${caption}” (shot ${screenKey}, board ${item.id}). Keep the existing visual continuity.\n\nCurrent prompt:\n${note}\n\nWhat I want to improve:\n`;
+                composer.value = composer.value.trim() ? `${composer.value}\n\n${request}` : request;
+                composer.dispatchEvent(new Event('input', { bubbles: true }));
+                composer.focus();
+                composer.setSelectionRange(composer.value.length, composer.value.length);
+            },
             regenerate: async (r) => {
-                // Linked assets that are generated images can lock consistency (screen images are the only references this route reads).
-                const linked = r.refs.map((id) => assets[id]?.screen_key).filter(Boolean);
+                const linked = r.refs.map((id) => id.startsWith('image:') ? id.slice(6) : assets[id]?.screen_key);
+                if (linked.some((id) => !id)) throw new Error('This generator needs saved image references. Replace unavailable or non-image asset links before regenerating.');
+                const requested = [...new Set([
+                    r.target === 'end' ? r.end_frame : r.start_frame,
+                    ...linked,
+                    r.target === 'end' ? r.start_frame : r.end_frame,
+                    ...(models.find((m) => m.id === r.model)?.supports_refs ? [baseFrame] : []),
+                ].filter(Boolean))];
+                const output = `${screenKey.slice(0, 48)}-${r.target}-${crypto.randomUUID().slice(0, 8)}`;
+                const request = {
+                    screen_key: output, shot_label: `${r.caption} (${r.target} frame)`, start_s: r.start_s, end_s: r.end_s,
+                    note: r.note, board_consistency: [session.planSetup?.notes, (r.target === 'end' ? endRecord : startRecord).board_consistency].filter(Boolean).join('\n'),
+                    model_id: r.model, reference_screens: requested,
+                };
+                const quote = await api(path(session, '/regenerate-frame'), { method: 'POST', body: { ...request, dry_run: true } });
+                if (quote.model_id !== r.model || !quote.available) throw new Error('The selected image model is unavailable.');
+                if (requested.length && (!quote.supports_refs || quote.reference_files.length !== requested.length)) {
+                    throw new Error('Some references cannot be sent by this model. Choose a compatible model and up to four available saved images, including the frame inputs.');
+                }
+                if (requested.length && r.model === 'kie:nano-banana-pro' && !quote.kie_image_inputs) {
+                    throw new Error('Restart DecisionsAI to enable Kie reference images for this shot.');
+                }
                 const res = await api(path(session, '/regenerate-frame'), {
-                    method: 'POST',
-                    body: {
-                        screen_key: screenKey, shot_label: r.shot_label, start_s: r.start_s, end_s: r.end_s, note: r.note,
-                        board_consistency: session.planSetup?.pinned_notes || '', save_consistency: false,
-                        model_id: r.model_id, reference_screens: [screenKey, ...linked], dry_run: false,
-                    },
+                    method: 'POST', body: { ...request, dry_run: false },
                 });
-                if (session.ifaceShotBlobs) delete session.ifaceShotBlobs[screenKey];
+                if (res?.screen_key !== output) throw new Error('Generation did not return the expected frame.');
+                await saveShotDetails(session, item, node, { ...r, [`${r.target}_frame`]: output });
                 return res;
             },
             onRegenerated: (res) => {
                 host.toast?.(`Regenerated ${caption} via ${res?.model_name || 'the selected model'} (${res?.cost_label || 'cost unknown'}).`, 'success');
-                renderArtifacts(session);
             },
-            onClose: () => document.querySelector(`.iface-canvas [data-node="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }),
+            onClose: () => (opener?.isConnected ? opener : canvasEl?.querySelector(`[data-node="${CSS.escape(key)}"]`)
+                || root.querySelector('[data-tl-edit-shot]'))?.focus({ preventScroll: true }),
         });
     }
     async function openRegenerateFrameDrawer(session, item, node, model, opener) {
@@ -4103,7 +4163,7 @@ export function createPlanConversation(host, root) {
             const label = String(sc.label || sc.attrs.id);
             const m = /\((\d+(?:\.\d+)?)s\s*-\s*(\d+(?:\.\d+)?)s\)/i.exec(label);
             const own = meta[sc.attrs.id] || {};
-            return { key: sc.attrs.id, label, line: sc.line, source: own.source || '',
+            return { key: sc.attrs.id, label, line: sc.line, source: own.source || '', start_frame: own.start_frame, end_frame: own.end_frame,
                 start_s: own.start_s != null ? Number(own.start_s) : (m ? Number(m[1]) : 0), end_s: own.end_s != null ? Number(own.end_s) : (m ? Number(m[2]) : 5) };
         });
     }
@@ -4119,7 +4179,7 @@ export function createPlanConversation(host, root) {
         // Same-origin URL, not a blob: URL - the page's img-src policy allows 'self' but blocks blob:.
         const url = `/api${path(session, `/interface-shots/${encodeURIComponent(key)}`)}?thumb=1`;
         try {
-            const res = await fetch(url, { method: 'HEAD', credentials: 'same-origin' });
+            const res = await fetch(url, { credentials: 'same-origin' });
             return res.ok ? (shotImageCache[key] = url) : '';
         } catch { return ''; }
     }
@@ -4205,6 +4265,11 @@ export function createPlanConversation(host, root) {
                 return res;
             },
             shotBoards: () => shotBoardItems(session).map((b) => ({ id: b.id, title: b.title, shots: boardShots(b) })),
+            shotFrames: (boardId, shotKey) => {
+                const board = shotBoardItems(session).find((b) => Number(b.id) === Number(boardId));
+                const shot = board && boardShots(board).find((candidate) => candidate.key === shotKey);
+                return shot ? [shot.start_frame || shot.key, shot.end_frame].filter(Boolean) : [];
+            },
             shotLabel: (boardId, shotKey) => {
                 const b = shotBoardItems(session).find((x) => Number(x.id) === Number(boardId));
                 const shot = b && boardShots(b).find((sh) => sh.key === shotKey);
@@ -5355,6 +5420,7 @@ export function createPlanConversation(host, root) {
         const shots = status.shots && typeof status.shots === 'object' ? status.shots : {};
         const route = String(node.route || '').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
         const candidates = [
+            node.startFrame,
             node.source ? `gen-${String(node.source).replace(':', '-')}` : '',
             node.screenKey,
             node.screenKey && String(node.screenKey).replace(/^page-/, ''),
@@ -5381,11 +5447,17 @@ export function createPlanConversation(host, root) {
         for (const board of shotBoardsList) {
             let parsed;
             try { parsed = parseWireframe(board.content || ''); } catch { continue; }
-            const model = buildIfaceModel({ sitemap: session.workspace?.sitemap, screens: parsed?.screens || [], captures: pageCaptureFor(session.workspace), meta: readSidecar(board.content || '', 'wire').nodes, source: board.content || '' });
+            const meta = readSidecar(board.content || '', 'wire').nodes;
+            const model = buildIfaceModel({ sitemap: session.workspace?.sitemap, screens: parsed?.screens || [], captures: pageCaptureFor(session.workspace), meta, source: board.content || '' });
             for (const node of storyboardOrder(model.nodes)) {
                 const timing = parseShotTiming(node, board.content || '');
                 const caption = String(node.label || '').replace(/\s*\(\d+(?:\.\d+)?s\s*-\s*\d+(?:\.\d+)?s\)\s*$/i, '');
-                shots.push({ board: board.id, caption, start_s: timing.start_s, end_s: timing.end_s, node });
+                const settings = meta[node.screenKey || node.key] || {};
+                shots.push({
+                    board: board.id, caption, note: settings.note || node.note || '',
+                    start_s: timing.start_s, end_s: timing.end_s, node,
+                    mid_frame: settings.mid_frame, end_frame: settings.end_frame, end_hold: settings.end_hold, refs: settings.refs || [],
+                });
             }
         }
         preview.classList.add('plan-timeline-host');
@@ -5404,6 +5476,13 @@ export function createPlanConversation(host, root) {
         const markers = primaryBoard ? readBoardMarkers(primaryBoard.content) : [];
         const layers = primaryBoard ? readBoardLayers(primaryBoard.content) : [];
         const shotNamesByIndex = new Map();
+        const camera = root.querySelector('[data-plan-timeline]');
+        const renderButton = document.createElement('button');
+        renderButton.type = 'button';
+        renderButton.className = 'header-button primary plan-final-render-button';
+        renderButton.textContent = 'Render final';
+        renderButton.setAttribute('aria-haspopup', 'dialog');
+        camera?.insertAdjacentElement('afterend', renderButton);
 
         const saveBatchTimings = async (edits) => {
             const byBoard = new Map();
@@ -5519,7 +5598,7 @@ export function createPlanConversation(host, root) {
                         caption: c.caption || '',
                         duration: Math.max(0.2, Math.round(c.duration * 100) / 100),
                     })),
-                    audio_asset_id: audioAsset?.asset_id || null,
+                    audio_asset_id: session.planSetup?.assets?.audio?.asset_id || null,
                     board_name: primaryBoard?.title || session.workspace?.board_name || 'storyboard',
                 };
                 const res = await api(path(session, '/export-mp4'), { method: 'POST', body: payload });
@@ -5553,9 +5632,95 @@ export function createPlanConversation(host, root) {
             onUploadAudio: uploadAudioTrack,
             onTargetDurationChange: (sec) => { saveTargetDuration(sec).catch((e) => host.toast?.(e?.message || 'Could not save duration.', 'error')); },
             onExportMp4: exportMp4,
+            onOpenShot: (clip, index, opener) => {
+                const board = boardById(clip.board);
+                if (!board) return;
+                const nodes = shots.filter((shot) => shot.board === clip.board).map((shot) => shot.node);
+                openShotModal(session, board, clip.node, null, { nodes }, opener)
+                    .catch((error) => host.toast?.(error?.message || 'Could not open the shot.', 'error'));
+            },
         });
         let alive = true;
-        session.previewCleanup = () => { alive = false; tl.destroy(); preview.classList.remove('plan-timeline-host'); };
+        session.previewCleanup = () => { alive = false; renderButton.remove(); tl.destroy(); preview.classList.remove('plan-timeline-host'); };
+        renderButton.onclick = async () => {
+            renderButton.disabled = true;
+            try {
+                const endpoint = path(session, `/final-render/${primaryBoard.id}`);
+                const [catalog, pictures, setup, bible, previous] = await Promise.all([
+                    api(path(session, '/generative-models')), api(path(session, '/interface-shots')),
+                    api(path(session, '/setup')), api(path(session, '/film-bible')).catch(() => null),
+                    api(endpoint),
+                ]);
+                if (!alive) return;
+                const clips = tl.clips.filter((clip) => String(clip.board) === String(primaryBoard.id));
+                const last = clips.at(-1);
+                const duration = targetDuration || last.end - last.boardOffset;
+                const candidates = new Map();
+                const shots = clips.map((clip) => {
+                    const frames = [['Start', matchSavedShot(pictures, clip.node)], ['Middle', clip.mid_frame], ['End', clip.end_frame]];
+                    for (const [role, key] of frames) {
+                        if (key && !candidates.has(key) && pictures.shots?.[key]) {
+                            candidates.set(key, { key, label: `${clip.caption} · ${role}`, thumb: pictures.shots[key].thumb });
+                        }
+                    }
+                    return {
+                        ...clip, frames: frames.filter(([, key]) => candidates.has(key)),
+                        before: (clip.start - clip.boardOffset).toFixed(3), after: (clip.end - clip.boardOffset).toFixed(3),
+                    };
+                });
+                const extraImages = [
+                    ...Object.entries(setup.assets || {}).map(([slot, asset]) => [asset.screen_key, asset.name || slot]),
+                    ...shots.flatMap((shot) => shot.refs.filter((id) => id.startsWith('image:')).map((id) => [id.slice(6), shot.caption])),
+                    ...parseReferences(bible?.content || '').map((ref) => [ref.target.match(/\/interface-shots\/([\w-]+)/)?.[1], ref.name]),
+                ];
+                for (const [key, name] of extraImages) {
+                    if (key && !candidates.has(key) && pictures.shots?.[key]) {
+                        candidates.set(key, { key, label: `Reference · ${name}`, thumb: pictures.shots[key].thumb });
+                    }
+                }
+                const graphPrompts = genBoards(session).flatMap((board) => {
+                    const graph = readGraph(board.content);
+                    const linked = new Set(graph.nodes.filter((node) => node.kind === 'video'
+                        && (node.shot_inputs || []).some((entry) => Number(entry.board) === Number(primaryBoard.id))).map((node) => node.id));
+                    const promptIds = new Set(graph.wires.filter((wire) => linked.has(wire.to)).map((wire) => wire.from));
+                    return graph.nodes.filter((node) => node.kind === 'prompt' && promptIds.has(node.id)).map((node) => node.text);
+                });
+                const closingAt = Math.round((last.end - last.boardOffset - last.duration * (last.end_hold ?? DEFAULT_END_HOLD)) * 1000) / 1000;
+                const closing = candidates.has(last.end_frame) && closingAt > 0 && closingAt < duration
+                    ? { key: last.end_frame, at: closingAt } : null;
+                const soundtrack = setup.assets?.audio;
+                const context = [
+                    `Create one continuous ${duration.toFixed(3)}-second storyboard video in 16:9. Use normal speed. Match the approved visual continuity, shot actions and timing below. Timing ranges are the current edit; source frame numbers are cue references.`,
+                    soundtrack ? 'Use the beat timing below. The original soundtrack will be added after generation.' : '',
+                    closing ? 'The approved closing image will be added during final assembly. Leave generated picture free of lettering where the story calls for a clean plate.' : '',
+                    setup.notes, bible?.content?.split(/^##\s+References\b/im)[0].trim(), ...(new Set(graphPrompts)),
+                    Object.entries(setup.assets || {}).map(([slot, asset]) => `${slot}: ${asset.name || asset.screen_key || ''}`).join('\n'),
+                    shots.map((clip) => [
+                        `${clip.before} to ${clip.after}s · ${clip.caption}`, clip.note,
+                        clip.frames.map(([role, key]) => `${role} image: ${key}`).join('; '),
+                        clip.refs.length ? `Linked references: ${clip.refs.join(', ')}` : '',
+                        clip.end_hold != null ? `Final image hold: ${Math.round(clip.end_hold * 100)}%` : '',
+                    ].filter(Boolean).join('\n')).join('\n\n'),
+                    markers.length ? `Beat markers\n${markers.map((marker) => `${marker.time}s · ${marker.title}`).join('\n')}` : '',
+                    layers.length ? `Overlay direction\n${layers.map((layer) => `${layer.start}s for ${layer.duration}s · ${layer.text || layer.name}`).join('\n')}` : '',
+                ].filter(Boolean).join('\n\n');
+                const firstRefs = shots[0].frames;
+                const first = firstRefs.find(([role]) => role === 'End')?.[1] || firstRefs[0]?.[1];
+                const lastRefs = shots.at(-1).frames;
+                const finish = lastRefs.find(([role]) => role === (closing ? 'Start' : 'End'))?.[1] || lastRefs.at(-1)?.[1];
+                openFinalRender({
+                    opener: renderButton, title: primaryBoard.title, models: catalog.models || [], duration, context,
+                    candidates: [...candidates.values()], defaultRefs: [...new Set([first, finish].filter(Boolean))],
+                    audio: soundtrack?.name, closing, latest: previous.render,
+                    submit: (body) => api(endpoint, { method: 'POST', body }),
+                    videoUrl: (key) => `/api${path(session, `/generative-video/${encodeURIComponent(key)}`)}`,
+                });
+            } catch (error) {
+                host.toast?.(error?.message || 'Could not load the final render.', 'error');
+            } finally {
+                renderButton.disabled = false;
+            }
+        };
         (async () => {
             if (!session.planSetup) {
                 try {
@@ -5576,12 +5741,17 @@ export function createPlanConversation(host, root) {
             try { status = await api(path(session, '/interface-shots')); } catch { status = null; }
             if (!alive || !status) return;
             // Same-origin image URLs (the page's img-src policy blocks blob: URLs). Full frames for the preview.
-            for (const [i, clip] of tl.clips.entries()) {
-                const name = matchSavedShot(status, clip.node);
-                if (!name || !alive) continue;
-                shotNamesByIndex.set(i, name);
-                tl.setImage(i, `/api${path(session, `/interface-shots/${encodeURIComponent(name)}`)}`);
-            }
+            const stillsByClip = tl.clips.map((clip, i) => {
+                const start = matchSavedShot(status, clip.node);
+                if (start) shotNamesByIndex.set(i, start);
+                const names = [start, clip.mid_frame, clip.end_frame]
+                    .filter((name) => name && (name === start || status.shots?.[name]));
+                return names.filter((name, index) => name !== names[index - 1]).map((name) => {
+                    const src = `/api${path(session, `/interface-shots/${encodeURIComponent(name)}`)}`;
+                    return { src, thumb: status.shots?.[name]?.thumb || `${src}?thumb=1` };
+                });
+            });
+            tl.setFrames(stillsByClip);
         })();
     }
     async function loadIfaceShots(session, model, canvas, generation) {

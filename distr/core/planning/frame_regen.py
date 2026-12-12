@@ -244,9 +244,10 @@ def _generate_pixazo(prompt: str, *, model: str, api_key: str, out_path: Path) -
     out_path.write_bytes(download_url_to_bytes(urls[0]))
 
 
-def _generate_kie(prompt: str, *, model: str, api_key: str, out_path: Path) -> None:
+def _generate_kie(prompt: str, *, model: str, api_key: str, ref_paths: list[Path], out_path: Path) -> None:
     import time
     import httpx
+    from distr.core.planning.gen_models import _kie_upload
 
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     payload = {
@@ -257,6 +258,8 @@ def _generate_kie(prompt: str, *, model: str, api_key: str, out_path: Path) -> N
             "output_format": "png",
         },
     }
+    if ref_paths:
+        payload["input"]["image_input"] = [_kie_upload(api_key, path) for path in ref_paths]
     with httpx.Client(timeout=60.0) as client:
         resp = client.post("https://api.kie.ai/api/v1/jobs/createTask", headers=headers, json=payload)
         if resp.status_code >= 400:
@@ -339,6 +342,7 @@ def regenerate_frame(
             "estimated_cost_usd": chosen["cost_usd"],
             "cost_label": chosen["cost_label"],
             "supports_refs": chosen["supports_refs"],
+            "kie_image_inputs": spec["provider"] == "kie" and spec["supports_refs"],
             "reference_files": [p.name for p in ref_paths],
             "compiled_prompt": compiled,
         }
@@ -373,6 +377,7 @@ def regenerate_frame(
             compiled,
             model=spec["model"],
             api_key=str(cfg.get("kie_key") or ""),
+            ref_paths=ref_paths,
             out_path=out_png,
         )
     else:

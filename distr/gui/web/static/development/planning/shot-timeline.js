@@ -14,6 +14,9 @@ import { IMAGE_SEGMENT_SECONDS } from './cutroom/editor-config.js?v=20261207-tim
 const FPS = TIMELINE_FRAME_RATE;
 const MIN_CLIP_SECONDS = 0.2;
 const ZOOM_STEP = 1.25;
+export const DEFAULT_END_HOLD = 0.14;
+const FADE_FRACTION = 0.4;
+const MAX_DISSOLVE_SECONDS = 0.24;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const snapFrame = (t) => Math.round(t * FPS) / FPS;
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -56,6 +59,22 @@ export function clipIndexAt(clips, t) {
     return clips.length && t >= clips[clips.length - 1].end - 1e-6 ? clips.length - 1 : -1;
 }
 
+// Each screenshot holds first, then dissolves into the next one over a fraction of that interval.
+const dissolveLength = (interval, duration) => Math.min(FADE_FRACTION * interval, MAX_DISSOLVE_SECONDS / duration);
+
+export function shotFrameAt(stills, progress, endHold = DEFAULT_END_HOLD, duration = 1) {
+    const first = stills[0] || '';
+    if (stills.length < 2) return { first, next: '', opacity: 0 };
+    const interval = (1 - endHold) / (stills.length - 1);
+    const segment = Math.max(0, Math.min(stills.length - 1, Math.floor(progress / interval)));
+    const next = stills[segment + 1];
+    if (!next || next === stills[segment]) return { first: stills[segment], next: '', opacity: 0 };
+    const fadeLength = dissolveLength(interval, duration);
+    const fadeStart = (segment + 1) * interval - fadeLength;
+    const phase = Math.max(0, Math.min(1, (progress - fadeStart) / fadeLength));
+    return { first: stills[segment], next, opacity: phase * phase * (3 - 2 * phase) };
+}
+
 export function createShotTimeline(host, {
     shots = [],
     targetDuration = null,
@@ -70,6 +89,7 @@ export function createShotTimeline(host, {
     onUploadAudio = null,
     onTargetDurationChange = null,
     onExportMp4 = null,
+    onOpenShot = null,
 } = {}) {
     let { clips, duration: contentEnd } = layoutShots(shots);
     let targetSec = Number.isFinite(Number(targetDuration)) && Number(targetDuration) > 0 ? round2(targetDuration) : null;
@@ -92,7 +112,7 @@ export function createShotTimeline(host, {
     let muted = false;
     let scrubbing = null;
     let dragEdit = null;
-    const images = clips.map(() => '');
+    const images = clips.map(() => []);
 
     let audioEl = null;
     const attachAudioElement = (info) => {
@@ -102,9 +122,10 @@ export function createShotTimeline(host, {
         audioEl = new Audio(currentAudio.url);
         audioEl.preload = 'metadata';
         audioEl.muted = muted;
-        audioEl.addEventListener('loadedmetadata', () => {
-            if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
-                audioDur = round2(audioEl.duration);
+        const element = audioEl;
+        element.addEventListener('loadedmetadata', () => {
+            if (audioEl === element && Number.isFinite(element.duration) && element.duration > 0) {
+                audioDur = round2(element.duration);
                 refreshScaleAndRender();
             }
         });
@@ -119,6 +140,7 @@ export function createShotTimeline(host, {
     el.innerHTML = `
         <div class="shot-tl-preview">
             <img data-tl-frame alt="" hidden>
+            <img data-tl-next-image alt="" aria-hidden="true" hidden>
             <p class="shot-tl-noimage" data-tl-noimage hidden>No image for this shot yet</p>
             <p class="shot-tl-overlay" data-tl-overlay hidden></p>
             <p class="shot-tl-caption" data-tl-caption></p>
@@ -163,7 +185,16 @@ export function createShotTimeline(host, {
                 <button type="button" class="header-button" data-tl-move-right title="Move shot later">&#8594;</button>
             </div>
             <span class="shot-tl-shot" data-tl-shot></span>
+            ${onOpenShot ? '<button type="button" class="header-button" data-tl-edit-shot aria-haspopup="dialog">Edit shot</button>' : ''}
         </div>
+        ${clips.some((clip) => clip.note) ? `
+            <section class="shot-tl-notes" aria-label="Shot notes">
+                <div class="shot-tl-notes-heading">
+                    <span>Shot notes</span>
+                    <strong data-tl-note-title></strong>
+                </div>
+                <div class="shot-tl-notes-body" data-tl-note tabindex="0" aria-label="Current shot notes"></div>
+            </section>` : ''}
         <div class="shot-tl-scroll" data-tl-scroll>
             <div class="shot-tl-track" data-tl-track>
                 <div class="shot-tl-ruler" data-tl-ruler></div>
@@ -184,6 +215,8 @@ export function createShotTimeline(host, {
     const markersLayer = $('[data-tl-markers]'), framesRow = $('[data-tl-frames]'), captionsRow = $('[data-tl-captions]');
     const playhead = $('[data-tl-playhead]'), snapGuide = $('[data-tl-snap-guide]'), targetLine = $('[data-tl-target-line]');
     const frameImg = $('[data-tl-frame]'), noImage = $('[data-tl-noimage]'), captionEl = $('[data-tl-caption]');
+    const nextImage = $('[data-tl-next-image]');
+    const noteTitle = $('[data-tl-note-title]'), noteBody = $('[data-tl-note]');
     const inspTitle = $('[data-tl-insp-title]'), inspStart = $('[data-tl-insp-start]'), inspEnd = $('[data-tl-insp-end]'), inspDur = $('[data-tl-insp-dur]');
     const pct = (t) => `${(t / projectDuration) * 100}%`;
 
@@ -209,16 +242,28 @@ export function createShotTimeline(host, {
 
     const renderTracks = () => {
         framesRow.innerHTML = clips.map((c, i) => {
-            const bg = images[i] ? `background-image:url(&quot;${String(images[i]).replace(/["\\]/g, '\\$&')}&quot;);` : '';
-            const cls = ['shot-tl-clip', images[i] ? 'has-image' : '', i === selectedIndex ? 'is-selected' : ''].filter(Boolean).join(' ');
-            return `<div class="${cls}" data-tl-clip="${i}" style="left:${pct(c.start)};width:${pct(c.duration)};${bg}" aria-label="${esc(c.caption || `Shot ${i + 1}`)}, ${esc(frameTimecode(c.start))} to ${esc(frameTimecode(c.end))}">
+            const stills = images[i];
+            const cls = ['shot-tl-clip', stills.length ? 'has-image' : '', i === selectedIndex ? 'is-selected' : '', i === shownIndex ? 'is-current' : ''].filter(Boolean).join(' ');
+            const lastHold = c.end_hold ?? DEFAULT_END_HOLD;
+            const interval = (1 - lastHold) / Math.max(1, stills.length - 1);
+            const fadeShare = (dissolveLength(interval, c.duration) / interval) * 100;
+            const thumbnails = stills.map(({ thumb }, index) => {
+                const last = index === stills.length - 1;
+                const width = stills.length === 1 ? 1 : last ? lastHold : interval;
+                return `<span style="flex-grow:${width};--fade-share:${last ? 0 : fadeShare}%"><img src="${esc(thumb)}" alt="" draggable="false"></span>`;
+            }).join('');
+            return `<div class="${cls}" data-tl-clip="${i}" style="left:${pct(c.start)};width:${pct(c.duration)}" title="${esc(c.note || c.caption || '')}">
+                <div class="shot-tl-filmstrip" aria-hidden="true">${thumbnails}</div>
                 <span class="shot-tl-handle shot-tl-handle-l" data-tl-trim="l" data-tl-clip-idx="${i}" title="Drag to trim start"></span>
                 <span class="shot-tl-clip-clock">${esc(formatClock(c.start))}</span>
                 <span class="shot-tl-clip-dur">${round2(c.duration).toFixed(2)}s</span>
                 <span class="shot-tl-handle shot-tl-handle-r" data-tl-trim="r" data-tl-clip-idx="${i}" title="Drag to trim end"></span>
             </div>`;
         }).join('');
-        captionsRow.innerHTML = clips.map((c, i) => `<div class="shot-tl-cap${i === selectedIndex ? ' is-selected' : ''}" data-tl-cap="${i}" style="left:${pct(c.start)};width:${pct(c.duration)}">${esc(c.caption || '')}</div>`).join('');
+        captionsRow.innerHTML = clips.map((c, i) => {
+            const label = c.caption || `Shot ${i + 1}`;
+            return `<button type="button" class="shot-tl-cap${i === selectedIndex ? ' is-selected' : ''}${i === shownIndex ? ' is-current' : ''}" data-tl-cap="${i}" style="left:${pct(c.start)};width:${pct(c.duration)}" title="${esc(c.note || label)}" aria-label="${esc(`Shot ${i + 1}: ${label}, ${frameTimecode(c.start)} to ${frameTimecode(c.end)}`)}">${esc(label)}</button>`;
+        }).join('');
         const extraLayersEl = $('[data-tl-extra-layers]');
         if (extraLayersEl) {
             extraLayersEl.innerHTML = layers.map((layer) => {
@@ -326,27 +371,44 @@ export function createShotTimeline(host, {
             overlayEl.textContent = activeOverlay?.text || '';
             overlayEl.hidden = !activeOverlay?.text;
         }
-        if (idx !== shownIndex || (idx >= 0 && frameImg.getAttribute('src') !== (images[idx] || null))) {
+        const clip = clips[idx];
+        const stills = images[idx] || [];
+        const progress = clip ? (time - clip.start) / clip.duration : 0;
+        const frame = shotFrameAt(stills, progress, clip?.end_hold, clip?.duration);
+        const first = frame.first?.src || '';
+        const next = frame.next?.src || '';
+        if (first && frameImg.getAttribute('src') !== first) frameImg.src = first;
+        if (next && nextImage.getAttribute('src') !== next) nextImage.src = next;
+        frameImg.hidden = !first;
+        nextImage.hidden = !next || frame.opacity === 0;
+        nextImage.style.opacity = frame.opacity;
+        noImage.hidden = idx < 0 || Boolean(first);
+        if (idx !== shownIndex) {
             shownIndex = idx;
+            if (idx >= 0 && idx !== selectedIndex && !dragEdit) selectClip(idx);
             el.querySelectorAll('.shot-tl-clip.is-current, .shot-tl-cap.is-current').forEach((n) => n.classList.remove('is-current'));
             if (idx >= 0) el.querySelectorAll(`[data-tl-clip="${idx}"], [data-tl-cap="${idx}"]`).forEach((n) => n.classList.add('is-current'));
-            const src = idx >= 0 ? images[idx] : '';
-            if (src) { frameImg.src = src; frameImg.hidden = false; } else { frameImg.removeAttribute('src'); frameImg.hidden = true; }
             frameImg.alt = idx >= 0 ? (clips[idx].caption || `Shot ${idx + 1}`) : '';
-            noImage.hidden = idx < 0 || Boolean(src);
             captionEl.textContent = idx >= 0 ? (clips[idx].caption || '') : '';
+            if (noteBody) {
+                noteTitle.textContent = clip ? clip.caption || `Shot ${idx + 1}` : 'Timeline gap';
+                noteBody.textContent = clip ? clip.note?.replace(/\n[ \t]*\n+/g, '\n') || 'No notes for this shot.' : '';
+                noteBody.scrollTop = 0;
+            }
         }
     };
 
     const syncAudioTime = () => {
         if (!audioEl) return;
         try {
-            if (Math.abs((audioEl.currentTime || 0) - time) > 0.08) audioEl.currentTime = Math.min(audioEl.duration || time, time);
+            if (Math.abs((audioEl.currentTime || 0) - time) > 0.001) audioEl.currentTime = Math.min(audioEl.duration || time, time);
         } catch { /* metadata not ready yet */ }
     };
 
-    const seek = (t) => {
-        time = Math.max(0, Math.min(Math.max(total, targetSec || 0), snapFrame(t)));
+    const seek = (t, clip = null) => {
+        const snapped = snapFrame(t);
+        const position = clip && (snapped < clip.start || snapped >= clip.end) ? clip.start : snapped;
+        time = Math.max(0, Math.min(Math.max(total, targetSec || 0), position));
         syncAudioTime();
         paint();
     };
@@ -378,7 +440,7 @@ export function createShotTimeline(host, {
         playing = true;
         playFrom = time;
         playAt = performance.now();
-        if (audioEl && !muted) {
+        if (audioEl) {
             syncAudioTime();
             audioEl.play().catch(() => {});
         }
@@ -435,8 +497,9 @@ export function createShotTimeline(host, {
     const selectClip = (idx) => {
         if (idx < 0 || idx >= clips.length) return;
         selectedIndex = idx;
-        renderTracks();
-        paint();
+        el.querySelectorAll('.shot-tl-clip.is-selected, .shot-tl-cap.is-selected').forEach((n) => n.classList.remove('is-selected'));
+        el.querySelectorAll(`[data-tl-clip="${idx}"], [data-tl-cap="${idx}"]`).forEach((n) => n.classList.add('is-selected'));
+        syncInspector();
     };
 
     const addMarkerAtPlayhead = () => {
@@ -619,9 +682,36 @@ export function createShotTimeline(host, {
         onMarkersChange?.(markers);
     });
 
+    captionsRow.addEventListener('click', (e) => {
+        const button = e.target.closest('[data-tl-cap]');
+        if (!button) return;
+        const idx = Number(button.dataset.tlCap);
+        const clip = clips[idx];
+        if (!clip) return;
+        if (playing) stop();
+        selectClip(idx);
+        seek(clip.start, clip);
+        keepPlayheadVisible();
+    });
+    const openShot = (index, opener) => {
+        if (!clips[index] || !onOpenShot) return;
+        if (playing) stop();
+        selectClip(index);
+        seek(clips[index].start, clips[index]);
+        onOpenShot(clips[index], index, opener);
+    };
+    $('[data-tl-edit-shot]')?.addEventListener('click', (e) => openShot(selectedIndex, e.currentTarget));
+    track.addEventListener('dblclick', (e) => {
+        if (e.target.closest('[data-tl-trim]')) return;
+        const block = e.target.closest('[data-tl-clip], [data-tl-cap]');
+        if (!block) return;
+        const index = Number(block.dataset.tlClip ?? block.dataset.tlCap);
+        openShot(index, captionsRow.querySelector(`[data-tl-cap="${index}"]`));
+    });
+
     // Pointer interaction on track: trim handles, clip select, or playhead scrub
     track.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || e.target.closest('button')) return;
         const handle = e.target.closest('[data-tl-trim]');
         if (handle) {
             e.preventDefault();
@@ -638,16 +728,14 @@ export function createShotTimeline(host, {
             track.setPointerCapture?.(e.pointerId);
             return;
         }
-        const clipEl = e.target.closest('[data-tl-clip], [data-tl-cap]');
-        if (clipEl) {
-            const idx = Number(clipEl.dataset.tlClip ?? clipEl.dataset.tlCap);
-            if (Number.isInteger(idx)) selectClip(idx);
-        }
+        const clipEl = e.target.closest('[data-tl-clip]');
+        const idx = clipEl ? Number(clipEl.dataset.tlClip) : -1;
+        if (idx >= 0) selectClip(idx);
         e.preventDefault();
         if (playing) stop();
         scrubbing = e.pointerId;
-        track.setPointerCapture?.(e.pointerId);
-        seek(timeAt(e.clientX));
+        (clipEl || track).setPointerCapture?.(e.pointerId);
+        seek(timeAt(e.clientX), clips[idx]);
         el.focus({ preventScroll: true });
     });
 
@@ -699,7 +787,7 @@ export function createShotTimeline(host, {
     scroll.addEventListener('scroll', drawRuler, { passive: true });
 
     el.addEventListener('keydown', (e) => {
-        if (e.target.closest('input, textarea, select')) return;
+        if (e.target.closest('input, textarea, select, [data-tl-note]')) return;
         if (e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); step((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? FPS : 1)); }
         else if (e.key === ' ') { e.preventDefault(); playing ? stop() : play(); }
@@ -723,12 +811,13 @@ export function createShotTimeline(host, {
             attachAudioElement(info);
             refreshScaleAndRender();
         },
-        setImage(index, src) {
-            if (!clips[index] || !src) return;
-            images[index] = src;
-            const clip = el.querySelector(`[data-tl-clip="${index}"]`);
-            if (clip) { clip.style.backgroundImage = `url("${String(src).replace(/["\\]/g, '\\$&')}")`; clip.classList.add('has-image'); }
-            if (index === shownIndex) { shownIndex = -2; paint(); }
+        setFrames(stillsByClip) {
+            for (const [index, stills] of stillsByClip.entries()) {
+                images[index] = stills;
+                for (const { src } of stills) new Image().src = src;
+            }
+            renderTracks();
+            paint();
         },
         destroy() { stop(); resize?.disconnect(); if (audioEl) { audioEl.src = ''; audioEl = null; } el.remove(); },
     };

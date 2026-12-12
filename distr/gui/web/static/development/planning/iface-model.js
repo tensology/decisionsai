@@ -204,6 +204,7 @@ export function buildIfaceModel({ sitemap = null, screens = [], captures = null,
             manualOrder: Number.isInteger(sidecar?.order) ? sidecar.order : null,
             // Storyboard shots fed by a generative board node ("<board id>:<node id>"); the card shows that node's output.
             source: typeof sidecar?.source === 'string' ? sidecar.source : '',
+            startFrame: sidecar?.start_frame || '',
             lane, kind, quiet: Boolean(shot?.notFound) && !screen });
     };
     for (const n of graph.nodes) {
