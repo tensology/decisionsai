@@ -349,10 +349,13 @@ export function createGenerativeBoard(host) {
 
     // ---- Run (image, video and LLM nodes): catalog cost first, then Confirm; never automatic --------------------
     // Image inputs a run sends: wired image/video outputs (only image files are used server-side), then linked shots.
-    const runRefs = (n) => [
-        ...graph.wires.filter((w) => w.to === n.id).map((w) => byId(w.from)).filter((src) => src?.output?.key && src.kind !== 'video').map((src) => src.output.key),
-        ...(n.shot_inputs || []).map((s) => s.shot),
-    ];
+    const runRefs = (n, model) => {
+        const wired = graph.wires.filter((w) => w.to === n.id).map((w) => byId(w.from))
+            .filter((src) => src?.output?.key && src.kind !== 'video').map((src) => src.output.key);
+        const shots = (n.shot_inputs || []).map((s) => host.shotFrames ? host.shotFrames(s.board, s.shot) : [s.shot]).filter((frames) => frames.length);
+        if (n.kind === 'video' && model.max_images > 1 && !wired.length && shots.length === 1) return shots[0];
+        return [...wired, ...shots.map(([start]) => start)];
+    };
     function wireRun(n) {
         const $ = (s) => inspector.querySelector(s);
         const status = (t) => { $('[data-gen-status]').textContent = t || ''; $('[data-gen-status]').hidden = !t; };
@@ -367,7 +370,7 @@ export function createGenerativeBoard(host) {
             if (!model) return error('That model is not in the catalog. Pick a listed model.');
             if (model.available === false) return error(`${model.name} is not configured on this server.`);
             if (!prompt) return error('Add direction text, or wire a prompt node in.');
-            if ((model.min_images || 0) > runRefs(n).length) return error(`${model.name} needs a wired image input with an output.`);
+            if ((model.min_images || 0) > runRefs(n, model).length) return error(`${model.name} needs a wired image input with an output.`);
             confirmFor = n.id;
             $('[data-gen-confirm-text]').textContent = `Run ${nodeTitle(n)} with ${model.name}? Estimated cost: ${costText(model)}.`;
             $('[data-gen-confirm]').hidden = false;
@@ -377,7 +380,7 @@ export function createGenerativeBoard(host) {
         $('[data-gen-go]').onclick = async () => {
             if (busy || confirmFor !== n.id) return;
             const model = models.find((m) => m.id === n.model);
-            const refs = runRefs(n);
+            const refs = runRefs(n, model);
             $('[data-gen-confirm]').hidden = true;
             busy = true; runBtn.disabled = true;
             status(`Running with ${model.name}… this can take ${n.kind === 'video' ? 'a few minutes' : 'a minute'}.`);

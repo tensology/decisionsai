@@ -1,4 +1,6 @@
 """Planning HTTP boundary. Existing URLs remain compatible."""
+from pathlib import Path
+
 from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -16,6 +18,17 @@ class PlanOutlineSource(BaseModel):
 
 class PlanOutlineEdit(PlanOutlineSource):
     expected_revision: int = Field(ge=1)
+
+
+class FinalRenderRequest(BaseModel):
+    run_id: str
+    model_id: str
+    prompt: str = Field(min_length=1, max_length=24000)
+    reference_screens: list[str] = Field(default_factory=list, max_length=16)
+    duration_s: float = Field(gt=0, le=60, allow_inf_nan=False)
+    closing_frame: str | None = None
+    closing_at_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    dry_run: bool = True
 
 
 async def _plan_call(function, *args, **kwargs):
@@ -1419,6 +1432,44 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(e)}, status_code=404 if isinstance(e, LookupError) else 422)
         except Exception as e:
             return JSONResponse({"detail": str(e)}, status_code=500)
+
+    def _final_render_dir(workspace_id: int, board_id: int):
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.service import get_workspace
+
+        workspace = get_workspace(workspace_id)
+        board = next((item for item in (workspace or {}).get("items", []) if item["id"] == board_id), None)
+        if not board or board["content_format"] != "wire":
+            raise LookupError("Storyboard not found in this plan.")
+        folder, root_path = _workspace_dirs(workspace_id)
+        if not folder:
+            raise ValueError("Workspace has no project folder configured.")
+        return _planning_dir(folder, root_path)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}")
+    async def workflow_studio_plan_latest_final_render(workspace_id: int, board_id: int):
+        from distr.core.planning.final_render import latest_final_render
+
+        return await _plan_call(lambda: {"render": latest_final_render(_final_render_dir(workspace_id, board_id), board_id)})
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}")
+    async def workflow_studio_plan_final_render(workspace_id: int, board_id: int, payload: FinalRenderRequest):
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.final_render import render_final_video
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def run():
+            planning_dir = _final_render_dir(workspace_id, board_id)
+            attachment = (load_plan_setup(planning_dir)["assets"].get("audio") or {}).get("asset_id")
+            audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            return render_final_video(
+                planning_dir, board_id=board_id, run_id=payload.run_id, model_id=payload.model_id,
+                prompt=payload.prompt, references=payload.reference_screens, duration=payload.duration_s,
+                audio=audio, closing_frame=payload.closing_frame, closing_at=payload.closing_at_s,
+                dry_run=payload.dry_run,
+            )
+
+        return await _plan_call(run)
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/production-stages")
     async def workflow_studio_plan_production_stages(workspace_id: int):

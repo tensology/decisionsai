@@ -33,6 +33,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from uuid import uuid4
 
 KIE_BASE = "https://api.kie.ai"
 PIXAZO_SEEDANCE_FLASH = "https://gateway.pixazo.ai/seedance-2-5-flash/v1"
@@ -96,7 +97,7 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
     },
 ]
 
-_PUBLIC_FIELDS = ("id", "provider", "kind", "model", "name", "cost_usd", "cost_label", "min_images", "max_images", "notes")
+_PUBLIC_FIELDS = ("id", "provider", "kind", "model", "name", "cost_usd", "cost_label", "min_images", "max_images", "duration_s", "notes")
 LLM_MAX_TOKENS = 2048
 
 
@@ -173,8 +174,8 @@ def _data_uri(path: Path) -> str:
 
 
 def _kie_upload(api_key: str, path: Path) -> str:
-    data = _kie_check(_http_json("POST", f"{KIE_BASE}/api/file-base64-upload", _kie_headers(api_key),
-                                 {"base64Data": _data_uri(path), "uploadPath": "images/decisions-genboard", "fileName": path.name}), "file upload")
+    data = _kie_check(_http_json("POST", "https://kieai.redpandaai.co/api/file-base64-upload", _kie_headers(api_key),
+                                 {"base64Data": _data_uri(path), "uploadPath": f"images/decisions-genboard/{uuid4().hex}", "fileName": path.name}), "file upload")
     url = data.get("downloadUrl") or data.get("fileUrl")
     if not url:
         raise RuntimeError("Kie.ai file upload returned no URL.")

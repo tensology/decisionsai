@@ -1,6 +1,6 @@
 // Planning board. The host supplies the graph and persists edits and viewport state.
-import { SHAPE_KIND, layoutIface, storyboardOrder, NODE } from './iface-model.js?v=20261207-shot-cards3';
-import { shapeGlyph } from './flow-nodes.js?v=20261208-slice3c';
+import { SHAPE_KIND, layoutIface, storyboardOrder, NODE } from './iface-model.js?v=20261212-still-fades';
+import { shapeGlyph } from './flow-nodes.js?v=20261212-still-fades';
 import { esc, availableBottom } from './canvas-chrome.js?v=20261103-ifaces3';
 
 const MIN_ZOOM = 0.05, MAX_ZOOM = 2;
