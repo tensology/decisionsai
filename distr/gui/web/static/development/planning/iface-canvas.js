@@ -80,6 +80,7 @@ export function createIfaceCanvas(opts) {
     // Frame cards show only the thumbnail; the shot is announced through aria-label/title instead of visible text.
     const frameLabel = (n) => `frame ${frameNo(n)}: ${n.label}`;
     let activeKey = selectedKey || orderedNodes[0]?.key;
+    const liveStencilHtmlByKey = new Map();
     const miniStencilHtml = (n) => {
         if (isShotNode(n) && (n.shot?.thumb || n.shot?.image)) {
             const frameSrc = n.shot.thumb || n.shot.image;
@@ -87,6 +88,13 @@ export function createIfaceCanvas(opts) {
         }
         if (n.shot?.stencil) {
             return `<img class="iface-shot iface-stencil-thumb" alt="" decoding="async" loading="lazy" draggable="false" src="${esc(n.shot.stencil)}"${n.shot?.captured_at ? ` title="Stencil captured ${esc(n.shot.captured_at)}"` : ''}>`;
+        }
+        if (typeof opts.stencilPreviewHtml === 'function' && n.screenId) {
+            const html = opts.stencilPreviewHtml(n);
+            if (html) {
+                liveStencilHtmlByKey.set(n.key, html);
+                return `<div class="iface-stencil-mini-wrap" aria-hidden="true"><iframe class="iface-stencil-mini-frame" sandbox="" tabindex="-1" loading="lazy" scrolling="no" data-mini-stencil-key="${esc(n.key)}"></iframe></div>`;
+            }
         }
         const blocks = Array.isArray(n.stencilBlocks) && n.stencilBlocks.length
             ? n.stencilBlocks
@@ -127,6 +135,12 @@ export function createIfaceCanvas(opts) {
             ${opts.onConnect && n.screenId ? `<button type="button" class="iface-port" data-wire-source aria-label="Drag to link from ${esc(n.label)}" title="Drag to link to another page">+</button>` : ''}
         </div>`;
     }).join('');
+    if (liveStencilHtmlByKey.size) {
+        nodesEl.querySelectorAll('iframe[data-mini-stencil-key]').forEach((frame) => {
+            const html = liveStencilHtmlByKey.get(frame.dataset.miniStencilKey);
+            if (html) frame.srcdoc = html;
+        });
+    }
     const byKeyEl = new Map([...nodesEl.querySelectorAll('[data-node]')].map((n) => [n.dataset.node, n]));
     function setActivePage(key) {
         if (!roving || key === activeKey) return;
@@ -333,13 +347,39 @@ export function createIfaceCanvas(opts) {
         if (prev) prev.hidden = !(b.x * view.zoom + view.x < -1);
         if (next) next.hidden = !((b.x + b.w) * view.zoom + view.x > vw + 1);
     }
+    function avoidMinimap(x, y, zoom, b) {
+        if (!minimapWrap || getComputedStyle(minimapWrap).display === 'none') return [x, y];
+        const vr = viewport.getBoundingClientRect();
+        const mr = minimapWrap.getBoundingClientRect();
+        if (!vr.width || !mr.width) return [x, y];
+        const miniLeft = mr.left - vr.left;
+        const miniTop = mr.top - vr.top;
+        const gap = 14;
+        const right = (b.x + b.w) * zoom + x;
+        const bottom = (b.y + b.h) * zoom + y;
+        if (right > miniLeft - gap && bottom > miniTop - gap) {
+            const shiftLeft = right - (miniLeft - gap);
+            const leftAfter = b.x * zoom + (x - shiftLeft);
+            if (leftAfter >= 16) {
+                x -= shiftLeft;
+            } else {
+                const shiftUp = bottom - (miniTop - gap);
+                const topAfter = b.y * zoom + (y - shiftUp);
+                if (topAfter >= 16) y -= shiftUp;
+            }
+        }
+        return [x, y];
+    }
     let fitted = null;
     function fit({ floor = 0 } = {}) {
         const vw = viewport.clientWidth || 800, vh = readableHeight();
         const b = { x: -14, y: -4, w: layout.width + 28, h: layout.height + 18 };
         const fittedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((vw - 40) / b.w, (vh - 40) / b.h, 1)));
         const zoom = Math.min(MAX_ZOOM, Math.max(fittedZoom, floor));
-        view = { zoom, x: (vw - b.w * zoom) / 2 - b.x * zoom, y: Math.max(16, (vh - b.h * zoom) / 2) - b.y * zoom };
+        let x = (vw - b.w * zoom) / 2 - b.x * zoom;
+        let y = Math.max(16, (vh - b.h * zoom) / 2) - b.y * zoom;
+        if (!layout.strip) [x, y] = avoidMinimap(x, y, zoom, contentBounds());
+        view = { zoom, x, y };
         fitted = floor ? null : view;
         applyView();
         return zoom;
@@ -370,16 +410,18 @@ export function createIfaceCanvas(opts) {
         const pad = 24;
         // A frame strip opens at readable size from the first frame; it scrolls sideways when it is wider than the view.
         const zoom = layout.strip ? 1 : Math.min(1, Math.max(layout.large ? 0.82 : 0.55, Math.min((vw - pad * 2) / b.w, (vh - pad * 2) / b.h)));
-        const x = (b.w * zoom + pad * 2 <= vw)
+        let x = (b.w * zoom + pad * 2 <= vw)
             ? (vw - b.w * zoom) / 2 - b.x * zoom
             : pad - b.x * zoom;
         let y = Math.max(64, (vh - b.h * zoom) / 2) - b.y * zoom;
-        // Storyboard strip: open with the shot row above the bottom-right minimap so no frame sits under it.
+        // Keep cards clear of the bottom-right minimap so no card sits under it.
         if (layout.strip && minimapWrap && getComputedStyle(minimapWrap).display !== 'none') {
             const miniTop = minimapWrap.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
             const rowBottom = (b.y + b.h) * zoom + y;
             const gap = 12;
             if (miniTop > 0 && rowBottom > miniTop - gap) y -= rowBottom - (miniTop - gap);
+        } else if (!layout.strip) {
+            [x, y] = avoidMinimap(x, y, zoom, b);
         }
         view = { zoom, x, y };
         fitted = null;
