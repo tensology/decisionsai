@@ -3502,6 +3502,7 @@ button.plan-doc-add:hover { color: var(--studio-text); }
 .shot-tl-audio-clip { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 8px; border-radius: 4px; border: 1px solid rgba(56, 189, 248, .45); background: repeating-linear-gradient(90deg, rgba(56, 189, 248, .18) 0 3px, rgba(56, 189, 248, .08) 3px 6px); color: #bae6fd; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .shot-tl-gen-audio-clip { cursor: pointer; border-color: rgba(52, 211, 153, .5); background: repeating-linear-gradient(90deg, rgba(52, 211, 153, .2) 0 3px, rgba(52, 211, 153, .08) 3px 6px); color: #a7f3d0; }
 .shot-tl-gen-audio-clip.is-selected { box-shadow: 0 0 0 2px rgba(52, 211, 153, .9); }
+.gen-node-audio { width: 100%; height: 32px; display: block; margin: 4px 0; }
 .shot-tl-audio-empty { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--studio-line); border-radius: 4px; background: transparent; color: var(--studio-muted); font-size: 11px; cursor: pointer; }
 .shot-tl-audio-empty:hover { border-color: var(--studio-accent); color: var(--studio-text); }
 .shot-tl-clip, .shot-tl-cap { position: absolute; top: 0; bottom: 0; box-sizing: border-box; overflow: hidden; border-radius: 4px; }
