@@ -21,7 +21,7 @@ import { buildIfaceModel, focusIfaceJourney, newScreenSource, storyboardOrder, S
 import { createShotTimeline, DEFAULT_END_HOLD } from './shot-timeline.js?v=20261212-gen-audio';
 import { openFinalRender } from './final-render.js?v=20261213-audio-node';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
-import { createIfaceCanvas } from './iface-canvas.js?v=20261212-still-fades';
+import { createIfaceCanvas } from './iface-canvas.js?v=20261213-stencil-mini';
 import { openShotModal as openShotModalView } from './shot-modal.js?v=20261212-shot-tabs';
 import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261213-audio-node';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
@@ -1354,6 +1354,17 @@ export function createPlanConversation(host, root) {
             return item ? `<button type="button" data-message-artifact="${esc(item.id)}">${esc(item.title)}</button>` : '';
         }).join('')}${isAssistant ? toolCardsHtml(message, session.workspace.items, esc, session.dismissedCards || new Set()) : ''}${isAssistant && message.memory_used ? `<p class="plan-memory-hint">Used ${esc(message.memory_used)} note${message.memory_used === 1 ? '' : 's'} from earlier chats</p>` : ''}${isAssistant ? buildResultsHtml(message.build_result, esc, { boardKey: session.workspace.board_key }) : ''}</article>`;
         }).join('');
+        if (session.optimisticUserText) {
+            const lastMsg = (session.conversation.messages || []).at(-1);
+            const alreadySaved = lastMsg && lastMsg.role === 'user'
+                && withoutBoardOutline(lastMsg.content).trim() === session.optimisticUserText.trim();
+            if (!alreadySaved) {
+                log.insertAdjacentHTML(
+                    'beforeend',
+                    `<article class="plan-message plan-message-user" data-plan-optimistic-user><strong>You</strong><div class="plan-message-content">${esc(session.optimisticUserText)}</div></article>`,
+                );
+            }
+        }
         wireToolCards(session, log);
         const messageCount = (session.conversation.messages || []).length;
         if (session.pending && session.chatCollapsed) setChatCollapsed(session, false);
@@ -2631,6 +2642,20 @@ export function createPlanConversation(host, root) {
                     </div>`;
                     const artboardScroll = preview.querySelector('.plan-compare-artboard');
                     const themedScroll = preview.querySelector('.plan-compare-themed');
+                    const fitCompareFrame = (scrollEl, frameEl, isPhone) => {
+                        if (!scrollEl || !frameEl) return;
+                        const avail = Math.max(240, scrollEl.clientWidth - 16);
+                        const naturalW = isPhone ? 390 : 1080;
+                        const scale = Math.min(1, avail / naturalW);
+                        frameEl.style.width = `${naturalW}px`;
+                        frameEl.style.transformOrigin = 'top left';
+                        frameEl.style.transform = scale < 0.999 ? `scale(${scale.toFixed(4)})` : '';
+                        const h = Math.max(760, Math.round(scrollEl.clientHeight / Math.max(0.25, scale)));
+                        frameEl.style.height = `${h}px`;
+                        scrollEl.classList.toggle('plan-compare-scaled', scale < 0.999);
+                    };
+                    let compareStencilFrame = null;
+                    let compareThemedFrame = null;
                     if (result && artboardScroll) {
                         const frame = document.createElement('iframe');
                         frame.title = `${page?.label || 'Page'} stencil`;
@@ -2638,6 +2663,7 @@ export function createPlanConversation(host, root) {
                         frame.referrerPolicy = 'no-referrer';
                         frame.srcdoc = result.html;
                         artboardScroll.append(frame);
+                        compareStencilFrame = frame;
                         setLayoutArtboard(artboardScroll, stencilPage || page);
                     }
                     if (hasThemedPreview && themedScroll) {
@@ -2648,12 +2674,15 @@ export function createPlanConversation(host, root) {
                         tFrame.referrerPolicy = 'no-referrer';
                         tFrame.srcdoc = themedResult.html;
                         themedScroll.append(tFrame);
+                        compareThemedFrame = tFrame;
                         setLayoutArtboard(themedScroll, stencilPage || page);
                     }
                     const img = preview.querySelector('.plan-compare-shot');
                     const metaEl = preview.querySelector('[data-compare-meta]');
                     const syncRenderViewport = () => {
                         const isPhone = artboard.width === 'phone';
+                        if (compareStencilFrame) fitCompareFrame(artboardScroll, compareStencilFrame, isPhone);
+                        if (compareThemedFrame) fitCompareFrame(themedScroll, compareThemedFrame, isPhone);
                         if (themedScroll) themedScroll.dataset.width = artboard.width;
                         if (img) {
                             img.classList.toggle('is-phone', isPhone && Boolean(phoneShotUrl));
@@ -2671,6 +2700,7 @@ export function createPlanConversation(host, root) {
                         bindArtboardWidth(widthControls, artboardScroll, artboard);
                         widthControls.addEventListener('click', () => requestAnimationFrame(syncRenderViewport));
                         syncRenderViewport();
+                        requestAnimationFrame(syncRenderViewport);
                     }
                     const emptyBox = preview.querySelector('.plan-compare-empty');
                     if (img && emptyBox) {
@@ -4549,8 +4579,18 @@ export function createPlanConversation(host, root) {
         if (session.ifaceLayoutLoaded) session.ifaceLayoutMounted = true;
         const isStoryboard = isStoryboardWorkspace(session, model);
         let restoringSelection = false;
+        const previewAssetsForCanvas = sessionAssets(session);
+        const canRenderLiveMiniStencils = !isStoryboard && item?.content && (model.nodes || []).length <= 24;
         const canvas = createIfaceCanvas({
             model, isStoryboard, aspect: Math.min(2.4, Math.max(0.5, width / height)),
+            stencilPreviewHtml: canRenderLiveMiniStencils ? (n) => {
+                if (!n?.screenId) return '';
+                try {
+                    return renderWireframe(item.content, item.title || '', n.screenId, previewAssetsForCanvas, { interactive: false })?.html || '';
+                } catch {
+                    return '';
+                }
+            } : null,
             view: session.ifaceView[cameraKey] || null, selectedKey: session.ifaceSel[viewKey] || null,
             focusKey: session.ifaceFocusKey || null,
             pinned: scoped ? {} : session.ifaceLayout || {},
@@ -5054,11 +5094,25 @@ export function createPlanConversation(host, root) {
         finally { session.pending = ''; session.pollError = ''; refresh(session); monitor(session); }
     }
 
+    function restoreFailedDraft(session, request) {
+        if (!request?.draft) return;
+        if (!session.draft.trim()) {
+            session.draft = request.draft;
+            session.draftVersion++;
+            if (current(session)) {
+                const input = root.querySelector('#plan-language-input');
+                if (input) input.value = session.draft;
+            }
+            saveDraft(session);
+        }
+    }
+
     function acknowledgeMessage(session, request) {
         if (session.draftVersion === request.version) {
             session.draft = '';
             if (current(session)) root.querySelector('#plan-language-input').value = '';
         }
+        session.optimisticUserText = '';
         session.attachments = session.attachments.filter((asset) => !request.attachments.includes(asset.id));
         session.messageRequest = null;
         session.error = '';
@@ -5076,6 +5130,8 @@ export function createPlanConversation(host, root) {
         if (savedMessageStatuses.includes(receipt.status)) {
             acknowledgeMessage(session, request);
         } else if (receipt.status === 'error' || receipt.status === 'interrupted') {
+            restoreFailedDraft(session, request);
+            session.optimisticUserText = '';
             session.messageRequest = null;
             session.error = receipt.status === 'interrupted'
                 ? 'The planning turn was interrupted. Your draft is preserved.'
@@ -5224,15 +5280,27 @@ export function createPlanConversation(host, root) {
             : '';
         const studioPrefix = studioContextPrefix(liveStudioContext(session));
         const outlinePrefix = buildBoardSitemapSummary(session, { fresh: true })?.text || '';
-        const body = { message: `${skillPrefix}${outlinePrefix}${studioPrefix}${session.draft.trim()}`, provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts) };
+        const submittedDraft = session.draft;
+        const submittedText = submittedDraft.trim();
+        const body = { message: `${skillPrefix}${outlinePrefix}${studioPrefix}${submittedText}`, provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts) };
         const payload = JSON.stringify(body);
         const previous = session.messageRequest;
+        // Clear the composer immediately on submit and show an optimistic user bubble;
+        // submittedDraft is kept on request.draft so any error restores it cleanly.
+        session.draft = '';
+        session.draftVersion++;
+        if (current(session)) {
+            const inputEl = root.querySelector('#plan-language-input');
+            if (inputEl) inputEl.value = '';
+        }
+        saveDraft(session);
         const request = {
             id: previous?.payload === payload ? previous.id
                 : (crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')),
-            payload, version: session.draftVersion, attachments,
+            payload, version: session.draftVersion, attachments, draft: submittedDraft,
         };
         session.messageRequest = request;
+        session.optimisticUserText = submittedText;
         session.pending = 'Waiting for assistant...';
         session.streamText = '';
         session.error = '';
@@ -5247,6 +5315,7 @@ export function createPlanConversation(host, root) {
                 session.conversation = await postPlanMessage(session, { ...body, request_id: request.id });
             } catch (error) {
                 session.error = error.message || 'Message failed. Your draft is preserved.';
+                restoreFailedDraft(session, request);
                 recovered = true;
                 try {
                     const conversation = await api(conversationPath(session));
@@ -5267,6 +5336,8 @@ export function createPlanConversation(host, root) {
                     rememberPlanChat(session);
                 }
                 if (session.conversation.status === 'error') {
+                    restoreFailedDraft(session, request);
+                    session.optimisticUserText = '';
                     session.messageRequest = null;
                     session.error = 'The assistant could not complete this request. Your draft is preserved.';
                     if (firstChat) moveFirstDraft(session);
@@ -5277,6 +5348,7 @@ export function createPlanConversation(host, root) {
             }
         } finally {
             session.pending = '';
+            session.optimisticUserText = '';
             stopStreamPaint(session);
             session.turnWatch?.stop();
             session.turnWatch = null;
