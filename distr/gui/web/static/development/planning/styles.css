@@ -3503,8 +3503,8 @@ button.plan-doc-add:hover { color: var(--studio-text); }
 .shot-tl-gen-audio-clip { cursor: pointer; border-color: rgba(52, 211, 153, .5); background: repeating-linear-gradient(90deg, rgba(52, 211, 153, .2) 0 3px, rgba(52, 211, 153, .08) 3px 6px); color: #a7f3d0; }
 .shot-tl-gen-audio-clip.is-selected { box-shadow: 0 0 0 2px rgba(52, 211, 153, .9); }
 .gen-node-audio { width: 100%; height: 32px; display: block; margin: 4px 0; }
-.iface-stencil-mini-wrap { position: relative; flex: 0 0 auto; width: 100%; height: 92px; overflow: hidden; border-radius: 6px; background: #fff; border: 1px solid rgba(15, 23, 42, .14); pointer-events: none; margin: 2px 0; }
-.iface-stencil-mini-frame { position: absolute; top: 0; left: 0; width: 1080px; min-width: 1080px; max-width: none; height: 900px; border: 0; transform: scale(0.182); transform-origin: top left; pointer-events: none; background: #fff; display: block; }
+.iface-stencil-mini-wrap { position: relative; flex: 0 0 auto; width: 100%; height: 78px; overflow: hidden; border-radius: 6px; background: #fff; border: 1px solid rgba(15, 23, 42, .16); pointer-events: none; margin: 2px 0; }
+.iface-stencil-mini-frame { position: absolute; top: 0; left: 0; width: 640px; min-width: 640px; max-width: none; height: 520px; border: 0; transform: scale(0.28); transform-origin: top left; pointer-events: none; background: #fff; display: block; }
 .plan-compare-artboard.plan-compare-scaled { overflow-x: hidden; overflow-y: auto; }
 .shot-tl-audio-empty { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--studio-line); border-radius: 4px; background: transparent; color: var(--studio-muted); font-size: 11px; cursor: pointer; }
 .shot-tl-audio-empty:hover { border-color: var(--studio-accent); color: var(--studio-text); }
