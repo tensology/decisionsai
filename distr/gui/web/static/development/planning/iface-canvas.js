@@ -370,6 +370,12 @@ export function createIfaceCanvas(opts) {
         }
         return [x, y];
     }
+    function stripCenterY(zoom, b) {
+        const vh = readableHeight();
+        const topPad = 40;
+        const avail = Math.max(1, vh - topPad);
+        return topPad + (avail - b.h * zoom) / 2 - b.y * zoom;
+    }
     let fitted = null;
     function fit({ floor = 0 } = {}) {
         const vw = viewport.clientWidth || 800, vh = readableHeight();
@@ -377,7 +383,7 @@ export function createIfaceCanvas(opts) {
         const fittedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((vw - 40) / b.w, (vh - 40) / b.h, 1)));
         const zoom = Math.min(MAX_ZOOM, Math.max(fittedZoom, floor));
         let x = (vw - b.w * zoom) / 2 - b.x * zoom;
-        let y = Math.max(16, (vh - b.h * zoom) / 2) - b.y * zoom;
+        let y = layout.strip ? stripCenterY(zoom, contentBounds()) : Math.max(16, (vh - b.h * zoom) / 2) - b.y * zoom;
         if (!layout.strip) [x, y] = avoidMinimap(x, y, zoom, contentBounds());
         view = { zoom, x, y };
         fitted = floor ? null : view;
@@ -413,14 +419,8 @@ export function createIfaceCanvas(opts) {
         let x = (b.w * zoom + pad * 2 <= vw)
             ? (vw - b.w * zoom) / 2 - b.x * zoom
             : pad - b.x * zoom;
-        let y = Math.max(64, (vh - b.h * zoom) / 2) - b.y * zoom;
-        // Keep cards clear of the bottom-right minimap so no card sits under it.
-        if (layout.strip && minimapWrap && getComputedStyle(minimapWrap).display !== 'none') {
-            const miniTop = minimapWrap.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-            const rowBottom = (b.y + b.h) * zoom + y;
-            const gap = 12;
-            if (miniTop > 0 && rowBottom > miniTop - gap) y -= rowBottom - (miniTop - gap);
-        } else if (!layout.strip) {
+        let y = layout.strip ? stripCenterY(zoom, b) : Math.max(64, (vh - b.h * zoom) / 2) - b.y * zoom;
+        if (!layout.strip) {
             [x, y] = avoidMinimap(x, y, zoom, b);
         }
         view = { zoom, x, y };
@@ -435,18 +435,32 @@ export function createIfaceCanvas(opts) {
         applyView();
     }
     function readableHeight() {
+        const vpRect = viewport.getBoundingClientRect();
+        const elRect = el.getBoundingClientRect();
         const dockHeight = Math.max(...[...el.querySelectorAll('.erd-dock')].map((dock) =>
             dock.offsetHeight + (parseFloat(getComputedStyle(dock).bottom) || 0)), 0);
-        return Math.max(1, viewport.clientHeight - dockHeight - 12);
+        let avail = Math.max(1, viewport.clientHeight - dockHeight - 12);
+        if (elRect.height > 0 && vpRect.height > elRect.height + 4) {
+            avail = Math.min(avail, Math.max(1, elRect.height - dockHeight - 12));
+        }
+        for (const dock of el.querySelectorAll('.erd-dock')) {
+            const dr = dock.getBoundingClientRect();
+            if (dr.height > 0 && dr.top > vpRect.top + 40) {
+                avail = Math.min(avail, dr.top - vpRect.top - 12);
+            }
+        }
+        return Math.max(1, avail);
     }
-    // Strip boards: keep the row of frames reachable; it scrolls sideways and cannot be dragged out of view.
+    // Strip boards: keep the row of frames vertically centered and horizontally reachable.
     function clampStrip(x, y) {
         const b = contentBounds(), margin = 16;
         const clamp = (pos, start, size, avail) => {
             const high = margin - start * view.zoom, low = avail - (start + size) * view.zoom - margin;
             return low > high ? (low + high) / 2 : Math.min(high, Math.max(low, pos));
         };
-        return [clamp(x, b.x, b.w, viewport.clientWidth), clamp(y, b.y, b.h, readableHeight())];
+        const vh = readableHeight();
+        const nextY = b.h * view.zoom <= vh - 40 ? stripCenterY(view.zoom, b) : clamp(y, b.y, b.h, vh);
+        return [clamp(x, b.x, b.w, viewport.clientWidth), nextY];
     }
     function panTo(x, y) {
         if (layout.strip) [x, y] = clampStrip(x, y);
@@ -480,7 +494,8 @@ export function createIfaceCanvas(opts) {
         if (!view) view = { zoom: 1, x: 0, y: 0 };
         const cx = (viewport.clientWidth || 800) / 2, cy = (viewport.clientHeight || 500) / 2;
         const k = 1 / view.zoom;
-        view = { zoom: 1, x: cx - (cx - view.x) * k, y: cy - (cy - view.y) * k };
+        const nextY = layout.strip ? stripCenterY(1, contentBounds()) : cy - (cy - view.y) * k;
+        view = { zoom: 1, x: cx - (cx - view.x) * k, y: nextY };
         fitted = null;
         applyView();
     }
