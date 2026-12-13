@@ -334,6 +334,7 @@ class ExternalKanbanMixin:
                 list_name = (item.get("name") or "").lower()
                 if lane_lower == list_name or lane_lower in list_name or list_name in lane_lower:
                     return item, lists
+            return None, lists
         return lists[0], lists
 
     def _jira_transition_id_for_status(self, acct: dict, issue_key: str, status_name: str) -> tuple[str, list[str]]:

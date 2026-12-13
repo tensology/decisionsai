@@ -237,14 +237,20 @@ class OpenPageTool(BaseTool):
         self._chat_manager = chat_manager
 
     def _run(self, page: str = "", **kwargs) -> str:
+        page_clean = (page or "").strip().lower()
+        if page_clean and (
+            page_clean in _PAGE_MAP
+            or page_clean in ("new agent", "create agent", "new agent conversation", "new chat", "new conversation")
+            or page_clean.startswith("/")
+        ):
+            return self._open(page)
         spoken = resolve_open_page_key(str(kwargs.get("last_user_message") or ""))
-        # The request the user actually said wins over a wrong page argument.
         if spoken:
             return self._open(spoken)
         return self._open(page)
 
     async def _arun(self, page: str = "", **kwargs) -> str:
-        return self._open(page)
+        return self._run(page=page, **kwargs)
 
     def _open(self, page: str) -> str:
         page_lower = (page or "").strip().lower()

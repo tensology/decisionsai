@@ -42,6 +42,171 @@ def gmail_send_confirmed(result: Any, *, thread_id: str | None = None) -> bool:
     )
 
 
+def _local_iana_timezone() -> Optional[str]:
+    """Best-effort IANA time zone name for the host (e.g. 'Africa/Johannesburg')."""
+    env_tz = (os.environ.get("TZ") or "").strip().lstrip(":")
+    if env_tz:
+        try:
+            ZoneInfo(env_tz)
+            return env_tz
+        except ZoneInfoNotFoundError:
+            pass
+    try:
+        real_localtime = os.path.realpath("/etc/localtime")
+        marker = "zoneinfo/"
+        if marker in real_localtime:
+            candidate = real_localtime.split(marker, 1)[1].strip("/")
+            if candidate:
+                ZoneInfo(candidate)
+                return candidate
+    except (OSError, ZoneInfoNotFoundError):
+        pass
+    return None
+
+
+_RECURRENCE_SHORTHANDS = {
+    "daily": "RRULE:FREQ=DAILY",
+    "every day": "RRULE:FREQ=DAILY",
+    "everyday": "RRULE:FREQ=DAILY",
+    "weekly": "RRULE:FREQ=WEEKLY",
+    "every week": "RRULE:FREQ=WEEKLY",
+    "weekdays": "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+    "weekday": "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+    "monthly": "RRULE:FREQ=MONTHLY",
+    "every month": "RRULE:FREQ=MONTHLY",
+    "yearly": "RRULE:FREQ=YEARLY",
+    "annually": "RRULE:FREQ=YEARLY",
+    "every year": "RRULE:FREQ=YEARLY",
+}
+_RRULE_FREQ_RE = re.compile(
+    r"(?i)(?:^|;)FREQ=(?:DAILY|WEEKLY|MONTHLY|YEARLY|HOURLY|MINUTELY|SECONDLY)(?:;|$)"
+)
+
+
+def _normalize_calendar_recurrence(recurrence: Any) -> Optional[List[str]]:
+    """Normalize Google Calendar recurrence rules into RFC 5545 strings (e.g. ['RRULE:FREQ=DAILY'])."""
+    if recurrence is None:
+        return None
+    if isinstance(recurrence, str):
+        text = recurrence.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except (json.JSONDecodeError, ValueError) as exc:
+                raise ValueError(f"Invalid recurrence JSON: {recurrence!r}") from exc
+            if not isinstance(parsed, list):
+                raise ValueError("recurrence must be a rule string or list of rule strings")
+            items = parsed
+        else:
+            items = [text]
+    elif isinstance(recurrence, (list, tuple)):
+        items = list(recurrence)
+    else:
+        raise ValueError("recurrence must be a rule string or list of RFC 5545 rule strings")
+
+    normalized: List[str] = []
+    for raw_item in items:
+        if not isinstance(raw_item, str):
+            raise ValueError(f"Invalid recurrence entry: {raw_item!r}")
+        rule = raw_item.strip()
+        if not rule:
+            continue
+        shorthand = _RECURRENCE_SHORTHANDS.get(rule.lower())
+        if shorthand:
+            normalized.append(shorthand)
+            continue
+        upper_prefix = rule.split(":", 1)[0].upper() if ":" in rule else ""
+        if upper_prefix in ("RRULE", "EXRULE", "RDATE", "EXDATE"):
+            body = rule.split(":", 1)[1].strip()
+            if not body:
+                raise ValueError(f"Invalid recurrence rule: {raw_item!r}")
+            if upper_prefix == "RRULE" and not _RRULE_FREQ_RE.search(body):
+                raise ValueError(
+                    f"Invalid RRULE (missing valid FREQ=...): {raw_item!r}"
+                )
+            normalized.append(f"{upper_prefix}:{body}")
+        elif _RRULE_FREQ_RE.search(rule):
+            normalized.append(f"RRULE:{rule}")
+        else:
+            raise ValueError(
+                f"Invalid recurrence rule {raw_item!r}. Use RFC 5545 format such as 'RRULE:FREQ=DAILY'."
+            )
+    return normalized
+
+
+def _normalize_calendar_reminders(reminders: Any) -> Optional[Dict[str, Any]]:
+    """Normalize Google Calendar reminders into {'useDefault': bool, 'overrides': [...]}."""
+    if reminders is None:
+        return None
+    if isinstance(reminders, str):
+        text = reminders.strip()
+        if not text:
+            return None
+        if text.isdigit():
+            reminders = int(text)
+        elif text.startswith(("{", "[")):
+            try:
+                reminders = json.loads(text)
+            except (json.JSONDecodeError, ValueError) as exc:
+                raise ValueError(f"Invalid reminders JSON: {reminders!r}") from exc
+        else:
+            raise ValueError(
+                f"Invalid reminders value {reminders!r}. Pass minutes (int), list of overrides, or Google Calendar reminders dict."
+            )
+
+    if isinstance(reminders, bool):
+        raise ValueError("reminders cannot be a boolean; pass minutes (int) or a reminders dict")
+
+    if isinstance(reminders, int):
+        if reminders < 0 or reminders > 40320:
+            raise ValueError("reminder minutes must be between 0 and 40320")
+        return {"useDefault": False, "overrides": [{"method": "popup", "minutes": reminders}]}
+
+    if isinstance(reminders, dict):
+        use_default = reminders.get("useDefault")
+        raw_overrides = reminders.get("overrides")
+        if raw_overrides is None and "minutes" in reminders:
+            raw_overrides = [reminders]
+            use_default = False
+        if use_default is True and not raw_overrides:
+            return {"useDefault": True}
+        if raw_overrides is None:
+            if use_default is False:
+                return {"useDefault": False, "overrides": []}
+            raise ValueError("reminders dict must specify 'useDefault' or 'overrides'")
+        reminders = raw_overrides
+
+    if isinstance(reminders, (list, tuple)):
+        overrides: List[Dict[str, Any]] = []
+        for entry in reminders:
+            if isinstance(entry, bool):
+                raise ValueError("Invalid reminder entry: boolean")
+            if isinstance(entry, int):
+                minutes = entry
+                method = "popup"
+            elif isinstance(entry, dict):
+                method = str(entry.get("method") or "popup").strip().lower()
+                raw_min = entry.get("minutes")
+                if isinstance(raw_min, bool) or raw_min is None:
+                    raise ValueError(f"Reminder override requires integer 'minutes': {entry!r}")
+                try:
+                    minutes = int(raw_min)
+                except (ValueError, TypeError) as exc:
+                    raise ValueError(f"Invalid reminder minutes: {entry!r}") from exc
+            else:
+                raise ValueError(f"Invalid reminder override: {entry!r}")
+            if method not in ("popup", "email"):
+                raise ValueError(f"Unsupported reminder method {method!r}; use 'popup' or 'email'")
+            if minutes < 0 or minutes > 40320:
+                raise ValueError("reminder minutes must be between 0 and 40320")
+            overrides.append({"method": method, "minutes": minutes})
+        return {"useDefault": False, "overrides": overrides}
+
+    raise ValueError(f"Unsupported reminders value: {reminders!r}")
+
+
 def _calendar_datetime(value: datetime, time_zone: Optional[str] = None) -> datetime:
     """Attach the requested or system-local zone to naive calendar datetimes."""
     if value.tzinfo is not None:
@@ -1257,34 +1422,83 @@ class GoogleWorkspaceConnector:
             return False
     
     def read_pdf_from_drive(self, file_id: str) -> Optional[str]:
-        """Read PDF file from Google Drive (exports as text)"""
+        """Read a PDF file from Google Drive by downloading binary content and extracting text.
+
+        Falls back to Drive /export?mimeType=text/plain only for native Google Docs.
+        """
         if not self._ensure_valid_token():
             return None
-        
-        # Export PDF as plain text
-        export_url = f"https://www.googleapis.com/drive/v3/files/{file_id}/export?mimeType=text/plain"
-        
+
+        headers = {'Authorization': f'Bearer {self.access_token}'}
+        media_url = f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media"
         try:
-            headers = {'Authorization': f'Bearer {self.access_token}'}
-            response = requests.get(export_url, headers=headers)
-            response.raise_for_status()
-            return response.text
+            response = requests.get(media_url, headers=headers, timeout=30)
+            if response.status_code == 200 and response.content:
+                pdf_bytes = response.content
+                extracted = self._extract_pdf_bytes_text(pdf_bytes)
+                if extracted is not None:
+                    self.last_error = None
+                    return extracted
+                # If not a valid PDF (e.g. plain text file), decode UTF-8 as fallback.
+                if not pdf_bytes.startswith(b"%PDF"):
+                    self.last_error = None
+                    return pdf_bytes.decode("utf-8", errors="replace")
+                self.last_error = "Downloaded PDF from Drive but could not extract text."
+                return None
+
+            # Native Google Workspace documents return 403 fileNotDownloadable on ?alt=media;
+            # fall back to /export for native Google Docs.
+            export_url = f"https://www.googleapis.com/drive/v3/files/{file_id}/export?mimeType=text/plain"
+            export_resp = requests.get(export_url, headers=headers, timeout=30)
+            export_resp.raise_for_status()
+            self.last_error = None
+            return export_resp.text
         except Exception as e:
-            logger.error(f"Failed to read PDF: {e}", exc_info=True)
+            self.last_error = f"Failed to read PDF from Drive: {e}"
+            logger.error("Failed to read PDF: %s", e, exc_info=True)
+            return None
+
+    @staticmethod
+    def _extract_pdf_bytes_text(pdf_bytes: bytes) -> Optional[str]:
+        """Extract text from raw PDF bytes using pypdf/PyPDF2 or PyMuPDF if available."""
+        if not pdf_bytes or not pdf_bytes.startswith(b"%PDF"):
+            return None
+        try:
+            import pypdf  # type: ignore
+            reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+            return "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
+        except Exception:
+            pass
+        try:
+            import fitz  # type: ignore
+            with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+                return "\n\n".join(page.get_text() for page in doc).strip()
+        except Exception:
+            pass
+        try:
+            import PyPDF2  # type: ignore
+            reader = PyPDF2.PdfReader(io.BytesIO(pdf_bytes))
+            return "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
+        except Exception:
             return None
     
     # ==================== Google Calendar Methods ====================
     
     def create_calendar_event(self, summary: str, start_time: datetime, end_time: datetime,
                              description: Optional[str] = None, location: Optional[str] = None,
-                             time_zone: Optional[str] = None) -> Optional[str]:
+                             time_zone: Optional[str] = None,
+                             recurrence: Optional[Any] = None,
+                             reminders: Optional[Any] = None) -> Optional[str]:
         """Create calendar event"""
         if not self._ensure_valid_token():
             return None
 
+        norm_recurrence = _normalize_calendar_recurrence(recurrence)
+        norm_reminders = _normalize_calendar_reminders(reminders)
+
         start_time = _calendar_datetime(start_time, time_zone)
         end_time = _calendar_datetime(end_time, time_zone)
-        event = {
+        event: Dict[str, Any] = {
             'summary': summary,
             'start': {
                 'dateTime': start_time.isoformat(),
@@ -1293,7 +1507,10 @@ class GoogleWorkspaceConnector:
                 'dateTime': end_time.isoformat(),
             }
         }
-        calendar_zone = time_zone or getattr(start_time.tzinfo, "key", None)
+        calendar_zone = time_zone or getattr(start_time.tzinfo, "key", None) or _local_iana_timezone()
+        if not calendar_zone and norm_recurrence:
+            # Google Calendar API requires an IANA timeZone on start/end for recurring events.
+            calendar_zone = "UTC"
         if calendar_zone:
             event['start']['timeZone'] = calendar_zone
             event['end']['timeZone'] = calendar_zone
@@ -1302,6 +1519,10 @@ class GoogleWorkspaceConnector:
             event['description'] = description
         if location:
             event['location'] = location
+        if norm_recurrence:
+            event['recurrence'] = norm_recurrence
+        if norm_reminders is not None:
+            event['reminders'] = norm_reminders
         
         url = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
         result = self._make_request('POST', url, json=event)
@@ -1318,11 +1539,16 @@ class GoogleWorkspaceConnector:
         description: Optional[str] = None,
         location: Optional[str] = None,
         time_zone: Optional[str] = None,
+        recurrence: Optional[Any] = None,
+        reminders: Optional[Any] = None,
     ) -> bool:
         """Update one primary-calendar event without creating a replacement."""
         if not event_id or not self._ensure_valid_token():
             return False
         from urllib.parse import quote
+
+        norm_recurrence = _normalize_calendar_recurrence(recurrence)
+        norm_reminders = _normalize_calendar_reminders(reminders)
 
         event: Dict[str, Any] = {}
         if summary is not None:
@@ -1337,9 +1563,15 @@ class GoogleWorkspaceConnector:
             aware = _calendar_datetime(value, time_zone)
             payload = {"dateTime": aware.isoformat()}
             calendar_zone = time_zone or getattr(aware.tzinfo, "key", None)
+            if not calendar_zone and norm_recurrence:
+                calendar_zone = _local_iana_timezone() or "UTC"
             if calendar_zone:
                 payload["timeZone"] = calendar_zone
             event[key] = payload
+        if norm_recurrence is not None:
+            event["recurrence"] = norm_recurrence
+        if norm_reminders is not None:
+            event["reminders"] = norm_reminders
         if not event:
             return False
         url = (
@@ -1348,18 +1580,76 @@ class GoogleWorkspaceConnector:
         )
         return self._make_request("PATCH", url, json=event) is not None
 
-    def delete_calendar_event(self, event_id: str) -> bool:
-        """Delete one event from the primary calendar by its event ID."""
+    def get_calendar_event(self, event_id: str) -> Optional[Dict[str, Any]]:
+        """Get one event from the primary calendar by its event ID."""
         if not event_id or not self._ensure_valid_token():
-            return False
-
+            return None
         from urllib.parse import quote
 
         url = (
             "https://www.googleapis.com/calendar/v3/calendars/primary/events/"
             + quote(str(event_id), safe="")
         )
+        return self._make_request("GET", url)
+
+    def delete_calendar_event(self, event_id: str, *, delete_series: bool = False) -> bool:
+        """Delete one event from the primary calendar by its event ID.
+
+        When ``delete_series=True`` and ``event_id`` is an expanded recurring instance ID
+        (e.g. ``masterid_20261213T110000Z`` or ``masterid_20261213``), deletes the master
+        series event ID instead so the entire recurring series is removed.
+        """
+        if not event_id or not self._ensure_valid_token():
+            return False
+
+        from urllib.parse import quote
+
+        target_id = str(event_id).strip()
+        if delete_series:
+            match = re.match(r"^(.+?)_\d{8}(?:T\d{6}Z)?$", target_id)
+            if match:
+                target_id = match.group(1)
+
+        url = (
+            "https://www.googleapis.com/calendar/v3/calendars/primary/events/"
+            + quote(target_id, safe="")
+        )
         return self._make_request("DELETE", url) is not None
+
+    def delete_calendar_events_batch(
+        self,
+        event_ids: List[str],
+        *,
+        delete_series: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Delete multiple primary-calendar events in order."""
+        results: List[Dict[str, Any]] = []
+        for idx, raw_id in enumerate(event_ids):
+            eid = str(raw_id or "").strip()
+            if not eid:
+                results.append(
+                    {
+                        "index": idx,
+                        "event_id": "",
+                        "deleted": False,
+                        "error": "missing event_id",
+                    }
+                )
+                continue
+            ok = (
+                self.delete_calendar_event(eid, delete_series=True)
+                if delete_series
+                else self.delete_calendar_event(eid)
+            )
+            results.append(
+                {
+                    "index": idx,
+                    "event_id": eid,
+                    "deleted": bool(ok),
+                    "error": None if ok else (str(getattr(self, "last_error", "") or "").strip() or "delete failed"),
+                }
+            )
+        return results
 
     def create_calendar_events_batch(
         self,
@@ -1368,7 +1658,7 @@ class GoogleWorkspaceConnector:
         """Create multiple primary-calendar events in order (one API call each).
 
         Each dict must include: summary (str), start_time (datetime), end_time (datetime).
-        Optional: description, location (str).
+        Optional: description, location, time_zone, recurrence, reminders.
 
         Returns rows: index, summary, event_id (or None), error (or None).
         """
@@ -1400,14 +1690,27 @@ class GoogleWorkspaceConnector:
                     }
                 )
                 continue
-            eid = self.create_calendar_event(
-                summary,
-                st,
-                et,
-                ev.get("description"),
-                ev.get("location"),
-                ev.get("time_zone"),
-            )
+            try:
+                eid = self.create_calendar_event(
+                    summary,
+                    st,
+                    et,
+                    ev.get("description"),
+                    ev.get("location"),
+                    ev.get("time_zone"),
+                    recurrence=ev.get("recurrence"),
+                    reminders=ev.get("reminders"),
+                )
+            except ValueError as exc:
+                results.append(
+                    {
+                        "index": logical_index,
+                        "summary": summary,
+                        "event_id": None,
+                        "error": str(exc),
+                    }
+                )
+                continue
             results.append(
                 {
                     "index": logical_index,
@@ -1418,23 +1721,32 @@ class GoogleWorkspaceConnector:
             )
         return results
 
-    def get_calendar_events(self, time_min: Optional[datetime] = None, time_max: Optional[datetime] = None, 
-                           max_results: int = 10) -> Optional[List[Dict[str, Any]]]:
+    def get_calendar_events(
+        self,
+        time_min: Optional[datetime] = None,
+        time_max: Optional[datetime] = None,
+        max_results: int = 10,
+        single_events: bool = True,
+        query: Optional[str] = None,
+    ) -> Optional[List[Dict[str, Any]]]:
         """Get calendar events"""
         if not self._ensure_valid_token():
             return None
         
         url = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
-        params = {
+        params: Dict[str, Any] = {
             'maxResults': max_results,
-            'singleEvents': True,
-            'orderBy': 'startTime'
+            'singleEvents': bool(single_events),
         }
+        if single_events:
+            params['orderBy'] = 'startTime'
         
         if time_min:
             params['timeMin'] = _calendar_query_time(time_min)
         if time_max:
             params['timeMax'] = _calendar_query_time(time_max)
+        if query and str(query).strip():
+            params['q'] = str(query).strip()
         
         result = self._make_request('GET', url, params=params)
         
@@ -1448,7 +1760,7 @@ class GoogleWorkspaceConnector:
         tomorrow = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
         time_min = tomorrow
         time_max = tomorrow + timedelta(days=1)
-        return self.get_calendar_events(time_min=time_min, time_max=time_max)
+        return self.get_calendar_events(time_min=time_min, time_max=time_max, max_results=50)
     
     def get_schedule_this_week(self) -> Optional[List[Dict[str, Any]]]:
         """Get schedule for this week"""
@@ -1458,7 +1770,7 @@ class GoogleWorkspaceConnector:
         monday = today - timedelta(days=days_since_monday)
         next_monday = monday + timedelta(days=7)
         
-        return self.get_calendar_events(time_min=monday, time_max=next_monday)
+        return self.get_calendar_events(time_min=monday, time_max=next_monday, max_results=250)
     
     # ==================== Google Docs Methods ====================
     
@@ -1517,7 +1829,8 @@ class GoogleWorkspaceConnector:
             doc_info = self._make_request('GET', docs_url)
             
             if not doc_info:
-                return doc_id
+                self.last_error = self.last_error or f"Document {doc_id} was created, but reading it to insert content failed."
+                return None
             
             body_end_index = 1
             if 'body' in doc_info and 'content' in doc_info['body']:
@@ -1557,11 +1870,14 @@ class GoogleWorkspaceConnector:
             
             if not update_result:
                 logger.warning(f"Document {doc_id} created but content insertion failed. Document may be empty.")
+                self.last_error = self.last_error or f"Document {doc_id} was created, but inserting plain text content failed."
+                return None
             
             return doc_id
         except Exception as e:
             logger.error(f"Failed to insert plain text: {e}", exc_info=True)
-            return doc_id
+            self.last_error = f"Document {doc_id} was created, but inserting plain text failed: {e}"
+            return None
     
     def _insert_formatted_markdown(self, doc_id: str, markdown_content: str) -> Optional[str]:
         """Insert formatted markdown into Google Doc with proper styling"""
@@ -1572,7 +1888,8 @@ class GoogleWorkspaceConnector:
             doc_info = self._make_request('GET', docs_url)
             
             if not doc_info:
-                return doc_id
+                self.last_error = self.last_error or f"Document {doc_id} was created, but reading it to insert content failed."
+                return None
             
             body_end_index = 1
             if 'body' in doc_info and 'content' in doc_info['body']:
@@ -1717,11 +2034,14 @@ class GoogleWorkspaceConnector:
             
             if not update_result:
                 logger.warning(f"Document {doc_id} created but content insertion failed. Document may be empty.")
+                self.last_error = self.last_error or f"Document {doc_id} was created, but inserting formatted markdown failed."
+                return None
             
             return doc_id
         except Exception as e:
             logger.error(f"Failed to insert formatted markdown: {e}", exc_info=True)
-            return doc_id
+            self.last_error = f"Document {doc_id} was created, but inserting formatted markdown failed: {e}"
+            return None
     
     def _markdown_to_html(self, markdown: str) -> str:
         """Convert markdown to HTML for Google Docs"""

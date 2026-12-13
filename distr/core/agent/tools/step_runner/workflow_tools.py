@@ -133,7 +133,9 @@ def _reference_workflow_block(wf: dict, *, header: str = "") -> str:
             action = s.get("action_type", "agent_instruction")
             status = s.get("status", "pending")
             nm = s.get("name", "Unnamed")
-            lines.append(f"  {int(s.get('position', 0)) + 1}. {nm} [{action}] — {status}")
+            sid = s.get("id")
+            sid_tag = f" (step_id={sid})" if sid is not None else ""
+            lines.append(f"  {int(s.get('position', 0)) + 1}. {nm}{sid_tag} [{action}] — {status}")
             ins = s.get("instruction")
             if ins:
                 lines.append(f"     Instruction: {ins[:180]}...")
@@ -520,12 +522,13 @@ class GetProjectStatusTool(BaseTool):
                 requested_project = (project_name or "").strip()
                 if requested_project:
                     project = db.query(Project).filter(
-                        Project.name.ilike(f"%{requested_project}%")
+                        Project.deleted_at.is_(None),
+                        Project.name.ilike(f"%{requested_project}%"),
                     ).first()
                 else:
                     project = (
                         db.query(Project)
-                        .filter(Project.in_use == True)  # noqa: E712 - SQLAlchemy comparison
+                        .filter(Project.deleted_at.is_(None), Project.in_use == True)  # noqa: E712 - SQLAlchemy comparison
                         .order_by(Project.modified_date.desc())
                         .first()
                     )
@@ -546,7 +549,7 @@ class GetProjectStatusTool(BaseTool):
                 active_cli = (
                     db.query(AutoWorkflow)
                     .filter(
-                        AutoWorkflow.workflow_type == "pi_agent",
+                        AutoWorkflow.workflow_type.in_(["pi_agent", "project_cli"]),
                         AutoWorkflow.status == "in_progress",
                         AutoWorkflow.name.ilike(f"%{project_display_name}%"),
                     )
@@ -681,7 +684,9 @@ class GetProjectStatusTool(BaseTool):
                             if tickets:
                                 sections.append(f"  Lane '{lane.name}': {len(tickets)} ticket(s)")
                                 for t in tickets[:5]:
-                                    sections.append(f"    - {t.title} [{t.priority}]")
+                                    sections.append(f"    - #{t.id} {t.title} [{t.priority}]")
+                                if len(tickets) > 5:
+                                    sections.append(f"    ... (+{len(tickets) - 5} more)")
 
             if len(sections) <= 2:
                 sections.append("\nNo recent workflow runs, CLI activity, or ticket board entries found for this project.")
@@ -1353,12 +1358,22 @@ class ScheduledActionTool(BaseTool):
             if not wf or wf.workflow_type != "scheduled":
                 return None
             step = sorted(list(wf.steps or []), key=lambda s: s.position or 0)[0] if wf.steps else None
+            existing_cfg: dict[str, Any] = {}
+            if step and getattr(step, "config", None):
+                try:
+                    parsed_cfg = json.loads(step.config) if isinstance(step.config, str) else step.config
+                    if isinstance(parsed_cfg, dict):
+                        existing_cfg = parsed_cfg
+                except Exception:
+                    existing_cfg = {}
+            existing_target_ctx = existing_cfg.get("target_context") if isinstance(existing_cfg.get("target_context"), dict) else {}
+            existing_safety = existing_cfg.get("safety") if isinstance(existing_cfg.get("safety"), dict) else {}
             spec = {
                 "title": title if title is not None else (wf.name or "Scheduled action"),
                 "schedule": schedule if schedule is not None else _scheduled_schedule_from_workflow(wf),
                 "action": desktop_action if desktop_action is not None else _scheduled_action_from_step(step),
-                "target_context": target_context or {},
-                "safety": safety or {},
+                "target_context": target_context if target_context is not None else existing_target_ctx,
+                "safety": safety if safety is not None else existing_safety,
             }
             compiled = compile_scheduled_action_workflow(spec)
             workflow_data = compiled["workflow"]
@@ -1445,6 +1460,8 @@ class ScheduledActionTool(BaseTool):
                 )
 
             if operation == "cancel":
+                if workflow_id is None and not (title or "").strip():
+                    return "Error: workflow_id or title is required to cancel a scheduled action."
                 resolved = self._resolve_workflow_id(workflow_id=workflow_id, title=title)
                 if not resolved:
                     return "Error: I could not find that scheduled action to cancel."
@@ -1460,9 +1477,14 @@ class ScheduledActionTool(BaseTool):
                     return f"Error: I could not find that scheduled action to {operation}."
                 resolved_id = int(resolved["workflow_id"])
                 enabled = False if operation == "disable" else True if operation == "enable" else None
+                # Only rename if workflow_id was explicitly provided alongside a new title (or new_title in kwargs);
+                # when title was used to look up the action, keep the existing workflow name.
+                new_title = kwargs.get("new_title")
+                if new_title is None and workflow_id is not None and title is not None:
+                    new_title = title
                 updated = self._update_existing(
                     resolved_id,
-                    title=title,
+                    title=new_title,
                     schedule=schedule,
                     desktop_action=desktop_action,
                     target_context=target_context,
@@ -1797,7 +1819,7 @@ class ContinueWorkflowTool(BaseTool):
             if effective_workflow_id is None and workflow_name:
                 resolved, err = resolve_workflow_id(workflow_name=workflow_name)
                 if err:
-                    return None, err
+                    return None, err, "continue"
                 effective_workflow_id = resolved
             if effective_workflow_id is None:
                 effective_workflow_id = _get_remembered_workflow_id()

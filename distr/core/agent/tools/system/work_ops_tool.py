@@ -55,7 +55,7 @@ class WorkOpsTool(BaseTool):
         if ticket_id:
             ids.append(int(ticket_id))
         if not ids and text:
-            ids.extend(int(m) for m in re.findall(r"#?(\d{1,7})", text))
+            ids.extend(int(m) for m in re.findall(r"(?:#|\bticket\s*#?)(\d{1,7})\b", text, flags=re.IGNORECASE))
 
         if action_name in {"intake", "scan_intake", "jira_intake", "check_intake"}:
             result = work_ops.work_intake(board_id=board_id or None)
@@ -64,13 +64,28 @@ class WorkOpsTool(BaseTool):
         elif action_name in {"draft", "show_draft", "client_draft"}:
             if not ids:
                 return "Tell me which ticket draft to show."
-            result = work_ops.work_draft(ids[0])
+            if len(ids) > 1:
+                items = [work_ops.work_draft(tid) for tid in ids]
+                result = {"spoken_summary": f"Loaded {len(items)} ticket drafts.", "drafts": items}
+            else:
+                result = work_ops.work_draft(ids[0])
         elif action_name in {"send", "send_to_client", "approve_send"}:
             if not ids:
                 return "Tell me which ticket to send to the client."
+            if len(ids) > 1:
+                return "Error: work_ops send accepts one ticket_id at a time so each client message is confirmed individually."
             result = work_ops.work_send(ids[0])
+        elif action_name in {"status", "work_status", "check_status", ""}:
+            if len(ids) > 1:
+                items = [work_ops.work_status(tid) for tid in ids]
+                result = {"spoken_summary": f"Checked status for {len(items)} tickets.", "statuses": items}
+            else:
+                result = work_ops.work_status(ids[0] if ids else None)
         else:
-            result = work_ops.work_status(ids[0] if ids else None)
+            return (
+                f"Error: Unknown work_ops action '{action}'. "
+                "Available actions: status, intake, run, draft, send."
+            )
 
         spoken = str(result.get("spoken_summary") or "Done.")
         return voice_then_reference(spoken, json.dumps(result, ensure_ascii=False, indent=2, default=str))

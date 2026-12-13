@@ -614,10 +614,10 @@ class ImageGeneratorTool(BaseTool):
             else:
                 logger.warning(f"Reference image not found or not an image: {img_path}")
         
-        # Check if SVG is requested (note: most APIs generate raster images)
+        # Check if SVG is requested (note: image APIs generate raster PNG images, never write PNG bytes as .svg)
         prompt_lower = prompt.lower()
         is_svg_request = "svg" in prompt_lower or ("icon" in prompt_lower and "svg" in prompt_lower)
-        output_format = "svg" if is_svg_request else "png"
+        output_format = "png"
         
         # Generate image based on provider
         # Note: OpenRouter models like google/gemini-2.5-flash-image ARE image generation models

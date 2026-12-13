@@ -88,12 +88,22 @@ class InitiativeAttentionTool(BaseTool):
                 spoken = "Unlinked." if result["removed"] else "That address wasn't linked."
             elif act == "waiting":
                 result = attention.waiting_tensions()
-                spoken = ("Nobody is waiting behind something you set aside." if not result
-                          else " ".join(attention.tension_text(w) for w in result[:3]))
-            else:
+                if not result:
+                    spoken = "Nobody is waiting behind something you set aside."
+                else:
+                    spoken = " ".join(attention.tension_text(w) for w in result[:3])
+                    if len(result) > 3:
+                        spoken += f" And {len(result) - 3} more."
+            elif act in {"list", "status", "snapshot", ""}:
                 result = attention.snapshot()
                 spoken = (f"{len(result['ignored_clients'])} client(s) and {len(result['ignored_project_ids'])} "
                           f"project(s) set aside; {len(result['address_links'])} email link(s).")
+            else:
+                return (
+                    f"Error: Unknown initiative_attention action '{action}'. "
+                    "Available actions: list, waiting, ignore_client, unignore_client, "
+                    "ignore_project, unignore_project, focus, unfocus, link_email, unlink_email."
+                )
         except (ValueError, TensologyApiError) as exc:
             return str(exc)
         from distr.core.agent.tool_voice_format import voice_then_reference

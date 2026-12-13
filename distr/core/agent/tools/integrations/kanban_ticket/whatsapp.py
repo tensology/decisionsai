@@ -482,7 +482,14 @@ class WhatsAppKanbanMixin:
             query = s.query(WhatsAppMessage).filter(WhatsAppMessage.jid_phone == phone)
             if unprocessed_only:
                 query = query.filter(WhatsAppMessage.processed == False)
-            rows = query.order_by(WhatsAppMessage.whatsapp_timestamp.asc()).limit(limit).all()
+            rows = list(
+                reversed(
+                    query.order_by(
+                        WhatsAppMessage.whatsapp_timestamp.desc(),
+                        WhatsAppMessage.id.desc(),
+                    ).limit(limit).all()
+                )
+            )
             row_snapshots = [self._whatsapp_message_snapshot(row) for row in rows]
         if not row_snapshots:
             return voice_then_reference(

@@ -187,6 +187,11 @@ class DocumentExtractorTool(BaseTool):
                 else:
                     doc = Document(file_path_or_bytes)
                 paragraphs = [para.text for para in doc.paragraphs if para.text.strip()]
+                for table in getattr(doc, "tables", []):
+                    for row in table.rows:
+                        cells = [cell.text.strip() for cell in row.cells]
+                        if any(cells):
+                            paragraphs.append(" | ".join(cells))
                 return "\n".join(paragraphs)
             else:
                 # Legacy .doc format - requires antiword or textutil (macOS)
@@ -370,6 +375,7 @@ class DocumentExtractorTool(BaseTool):
     
     def _run(self, file_path: str, extract_archives: bool = False, **kwargs) -> str:
         """Extract text content from the specified document file."""
+        file_path = os.path.expanduser(str(file_path or "").strip())
         if not os.path.exists(file_path):
             return f"Error: File not found: {file_path}"
         

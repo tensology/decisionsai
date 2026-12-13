@@ -67,24 +67,44 @@ class BoardNotesTool(BaseTool):
             notes = load_board_notes()
             if not notes:
                 return "No ticket board notes yet."
-            lines = ["Ticket board notes:"]
+            lines = [f"Ticket board notes ({len(notes)} total):"]
             for note in notes[:20]:
                 title_text = note.get("title") or "Untitled"
                 body = (note.get("content") or "").strip()
                 preview = " ".join(body.split())
                 if len(preview) > 400:
-                    preview = preview[:399].rstrip() + "…"
+                    preview = preview[:399].rstrip() + "… [use action='get' with note_id for full text]"
                 lines.append(f"- [{note.get('id')}] {title_text}: {preview or '(empty)'}")
+            if len(notes) > 20:
+                lines.append(f"... ({len(notes) - 20} more notes truncated)")
             return "\n".join(lines)
 
-        if action_name == "delete":
+        if action_name in {"get", "read"}:
+            explicit_id = (note_id or "").strip()
+            lookup_title = (title or "").strip()
+            if not explicit_id and not lookup_title:
+                return "Error: note_id or title is required for get."
             note = _resolve_note_target(
-                note_id=(note_id or "").strip(),
-                title=(title or "").strip(),
+                note_id=explicit_id,
+                title=lookup_title,
                 find_board_note_by_title=find_board_note_by_title,
             )
             if not note:
+                return f"Error: ticket board note not found ({explicit_id or lookup_title!r})."
+            return f"[{note.get('id')}] {note.get('title') or 'Untitled'}\n\n{(note.get('content') or '').strip()}"
+
+        if action_name == "delete":
+            explicit_id = (note_id or "").strip()
+            lookup_title = (title or "").strip()
+            if not explicit_id and not lookup_title:
                 return "Error: note_id or title is required for delete."
+            note = _resolve_note_target(
+                note_id=explicit_id,
+                title=lookup_title,
+                find_board_note_by_title=find_board_note_by_title,
+            )
+            if not note:
+                return f"Error: ticket board note not found ({explicit_id or lookup_title!r})."
             if delete_board_note(note["id"]):
                 return f"Deleted ticket board note '{note.get('title')}' (id={note['id']})."
             return f"Error: no ticket board note with id '{note['id']}'."
@@ -104,13 +124,15 @@ class BoardNotesTool(BaseTool):
         if action_name == "update":
             lookup_title = (title or "").strip()
             explicit_id = (note_id or "").strip()
+            if not explicit_id and not lookup_title:
+                return "Error: note_id or title is required for update."
             note = _resolve_note_target(
                 note_id=explicit_id,
                 title=lookup_title,
                 find_board_note_by_title=find_board_note_by_title,
             )
             if not note:
-                return "Error: note_id or title is required for update."
+                return f"Error: ticket board note not found ({explicit_id or lookup_title!r})."
             rename = lookup_title if explicit_id else None
             if not body and not rename:
                 return "Error: provide content and/or a new title to update."

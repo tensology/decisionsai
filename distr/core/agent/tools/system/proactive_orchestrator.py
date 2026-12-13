@@ -103,7 +103,7 @@ class ProactiveOrchestratorTool(BaseTool):
             result = self._enable_jira_intake()
         elif action_name in {"run_jira_intake", "jira_intake_now", "run_jira_morning_intake"}:
             result = self._run_jira_intake_now(board_id=board_id)
-        elif action_name in {"daily_plan", "daily_plan", "plan", "day_plan", "morning_brief", "today"}:
+        elif action_name in {"daily_plan", "plan", "day_plan", "morning_brief", "today"}:
             result = self._resolve_daily_plan_result(format=format, from_automation_run=from_automation_run)
         elif action_name in {"dispatch", "send", "approve"}:
             if not candidate_id:
@@ -114,7 +114,7 @@ class ProactiveOrchestratorTool(BaseTool):
                 backend_id=backend_id,
                 model=model,
             )
-        else:
+        elif action_name in {"scan", "check", "proactive_check", "list", ""}:
             result = orchestrator_proactive.run_proactive_check(
                 limit=limit,
                 source_filter=source or None,
@@ -123,9 +123,14 @@ class ProactiveOrchestratorTool(BaseTool):
             )
             if isinstance(result, dict) and not result.get("markdown"):
                 result["markdown"] = _format_proactive_scan_markdown(result)
+        else:
+            return (
+                f"Error: Unknown proactive_orchestrator action '{action}'. "
+                "Available actions: scan, daily_plan, dispatch, enable_jira_intake, run_jira_intake."
+            )
 
         if (format or "").strip().lower() == "json":
-            return json.dumps(result, ensure_ascii=False, indent=2)
+            return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
         spoken = str(result.get("spoken_summary") or "").strip()
         if not spoken:
@@ -345,10 +350,12 @@ def _format_proactive_scan_markdown(result: dict[str, Any]) -> str:
             if len(title) > 140:
                 title = title[:137].rstrip() + "..."
             ticket_id = item.get("ticket_id")
+            candidate_id_val = item.get("candidate_id") or item.get("id")
             ticket_tag = f" #{ticket_id}" if ticket_id else ""
+            cand_tag = f" (candidate_id={candidate_id_val})" if candidate_id_val else ""
             action = str(item.get("recommended_action") or "").replace("_", " ").strip()
             action_suffix = f" | Next: {action}" if action else ""
-            lines.append(f"{idx}. **[{priority}] {project}**{ticket_tag}: {title} ({source}{action_suffix})")
+            lines.append(f"{idx}. **[{priority}] {project}**{ticket_tag}{cand_tag}: {title} ({source}{action_suffix})")
 
     return "\n".join(lines).strip()
 

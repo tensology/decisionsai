@@ -191,7 +191,9 @@ class WhatsAppToolkitTool(BaseTool):
         with get_session() as session:
             filters = []
             if jid_phone.strip():
-                filters.append(WhatsAppMessage.jid_phone == jid_phone.strip().split("@", 1)[0])
+                raw_jid = jid_phone.strip().split("@", 1)[0]
+                digits = re.sub(r"[^0-9]", "", raw_jid)
+                filters.append(WhatsAppMessage.jid_phone == (digits or raw_jid))
             if query.strip():
                 needle = f"%{query.strip()}%"
                 filters.append(
@@ -254,7 +256,15 @@ class WhatsAppToolkitTool(BaseTool):
 
         if action_name in {"search", "read", "conversation", "ingest"}:
             sync_result = self._sync()
-            rows = self._search_messages(query, jid_phone, include_media)
+            if action_name in {"read", "conversation"}:
+                resolved = _resolve_contact(query, jid_phone)
+                if resolved and resolved.get("jid_phone"):
+                    # Filter by contact jid_phone only so outgoing (from_me=True) messages are preserved.
+                    rows = self._search_messages("", str(resolved["jid_phone"]), include_media)
+                else:
+                    rows = self._search_messages(query, jid_phone, include_media)
+            else:
+                rows = self._search_messages(query, jid_phone, include_media)
             return json.dumps({"action": action_name, "sync": sync_result, "messages": rows}, ensure_ascii=False, indent=2, default=str)
 
         if action_name in {"analyze_media", "inspect_media"}:

@@ -219,7 +219,7 @@ class PlayActionTool(BaseTool):
                                 score += 10
                             
                             # Bonus for partial phrase matches
-                            if len(action_name_lower) > 5:
+                            if len(action_name_lower) > 5 and search_words:
                                 # Check if significant portion of search is in description
                                 words_in_desc = sum(1 for word in search_words if word in desc_lower)
                                 if words_in_desc >= len(search_words) * 0.5:  # At least 50% of words match

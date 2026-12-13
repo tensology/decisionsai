@@ -392,7 +392,7 @@ Corrected code:"""
             
             # Do not send hard safety refusals through LLM "fix" retries
             if (
-                "Blocked for safety" in result
+                "blocked for safety" in result.lower()
                 or "bulk deletion is disabled" in result.lower()
                 or "File safety interceptor unavailable" in result
                 or "File safety checks are unavailable" in result
@@ -920,8 +920,8 @@ Corrected code:"""
                     error_msg += f"\n💡 Suggestion: {typo_suggestion}"
                 
                 logger.error(f"Error in execute_code: {error_msg}", exc_info=True)
-                # Format error for user-friendly display (will be sent to Telegram if request came from Telegram)
-                return f"Error executing code: {error_msg}"
+                # Format error for user-friendly display (prefix with "Error:" so retry loop recognizes it)
+                return f"Error: executing code: {error_msg}"
                 
             except Exception as e:
                 error_msg = f"Error executing code: {type(e).__name__}: {str(e)}"

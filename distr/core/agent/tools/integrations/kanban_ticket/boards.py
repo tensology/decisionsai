@@ -189,7 +189,7 @@ class BoardActionsMixin:
         for l in lanes:
             if name_lower in l["name"].lower() or l["name"].lower() in name_lower:
                 return l
-        return lanes[0]  # fallback to first
+        return None
 
     def _action_list_boards(self) -> str:
         active_board, _ = self._get_active_board(auto_recover=True)
@@ -296,6 +296,11 @@ class BoardActionsMixin:
         return voice_then_reference(spoken, ref)
 
     def _action_delete_board(self, board_id=None, board_name=None) -> str:
+        if not board_id and not (board_name or "").strip():
+            return voice_then_reference(
+                "Please specify which board to delete by name or ID.",
+                "Error: board_id or board_name is required for delete_board (refusing to delete the active board by default).",
+            )
         board = self._find_board(board_id, board_name)
         if not board:
             return voice_then_reference(

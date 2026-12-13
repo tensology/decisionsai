@@ -148,6 +148,7 @@ class VisionAnalyzerTool(BaseTool):
         
         if file_path:
             # Explicit path provided
+            file_path = os.path.expanduser(str(file_path).strip())
             if not os.path.exists(file_path):
                 return f"Error: File not found: {file_path}"
             if not is_image_file(file_path):
@@ -208,7 +209,8 @@ class VisionAnalyzerTool(BaseTool):
         from distr.core.settings import load_settings_from_db
         settings = load_settings_from_db()
         vision_provider, vision_model = resolve_vision_llm_config(settings)
-        vision_provider_key = (vision_provider or "").strip().lower()
+        from distr.core.chat import provider_slug
+        vision_provider_key = provider_slug(vision_provider or "")
         
         logger.info(f"VisionAnalyzer: Using vision LLM - Provider: {vision_provider}, Model: {vision_model}")
         
@@ -498,7 +500,7 @@ Please provide a detailed analysis of this image. Describe what you see, any tex
                     from distr.core.settings import load_settings_from_db
                     settings = load_settings_from_db()
                     if vision_provider_key == "kilocode":
-                        api_key = settings.get('kilocode_key', '')
+                        api_key = settings.get('kilo_key') or settings.get('kilocode_key', '')
                         base_url = (settings.get('kilocode_url') or "https://api.kilo.ai/api/gateway").rstrip('/') + "/chat/completions"
                     elif vision_provider_key == "gemini":
                         api_key = settings.get('gemini_key', '')

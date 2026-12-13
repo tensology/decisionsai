@@ -314,16 +314,25 @@ class ToolWiringMixin:
                 "create events",
             )
             if any(token in qlow for token in calendar_routing_tokens) or (
-                "calendar" in qlow and any(w in qlow for w in ("create", "event", "schedule", "bulk", "recurring"))
+                "calendar" in qlow and any(
+                    w in qlow
+                    for w in (
+                        "create", "event", "schedule", "bulk", "recurring", "recurrence",
+                        "recursive", "delete", "remove", "update", "reminder",
+                    )
+                )
             ):
                 gw_tool = self._tools_dict.get("google_workspace")
                 if gw_tool is not None:
                     msg = (
-                        "For Google Calendar (create/read events, schedules), use the 'google_workspace' tool "
-                        "directly. For several days or slots in one step use action='create_calendar_events_batch' "
-                        "with params.events = list of {summary, start_time, end_time, description?, location?} (ISO times). "
-                        "For a single event use create_calendar_event. Schedule reads: get_calendar_events / "
-                        "get_schedule_tomorrow / get_schedule_this_week. Tool is already in your active set."
+                        "For Google Calendar (create/update/delete/read events, recurring series, reminders, schedules), "
+                        "use the 'google_workspace' tool directly. For repeating events use create_calendar_event or "
+                        "update_calendar_event with recurrence (e.g. ['RRULE:FREQ=DAILY']) and native reminders (e.g. 10). "
+                        "For several slots in one step use action='create_calendar_events_batch' with params.events. "
+                        "For deleting events use delete_calendar_event (with delete_series=true for a recurring series) "
+                        "or delete_calendar_events_batch with event_ids. Reads: get_calendar_event / get_calendar_events "
+                        "(supports query and single_events=false) / get_schedule_tomorrow / get_schedule_this_week. "
+                        "Tool is already in your active set."
                     )
                     log_request_tool_event(
                         query=qnorm,
@@ -344,9 +353,11 @@ class ToolWiringMixin:
                     self._sticky_tool_names.add(cached_gw_tool.name)
                     msg = (
                         "Tool 'google_workspace' is now available for Google Calendar and other Workspace APIs. "
-                        "For multiple events use action='create_calendar_events_batch' with params.events as a list of "
-                        "{summary, start_time, end_time, description?, location?} (ISO datetimes, max 100 per call). "
-                        "For one event use create_calendar_event."
+                        "Use create_calendar_event / update_calendar_event with recurrence (e.g. ['RRULE:FREQ=DAILY']) "
+                        "and reminders (e.g. 10). For multiple events use create_calendar_events_batch (events=[...]) "
+                        "or delete_calendar_events_batch (event_ids=[...]). For recurring series deletion pass "
+                        "delete_series=true to delete_calendar_event. Reads: get_calendar_event / get_calendar_events "
+                        "(supports query and single_events=false)."
                     )
                     log_request_tool_event(
                         query=qnorm,

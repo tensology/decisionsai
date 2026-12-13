@@ -55,6 +55,12 @@ class ReadConversationTool(BaseTool):
                 )
             if root is None:
                 return json.dumps({"ok": False, "error": "Conversation not found. Give an agent name, chat id or title."})
+            total_exchanges = (
+                session.query(Chat)
+                .filter(Chat.parent_id == root.id)
+                .filter((Chat.is_hidden.is_(None)) | (Chat.is_hidden.is_(False)))
+                .count()
+            )
             rows = (
                 session.query(Chat)
                 .filter(Chat.parent_id == root.id)
@@ -63,21 +69,27 @@ class ReadConversationTool(BaseTool):
                 .limit(int(limit))
                 .all()
             )
-            exchanges = [
-                {
-                    "id": int(row.id),
-                    "at": row.created_date.isoformat() if row.created_date else "",
-                    "user": str(row.input or "")[:800],
-                    "assistant": str(row.response or "")[:800],
-                }
-                for row in reversed(rows)
-            ]
+            exchanges = []
+            for row in reversed(rows):
+                u_raw = str(row.input or "")
+                a_raw = str(row.response or "")
+                exchanges.append(
+                    {
+                        "id": int(row.id),
+                        "at": row.created_date.isoformat() if row.created_date else "",
+                        "user": u_raw[:800] + ("… [truncated]" if len(u_raw) > 800 else ""),
+                        "assistant": a_raw[:800] + ("… [truncated]" if len(a_raw) > 800 else ""),
+                        "truncated": len(u_raw) > 800 or len(a_raw) > 800,
+                    }
+                )
             return json.dumps(
                 {
                     "ok": True,
                     "chat_id": int(root.id),
                     "title": root.title or "",
                     "agent": label,
+                    "total_exchanges": total_exchanges,
+                    "shown_exchanges": len(exchanges),
                     "exchanges": exchanges,
                 },
                 ensure_ascii=False,

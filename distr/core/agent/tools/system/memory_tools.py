@@ -76,6 +76,8 @@ def _score_section(query: str, section: str) -> float:
         return 0.0
     st = section.lower()
     hits = sum(1 for t in qtok if t in st)
+    if hits == 0:
+        return 0.0
     return hits + 0.01 * len(section) / max(len(st), 1)
 
 
@@ -452,13 +454,20 @@ class MemoryEditTool(BaseTool):
         idx = -1
         for i, p in enumerate(parts):
             first = p.strip().split("\n", 1)[0].strip().lower()
-            if needle in first or first in needle:
+            first_heading = first.lstrip("#").strip()
+            if not first_heading:
+                continue
+            if needle == first or needle == first_heading or needle in first_heading:
                 idx = i
                 break
         if idx < 0:
             return f"Error: no section matching {section_header!r} found in {rel}."
 
-        parts[idx] = new_content.strip()
+        replacement = new_content.strip()
+        orig_first_line = parts[idx].strip().split("\n", 1)[0].strip()
+        if orig_first_line.startswith("#") and not replacement.startswith("#"):
+            replacement = f"{orig_first_line}\n\n{replacement}"
+        parts[idx] = replacement
         new_text = "\n---\n".join(parts)
         new_text = enforce_cap(new_text.strip() + "\n", cap, mode_cap)
         atomic_write_text(path, new_text)

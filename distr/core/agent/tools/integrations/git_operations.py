@@ -318,7 +318,7 @@ class GitOperationsTool(BaseTool):
         
         return "\n".join(result)
     
-    def _clone(self, repo_url: str, path: str = None) -> str:
+    def _clone(self, repo_url: str, path: str = None, branch: str = None) -> str:
         """Clone a repository."""
         owner, repo, _ = parse_github_url(repo_url)
         
@@ -336,7 +336,11 @@ class GitOperationsTool(BaseTool):
             return f"Directory already exists: {path}. Use pull to update or remove it first."
         
         logger.info(f"Cloning: {repo_url} -> {path}")
-        success, output = run_git_command(['clone', repo_url, path], timeout=120)
+        clone_args = ['clone']
+        if branch:
+            clone_args.extend(['-b', branch])
+        clone_args.extend([repo_url, path])
+        success, output = run_git_command(clone_args, timeout=120)
         
         if success:
             return f"Successfully cloned {repo_url} to {path}\n{output}"
@@ -513,24 +517,21 @@ class GitOperationsTool(BaseTool):
         if not os.path.exists(os.path.join(path, '.git')):
             return f"Not a git repository: {path}"
         
-        success, output = run_git_command(['diff'], cwd=path)
-        
-        if success:
-            if output:
-                # Truncate if too long
-                if len(output) > 10000:
-                    output = output[:10000] + "\n\n... [diff truncated]"
-                return output
-            else:
-                # Check staged changes
-                success, staged = run_git_command(['diff', '--staged'], cwd=path)
-                if staged:
-                    if len(staged) > 10000:
-                        staged = staged[:10000] + "\n\n... [diff truncated]"
-                    return f"Staged changes:\n{staged}"
-                return "No changes detected"
-        else:
-            return f"Diff failed: {output}"
+        success, unstaged = run_git_command(['diff'], cwd=path)
+        if not success:
+            return f"Diff failed: {unstaged}"
+
+        staged_ok, staged = run_git_command(['diff', '--staged'], cwd=path)
+        sections = []
+        if unstaged:
+            if len(unstaged) > 10000:
+                unstaged = unstaged[:10000] + "\n\n... [unstaged diff truncated]"
+            sections.append(f"Unstaged changes:\n{unstaged}" if staged else unstaged)
+        if staged_ok and staged:
+            if len(staged) > 10000:
+                staged = staged[:10000] + "\n\n... [staged diff truncated]"
+            sections.append(f"Staged changes:\n{staged}")
+        return "\n\n".join(sections) if sections else "No changes detected"
     
     def _log(self, path: str) -> str:
         """Show recent commits."""
@@ -575,6 +576,14 @@ class GitOperationsTool(BaseTool):
         
         # Resolve path from explicit path or project name
         resolved_path = self._resolve_path(path, project_name)
+        explicit_project = str(project_name or "").strip()
+        if (
+            not path
+            and explicit_project
+            and explicit_project.lower() not in ("current", "active")
+            and not resolved_path
+        ):
+            return f"Error: Project '{explicit_project}' not found. Refusing to fall back to the active project."
         
         # Helper for path requirement error
         def path_required_error(action_name: str) -> str:
@@ -589,7 +598,7 @@ class GitOperationsTool(BaseTool):
             elif action == "clone":
                 if not repo_url:
                     return "repo_url is required for clone action"
-                return self._clone(repo_url, resolved_path)
+                return self._clone(repo_url, resolved_path, branch=branch)
             
             elif action == "pull":
                 if not resolved_path:

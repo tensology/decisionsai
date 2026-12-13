@@ -123,8 +123,9 @@ def dispatch_to_cli(project_id: int, cwd: str, instruction: str,
             stdin=subprocess.DEVNULL,
             cwd=cwd,
         )
-        output = (result.stdout + result.stderr).strip()[:2000]
-        error = pi_oneshot_error(result.returncode, output)
+        full_output = (result.stdout + result.stderr).strip()
+        error = pi_oneshot_error(result.returncode, full_output)
+        output = full_output[:2000] + ("\n... [truncated]" if len(full_output) > 2000 else "")
         logger.info(f"dispatch_to_cli: one-shot for project {project_id}, {len(output)} chars")
         if error:
             logger.warning("dispatch_to_cli: one-shot for project %s failed: %s", project_id, error)

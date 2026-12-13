@@ -579,8 +579,12 @@ class GetProjectDetailsTool(BaseTool):
                     if best_match and best_score >= 0.5:
                         project = best_match
                         logger.info(f"GetProjectDetails: Matched '{search_name}' to '{project.name}' (score: {best_score:.2f})")
+                    else:
+                        names = [p.name for p in all_projects]
+                        avail = f" Available projects: {', '.join(names)}" if names else ""
+                        return f"Error: Project '{search_name}' not found.{avail}"
                 
-                # If no specific project, get the active one
+                # If no specific project was requested, get the active one
                 if not project:
                     project = session.query(Project).filter(Project.deleted_at.is_(None), Project.in_use == True).first()
                     if project:
@@ -1420,8 +1424,8 @@ class CreateProjectTicketTool(BaseTool):
             if not title:
                 # Try to extract from instruction
                 if instruction_text.lower().startswith("tell cursor"):
-                    title = instruction_text.replace("tell cursor", "").strip()
-                    title = title.lstrip("to ")
+                    title = re.sub(r"^tell\s+cursor\s+", "", instruction_text, flags=re.I).strip()
+                    title = re.sub(r"^to\s+", "", title, flags=re.I).strip()
                 else:
                     # Take first sentence or first 50 chars
                     title = instruction_text.split('.')[0][:50]
@@ -1806,6 +1810,9 @@ class StartProjectTool(BaseTool):
                         from distr.core.agent.tools.system.project_tools import OpenAndStartProjectTool
                         opener = OpenAndStartProjectTool()
                         return opener._run(project_name=best_match.name, launch=launch)
+                    names = [p.name for p in all_projects]
+                    avail = f" Available projects: {', '.join(names)}" if names else ""
+                    return f"Error: Project '{search_name}' not found.{avail}"
 
             project = get_active_project()
 

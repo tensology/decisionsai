@@ -493,6 +493,7 @@ class VideoTranscriberTool(BaseTool):
     def _run(self, video_file_path: str, output_format: str = "txt", keep_audio: bool = True, backend_priority: Optional[str] = None, **kwargs) -> str:
         """Transcribe video file to text."""
         try:
+            video_file_path = os.path.expanduser(str(video_file_path or "").strip())
             # Validate input file
             if not os.path.exists(video_file_path):
                 return f"Error: Video file not found: {video_file_path}"
@@ -504,6 +505,10 @@ class VideoTranscriberTool(BaseTool):
             file_ext = Path(video_file_path).suffix.lower()
             if file_ext not in video_extensions:
                 return f"Error: File is not a supported video format. Supported: {', '.join(video_extensions)}"
+
+            output_format = (output_format or "txt").strip().lower()
+            if output_format not in {"txt", "md", "srt", "vtt"}:
+                return f"Error: Unsupported output_format '{output_format}'. Supported: txt, md, srt, vtt."
             
             # Load settings for API keys
             from distr.core.settings import load_settings_from_db
@@ -605,7 +610,7 @@ class VideoTranscriberTool(BaseTool):
                 except Exception as e:
                     logger.warning(f"Could not remove audio file: {e}")
             
-            return f"✅ Transcription complete!\n\nVideo: {os.path.basename(video_file_path)}\nBackend: {used_backend}\nTranscript: {os.path.basename(output_file)}\n\nTranscript preview ({len(transcript)} chars):\n{transcript[:200]}{'...' if len(transcript) > 200 else ''}"
+            return f"✅ Transcription complete!\n\nVideo: {video_file_path}\nBackend: {used_backend}\nTranscript: {output_file}\n\nTranscript preview ({len(transcript)} chars):\n{transcript[:200]}{'...' if len(transcript) > 200 else ''}"
             
         except Exception as e:
             logger.error(f"Video transcription error: {e}", exc_info=True)

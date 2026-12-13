@@ -239,11 +239,13 @@ def _resolve_capture_region(
 
     if screen_number:
         return f"screen_{screen_number}"
+    explicit_region = str(region or "").strip().lower()
+    if explicit_region in ("full", "window", "selection", "all", "current_mouse_screen"):
+        return explicit_region
     if is_my_screen and not is_all:
         return "current_mouse_screen"
     if is_all:
         return "all"
-    # Default: current mouse screen (ignore region param from tool call)
     return "current_mouse_screen"
 
 
@@ -1218,7 +1220,7 @@ class ScreenshotAnalyzerTool(BaseTool):
                     api_key = settings.get('openrouter_key', '')
                     base_url = "https://openrouter.ai/api/v1/chat/completions"
                 elif vision_provider_key == "kilocode":
-                    api_key = settings.get('kilocode_key', '')
+                    api_key = settings.get('kilo_key') or settings.get('kilocode_key', '')
                     base_url = (settings.get('kilocode_url') or "https://api.kilo.ai/api/gateway").rstrip('/') + "/chat/completions"
                 elif vision_provider_key == "gemini":
                     api_key = settings.get('gemini_key', '')
@@ -1838,8 +1840,9 @@ class ScreenshotAnalyzerTool(BaseTool):
         # ── Detect capture-only mode ──
         # When the user wants the screenshot FILE to route to other tools,
         # we capture and return the file path with [ACTION REQUIRED] — skip vision LLM.
-        capture_only = kwargs.get('capture_only', False)
-        if not capture_only:
+        explicit_capture_only = kwargs.get('capture_only', None)
+        capture_only = bool(explicit_capture_only) if explicit_capture_only is not None else False
+        if explicit_capture_only is None:
             # Resolve original_text early so we can check capture-only patterns
             _early_text = (
                 kwargs.get('last_user_message', '') or
