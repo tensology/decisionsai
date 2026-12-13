@@ -1265,6 +1265,7 @@ export function createPlanConversation(host, root) {
         root.querySelector('#plan-provider').disabled = busy;
         root.querySelector('#plan-attach').disabled = busy;
         root.querySelectorAll('#plan-chat-header button').forEach((button) => {
+            if (button.id === 'plan-chat-toggle') { button.disabled = false; return; }
             if (button.dataset.chatSwitch !== undefined || button.id === 'plan-chat-switch') button.disabled = busy;
             else button.disabled = busy || button.dataset.staticDisabled === 'true';
         });
@@ -5503,7 +5504,7 @@ export function createPlanConversation(host, root) {
             header.append(nav);
         }
         if (!Array.isArray(session.conversation.chats)) return;
-        header.querySelectorAll('button:disabled').forEach((button) => { button.dataset.staticDisabled = 'true'; });
+        header.querySelectorAll('button:disabled:not(#plan-chat-toggle)').forEach((button) => { button.dataset.staticDisabled = 'true'; });
         const menu = header.querySelector('#plan-chat-menu');
         const toggle = header.querySelector('#plan-chat-switch');
         const close = () => { menu.classList.add('hidden'); toggle.setAttribute('aria-expanded', 'false'); };
