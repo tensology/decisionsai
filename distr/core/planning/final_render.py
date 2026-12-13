@@ -31,7 +31,11 @@ def latest_final_render(planning_dir: Path, board_id: int) -> dict | None:
     return None
 
 
-def _assemble(raw: Path, destination: Path, duration: float, audio: Path | None, closing: Path | None, closing_at: float | None) -> None:
+def _assemble(
+    raw: Path, destination: Path, duration: float, audio: Path | None,
+    closing: Path | None, closing_at: float | None,
+    audio_layers: list[dict] | None = None,
+) -> None:
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
     if not ffmpeg or not ffprobe:
@@ -50,7 +54,8 @@ def _assemble(raw: Path, destination: Path, duration: float, audio: Path | None,
 
     fit = "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
     cmd = [ffmpeg, "-y", "-v", "error", "-i", str(raw)]
-    if closing and closing_at is not None:
+    has_closing = bool(closing and closing_at is not None)
+    if has_closing:
         cmd += ["-loop", "1", "-framerate", "24", "-i", str(closing)]
         filters = (
             f"[0:v]{fit},tpad=stop_mode=clone:stop_duration=0.125,trim=duration={closing_at:.3f},setpts=PTS-STARTPTS[m];"
@@ -58,11 +63,47 @@ def _assemble(raw: Path, destination: Path, duration: float, audio: Path | None,
         )
     else:
         filters = f"[0:v]{fit},tpad=stop_mode=clone:stop_duration=0.125[v]"
-    if audio:
-        cmd += ["-i", str(audio)]
-    cmd += ["-filter_complex", filters, "-map", "[v]"]
-    if audio:
-        cmd += ["-map", f"{2 if closing else 1}:a:0", "-af", "apad", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+
+    audio_tracks: list[tuple[Path, float, float | None]] = []
+    if audio and Path(audio).is_file():
+        audio_tracks.append((Path(audio), 0.0, None))
+    for layer in audio_layers or []:
+        lp = Path(layer["path"]) if layer.get("path") else None
+        if not lp or not lp.is_file():
+            continue
+        start_s = max(0.0, float(layer.get("start_s") or 0.0))
+        raw_dur = layer.get("duration_s")
+        dur_s = float(raw_dur) if raw_dur is not None and float(raw_dur) > 0 else None
+        audio_tracks.append((lp, start_s, dur_s))
+
+    first_audio_idx = 2 if has_closing else 1
+    for track_path, _, _ in audio_tracks:
+        cmd += ["-i", str(track_path)]
+
+    audio_map: list[str] = []
+    if len(audio_tracks) == 1 and audio_tracks[0][1] == 0.0 and audio_tracks[0][2] is None:
+        audio_map = ["-map", f"{first_audio_idx}:a:0", "-af", "apad", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+    elif audio_tracks:
+        audio_filters: list[str] = []
+        for idx, (_, start_s, dur_s) in enumerate(audio_tracks):
+            in_idx = first_audio_idx + idx
+            chain = ["aformat=sample_rates=48000:channel_layouts=stereo"]
+            if dur_s is not None:
+                chain.append(f"atrim=0:{dur_s:.3f}")
+                chain.append("asetpts=PTS-STARTPTS")
+            if start_s > 0:
+                delay_ms = int(round(start_s * 1000))
+                chain.append(f"adelay={delay_ms}|{delay_ms}")
+            audio_filters.append(f"[{in_idx}:a]{','.join(chain)}[a{idx}]")
+        if len(audio_tracks) == 1:
+            audio_filters.append("[a0]apad[aout]")
+        else:
+            inputs = "".join(f"[a{i}]" for i in range(len(audio_tracks)))
+            audio_filters.append(f"{inputs}amix=inputs={len(audio_tracks)}:duration=longest:dropout_transition=0:normalize=0,apad[aout]")
+        filters = f"{filters};{';'.join(audio_filters)}"
+        audio_map = ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+
+    cmd += ["-filter_complex", filters, "-map", "[v]", *audio_map]
     staged = destination.with_suffix(".tmp.mp4")
     try:
         cmd += ["-t", f"{duration:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-movflags", "+faststart", str(staged)]
@@ -77,7 +118,7 @@ def _assemble(raw: Path, destination: Path, duration: float, audio: Path | None,
 def render_final_video(
     planning_dir: Path, *, board_id: int, run_id: str, model_id: str, prompt: str,
     references: list[str], duration: float, audio: Path | None, closing_frame: str | None,
-    closing_at: float | None, dry_run: bool,
+    closing_at: float | None, dry_run: bool, audio_layers: list[dict] | None = None,
 ) -> dict:
     if not _RUN_ID.fullmatch(run_id):
         raise ValueError("Invalid render request ID.")
@@ -103,7 +144,12 @@ def render_final_video(
     quote = run_generative_node(planning_dir, **args, dry_run=True)
     if [Path(name).stem for name in quote["reference_files"]] != references:
         raise ValueError("Some of the reviewed images are unavailable or exceed this model's input limit.")
-    result = {**quote, "screen_key": key, "duration_s": duration, "has_audio": bool(audio), "closing_frame": closing_frame}
+    valid_layers = [l for l in (audio_layers or []) if l.get("path") and Path(l["path"]).is_file()]
+    result = {
+        **quote, "screen_key": key, "duration_s": duration,
+        "has_audio": bool(audio or valid_layers), "audio_layer_count": len(valid_layers),
+        "closing_frame": closing_frame,
+    }
     if dry_run:
         return result
     if not quote["available"]:
@@ -132,7 +178,7 @@ def render_final_video(
             recorded = json.loads((planning_dir / f"{raw_key}.video.json").read_text(encoding="utf-8"))
             if recorded.get("model") != model_id or recorded.get("prompt") != prompt or recorded.get("reference_assets") != quote["reference_files"]:
                 raise ValueError("Changes to the reviewed inputs require a new render request.")
-        _assemble(raw, destination, duration, audio, closing, closing_at)
+        _assemble(raw, destination, duration, audio, closing, closing_at, audio_layers=valid_layers)
         result.update(ok=True, dry_run=False, prompt=prompt, closing_at_s=closing_at)
         staged = record.with_suffix(".tmp")
         staged.write_text(json.dumps(result, indent=2), encoding="utf-8")

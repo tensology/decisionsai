@@ -32,18 +32,18 @@ def test_catalog_entries_are_complete_and_unique():
     ids = [m["id"] for m in gm.GEN_MODEL_CATALOG]
     assert len(ids) == len(set(ids))
     for m in gm.GEN_MODEL_CATALOG:
-        assert m["kind"] in ("video", "llm") and m["provider"] in ("kie", "pixazo")
+        assert m["kind"] in ("video", "audio", "llm") and m["provider"] in ("kie", "pixazo")
         assert m["setting_key"] in ("kie_key", "pixazo_key") and m["source"].startswith("https://")
         assert m["cost_usd"] is None or m["cost_usd"] >= 0
         assert 0 <= m["min_images"] <= m["max_images"]
     assert {m["kind"] for m in gm.GEN_MODEL_CATALOG if m["provider"] == "kie"} == {"video", "llm"}
-    assert {m["kind"] for m in gm.GEN_MODEL_CATALOG if m["provider"] == "pixazo"} == {"video", "llm"}
+    assert {m["kind"] for m in gm.GEN_MODEL_CATALOG if m["provider"] == "pixazo"} == {"video", "audio", "llm"}
 
 
 def test_list_includes_image_models_and_availability(monkeypatch):
     rows = gm.list_generative_models({"kie_key": "x"})
     kinds = {r["kind"] for r in rows}
-    assert kinds == {"image", "video", "llm"}
+    assert kinds == {"image", "video", "audio", "llm"}
     kie = [r for r in rows if r["provider"] == "kie" and r["kind"] != "image"]
     pix = [r for r in rows if r["provider"] == "pixazo" and r["kind"] != "image"]
     assert all(r["available"] for r in kie) and not any(r["available"] for r in pix)
@@ -210,7 +210,7 @@ def test_routes_list_price_run_and_serve_video(tmp_path, monkeypatch):
     base = "/api/workflows/studio/plan-workspaces/3"
 
     models = api.get(f"{base}/generative-models").json()["models"]
-    assert {m["kind"] for m in models} == {"image", "video", "llm"}
+    assert {m["kind"] for m in models} == {"image", "video", "audio", "llm"}
     assert all("setting_key" not in m for m in models if m["kind"] != "image")
 
     dry = api.post(f"{base}/generative-run", json={"screen_key": "gen-9-n1", "model_id": "kie:kling-2.6/text-to-video", "prompt": "x", "dry_run": True}).json()
@@ -226,6 +226,13 @@ def test_routes_list_price_run_and_serve_video(tmp_path, monkeypatch):
     assert ran["ok"] and ran["screen_key"] == "gen-9-n1"
     vid = api.get(f"{base}/generative-video/gen-9-n1")
     assert vid.status_code == 200 and vid.content == b"MP4" and vid.headers["content-type"] == "video/mp4"
+
+    assert api.get(f"{base}/generative-audio/gen-9-n2").status_code == 404
+    monkeypatch.setattr(gm, "_pixazo_audio", lambda spec, prompt, api_key, cfg: b"RIFF\x24\x00\x00\x00WAVEfmt ")
+    ran_aud = api.post(f"{base}/generative-run", json={"screen_key": "gen-9-n2", "model_id": "pixazo:voxcpm", "prompt": "Hello"}).json()
+    assert ran_aud["ok"] and ran_aud["screen_key"] == "gen-9-n2" and ran_aud["kind"] == "audio"
+    aud = api.get(f"{base}/generative-audio/gen-9-n2")
+    assert aud.status_code == 200 and aud.content.startswith(b"RIFF") and "wav" in aud.headers["content-type"]
 
 
 # ---- frame_regen Pixazo image path (was importing a non-existent PixazoClient) --------------------------------

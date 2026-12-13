@@ -1,12 +1,14 @@
 import { esc, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 
-export function openFinalRender({ opener, title, models, duration, candidates, defaultRefs, context, audio, closing, latest, submit, videoUrl }) {
+export function openFinalRender({ opener, title, models, duration, candidates, defaultRefs, context, audio, audioLayerCount = 0, closing, latest, submit, videoUrl }) {
     const choices = models.filter((model) => model.kind === 'video' && model.duration_s >= duration);
+    const audioParts = [audio ? esc(audio) : '', audioLayerCount ? `${audioLayerCount} audio ${audioLayerCount === 1 ? 'layer' : 'layers'}` : ''].filter(Boolean);
+    const audioNote = audioParts.length ? ` Final assembly mixes ${audioParts.join(' + ')}.` : '';
     const { drawer } = openDrawer({ title: 'Render final', opener, className: 'plan-final-render', html: `
         <div class="plan-final-body">
         <div class="plan-final-summary">
             <strong>${esc(title)}</strong>
-            <span>${duration.toFixed(3)} s${audio ? ` · ${esc(audio)}` : ''}</span>
+            <span>${duration.toFixed(3)} s${audioParts.length ? ` · ${audioParts.join(' + ')}` : ''}</span>
         </div>
         <label>Video model<select data-final-model aria-label="Video model">
             <option value="">Choose a video model</option>
@@ -23,8 +25,8 @@ export function openFinalRender({ opener, title, models, duration, candidates, d
                 </div>
             </details>
         </fieldset>
-        ${closing ? `<p class="plan-final-hint">Final assembly holds the last storyboard image from ${closing.at.toFixed(2)} s.${audio ? ' The original soundtrack is added in this step.' : ''}</p>`
-            : audio ? '<p class="plan-final-hint">Final assembly adds the original soundtrack.</p>' : ''}
+        ${closing ? `<p class="plan-final-hint">Final assembly holds the last storyboard image from ${closing.at.toFixed(2)} s.${audioNote}</p>`
+            : audioNote ? `<p class="plan-final-hint">${audioNote.trim()}</p>` : ''}
         <details><summary>Story context sent to the model</summary><pre tabindex="0">${esc(context)}</pre></details>
         <div class="plan-final-output" data-final-output hidden></div>
         </div>

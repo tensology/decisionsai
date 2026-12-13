@@ -15,6 +15,7 @@ export const NODE_KINDS = {
     prompt: { label: 'Prompt', input: false, output: true },
     image: { label: 'Image', input: true, output: true },
     video: { label: 'Video', input: true, output: true },
+    audio: { label: 'Audio', input: true, output: true },
     llm: { label: 'LLM', input: true, output: true },
     compare: { label: 'Compare', input: true, output: false },
 };
@@ -94,7 +95,13 @@ export function cleanGraph(raw) {
         if (typeof n.text === 'string' && n.text.trim()) node.text = n.text.slice(0, 4000);
         if (typeof n.model === 'string' && n.model.trim()) node.model = n.model.trim().slice(0, 120);
         if (n.kind === 'llm' && typeof n.output_text === 'string' && n.output_text.trim()) node.output_text = n.output_text.slice(0, 8000);
-        if (n.output && typeof n.output.key === 'string' && /^[A-Za-z0-9._-]{1,120}$/.test(n.output.key)) node.output = { key: n.output.key, ...(typeof n.output.at === 'string' ? { at: n.output.at.slice(0, 40) } : {}) };
+        if (n.output && typeof n.output.key === 'string' && /^[A-Za-z0-9._-]{1,120}$/.test(n.output.key)) {
+            node.output = {
+                key: n.output.key,
+                ...(typeof n.output.at === 'string' ? { at: n.output.at.slice(0, 40) } : {}),
+                ...(Number.isFinite(Number(n.output.duration_s)) && Number(n.output.duration_s) > 0 ? { duration_s: Math.round(Number(n.output.duration_s) * 100) / 100 } : {}),
+            };
+        }
         const inputs = (Array.isArray(n.shot_inputs) ? n.shot_inputs : [])
             .filter((s) => s && Number.isInteger(s.board) && typeof s.shot === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(s.shot))
             .slice(0, 12).map((s) => ({ board: s.board, shot: s.shot }));
@@ -215,6 +222,13 @@ export function createGenerativeBoard(host) {
         const url = await videoCache.get(key);
         if (url && video.isConnected) video.src = url;
     };
+    const audioCache = new Map();
+    const paintAudio = async (audioEl, key) => {
+        if (!key || !host.audioUrl) return;
+        if (!audioCache.has(key)) audioCache.set(key, Promise.resolve(host.audioUrl(key)).catch(() => ''));
+        const url = await audioCache.get(key);
+        if (url && audioEl.isConnected) audioEl.src = url;
+    };
     const kindModels = (kind) => models.filter((m) => (m.kind || 'image') === kind);
 
     async function persist() {
@@ -238,11 +252,12 @@ export function createGenerativeBoard(host) {
         }
         const model = models.find((m) => m.id === n.model);
         const shots = (n.shot_inputs || []).length;
-        const out = !n.output?.key ? '<div class="gen-node-empty">No output yet</div>'
-            : n.kind === 'video' ? `<video class="gen-node-img" muted controls preload="metadata" playsinline aria-label="Output of ${esc(nodeTitle(n))}" data-gen-video="${esc(n.output.key)}"></video>`
-                : `<img class="gen-node-img" alt="Output of ${esc(nodeTitle(n))}" data-gen-img="${esc(n.output.key)}">`;
+        const out = !n.output?.key ? `<div class="gen-node-empty">${n.kind === 'audio' ? 'No audio yet' : 'No output yet'}</div>`
+            : n.kind === 'audio' ? `<audio class="gen-node-audio" controls preload="metadata" aria-label="Output of ${esc(nodeTitle(n))}" data-gen-audio="${esc(n.output.key)}"></audio>`
+                : n.kind === 'video' ? `<video class="gen-node-img" muted controls preload="metadata" playsinline aria-label="Output of ${esc(nodeTitle(n))}" data-gen-video="${esc(n.output.key)}"></video>`
+                    : `<img class="gen-node-img" alt="Output of ${esc(nodeTitle(n))}" data-gen-img="${esc(n.output.key)}">`;
         return `${out}
-            <small class="gen-node-meta">${esc(model?.name || n.model || 'No model chosen')}${shots ? ` · ${shots} shot input${shots === 1 ? '' : 's'}` : ''}</small>`;
+            <small class="gen-node-meta">${esc(model?.name || n.model || 'No model chosen')}${n.kind === 'audio' && n.output?.duration_s ? ` · ${n.output.duration_s}s` : ''}${shots ? ` · ${shots} shot input${shots === 1 ? '' : 's'}` : ''}</small>`;
     }
     function renderNodes() {
         nodesEl.innerHTML = graph.nodes.map((n) => {
@@ -256,6 +271,7 @@ export function createGenerativeBoard(host) {
         }).join('');
         nodesEl.querySelectorAll('[data-gen-img]').forEach((img) => paintImage(img, img.dataset.genImg));
         nodesEl.querySelectorAll('[data-gen-video]').forEach((video) => paintVideo(video, video.dataset.genVideo));
+        nodesEl.querySelectorAll('[data-gen-audio]').forEach((audioEl) => paintAudio(audioEl, audioEl.dataset.genAudio));
         renderWires();
     }
     const portPos = (n, side) => [n.x + (side === 'out' ? NODE_W : 0), n.y + 22];
@@ -310,15 +326,16 @@ export function createGenerativeBoard(host) {
         if (!n) { inspector.hidden = true; inspector.innerHTML = ''; return; }
         inspector.hidden = false;
         const k = NODE_KINDS[n.kind];
-        const runnable = n.kind === 'image' || n.kind === 'video' || n.kind === 'llm';
+        const runnable = n.kind === 'image' || n.kind === 'video' || n.kind === 'audio' || n.kind === 'llm';
         const choices = runnable ? kindModels(n.kind) : [];
         const listed = choices.some((m) => m.id === n.model);
         const modelOptions = `${n.model ? '' : '<option value="" selected>Choose a model…</option>'}${choices.map((m) => `<option value="${esc(m.id)}"${m.id === n.model ? ' selected' : ''}${m.available === false && m.id !== n.model ? ' disabled' : ''}>${esc(m.name)}${m.available === false ? ' (not configured)' : ''}</option>`).join('')}${n.model && !listed ? `<option value="${esc(n.model)}" selected>${esc(n.model)} (unlisted)</option>` : ''}`;
         const shotInputs = (n.shot_inputs || []).map((s) => `<li>${esc(host.shotLabel?.(s.board, s.shot) || s.shot)}</li>`).join('');
         const linked = (n.kind === 'image' || n.kind === 'video') ? (host.linkedShots?.(n.id) || []) : [];
+        const audioLinks = n.kind === 'audio' ? (host.linkedAudioLayers?.(n.id) || []) : [];
         inspector.innerHTML = `<h4>${esc(k.label)} node</h4>
             <label>Title<input type="text" maxlength="80" data-gen-field="title" value="${esc(n.title || '')}" placeholder="${esc(nodeTitle(n))}"></label>
-            ${n.kind === 'compare' ? '' : `<label>${n.kind === 'prompt' ? 'Prompt' : n.kind === 'llm' ? 'Instruction' : 'Direction'}<textarea rows="5" maxlength="4000" data-gen-field="text">${esc(n.text || '')}</textarea></label>`}
+            ${n.kind === 'compare' ? '' : `<label>${n.kind === 'prompt' ? 'Prompt' : n.kind === 'llm' ? 'Instruction' : n.kind === 'audio' ? 'Script / prompt' : 'Direction'}<textarea rows="5" maxlength="4000" data-gen-field="text">${esc(n.text || '')}</textarea></label>`}
             ${runnable && (choices.length || n.model) ? `<label>Model<select data-gen-field="model">${modelOptions}</select></label>` : ''}
             ${runnable && !choices.length && !n.model ? `<p class="gen-note">No ${n.kind === 'llm' ? 'LLM' : n.kind} models in the catalog.</p>` : ''}
             ${shotInputs ? `<div class="gen-shot-inputs"><strong>Shot images in</strong><ul>${shotInputs}</ul></div>` : ''}
@@ -329,6 +346,7 @@ export function createGenerativeBoard(host) {
                 <p class="gen-error" role="alert" data-gen-error hidden></p>
             </div>` : ''}
             ${(n.kind === 'image' || n.kind === 'video') && n.output?.key ? linkFormHtml(n, linked) : ''}
+            ${n.kind === 'audio' && n.output?.key ? audioTimelineFormHtml(n, audioLinks) : ''}
             <button type="button" class="header-button gen-delete" data-gen-delete>Delete node</button>`;
         inspector.querySelectorAll('[data-gen-field]').forEach((field) => field.addEventListener('change', () => {
             const node = byId(n.id);
@@ -345,6 +363,7 @@ export function createGenerativeBoard(host) {
         };
         if (runnable) wireRun(n);
         if ((n.kind === 'image' || n.kind === 'video') && n.output?.key) wireLinkForm(n);
+        if (n.kind === 'audio' && n.output?.key) wireAudioTimelineForm(n);
     }
 
     // ---- Run (image, video and LLM nodes): catalog cost first, then Confirm; never automatic --------------------
@@ -388,7 +407,14 @@ export function createGenerativeBoard(host) {
                 const res = await host.run(n, { model_id: model.id, kind: n.kind, prompt: compilePrompt(graph, n), refs });
                 const node = byId(n.id);
                 if (node && n.kind === 'llm') { if (typeof res?.text === 'string') node.output_text = res.text; }
-                else if (node && res?.screen_key) { node.output = { key: res.screen_key, at: res.captured_at || '' }; imgCache.delete(res.screen_key); videoCache.delete(res.screen_key); }
+                else if (node && res?.screen_key) {
+                    node.output = {
+                        key: res.screen_key,
+                        at: res.captured_at || '',
+                        ...(Number.isFinite(Number(res.duration_s)) && Number(res.duration_s) > 0 ? { duration_s: Number(res.duration_s) } : {}),
+                    };
+                    imgCache.delete(res.screen_key); videoCache.delete(res.screen_key); audioCache.delete(res.screen_key);
+                }
                 busy = false;
                 renderNodes();
                 select(n.id);
@@ -459,6 +485,60 @@ export function createGenerativeBoard(host) {
             btn.disabled = true;
             try { await host.linkToShot({ boardId: Number(boardSel.value), shotKey: shotSel.value, start_s: Number(startSel.value), end_s: Number(endSel.value), nodeId: n.id }); }
             catch (e) { btn.disabled = false; showErr(e?.message || 'Could not link the shot.'); }
+        };
+    }
+
+    // ---- Send to timeline: place an audio node's output as a synced audio layer on a shot board ---------------
+    function audioTimelineFormHtml(n, linked) {
+        const boards = host.shotBoards?.() || [];
+        return `<div class="gen-link">
+            <strong>Send to timeline</strong>
+            ${linked.length ? `<ul class="gen-linked">${linked.map((l) => `<li><span>${esc(l.label)}</span><button type="button" class="header-button" data-gen-audio-remove="${esc(`${l.boardId}|${l.layerId}`)}">Remove</button></li>`).join('')}</ul>` : ''}
+            ${boards.length ? `<label>Board<select data-audio-board>${boards.map((b) => `<option value="${b.id}">${esc(b.title)}</option>`).join('')}</select></label>
+            <label>Start time<select data-audio-start></select></label>
+            <button type="button" class="header-button" data-audio-send>Send to timeline</button>
+            <p class="gen-error" role="alert" data-audio-error hidden></p>` : '<p class="gen-note">This plan has no shot boards yet.</p>'}
+        </div>`;
+    }
+    function wireAudioTimelineForm(n) {
+        const $ = (s) => inspector.querySelector(s);
+        inspector.querySelectorAll('[data-gen-audio-remove]').forEach((b) => b.onclick = async () => {
+            const [boardId, layerId] = b.dataset.genAudioRemove.split('|');
+            b.disabled = true;
+            try { await host.removeAudioFromTimeline?.({ boardId: Number(boardId), layerId }); renderInspector(); }
+            catch (e) { b.disabled = false; host.onError?.(e?.message || 'Could not remove audio layer.'); }
+        });
+        const boardSel = $('[data-audio-board]');
+        if (!boardSel) return;
+        const boards = host.shotBoards();
+        const startSel = $('[data-audio-start]');
+        const err = $('[data-audio-error]');
+        const showErr = (t) => { err.textContent = t || ''; err.hidden = !t; };
+        const fillStarts = () => {
+            const board = boards.find((b) => String(b.id) === boardSel.value);
+            const max = rangeMax([...(board?.shots || []).map((s) => s.end_s)]);
+            startSel.innerHTML = timeOptions(max, 0).map((o) => `<option value="${o.value}"${Math.abs(o.value) < 1e-9 ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
+        };
+        boardSel.onchange = fillStarts;
+        fillStarts();
+        $('[data-audio-send]').onclick = async () => {
+            showErr('');
+            const btn = $('[data-audio-send]');
+            btn.disabled = true;
+            try {
+                await host.sendAudioToTimeline?.({
+                    boardId: Number(boardSel.value),
+                    nodeId: n.id,
+                    screenKey: n.output.key,
+                    name: nodeTitle(n),
+                    start_s: Number(startSel.value) || 0,
+                    duration_s: Number(n.output.duration_s) || 0,
+                });
+                renderInspector();
+            } catch (e) {
+                btn.disabled = false;
+                showErr(e?.message || 'Could not send audio to timeline.');
+            }
         };
     }
 

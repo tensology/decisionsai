@@ -28,6 +28,8 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import shutil
+import subprocess
 import time
 import urllib.request
 from datetime import datetime, timezone
@@ -94,6 +96,25 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "name": "Pixazo · Nemotron 3.5 Super", "cost_usd": None, "cost_label": "price unknown",
         "min_images": 0, "max_images": 0, "setting_key": "pixazo_key",
         "notes": "Pixazo does not publish a price for this model.", "source": "https://github.com/Pixazo-AI/skills/blob/main/skills/nemotron/SKILL.md",
+    },
+    # ---- Pixazo audio ----
+    {
+        "id": "pixazo:voxcpm", "provider": "pixazo", "kind": "audio", "model": "voxcpm",
+        "name": "Pixazo · VoxCPM 2 TTS (free)", "cost_usd": 0.0, "cost_label": "Free",
+        "min_images": 0, "max_images": 0, "setting_key": "pixazo_key",
+        "notes": "Text-to-speech voiceover (WAV).", "source": "https://www.pixazo.ai/api/pricing-plan",
+    },
+    {
+        "id": "pixazo:elevenlabs-tts", "provider": "pixazo", "kind": "audio", "model": "elevenlabs-tts",
+        "name": "Pixazo · ElevenLabs TTS", "cost_usd": None, "cost_label": "price per Pixazo plan",
+        "min_images": 0, "max_images": 0, "setting_key": "pixazo_key",
+        "notes": "Text-to-speech via Pixazo gateway.", "source": "https://www.pixazo.ai/api/pricing-plan",
+    },
+    {
+        "id": "pixazo:vibevoice", "provider": "pixazo", "kind": "audio", "model": "vibevoice",
+        "name": "Pixazo · VibeVoice TTS", "cost_usd": None, "cost_label": "price per Pixazo plan",
+        "min_images": 0, "max_images": 0, "setting_key": "pixazo_key",
+        "notes": "Text-to-speech via Pixazo gateway.", "source": "https://www.pixazo.ai/api/pricing-plan",
     },
 ]
 
@@ -297,10 +318,65 @@ def _pixazo_llm(spec: dict[str, Any], prompt: str, api_key: str) -> str:
     raise RuntimeError("Pixazo returned no text.")
 
 
+_AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".ogg")
+
+
+def _detect_audio_ext(blob: bytes) -> str:
+    if blob[:4] == b"RIFF" and blob[8:12] == b"WAVE":
+        return ".wav"
+    if blob[:3] == b"ID3" or (len(blob) >= 2 and blob[0] == 0xFF and (blob[1] & 0xE0) == 0xE0):
+        return ".mp3"
+    if blob[:4] == b"OggS":
+        return ".ogg"
+    if len(blob) >= 8 and blob[4:8] == b"ftyp":
+        return ".m4a"
+    return ".wav"
+
+
+def _probe_audio_duration(path: Path) -> float | None:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    try:
+        proc = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        dur = float(json.loads(proc.stdout)["format"]["duration"])
+        return round(dur, 2) if dur > 0 else None
+    except Exception:
+        return None
+
+
+def _pixazo_audio(spec: dict[str, Any], prompt: str, api_key: str, cfg: dict[str, Any]) -> bytes:
+    from distr.core.pixazo_client import GENERIC_GENERATE_URL, voxcpm_synthesize_bytes
+
+    if spec["model"] == "voxcpm":
+        return voxcpm_synthesize_bytes(api_key, prompt, settings=cfg)
+    rid = _pixazo_submit(api_key, GENERIC_GENERATE_URL, {"model": spec["model"], "prompt": prompt})
+    out = _pixazo_wait(api_key, rid)
+    urls = out.get("audio_url") or out.get("media_url") or out.get("media_urls") or out.get("url") or []
+    urls = [urls] if isinstance(urls, str) else urls
+    if not urls:
+        raise RuntimeError("Pixazo finished without an audio URL.")
+    return _download(urls[0])
+
+
 def video_path(planning_dir: Path, screen_key: str) -> Path:
     from distr.core.planning.frame_regen import _safe_screen_key
 
     return planning_dir / f"{_safe_screen_key(screen_key)}.mp4"
+
+
+def audio_path(planning_dir: Path, screen_key: str) -> Path:
+    from distr.core.planning.frame_regen import _safe_screen_key
+
+    key = _safe_screen_key(screen_key)
+    for ext in _AUDIO_EXTS:
+        candidate = planning_dir / f"{key}{ext}"
+        if candidate.is_file():
+            return candidate
+    return planning_dir / f"{key}.wav"
 
 
 def run_generative_node(
@@ -339,6 +415,24 @@ def run_generative_node(
     if spec["kind"] == "llm":
         answer = _kie_llm(spec, text, api_key) if spec["provider"] == "kie" else _pixazo_llm(spec, text, api_key)
         return {"ok": True, "captured_at": now_iso, "text": answer[:8000], **base}
+
+    if spec["kind"] == "audio":
+        blob = _pixazo_audio(spec, text, api_key, cfg)
+        if not blob:
+            raise RuntimeError("The provider returned empty audio.")
+        planning_dir.mkdir(parents=True, exist_ok=True)
+        ext = _detect_audio_ext(blob)
+        for old_ext in _AUDIO_EXTS:
+            if old_ext != ext:
+                (planning_dir / f"{key}{old_ext}").unlink(missing_ok=True)
+        out = planning_dir / f"{key}{ext}"
+        out.write_bytes(blob)
+        duration_s = _probe_audio_duration(out)
+        (planning_dir / f"{key}.audio.json").write_text(json.dumps({
+            "screen_id": key, "captured_at": now_iso, "prompt": text, "model": spec["id"],
+            "ext": ext, "duration_s": duration_s,
+        }, indent=2), encoding="utf-8")
+        return {"ok": True, "captured_at": now_iso, "ext": ext, "duration_s": duration_s, **base}
 
     blob = _kie_video(spec, text, images, api_key) if spec["provider"] == "kie" else _pixazo_video(spec, text, images, api_key)
     if not blob:

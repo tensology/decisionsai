@@ -19,11 +19,11 @@ import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, 
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261212-still-fades';
 import { buildIfaceModel, focusIfaceJourney, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261212-still-fades';
 import { createShotTimeline, DEFAULT_END_HOLD } from './shot-timeline.js?v=20261212-gen-audio';
-import { openFinalRender } from './final-render.js?v=20261212-final-render';
+import { openFinalRender } from './final-render.js?v=20261213-audio-node';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
 import { createIfaceCanvas } from './iface-canvas.js?v=20261212-still-fades';
 import { openShotModal as openShotModalView } from './shot-modal.js?v=20261212-shot-tabs';
-import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261212-studio-ctx';
+import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261213-audio-node';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js?v=20261207-storyboard-audit';
 import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261212-still-fades';
@@ -4250,10 +4250,16 @@ export function createPlanConversation(host, root) {
                 const blob = res.ok ? await res.blob() : null;
                 return blob?.size ? URL.createObjectURL(blob) : '';
             },
+            audioUrl: async (key) => {
+                const token = document.querySelector('meta[name="decisionsai-internal-api-token"]')?.content || '';
+                const res = await fetch(`/api${path(session, `/generative-audio/${encodeURIComponent(key)}`)}`, { headers: token ? { 'X-DecisionsAI-Internal-Token': token } : {}, credentials: 'same-origin' });
+                const blob = res.ok ? await res.blob() : null;
+                return blob?.size ? URL.createObjectURL(blob) : '';
+            },
             save: (graph) => queueFrameSave(session, item, null, () => applyPageSource(session, item, writeGraph(item.content || '', graph))),
             run: async (node, req) => {
                 const key = outputKey(item.id, node.id);
-                if (req.kind === 'video' || req.kind === 'llm') {
+                if (req.kind === 'video' || req.kind === 'audio' || req.kind === 'llm') {
                     const res = await api(path(session, '/generative-run'), { method: 'POST', body: {
                         screen_key: key, model_id: req.model_id, prompt: req.prompt, reference_screens: req.refs, dry_run: false,
                         ...(req.kind === 'llm' ? { chat_id: session.chatId || null, board_title: item.title || '', node_title: node.title || `${NODE_KINDS[node.kind].label} ${node.id.slice(1)}` } : {}),
@@ -4285,6 +4291,36 @@ export function createPlanConversation(host, root) {
             linkedShots: (nodeId) => shotBoardItems(session).flatMap((b) => boardShots(b).filter((sh) => sh.source === `${item.id}:${nodeId}`).map((sh) => ({ boardId: b.id, shotKey: sh.key, label: `${b.title} › ${sh.label}` }))),
             linkToShot: ({ boardId, shotKey, start_s, end_s, nodeId }) => setShotSource(session, boardId, shotKey, { source: `${item.id}:${nodeId}` }, start_s, end_s),
             unlinkShot: ({ boardId, shotKey }) => setShotSource(session, boardId, shotKey, { source: null }),
+            linkedAudioLayers: (nodeId) => shotBoardItems(session).flatMap((b) => readBoardLayers(b.content)
+                .filter((l) => l?.kind === 'audio' && l.node === `${item.id}:${nodeId}`)
+                .map((l) => ({ boardId: b.id, layerId: l.id, label: `${b.title} · ${Number(l.start || 0).toFixed(2)}s` }))),
+            sendAudioToTimeline: async ({ boardId, nodeId, screenKey, name, start_s, duration_s }) => {
+                const target = shotBoardItems(session).find((b) => Number(b.id) === Number(boardId));
+                if (!target) throw new Error('That shot board is no longer in this plan.');
+                await queueFrameSave(session, target, null, async () => {
+                    const existing = readBoardLayers(target.content);
+                    const layer = {
+                        id: `aud_${Math.random().toString(36).slice(2, 8)}`,
+                        kind: 'audio',
+                        name: name || 'Generated audio',
+                        screen_key: screenKey,
+                        url: `/api${path(session, `/generative-audio/${encodeURIComponent(screenKey)}`)}`,
+                        start: Math.max(0, Math.round((Number(start_s) || 0) * 100) / 100),
+                        duration: duration_s > 0 ? Math.round(duration_s * 100) / 100 : 0,
+                        node: `${item.id}:${nodeId}`,
+                    };
+                    await applyPageSource(session, target, setBoardLayers(target.content, [...existing, layer]));
+                });
+                host.toast?.(`Added "${name || 'Generated audio'}" to ${target.title} timeline at ${(Number(start_s) || 0).toFixed(2)}s.`, 'success');
+            },
+            removeAudioFromTimeline: async ({ boardId, layerId }) => {
+                const target = shotBoardItems(session).find((b) => Number(b.id) === Number(boardId));
+                if (!target) throw new Error('That shot board is no longer in this plan.');
+                await queueFrameSave(session, target, null, async () => {
+                    const next = readBoardLayers(target.content).filter((l) => l?.id !== layerId);
+                    await applyPageSource(session, target, setBoardLayers(target.content, next));
+                });
+            },
         });
         hostEl.append(board.el);
         const restored = readGraph(item.content || '').nodes.find((n) => n.id === session.genSel[item.id]);
@@ -5830,8 +5866,9 @@ export function createPlanConversation(host, root) {
                 if (auto && session.studioContext?.surface !== 'timeline_clip') return;
                 setStudioContext(session, 'timeline_clip', timelineClipFields(clip, index), () => tl.el.isConnected);
             },
-            // Generative audio clips (kind 'audio' layers): same-origin URLs or workspace attachments only.
+            // Generative audio clips (kind 'audio' layers): same-origin URLs, generated audio keys, or workspace attachments only.
             resolveAudioUrl: (layer) => {
+                if (layer.screen_key) return `/api${path(session, `/generative-audio/${encodeURIComponent(layer.screen_key)}`)}`;
                 if (layer.asset_id) return `/api${path(session, `/attachments/${encodeURIComponent(layer.asset_id)}`)}`;
                 const url = String(layer.url || '');
                 return /^\/(?!\/)/.test(url) || url.startsWith('blob:') ? url : '';
@@ -5912,8 +5949,9 @@ export function createPlanConversation(host, root) {
                         clip.end_hold != null ? `Final image hold: ${Math.round(clip.end_hold * 100)}%` : '',
                     ].filter(Boolean).join('\n')).join('\n\n'),
                     markers.length ? `Beat markers\n${markers.map((marker) => `${marker.time}s · ${marker.title}`).join('\n')}` : '',
-                    layers.length ? `Overlay direction\n${layers.map((layer) => `${layer.start}s for ${layer.duration}s · ${layer.text || layer.name}`).join('\n')}` : '',
+                    layers.filter((l) => l.kind !== 'audio').length ? `Overlay direction\n${layers.filter((l) => l.kind !== 'audio').map((layer) => `${layer.start}s for ${layer.duration}s · ${layer.text || layer.name}`).join('\n')}` : '',
                 ].filter(Boolean).join('\n\n');
+                const audioLayerCount = layers.filter((l) => l.kind === 'audio').length;
                 const firstRefs = shots[0].frames;
                 const first = firstRefs.find(([role]) => role === 'End')?.[1] || firstRefs[0]?.[1];
                 const lastRefs = shots.at(-1).frames;
@@ -5921,7 +5959,7 @@ export function createPlanConversation(host, root) {
                 openFinalRender({
                     opener: renderButton, title: primaryBoard.title, models: catalog.models || [], duration, context,
                     candidates: [...candidates.values()], defaultRefs: [...new Set([first, finish].filter(Boolean))],
-                    audio: soundtrack?.name, closing, latest: previous.render,
+                    audio: soundtrack?.name, audioLayerCount, closing, latest: previous.render,
                     submit: (body) => api(endpoint, { method: 'POST', body }),
                     videoUrl: (key) => `/api${path(session, `/generative-video/${encodeURIComponent(key)}`)}`,
                 });

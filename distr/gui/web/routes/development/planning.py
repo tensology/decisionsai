@@ -1433,7 +1433,7 @@ def register_routes(router, templates):
         except Exception as e:
             return JSONResponse({"detail": str(e)}, status_code=500)
 
-    def _final_render_dir(workspace_id: int, board_id: int):
+    def _final_render_board(workspace_id: int, board_id: int):
         from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
         from distr.core.planning.service import get_workspace
 
@@ -1444,13 +1444,73 @@ def register_routes(router, templates):
         folder, root_path = _workspace_dirs(workspace_id)
         if not folder:
             raise ValueError("Workspace has no project folder configured.")
-        return _planning_dir(folder, root_path)
+        return _planning_dir(folder, root_path), board
+
+    def _resolve_board_audio_layers(workspace_id: int, board_content: str, planning_dir):
+        import json
+        import re
+        from urllib.parse import unquote
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.gen_models import audio_path
+
+        prefix = "# decisions-board-layers: "
+        line = next((l for l in str(board_content or "").splitlines() if l.startswith(prefix)), None)
+        if not line:
+            return []
+        try:
+            raw_layers = json.loads(line[len(prefix):])
+        except ValueError:
+            return []
+        if not isinstance(raw_layers, list):
+            return []
+        resolved = []
+        for layer in raw_layers:
+            if not isinstance(layer, dict) or layer.get("kind") != "audio":
+                continue
+            target = None
+            screen_key = str(layer.get("screen_key") or "").strip()
+            aid = str(layer.get("asset_id") or "").strip()
+            url = str(layer.get("url") or "").strip()
+            if not screen_key and url:
+                m = re.search(r"/generative-audio/([^/?#]+)", url)
+                if m:
+                    screen_key = unquote(m.group(1))
+            if not aid and url:
+                m = re.search(r"/attachments/([^/?#]+)", url)
+                if m:
+                    aid = unquote(m.group(1))
+            if screen_key:
+                try:
+                    candidate = audio_path(planning_dir, screen_key)
+                    if candidate.is_file():
+                        target = candidate
+                except ValueError:
+                    target = None
+            elif aid:
+                try:
+                    candidate, _ = asset_path(workspace_id, aid)
+                    if candidate and candidate.is_file():
+                        target = candidate
+                except Exception:
+                    target = None
+            if target:
+                try:
+                    start_s = max(0.0, float(layer.get("start") or 0.0))
+                except (TypeError, ValueError):
+                    start_s = 0.0
+                try:
+                    dur_val = float(layer.get("duration") or 0.0)
+                    duration_s = dur_val if dur_val > 0 else None
+                except (TypeError, ValueError):
+                    duration_s = None
+                resolved.append({"path": target, "start_s": start_s, "duration_s": duration_s})
+        return resolved
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}")
     async def workflow_studio_plan_latest_final_render(workspace_id: int, board_id: int):
         from distr.core.planning.final_render import latest_final_render
 
-        return await _plan_call(lambda: {"render": latest_final_render(_final_render_dir(workspace_id, board_id), board_id)})
+        return await _plan_call(lambda: {"render": latest_final_render(_final_render_board(workspace_id, board_id)[0], board_id)})
 
     @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}")
     async def workflow_studio_plan_final_render(workspace_id: int, board_id: int, payload: FinalRenderRequest):
@@ -1459,14 +1519,15 @@ def register_routes(router, templates):
         from distr.core.planning.stencil_ops import load_plan_setup
 
         def run():
-            planning_dir = _final_render_dir(workspace_id, board_id)
+            planning_dir, board = _final_render_board(workspace_id, board_id)
             attachment = (load_plan_setup(planning_dir)["assets"].get("audio") or {}).get("asset_id")
             audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            audio_layers = _resolve_board_audio_layers(workspace_id, board.get("content") or "", planning_dir)
             return render_final_video(
                 planning_dir, board_id=board_id, run_id=payload.run_id, model_id=payload.model_id,
                 prompt=payload.prompt, references=payload.reference_screens, duration=payload.duration_s,
                 audio=audio, closing_frame=payload.closing_frame, closing_at=payload.closing_at_s,
-                dry_run=payload.dry_run,
+                dry_run=payload.dry_run, audio_layers=audio_layers,
             )
 
         return await _plan_call(run)
@@ -1514,6 +1575,30 @@ def register_routes(router, templates):
         except (LookupError, ValueError) as e:
             return JSONResponse({"detail": str(e)}, status_code=404)
         return FileResponse(target, media_type="video/mp4", content_disposition_type="inline",
+                            headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/generative-audio/{screen_key}")
+    async def workflow_studio_plan_generative_audio(workspace_id: int, screen_key: str):
+        """The audio file a generative-board audio node produced."""
+        import mimetypes
+        from distr.core.planning.gen_models import audio_path
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+
+        def _find():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder configured.")
+            target = audio_path(_planning_dir(folder, root_path), screen_key)
+            if not target.is_file():
+                raise LookupError("No audio for that node yet.")
+            return target
+
+        try:
+            target = await asyncio.to_thread(_find)
+        except (LookupError, ValueError) as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        media_type = mimetypes.guess_type(target.name)[0] or "audio/wav"
+        return FileResponse(target, media_type=media_type, content_disposition_type="inline",
                             headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
 
     def _film_bible_dir(workspace_id: int):
