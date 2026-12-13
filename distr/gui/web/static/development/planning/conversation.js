@@ -4581,12 +4581,31 @@ export function createPlanConversation(host, root) {
         let restoringSelection = false;
         const previewAssetsForCanvas = sessionAssets(session);
         const canRenderLiveMiniStencils = !isStoryboard && item?.content && (model.nodes || []).length <= 24;
+        const MINI_STENCIL_CSS = [
+            'html,body{margin:0!important;padding:0!important;background:#fff!important;overflow:hidden!important}',
+            '.sheet{padding:0!important;margin:0!important;max-width:none!important;width:640px!important}',
+            '.canvas{position:static!important;width:640px!important;height:auto!important;display:flex!important;flex-direction:column!important;gap:6px!important;padding:8px!important;box-sizing:border-box!important}',
+            '.node{position:static!important;width:auto!important;height:auto!important;min-height:0!important;padding:8px!important;box-sizing:border-box!important}',
+            '.node.screen,.node[data-type="screen"]{display:flex!important;flex-direction:column!important;gap:8px!important;padding:0!important;border:0!important;background:transparent!important}',
+            '.node.header,.node[data-type="header"],header.node{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:space-between!important;max-height:34px!important;overflow:hidden!important;padding:5px 10px!important;background:#f1f5f9!important;border:1px solid #cbd5e1!important;border-radius:6px!important}',
+            '.node.header .node.image,.node[data-type="header"] .node[data-type="image"],header .node.image{display:none!important}',
+            '.node.nav,.node[data-type="nav"],nav.node{display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;gap:12px!important;padding:0!important;border:0!important;background:transparent!important}',
+            '.node.row,.node[data-type="row"]{display:flex!important;flex-direction:row!important;gap:8px!important;align-items:stretch!important}',
+            '.node.grid,.node[data-type="grid"]{display:grid!important;grid-template-columns:repeat(var(--columns,3),minmax(0,1fr))!important;gap:8px!important}',
+            '.node.card,.node[data-type="card"]{background:#f8fafc!important;border:1.5px solid #cbd5e1!important;border-radius:8px!important;padding:8px!important}',
+            '.node.section,.node[data-type="section"],.node.hero,.node[data-type="hero"]{background:#fff!important;border:1px solid #e2e8f0!important;border-radius:8px!important;padding:10px!important;display:flex!important;flex-direction:column!important;gap:6px!important}',
+            '.node.image,.node[data-type="image"]{min-height:48px!important;max-height:76px!important;background:#e2e8f0!important;border:1.5px solid #cbd5e1!important;border-radius:6px!important}',
+            '.label.heading,.node.heading,.node[data-type="heading"]{font-size:22px!important;line-height:1.2!important;font-weight:800!important;color:#0f172a!important}',
+            '.node.button,.node[data-type="button"],button{background:#2563eb!important;color:#fff!important;border-color:#1d4ed8!important;border-radius:6px!important;font-weight:700!important;font-size:14px!important;padding:6px 12px!important}',
+            'input,textarea,select{border:2px solid #94a3b8!important;background:#f8fafc!important;border-radius:5px!important;height:26px!important;min-height:26px!important}',
+            'textarea{height:44px!important}',
+        ].join('');
         const canvas = createIfaceCanvas({
             model, isStoryboard, aspect: Math.min(2.4, Math.max(0.5, width / height)),
             stencilPreviewHtml: canRenderLiveMiniStencils ? (n) => {
                 if (!n?.screenId) return '';
                 try {
-                    return renderWireframe(item.content, item.title || '', n.screenId, previewAssetsForCanvas, { interactive: false })?.html || '';
+                    return renderWireframe(item.content, item.title || '', n.screenId, previewAssetsForCanvas, { interactive: false, baseCss: MINI_STENCIL_CSS })?.html || '';
                 } catch {
                     return '';
                 }
