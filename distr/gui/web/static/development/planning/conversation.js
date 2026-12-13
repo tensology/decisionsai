@@ -21,7 +21,7 @@ import { buildIfaceModel, focusIfaceJourney, newScreenSource, storyboardOrder, S
 import { createShotTimeline, DEFAULT_END_HOLD } from './shot-timeline.js?v=20261212-gen-audio';
 import { openFinalRender } from './final-render.js?v=20261213-audio-node';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
-import { createIfaceCanvas } from './iface-canvas.js?v=20261213-stencil-mini';
+import { createIfaceCanvas } from './iface-canvas.js?v=20261213-strip-center';
 import { openShotModal as openShotModalView } from './shot-modal.js?v=20261212-shot-tabs';
 import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261213-audio-node';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
@@ -4502,22 +4502,58 @@ export function createPlanConversation(host, root) {
         $('[data-pop-form] input[name="title"]').focus();
     }
 
-    // "View all boards" (storyboard plans): each real board's strip, stacked inside its own card with header & far-right cog.
+    // "View all boards" (storyboard plans): each real board's strip, stacked inside its own collapsible card with header & far-right cog.
     function mountAllBoards(session, boards, panel, preview, choices) {
         preview.classList.add('plan-all-boards');
         session.ifaceShots = (session.ifaceShots || 0) + 1;
+        session.collapsedBoards ||= new Set();
         const cleanups = [];
+        const sections = [];
+        let toggleAllBtn = null;
+        const syncToggleAll = () => {
+            if (!toggleAllBtn) return;
+            const allCollapsed = sections.length > 0 && sections.every(({ id }) => session.collapsedBoards.has(id));
+            toggleAllBtn.textContent = allCollapsed ? 'Expand all' : 'Collapse all';
+            toggleAllBtn.setAttribute('aria-pressed', String(allCollapsed));
+        };
+        if (boards.length > 1) {
+            const bar = document.createElement('div');
+            bar.className = 'plan-all-boards-bar';
+            bar.innerHTML = '<button type="button" class="header-button plan-all-boards-toggle-all" data-boards-toggle-all aria-pressed="false">Collapse all</button>';
+            toggleAllBtn = bar.querySelector('[data-boards-toggle-all]');
+            toggleAllBtn.addEventListener('click', () => {
+                const collapseAll = !sections.every(({ id }) => session.collapsedBoards.has(id));
+                for (const entry of sections) entry.setCollapsed(collapseAll);
+                syncToggleAll();
+            });
+            preview.append(bar);
+        }
         for (const board of boards) {
             const section = document.createElement('section');
             section.className = 'plan-all-board';
+            const boardKeyId = String(board.id);
             const generative = isGenerativeContent(board.content);
             const isMain = isMainBoardContent(board.content);
             const dur = readBoardDuration(board.content);
-            section.innerHTML = `<div class="plan-all-board-host plan-erd plan-iface${generative ? ' plan-gen-host' : ''}"><header class="plan-all-board-head"><h3 class="plan-all-board-title">${esc(board.title)}</h3><div class="plan-all-board-right">${dur != null ? `<span class="plan-board-kind-badge">${dur}s</span>` : ''}${isMain ? '<span class="plan-board-main-badge">Main</span>' : ''}${generative ? '<span class="plan-board-kind-badge">Generative</span>' : ''}${boardCogHtml(board)}</div></header></div>`;
+            section.innerHTML = `<div class="plan-all-board-host plan-erd plan-iface${generative ? ' plan-gen-host' : ''}"><header class="plan-all-board-head"><button type="button" class="plan-all-board-toggle" data-board-collapse="${esc(boardKeyId)}" aria-expanded="true" title="Collapse or expand ${esc(board.title)}"><svg class="plan-all-board-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span class="plan-all-board-title">${esc(board.title)}</span></button><div class="plan-all-board-right">${dur != null ? `<span class="plan-board-kind-badge">${dur}s</span>` : ''}${isMain ? '<span class="plan-board-main-badge">Main</span>' : ''}${generative ? '<span class="plan-board-kind-badge">Generative</span>' : ''}${boardCogHtml(board)}</div></header></div>`;
             preview.append(section);
             const hostEl = section.querySelector('.plan-all-board-host');
             const headEl = section.querySelector('.plan-all-board-head');
-            section.querySelector('[data-board-cog]')?.addEventListener('click', (e) => openBoardSettings(session, board, e.currentTarget));
+            const toggleBtn = section.querySelector('[data-board-collapse]');
+            const setCollapsed = (collapsed) => {
+                if (collapsed) session.collapsedBoards.add(boardKeyId);
+                else session.collapsedBoards.delete(boardKeyId);
+                section.classList.toggle('is-collapsed', collapsed);
+                toggleBtn?.setAttribute('aria-expanded', String(!collapsed));
+            };
+            toggleBtn?.addEventListener('click', () => {
+                setCollapsed(!section.classList.contains('is-collapsed'));
+                syncToggleAll();
+            });
+            section.querySelector('[data-board-cog]')?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                openBoardSettings(session, board, e.currentTarget);
+            });
             session.previewCleanup = null;
             const mounted = generative ? mountGenerativeBoard(session, board, hostEl) : mountIfaceCanvas(session, board, panel, hostEl, choices, { embedded: true });
             if (mounted && session.previewCleanup) {
@@ -4531,7 +4567,10 @@ export function createPlanConversation(host, root) {
                 empty.textContent = 'This board has no shots yet.';
                 hostEl.append(empty);
             }
+            if (session.collapsedBoards.has(boardKeyId)) setCollapsed(true);
+            sections.push({ id: boardKeyId, setCollapsed });
         }
+        syncToggleAll();
         session.ifaceFocusKey = null;
         session.previewCleanup = () => { session.ifaceShots += 1; session.resetZoom = null; cleanups.forEach((fn) => fn()); };
     }
