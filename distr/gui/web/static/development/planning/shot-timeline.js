@@ -90,6 +90,10 @@ export function createShotTimeline(host, {
     onTargetDurationChange = null,
     onExportMp4 = null,
     onOpenShot = null,
+    onSelectClip = null,
+    onSelectAudioClip = null,
+    resolveAudioUrl = null,
+    initialIndex = null,
 } = {}) {
     let { clips, duration: contentEnd } = layoutShots(shots);
     let targetSec = Number.isFinite(Number(targetDuration)) && Number(targetDuration) > 0 ? round2(targetDuration) : null;
@@ -97,8 +101,20 @@ export function createShotTimeline(host, {
     let layers = Array.isArray(initialLayers) ? initialLayers.map((l) => ({ ...l })) : [];
     let currentAudio = audio && audio.url ? { ...audio } : null;
     let audioDur = Number.isFinite(Number(currentAudio?.duration)) && Number(currentAudio.duration) > 0 ? Number(currentAudio.duration) : 0;
+    // Generative audio clips are timeline layers with kind 'audio' ({ id, name, url | asset_id, start, duration, node }).
+    // Each sits on its own lane under the soundtrack, on the same timebase as the shots.
+    const isAudioLayer = (l) => l?.kind === 'audio';
+    const textLayers = () => layers.filter((l) => !isAudioLayer(l));
+    const genAudio = new Map();
+    let selectedAudioId = null;
+    const audioSpan = (layer) => {
+        const start = Math.max(0, Number(layer.start) || 0);
+        const duration = Math.max(MIN_CLIP_SECONDS, Number(layer.duration) || genAudio.get(layer.id)?.duration || MIN_CLIP_SECONDS);
+        return { start, end: start + duration, duration };
+    };
+    const genAudioEnd = () => layers.filter(isAudioLayer).reduce((end, l) => Math.max(end, audioSpan(l).end), 0);
 
-    const effectiveEnd = () => Math.max(contentEnd, targetSec || 0, audioDur || 0, 1 / FPS);
+    const effectiveEnd = () => Math.max(contentEnd, targetSec || 0, audioDur || 0, genAudioEnd(), 1 / FPS);
     let total = Math.max(contentEnd, 1 / FPS);
     let projectDuration = getTimelineProjectDuration(effectiveEnd());
     const minZoomFor = (dur) => Math.max(TIMELINE_MIN_ZOOM, Math.min(TIMELINE_MAX_ZOOM, getTimelineZoomForVisibleDuration(dur)));
@@ -106,7 +122,8 @@ export function createShotTimeline(host, {
     let zoom = Math.max(minZoom, getTimelineInitialContentZoom(effectiveEnd()));
 
     let time = 0, playing = false, raf = 0, playFrom = 0, playAt = 0;
-    let selectedIndex = clips.length ? 0 : -1;
+    let selectedIndex = clips.length ? (Number.isInteger(initialIndex) && initialIndex >= 0 && initialIndex < clips.length ? initialIndex : 0) : -1;
+    if (selectedIndex > 0) time = clips[selectedIndex].start; // rebuilt around a held selection: park the playhead on it
     let snapEnabled = true;
     let rippleEnabled = true;
     let muted = false;
@@ -131,6 +148,46 @@ export function createShotTimeline(host, {
         });
     };
     if (currentAudio) attachAudioElement(currentAudio);
+
+    const attachGenAudio = () => {
+        for (const layer of layers.filter(isAudioLayer)) {
+            const url = String((resolveAudioUrl ? resolveAudioUrl(layer) : layer.url) || '');
+            if (!url || genAudio.has(layer.id)) continue;
+            const element = new Audio(url);
+            element.preload = 'auto';
+            element.muted = muted;
+            const entry = { el: element, duration: 0 };
+            element.addEventListener('loadedmetadata', () => {
+                if (genAudio.get(layer.id) !== entry || !Number.isFinite(element.duration) || element.duration <= 0) return;
+                entry.duration = round2(element.duration);
+                if (!(Number(layer.duration) > 0)) refreshScaleAndRender();
+            });
+            genAudio.set(layer.id, entry);
+        }
+    };
+    attachGenAudio();
+    // Playhead -> generative audio: inside a clip it plays from (playhead - clip start); outside it, or when paused, it is silent.
+    const syncGenAudio = () => {
+        for (const layer of layers.filter(isAudioLayer)) {
+            const entry = genAudio.get(layer.id);
+            if (!entry) continue;
+            const a = entry.el;
+            const { start, end } = audioSpan(layer);
+            if (time < start - 1e-6 || time >= end - 1e-6) { if (!a.paused) a.pause(); continue; }
+            const offset = time - start;
+            try {
+                if (!playing) {
+                    if (!a.paused) a.pause();
+                    if (Math.abs((a.currentTime || 0) - offset) > 0.001) a.currentTime = offset;
+                } else if (a.paused) {
+                    a.currentTime = offset;
+                    a.play().catch(() => {});
+                } else if (Math.abs((a.currentTime || 0) - offset) > 0.08) {
+                    a.currentTime = offset;
+                }
+            } catch { /* metadata not ready yet */ }
+        }
+    };
 
     const el = document.createElement('div');
     el.className = 'shot-tl';
@@ -203,6 +260,7 @@ export function createShotTimeline(host, {
                 <div class="shot-tl-row shot-tl-captions" data-tl-captions aria-label="Captions"></div>
                 <div class="shot-tl-extra-layers" data-tl-extra-layers></div>
                 <div class="shot-tl-row shot-tl-audio" data-tl-audio aria-label="Audio track"></div>
+                <div class="shot-tl-gen-audio" data-tl-gen-audio aria-label="Generative audio"></div>
                 <div class="shot-tl-target-line" data-tl-target-line hidden></div>
                 <div class="shot-tl-snap-guide" data-tl-snap-guide hidden></div>
                 <div class="shot-tl-playhead" data-tl-playhead role="slider" aria-label="Playhead" aria-valuemin="0"></div>
@@ -266,7 +324,7 @@ export function createShotTimeline(host, {
         }).join('');
         const extraLayersEl = $('[data-tl-extra-layers]');
         if (extraLayersEl) {
-            extraLayersEl.innerHTML = layers.map((layer) => {
+            extraLayersEl.innerHTML = textLayers().map((layer) => {
                 const start = Math.max(0, Number(layer.start) || 0);
                 const dur = Math.max(0.5, Number(layer.duration) || Math.min(2, total));
                 return `<div class="shot-tl-row shot-tl-overlay-row" data-tl-layer-id="${esc(layer.id)}">
@@ -285,8 +343,20 @@ export function createShotTimeline(host, {
                 audioRow.innerHTML = `<button type="button" class="shot-tl-audio-empty" data-tl-attach-audio>+ Attach audio track (MP3 / WAV)</button>`;
             }
         }
+        const genAudioRows = $('[data-tl-gen-audio]');
+        if (genAudioRows) {
+            genAudioRows.innerHTML = layers.filter(isAudioLayer).map((layer) => {
+                const { start, end, duration } = audioSpan(layer);
+                const title = layer.name || 'Generative audio';
+                return `<div class="shot-tl-row shot-tl-audio" data-tl-gen-audio-row="${esc(layer.id)}">
+                    <div class="shot-tl-audio-clip shot-tl-gen-audio-clip${layer.id === selectedAudioId ? ' is-selected' : ''}" data-tl-gen-audio-id="${esc(layer.id)}" style="left:${pct(start)};width:${pct(duration)}" title="${esc(`${title}: ${frameTimecode(start)} to ${frameTimecode(end)}`)}">
+                        <span>&#9835; ${esc(title)} · ${start.toFixed(2)}–${end.toFixed(2)}s (${duration.toFixed(2)}s)</span>
+                    </div>
+                </div>`;
+            }).join('');
+        }
         const muteBtn = $('[data-tl-mute]');
-        if (muteBtn) muteBtn.hidden = !currentAudio?.url;
+        if (muteBtn) muteBtn.hidden = !currentAudio?.url && !genAudio.size;
         markersLayer.innerHTML = markers.map((m) => `<button type="button" class="shot-tl-marker" data-tl-marker-id="${esc(m.id)}" style="left:${pct(m.time)}" title="${esc(m.title || 'Beat marker')} (${formatTimelineSnapTime(m.time)}) — Right-click to delete"><span></span></button>`).join('');
         if (targetSec != null) {
             targetLine.style.left = pct(targetSec);
@@ -363,7 +433,7 @@ export function createShotTimeline(host, {
         $('[data-tl-shot]').textContent = idx >= 0 ? `Shot ${idx + 1} of ${clips.length}` : (clips.length ? 'Gap' : 'No shots');
         const overlayEl = $('[data-tl-overlay]');
         if (overlayEl) {
-            const activeOverlay = layers.find((l) => {
+            const activeOverlay = textLayers().find((l) => {
                 const s = Math.max(0, Number(l.start) || 0);
                 const d = Math.max(0.5, Number(l.duration) || 2);
                 return time >= s - 1e-6 && time < s + d - 1e-6;
@@ -385,7 +455,7 @@ export function createShotTimeline(host, {
         noImage.hidden = idx < 0 || Boolean(first);
         if (idx !== shownIndex) {
             shownIndex = idx;
-            if (idx >= 0 && idx !== selectedIndex && !dragEdit) selectClip(idx);
+            if (idx >= 0 && idx !== selectedIndex && !dragEdit) selectClip(idx, { auto: true });
             el.querySelectorAll('.shot-tl-clip.is-current, .shot-tl-cap.is-current').forEach((n) => n.classList.remove('is-current'));
             if (idx >= 0) el.querySelectorAll(`[data-tl-clip="${idx}"], [data-tl-cap="${idx}"]`).forEach((n) => n.classList.add('is-current'));
             frameImg.alt = idx >= 0 ? (clips[idx].caption || `Shot ${idx + 1}`) : '';
@@ -408,8 +478,9 @@ export function createShotTimeline(host, {
     const seek = (t, clip = null) => {
         const snapped = snapFrame(t);
         const position = clip && (snapped < clip.start || snapped >= clip.end) ? clip.start : snapped;
-        time = Math.max(0, Math.min(Math.max(total, targetSec || 0), position));
+        time = Math.max(0, Math.min(Math.max(total, targetSec || 0, genAudioEnd()), position));
         syncAudioTime();
+        syncGenAudio();
         paint();
     };
 
@@ -418,6 +489,7 @@ export function createShotTimeline(host, {
         cancelAnimationFrame(raf);
         raf = 0;
         if (audioEl) { try { audioEl.pause(); } catch {} }
+        syncGenAudio();
         const b = $('[data-tl-play]');
         b.innerHTML = '&#9654;';
         b.setAttribute('aria-label', 'Play');
@@ -425,8 +497,9 @@ export function createShotTimeline(host, {
     };
 
     const tick = (now) => {
-        const playEnd = Math.max(total, audioDur || 0);
+        const playEnd = Math.max(total, audioDur || 0, genAudioEnd());
         time = Math.min(playEnd, playFrom + (now - playAt) / 1000);
+        syncGenAudio();
         paint();
         keepPlayheadVisible();
         if (time >= playEnd) { stop(); return; }
@@ -435,7 +508,7 @@ export function createShotTimeline(host, {
 
     const play = () => {
         if (!clips.length) return;
-        const playEnd = Math.max(total, audioDur || 0);
+        const playEnd = Math.max(total, audioDur || 0, genAudioEnd());
         if (time >= playEnd - 1e-6) time = 0;
         playing = true;
         playFrom = time;
@@ -444,6 +517,7 @@ export function createShotTimeline(host, {
             syncAudioTime();
             audioEl.play().catch(() => {});
         }
+        syncGenAudio();
         const b = $('[data-tl-play]');
         b.innerHTML = '&#10074;&#10074;';
         b.setAttribute('aria-label', 'Pause');
@@ -494,12 +568,22 @@ export function createShotTimeline(host, {
         if (commit) persistChangedClips(changed);
     };
 
-    const selectClip = (idx) => {
+    const selectClip = (idx, { auto = false } = {}) => {
         if (idx < 0 || idx >= clips.length) return;
         selectedIndex = idx;
         el.querySelectorAll('.shot-tl-clip.is-selected, .shot-tl-cap.is-selected').forEach((n) => n.classList.remove('is-selected'));
         el.querySelectorAll(`[data-tl-clip="${idx}"], [data-tl-cap="${idx}"]`).forEach((n) => n.classList.add('is-selected'));
         syncInspector();
+        onSelectClip?.(clips[idx], idx, { auto });
+    };
+
+    const selectAudioClip = (id) => {
+        const layer = layers.find((l) => isAudioLayer(l) && l.id === id);
+        if (!layer) return;
+        selectedAudioId = id;
+        el.querySelectorAll('.shot-tl-gen-audio-clip').forEach((n) => n.classList.toggle('is-selected', n.dataset.tlGenAudioId === id));
+        const { start, end } = audioSpan(layer);
+        onSelectAudioClip?.(layer, { start_s: round2(start), end_s: round2(end) });
     };
 
     const addMarkerAtPlayhead = () => {
@@ -627,6 +711,7 @@ export function createShotTimeline(host, {
     $('[data-tl-mute]')?.addEventListener('click', (e) => {
         muted = !muted;
         if (audioEl) audioEl.muted = muted;
+        genAudio.forEach((entry) => { entry.el.muted = muted; });
         e.currentTarget.setAttribute('aria-pressed', String(muted));
         e.currentTarget.textContent = muted ? 'Muted' : 'Audio';
     });
@@ -728,6 +813,8 @@ export function createShotTimeline(host, {
             track.setPointerCapture?.(e.pointerId);
             return;
         }
+        const audioClipEl = e.target.closest('[data-tl-gen-audio-id]');
+        if (audioClipEl) selectAudioClip(audioClipEl.dataset.tlGenAudioId);
         const clipEl = e.target.closest('[data-tl-clip]');
         const idx = clipEl ? Number(clipEl.dataset.tlClip) : -1;
         if (idx >= 0) selectClip(idx);
@@ -819,6 +906,12 @@ export function createShotTimeline(host, {
             renderTracks();
             paint();
         },
-        destroy() { stop(); resize?.disconnect(); if (audioEl) { audioEl.src = ''; audioEl = null; } el.remove(); },
+        destroy() {
+            stop(); resize?.disconnect();
+            if (audioEl) { audioEl.src = ''; audioEl = null; }
+            genAudio.forEach((entry) => { try { entry.el.pause(); entry.el.src = ''; } catch {} });
+            genAudio.clear();
+            el.remove();
+        },
     };
 }

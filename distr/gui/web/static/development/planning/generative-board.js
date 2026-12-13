@@ -271,7 +271,7 @@ export function createGenerativeBoard(host) {
 
     function select(id, { focus = false } = {}) {
         selected = id; selectedWire = null; confirmFor = null;
-        host.onSelect?.(id);
+        host.onSelect?.(id, byId(id));
         nodesEl.querySelectorAll('.gen-node').forEach((c) => c.classList.toggle('selected', c.dataset.node === id));
         renderWires();
         renderInspector();

@@ -18,11 +18,12 @@ import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=2026111
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta } from './flow-meta.js?v=20261212-still-fades';
 import { buildIfaceModel, focusIfaceJourney, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261212-still-fades';
-import { createShotTimeline, DEFAULT_END_HOLD } from './shot-timeline.js?v=20261212-still-fades';
+import { createShotTimeline, DEFAULT_END_HOLD } from './shot-timeline.js?v=20261212-gen-audio';
 import { openFinalRender } from './final-render.js?v=20261212-final-render';
+import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
 import { createIfaceCanvas } from './iface-canvas.js?v=20261212-still-fades';
 import { openShotModal as openShotModalView } from './shot-modal.js?v=20261212-shot-tabs';
-import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261212-still-fades';
+import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261212-studio-ctx';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js?v=20261207-storyboard-audit';
 import { decorateNode, nodeButton, openNodePopover, openNodePicker, closeNodePopover, warningsNotice } from './flow-nodes.js?v=20261212-still-fades';
@@ -790,6 +791,7 @@ export function createPlanConversation(host, root) {
                     <div class="plan-composer-wrap">
                         <form class="studio-composer plan-language" id="plan-language">
                             <div id="plan-draft-skills" class="plan-draft-skills" hidden aria-label="Selected skills"></div>
+                            <div id="plan-studio-context" class="composer-context" aria-label="Active studio selection"></div>
                             <div id="plan-draft-assets" class="composer-context"></div>
                             <textarea id="plan-language-input" rows="2" placeholder="Ask about pages, data, or what to build." aria-label="Message"></textarea>
                             <div class="composer-toolbar">
@@ -920,7 +922,8 @@ export function createPlanConversation(host, root) {
         // outstanding pages, asks when a decision is open, and creates or reuses tickets on this project's board.
         const buildActions = document.createElement('span');
         buildActions.className = 'plan-header-actions';
-        buildActions.innerHTML = `<div class="plan-actions-wrap"><button type="button" class="header-button" id="plan-actions-toggle" aria-haspopup="menu" aria-expanded="false" title="Plan actions">Actions ▾</button><div class="plan-actions-dropdown hidden" id="plan-actions-dropdown" role="menu"><button type="button" role="menuitem" id="plan-rebuild-sitemap" title="Re-scan the project, wipe old shots, and rebuild the sitemap">Rebuild sitemap</button><button type="button" role="menuitem" id="plan-rescan-images" title="Recapture page preview screenshots">Rescan images</button><button type="button" role="menuitem" id="plan-base-template" title="Edit global base template, brand colors, and input style">Base template</button><button type="button" role="menuitem" id="plan-build">Build tickets</button><div class="plan-actions-divider" role="separator"></div><div class="plan-actions-section-label">Folder sync</div><button type="button" role="menuitem" id="plan-fetch-sitemap" title="Export sitemap and page stencils into project planning/ folder">Export to planning/</button><button type="button" role="menuitem" id="plan-import-tickets" title="Import Markdown tickets from project planning/tickets/ into Backlog">Import tickets</button><button type="button" role="menuitem" id="plan-clear-sitemap" title="Clear sitemap and page stencils in project planning/ folder">Clear planning/</button></div></div>`;
+        buildActions.innerHTML = `<button type="button" class="header-button" id="plan-export-pdf" title="Export the sitemap and storyboard as a PDF">Export PDF</button><div class="plan-actions-wrap"><button type="button" class="header-button" id="plan-actions-toggle" aria-haspopup="menu" aria-expanded="false" title="Plan actions">Actions ▾</button><div class="plan-actions-dropdown hidden" id="plan-actions-dropdown" role="menu"><button type="button" role="menuitem" id="plan-rebuild-sitemap" title="Re-scan the project, wipe old shots, and rebuild the sitemap">Rebuild sitemap</button><button type="button" role="menuitem" id="plan-rescan-images" title="Recapture page preview screenshots">Rescan images</button><button type="button" role="menuitem" id="plan-base-template" title="Edit global base template, brand colors, and input style">Base template</button><button type="button" role="menuitem" id="plan-build">Build tickets</button><div class="plan-actions-divider" role="separator"></div><div class="plan-actions-section-label">Folder sync</div><button type="button" role="menuitem" id="plan-fetch-sitemap" title="Export sitemap and page stencils into project planning/ folder">Export to planning/</button><button type="button" role="menuitem" id="plan-import-tickets" title="Import Markdown tickets from project planning/tickets/ into Backlog">Import tickets</button><button type="button" role="menuitem" id="plan-clear-sitemap" title="Clear sitemap and page stencils in project planning/ folder">Clear planning/</button></div></div>`;
+        buildActions.querySelector('#plan-export-pdf')?.addEventListener('click', () => { exportPlanPdf(session).catch((err) => host.toast?.(err?.message || 'Could not export the PDF.', 'error')); });
         buildActions.querySelector('#plan-rebuild-sitemap')?.addEventListener('click', () => { closePlanMenu(); rebuildSitemap(session); });
         buildActions.querySelector('#plan-rescan-images')?.addEventListener('click', () => { closePlanMenu(); rescanImages(session); });
         buildActions.querySelector('#plan-fetch-sitemap')?.addEventListener('click', async (event) => {
@@ -1346,7 +1349,7 @@ export function createPlanConversation(host, root) {
                 return url ? `<figure class="plan-message-image"><img src="${esc(url)}" alt="${esc(asset.name)}" loading="lazy"><figcaption>${esc(imageLabel(asset))}</figcaption></figure>` : '';
             }).join('')}</div>` : '';
             const divider = message.compacted && !compactedShown ? (compactedShown = true, '<p class="plan-compacted-note">Earlier turns are summarised for the assistant (compacted). They stay visible here.</p>') : '';
-            return `${divider}<article class="plan-message${message.role === 'user' ? ' plan-message-user' : ''}${message.compacted ? ' plan-message-compacted' : ''}">${author}<div class="plan-message-content">${esc(message.content)}</div>${thumbs}${(message.artifacts || []).map((id) => {
+            return `${divider}<article class="plan-message${message.role === 'user' ? ' plan-message-user' : ''}${message.compacted ? ' plan-message-compacted' : ''}">${author}<div class="plan-message-content">${esc(message.role === 'user' ? withoutBoardOutline(message.content) : message.content)}</div>${thumbs}${(message.artifacts || []).map((id) => {
             const item = (session.workspace.items || []).find((item) => String(item.id) === String(id));
             return item ? `<button type="button" data-message-artifact="${esc(item.id)}">${esc(item.title)}</button>` : '';
         }).join('')}${isAssistant ? toolCardsHtml(message, session.workspace.items, esc, session.dismissedCards || new Set()) : ''}${isAssistant && message.memory_used ? `<p class="plan-memory-hint">Used ${esc(message.memory_used)} note${message.memory_used === 1 ? '' : 's'} from earlier chats</p>` : ''}${isAssistant ? buildResultsHtml(message.build_result, esc, { boardKey: session.workspace.board_key }) : ''}</article>`;
@@ -1395,6 +1398,7 @@ export function createPlanConversation(host, root) {
             button.disabled = Boolean(session.pending);
             button.onclick = () => { if (session.pending) return; session.attachments = session.attachments.filter((asset) => String(asset.id) !== button.dataset.removeAsset); refresh(session); };
         });
+        paintStudioContext(session);
         controls(session);
         renderArtifacts(session);
         // Status/composer height can change during a turn. Follow only after
@@ -4234,7 +4238,10 @@ export function createPlanConversation(host, root) {
             content: item.content || '',
             models: api(path(session, '/generative-models')).then((res) => (Array.isArray(res?.models) && res.models.length ? res.models : frameModels(session))).catch(() => frameModels(session)),
             selectedKey: session.genSel[item.id] || null,
-            onSelect: (id) => { session.genSel[item.id] = id; },
+            onSelect: (id, node) => {
+                session.genSel[item.id] = id;
+                setStudioContext(session, 'canvas_node', node ? canvasNodeFields(item.id, node) : null, () => board.el.isConnected);
+            },
             onError: (message) => host.toast?.(message, 'error'),
             shotUrl: (key) => shotImageUrl(session, key),
             videoUrl: async (key) => {
@@ -4280,7 +4287,9 @@ export function createPlanConversation(host, root) {
             unlinkShot: ({ boardId, shotKey }) => setShotSource(session, boardId, shotKey, { source: null }),
         });
         hostEl.append(board.el);
-        requestAnimationFrame(() => board.mounted());
+        const restored = readGraph(item.content || '').nodes.find((n) => n.id === session.genSel[item.id]);
+        if (restored) setStudioContext(session, 'canvas_node', canvasNodeFields(item.id, restored), () => board.el.isConnected, { restore: true });
+        requestAnimationFrame(() => { board.mounted(); paintStudioContext(session); });
         session.previewCleanup = () => board.destroy();
         return true;
     }
@@ -4503,6 +4512,7 @@ export function createPlanConversation(host, root) {
         ensureIfaceLayout(session);
         if (session.ifaceLayoutLoaded) session.ifaceLayoutMounted = true;
         const isStoryboard = isStoryboardWorkspace(session, model);
+        let restoringSelection = false;
         const canvas = createIfaceCanvas({
             model, isStoryboard, aspect: Math.min(2.4, Math.max(0.5, width / height)),
             view: session.ifaceView[cameraKey] || null, selectedKey: session.ifaceSel[viewKey] || null,
@@ -4562,7 +4572,12 @@ export function createPlanConversation(host, root) {
                 onUndo: () => ifaceStep(session, item, 'undo'), onRedo: () => ifaceStep(session, item, 'redo'),
             }),
             onViewChange: (view) => { session.ifaceView[cameraKey] = view; },
-            onSelect: (node) => { session.ifaceSel[viewKey] = node?.key || null; },
+            onSelect: (node) => {
+                session.ifaceSel[viewKey] = node?.key || null;
+                if (!isStoryboard) return;
+                const timing = node ? parseShotTiming(node, item?.content || '') : null;
+                setStudioContext(session, 'storyboard_shot', node ? { board_id: item?.id ?? null, item_id: node.key, title: String(node.label || '').replace(/\s*\(\d+(?:\.\d+)?s\s*-\s*\d+(?:\.\d+)?s\)\s*$/i, ''), notes: studioClip(node.note), start_s: timing.start_s, end_s: timing.end_s } : null, () => canvas.el.isConnected, { restore: restoringSelection });
+            },
             onOpen: (node, layer) => { if (!openIfacePage(session, item, node, layer)) canvas.select(node?.key, { focus: true }); },
             panelHtml: (node) => ifacePanelHtml(node, model, pickerState.hasSelection, Boolean(item), item?.content || ''),
             onPanel: (box, node) => {
@@ -4692,7 +4707,7 @@ export function createPlanConversation(host, root) {
         hostEl.className = 'erd-host';
         hostEl.append(canvas.el);
         preview.append(hostEl);
-        requestAnimationFrame(() => canvas.mounted());
+        requestAnimationFrame(() => { restoringSelection = true; try { canvas.mounted(); } finally { restoringSelection = false; } paintStudioContext(session); });
         session.resetZoom = () => canvas.resetZoom();
         if (!embedded) session.ifaceShots = (session.ifaceShots || 0) + 1;
         const shotGeneration = session.ifaceShots;
@@ -5036,6 +5051,134 @@ export function createPlanConversation(host, root) {
         return receipt.status;
     }
 
+    // ---- Studio selection context -----------------------------------------------------------------------------
+    // The node, shot or clip the user last picked on the generative canvas, storyboard or timeline. It shows as a chip above
+    // the composer and rides along with the next message as a one-line prefix (the message route takes no extra fields).
+    const STUDIO_LABELS = { canvas_node: 'Canvas node', storyboard_shot: 'Storyboard shot', timeline_clip: 'Timeline clip', timeline_audio: 'Timeline audio' };
+    const studioClip = (text, max = 240) => { const s = String(text ?? '').replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
+    function liveStudioContext(session) {
+        const ctx = session.studioContext;
+        if (!ctx) return null;
+        try { return ctx.alive() ? ctx : null; } catch { return null; }
+    }
+    function paintStudioContext(session) {
+        if (!current(session)) return;
+        const slot = root.querySelector('#plan-studio-context');
+        if (!slot) return;
+        const ctx = liveStudioContext(session);
+        const outline = buildBoardSitemapSummary(session);
+        if (!ctx && !outline) { slot.replaceChildren(); return; }
+        const outlineChip = outline ? `<span class="context-chip" data-board-sitemap="${esc(outline.kind)}"><span title="The assistant can see this board's outline">${esc(outline.chip)}</span></span>` : '';
+        const label = ctx ? `${STUDIO_LABELS[ctx.surface]} · ${ctx.title}` : '';
+        slot.innerHTML = outlineChip + (ctx ? `<span class="context-chip" data-studio-context="${esc(ctx.surface)}"><span title="${esc(label)}">${esc(label)}</span><button type="button" data-clear-studio-context aria-label="Clear ${esc(STUDIO_LABELS[ctx.surface])} context" title="Clear selection context">×</button></span>` : '');
+        const clear = slot.querySelector('[data-clear-studio-context]');
+        if (clear) clear.onclick = () => { session.studioContext = null; paintStudioContext(session); };
+    }
+    const canvasNodeFields = (boardId, node) => ({ board_id: boardId, item_id: node.id, title: node.title || `${NODE_KINDS[node.kind].label} ${node.id.slice(1)}`, kind: node.kind, notes: studioClip(node.text) });
+    const timelineClipFields = (clip, index) => ({ board_id: clip.board, item_id: clip.node?.key ?? null, title: clip.caption || `Shot ${index + 1}`, notes: studioClip(clip.note), start_s: Math.round(clip.start * 100) / 100, end_s: Math.round(clip.end * 100) / 100 });
+    // fields = null means "nothing selected on this surface": it only clears a chip that surface owns.
+    // restore: the surface was rebuilt with the same item still selected, so re-attach an existing chip to the new element;
+    // it never creates one, so a chip the user cleared stays cleared.
+    function setStudioContext(session, surface, fields, alive, { restore = false } = {}) {
+        if (restore) {
+            const held = session.studioContext;
+            if (fields && held && held.surface === surface && String(held.fields.board_id ?? '') === String(fields.board_id ?? '') && held.fields.item_id === fields.item_id) {
+                Object.assign(held, { title: studioClip(fields.title, 80) || STUDIO_LABELS[surface], fields, alive });
+            }
+            paintStudioContext(session);
+            return;
+        }
+        if (!fields) { if (session.studioContext?.surface === surface) session.studioContext = null; }
+        else session.studioContext = { surface, title: studioClip(fields.title, 80) || STUDIO_LABELS[surface], fields, alive };
+        paintStudioContext(session);
+    }
+    function studioContextPrefix(ctx) {
+        return ctx ? `[Studio context: ${JSON.stringify({ surface: ctx.surface, ...ctx.fields })}]\n\n` : '';
+    }
+
+    // ---- Board outline for the agent --------------------------------------------------------------------------------
+    // A compact, read-only outline of the board the user is looking at: pages, sections and routes on a website or app board;
+    // shots, timings and generative nodes on a video board. It shows as one chip above the composer and rides along with each
+    // message as a single-line prefix (the message route takes no extra fields), the same way the studio selection does.
+    const OUTLINE_MAX = 1800;
+    const OUTLINE_PREFIX = /^\[Board sitemap: [^\n]*\]\n\n/m;
+    const withoutBoardOutline = (text) => String(text ?? '').replace(OUTLINE_PREFIX, '');
+    const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+    function websiteSitemapModel(session) {
+        const ws = session.workspace;
+        const wires = planBoards(session);
+        const item = (session.tab === 'wireframes' ? selected(session) : null) || wires.find((it) => it.item_type !== 'reviewed_stencil') || wires[0] || null;
+        let parsed = null;
+        try { parsed = item ? parseWireframe(item.content || '') : null; } catch { parsed = null; }
+        const screens = parsed?.screens || [];
+        const hasRoutes = ws.sitemap?.nodes?.some((n) => n.kind === 'page' && n.route);
+        const mapScreens = hasRoutes && (item?.content || '').includes('heading "No route table detected"') ? screens.filter((s) => s.label !== 'No routes found' || s.attrs?.route) : screens;
+        return buildIfaceModel({ sitemap: ws.sitemap, screens: mapScreens, captures: pageCaptureFor(ws), meta: readSidecar(item?.content || '', 'wire').nodes, source: item?.content || '' });
+    }
+    // Drops list entries (and says how many) until the one-line JSON fits, so a big board can never flood the context.
+    function fitOutline(data, listKeys) {
+        for (const key of listKeys) {
+            const full = data[key];
+            let keep = full.length;
+            while (JSON.stringify(data).length > OUTLINE_MAX && keep > 0) {
+                keep = Math.floor(keep * 0.8);
+                data[key] = full.slice(0, keep);
+                data[key + '_omitted'] = full.length - keep;
+            }
+            if (JSON.stringify(data).length <= OUTLINE_MAX) break;
+        }
+        return data;
+    }
+    function computeBoardOutline(session) {
+        const ws = session.workspace;
+        const name = studioClip(session.board?.title || ws.board_name || 'Plan', 80);
+        if (isStoryboardWorkspace(session)) {
+            const shots = [];
+            let duration = null;
+            for (const board of shotBoardItems(session)) {
+                let parsed;
+                try { parsed = parseWireframe(board.content || ''); } catch { continue; }
+                const meta = readSidecar(board.content || '', 'wire').nodes;
+                const model = buildIfaceModel({ sitemap: ws.sitemap, screens: parsed?.screens || [], captures: pageCaptureFor(ws), meta, source: board.content || '' });
+                if (duration == null && isMainBoardContent(board.content)) duration = readBoardDuration(board.content);
+                for (const node of storyboardOrder(model.nodes)) {
+                    const timing = parseShotTiming(node, board.content || '');
+                    const caption = String(node.label || '').replace(/\s*\(\d+(?:\.\d+)?s\s*-\s*\d+(?:\.\d+)?s\)\s*$/i, '');
+                    shots.push(shots.length + 1 + '. ' + studioClip(caption, 60) + ' ' + Math.round(timing.start_s * 100) / 100 + '-' + Math.round(timing.end_s * 100) / 100 + 's');
+                }
+            }
+            const graphs = genBoards(session).map((board) => readGraph(board.content || ''));
+            const nodes = graphs.flatMap((graph) => graph.nodes.map((n) => n.id + ' ' + (NODE_KINDS[n.kind]?.label || n.kind) + (n.title ? ': ' + studioClip(n.title, 40) : '')));
+            if (!shots.length && !nodes.length) return null;
+            const data = { board: name, type: 'video', shots: shots.length, duration_s: duration != null ? Math.round(duration * 100) / 100 : null, generative_nodes: nodes.length, generative_wires: graphs.reduce((sum, graph) => sum + graph.wires.length, 0), shot_list: shots, node_list: nodes };
+            const chip = 'Storyboard visible \u00b7 ' + plural(shots.length, 'shot') + (nodes.length ? ' \u00b7 ' + plural(nodes.length, 'node') : '');
+            return { kind: 'storyboard', chip, data: fitOutline(data, ['shot_list', 'node_list']) };
+        }
+        const model = websiteSitemapModel(session);
+        const nodes = (model?.nodes || []).filter((n) => n.lane !== 'guidance');
+        const pages = nodes.filter((n) => n.kind !== 'endpoint');
+        if (!pages.length) return null;
+        const keys = new Set(nodes.map((n) => n.key));
+        const links = (model.edges || []).filter((e) => e.kind !== 'parent' && !e.chrome && keys.has(e.from) && keys.has(e.to)).length;
+        const sections = {};
+        for (const n of nodes) sections[n.lane || 'other'] = (sections[n.lane || 'other'] || 0) + 1;
+        const routes = [...new Set(pages.map((n) => String(n.route || n.label || '')).filter(Boolean))].sort();
+        const data = { board: name, type: session.planSetup?.plan_type || 'website', pages: pages.length, endpoints: nodes.length - pages.length, signed_in_pages: pages.filter((n) => n.access && n.access !== 'public').length, sections, links, routes };
+        return { kind: 'sitemap', chip: 'Sitemap visible \u00b7 ' + plural(pages.length, 'page'), data: fitOutline(data, ['routes']) };
+    }
+    // fresh: true skips the cache (used when sending). The cache key changes whenever a board item, the sitemap or the tab does.
+    function buildBoardSitemapSummary(session, { fresh = false } = {}) {
+        const ws = session?.workspace;
+        if (!ws || !Array.isArray(ws.items)) return null;
+        const key = ws.items.map((it) => it.id + ':' + (it.revision_count ?? '') + ':' + (it.content || '').length).join(',') + '|' + (ws.sitemap?.nodes?.length || 0) + '|' + session.tab + '|' + (session.selection?.wireframes ?? '');
+        if (!fresh && session.outlineCache?.key === key) return session.outlineCache.value;
+        let value = null;
+        try { value = computeBoardOutline(session); } catch { value = null; }
+        if (value) value.text = '[Board sitemap: ' + JSON.stringify(value.data) + ']\n\n';
+        session.outlineCache = { key, value };
+        return value;
+    }
+
     async function send(session) {
         if (blocked(session) || !session.draft.trim() || !modelAvailable(session)) return;
         const attachments = [...new Set([...session.attachments.map((asset) => asset.id), ...(session.viewedAsset ? [Number(session.viewedAsset)] : [])])];
@@ -5043,7 +5186,9 @@ export function createPlanConversation(host, root) {
         const skillPrefix = (session.selectedSkills || []).length
             ? `[Use skills: ${(session.selectedSkills || []).map((s) => s.id).join(', ')}]\n\n`
             : '';
-        const body = { message: `${skillPrefix}${session.draft.trim()}`, provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts) };
+        const studioPrefix = studioContextPrefix(liveStudioContext(session));
+        const outlinePrefix = buildBoardSitemapSummary(session, { fresh: true })?.text || '';
+        const body = { message: `${skillPrefix}${outlinePrefix}${studioPrefix}${session.draft.trim()}`, provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts) };
         const payload = JSON.stringify(body);
         const previous = session.messageRequest;
         const request = {
@@ -5438,6 +5583,52 @@ export function createPlanConversation(host, root) {
         }
         return '';
     };
+    // ---- Export PDF (header button): sitemap for website boards, shots + generative summary for video boards -------
+    async function exportPlanPdf(session) {
+        if (!session?.workspace) return;
+        const ws = session.workspace;
+        const title = session.board?.title || ws.board_name || 'Plan';
+        const dateLabel = planPdfDateLabel();
+        const abs = (url) => (url ? new URL(url, location.href).href : '');
+        let html;
+        let kind;
+        if (isStoryboardWorkspace(session)) {
+            kind = 'storyboard';
+            const frameOk = async (url) => { try { return (await fetch(url, { credentials: 'same-origin' })).ok; } catch { return false; } };
+            const boards = [];
+            for (const board of shotBoardItems(session)) {
+                let parsed;
+                try { parsed = parseWireframe(board.content || ''); } catch { continue; }
+                const meta = readSidecar(board.content || '', 'wire').nodes;
+                const model = buildIfaceModel({ sitemap: ws.sitemap, screens: parsed?.screens || [], captures: pageCaptureFor(ws), meta, source: board.content || '' });
+                const shots = [];
+                for (const node of storyboardOrder(model.nodes)) {
+                    const timing = parseShotTiming(node, board.content || '');
+                    const settings = meta[node.screenKey || node.key] || {};
+                    const frames = [];
+                    const primary = node.shot?.thumb || node.shot?.image;
+                    if (primary) frames.push({ label: 'Start', src: abs(primary) });
+                    for (const [label, key] of [['Middle', settings.mid_frame], ['End', settings.end_frame]]) {
+                        if (typeof key !== 'string' || !key) continue;
+                        const url = abs('/api' + path(session, '/interface-shots/' + encodeURIComponent(key)) + '?thumb=1');
+                        if (await frameOk(url)) frames.push({ label, src: url });
+                    }
+                    shots.push({ caption: String(node.label || '').replace(/\s*\(\d+(?:\.\d+)?s\s*-\s*\d+(?:\.\d+)?s\)\s*$/i, ''), note: settings.note || node.note || '', start_s: timing.start_s, end_s: timing.end_s, frames });
+                }
+                boards.push({ title: board.title, main: isMainBoardContent(board.content), duration: readBoardDuration(board.content), shots });
+            }
+            const generative = genBoards(session).map((board) => {
+                const graph = readGraph(board.content || '');
+                return { title: board.title, wires: graph.wires.length, nodes: graph.nodes.map((n) => ({ label: (NODE_KINDS[n.kind]?.label || n.kind) + (n.title ? ': ' + n.title : ''), model: n.model || '', text: n.text || n.output_text || '' })) };
+            });
+            html = buildStoryboardPdf({ title, dateLabel, boards, generative });
+        } else {
+            kind = 'sitemap';
+            const model = websiteSitemapModel(session);
+            html = buildSitemapPdf({ title, dateLabel, model });
+        }
+        await printPlanPdf(html, { kind, title });
+    }
     // ---- Storyboard timeline NLE (camera button) ----------------------------------------------------------------
     // Interactive multi-track shot timeline: drag-trim, snap, ripple, split, reorder, beat markers, synced audio, MP4 export.
     function mountShotTimeline(session, boards, preview) {
@@ -5618,8 +5809,11 @@ export function createPlanConversation(host, root) {
             }
         };
 
+        const heldClip = session.studioContext?.surface === 'timeline_clip' ? session.studioContext.fields : null;
+        const heldIndex = heldClip ? shots.findIndex((shot) => String(shot.board) === String(heldClip.board_id) && shot.node?.key === heldClip.item_id) : -1;
         const tl = createShotTimeline(preview, {
             shots,
+            initialIndex: heldIndex >= 0 ? heldIndex : null,
             targetDuration,
             markers,
             layers,
@@ -5632,6 +5826,20 @@ export function createPlanConversation(host, root) {
             onUploadAudio: uploadAudioTrack,
             onTargetDurationChange: (sec) => { saveTargetDuration(sec).catch((e) => host.toast?.(e?.message || 'Could not save duration.', 'error')); },
             onExportMp4: exportMp4,
+            onSelectClip: (clip, index, { auto = false } = {}) => {
+                if (auto && session.studioContext?.surface !== 'timeline_clip') return;
+                setStudioContext(session, 'timeline_clip', timelineClipFields(clip, index), () => tl.el.isConnected);
+            },
+            // Generative audio clips (kind 'audio' layers): same-origin URLs or workspace attachments only.
+            resolveAudioUrl: (layer) => {
+                if (layer.asset_id) return `/api${path(session, `/attachments/${encodeURIComponent(layer.asset_id)}`)}`;
+                const url = String(layer.url || '');
+                return /^\/(?!\/)/.test(url) || url.startsWith('blob:') ? url : '';
+            },
+            onSelectAudioClip: (layer, span) => setStudioContext(session, 'timeline_audio', {
+                board_id: primaryBoard?.id ?? null, item_id: layer.id, title: layer.name || 'Generative audio', kind: 'audio',
+                source_node: layer.node || null, start_s: span.start_s, end_s: span.end_s,
+            }, () => tl.el.isConnected),
             onOpenShot: (clip, index, opener) => {
                 const board = boardById(clip.board);
                 if (!board) return;
@@ -5640,6 +5848,8 @@ export function createPlanConversation(host, root) {
                     .catch((error) => host.toast?.(error?.message || 'Could not open the shot.', 'error'));
             },
         });
+        if (heldIndex >= 0) setStudioContext(session, 'timeline_clip', timelineClipFields(tl.clips[heldIndex], heldIndex), () => tl.el.isConnected, { restore: true });
+        queueMicrotask(() => paintStudioContext(session));
         let alive = true;
         session.previewCleanup = () => { alive = false; renderButton.remove(); tl.destroy(); preview.classList.remove('plan-timeline-host'); };
         renderButton.onclick = async () => {
