@@ -102,10 +102,11 @@ class ToolRegistry:
             return list(self._by_name.values())
 
     def search(self, query: str) -> list[BaseTool]:
-        """Lowercase substring match on tool name or description (available only)."""
+        """Token-based match on tool name or description (available only)."""
         q = (query or "").lower().strip()
         if not q:
             return self.get_all()
+        tokens = [tok for tok in q.split() if tok]
         out: list[BaseTool] = []
         with self._lock:
             for rt in self._by_name.values():
@@ -113,7 +114,8 @@ class ToolRegistry:
                     continue
                 t = rt.tool
                 desc = getattr(t, "description", "") or ""
-                if q in t.name.lower() or q in desc.lower():
+                haystack = f"{t.name.lower()} {desc.lower()}"
+                if all(tok in haystack for tok in tokens):
                     out.append(t)
         return out
 

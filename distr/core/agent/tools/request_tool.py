@@ -37,11 +37,19 @@ class RequestToolTool(BaseActionTool):
     args_schema: type[BaseModel] = RequestToolInput
 
     def normalize_tool_args(self, arguments: dict) -> dict:
-        """Accept the query in ``transcription`` too (string or list) when ``text`` is empty."""
+        """Accept the query in ``transcription``, ``tool_name``, ``name``, or ``query`` when ``text`` is empty."""
         normalized = dict(arguments or {})
         trans = coerce_transcription(normalized.pop("transcription", None))
-        if not str(normalized.get("text") or "").strip() and trans:
-            normalized["text"] = " ".join(str(t) for t in trans).strip()
+        alt_query = (
+            normalized.pop("tool_name", None)
+            or normalized.pop("name", None)
+            or normalized.pop("query", None)
+        )
+        if not str(normalized.get("text") or "").strip():
+            if trans:
+                normalized["text"] = " ".join(str(t) for t in trans).strip()
+            elif alt_query:
+                normalized["text"] = str(alt_query).strip()
         if not isinstance(normalized.get("text"), str):
             normalized["text"] = str(normalized.get("text") or "")
         return normalized

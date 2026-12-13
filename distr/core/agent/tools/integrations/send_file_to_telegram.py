@@ -240,9 +240,17 @@ class SendFileToTelegramTool(BaseTool):
         try:
             if not text and kwargs.get("last_user_message"):
                 text = str(kwargs.get("last_user_message") or "")
+            raw_file_path = str(file_path or "").strip()
+            expanded_file_path = os.path.expanduser(raw_file_path) if raw_file_path else ""
+            if raw_file_path:
+                if not os.path.exists(expanded_file_path):
+                    return f"Error: File not found: {raw_file_path}"
+                if not os.path.isfile(expanded_file_path):
+                    return f"Error: Path is not a file: {raw_file_path}"
+                file_path = expanded_file_path
             # file_path from a prior tool result does NOT by itself mean the user asked for Telegram.
             # Always require Telegram-sourced turn OR an explicit Telegram ask before uploading.
-            file_path_provided = bool(file_path and os.path.exists(file_path))
+            file_path_provided = bool(raw_file_path and os.path.isfile(expanded_file_path))
 
             import threading
 
@@ -477,5 +485,4 @@ class SendFileToTelegramTool(BaseTool):
     
     async def _arun(self, file_name: str = "", text: str = "", file_path: Optional[str] = None, **kwargs) -> str:
         """Async run method"""
-        # Ignore extra kwargs like 'last_user_message' that may be passed by LLM service
-        return self._run(file_name=file_name, text=text, file_path=file_path)
+        return self._run(file_name=file_name, text=text, file_path=file_path, **kwargs)

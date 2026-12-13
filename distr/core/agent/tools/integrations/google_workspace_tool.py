@@ -16,7 +16,11 @@ from typing import Optional, Dict, Any
 
 from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
-from distr.core.agent.services.integrations.google_workspace import GoogleWorkspaceConnector
+from distr.core.agent.services.integrations.google_workspace import (
+    GoogleWorkspaceConnector,
+    _normalize_calendar_recurrence,
+    _normalize_calendar_reminders,
+)
 from distr.core.agent.tools.base import LazyToolMixin
 
 logger = logging.getLogger(__name__)
@@ -94,11 +98,31 @@ def _normalize_calendar_events_raw(params: Dict[str, Any]) -> Any:
     return raw
 
 
+def _normalize_calendar_event_ids_raw(params: Dict[str, Any]) -> Any:
+    """Resolve batch event_ids from params, alternate keys, JSON string, or nested params.params."""
+    raw = params.get("event_ids")
+    if raw in (None, ""):
+        raw = params.get("eventIds") or params.get("ids")
+    inner = params.get("params")
+    if raw in (None, "") and isinstance(inner, dict):
+        raw = inner.get("event_ids") or inner.get("eventIds") or inner.get("ids")
+    if isinstance(raw, str):
+        t = raw.strip()
+        if not t:
+            return None
+        try:
+            raw = json.loads(t)
+        except (json.JSONDecodeError, ValueError):
+            return None
+    return raw
+
+
 def _resolve_google_workspace_action(
     action: Optional[str],
     params: Dict[str, Any],
     kwargs: Dict[str, Any],
     events: Optional[Any] = None,
+    event_ids: Optional[Any] = None,
 ) -> Optional[str]:
     """Infer action when models omit it or flatten params at the top level."""
     for candidate in (
@@ -113,12 +137,27 @@ def _resolve_google_workspace_action(
 
     merged = dict(params or {})
     for key, value in (kwargs or {}).items():
-        if key not in ("action", "params", "last_user_message", "is_telegram_request", "events"):
+        if key not in ("action", "params", "last_user_message", "is_telegram_request", "events", "event_ids"):
             merged.setdefault(key, value)
 
     batch_events = _normalize_calendar_events_raw({**merged, "events": events})
     if batch_events:
         return "create_calendar_events_batch"
+
+    batch_event_ids = _normalize_calendar_event_ids_raw({**merged, "event_ids": event_ids})
+    if isinstance(batch_event_ids, list) and batch_event_ids:
+        return "delete_calendar_events_batch"
+
+    if merged.get("event_id"):
+        if any(
+            merged.get(k) is not None
+            for k in (
+                "summary", "start_time", "end_time", "description", "location",
+                "time_zone", "recurrence", "rrule", "reminders", "reminder_minutes",
+            )
+        ):
+            return "update_calendar_event"
+        return "get_calendar_event"
 
     if merged.get("summary") and merged.get("start_time") and merged.get("end_time"):
         return "create_calendar_event"
@@ -163,19 +202,25 @@ class GoogleWorkspaceInput(BaseModel):
     """Input schema for Google Workspace tool."""
 
     action: str = Field(
-        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'trash_emails', 'mark_as_spam', 'archive_email', 'mark_as_read', 'spam_summary', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event', 'create_calendar_events_batch', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
+        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'trash_emails', 'mark_as_spam', 'archive_email', 'mark_as_read', 'spam_summary', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event', 'delete_calendar_events_batch', 'create_calendar_events_batch', 'get_calendar_event', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
     )
     params: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="Parameters for the action. For 'draft_email': {'to': 'email@example.com', 'subject': 'Subject text', 'body': 'Email body text', 'message_id': 'optional original Message ID when drafting a reply in the same Gmail thread'}. For 'send_email': same as draft_email plus optional 'cc' and 'bcc'. For 'check_inbox': optional 'max_results' (default 10) and 'query' (default 'in:inbox'). For 'create_calendar_events_batch', you may set params.events OR use the top-level 'events' field (recommended for large lists).",
+        description="Parameters for the action. For 'draft_email': {'to': 'email@example.com', 'subject': 'Subject text', 'body': 'Email body text', 'message_id': 'optional original Message ID when drafting a reply in the same Gmail thread'}. For 'send_email': same as draft_email plus optional 'cc' and 'bcc'. For 'check_inbox': optional 'max_results' (default 10) and 'query' (default 'in:inbox'). For 'create_calendar_events_batch', you may set params.events OR use the top-level 'events' field (recommended for large lists). For 'delete_calendar_events_batch', pass params.event_ids OR top-level 'event_ids'.",
     )
     # Declared so OpenAI-style tool JSON can pass events at top level; unknown extra keys are dropped by Pydantic.
     events: Optional[Any] = Field(
         default=None,
         description=(
             "Only for action='create_calendar_events_batch': non-empty list of objects, each with "
-            "summary, start_time, end_time (ISO 8601 strings), optional description and location. "
+            "summary, start_time, end_time (ISO 8601 strings), optional description, location, time_zone, recurrence, and reminders. "
             "Prefer passing here instead of params.events so the full list is not stripped as an 'unknown' field."
+        ),
+    )
+    event_ids: Optional[Any] = Field(
+        default=None,
+        description=(
+            "Only for action='delete_calendar_events_batch': non-empty list of Google Calendar event IDs to delete in one call."
         ),
     )
 
@@ -236,15 +281,17 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         "- 'read_pdf': Read PDF from Drive (params: file_id)\n"
         "\n"
         "GOOGLE CALENDAR:\n"
-        "- 'create_calendar_event': Create ONE event (params: summary, start_time, end_time, description, location)\n"
-        "- 'update_calendar_event': Correct an existing event by the event_id returned from creation (params: event_id and any of summary, start_time, end_time, description, location, time_zone). Use this for corrections; NEVER create a replacement event.\n"
-        "- 'delete_calendar_event': Delete ONE event using the event_id returned by create_calendar_event (params: event_id)\n"
+        "- 'create_calendar_event': Create ONE event (params: summary, start_time, end_time, optional description, location, time_zone, recurrence, reminders). For repeating events, pass recurrence as an RFC 5545 rule list or string (e.g. [\"RRULE:FREQ=DAILY\"], \"RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR\", or \"daily\"). For advance alerts (e.g. 10 minutes prior), pass reminders (e.g. 10 for a 10-minute popup or [{\"method\": \"popup\", \"minutes\": 10}]) instead of creating a second reminder event.\n"
+        "- 'update_calendar_event': Correct an existing event by the event_id returned from creation (params: event_id and any of summary, start_time, end_time, description, location, time_zone, recurrence, reminders). Pass recurrence=[] to remove recurrence. Use this for corrections; NEVER create a replacement event.\n"
+        "- 'delete_calendar_event': Delete ONE event using its event_id (params: event_id, optional delete_series=true). For a recurring series, pass delete_series=true (or the master Recurring Event ID) to delete the entire series, or omit it with an instance ID to delete a single occurrence.\n"
+        "- 'delete_calendar_events_batch': Delete MANY events in ONE tool call (pass event_ids=[...] at top level or in params.event_ids; optional delete_series=true; max 500 per call).\n"
         "- 'create_calendar_events_batch': Create MANY events in ONE tool call. "
         "You MUST include a non-empty JSON array named events (top-level next to action is best). "
-        "Shape: {\"action\":\"create_calendar_events_batch\",\"events\":[{\"summary\":\"...\",\"start_time\":\"2026-05-05T08:00:00\",\"end_time\":\"2026-05-05T08:45:00\",\"description\":\"optional\"}, ...]}. "
+        "Shape: {\"action\":\"create_calendar_events_batch\",\"events\":[{\"summary\":\"...\",\"start_time\":\"2026-05-05T08:00:00\",\"end_time\":\"2026-05-05T08:45:00\",\"description\":\"optional\",\"recurrence\":[\"RRULE:FREQ=DAILY\"],\"reminders\":10}, ...]}. "
         "Alternatively params.events with the same array. Max 500 per call; split by week if larger. "
         "REQUIRED for multi-day protocols — do not call batch without the events array, and do not stop after one single event.\n"
-        "- 'get_calendar_events': Get events (params: time_min, time_max, max_results)\n"
+        "- 'get_calendar_event': Inspect ONE event by event_id (params: event_id) to verify exact recurrence, reminders, start/end, and status.\n"
+        "- 'get_calendar_events': Get events (params: optional time_min, time_max, max_results, query/q to search by text, single_events=true; set single_events=false to inspect master recurring events and their RRULEs)\n"
         "- 'get_schedule_tomorrow': Get tomorrow's schedule (no params)\n"
         "- 'get_schedule_this_week': Get this week's schedule (no params)\n"
         "\n"
@@ -301,11 +348,21 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
             params = {}
             normalized["params"] = params
 
+        # Hoist flattened top-level keys into params before Pydantic strips unknown fields.
+        _top_level_reserved = {
+            "action", "params", "events", "event_ids",
+            "last_user_message", "is_telegram_request",
+        }
+        for key in list(normalized.keys()):
+            if key not in _top_level_reserved and normalized.get(key) is not None:
+                params.setdefault(key, normalized.pop(key))
+
         action = _resolve_google_workspace_action(
             normalized.get("action"),
             params,
             normalized,
             normalized.get("events"),
+            normalized.get("event_ids"),
         )
         if action:
             normalized["action"] = action
@@ -330,6 +387,44 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
     @staticmethod
     def _default_downloads_dir() -> str:
         return os.path.expanduser("~/Downloads")
+
+    @staticmethod
+    def _format_calendar_event(event: Dict[str, Any], *, include_status: bool = False) -> str:
+        lines = [
+            f"Event ID: {event.get('id', '')}",
+            f"Summary: {event.get('summary', 'No Title')}",
+        ]
+        if include_status and event.get('status'):
+            lines.append(f"Status: {event.get('status')}")
+        start_obj = event.get('start') or {}
+        end_obj = event.get('end') or {}
+        start = start_obj.get('dateTime', start_obj.get('date', ''))
+        end = end_obj.get('dateTime', end_obj.get('date', ''))
+        lines.append(f"Start: {start}")
+        lines.append(f"End: {end}")
+        tz = start_obj.get('timeZone') or end_obj.get('timeZone')
+        if tz:
+            lines.append(f"TimeZone: {tz}")
+        if event.get('recurrence'):
+            rec = event.get('recurrence')
+            rec_str = ", ".join(rec) if isinstance(rec, list) else str(rec)
+            lines.append(f"Recurrence: {rec_str}")
+        if event.get('recurringEventId'):
+            lines.append(f"Recurring Event ID: {event.get('recurringEventId')}")
+        reminders_obj = event.get('reminders')
+        if isinstance(reminders_obj, dict) and reminders_obj.get('overrides'):
+            rem_str = ", ".join(
+                f"{o.get('method', 'popup')}:{o.get('minutes')}m"
+                for o in reminders_obj.get('overrides') or []
+                if isinstance(o, dict)
+            )
+            if rem_str:
+                lines.append(f"Reminders: {rem_str}")
+        if event.get('description'):
+            lines.append(f"Description: {event.get('description')}")
+        if event.get('location'):
+            lines.append(f"Location: {event.get('location')}")
+        return "\n".join(lines) + "\n"
 
     @staticmethod
     def _format_attachments_section(attachments: list) -> str:
@@ -404,6 +499,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         action: Optional[str] = None,
         params: Optional[Dict[str, Any]] = None,
         events: Optional[Any] = None,
+        event_ids: Optional[Any] = None,
         **kwargs,
     ) -> str:
         """Execute Google Workspace action"""
@@ -443,9 +539,10 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
             'message_id', 'to', 'subject', 'body', 'body_type', 'cc', 'bcc',
             'draft_id', 'email_type', 'max_results', 'query', 'file_path',
             'folder_id', 'file_id', 'name', 'mime_type', 'summary',
-            'event_id',
+            'event_id', 'event_ids', 'eventIds', 'ids',
             'start_time', 'end_time', 'description', 'location', 'time_min',
-            'time_zone',
+            'time_zone', 'recurrence', 'rrule', 'reminders', 'reminder_minutes',
+            'single_events', 'delete_series', 'scope', 'q',
             'time_max', 'title', 'markdown_content', 'convert_to_google_doc',
             'events', 'calendar_events', 'calendarEvents',
             'attachment_id', 'filename', 'destination_dir',
@@ -455,10 +552,10 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 params[key] = kwargs[key]
         # Also merge any unknown kwargs that aren't 'action' or 'params'
         for key, val in kwargs.items():
-            if key not in ('action', 'params', 'last_user_message') and key not in params:
+            if key not in ('action', 'params', 'last_user_message', 'is_telegram_request') and key not in params:
                 params[key] = val
 
-        # Batch calendar: models often pass `events` at top level (must be on args_schema or Pydantic drops it).
+        # Batch calendar: models often pass `events` or `event_ids` at top level (must be on args_schema or Pydantic drops it).
         if events is None and kwargs.get("events") is not None:
             events = kwargs.get("events")
         if events is not None:
@@ -466,7 +563,14 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
             if pe in (None, [], ""):
                 params["events"] = events
 
-        resolved_action = _resolve_google_workspace_action(action, params, kwargs, events)
+        if event_ids is None and kwargs.get("event_ids") is not None:
+            event_ids = kwargs.get("event_ids")
+        if event_ids is not None:
+            peids = params.get("event_ids")
+            if peids in (None, [], ""):
+                params["event_ids"] = event_ids
+
+        resolved_action = _resolve_google_workspace_action(action, params, kwargs, events, event_ids)
         if not resolved_action:
             logger.warning(
                 "GoogleWorkspaceTool: missing action (params_keys=%s kwargs_keys=%s)",
@@ -507,10 +611,17 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 result = f"Found {len(messages)} email(s):\n\n"
                 for msg in messages:
                     result += f"From: {msg.get('from', 'Unknown')}\n"
+                    if msg.get('to'):
+                        result += f"To: {msg.get('to')}\n"
                     result += f"Subject: {msg.get('subject', 'No Subject')}\n"
                     result += f"Snippet: {msg.get('snippet', '')}\n"
                     result += f"Date: {msg.get('date', '')}\n"
-                    result += f"Message ID: {msg.get('id', '')}\n\n"
+                    result += f"Message ID: {msg.get('id', '')}\n"
+                    if msg.get('threadId'):
+                        result += f"Thread ID: {msg.get('threadId')}\n"
+                    if msg.get('labels'):
+                        result += f"Labels: {', '.join(msg.get('labels'))}\n"
+                    result += "\n"
                 return result
 
             elif action == 'find_and_read_email':
@@ -530,15 +641,20 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 result = (
                     f"Matched {len(messages)} email(s); reading the most recent match.\n"
                     f"Message ID: {email.get('id', '')}\n"
-                    f"From: {email.get('from', 'Unknown')}\n"
                 )
+                if email.get("threadId"):
+                    result += f"Thread ID: {email['threadId']}\n"
+                result += f"From: {email.get('from', 'Unknown')}\n"
                 if email.get("reply_to"):
                     result += f"Reply-To: {email['reply_to']}\n"
                 result += (
                     f"To: {email.get('to', 'Unknown')}\n"
                     f"Subject: {email.get('subject', 'No Subject')}\n"
-                    f"Date: {email.get('date', '')}\n\n"
+                    f"Date: {email.get('date', '')}\n"
                 )
+                if email.get("labels"):
+                    result += f"Labels: {', '.join(email['labels'])}\n"
+                result += "\n"
                 result += self._format_attachments_section(email.get('attachments') or [])
                 result += f"\nBody:\n{email.get('body', '')}\n"
                 return result
@@ -552,12 +668,17 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 if not email:
                     return "Error: Could not retrieve email"
                 result = f"Message ID: {email.get('id', message_id)}\n"
+                if email.get("threadId"):
+                    result += f"Thread ID: {email['threadId']}\n"
                 result += f"From: {email.get('from', 'Unknown')}\n"
                 if email.get("reply_to"):
                     result += f"Reply-To: {email['reply_to']}\n"
                 result += f"To: {email.get('to', 'Unknown')}\n"
                 result += f"Subject: {email.get('subject', 'No Subject')}\n"
-                result += f"Date: {email.get('date', '')}\n\n"
+                result += f"Date: {email.get('date', '')}\n"
+                if email.get("labels"):
+                    result += f"Labels: {', '.join(email['labels'])}\n"
+                result += "\n"
                 result += self._format_attachments_section(email.get('attachments') or [])
                 result += f"\nBody:\n{email.get('body', '')}\n"
                 return result
@@ -812,10 +933,17 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 result = f"Found {len(messages)} {email_type} email(s):\n\n"
                 for msg in messages:
                     result += f"From: {msg.get('from', 'Unknown')}\n"
+                    if msg.get('to'):
+                        result += f"To: {msg.get('to')}\n"
                     result += f"Subject: {msg.get('subject', 'No Subject')}\n"
                     result += f"Snippet: {msg.get('snippet', '')}\n"
                     result += f"Date: {msg.get('date', '')}\n"
-                    result += f"Message ID: {msg.get('id', '')}\n\n"
+                    result += f"Message ID: {msg.get('id', '')}\n"
+                    if msg.get('threadId'):
+                        result += f"Thread ID: {msg.get('threadId')}\n"
+                    if msg.get('labels'):
+                        result += f"Labels: {', '.join(msg.get('labels'))}\n"
+                    result += "\n"
                 return result
             
             elif action == 'reply_email':
@@ -826,11 +954,31 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 if not message_id:
                     return "Error: message_id is required. Please provide a message_id from the inbox listing."
                 
-                success = self.connector.reply_to_email(message_id, body, body_type)
-                return "Reply sent successfully" if success else "Error: Failed to send reply"
+                reply_kwargs: Dict[str, Any] = {}
+                if params.get('to'):
+                    reply_kwargs['to'] = params['to']
+                if params.get('subject'):
+                    reply_kwargs['subject'] = params['subject']
+                success = self.connector.reply_to_email(message_id, body, body_type, **reply_kwargs)
+                if success:
+                    return "Reply sent successfully"
+                connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
+                return f"Error: {connector_error or 'Failed to send reply'}"
             
             elif action in ('delete_email', 'trash_email'):
                 message_id = params.get('message_id') or params.get('id')
+                if not message_id and (params.get('message_ids') or params.get('ids')):
+                    raw_ids = params.get('message_ids') or params.get('ids') or []
+                    if isinstance(raw_ids, str):
+                        raw_ids = [item.strip() for item in raw_ids.split(',') if item.strip()]
+                    if isinstance(raw_ids, list) and raw_ids:
+                        outcome = self.connector.trash_emails(raw_ids)
+                        if outcome["failed"]:
+                            return (
+                                f"Moved {outcome['count']} email(s) to Trash; "
+                                f"failed on {len(outcome['failed'])} ({', '.join(outcome['failed'][:5])})."
+                            )
+                        return f"Moved {outcome['count']} email(s) to Trash successfully."
                 if not message_id:
                     return "Error: message_id is required. Please provide a message_id from the inbox listing."
                 
@@ -853,29 +1001,53 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
 
             elif action in ('mark_as_spam', 'mark_spam'):
                 raw_ids = params.get('message_ids') or params.get('ids')
+                if isinstance(raw_ids, str):
+                    raw_ids = [item.strip() for item in raw_ids.split(',') if item.strip()]
                 if not raw_ids and (params.get('message_id') or params.get('id')):
                     raw_ids = [params.get('message_id') or params.get('id')]
                 if not isinstance(raw_ids, list) or not raw_ids:
                     return "Error: message_id or message_ids is required."
-                ok_count = sum(1 for mid in raw_ids if self.connector.mark_as_spam(str(mid).strip()))
+                failed = [str(mid).strip() for mid in raw_ids if not self.connector.mark_as_spam(str(mid).strip())]
+                ok_count = len(raw_ids) - len(failed)
+                if ok_count == 0:
+                    err = str(getattr(self.connector, "last_error", "") or "").strip()
+                    return f"Error: Failed to mark {len(raw_ids)} email(s) as Spam ({err or ', '.join(failed[:5])})."
+                if failed:
+                    return f"Marked {ok_count}/{len(raw_ids)} email(s) as Spam; failed on {', '.join(failed[:5])}."
                 return f"Marked {ok_count}/{len(raw_ids)} email(s) as Spam."
 
             elif action == 'archive_email':
                 raw_ids = params.get('message_ids') or params.get('ids')
+                if isinstance(raw_ids, str):
+                    raw_ids = [item.strip() for item in raw_ids.split(',') if item.strip()]
                 if not raw_ids and (params.get('message_id') or params.get('id')):
                     raw_ids = [params.get('message_id') or params.get('id')]
                 if not isinstance(raw_ids, list) or not raw_ids:
                     return "Error: message_id or message_ids is required."
-                ok_count = sum(1 for mid in raw_ids if self.connector.archive_email(str(mid).strip()))
+                failed = [str(mid).strip() for mid in raw_ids if not self.connector.archive_email(str(mid).strip())]
+                ok_count = len(raw_ids) - len(failed)
+                if ok_count == 0:
+                    err = str(getattr(self.connector, "last_error", "") or "").strip()
+                    return f"Error: Failed to archive {len(raw_ids)} email(s) ({err or ', '.join(failed[:5])})."
+                if failed:
+                    return f"Archived {ok_count}/{len(raw_ids)} email(s); failed on {', '.join(failed[:5])}."
                 return f"Archived {ok_count}/{len(raw_ids)} email(s)."
 
             elif action == 'mark_as_read':
                 raw_ids = params.get('message_ids') or params.get('ids')
+                if isinstance(raw_ids, str):
+                    raw_ids = [item.strip() for item in raw_ids.split(',') if item.strip()]
                 if not raw_ids and (params.get('message_id') or params.get('id')):
                     raw_ids = [params.get('message_id') or params.get('id')]
                 if not isinstance(raw_ids, list) or not raw_ids:
                     return "Error: message_id or message_ids is required."
-                ok_count = sum(1 for mid in raw_ids if self.connector.mark_as_read(str(mid).strip()))
+                failed = [str(mid).strip() for mid in raw_ids if not self.connector.mark_as_read(str(mid).strip())]
+                ok_count = len(raw_ids) - len(failed)
+                if ok_count == 0:
+                    err = str(getattr(self.connector, "last_error", "") or "").strip()
+                    return f"Error: Failed to mark {len(raw_ids)} email(s) as read ({err or ', '.join(failed[:5])})."
+                if failed:
+                    return f"Marked {ok_count}/{len(raw_ids)} email(s) as read; failed on {', '.join(failed[:5])}."
                 return f"Marked {ok_count}/{len(raw_ids)} email(s) as read."
 
             elif action == 'spam_summary':
@@ -904,6 +1076,8 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
             elif action == 'list_drive_folders':
                 folder_id = params.get('folder_id', 'root')
                 folders = self.connector.list_drive_folders(folder_id)
+                if not folders and getattr(self.connector, "last_error", None):
+                    return f"Error: {self.connector.last_error}"
                 if not folders:
                     return "No folders found."
                 result = f"Found {len(folders)} folder(s):\n\n"
@@ -917,6 +1091,8 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 folder_id = params.get('folder_id', 'root')
                 mime_type = params.get('mime_type')
                 files = self.connector.list_drive_files(folder_id, mime_type)
+                if not files and getattr(self.connector, "last_error", None):
+                    return f"Error: {self.connector.last_error}"
                 if not files:
                     return "No files found."
                 result = f"Found {len(files)} file(s):\n\n"
@@ -924,6 +1100,8 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     result += f"Name: {file.get('name', 'Unknown')}\n"
                     result += f"ID: {file.get('id', '')}\n"
                     result += f"Type: {file.get('mimeType', '')}\n"
+                    if file.get('size'):
+                        result += f"Size: {file.get('size')} bytes\n"
                     result += f"Modified: {file.get('modifiedTime', '')}\n\n"
                 return result
             
@@ -941,12 +1119,18 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 file_path = params.get('file_path')
                 folder_id = params.get('folder_id', 'root')
                 name = params.get('name')
+                convert_to_google_doc = bool(params.get('convert_to_google_doc', False))
                 
                 if not file_path:
                     return "Error: file_path is required"
                 
-                file_id = self.connector.upload_to_drive(file_path, folder_id, name)
-                return f"File uploaded successfully (ID: {file_id})" if file_id else "Error: Failed to upload file"
+                file_id = self.connector.upload_to_drive(
+                    file_path, folder_id, name, convert_to_google_doc=convert_to_google_doc
+                )
+                if file_id:
+                    return f"File uploaded successfully (ID: {file_id})"
+                connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
+                return f"Error: {connector_error or 'Failed to upload file'}"
             
             elif action == 'read_pdf':
                 file_id = params.get('file_id')
@@ -954,11 +1138,28 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     return "Error: file_id is required"
                 
                 content = self.connector.read_pdf_from_drive(file_id)
-                return content if content else "Error: Could not read PDF"
+                if content:
+                    return content
+                connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
+                return f"Error: {connector_error or 'Could not read PDF'}"
             
             # Google Calendar actions
             elif action == 'create_calendar_event':
                 from datetime import datetime
+
+                _create_allowed = {
+                    'summary', 'start_time', 'end_time', 'description',
+                    'location', 'time_zone', 'recurrence', 'rrule',
+                    'reminders', 'reminder_minutes',
+                    'last_user_message', 'is_telegram_request',
+                }
+                unsupported = sorted(k for k in params.keys() if k not in _create_allowed and params.get(k) is not None)
+                if unsupported:
+                    return (
+                        f"Error: Unsupported parameter(s) for create_calendar_event: {', '.join(unsupported)}. "
+                        "Supported fields: summary, start_time, end_time, description, location, time_zone, recurrence, reminders."
+                    )
+
                 summary = params.get('summary')
                 start_time_str = params.get('start_time')
                 end_time_str = params.get('end_time')
@@ -975,8 +1176,25 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     return "Error: Invalid date format. Use ISO format (YYYY-MM-DDTHH:MM:SS)"
                 if end_time <= start_time:
                     return "Error: end_time must be after start_time"
+
+                raw_recurrence = params.get('recurrence')
+                if raw_recurrence is None:
+                    raw_recurrence = params.get('rrule')
+                raw_reminders = params.get('reminders')
+                if raw_reminders is None:
+                    raw_reminders = params.get('reminder_minutes')
+                try:
+                    norm_recurrence = _normalize_calendar_recurrence(raw_recurrence)
+                    norm_reminders = _normalize_calendar_reminders(raw_reminders)
+                except ValueError as exc:
+                    return f"Error: {exc}"
                 
                 time_zone = params.get('time_zone')
+                create_kwargs: Dict[str, Any] = {}
+                if norm_recurrence:
+                    create_kwargs['recurrence'] = norm_recurrence
+                if norm_reminders is not None:
+                    create_kwargs['reminders'] = norm_reminders
                 event_id = self.connector.create_calendar_event(
                     summary,
                     start_time,
@@ -984,12 +1202,26 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     description,
                     location,
                     time_zone,
+                    **create_kwargs,
                 )
                 if event_id:
-                    return (
-                        f"Event created successfully (ID: {event_id}; "
-                        f"start={start_time.isoformat()}; end={end_time.isoformat()})"
-                    )
+                    details = [
+                        f"ID: {event_id}",
+                        f"start={start_time.isoformat()}",
+                        f"end={end_time.isoformat()}",
+                    ]
+                    if norm_recurrence:
+                        details.append(f"recurrence={','.join(norm_recurrence)}")
+                    if norm_reminders is not None:
+                        overrides = norm_reminders.get("overrides") or []
+                        if overrides:
+                            rem_desc = ",".join(
+                                f"{o['method']}:{o['minutes']}m" for o in overrides
+                            )
+                            details.append(f"reminders={rem_desc}")
+                        elif norm_reminders.get("useDefault"):
+                            details.append("reminders=default")
+                    return f"Event created successfully ({'; '.join(details)})"
                 connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
                 if connector_error:
                     return f"Error: {connector_error}"
@@ -997,6 +1229,19 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
 
             elif action == 'update_calendar_event':
                 from datetime import datetime
+
+                _update_allowed = {
+                    'event_id', 'summary', 'start_time', 'end_time',
+                    'description', 'location', 'time_zone',
+                    'recurrence', 'rrule', 'reminders', 'reminder_minutes',
+                    'last_user_message', 'is_telegram_request',
+                }
+                unsupported = sorted(k for k in params.keys() if k not in _update_allowed and params.get(k) is not None)
+                if unsupported:
+                    return (
+                        f"Error: Unsupported parameter(s) for update_calendar_event: {', '.join(unsupported)}. "
+                        "Supported fields: event_id, summary, start_time, end_time, description, location, time_zone, recurrence, reminders."
+                    )
 
                 event_id = str(params.get('event_id') or '').strip()
                 if not event_id:
@@ -1018,29 +1263,136 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     return f"Error: {exc}"
                 if start_time is not None and end_time is not None and end_time <= start_time:
                     return "Error: end_time must be after start_time"
-                updated = self.connector.update_calendar_event(
-                    event_id,
-                    summary=params.get('summary'),
-                    start_time=start_time,
-                    end_time=end_time,
-                    description=params.get('description'),
-                    location=params.get('location'),
-                    time_zone=params.get('time_zone'),
-                )
+
+                has_recurrence = 'recurrence' in params or 'rrule' in params
+                raw_recurrence = params.get('recurrence') if 'recurrence' in params else params.get('rrule')
+                has_reminders = 'reminders' in params or 'reminder_minutes' in params
+                raw_reminders = params.get('reminders') if 'reminders' in params else params.get('reminder_minutes')
+                try:
+                    norm_recurrence = _normalize_calendar_recurrence(raw_recurrence) if has_recurrence else None
+                    norm_reminders = _normalize_calendar_reminders(raw_reminders) if has_reminders else None
+                except ValueError as exc:
+                    return f"Error: {exc}"
+
+                update_kwargs: Dict[str, Any] = {
+                    'summary': params.get('summary'),
+                    'start_time': start_time,
+                    'end_time': end_time,
+                    'description': params.get('description'),
+                    'location': params.get('location'),
+                    'time_zone': params.get('time_zone'),
+                }
+                if has_recurrence:
+                    update_kwargs['recurrence'] = norm_recurrence
+                if has_reminders:
+                    update_kwargs['reminders'] = norm_reminders
+
+                updated = self.connector.update_calendar_event(event_id, **update_kwargs)
                 if updated:
-                    return f"Calendar event updated successfully (ID: {event_id})"
+                    details = [f"ID: {event_id}"]
+                    if has_recurrence and norm_recurrence is not None:
+                        details.append(
+                            f"recurrence={','.join(norm_recurrence) if norm_recurrence else 'none'}"
+                        )
+                    if has_reminders and norm_reminders is not None:
+                        overrides = norm_reminders.get("overrides") or []
+                        if overrides:
+                            rem_desc = ",".join(
+                                f"{o['method']}:{o['minutes']}m" for o in overrides
+                            )
+                            details.append(f"reminders={rem_desc}")
+                        elif norm_reminders.get("useDefault"):
+                            details.append("reminders=default")
+                    return f"Calendar event updated successfully ({'; '.join(details)})"
                 connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
                 return f"Error: {connector_error or 'Failed to update calendar event'}"
 
             elif action == 'delete_calendar_event':
+                raw_batch_ids = _normalize_calendar_event_ids_raw(params)
                 event_id = str(params.get('event_id') or '').strip()
+                raw_delete_series = params.get('delete_series')
+                if raw_delete_series is None and isinstance(params.get('scope'), str):
+                    raw_delete_series = params.get('scope').strip().lower() in ('series', 'all', 'master', 'recurring')
+                delete_series = (
+                    raw_delete_series.strip().lower() in ('true', '1', 'yes')
+                    if isinstance(raw_delete_series, str)
+                    else bool(raw_delete_series)
+                )
+                if not event_id and isinstance(raw_batch_ids, list) and raw_batch_ids:
+                    clean_ids = [str(eid).strip() for eid in raw_batch_ids if str(eid or "").strip()]
+                    if not clean_ids:
+                        return "Error: event_ids contained no valid IDs."
+                    rows = (
+                        self.connector.delete_calendar_events_batch(clean_ids, delete_series=True)
+                        if delete_series
+                        else self.connector.delete_calendar_events_batch(clean_ids)
+                    )
+                    ok = sum(1 for r in rows if r.get("deleted"))
+                    fail = len(rows) - ok
+                    lines = [
+                        f"Batch calendar delete: deleted {ok} event(s), failed {fail}, input ids {len(clean_ids)}."
+                    ]
+                    for r in rows:
+                        if r.get("deleted"):
+                            lines.append(f"  [{r['index']}] OK deleted id={r['event_id']}")
+                        else:
+                            lines.append(
+                                f"  [{r['index']}] FAILED id={r['event_id']} — {r.get('error', 'unknown')}"
+                            )
+                    return "\n".join(lines)
                 if not event_id:
                     return "Error: event_id is required to delete a calendar event"
-                deleted = self.connector.delete_calendar_event(event_id)
+                deleted = (
+                    self.connector.delete_calendar_event(event_id, delete_series=True)
+                    if delete_series
+                    else self.connector.delete_calendar_event(event_id)
+                )
                 if deleted:
+                    if delete_series:
+                        return f"Calendar recurring series deleted successfully (ID: {event_id})"
                     return f"Calendar event deleted successfully (ID: {event_id})"
                 connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
                 return f"Error: {connector_error or 'Failed to delete calendar event'}"
+
+            elif action == 'delete_calendar_events_batch':
+                raw_ids = _normalize_calendar_event_ids_raw(params)
+                if not raw_ids or not isinstance(raw_ids, list):
+                    return (
+                        "Error: No event_ids list received. Pass a non-empty JSON array as top-level \"event_ids\" "
+                        "or as params.event_ids."
+                    )
+                max_batch = 500
+                if len(raw_ids) > max_batch:
+                    return f"Error: at most {max_batch} event_ids per batch; got {len(raw_ids)}. Split into multiple calls."
+                clean_ids = [str(eid).strip() for eid in raw_ids if str(eid or "").strip()]
+                if not clean_ids:
+                    return "Error: event_ids contained no valid IDs."
+                raw_delete_series = params.get('delete_series')
+                if raw_delete_series is None and isinstance(params.get('scope'), str):
+                    raw_delete_series = params.get('scope').strip().lower() in ('series', 'all', 'master', 'recurring')
+                delete_series = (
+                    raw_delete_series.strip().lower() in ('true', '1', 'yes')
+                    if isinstance(raw_delete_series, str)
+                    else bool(raw_delete_series)
+                )
+                rows = (
+                    self.connector.delete_calendar_events_batch(clean_ids, delete_series=True)
+                    if delete_series
+                    else self.connector.delete_calendar_events_batch(clean_ids)
+                )
+                ok = sum(1 for r in rows if r.get("deleted"))
+                fail = len(rows) - ok
+                lines = [
+                    f"Batch calendar delete: deleted {ok} event(s), failed {fail}, input ids {len(clean_ids)}."
+                ]
+                for r in rows:
+                    if r.get("deleted"):
+                        lines.append(f"  [{r['index']}] OK deleted id={r['event_id']}")
+                    else:
+                        lines.append(
+                            f"  [{r['index']}] FAILED id={r['event_id']} — {r.get('error', 'unknown')}"
+                        )
+                return "\n".join(lines)
 
             elif action == 'create_calendar_events_batch':
                 from datetime import datetime
@@ -1090,6 +1442,14 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     if et <= st:
                         parse_errors.append(f"[{idx}] end_time must be after start_time")
                         continue
+                    raw_ev_rec = ev.get("recurrence") if "recurrence" in ev else ev.get("rrule")
+                    raw_ev_rem = ev.get("reminders") if "reminders" in ev else ev.get("reminder_minutes")
+                    try:
+                        ev_rec = _normalize_calendar_recurrence(raw_ev_rec) if raw_ev_rec is not None else None
+                        ev_rem = _normalize_calendar_reminders(raw_ev_rem) if raw_ev_rem is not None else None
+                    except ValueError as exc:
+                        parse_errors.append(f"[{idx}] {exc}")
+                        continue
                     parsed.append(
                         {
                             "_batch_index": idx,
@@ -1099,6 +1459,8 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                             "description": ev.get("description"),
                             "location": ev.get("location"),
                             "time_zone": ev.get("time_zone"),
+                            "recurrence": ev_rec,
+                            "reminders": ev_rem,
                         }
                     )
 
@@ -1127,11 +1489,22 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                         )
                 return "\n".join(lines)
 
+            elif action == 'get_calendar_event':
+                event_id = str(params.get('event_id') or '').strip()
+                if not event_id:
+                    return "Error: event_id is required to get a calendar event"
+                event = self.connector.get_calendar_event(event_id)
+                if not event:
+                    connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
+                    return f"Error: {connector_error or f'Calendar event not found (ID: {event_id})'}"
+                return self._format_calendar_event(event, include_status=True)
+
             elif action == 'get_calendar_events':
                 from datetime import datetime
                 time_min_str = params.get('time_min')
                 time_max_str = params.get('time_max')
                 max_results = params.get('max_results', 10)
+                query = params.get('query') or params.get('q')
                 
                 time_min = None
                 time_max = None
@@ -1148,7 +1521,21 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     except (ValueError, TypeError):
                         return "Error: Invalid time_max format"
                 
-                events = self.connector.get_calendar_events(time_min, time_max, max_results)
+                raw_single_events = params.get('single_events', True)
+                if isinstance(raw_single_events, str):
+                    single_events = raw_single_events.strip().lower() not in ('false', '0', 'no')
+                else:
+                    single_events = bool(raw_single_events)
+
+                get_kwargs: Dict[str, Any] = {}
+                if not single_events:
+                    get_kwargs['single_events'] = False
+                if query and str(query).strip():
+                    get_kwargs['query'] = str(query).strip()
+
+                events = self.connector.get_calendar_events(
+                    time_min, time_max, max_results, **get_kwargs
+                )
                 if events is None:
                     return "Error: Could not retrieve calendar events. Please ensure Google Calendar API is enabled in Google Cloud Console at https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"
                 if not events:
@@ -1156,17 +1543,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 
                 result = f"Found {len(events)} event(s):\n\n"
                 for event in events:
-                    result += f"Event ID: {event.get('id', '')}\n"
-                    result += f"Summary: {event.get('summary', 'No Title')}\n"
-                    start = event.get('start', {}).get('dateTime', event.get('start', {}).get('date', ''))
-                    end = event.get('end', {}).get('dateTime', event.get('end', {}).get('date', ''))
-                    result += f"Start: {start}\n"
-                    result += f"End: {end}\n"
-                    if event.get('description'):
-                        result += f"Description: {event.get('description')}\n"
-                    if event.get('location'):
-                        result += f"Location: {event.get('location')}\n"
-                    result += "\n"
+                    result += self._format_calendar_event(event) + "\n"
                 return result
             
             elif action == 'get_schedule_tomorrow':
@@ -1176,13 +1553,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 
                 result = f"Tomorrow's schedule ({len(events)} event(s)):\n\n"
                 for event in events:
-                    result += f"Summary: {event.get('summary', 'No Title')}\n"
-                    start = event.get('start', {}).get('dateTime', event.get('start', {}).get('date', ''))
-                    end = event.get('end', {}).get('dateTime', event.get('end', {}).get('date', ''))
-                    result += f"Time: {start} - {end}\n"
-                    if event.get('description'):
-                        result += f"Description: {event.get('description')}\n"
-                    result += "\n"
+                    result += self._format_calendar_event(event) + "\n"
                 return result
             
             elif action == 'get_schedule_this_week':
@@ -1194,13 +1565,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 
                 result = f"This week's schedule ({len(events)} event(s)):\n\n"
                 for event in events:
-                    result += f"Summary: {event.get('summary', 'No Title')}\n"
-                    start = event.get('start', {}).get('dateTime', event.get('start', {}).get('date', ''))
-                    end = event.get('end', {}).get('dateTime', event.get('end', {}).get('date', ''))
-                    result += f"Time: {start} - {end}\n"
-                    if event.get('description'):
-                        result += f"Description: {event.get('description')}\n"
-                    result += "\n"
+                    result += self._format_calendar_event(event) + "\n"
                 return result
             
             # Google Docs actions
@@ -1213,10 +1578,14 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     return "Error: title and markdown_content are required"
                 
                 doc_id = self.connector.create_doc_from_markdown(title, markdown_content, folder_id)
-                return f"Document created successfully (ID: {doc_id})" if doc_id else "Error: Failed to create document"
+                if not doc_id:
+                    connector_error = str(getattr(self.connector, "last_error", "") or "").strip()
+                    return f"Error: {connector_error or 'Failed to create document'}"
+                doc_url = self.connector.get_document_url(doc_id)
+                return f"Document created successfully (ID: {doc_id}; URL: {doc_url})"
             
             else:
-                return f"Error: Unknown action '{action}'. Available actions: connection_status, check_inbox, find_and_read_email, read_email, get_email, get_email_thread, gmail_to_ticket, send_email, draft_email, list_drafts, get_draft, list_emails_by_type, reply_email, delete_email, download_email_attachment, download_email_attachments, list_drive_folders, list_drive_files, read_drive_file, upload_to_drive, read_pdf, create_calendar_event, update_calendar_event, delete_calendar_event, create_calendar_events_batch, get_calendar_events, get_schedule_tomorrow, get_schedule_this_week, create_doc_from_markdown"
+                return f"Error: Unknown action '{action}'. Available actions: connection_status, check_inbox, find_and_read_email, read_email, get_email, get_email_thread, gmail_to_ticket, send_email, draft_email, list_drafts, get_draft, list_emails_by_type, reply_email, delete_email, trash_emails, mark_as_spam, archive_email, mark_as_read, spam_summary, download_email_attachment, download_email_attachments, list_drive_folders, list_drive_files, read_drive_file, upload_to_drive, read_pdf, create_calendar_event, update_calendar_event, delete_calendar_event, delete_calendar_events_batch, create_calendar_events_batch, get_calendar_event, get_calendar_events, get_schedule_tomorrow, get_schedule_this_week, create_doc_from_markdown"
         
         except Exception as e:
             logger.error(f"Error executing Google Workspace action: {e}", exc_info=True)

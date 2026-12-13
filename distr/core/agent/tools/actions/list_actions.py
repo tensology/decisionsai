@@ -47,6 +47,7 @@ class ListActionsTool(BaseTool):
                 for action in db_actions:
                     if action.title:
                         action_info = {
+                            "id": action.id,
                             "title": action.title,
                             "description": action.description or "No description",
                             "type": "instruction" if action.is_instruction else "recorded",
@@ -64,14 +65,23 @@ class ListActionsTool(BaseTool):
                         
                         actions_list.append(action_info)
             
+            query_filter = (text or "").strip().lower()
+            if query_filter:
+                actions_list = [
+                    a for a in actions_list
+                    if query_filter in a["title"].lower()
+                    or query_filter in a["description"].lower()
+                    or any(query_filter in tw for tw in a["trigger_words"])
+                ]
+
             if not actions_list:
-                return "No actions found."
+                return f"No actions found matching '{text}'." if query_filter else "No actions found."
             
             # Format the output
             result_lines = [f"Available Actions ({len(actions_list)} total):\n"]
             
             for i, action in enumerate(actions_list, 1):
-                result_lines.append(f"{i}. {action['title']}")
+                result_lines.append(f"{i}. {action['title']} (id={action['id']})")
                 result_lines.append(f"   Description: {action['description']}")
                 result_lines.append(f"   Type: {action['type']}")
                 if len(action['trigger_words']) > 1:

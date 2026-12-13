@@ -103,9 +103,11 @@ class UpdateStepsTool(BaseTool):
 
         coerced = _coerce_step_items(steps)
         target_chat_id = self._resolve_chat_id(chat_id)
+        persisted = False
         if target_chat_id is not None:
             try:
                 saved = save_thread_steps(int(target_chat_id), coerced, focus=focus, broadcast=True)
+                persisted = True
             except LookupError:
                 saved = normalize_thread_steps(coerced)
         else:
@@ -113,7 +115,8 @@ class UpdateStepsTool(BaseTool):
         completed = sum(1 for item in saved if item.get("status") == "done")
         return json.dumps(
             {
-                "ok": True,
+                "ok": persisted,
+                "persisted": persisted,
                 "chat_id": target_chat_id,
                 "steps": saved,
                 "focus": str(focus or "").strip(),

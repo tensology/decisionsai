@@ -136,7 +136,9 @@ class FileOperationsTool(BaseTool):
 
         # Check for "my X" pattern (only if path doesn't look like a full file path)
         # Don't match if path contains slashes (likely a full path) or file extensions
-        is_likely_full_path = '/' in path or '\\' in path or '.' in os.path.basename(path) if '.' in path else False
+        is_likely_full_path = ('/' in path) or ('\\' in path) or ('.' in os.path.basename(path))
+        if os.path.isabs(path):
+            return path
         
         if not is_likely_full_path:
             for folder_name, folder_path in folder_map.items():
@@ -191,29 +193,20 @@ class FileOperationsTool(BaseTool):
             if total_items == 0:
                 return f"Your {os.path.basename(resolved_path)} folder is empty."
             
+            max_show = 100
             result_parts = []
             
-            # List directories conversationally
             if dirs:
-                if len(dirs) == 1:
-                    result_parts.append(f"1 folder: {dirs[0]}")
-                elif len(dirs) <= 3:
-                    result_parts.append(f"{len(dirs)} folders: {', '.join(dirs)}")
-                else:
-                    result_parts.append(f"{len(dirs)} folders including {', '.join(dirs[:2])} and {len(dirs) - 2} more")
+                shown_dirs = dirs[:max_show]
+                suffix = f" (and {len(dirs) - max_show} more; truncated)" if len(dirs) > max_show else ""
+                result_parts.append(f"{len(dirs)} folder(s): {', '.join(shown_dirs)}{suffix}")
             
-            # List files conversationally
             if files:
-                if len(files) == 1:
-                    result_parts.append(f"1 file: {files[0]}")
-                elif len(files) <= 5:
-                    result_parts.append(f"{len(files)} files: {', '.join(files)}")
-                else:
-                    # Show first 3-4 files, then summarize
-                    file_list = ', '.join(files[:3])
-                    result_parts.append(f"{len(files)} files including {file_list} and {len(files) - 3} more")
+                shown_files = files[:max_show]
+                suffix = f" (and {len(files) - max_show} more; truncated)" if len(files) > max_show else ""
+                result_parts.append(f"{len(files)} file(s): {', '.join(shown_files)}{suffix}")
             
-            return ". ".join(result_parts) + "."
+            return f"Directory {resolved_path}: " + ". ".join(result_parts) + "."
         except Exception as e:
             logger.error(f"Error listing files: {e}", exc_info=True)
             return f"Error listing files: {str(e)}"
@@ -298,7 +291,9 @@ class FileOperationsTool(BaseTool):
                     return f"File safety check failed - creation blocked for safety. Error: {str(e)}"
             
             # Create directory if needed
-            os.makedirs(os.path.dirname(resolved_path), exist_ok=True)
+            parent_dir = os.path.dirname(resolved_path)
+            if parent_dir:
+                os.makedirs(parent_dir, exist_ok=True)
             
             # Perform the file creation
             with open(resolved_path, 'w', encoding='utf-8') as f:

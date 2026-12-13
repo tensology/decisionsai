@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import urllib.error
 import urllib.request
 import webbrowser
@@ -74,8 +75,8 @@ class YtdlpDownloadTool(BaseTool):
             return []
         if "\n" in text:
             return [u.strip() for u in text.splitlines() if u.strip()]
-        if "," in text and "http" in text:
-            return [u.strip() for u in text.split(",") if u.strip()]
+        if re.search(r",\s*https?://", text):
+            return [u.strip() for u in re.split(r",\s*(?=https?://)", text) if u.strip()]
         return [text]
 
     def _download(self, urls: Union[str, List[str]], title: str, output_dir: str) -> str:
@@ -118,7 +119,8 @@ class YtdlpDownloadTool(BaseTool):
             return f"Download started (job {job_id}). Open Download Manager: {manager}"
 
         count = len(clean)
+        job_suffix = f" (job {job_id})" if job_id is not None else ""
         return (
-            f"Started downloading {count} video{'s' if count != 1 else ''}. "
+            f"Started downloading {count} video{'s' if count != 1 else ''}{job_suffix}. "
             "Opened Download Manager — you can watch progress, speed, and ETA there."
         )

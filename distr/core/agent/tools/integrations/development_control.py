@@ -648,7 +648,10 @@ class DevelopmentControlTool(BaseTool):
                 if instruction:
                     fields["instruction"] = instruction.strip()
                 if schedule:
-                    fields["schedule"] = schedule
+                    from distr.core.automation.store import normalize_schedule
+                    fields["schedule"] = normalize_schedule(schedule, strict=True)
+                if project_id:
+                    fields["project_id"] = int(project_id)
                 if status:
                     fields["status"] = status.strip().lower()
                 config = dict(existing.get("action_config") or {})
@@ -727,7 +730,7 @@ class DevelopmentControlTool(BaseTool):
                 from distr.core.incoming.proposals import list_dismissed_proposals
 
                 rows = list_dismissed_proposals(limit=limit)
-                query_text = str(kwargs.get("query") or kwargs.get("title") or "").strip().lower()
+                query_text = str(kwargs.get("query") or title or "").strip().lower()
                 if query_text:
                     tokens = [tok for tok in re.findall(r"[a-z0-9]+", query_text) if len(tok) >= 2]
                     rows = [
@@ -746,7 +749,7 @@ class DevelopmentControlTool(BaseTool):
                 )
 
                 target_id = str(kwargs.get("proposal_id") or "").strip()
-                query_text = str(kwargs.get("query") or kwargs.get("title") or "").strip()
+                query_text = str(kwargs.get("query") or title or "").strip()
                 match, candidates = self._resolve_active_proposal(
                     list_incoming_proposals,
                     target_id=target_id,
@@ -798,7 +801,7 @@ class DevelopmentControlTool(BaseTool):
                 )
 
                 target_id = str(kwargs.get("proposal_id") or "").strip()
-                query_text = str(kwargs.get("query") or kwargs.get("title") or "").strip()
+                query_text = str(kwargs.get("query") or title or "").strip()
                 matched_key, candidates = self._resolve_dismissed_proposal_key(
                     list_dismissed_proposals,
                     target_id=target_id,

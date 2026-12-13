@@ -78,6 +78,12 @@ class OpenFileTool(BaseTool):
         """Find a file by name using fuzzy matching."""
         # Normalize file name
         file_name_clean = file_name.strip().strip('"').strip("'")
+        expanded_direct = os.path.expanduser(file_name_clean)
+        if os.path.isfile(expanded_direct):
+            return os.path.abspath(expanded_direct)
+        home_rel = os.path.join(os.path.expanduser("~"), file_name_clean.lstrip("/\\"))
+        if ("/" in file_name_clean or "\\" in file_name_clean) and os.path.isfile(home_rel):
+            return os.path.abspath(home_rel)
         
         # Parse search folders
         if search_folders:
@@ -229,7 +235,7 @@ class OpenFileTool(BaseTool):
                     subprocess.run(['xdg-open', file_path], check=True)
                 
                 logger.info(f"OpenFileTool: Successfully opened file: {file_path}")
-                return f"Opened file: {os.path.basename(file_path)}"
+                return f"Opened file: {file_path}"
             except Exception as e:
                 logger.error(f"OpenFileTool: Error opening file: {e}", exc_info=True)
                 return f"Error opening file: {str(e)}"

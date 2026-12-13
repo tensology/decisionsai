@@ -512,8 +512,12 @@ class MediaControlTool(BaseTool):
             if parsed_level is None and text:
                 parsed_level = _extract_volume_level(text)
 
-            # Upgrade volume_up/volume_down to set_volume when an explicit level/max/min was stated
-            if action.lower() in {"volume_up", "volume_down"} and parsed_level is not None:
+            # Upgrade volume_up/volume_down to set_volume ONLY when an absolute target was stated
+            # (never hijack relative requests like "turn volume up by 20%" or "down 20%").
+            is_relative_volume = bool(
+                text and re.search(r"\b(?:by\s+\d+|(?:up|down|louder|quieter)\s+\d+)\b", text.lower())
+            )
+            if action.lower() in {"volume_up", "volume_down"} and parsed_level is not None and not is_relative_volume:
                 action = "set_volume"
             # Upgrade mute to unmute when the spoken text clearly asked to unmute
             if action.lower() == "mute" and text and re.search(r"\bunmute\b", text.lower()):

@@ -108,11 +108,11 @@ Examples: "push brainstorming to ~/myapp", "install the security auditor here".
         return None
 
     def _push_to_target(self, skill_dir: Path, skill_id: str, project_path: Path, target: str) -> str:
-        """Push skill files to the target CLI directory."""
+        """Push skill files to the target CLI directory. Raises ValueError on invalid target or missing SKILL.md."""
         target_dir_name = CLI_TARGETS.get(target.lower())
         if not target_dir_name:
             available = ", ".join(f"'{k}'" for k in CLI_TARGETS.keys())
-            return f"Unknown target '{target}'. Supported targets: {available}"
+            raise ValueError(f"Unknown target '{target}'. Supported targets: {available}")
 
         target_dir = project_path / target_dir_name
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -121,7 +121,7 @@ Examples: "push brainstorming to ~/myapp", "install the security auditor here".
         if not skill_md.exists():
             skill_md = skill_dir / "skill.md"
         if not skill_md.exists():
-            return f"Skill '{skill_id}' has no SKILL.md file to push."
+            raise ValueError(f"Skill '{skill_id}' has no SKILL.md file to push.")
 
         if target.lower() == "pi":
             # Pi follows the Agent Skills spec: <skill_id>/SKILL.md
@@ -170,20 +170,23 @@ Examples: "push brainstorming to ~/myapp", "install the security auditor here".
         try:
             skill_id = skill_id.strip()
             if not skill_id:
-                return "Please provide a skill ID. Use find_skill or list_skills to discover available skills."
+                return "Error: Please provide a skill ID. Use find_skill to discover available skills."
 
             project, project_resolve_hint = self._resolve_project_directory(project_path)
             if not project.exists():
-                return f"Project path '{project_path}' does not exist."
+                return f"Error: Project path '{project_path}' does not exist."
             if not project.is_dir():
-                return f"Project path '{project_path}' is not a directory."
+                return f"Error: Project path '{project_path}' is not a directory."
 
             skill_dir = self._resolve_skill(skill_id)
             if skill_dir is None:
-                return f"Skill '{skill_id}' not found. Use find_skill or list_skills to discover available skills."
+                return f"Error: Skill '{skill_id}' not found. Use find_skill to discover available skills."
 
             actual_id = skill_dir.name
-            dest_file = self._push_to_target(skill_dir, actual_id, project, target)
+            try:
+                dest_file = self._push_to_target(skill_dir, actual_id, project, target)
+            except ValueError as exc:
+                return f"Error: {exc}"
 
             intent_note = ""
             if target.lower() == "pi":
@@ -191,6 +194,11 @@ Examples: "push brainstorming to ~/myapp", "install the security auditor here".
                 intent_path = write_pi_skill_user_intent(dest_skill_dir, actual_id, instructions or "")
                 if intent_path:
                     intent_note = f"\n\nAlso wrote `{USER_INTENT_FILENAME}` with your usage notes for cold CLI starts."
+            elif instructions and str(instructions).strip():
+                intent_note = (
+                    f"\n\nNote: `instructions` is only written to `{USER_INTENT_FILENAME}` for target='pi'; "
+                    f"it was not applied to target='{target}'."
+                )
 
             target_dir_name = CLI_TARGETS.get(target.lower(), target)
             skill_md = skill_dir / "SKILL.md"

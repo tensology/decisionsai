@@ -164,7 +164,10 @@ class MachineControlTool(BaseTool):
         if lvl is None and low:
             lvl = _extract_level(low)
         if act:
-            if act in {"brightness_up", "brightness_down"} and lvl is not None:
+            is_relative_brightness = bool(
+                low and re.search(r"\b(?:by\s+\d+|(?:up|down|brighter|dimmer)\s+\d+)\b", low)
+            )
+            if act in {"brightness_up", "brightness_down"} and lvl is not None and not is_relative_brightness:
                 return "set_brightness", lvl
             return act, lvl
         if not low:

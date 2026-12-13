@@ -282,9 +282,10 @@ class KanbanTicketTool(
         description: str = "",
         tickets: Optional[List[dict]] = None,
         skip_existing_titles: bool = True,
-        priority: str = "medium",
-        complexity: str = "",
+        priority: Optional[str] = None,
+        complexity: Optional[str] = None,
         ticket_id: int = 0,
+        ticket_ids: Optional[List[int]] = None,
         file_path: str = "",
         url: str = "",
         todo_text: str = "",
@@ -337,7 +338,9 @@ class KanbanTicketTool(
                 return self._action_get_active_board()
 
             # Natural phrasing: user wants to explore a ticket in chat without a formal action name.
-            if action == "create_ticket" and "whatsapp" in text_norm and any(
+            # Never hijack explicit create_ticket calls that already supply a title or description.
+            has_explicit_ticket_content = bool((title or "").strip() or (description or "").strip())
+            if action == "create_ticket" and not has_explicit_ticket_content and "whatsapp" in text_norm and any(
                 phrase in text_norm
                 for phrase in ("feed", "messages", "message", "came in", "new", "snapshot")
             ):
@@ -346,7 +349,7 @@ class KanbanTicketTool(
                 else:
                     action = "whatsapp_project_feed"
 
-            if action == "create_ticket" and any(
+            if action == "create_ticket" and not has_explicit_ticket_content and any(
                 phrase in text_norm
                 for phrase in ("mp web dev", "store front", "store front", "storefront")
             ) and any(
@@ -355,7 +358,7 @@ class KanbanTicketTool(
             ):
                 action = "whatsapp_project_feed"
 
-            if action == "create_ticket" and any(
+            if action == "create_ticket" and not has_explicit_ticket_content and any(
                 phrase in text_norm
                 for phrase in (
                     "let's talk about this ticket",
@@ -372,7 +375,11 @@ class KanbanTicketTool(
             ):
                 action = "discuss_ticket"
 
-            if action in ("create_ticket", "list_boards") and re.search(r"\bopen\b", text_norm):
+            if (
+                action in ("create_ticket", "list_boards")
+                and not has_explicit_ticket_content
+                and re.search(r"\bopen\b", text_norm)
+            ):
                 if re.search(
                     r"\b(ticket\s+board|kanban(?:\s+board)?|boards?\s+view|jira\s+board|trello\s+board)\b",
                     text_norm,
@@ -403,11 +410,11 @@ class KanbanTicketTool(
                 return self._action_create_ticket(
                     text=text, board_name=board_name, board_id=board_id or None,
                     lane_name=lane_name, title=title, description=description,
-                    priority=priority,
+                    priority=priority or "medium",
                     linked_project_id=linked_project_id or None,
                     linked_workflow_id=linked_workflow_id or None,
                     send_to_cli=send_to_cli,
-                    complexity=complexity,
+                    complexity=complexity or "auto",
                     project_name=project_name,
                     source_provider=source_provider,
                     source_external_id=source_external_id,
@@ -481,6 +488,20 @@ class KanbanTicketTool(
                     external_issue_key=external_issue_key,
                 )
             elif action == "update_ticket":
+                batch_ids = [int(tid) for tid in (ticket_ids or []) if int(tid) > 0]
+                if len(batch_ids) > 1 or (batch_ids and not ticket_id):
+                    lines = []
+                    for tid in batch_ids:
+                        res = self._action_update_ticket(
+                            tid, title=title,
+                            description=description, priority=priority, lane_name=lane_name,
+                            linked_project_id=linked_project_id or None,
+                            linked_workflow_id=linked_workflow_id or None,
+                            send_to_cli=send_to_cli,
+                            complexity=complexity,
+                        )
+                        lines.append(f"- #{tid}: {res.splitlines()[0]}")
+                    return f"Updated {len(batch_ids)} ticket(s):\n" + "\n".join(lines)
                 return self._action_update_ticket(
                     ticket_id or self._last_ticket_id, title=title,
                     description=description, priority=priority, lane_name=lane_name,
@@ -490,6 +511,25 @@ class KanbanTicketTool(
                     complexity=complexity,
                 )
             elif action == "move_ticket":
+                batch_ids = [int(tid) for tid in (ticket_ids or []) if int(tid) > 0]
+                if len(batch_ids) > 1 or (batch_ids and not ticket_id):
+                    if not lane_name and not (target_board_name or target_board_id or board_name or board_id):
+                        return missing_move_ticket_params_error(batch_ids[0], lane_name, text)
+                    lines = []
+                    for tid in batch_ids:
+                        res = self._action_move_ticket(
+                            tid,
+                            lane_name,
+                            target_board_name=target_board_name or kwargs.get("destination_board_name", ""),
+                            target_board_id=target_board_id or kwargs.get("destination_board_id", 0) or None,
+                            board_name=board_name,
+                            board_id=board_id or None,
+                            text=text,
+                            reason=kwargs.get("move_reason", ""),
+                            user_confirmed_complete=bool(kwargs.get("user_confirmed_complete", False)),
+                        )
+                        lines.append(f"- #{tid}: {res.splitlines()[0]}")
+                    return f"Moved {len(batch_ids)} ticket(s):\n" + "\n".join(lines)
                 parsed_id, parsed_lane = parse_move_ticket_instruction(
                     text, ticket_id, lane_name
                 )
@@ -519,7 +559,19 @@ class KanbanTicketTool(
                     user_confirmed_complete=bool(kwargs.get("user_confirmed_complete", False)),
                 )
             elif action == "delete_ticket":
-                return self._action_delete_ticket(ticket_id or self._last_ticket_id)
+                batch_ids = [int(tid) for tid in (ticket_ids or []) if int(tid) > 0]
+                if batch_ids:
+                    lines = []
+                    for tid in batch_ids:
+                        res = self._action_delete_ticket(tid)
+                        lines.append(f"- #{tid}: {res.splitlines()[0]}")
+                    return f"Processed delete for {len(batch_ids)} ticket(s):\n" + "\n".join(lines)
+                if not ticket_id:
+                    return voice_then_reference(
+                        "Please tell me the ticket ID to delete.",
+                        "Error: ticket_id is required for delete_ticket (refusing to guess from previous ticket).",
+                    )
+                return self._action_delete_ticket(ticket_id)
             elif action in ("merge_ticket", "merge_tickets", "merge"):
                 return self._action_merge_ticket(
                     keep_id=keep_id or kwargs.get("keep_ticket_id") or 0,
@@ -530,17 +582,23 @@ class KanbanTicketTool(
             elif action == "attach_file":
                 return self._action_attach_file(ticket_id or self._last_ticket_id, file_path)
             elif action == "delete_file":
-                return self._action_delete_file(ticket_id or self._last_ticket_id, file_path)
+                if not ticket_id:
+                    return "Error: ticket_id is required for delete_file."
+                return self._action_delete_file(ticket_id, file_path)
             elif action == "add_todo":
                 return self._action_add_todo(ticket_id or self._last_ticket_id, todo_text or text)
             elif action == "toggle_todo":
                 return self._action_toggle_todo(ticket_id or self._last_ticket_id, todo_text or text)
             elif action == "delete_todo":
-                return self._action_delete_todo(ticket_id or self._last_ticket_id, todo_text or text)
+                if not ticket_id:
+                    return "Error: ticket_id is required for delete_todo."
+                return self._action_delete_todo(ticket_id, todo_text or text)
             elif action == "add_link":
                 return self._action_add_link(ticket_id or self._last_ticket_id, title, url)
             elif action == "delete_link":
-                return self._action_delete_link(ticket_id or self._last_ticket_id, url)
+                if not ticket_id:
+                    return "Error: ticket_id is required for delete_link."
+                return self._action_delete_link(ticket_id, url)
             elif action == "send_to_project":
                 return self._action_send_to_project(ticket_id or self._last_ticket_id)
             elif action in ("activate_board", "set_board", "use_board"):

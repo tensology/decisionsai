@@ -86,6 +86,9 @@ class SendVoiceNoteToTelegramTool(BaseTool):
             except KeyError:
                 return f"Error sending voice note: Unknown TTS provider: {tts_provider}"
 
+            if not str(message or "").strip():
+                return "Error sending voice note: message text cannot be empty."
+
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_file:
                 temp_file_path = temp_file.name
 
@@ -102,23 +105,36 @@ class SendVoiceNoteToTelegramTool(BaseTool):
                     os.unlink(temp_file_path)
                 return f"Error generating voice note with {descriptor.name}: {str(e)}"
 
-            if not temp_file_path or not os.path.exists(temp_file_path):
-                return f"Error sending voice note: Failed to generate audio file"
+            if not temp_file_path or not os.path.exists(temp_file_path) or os.path.getsize(temp_file_path) <= 0:
+                if temp_file_path and os.path.exists(temp_file_path):
+                    try:
+                        os.unlink(temp_file_path)
+                    except OSError:
+                        pass
+                return "Error sending voice note: Failed to generate non-empty audio file"
             
             # Send event to main process to handle Telegram upload
             # For voice notes: no text/caption, no screenshot, just the audio
-            event_queue.put(('send_to_telegram', {
-                'text': '',  # No text/caption for voice notes - just send the audio
-                'audio_file_path': temp_file_path,
-                'is_done': False,  # Don't trigger screenshot for voice notes
-                'provider': 'tool',
-                'is_voice_note': True,  # Flag to indicate this is a voice note
-                'voice_note_message': message,
-                'explicit_notification_intent': True,
-                'engagement_kind': 'voice_note',
-                'engagement_subject_type': 'tool',
-                'engagement_subject_id': 'send_voice_note_to_telegram',
-            }), block=False)
+            try:
+                event_queue.put(('send_to_telegram', {
+                    'text': '',  # No text/caption for voice notes - just send the audio
+                    'audio_file_path': temp_file_path,
+                    'is_done': False,  # Don't trigger screenshot for voice notes
+                    'provider': 'tool',
+                    'is_voice_note': True,  # Flag to indicate this is a voice note
+                    'voice_note_message': message,
+                    'explicit_notification_intent': True,
+                    'engagement_kind': 'voice_note',
+                    'engagement_subject_type': 'tool',
+                    'engagement_subject_id': 'send_voice_note_to_telegram',
+                }), block=False)
+            except Exception as e:
+                if os.path.exists(temp_file_path):
+                    try:
+                        os.unlink(temp_file_path)
+                    except OSError:
+                        pass
+                return f"Error queueing voice note for Telegram: {str(e)}"
             
             return f"Voice note sent: '{message}'"
             

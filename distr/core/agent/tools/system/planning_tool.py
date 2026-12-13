@@ -97,12 +97,16 @@ class PlanningTool(BaseTool):
             text = planning_prompt_text(planning_snapshot(resolved_id), max_chars=int(max_chars))
         else:
             return json.dumps({"ok": False, "error": "action must be summary or sections"})
+        full_plan = text or "No persisted plan for this project yet."
+        limit_chars = int(max_chars)
         return json.dumps({
             "ok": True,
             "project_id": resolved_id,
             "project": name,
             "action": normalized,
-            "plan": (text or "No persisted plan for this project yet.")[: int(max_chars)],
+            "plan": full_plan[:limit_chars],
+            "total_chars": len(full_plan),
+            "truncated": len(full_plan) > limit_chars,
         }, ensure_ascii=False)
 
     async def _arun(self, **kwargs: Any) -> str:

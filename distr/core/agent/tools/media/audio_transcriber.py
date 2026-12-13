@@ -322,6 +322,7 @@ class AudioTranscriberTool(BaseTool):
 
             # If specific path provided, use it
             if audio_file_path:
+                audio_file_path = os.path.expanduser(audio_file_path.strip())
                 if not os.path.exists(audio_file_path):
                     return f"Error: Audio file not found: {audio_file_path}"
                 

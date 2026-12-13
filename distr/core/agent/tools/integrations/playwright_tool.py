@@ -185,13 +185,18 @@ def _pw_attach_listeners(page):
     page.on("pageerror", _on_page_error)
     page.on("requestfailed", _on_request_failed)
 
-    # Default page.screenshot() to full_page=True
+    # Default page.screenshot() to full_page=True and route legacy pw_screenshots paths into the isolated session dir
     _orig_screenshot = page.screenshot
     def _patched_screenshot(**ss_kwargs):
         if "full_page" not in ss_kwargs:
             ss_kwargs["full_page"] = True
-        if "path" not in ss_kwargs:
+        raw_path = ss_kwargs.get("path")
+        if not raw_path:
             ss_kwargs["path"] = _os.path.join(_PW_SCREENSHOT_DIR, "result.png")
+        else:
+            norm_path = _os.path.normpath(str(raw_path))
+            if "pw_screenshots" in norm_path.split(_os.sep) and not norm_path.startswith(_os.path.normpath(_PW_SCREENSHOT_DIR)):
+                ss_kwargs["path"] = _os.path.join(_PW_SCREENSHOT_DIR, _os.path.basename(norm_path) or "result.png")
         return _orig_screenshot(**ss_kwargs)
     page.screenshot = _patched_screenshot
 

@@ -43,6 +43,7 @@ class WhatsAppStatusTool(BaseTool):
                 headers=relay_auth_headers(),
                 timeout=30,
             )
+            response.raise_for_status()
             contacts = response.json().get("contacts") or []
         except Exception as exc:
             return {"success": False, "spoken_summary": f"Could not load the WhatsApp contacts: {exc}"}

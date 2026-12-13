@@ -21,11 +21,9 @@ class WebFetchInput(BaseModel):
 
 
 def clean_text(text: str) -> str:
-    """Clean and normalize extracted text."""
-    # Remove excessive whitespace
-    text = re.sub(r'\s+', ' ', text)
-    # Remove leading/trailing whitespace from lines
-    lines = [line.strip() for line in text.split('\n')]
+    """Clean and normalize extracted text while preserving paragraph/line breaks."""
+    # Collapse horizontal whitespace per line so newlines are not destroyed
+    lines = [re.sub(r'[ \t]+', ' ', line).strip() for line in text.replace('\r\n', '\n').split('\n')]
     # Remove empty lines
     lines = [line for line in lines if line]
     # Rejoin with single newlines
@@ -86,6 +84,8 @@ def extract_text_from_html(html_content: str, include_links: bool = False) -> st
     if include_links and links:
         text += "\n\n--- Links ---\n"
         text += "\n".join(links[:20])  # Limit to 20 links
+        if len(links) > 20:
+            text += f"\n... ({len(links) - 20} more links truncated)"
     
     return text
 

@@ -18,8 +18,9 @@ logger = logging.getLogger(__name__)
 
 class PDFPageExtractorInput(BaseModel):
     """Input schema for pdf_page_extractor tool."""
-    pdf_name: str = Field(description="Name or partial name of the PDF file to find (e.g., 'Cameron and Electronics Project')")
-    page_number: int = Field(description="Page number to extract (1-indexed)")
+    pdf_name: str = Field(description="Name, partial name, or full path of the PDF file to find")
+    page_number: Optional[int] = Field(default=None, description="Single page number to extract (1-indexed)")
+    pages: Optional[str] = Field(default=None, description="Optional page list or range, e.g. '1-3,5' (1-indexed, max 20 pages per call)")
     search_folders: Optional[List[str]] = Field(default=None, description="Optional list of folders to search. Defaults to Downloads, Documents, Desktop")
 
 
@@ -38,7 +39,12 @@ class PDFPageExtractorTool(BaseTool):
     args_schema: type[BaseModel] = PDFPageExtractorInput
     
     def _find_pdf(self, pdf_name: str, search_folders: Optional[List[str]] = None) -> Optional[str]:
-        """Find PDF file by name using fuzzy matching."""
+        """Find PDF file by name using explicit path check first, then fuzzy matching."""
+        cleaned_raw = (pdf_name or "").strip().strip('"').strip("'")
+        if cleaned_raw:
+            expanded_direct = os.path.expanduser(cleaned_raw)
+            if os.path.isfile(expanded_direct):
+                return os.path.abspath(expanded_direct)
         if search_folders is None:
             # Default search folders
             home = os.path.expanduser("~")
@@ -139,16 +145,59 @@ class PDFPageExtractorTool(BaseTool):
             logger.error(f"PDFPageExtractor: Error extracting page {page_number} from {pdf_path}: {e}", exc_info=True)
             return f"Error extracting page {page_number}: {str(e)}"
     
-    def _run(self, pdf_name: str, page_number: int, search_folders: Optional[List[str]] = None, **kwargs) -> str:
-        """Find PDF and extract specific page."""
-        # Find the PDF
+    @staticmethod
+    def _parse_page_spec(page_number: Optional[int], pages: Optional[str]) -> List[int]:
+        result: List[int] = []
+        if pages and str(pages).strip():
+            for part in str(pages).split(","):
+                token = part.strip()
+                if not token:
+                    continue
+                if "-" in token:
+                    a_str, b_str = token.split("-", 1)
+                    a, b = int(a_str.strip()), int(b_str.strip())
+                    if b < a:
+                        a, b = b, a
+                    result.extend(range(a, b + 1))
+                else:
+                    result.append(int(token))
+        elif page_number is not None:
+            result.append(int(page_number))
+        # Preserve order, deduplicate
+        seen = set()
+        deduped = []
+        for p in result:
+            if p not in seen:
+                seen.add(p)
+                deduped.append(p)
+        return deduped
+
+    def _run(
+        self,
+        pdf_name: str,
+        page_number: Optional[int] = None,
+        pages: Optional[str] = None,
+        search_folders: Optional[List[str]] = None,
+        **kwargs,
+    ) -> str:
+        """Find PDF and extract one or more pages."""
+        try:
+            page_list = self._parse_page_spec(page_number, pages)
+        except ValueError:
+            return f"Error: Invalid pages specification '{pages}'. Use formats like '1-3,5'."
+        if not page_list:
+            return "Error: Provide page_number (e.g. 1) or pages (e.g. '1-3,5')."
+        if len(page_list) > 20:
+            return f"Error: Requested {len(page_list)} pages; maximum is 20 pages per call."
+
         pdf_path = self._find_pdf(pdf_name, search_folders)
         if not pdf_path:
-            return f"Error: Could not find PDF file matching '{pdf_name}'. Searched in Downloads, Documents, Desktop, and Documents/Books."
-        
-        # Extract the page
-        result = self._extract_page(pdf_path, page_number)
-        return result
+            return f"Error: Could not find PDF file matching '{pdf_name}'."
+
+        chunks = [f"PDF: {pdf_path}"]
+        for pnum in page_list:
+            chunks.append(self._extract_page(pdf_path, pnum))
+        return "\n\n".join(chunks)
     
     async def _arun(self, pdf_name: str, page_number: int, search_folders: Optional[List[str]] = None, **kwargs) -> str:
         """Async version of _run."""

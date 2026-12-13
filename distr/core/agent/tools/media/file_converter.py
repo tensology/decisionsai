@@ -709,15 +709,19 @@ class FileConverterTool(BaseTool):
             # Wait for all to complete
             completed = 0
             failed = 0
+            errors: list[str] = []
             for future in futures:
                 try:
-                    success, _error_msg = future.result()
+                    success, error_msg = future.result()
                     if success:
                         completed += 1
                     else:
                         failed += 1
+                        if error_msg:
+                            errors.append(str(error_msg))
                 except Exception as e:
                     failed += 1
+                    errors.append(str(e))
                     logger.error(f"FileConverter: Conversion failed: {e}")
         
         try:
@@ -740,6 +744,12 @@ class FileConverterTool(BaseTool):
             except Exception as e:
                 logger.warning(f"FileConverter: Could not add message to chat: {e}")
 
+        if failed and completed == 0:
+            err_detail = "; ".join(errors[:3]) if errors else "unknown error"
+            return f"Error: Failed to convert {failed} file(s) to {target_format}: {err_detail}"
+        if failed:
+            err_detail = "; ".join(errors[:3])
+            return f"Converted {completed} of {len(conversion_tasks)} file(s) to {target_format} ({failed} failed: {err_detail})."
         return f"Converted {completed} of {len(conversion_tasks)} file(s) to {target_format}."
     
     async def _arun(self, file_path: Optional[str] = None, target_format: str = "", convert_all: bool = False, **kwargs) -> str:

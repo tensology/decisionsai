@@ -336,3 +336,131 @@ def test_calendar_event_can_be_updated_by_returned_id(monkeypatch) -> None:
     assert result == "Calendar event updated successfully (ID: calendar-event-123)"
     assert captured["event_id"] == "calendar-event-123"
     assert captured["start_time"] == datetime(2026, 10, 7, 12, 30)
+
+
+def test_create_calendar_event_forwards_and_reports_recurrence_and_reminders(monkeypatch) -> None:
+    tool = GoogleWorkspaceTool.__new__(GoogleWorkspaceTool)
+    captured = {}
+
+    def fake_create(summary, start_time, end_time, description, location, time_zone, **kwargs):
+        captured.update(summary=summary, **kwargs)
+        return "rec-evt-1"
+
+    fake_connector = type(
+        "Conn",
+        (),
+        {
+            "is_connected": lambda self: True,
+            "create_calendar_event": staticmethod(fake_create),
+        },
+    )()
+    monkeypatch.setattr(tool, "_ensure_initialized", lambda: None)
+    object.__setattr__(tool, "connector", fake_connector)
+
+    result = tool._run(
+        action="create_calendar_event",
+        params={
+            "summary": "Shower",
+            "start_time": "2026-12-13T13:00:00",
+            "end_time": "2026-12-13T13:15:00",
+            "recurrence": "daily",
+            "reminders": 10,
+        },
+    )
+
+    assert "ID: rec-evt-1" in result
+    assert "recurrence=RRULE:FREQ=DAILY" in result
+    assert "reminders=popup:10m" in result
+    assert captured["recurrence"] == ["RRULE:FREQ=DAILY"]
+    assert captured["reminders"] == {
+        "useDefault": False,
+        "overrides": [{"method": "popup", "minutes": 10}],
+    }
+
+
+def test_create_calendar_event_rejects_unsupported_params_instead_of_dropping(monkeypatch) -> None:
+    tool = GoogleWorkspaceTool.__new__(GoogleWorkspaceTool)
+    connector = Mock()
+    connector.is_connected.return_value = True
+    monkeypatch.setattr(tool, "_ensure_initialized", lambda: None)
+    object.__setattr__(tool, "connector", connector)
+
+    result = tool._run(
+        action="create_calendar_event",
+        params={
+            "summary": "Shower",
+            "start_time": "2026-12-13T13:00:00",
+            "end_time": "2026-12-13T13:15:00",
+            "repeat_forever": True,
+        },
+    )
+
+    assert "Unsupported parameter(s)" in result
+    assert "repeat_forever" in result
+    connector.create_calendar_event.assert_not_called()
+
+
+def test_delete_calendar_events_batch_infers_action_and_deletes_all(monkeypatch) -> None:
+    tool = GoogleWorkspaceTool.__new__(GoogleWorkspaceTool)
+    captured = {}
+
+    def fake_delete_batch(event_ids):
+        captured["event_ids"] = event_ids
+        return [
+            {"index": i, "event_id": eid, "deleted": True, "error": None}
+            for i, eid in enumerate(event_ids)
+        ]
+
+    fake_connector = type(
+        "Conn",
+        (),
+        {
+            "is_connected": lambda self: True,
+            "delete_calendar_events_batch": staticmethod(fake_delete_batch),
+        },
+    )()
+    monkeypatch.setattr(tool, "_ensure_initialized", lambda: None)
+    object.__setattr__(tool, "connector", fake_connector)
+
+    result = tool._run(event_ids=["evt-1", "evt-2", "evt-3"])
+
+    assert captured["event_ids"] == ["evt-1", "evt-2", "evt-3"]
+    assert "deleted 3 event(s), failed 0" in result
+
+
+def test_get_calendar_events_surfaces_recurrence_and_recurring_event_id(monkeypatch) -> None:
+    tool = GoogleWorkspaceTool.__new__(GoogleWorkspaceTool)
+    captured = {}
+
+    class Connector:
+        last_error = None
+
+        def is_connected(self):
+            return True
+
+        def get_calendar_events(self, time_min, time_max, max_results, single_events=True):
+            captured["single_events"] = single_events
+            return [
+                {
+                    "id": "master-1",
+                    "summary": "Shower",
+                    "start": {"dateTime": "2026-12-13T13:00:00+02:00"},
+                    "end": {"dateTime": "2026-12-13T13:15:00+02:00"},
+                    "recurrence": ["RRULE:FREQ=DAILY"],
+                    "recurringEventId": "master-1",
+                    "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 10}]},
+                }
+            ]
+
+    monkeypatch.setattr(tool, "_ensure_initialized", lambda: None)
+    object.__setattr__(tool, "connector", Connector())
+
+    result = tool._run(
+        action="get_calendar_events",
+        params={"single_events": False},
+    )
+
+    assert captured["single_events"] is False
+    assert "Recurrence: RRULE:FREQ=DAILY" in result
+    assert "Recurring Event ID: master-1" in result
+    assert "Reminders: popup:10m" in result

@@ -83,15 +83,46 @@ class TensologyWorkspaceTool(BaseTool):
         return cls._ACTION_ALIASES.get(str(action or "").strip().lower(), str(action or "").strip())
 
     def normalize_tool_args(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Canonicalize common mail vocabulary before schema validation."""
+        """Canonicalize common mail vocabulary and hoist flattened params before schema validation."""
         normalized = dict(arguments or {})
         if "action" in normalized:
             normalized["action"] = self._canonical_action(normalized["action"])
+
+        raw_params = normalized.get("params")
+        if isinstance(raw_params, str):
+            try:
+                parsed = json.loads(raw_params)
+            except (json.JSONDecodeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                normalized["params"] = parsed
+
+        params = normalized.get("params")
+        if not isinstance(params, dict):
+            params = {}
+            normalized["params"] = params
+
+        # Pull approved / idempotency_key from params if omitted at top level.
+        if "approved" not in normalized and "approved" in params:
+            normalized["approved"] = self._as_bool(params.pop("approved"))
+        if "idempotency_key" not in normalized and "idempotency_key" in params:
+            normalized["idempotency_key"] = str(params.pop("idempotency_key") or "")
+
+        # Hoist flattened top-level keys into params before Pydantic strips unknown fields.
+        _reserved = {"action", "params", "approved", "idempotency_key", "last_user_message", "is_telegram_request"}
+        for key in list(normalized.keys()):
+            if key not in _reserved and normalized.get(key) is not None:
+                params.setdefault(key, normalized.pop(key))
+
         return normalized
 
     def _run(self, action: str, params: dict | None = None, approved: bool = False, idempotency_key: str = "") -> str:
         action = self._canonical_action(action)
         params = dict(params or {})
+        if action == "delete_mail" and not (params.get("message_id") or params.get("id") or params.get("_id")) and (
+            params.get("message_ids") or params.get("ids")
+        ):
+            action = "delete_mails"
         mutation_key = idempotency_key or f"decisionsai-{uuid.uuid4()}"
         try:
             client = configured_tensology_client(source=str(params.pop("source", "decisionsai")))
@@ -100,7 +131,9 @@ class TensologyWorkspaceTool(BaseTool):
             elif action == "list_mail":
                 result = client.get("mail/messages", params)
             elif action == "read_mail":
-                message_id = params.pop("message_id")
+                message_id = params.pop("message_id", None) or params.pop("id", None) or params.pop("_id", None)
+                if not message_id:
+                    raise KeyError("message_id")
                 include_thread = self._as_bool(params.pop("include_thread", False))
                 query = {"include_thread": "true"} if include_thread else None
                 result = client.get(f"mail/messages/{message_id}", query)
@@ -128,8 +161,10 @@ class TensologyWorkspaceTool(BaseTool):
             elif action == "download_mail_attachment":
                 from distr.core.incoming.mailshot_media import fetch_mailshot_attachment_bytes
 
-                message_id = str(params.get("message_id") or "").strip()
+                message_id = str(params.get("message_id") or params.get("id") or params.get("_id") or "").strip()
                 attachment_id = str(params.get("attachment_id") or "").strip()
+                if not message_id or not attachment_id:
+                    return "Error: download_mail_attachment requires params.message_id and params.attachment_id."
                 filename_hint = str(params.get("filename") or params.get("name") or "").strip()
                 dest = Path(str(params.get("destination_dir") or Path.home() / "Downloads")).expanduser()
                 dest.mkdir(parents=True, exist_ok=True)
@@ -155,7 +190,7 @@ class TensologyWorkspaceTool(BaseTool):
                     return "Approval required: show the recipient, subject, and message preview, then ask whether to send it."
                 result = client.post("mail/send", params, idempotency_key=mutation_key, approved=True)
             elif action == "reply_mail":
-                message_id = str(params.get("message_id") or "").strip()
+                message_id = str(params.get("message_id") or params.get("id") or params.get("_id") or "").strip()
                 body = str(params.get("body") or params.get("text") or "").strip()
                 if not message_id or not body:
                     return "Error: reply_mail requires params.message_id and params.body."
@@ -190,6 +225,8 @@ class TensologyWorkspaceTool(BaseTool):
                     mail_payload["inReplyTo"] = rfc_id
                 if params.get("cc"):
                     mail_payload["cc"] = params["cc"]
+                if params.get("bcc"):
+                    mail_payload["bcc"] = params["bcc"]
                 if not approved:
                     draft_res = client.post("mail/drafts", mail_payload, idempotency_key=mutation_key)
                     result = {"mode": "draft", "to": to_addr, "subject": subject, "draft": draft_res}
@@ -197,8 +234,8 @@ class TensologyWorkspaceTool(BaseTool):
                     send_res = client.post("mail/send", mail_payload, idempotency_key=mutation_key, approved=True)
                     result = {"mode": "sent", "to": to_addr, "subject": subject, "result": send_res}
             elif action == "delete_mail":
-                message_id = params.get("message_id")
-                if params.keys() != {"message_id"} or not isinstance(message_id, str) or not re.fullmatch(
+                message_id = params.get("message_id") or params.get("id") or params.get("_id")
+                if not isinstance(message_id, str) or not re.fullmatch(
                     r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", message_id
                 ):
                     return "Error: delete_mail needs exactly one Mailshot record ID in params.message_id."
@@ -274,11 +311,14 @@ class TensologyWorkspaceTool(BaseTool):
                 repository = self._registered_repository(client, params)
                 self._authorize_context(client, params, "repository.git_metadata")
                 root = self._repository_root(repository)
+                status_lines = self._git(root, "status", "--short").splitlines()
                 result = {
                     "repository_id": repository["id"],
                     "branch": self._git(root, "rev-parse", "--abbrev-ref", "HEAD"),
                     "revision": self._git(root, "rev-parse", "HEAD"),
-                    "status": self._git(root, "status", "--short").splitlines()[:200],
+                    "status": status_lines[:200],
+                    "status_total": len(status_lines),
+                    "status_truncated": len(status_lines) > 200,
                 }
             elif action == "laya_assess_discussion":
                 from distr.core.laya_runtime import assess_request
@@ -333,7 +373,9 @@ class TensologyWorkspaceTool(BaseTool):
                 return f"Error: Could not move Mailshot email to Bin ({exc.code}): {exc}"
             return f"Tensology error ({exc.code}): {exc}"
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            return f"Repository context error: {exc}"
+            if action.startswith("repository_"):
+                return f"Repository context error: {exc}"
+            return f"Error: {exc}"
 
     async def _arun(self, **kwargs) -> str:
         return self._run(**kwargs)

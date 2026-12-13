@@ -208,18 +208,25 @@ def format_news_results(results: list, topic: str) -> str:
     
     response_parts = [f"Here's the latest news about '{topic}':"]
     
-    for i, result in enumerate(results[:4]):  # Top 4 news items
+    for i, result in enumerate(results[:5]):  # Top 5 news items
         title = result.get('title', '')
         source = result.get('source', '')
         date = result.get('date', '')
+        url = result.get('url') or result.get('href') or ''
+        body = (result.get('body') or result.get('snippet') or '').strip()
         
         if title:
             news_item = title
-            if source:
-                news_item += f" from {source}"
+            meta = [part for part in (source, date) if part]
+            if meta:
+                news_item += f" ({', '.join(meta)})"
+            if body:
+                news_item += f" - {body[:200]}"
+            if url:
+                news_item += f" [{url}]"
             response_parts.append(f"{i+1}. {news_item}")
     
-    return " ".join(response_parts)
+    return "\n".join(response_parts)
 
 
 class WebSearchTool(BaseTool):
@@ -258,15 +265,20 @@ class WebSearchTool(BaseTool):
         """Detect the type of query to route to appropriate search method."""
         query_lower = query.lower()
         
-        # Weather patterns
-        weather_keywords = ['weather', 'temperature', 'forecast', 'raining', 'sunny', 'cloudy', 
-                          'snowing', 'hot', 'cold', 'humid', 'wind', 'storm']
-        if any(kw in query_lower for kw in weather_keywords):
+        # Weather patterns: require whole-word weather intent so tech/travel terms
+        # ("hotel", "Windows 11", "Tailwind", "photoshop", "screenshot", "brainstorming")
+        # are never hijacked to wttr.in.
+        if re.search(
+            r"\b(?:weather|forecast|temperature|raining|snowing|humidity|humid|sunny|cloudy|thunderstorm)\b",
+            query_lower,
+        ) or (
+            re.search(r"\b(?:hot|cold|wind|windy|storm)\b", query_lower)
+            and re.search(r"\b(?:today|tomorrow|outside|tonight|this week|degrees|celsius|fahrenheit|in\s+[a-z])\b", query_lower)
+        ):
             return 'weather'
         
-        # News patterns
-        news_keywords = ['news', 'latest', 'headlines', 'breaking', 'update on', 'happening']
-        if any(kw in query_lower for kw in news_keywords):
+        # News patterns (avoid routing generic tech queries like "latest python version")
+        if re.search(r"\b(?:news|headlines|breaking\s+news|current\s+events)\b", query_lower):
             return 'news'
         
         # Default to general search
