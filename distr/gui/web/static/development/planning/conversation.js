@@ -4516,17 +4516,22 @@ export function createPlanConversation(host, root) {
             toggleAllBtn.textContent = allCollapsed ? 'Expand all' : 'Collapse all';
             toggleAllBtn.setAttribute('aria-pressed', String(allCollapsed));
         };
-        if (boards.length > 1) {
-            const bar = document.createElement('div');
-            bar.className = 'plan-all-boards-bar';
-            bar.innerHTML = '<button type="button" class="header-button plan-all-boards-toggle-all" data-boards-toggle-all aria-pressed="false">Collapse all</button>';
-            toggleAllBtn = bar.querySelector('[data-boards-toggle-all]');
+        panel.querySelector('[data-boards-toggle-all]')?.remove();
+        const toolbar = panel.querySelector('.plan-artifact-picker');
+        if (boards.length > 1 && toolbar) {
+            toggleAllBtn = document.createElement('button');
+            toggleAllBtn.type = 'button';
+            toggleAllBtn.className = 'header-button plan-all-boards-toggle-all';
+            toggleAllBtn.dataset.boardsToggleAll = '';
+            toggleAllBtn.setAttribute('aria-pressed', 'false');
+            toggleAllBtn.textContent = 'Collapse all';
             toggleAllBtn.addEventListener('click', () => {
                 const collapseAll = !sections.every(({ id }) => session.collapsedBoards.has(id));
                 for (const entry of sections) entry.setCollapsed(collapseAll);
                 syncToggleAll();
             });
-            preview.append(bar);
+            toolbar.prepend(toggleAllBtn);
+            cleanups.push(() => toggleAllBtn?.remove());
         }
         for (const board of boards) {
             const section = document.createElement('section');
