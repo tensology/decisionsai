@@ -60,6 +60,8 @@ button.kanban-run-status:focus-visible { box-shadow: 0 0 0 1px var(--studio-acce
 .kanban-priority.medium { background: rgba(245,158,11,.12); color: #fcd34d; }
 .kanban-priority.lowest { color: var(--studio-dim); }
 .kanban-thread-link { color: var(--studio-green); }
+.kanban-storyboard-link { padding: 1px 6px; border: 1px solid color-mix(in srgb, var(--studio-accent) 45%, var(--studio-line)); border-radius: 4px; background: color-mix(in srgb, var(--studio-accent) 12%, transparent); color: var(--studio-accent); font-size: 9px; font-weight: 600; cursor: pointer; }
+.kanban-storyboard-link:hover, .kanban-storyboard-link:focus-visible { background: color-mix(in srgb, var(--studio-accent) 22%, transparent); outline: none; }
 .development-kanban-list { display: grid; width: min(1120px, 100%); gap: 8px; margin: 0 auto; }
 .development-kanban-list-section { overflow: hidden; border: 1px solid var(--studio-line-soft); border-radius: 8px; background: rgba(255,255,255,.018); }
 .development-kanban-list-heading-row { display: flex; align-items: center; gap: 4px; padding-right: 8px; border-bottom: 1px solid var(--studio-line-soft); background: rgba(255,255,255,.025); }

@@ -5,9 +5,9 @@
 // host routes the generative board uses (/generative-run for video, /regenerate-frame for image). When the node has a
 // new take the card moves to Review. Website / sitemap plans keep the existing ticket Kanban; nothing here touches it.
 import { parseWireframe } from '../planning/wireframe.js?v=20261207-stencil-v3';
-import { readSidecar } from '../planning/flow-meta.js?v=20261207-shot-cards3';
-import { isGenerativeContent, readGraph, writeGraph, compilePrompt, NODE_KINDS, outputKey } from '../planning/generative-board.js?v=20261207-shot-cards3';
-import { costText } from '../planning/shot-modal.js?v=20261207-shot-cards3';
+import { readSidecar } from '../planning/flow-meta.js?v=20261214-cutroom3';
+import { isGenerativeContent, readGraph, writeGraph, compilePrompt, NODE_KINDS, outputKey } from '../planning/generative-board.js?v=20261214-cutroom2';
+import { costText } from '../planning/shot-modal.js?v=20261214-cutroom2';
 
 export const PRODUCTION_STAGES = [
     { id: 'concept', label: 'Concept' },

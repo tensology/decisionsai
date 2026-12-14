@@ -1,4 +1,4 @@
-import { createPlanConversation } from './conversation.js?v=20261213-chat-toggle';
+import { createPlanConversation } from './conversation.js?v=20261214-cutroom2';
 import { scanHint, watchPlanScan } from './scan-watch.js?v=20261112-scan-refresh';
 import { createLoadGuard, isAbort } from './load-guard.js?v=20261102-verify';
 
@@ -152,7 +152,12 @@ export function createPlanning(host, root = document.getElementById('plan-root')
             return false;
         }
         const startNewPlan = Boolean(options.startNewPlan);
-        const openOpts = { settingsMode: Boolean(options.settingsMode), board };
+        const openOpts = {
+            settingsMode: Boolean(options.settingsMode),
+            board,
+            storyboardItemId: options.storyboardItemId,
+            timelineOpen: options.timelineOpen,
+        };
         // Reopening a board plan shows the cached plan at once and refreshes it in the
         // background; only the first open waits on the (project-scanning) POST.
         const load = loads.begin();

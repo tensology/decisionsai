@@ -3,7 +3,7 @@
 // talks to a server, so it can be tested with stubs and can never spend by itself.
 import { esc } from './canvas-chrome.js?v=20261103-ifaces3';
 import { moveTab } from './documents.js?v=20261103-ifaces3';
-import { DEFAULT_END_HOLD } from './shot-timeline.js?v=20261212-still-fades';
+import { DEFAULT_END_HOLD } from './shot-timeline.js?v=20261214-cutroom5';
 
 const STEP = 5, DEFAULT_MAX = 300;
 const SHOT_TABS = [['frames', 'Frames'], ['direction', 'Direction'], ['references', 'References'], ['generation', 'Generation']];
@@ -68,7 +68,7 @@ export function openShotModal(ctx) {
     ];
     const backdrop = document.createElement('div');
     backdrop.className = 'plan-shot-modal-backdrop';
-    backdrop.innerHTML = `<form class="plan-shot-modal" role="dialog" aria-modal="true" aria-label="Frame details: ${esc(caption)}" novalidate>
+    backdrop.innerHTML = `<form class="plan-shot-modal" role="dialog" aria-modal="true" aria-label="Shot details: ${esc(caption)}" novalidate>
         <header>
             <div class="plan-shot-modal-head">
                 <h2>${esc(caption)}</h2>
@@ -102,6 +102,7 @@ export function openShotModal(ctx) {
                 <div class="plan-shot-modal-times">
                     ${timeSelect('start_s', 'Start time', timing.start_s)}
                     ${timeSelect('end_s', 'End time', timing.end_s)}
+                    <label>Duration (s)<input type="number" name="duration_s" min="0.001" step="any" required></label>
                 </div>
                 ${ctx.discuss ? '<div><button type="button" class="header-button" data-shot-discuss>Discuss in chat</button></div>' : ''}
             </section>
@@ -256,6 +257,7 @@ export function openShotModal(ctx) {
 
     // End can never be before Start: earlier End options are disabled, and a selected one that became invalid is flagged.
     const startSel = form.elements.start_s, endSel = form.elements.end_s;
+    const durationInput = form.elements.duration_s;
     const holdInput = form.elements.end_hold;
     const syncHold = () => {
         const defaulted = holdInput.value === '';
@@ -271,6 +273,7 @@ export function openShotModal(ctx) {
     holdInput.addEventListener('input', syncHold);
     const syncTimes = () => {
         const start = Number(startSel.value);
+        if (document.activeElement !== durationInput) durationInput.value = String(+Math.max(0, Number(endSel.value) - start).toFixed(3));
         for (const opt of endSel.options) opt.disabled = Number(opt.value) < start - 1e-9;
         const bad = Number(endSel.value) < start - 1e-9;
         endSel.setAttribute('aria-invalid', String(bad));
@@ -282,6 +285,14 @@ export function openShotModal(ctx) {
     };
     startSel.addEventListener('change', syncTimes);
     endSel.addEventListener('change', syncTimes);
+    durationInput.addEventListener('input', () => {
+        if (!durationInput.validity.valid) return;
+        const end = Number(startSel.value) + durationInput.valueAsNumber;
+        const options = timeOptions(max, end);
+        endSel.replaceChildren(...options.map(({ label, value }) =>
+            new Option(label, String(value), false, Math.abs(value - end) < 1e-9)));
+        syncTimes();
+    });
     syncTimes();
 
     const renderRefs = () => {
@@ -292,8 +303,8 @@ export function openShotModal(ctx) {
         }).join('') : '<li class="plan-shot-modal-ref-empty">No assets linked to this shot.</li>';
         const free = pool.filter((a) => !refs.includes(a.id));
         const pick = $('[data-ref-pick]');
-        pick.innerHTML = free.length ? free.map((a) => `<option value="${esc(a.id)}">${esc(a.label)} — ${esc(a.detail)}</option>`).join('')
-            : `<option value="">${pool.length ? 'All assets are linked' : 'No assets in the pool yet (Setup › Assets)'}</option>`;
+        pick.innerHTML = free.length ? free.map((a) => `<option value="${esc(a.id)}">${esc(a.label)} · ${esc(a.detail)}</option>`).join('')
+            : `<option value="">${pool.length ? 'All assets are linked' : 'No assets in the pool yet (Assets tab)'}</option>`;
         pick.disabled = !free.length;
         $('[data-ref-add-btn]').disabled = !free.length;
     };
@@ -355,9 +366,10 @@ export function openShotModal(ctx) {
     const read = () => {
         const caption = form.elements.caption.value.replace(/["\r\n]+/g, ' ').trim();
         const start = Number(startSel.value), end = Number(endSel.value);
-        if (!caption) return { error: 'A frame caption cannot be empty.', field: form.elements.caption };
+        if (!caption) return { error: 'A shot caption cannot be empty.', field: form.elements.caption };
         if (!Number.isFinite(start) || !Number.isFinite(end)) return { error: 'Pick a start and end time.', field: startSel };
         if (end <= start) return { error: 'End time must be after the start time.', field: endSel };
+        if (!durationInput.validity.valid) return { error: 'Enter a positive duration.', field: durationInput };
         if (!holdInput.validity.valid) return { error: 'Enter 0% to 95%, or leave it blank for Auto.', field: holdInput };
         return { values: {
             caption, note: form.elements.note.value.trim(), start_s: start, end_s: end,
@@ -385,7 +397,7 @@ export function openShotModal(ctx) {
         if (got.error) { showFieldError(got.error, got.field); return; }
         setBusy(true);
         try { await ctx.save(got.values); close(); }
-        catch (error) { setBusy(false); showError(error?.message || 'Could not save the frame.'); }
+        catch (error) { setBusy(false); showError(error?.message || 'Could not save the shot.'); }
     });
 
     // Regenerate: first click only shows what it would cost; the second click (Confirm) is the one that spends.
@@ -399,7 +411,7 @@ export function openShotModal(ctx) {
         if (!form.elements.model.value) { showError('Choose a model first.'); return; }
         if (!model) { showError('That model is not in the catalog, so it cannot regenerate. Pick a listed model.'); return; }
         if (model.available === false) { showError(`${model.name} is not configured on this server.`); return; }
-        if (!got.values.note) { showFieldError('Enter a prompt for this frame.', form.elements.note); return; }
+        if (!got.values.note) { showFieldError('Enter a prompt for this shot.', form.elements.note); return; }
         $('[data-confirm-text]').textContent = `Regenerate the ${got.values.target} frame with ${model.name}? Estimated cost: ${costText(model)}.`;
         confirmEl.hidden = false;
         $('[data-confirm-go]').focus();
@@ -427,7 +439,7 @@ export function openShotModal(ctx) {
         } catch (error) {
             setBusy(false);
             showStatus('');
-            showError(error?.message || 'Could not regenerate the frame.');
+            showError(error?.message || 'Could not regenerate the shot.');
         }
     });
     selectTab('frames', true);
