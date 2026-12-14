@@ -131,12 +131,53 @@ def extract_video_thumbnail(mp4_path: Path, out_png: Path, thumb_jpg: Path, at_s
     return True
 
 
+def detect_leading_blank_seconds(mp4_path: Path, *, max_scan_s: float = 1.6, step_s: float = 0.25) -> float:
+    """Detect solid white/black fade-in at the head of an MP4 and return trim-in seconds (0.0 if none)."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not Path(mp4_path).is_file():
+        return 0.0
+    try:
+        from PIL import Image, ImageStat
+    except Exception:
+        return 0.0
+
+    def _is_blank(img_path: Path) -> bool:
+        with Image.open(img_path) as im:
+            stat = ImageStat.Stat(im.convert("L"))
+            mean = float(stat.mean[0])
+            std = float(stat.stddev[0])
+            return std < 6.0 and (mean > 246.0 or mean < 8.0)
+
+    with tempfile.TemporaryDirectory(prefix="decisions_blank_") as tmp:
+        tdir = Path(tmp)
+        f0 = tdir / "f0.png"
+        subprocess.run(
+            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", "0.000", "-i", str(mp4_path), "-frames:v", "1", str(f0)],
+            capture_output=True, text=True, timeout=15,
+        )
+        if not f0.is_file() or not _is_blank(f0):
+            return 0.0
+        t = round(step_s, 3)
+        while t <= max_scan_s + 1e-6:
+            fp = tdir / f"f_{t:.3f}.png"
+            subprocess.run(
+                [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{t:.3f}", "-i", str(mp4_path), "-frames:v", "1", str(fp)],
+                capture_output=True, text=True, timeout=15,
+            )
+            if fp.is_file() and not _is_blank(fp):
+                return round(t, 2)
+            t = round(t + step_s, 3)
+    return 0.0
+
+
 def scaffold_hyperframe_composition(
     dest_dir: Path,
     *,
     title: str,
     subtitle: str = "",
+    badge: str = "HyperFrame",
     accent_color: str = "#f97316",
+    font_family: str = "Quicksand, Inter, system-ui, sans-serif",
     bg_color: str = "transparent",
     duration_s: float = 4.0,
 ) -> dict[str, Any]:
@@ -146,6 +187,8 @@ def scaffold_hyperframe_composition(
     dur = round(max(0.5, min(60.0, float(duration_s or 4.0))), 2)
     safe_title = html.escape(str(title or "Chapter title").strip()[:90])
     safe_subtitle = html.escape(str(subtitle or "").strip()[:140])
+    safe_badge = html.escape(str(badge or "HyperFrame").strip()[:48])
+    safe_font = html.escape(str(font_family or "Quicksand, Inter, system-ui, sans-serif").strip()[:120])
     safe_accent = str(accent_color or "#f97316").strip()
     if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", safe_accent):
         safe_accent = "#f97316"
@@ -160,7 +203,7 @@ def scaffold_hyperframe_composition(
   <title>{safe_title}</title>
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-    html, body {{ width: 100%; height: 100%; overflow: hidden; background: {safe_bg}; color-scheme: dark light; font-family: Quicksand, Inter, system-ui, sans-serif; }}
+    html, body {{ width: 100%; height: 100%; overflow: hidden; background: {safe_bg}; color-scheme: dark light; font-family: {safe_font}; }}
     #root {{
       position: relative; width: 100%; height: 100%;
       display: flex; align-items: flex-end; justify-content: flex-start;
@@ -190,7 +233,7 @@ def scaffold_hyperframe_composition(
   <div id="root">
     <div id="chapter-card" class="clip" data-start="0" data-duration="{dur:.2f}">
       <div class="hf-card" id="hf-card-inner">
-        <div class="hf-badge">HyperFrame</div>
+        <div class="hf-badge">{safe_badge}</div>
         <div class="hf-title" data-var-text="title">{safe_title}</div>
         {f'<div class="hf-sub" data-var-text="subtitle">{safe_subtitle}</div>' if safe_subtitle else ''}
         <div class="hf-bar"><div class="hf-bar-fill" id="hf-bar-fill"></div></div>
@@ -234,6 +277,21 @@ def scaffold_hyperframe_composition(
 """
     index_path = dest / "index.html"
     atomic_write(index_path, doc)
+    atomic_write(
+        dest / "hf_meta.json",
+        json.dumps(
+            {
+                "slug": dest.name,
+                "title": str(title or dest.name),
+                "subtitle": str(subtitle or ""),
+                "badge": str(badge or "HyperFrame"),
+                "accent_color": safe_accent,
+                "font_family": str(font_family or "Quicksand, Inter, system-ui, sans-serif"),
+                "duration_s": dur,
+            },
+            indent=2,
+        ) + "\n",
+    )
     return {
         "slug": dest.name,
         "name": str(title or dest.name),
@@ -389,10 +447,33 @@ def import_tutorial_project(
         duration_s=4.0,
     )
 
-    # 3. Setup plan-setup.json & film-bible.md
+    # 3. Setup plan-setup.json (with reusable brand_kit) & film-bible.md
+    default_kit = {
+        "accent_color": accent_color,
+        "font_family": "Quicksand, Inter, system-ui, sans-serif",
+        "music_volume": 0.08,
+        "intro_duration_s": 4.0,
+        "music_bed": music_bed_name or "",
+    }
     setup_path = plan_dir / "plan-setup.json"
     if not setup_path.is_file():
-        atomic_write(setup_path, json.dumps({"plan_type": "video", "notes": description, "assets": {}}, indent=2) + "\n")
+        atomic_write(setup_path, json.dumps({"plan_type": "video", "notes": description, "assets": {}, "brand_kit": default_kit}, indent=2) + "\n")
+    else:
+        try:
+            cur_setup = json.loads(setup_path.read_text(encoding="utf-8"))
+        except Exception:
+            cur_setup = {"plan_type": "video", "notes": description, "assets": {}}
+        if "brand_kit" not in cur_setup:
+            cur_setup["brand_kit"] = default_kit
+            atomic_write(setup_path, json.dumps(cur_setup, indent=2) + "\n")
+    try:
+        brand_kit = json.loads(setup_path.read_text(encoding="utf-8")).get("brand_kit") or default_kit
+    except Exception:
+        brand_kit = default_kit
+    intro_dur_s = float(brand_kit.get("intro_duration_s") or 4.0)
+    kit_accent = str(brand_kit.get("accent_color") or accent_color)
+    kit_font = str(brand_kit.get("font_family") or "Quicksand, Inter, system-ui, sans-serif")
+    kit_music_vol = float(brand_kit.get("music_volume") if brand_kit.get("music_volume") is not None else 0.08)
     bible_path = plan_dir / "film-bible.md"
     if not bible_path.is_file():
         atomic_write(
@@ -477,18 +558,31 @@ def import_tutorial_project(
             workspace.root_path = str(plan_dir)
 
         cumulative_s = 0.0
+        total_chapters = len(chapters_src)
         for seq_idx, (ch_num, stem, mp4_path) in enumerate(chapters_src, start=1):
             pretty = _pretty_chapter_title(stem)
             vinfo = probe_video_info(mp4_path)
-            dur = round(float(vinfo["duration_s"]), 2)
+            raw_dur = float(vinfo["duration_s"])
+            source_start = detect_leading_blank_seconds(mp4_path)
+            dur = round(max(0.5, raw_dur - source_start), 2)
             vtt_path = captions_out / f"{stem}.vtt"
             cues = parse_vtt_cues(vtt_path) if vtt_path.is_file() else []
 
-            # Poster frame for storyboard card & Cutroom strip
+            # Poster frame for storyboard card & Cutroom strip (past any leading blank frames)
             shot_key = f"shot_ch_{seq_idx:02d}"
             poster_png = plan_dir / f"{shot_key}.png"
-            if not poster_png.is_file():
-                extract_video_thumbnail(mp4_path, poster_png, plan_dir / f"{shot_key}.thumb.jpg", at_s=min(2.0, dur * 0.25))
+            extract_video_thumbnail(mp4_path, poster_png, plan_dir / f"{shot_key}.thumb.jpg", at_s=round(source_start + min(2.0, dur * 0.25), 2))
+
+            ch_hf_slug = f"ch-{seq_idx:02d}-{_slug(pretty, f'chapter-{seq_idx}')}"
+            scaffold_hyperframe_composition(
+                media_dir / "hyperframes" / ch_hf_slug,
+                title=pretty,
+                subtitle=project_name,
+                badge=f"Chapter {seq_idx:02d} of {total_chapters}",
+                accent_color=kit_accent,
+                font_family=kit_font,
+                duration_s=min(intro_dur_s, dur),
+            )
 
             board_title = f"{seq_idx:02d} - {pretty}"
             ticket_key = f"tutorial:{workspace.id}:ch-{seq_idx:02d}"
@@ -535,7 +629,7 @@ def import_tutorial_project(
                     markers.append({
                         "id": f"ch{seq_idx}-m{m_idx}",
                         "type": "marker",
-                        "time": round(float(cue["start_s"]), 2),
+                        "time": round(max(0.0, float(cue["start_s"]) - source_start), 2),
                         "title": snippet,
                         "color": "cyan" if m_idx == 0 else "amber",
                     })
@@ -551,21 +645,21 @@ def import_tutorial_project(
                     "duration": dur,
                     "lane": "captions",
                 })
-            if seq_idx == 1:
-                layers.append({
-                    "id": f"hf-ch{seq_idx:02d}",
-                    "kind": "hyperframe",
-                    "name": "Chapter Intro Card",
-                    "slug": "chapter-intro",
-                    "start": 0.4,
-                    "duration": min(4.0, dur),
-                    "x": 4,
-                    "y": 6,
-                    "w": 92,
-                    "h": 88,
-                    "opacity": 1.0,
-                    "lane": "hyperframe",
-                })
+            layers.append({
+                "id": f"hf-ch{seq_idx:02d}",
+                "kind": "hyperframe",
+                "name": f"Chapter {seq_idx:02d} Intro",
+                "slug": ch_hf_slug,
+                "composition_slug": ch_hf_slug,
+                "start": 0.4,
+                "duration": round(min(intro_dur_s, max(0.5, dur - 0.4)), 2),
+                "x": 4,
+                "y": 6,
+                "w": 92,
+                "h": 88,
+                "opacity": 1.0,
+                "lane": "hyperframe",
+            })
             if music_file is not None:
                 src_offset = round(cumulative_s % max(1.0, music_dur), 2) if music_dur > 0 else 0.0
                 layers.append({
@@ -576,7 +670,7 @@ def import_tutorial_project(
                     "start": 0.0,
                     "source_start": src_offset,
                     "duration": dur,
-                    "volume": 0.08,
+                    "volume": kit_music_vol,
                     "fade_in": 0.35,
                     "fade_out": 0.35,
                     "muted": False,
@@ -590,7 +684,7 @@ def import_tutorial_project(
                         "end_s": dur,
                         "order": 0,
                         "media_path": f"videos/{mp4_path.name}",
-                        "source_start": 0.0,
+                        "source_start": source_start,
                         "muted": False,
                         "volume": 1.0,
                         "note": " ".join(c["text"] for c in cues[:3])[:400] or pretty,
@@ -681,3 +775,111 @@ def import_tutorial_project(
             "chapters": created_boards,
             "total_duration_s": round(cumulative_s, 2),
         }
+
+
+def apply_brand_kit(project_dir: Path, workspace_id: int | None, brand_kit: dict[str, Any]) -> dict[str, Any]:
+    """Persist brand_kit in .planning/plan-setup.json and apply it to chapter HyperFrames and music volume."""
+    pdir = Path(project_dir)
+    plan_dir = pdir / ".planning"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    setup_path = plan_dir / "plan-setup.json"
+    try:
+        setup = json.loads(setup_path.read_text(encoding="utf-8")) if setup_path.is_file() else {}
+    except Exception:
+        setup = {}
+    if not isinstance(setup, dict):
+        setup = {}
+
+    cur = setup.get("brand_kit") if isinstance(setup.get("brand_kit"), dict) else {}
+    kit_accent = str(brand_kit.get("accent_color") or cur.get("accent_color") or "#f97316").strip()
+    if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", kit_accent):
+        kit_accent = "#f97316"
+    kit_font = str(brand_kit.get("font_family") or cur.get("font_family") or "Quicksand, Inter, system-ui, sans-serif").strip()[:120]
+    try:
+        kit_intro = max(0.5, min(30.0, float(brand_kit.get("intro_duration_s") if brand_kit.get("intro_duration_s") is not None else cur.get("intro_duration_s") or 4.0)))
+    except (TypeError, ValueError):
+        kit_intro = 4.0
+    try:
+        kit_music_vol = max(0.0, min(2.0, float(brand_kit.get("music_volume") if brand_kit.get("music_volume") is not None else (cur.get("music_volume") if cur.get("music_volume") is not None else 0.08))))
+    except (TypeError, ValueError):
+        kit_music_vol = 0.08
+
+    merged_kit = {
+        **cur,
+        "accent_color": kit_accent,
+        "font_family": kit_font,
+        "intro_duration_s": round(kit_intro, 2),
+        "music_volume": round(kit_music_vol, 3),
+    }
+    setup["brand_kit"] = merged_kit
+    atomic_write(setup_path, json.dumps(setup, indent=2) + "\n")
+
+    updated_hf = 0
+    hf_root = pdir / "media" / "hyperframes"
+    if hf_root.is_dir():
+        for sub in sorted(hf_root.iterdir()):
+            if not sub.is_dir() or sub.name.startswith("."):
+                continue
+            meta_p = sub / "hf_meta.json"
+            if meta_p.is_file():
+                try:
+                    m = json.loads(meta_p.read_text(encoding="utf-8"))
+                except Exception:
+                    m = {}
+            else:
+                m = {"title": sub.name}
+            scaffold_hyperframe_composition(
+                sub,
+                title=str(m.get("title") or sub.name),
+                subtitle=str(m.get("subtitle") or ""),
+                badge=str(m.get("badge") or "HyperFrame"),
+                accent_color=kit_accent,
+                font_family=kit_font,
+                duration_s=kit_intro,
+            )
+            updated_hf += 1
+
+    updated_boards = 0
+    if workspace_id is not None:
+        with get_session() as db:
+            ws = db.get(PlanWorkspace, int(workspace_id))
+            if ws is not None:
+                items = (
+                    db.query(PlanItem)
+                    .filter(PlanItem.workspace_id == ws.id, PlanItem.item_type == "wireframe")
+                    .all()
+                )
+                for item in items:
+                    fpath = Path(item.file_path) if item.file_path else None
+                    if not fpath or not fpath.is_file():
+                        continue
+                    text = fpath.read_text(encoding="utf-8", errors="replace")
+                    lines = text.splitlines()
+                    changed = False
+                    for idx, ln in enumerate(lines):
+                        if ln.startswith("# decisions-board-layers: "):
+                            try:
+                                layer_list = json.loads(ln[len("# decisions-board-layers: "):])
+                            except Exception:
+                                continue
+                            if isinstance(layer_list, list):
+                                for ly in layer_list:
+                                    if isinstance(ly, dict) and ly.get("kind") == "audio" and (str(ly.get("lane") or "").lower() == "music" or str(ly.get("id") or "").startswith("mus-")):
+                                        ly["volume"] = round(kit_music_vol, 3)
+                                    if isinstance(ly, dict) and ly.get("kind") == "hyperframe" and str(ly.get("id") or "").startswith("hf-ch"):
+                                        ly["duration"] = round(kit_intro, 2)
+                                lines[idx] = "# decisions-board-layers: " + json.dumps(layer_list)
+                                changed = True
+                    if changed:
+                        new_content = "\n".join(lines) + "\n"
+                        chash = write_item_file(ws, item, new_content)
+                        item.content_hash = chash
+                        updated_boards += 1
+                db.commit()
+
+    return {
+        "ok": True,
+        "brand_kit": merged_kit,
+        "updated_hyperframes": updated_hf,
+        "updated_storyboards": updated_boards,
+    }

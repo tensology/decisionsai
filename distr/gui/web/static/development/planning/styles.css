@@ -3815,15 +3815,21 @@ button.plan-doc-add:hover { color: var(--studio-text); }
 .shot-tl-vtt-caption[hidden] { display: none; }
 
 .shot-tl-timeline-wrap { display: flex; align-items: stretch; width: fit-content; min-width: 100%; }
-.shot-tl-track-labels { position: sticky; left: 0; z-index: 9; flex: 0 0 76px; width: 76px; padding-bottom: 44px; border-right: 1px solid var(--studio-line); background: var(--studio-raised); box-sizing: border-box; }
-.shot-tl-track-labels .shot-tl-lbl { display: flex; align-items: center; padding: 0 8px; box-sizing: border-box; font-size: 10px; font-weight: 600; color: var(--studio-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 5px; }
+.shot-tl-track-labels { position: sticky; left: 0; z-index: 9; flex: 0 0 96px; width: 96px; padding-bottom: 44px; border-right: 1px solid var(--studio-line); background: var(--studio-raised); box-sizing: border-box; }
+.shot-tl-track-labels .shot-tl-lbl { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 0 6px; box-sizing: border-box; font-size: 10px; font-weight: 600; color: var(--studio-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 5px; }
+.shot-tl-lbl-text { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.shot-tl-lbl-btns { display: inline-flex; flex: 0 0 auto; gap: 2px; }
+.shot-tl-lbl-btn { width: 17px; height: 16px; padding: 0; border: 1px solid var(--studio-line); border-radius: 3px; background: var(--studio-bg); color: var(--studio-dim); font-size: 9px; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.shot-tl-lbl-btn:hover { color: var(--studio-text); border-color: var(--studio-accent); }
+.shot-tl-lbl-btn.is-on { background: color-mix(in srgb, #ef4444 26%, var(--studio-bg)); border-color: #ef4444; color: #fca5a5; }
+.shot-tl-lbl-btn.is-solo { background: color-mix(in srgb, #f59e0b 28%, var(--studio-bg)); border-color: #f59e0b; color: #fde68a; }
 .shot-tl-track-labels .shot-tl-lbl.is-ruler { height: 24px; margin-top: 0; border-bottom: 1px solid var(--studio-line); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--studio-dim); }
 .shot-tl-track-labels .shot-tl-lbl.is-scenes { height: 22px; margin-top: 4px; }
 .shot-tl-track-labels .shot-tl-lbl.is-frames { height: 54px; }
 .shot-tl-track-labels .shot-tl-lbl.is-captions { height: 24px; }
 .shot-tl-track-labels .shot-tl-lbl.is-overlay { height: 26px; }
 .shot-tl-track-labels .shot-tl-lbl.is-audio { height: 26px; }
-.shot-tl-timeline-wrap .shot-tl-track { flex: 0 0 auto; min-width: calc(100% - 76px); }
+.shot-tl-timeline-wrap .shot-tl-track { flex: 0 0 auto; min-width: calc(100% - 96px); }
 .shot-tl-frames .shot-tl-lane-badge { margin-top: 4px; }
 .shot-tl-overlay-row,
 .shot-tl-audio { min-height: 26px; }
@@ -3867,6 +3873,28 @@ button.plan-doc-add:hover { color: var(--studio-text); }
 .plan-layer-hf-create { display: grid; gap: 8px; margin-top: 8px; }
 .plan-layer-foot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--studio-line-soft); }
 .plan-layer-spacer { flex: 1; }
+.shot-tl-waveform { position: absolute; inset: 1px 4px; width: calc(100% - 8px); height: calc(100% - 2px); opacity: .38; fill: currentColor; pointer-events: none; z-index: 0; }
+.shot-tl-gen-audio-clip .shot-tl-layer-label { position: relative; z-index: 1; }
+.shot-tl-stage-guide-x { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, #38bdf8 85%, transparent); pointer-events: none; z-index: 6; transform: translateX(-.5px); }
+.shot-tl-stage-guide-y { position: absolute; left: 0; right: 0; height: 1px; background: color-mix(in srgb, #38bdf8 85%, transparent); pointer-events: none; z-index: 6; transform: translateY(-.5px); }
+.shot-tl-stage-guide-x[hidden], .shot-tl-stage-guide-y[hidden] { display: none; }
+.shot-tl-stage-resize { display: none; position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--studio-bg, #0b1020); border: 2px solid var(--studio-accent); box-sizing: border-box; z-index: 4; }
+.shot-tl-stage-overlay.is-selected .shot-tl-stage-resize { display: block; }
+.shot-tl-stage-resize.is-nw { top: -5px; left: -5px; cursor: nwse-resize; }
+.shot-tl-stage-resize.is-ne { top: -5px; right: -5px; cursor: nesw-resize; }
+.shot-tl-stage-resize.is-sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+.shot-tl-stage-resize.is-se { bottom: -5px; right: -5px; cursor: nwse-resize; }
+.shot-tl-export-pill { position: absolute; top: 10px; right: 12px; z-index: 15; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--studio-line); background: color-mix(in srgb, var(--studio-raised) 94%, transparent); box-shadow: 0 8px 24px rgba(0, 0, 0, .4); font-size: 11px; color: var(--studio-text); max-width: min(440px, 92%); }
+.shot-tl-export-bar { position: relative; width: 84px; height: 6px; border-radius: 999px; background: var(--studio-bg); border: 1px solid var(--studio-line-soft); overflow: hidden; }
+.shot-tl-export-bar > span { display: block; height: 100%; background: var(--studio-accent); transition: width .25s ease; }
+.plan-cutroom-ticket-lane { max-width: 148px; min-width: 104px; height: 32px; font-size: 12px; }
+.plan-ai-suggest-list { display: grid; gap: 8px; }
+.plan-ai-suggest-item { display: flex !important; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--studio-line); border-radius: 8px; background: var(--studio-bg); cursor: pointer; }
+.plan-ai-suggest-item input[type="checkbox"] { width: auto !important; margin-top: 2px; flex: 0 0 auto; }
+.plan-qa-results { display: grid; gap: 10px; }
+.plan-qa-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.plan-qa-issue-list, .plan-qa-chapter-list { display: grid; gap: 6px; }
+.plan-qa-seg-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--studio-line-soft); border-radius: 6px; background: var(--studio-bg); font-size: 12px; }
 @media (max-width: 600px) {
     .plan-layer-grid-3, .plan-layer-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -19,7 +19,8 @@ import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=2026111
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta, updateFramesMeta } from './flow-meta.js?v=20261214-cutroom3';
 import { buildIfaceModel, focusIfaceJourney, layoutIface, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261213-affine-p2';
-import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261214-cutroom5';
+import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261214-p4';
+import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer } from './layer-editor.js?v=20261214-p4';
 import { openFinalRender } from './final-render.js?v=20261213-previz3d';
 import { openBlenderPreviz } from './blender-previz.js?v=20261213-previz3d';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
@@ -3300,7 +3301,7 @@ export function createPlanConversation(host, root) {
         preview.append(section);
         return editor;
     }
-    async function applyPageSource(session, item, text, beforeRender) {
+    async function applyPageSource(session, item, text, beforeRender, { render = true } = {}) {
         if (item.content_format === 'wire') {
             let errors = [];
             try { errors = (parseWireframe(text).diagnostics || []).filter((d) => d.severity === 'error'); }
@@ -3320,7 +3321,7 @@ export function createPlanConversation(host, root) {
         Object.assign(item, updated);
         recordIfaceEdit(session, item, before);
         beforeRender?.();
-        renderArtifacts(session);
+        if (render) renderArtifacts(session);
         host.toast?.(updated?.file_sync_error ? 'Applied. The file sync is pending and will retry.' : 'Applied');
     }
 
@@ -6099,7 +6100,7 @@ export function createPlanConversation(host, root) {
                     if (key) nodes[key] = { ...(nodes[key] || {}), start_s: ed.start_s, end_s: ed.end_s };
                 }
                 const finalContent = writeSidecar(lines.join('\n'), 'wire', nodes);
-                await applyPageSource(session, item, finalContent);
+                await applyPageSource(session, item, finalContent, null, { render: false });
             }
         };
 
@@ -6162,7 +6163,7 @@ export function createPlanConversation(host, root) {
                 const nextList = grouped.get(String(board.id)) || [];
                 const prevList = readBoardMarkers(board.content || '');
                 if (JSON.stringify(nextList) === JSON.stringify(prevList)) continue;
-                await applyPageSource(session, board, setBoardMarkers(board.content || '', nextList));
+                await applyPageSource(session, board, setBoardMarkers(board.content || '', nextList), null, { render: false });
             }
         };
 
@@ -6182,7 +6183,7 @@ export function createPlanConversation(host, root) {
                 const nextList = grouped.get(String(board.id)) || [];
                 const prevList = readBoardLayers(board.content || '');
                 if (JSON.stringify(nextList) === JSON.stringify(prevList)) continue;
-                await applyPageSource(session, board, setBoardLayers(board.content || '', nextList));
+                await applyPageSource(session, board, setBoardLayers(board.content || '', nextList), null, { render: false });
             }
         };
 
@@ -6237,24 +6238,95 @@ export function createPlanConversation(host, root) {
             return created;
         };
 
+        let exportTimer = null;
+        let exportPill = null;
+        let ticketLaneSelect = null;
+        const clearExportUi = () => {
+            if (exportTimer) { clearTimeout(exportTimer); exportTimer = null; }
+            exportPill?.remove();
+            exportPill = null;
+        };
+        const renderExportPill = ({ jobId = '', percent = 0, message = 'Preparing...', status = 'running', downloadUrl = '', filename = 'storyboard.mp4' }) => {
+            if (!alive) return;
+            if (!exportPill) {
+                exportPill = document.createElement('div');
+                exportPill.className = 'shot-tl-export-pill';
+                exportPill.setAttribute('role', 'status');
+                preview.append(exportPill);
+            }
+            const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+            if ((status === 'completed' || status === 'done') && downloadUrl) {
+                exportPill.innerHTML = `<span class="shot-tl-export-msg">Exported ${esc(filename)}</span><a class="header-button primary" href="${esc(downloadUrl)}" download="${esc(filename)}">Download MP4</a><button type="button" class="header-button" data-exp-close>Close</button>`;
+                exportPill.querySelector('[data-exp-close]')?.addEventListener('click', clearExportUi);
+                return;
+            }
+            if (status === 'failed' || status === 'error' || status === 'cancelled') {
+                exportPill.innerHTML = `<span class="shot-tl-export-msg">${esc(message || (status === 'cancelled' ? 'Export cancelled.' : 'Export failed.'))}</span><button type="button" class="header-button" data-exp-close>Close</button>`;
+                exportPill.querySelector('[data-exp-close]')?.addEventListener('click', clearExportUi);
+                return;
+            }
+            exportPill.innerHTML = `<span class="shot-tl-export-msg">Exporting MP4 (${pct}%): ${esc(message || 'Rendering...')}</span><span class="shot-tl-export-bar"><span style="width:${pct}%"></span></span>${jobId ? '<button type="button" class="header-button" data-exp-cancel>Cancel</button>' : ''}`;
+            exportPill.querySelector('[data-exp-cancel]')?.addEventListener('click', async (ev) => {
+                ev.currentTarget.disabled = true;
+                try {
+                    const cRes = await api(path(session, `/export-mp4/jobs/${encodeURIComponent(jobId)}/cancel`), { method: 'POST' });
+                    if (exportTimer) { clearTimeout(exportTimer); exportTimer = null; }
+                    renderExportPill({ jobId, status: cRes?.status || 'cancelled', message: cRes?.message || 'Cancelled export.' });
+                } catch (err) {
+                    host.toast?.(err?.message || 'Could not cancel export.', 'error');
+                }
+            });
+        };
+
         const exportTimelineMp4 = async (payload) => {
+            clearExportUi();
+            renderExportPill({ percent: 2, message: 'Queueing MP4 export...', status: 'running' });
             try {
-                host.toast?.('Exporting MP4...', 'info');
-                const res = await api(path(session, '/export-mp4'), {
+                const startRes = await api(path(session, '/export-mp4/jobs'), {
                     method: 'POST',
                     body: { board_id: primaryBoard?.id || null, board_name: primaryBoard?.title || session.board?.name || 'storyboard', ...payload },
                 });
-                const dlUrl = res?.download_url || res?.url;
-                if (dlUrl) {
-                    const a = document.createElement('a');
-                    a.href = dlUrl;
-                    a.download = res.filename || res.name || 'storyboard.mp4';
-                    document.body.append(a);
-                    a.click();
-                    a.remove();
-                    host.toast?.(`Exported ${res.filename || res.name || 'MP4'}.`, 'success');
-                }
+                const jobId = startRes?.job_id;
+                if (!jobId) throw new Error('Server did not return an export job ID.');
+                renderExportPill({ jobId, percent: startRes.percent ?? 5, message: startRes.message || 'Starting...', status: startRes.status || 'running' });
+                const poll = async () => {
+                    if (!alive) return;
+                    try {
+                        const job = await api(path(session, `/export-mp4/jobs/${encodeURIComponent(jobId)}`));
+                        if (!alive) return;
+                        if (job?.status === 'completed' || job?.status === 'done') {
+                            exportTimer = null;
+                            const dlUrl = job.download_url || '';
+                            const fname = job.filename || 'storyboard.mp4';
+                            renderExportPill({ jobId, percent: 100, status: 'completed', downloadUrl: dlUrl, filename: fname });
+                            if (dlUrl) {
+                                const a = document.createElement('a');
+                                a.href = dlUrl;
+                                a.download = fname;
+                                document.body.append(a);
+                                a.click();
+                                a.remove();
+                            }
+                            host.toast?.(`Exported ${fname}.`, 'success');
+                            return;
+                        }
+                        if (job?.status === 'failed' || job?.status === 'error' || job?.status === 'cancelled') {
+                            exportTimer = null;
+                            renderExportPill({ jobId, status: job.status, message: job.error || job.message });
+                            if (job.status === 'failed' || job.status === 'error') host.toast?.(job.error || 'Could not export MP4.', 'error');
+                            return;
+                        }
+                        renderExportPill({ jobId, percent: job?.percent ?? 10, message: job?.message || 'Encoding...', status: 'running' });
+                        exportTimer = setTimeout(poll, 800);
+                    } catch (err) {
+                        if (!alive) return;
+                        exportTimer = null;
+                        renderExportPill({ jobId, status: 'error', message: err?.message || 'Lost export job status.' });
+                    }
+                };
+                exportTimer = setTimeout(poll, 800);
             } catch (err) {
+                renderExportPill({ status: 'error', message: err?.message || 'Could not export MP4.' });
                 host.toast?.(err?.message || 'Could not export MP4.', 'error');
             }
         };
@@ -6270,9 +6342,74 @@ export function createPlanConversation(host, root) {
             scenes,
             audio,
             resolveMediaUrl,
+            resolveWaveformUrl: (relPath) => `/api${path(session, `/media-waveform?path=${encodeURIComponent(relPath)}`)}`,
             onUploadMedia: uploadProjectMedia,
             onCreateHyperframe: createHyperframeComp,
             onExportMp4: exportTimelineMp4,
+            onAiSuggestLayers: ({ addLayers }) => openAiLayerSuggestDrawer({
+                opener: document.activeElement,
+                onGenerate: ({ instruction }) => {
+                    const capLayer = layers.find((l) => l.kind === 'captions' && l.media_path);
+                    return api(path(session, '/ai-suggest-layers'), {
+                        method: 'POST',
+                        body: {
+                            vtt_path: capLayer?.media_path || '',
+                            instruction,
+                            duration_s: tl.total,
+                            accent_color: session.planSetup?.brand_kit?.accent_color || '#f97316',
+                            use_ai: false,
+                        },
+                    });
+                },
+                onApplyLayers: async (picked) => {
+                    addLayers(picked);
+                    host.toast?.(`Added ${picked.length} AI-suggested layer(s).`, 'success');
+                },
+            }),
+            onContinuityQa: () => openContinuityQaDrawer({
+                opener: document.activeElement,
+                onRunQa: ({ use_ai }) => {
+                    const qaChapters = shotBoardsList.map((b) => {
+                        const bClips = tl.clips.filter((c) => String(c.board) === String(b.id));
+                        const firstClip = bClips[0];
+                        const bLayers = readBoardLayers(b.content || '');
+                        const cap = bLayers.find((l) => l.kind === 'captions' && l.media_path);
+                        return {
+                            board_id: b.id,
+                            title: b.title,
+                            media_path: firstClip?.media_path || '',
+                            source_start: Number(firstClip?.source_start || 0),
+                            duration_s: bClips.reduce((acc, c) => acc + (Number(c.duration) || 0), 0) || readBoardDuration(b.content || '') || 0,
+                            vtt_path: cap?.media_path || '',
+                        };
+                    }).filter((c) => c.media_path);
+                    return api(path(session, '/continuity-qa'), { method: 'POST', body: { chapters: qaChapters, use_ai } });
+                },
+                onJumpTime: (t) => tl.seekTo(t),
+            }),
+            onBrandKit: async () => {
+                let initialKit = session.planSetup?.brand_kit || {};
+                try {
+                    const r = await api(path(session, '/brand-kit'));
+                    if (r?.brand_kit) initialKit = r.brand_kit;
+                } catch {}
+                if (!alive) return;
+                openBrandKitDrawer({
+                    opener: document.activeElement,
+                    initialKit,
+                    onSave: async (kit) => {
+                        const r = await api(path(session, '/brand-kit'), { method: 'PUT', body: kit });
+                        if (session.planSetup) session.planSetup.brand_kit = r?.brand_kit || kit;
+                        host.toast?.('Saved Brand Kit defaults.', 'success');
+                    },
+                    onApplyAll: async (kit) => {
+                        const r = await api(path(session, '/brand-kit/apply-all'), { method: 'POST', body: kit });
+                        if (session.planSetup) session.planSetup.brand_kit = r?.brand_kit || kit;
+                        host.toast?.(`Applied Brand Kit across ${r?.updated_hyperframes ?? 0} HyperFrames and ${r?.updated_boards ?? 0} storyboards.`, 'success');
+                        await load(session);
+                    },
+                });
+            },
             onUpdateClips: (edits) => { saveBatchTimings(edits).catch((e) => host.toast?.(e?.message || 'Could not save timing.', 'error')); },
             onSplitClip: (clip, splitLocal) => { splitClip(clip, splitLocal).catch((e) => host.toast?.(e?.message || 'Could not split shot.', 'error')); },
             onReorderClips: (bId, keys) => { reorderClips(bId, keys).catch((e) => host.toast?.(e?.message || 'Could not reorder shots.', 'error')); },
@@ -6308,7 +6445,47 @@ export function createPlanConversation(host, root) {
         if (heldIndex >= 0) setStudioContext(session, 'timeline_clip', timelineClipFields(tl.clips[heldIndex], heldIndex), () => tl.el.isConnected, { restore: true });
         queueMicrotask(() => paintStudioContext(session));
         let alive = true;
-        session.previewCleanup = () => { alive = false; previzButton.remove(); renderButton.remove(); tl.destroy(); preview.classList.remove('plan-timeline-host'); };
+        session.previewCleanup = () => {
+            alive = false;
+            clearExportUi();
+            ticketLaneSelect?.remove();
+            ticketLaneSelect = null;
+            previzButton.remove();
+            renderButton.remove();
+            tl.destroy();
+            preview.classList.remove('plan-timeline-host');
+        };
+        if (shotBoardsList.length === 1 && primaryBoard) {
+            api(path(session, '/storyboard-tickets')).then((tRes) => {
+                if (!alive) return;
+                const lanes = Array.isArray(tRes?.lanes) ? tRes.lanes : [];
+                const targetUrl = `#plan-storyboard:${session.id}:${primaryBoard.id}`;
+                const matched = (tRes?.items || []).find((it) => it.source_url === targetUrl || Number(it.source_external_id) === Number(primaryBoard.id));
+                const navLeft = root.querySelector('.plan-cutroom-nav-left');
+                if (!matched || !lanes.length || !navLeft) return;
+                ticketLaneSelect = document.createElement('select');
+                ticketLaneSelect.className = 'plan-cutroom-ticket-lane';
+                ticketLaneSelect.setAttribute('aria-label', 'Ticket status');
+                ticketLaneSelect.title = matched.title ? `Kanban status: ${matched.title}` : 'Kanban ticket status';
+                ticketLaneSelect.innerHTML = lanes.map((ln) => `<option value="${ln.id}"${Number(ln.id) === Number(matched.lane_id) ? ' selected' : ''}>${esc(ln.name)}</option>`).join('');
+                ticketLaneSelect.addEventListener('change', async () => {
+                    const nextLane = Number(ticketLaneSelect.value);
+                    ticketLaneSelect.disabled = true;
+                    try {
+                        const moved = await api(path(session, `/storyboards/${primaryBoard.id}/ticket-lane`), {
+                            method: 'PUT',
+                            body: { lane_id: nextLane },
+                        });
+                        host.toast?.(`Moved ticket to ${moved?.lane_name || 'selected lane'}.`, 'success');
+                    } catch (err) {
+                        host.toast?.(err?.message || 'Could not update ticket status.', 'error');
+                    } finally {
+                        if (ticketLaneSelect) ticketLaneSelect.disabled = false;
+                    }
+                });
+                navLeft.append(ticketLaneSelect);
+            }).catch(() => {});
+        }
         const previzEndpoint = primaryBoard ? path(session, `/blender-previz/${primaryBoard.id}`) : '';
         const previzMediaUrl = (ver, kind = 'video', tag = '') => (
             `/api${previzEndpoint}/${encodeURIComponent(ver)}/media/${kind}${tag ? `?t=${encodeURIComponent(tag)}` : ''}`
