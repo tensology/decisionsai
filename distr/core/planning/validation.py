@@ -1,5 +1,6 @@
 """Bounded validation through the canonical browser wireframe implementation."""
 import json
+import math
 import re
 from pathlib import Path
 import shutil
@@ -118,6 +119,8 @@ FLOW_SIDECAR_PREFIX = {"wire": "# decisions-flow:", "mermaid": "%% decisions-flo
 FLOW_SHAPES = ("page", "rectangle", "square", "circle", "oval", "diamond")
 FLOW_SIDECAR_MAX_BYTES = 16 * 1024
 FLOW_NODE_LIMIT = 500
+FLOW_FRAME_LIMIT = 50
+FLOW_FRAME_COLORS = ("slate", "orange", "blue", "green", "violet", "amber")
 FLOW_NOTE_LIMIT = 2000   # same cap as flow-meta.js NOTE_LIMIT (shot prompts are long)
 FLOW_LINK_LABEL_LIMIT = 120
 SHOT_FRAME_FIELDS = ("start_frame", "mid_frame", "end_frame")
@@ -164,10 +167,44 @@ def validate_flow_sidecar(content, content_format, *, asset_ids=None):
     if not isinstance(data, dict):
         raise PlanValidationError("Flow metadata is not valid JSON.")
     for key in data:
-        if key not in ("v", "nodes", "links", "edges", "groups"):
+        if key not in ("v", "nodes", "links", "edges", "groups", "frames"):
             raise PlanValidationError(f'Unknown flow metadata field "{key}".')
     if data.get("v") != 1:
         raise PlanValidationError("Flow metadata needs \"v\": 1.")
+    if "frames" in data:
+        frames = data["frames"]
+        if not isinstance(frames, list) or len(frames) > FLOW_FRAME_LIMIT:
+            raise PlanValidationError(f'Flow metadata "frames" must be a list of at most {FLOW_FRAME_LIMIT} frames.')
+        seen_frame_ids = set()
+        for frame in frames:
+            if not isinstance(frame, dict):
+                raise PlanValidationError("Each flow frame must be an object.")
+            fid = frame.get("id")
+            if not isinstance(fid, str) or not _FLOW_ID.fullmatch(fid):
+                raise PlanValidationError("Each flow frame needs a valid id (letter first, max 64 chars).")
+            if fid in seen_frame_ids:
+                raise PlanValidationError(f'Duplicate flow frame id "{fid}".')
+            seen_frame_ids.add(fid)
+            title = frame.get("title")
+            if not isinstance(title, str) or not title.strip() or len(title) > 80:
+                raise PlanValidationError(f'Flow frame "{fid}" needs a title of 1 to 80 characters.')
+            for coord in ("x", "y"):
+                val = frame.get(coord)
+                if type(val) not in (int, float) or not math.isfinite(val):
+                    raise PlanValidationError(f'Flow frame "{fid}" needs finite numeric "{coord}".')
+            for dim in ("w", "h"):
+                val = frame.get(dim)
+                if type(val) not in (int, float) or not math.isfinite(val) or val < 40:
+                    raise PlanValidationError(f'Flow frame "{fid}" needs numeric "{dim}" >= 40.')
+            if "color" in frame and frame["color"] not in FLOW_FRAME_COLORS:
+                raise PlanValidationError(f'Flow frame "{fid}" has unknown color "{str(frame["color"])[:32]}".')
+            if "order" in frame:
+                order = frame["order"]
+                if not isinstance(order, int) or isinstance(order, bool) or not 0 <= order <= 9999:
+                    raise PlanValidationError(f'Flow frame "{fid}" order must be a whole number from 0 to 9999.')
+            for fkey in frame:
+                if fkey not in ("id", "title", "x", "y", "w", "h", "color", "order"):
+                    raise PlanValidationError(f'Unknown flow frame field "{fkey}".')
     nodes = data.get("nodes", {})
     if not isinstance(nodes, dict):
         raise PlanValidationError('Flow metadata "nodes" must be an object.')
@@ -180,10 +217,18 @@ def validate_flow_sidecar(content, content_format, *, asset_ids=None):
         if not isinstance(meta, dict):
             raise PlanValidationError(f'Flow metadata for "{node_id}" must be an object.')
         for field in meta:
-            if field in (*SHOT_FRAME_FIELDS, "end_hold") and content_format == "wire":
+            if field in (*SHOT_FRAME_FIELDS, "end_hold", "media_path", "source_start", "muted", "volume") and content_format == "wire":
                 continue
             if field not in ("shape", "image", "note", "links", "start_s", "end_s", "model", "refs", "source", "rating", "order"):
                 raise PlanValidationError(f'Unknown flow metadata field "{field}".')
+        if "media_path" in meta and (not isinstance(meta["media_path"], str) or len(meta["media_path"]) > 500):
+            raise PlanValidationError(f'Flow metadata "media_path" for "{node_id}" must be a relative path string.')
+        if "source_start" in meta and (not isinstance(meta["source_start"], (int, float)) or isinstance(meta["source_start"], bool) or meta["source_start"] < 0):
+            raise PlanValidationError(f'Flow metadata "source_start" for "{node_id}" must be a number of seconds, 0 or more.')
+        if "muted" in meta and not isinstance(meta["muted"], bool):
+            raise PlanValidationError(f'Flow metadata "muted" for "{node_id}" must be true or false.')
+        if "volume" in meta and (not isinstance(meta["volume"], (int, float)) or isinstance(meta["volume"], bool) or not 0 <= meta["volume"] <= 2):
+            raise PlanValidationError(f'Flow metadata "volume" for "{node_id}" must be a number between 0 and 2.')
         for field in ("start_s", "end_s"):
             if field in meta and (not isinstance(meta[field], (int, float)) or isinstance(meta[field], bool) or meta[field] < 0):
                 raise PlanValidationError(f'Flow metadata "{field}" for "{node_id}" must be a number of seconds, 0 or more.')

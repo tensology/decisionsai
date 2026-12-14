@@ -5,6 +5,7 @@ from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 import asyncio
+import json
 import logging
 from distr.gui.web.security import require_internal_token_dependency
 from .models import PlanBuildRequest, PlanChatActionRequest, PlanInterfaceShotRequest, PlanInterfaceLayoutRequest, PlanMemoryRequest, PlanRestoreRequest, PlanChatCreateRequest, PlanChatUpdateRequest, PlanMessageRequest, PlanFileReconcileRequest, PlanInstructionRequest, PlanItemCreateRequest, PlanItemUpdateRequest, PlanWorkspaceEnsureRequest, PlanPlaceRequest, PlanTicketsRequest
@@ -2191,6 +2192,143 @@ def register_routes(router, templates):
         except Exception as e:
             return JSONResponse({"detail": str(e)}, status_code=500)
 
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/export-mp4/jobs")
+    async def workflow_studio_plan_export_mp4_job_start(workspace_id: int, payload: dict):
+        """Start an asynchronous FFmpeg + Playwright Cutroom MP4 export job."""
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.timeline_export import start_export_job
+
+        def _start():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise ValueError("Workspace has no project folder configured.")
+            body = payload or {}
+            return start_export_job(
+                _planning_dir(folder, root_path),
+                clips=list(body.get("clips") or []),
+                board_name=str(body.get("board_name") or "storyboard"),
+                audio_asset_id=body.get("audio_asset_id"),
+                project_folder=Path(folder),
+                audio_layers=list(body.get("audio_layers") or []),
+                visual_layers=list(body.get("visual_layers") or []),
+                workspace_id=workspace_id,
+                fps=int(body.get("fps") or 24),
+            )
+
+        try:
+            job = await asyncio.to_thread(_start)
+            return JSONResponse(job, status_code=202)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=422)
+        except Exception as e:
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/export-mp4/jobs/{job_id}")
+    async def workflow_studio_plan_export_mp4_job_status(workspace_id: int, job_id: str):
+        """Poll asynchronous MP4 export job progress."""
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.timeline_export import get_export_job
+
+        def _get():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder configured.")
+            return get_export_job(_planning_dir(folder, root_path), job_id)
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_get))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/export-mp4/jobs/{job_id}/cancel")
+    async def workflow_studio_plan_export_mp4_job_cancel(workspace_id: int, job_id: str):
+        """Cancel an in-flight asynchronous MP4 export job."""
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.timeline_export import cancel_export_job
+
+        def _cancel():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder configured.")
+            return cancel_export_job(_planning_dir(folder, root_path), job_id)
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_cancel))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/media-waveform")
+    async def workflow_studio_plan_media_waveform(workspace_id: int, path: str, peaks: int = 160):
+        """Return normalized 0..1 audio waveform peaks (cached in .planning/waveforms/)."""
+        import hashlib
+        import shutil
+        import struct
+        import subprocess
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.timeline_export import _safe_media_path
+
+        n_peaks = max(24, min(400, int(peaks or 160)))
+
+        def _compute():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder configured.")
+            media_file = _safe_media_path(Path(folder), path)
+            if media_file is None:
+                raise LookupError("Media file not found.")
+            pdir = _planning_dir(folder, root_path)
+            wdir = pdir / "waveforms"
+            wdir.mkdir(parents=True, exist_ok=True)
+            st = media_file.stat()
+            cache_key = hashlib.sha1(f"{media_file}:{st.st_mtime_ns}:{st.st_size}:{n_peaks}".encode("utf-8")).hexdigest()[:20]
+            cache_file = wdir / f"{cache_key}.json"
+            if cache_file.is_file():
+                try:
+                    return json.loads(cache_file.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+            ffmpeg = shutil.which("ffmpeg")
+            if not ffmpeg:
+                return {"peaks": [0.35] * n_peaks, "duration_s": 0.0}
+            proc = subprocess.run(
+                [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(media_file), "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                capture_output=True,
+                timeout=45,
+            )
+            pcm = proc.stdout or b""
+            total_samples = len(pcm) // 2
+            if total_samples == 0:
+                res = {"peaks": [0.05] * n_peaks, "duration_s": 0.0}
+                cache_file.write_text(json.dumps(res), encoding="utf-8")
+                return res
+            duration_s = round(total_samples / 8000.0, 2)
+            samples = struct.unpack(f"<{total_samples}h", pcm[: total_samples * 2])
+            bucket = max(1, total_samples // n_peaks)
+            out_peaks: list[float] = []
+            max_seen = 1
+            raw_peaks: list[int] = []
+            for idx in range(n_peaks):
+                s_i = idx * bucket
+                e_i = min(total_samples, s_i + bucket) if idx < n_peaks - 1 else total_samples
+                if s_i >= total_samples:
+                    raw_peaks.append(0)
+                    continue
+                pk = max(abs(x) for x in samples[s_i:e_i])
+                raw_peaks.append(pk)
+                if pk > max_seen:
+                    max_seen = pk
+            out_peaks = [round(pk / max_seen, 3) for pk in raw_peaks]
+            res = {"peaks": out_peaks, "duration_s": duration_s}
+            cache_file.write_text(json.dumps(res), encoding="utf-8")
+            return res
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_compute))
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except Exception as e:
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/exports/{filename}")
     async def workflow_studio_plan_export_download(workspace_id: int, filename: str):
         """Download a previously exported storyboard MP4."""
@@ -2342,7 +2480,7 @@ def register_routes(router, templates):
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/storyboard-tickets")
     async def workflow_studio_plan_storyboard_tickets(workspace_id: int):
-        """Return Kanban tickets linked to storyboards in this plan workspace."""
+        """Return Kanban tickets and board lanes linked to storyboards in this plan workspace."""
         from distr.core.db import get_session
         from distr.core.db.kanban import KanbanLane, KanbanTicket
         from distr.core.db.workflow import PlanWorkspace
@@ -2354,7 +2492,13 @@ def register_routes(router, templates):
                     raise LookupError("Plan workspace not found.")
                 board_id = int(str(ws.board_key).split(":", 1)[1]) if ":" in str(ws.board_key or "") else 0
                 if not board_id:
-                    return {"items": []}
+                    return {"items": [], "lanes": []}
+                lanes = (
+                    db.query(KanbanLane)
+                    .filter(KanbanLane.board_id == board_id)
+                    .order_by(KanbanLane.position, KanbanLane.id)
+                    .all()
+                )
                 rows = (
                     db.query(KanbanTicket, KanbanLane.name)
                     .join(KanbanLane, KanbanTicket.lane_id == KanbanLane.id)
@@ -2362,19 +2506,224 @@ def register_routes(router, templates):
                     .all()
                 )
                 return {
+                    "lanes": [{"id": int(ln.id), "name": ln.name} for ln in lanes],
                     "items": [
                         {
                             "ticket_id": int(t.id),
                             "title": t.title,
+                            "lane_id": int(t.lane_id),
                             "lane": lane_name,
                             "source_external_id": t.source_external_id or "",
                             "source_url": t.source_url or "",
                         }
                         for t, lane_name in rows
-                    ]
+                    ],
                 }
 
         return await _plan_call(_load)
+
+    @router.put("/workflows/studio/plan-workspaces/{workspace_id}/storyboards/{item_id}/ticket-lane")
+    async def workflow_studio_plan_storyboard_ticket_lane(workspace_id: int, item_id: int, payload: dict):
+        """Move the linked Kanban ticket for a storyboard item to another lane from Cutroom."""
+        from distr.core.db import get_session
+        from distr.core.db.kanban import KanbanLane, KanbanTicket
+        from distr.core.db.workflow import PlanWorkspace
+
+        lane_id = int((payload or {}).get("lane_id") or 0)
+
+        def _move():
+            with get_session() as db:
+                ws = db.get(PlanWorkspace, int(workspace_id))
+                if ws is None:
+                    raise LookupError("Plan workspace not found.")
+                board_id = int(str(ws.board_key).split(":", 1)[1]) if ":" in str(ws.board_key or "") else 0
+                lane = db.get(KanbanLane, lane_id)
+                if lane is None or int(lane.board_id) != board_id:
+                    raise ValueError("Target Kanban lane does not belong to this board.")
+                ticket = (
+                    db.query(KanbanTicket)
+                    .join(KanbanLane, KanbanTicket.lane_id == KanbanLane.id)
+                    .filter(
+                        KanbanLane.board_id == board_id,
+                        KanbanTicket.source_url == f"#plan-storyboard:{ws.id}:{int(item_id)}",
+                    )
+                    .first()
+                )
+                if ticket is None:
+                    raise LookupError("Linked storyboard ticket not found.")
+                ticket.lane_id = lane.id
+                db.commit()
+                return {"ticket_id": int(ticket.id), "lane_id": int(lane.id), "lane_name": lane.name}
+
+        return await _plan_call(_move)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/ai-suggest-layers")
+    async def workflow_studio_plan_ai_suggest_layers(workspace_id: int, payload: dict):
+        """Suggest transcript-aligned text, widget, or HyperFrame overlays for a chapter."""
+        import re as _re
+        from distr.core.planning.iface_shots import _workspace_dirs
+        from distr.core.planning.timeline_export import _safe_media_path
+        from distr.core.planning.tutorial_import import scaffold_hyperframe_composition
+        from distr.core.planning.video_director import suggest_layers_from_transcript
+
+        body = payload or {}
+
+        def _run():
+            folder, _ = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder.")
+            pfolder = Path(folder)
+            vtt_path = _safe_media_path(pfolder, body.get("vtt_path"))
+            accent = str(body.get("accent_color") or "#f97316").strip()
+            res = suggest_layers_from_transcript(
+                vtt_path,
+                instruction=str(body.get("instruction") or ""),
+                duration_s=float(body.get("duration_s") or 30.0),
+                accent_color=accent,
+                use_ai=bool(body.get("use_ai")),
+            )
+            for ly in res.get("layers") or []:
+                if ly.get("kind") == "hyperframe" and not ly.get("composition_slug"):
+                    slug = _re.sub(r"[^a-z0-9-]+", "-", str(ly.get("name") or "ai-card").lower()).strip("-")[:44] or "ai-card"
+                    slug = f"{slug}-{abs(hash(ly.get('id'))) % 1000}"
+                    hf_dir = pfolder / "media" / "hyperframes" / slug
+                    scaffold_hyperframe_composition(
+                        hf_dir,
+                        title=str(ly.get("name") or "Callout"),
+                        subtitle=str(ly.get("text") or ""),
+                        badge="AI Callout",
+                        accent_color=accent,
+                        duration_s=float(ly.get("duration") or 3.5),
+                    )
+                    ly["slug"] = slug
+                    ly["composition_slug"] = slug
+            return res
+
+        return await _plan_call(_run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/continuity-qa")
+    async def workflow_studio_plan_continuity_qa(workspace_id: int, payload: dict):
+        """Audit loudness, blank heads, resolution, and captions across Continuous stream chapters."""
+        from distr.core.db import get_session
+        from distr.core.db.workflow import PlanItem, PlanWorkspace
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.video_director import audit_continuous_stream
+
+        body = payload or {}
+
+        def _run():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder.")
+            chapters = list(body.get("chapters") or [])
+            if not chapters:
+                with get_session() as db:
+                    ws = db.get(PlanWorkspace, int(workspace_id))
+                    if ws:
+                        items = (
+                            db.query(PlanItem)
+                            .filter(PlanItem.workspace_id == ws.id, PlanItem.item_type == "wireframe")
+                            .order_by(PlanItem.sort_order, PlanItem.id)
+                            .all()
+                        )
+                        for it in items:
+                            fpath = Path(it.file_path) if it.file_path else None
+                            txt = fpath.read_text(encoding="utf-8", errors="replace") if (fpath and fpath.is_file()) else (it.content or "")
+                            media_m = None
+                            vtt_m = None
+                            src_s = 0.0
+                            dur_s = 0.0
+                            for ln in txt.splitlines():
+                                if ln.startswith("# decisions-board-duration: "):
+                                    try:
+                                        dur_s = float(ln.split(":", 1)[1].strip())
+                                    except Exception:
+                                        pass
+                                elif ln.startswith("# decisions-board-layers: "):
+                                    try:
+                                        for ly in json.loads(ln[len("# decisions-board-layers: "):]):
+                                            if isinstance(ly, dict) and ly.get("kind") == "captions":
+                                                vtt_m = ly.get("media_path")
+                                    except Exception:
+                                        pass
+                                elif ln.startswith("# decisions-flow: "):
+                                    try:
+                                        nodes = json.loads(ln[len("# decisions-flow: "):]).get("nodes") or {}
+                                        first_node = next(iter(nodes.values()), {})
+                                        media_m = first_node.get("media_path")
+                                        src_s = float(first_node.get("source_start") or 0.0)
+                                    except Exception:
+                                        pass
+                            if media_m:
+                                chapters.append({
+                                    "board_id": int(it.id),
+                                    "title": it.title,
+                                    "media_path": media_m,
+                                    "source_start": src_s,
+                                    "duration_s": dur_s,
+                                    "vtt_path": vtt_m or "",
+                                })
+            return audit_continuous_stream(
+                _planning_dir(folder, root_path),
+                chapters=chapters,
+                project_folder=Path(folder),
+                use_ai=bool(body.get("use_ai")),
+            )
+
+        return await _plan_call(_run)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/brand-kit")
+    async def workflow_studio_plan_brand_kit_get(workspace_id: int):
+        """Return saved brand_kit defaults from .planning/plan-setup.json."""
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+
+        def _get():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder.")
+            setup_p = _planning_dir(folder, root_path) / "plan-setup.json"
+            setup = json.loads(setup_p.read_text(encoding="utf-8")) if setup_p.is_file() else {}
+            kit = setup.get("brand_kit") or {
+                "accent_color": "#f97316",
+                "font_family": "Quicksand, Inter, system-ui, sans-serif",
+                "music_volume": 0.08,
+                "intro_duration_s": 4.0,
+            }
+            return {"ok": True, "brand_kit": kit}
+
+        return await _plan_call(_get)
+
+    @router.put("/workflows/studio/plan-workspaces/{workspace_id}/brand-kit")
+    async def workflow_studio_plan_brand_kit_save(workspace_id: int, payload: dict):
+        """Save workspace brand_kit defaults."""
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.files import atomic_write
+
+        def _save():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder.")
+            setup_p = _planning_dir(folder, root_path) / "plan-setup.json"
+            setup = json.loads(setup_p.read_text(encoding="utf-8")) if setup_p.is_file() else {}
+            setup["brand_kit"] = {**(setup.get("brand_kit") or {}), **(payload or {})}
+            atomic_write(setup_p, json.dumps(setup, indent=2) + "\n")
+            return {"ok": True, "brand_kit": setup["brand_kit"]}
+
+        return await _plan_call(_save)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/brand-kit/apply-all")
+    async def workflow_studio_plan_brand_kit_apply(workspace_id: int, payload: dict):
+        """Apply brand_kit styles to every chapter HyperFrame card and music track in this workspace."""
+        from distr.core.planning.iface_shots import _workspace_dirs
+        from distr.core.planning.tutorial_import import apply_brand_kit
+
+        def _apply():
+            folder, _ = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder.")
+            return apply_brand_kit(Path(folder), workspace_id, payload or {})
+
+        return await _plan_call(_apply)
 
     @router.post("/workflows/studio/plan-workspaces/{workspace_id}/storyboards/{item_id}/ticket")
     async def workflow_studio_plan_storyboard_ticket_create(workspace_id: int, item_id: int):

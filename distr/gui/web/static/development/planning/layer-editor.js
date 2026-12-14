@@ -49,7 +49,7 @@ export function sanitizeSvgOrHtml(raw) {
     return doc.body.innerHTML;
 }
 
-export function openLayerMenu(anchorOrPoint, { onPick, returnFocus = null } = {}) {
+export function openLayerMenu(anchorOrPoint, { onPick, extraActions = [], returnFocus = null } = {}) {
     document.querySelector('.shot-tl-add-layer-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'board-context-menu shot-tl-context-menu shot-tl-add-layer-menu';
@@ -61,7 +61,7 @@ export function openLayerMenu(anchorOrPoint, { onPick, returnFocus = null } = {}
         menu.remove();
         if (restore && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     };
-    menu.replaceChildren(...LAYER_TYPES.map((item) => {
+    const nodes = LAYER_TYPES.map((item) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.setAttribute('role', 'menuitem');
@@ -72,7 +72,26 @@ export function openLayerMenu(anchorOrPoint, { onPick, returnFocus = null } = {}
             onPick?.(item.kind);
         });
         return btn;
-    }));
+    });
+    if (Array.isArray(extraActions) && extraActions.length) {
+        const sep = document.createElement('div');
+        sep.className = 'plan-actions-divider';
+        sep.setAttribute('role', 'separator');
+        nodes.push(sep);
+        for (const act of extraActions) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('role', 'menuitem');
+            btn.textContent = act.label;
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                close();
+                act.action?.();
+            });
+            nodes.push(btn);
+        }
+    }
+    menu.replaceChildren(...nodes);
     document.body.append(menu);
     let clientX = 16;
     let clientY = 16;
@@ -455,5 +474,213 @@ export function openLayerEditor({
         shell.close();
     });
 
+    return shell;
+}
+
+export function openAiLayerSuggestDrawer({
+    opener = document.activeElement,
+    onGenerate = null,
+    onApplyLayers = null,
+} = {}) {
+    const html = `
+        <div class="plan-layer-form" data-ai-suggest-wrap>
+            <div class="plan-layer-body">
+                <p class="plan-layer-hint">Describe what highlights, callouts, or HyperFrame cards you want matched to the chapter transcript (.vtt) timestamps.</p>
+                <label>Instruction
+                    <textarea rows="3" data-ai-suggest-prompt placeholder="e.g. Add callout cards whenever voice engines, Ollama, or API keys are mentioned"></textarea>
+                </label>
+                <div class="plan-layer-row-head">
+                    <button type="button" class="header-button primary" data-ai-suggest-run>Generate suggestions</button>
+                    <span class="plan-layer-hint" data-ai-suggest-status></span>
+                </div>
+                <div class="plan-ai-suggest-list" data-ai-suggest-list></div>
+            </div>
+            <footer class="plan-layer-foot">
+                <span class="plan-layer-spacer"></span>
+                <button type="button" class="header-button" data-ai-suggest-cancel>Close</button>
+                <button type="button" class="header-button primary" data-ai-suggest-add disabled>Add selected layers</button>
+            </footer>
+        </div>
+    `;
+    const shell = openDrawer({ title: 'AI Suggest Layers', opener, html, className: 'plan-layer-drawer' });
+    const wrap = shell.drawer.querySelector('[data-ai-suggest-wrap]');
+    const runBtn = wrap.querySelector('[data-ai-suggest-run]');
+    const addBtn = wrap.querySelector('[data-ai-suggest-add]');
+    const listEl = wrap.querySelector('[data-ai-suggest-list]');
+    const statusEl = wrap.querySelector('[data-ai-suggest-status]');
+    const promptEl = wrap.querySelector('[data-ai-suggest-prompt]');
+    let generated = [];
+
+    wrap.querySelector('[data-ai-suggest-cancel]')?.addEventListener('click', shell.close);
+    runBtn?.addEventListener('click', async () => {
+        if (!onGenerate) return;
+        runBtn.disabled = true;
+        addBtn.disabled = true;
+        statusEl.textContent = 'Analyzing transcript cues...';
+        listEl.innerHTML = '';
+        try {
+            const res = await onGenerate({ instruction: promptEl.value || '' });
+            generated = Array.isArray(res?.layers) ? res.layers : [];
+            statusEl.textContent = res?.summary || `${generated.length} suggestion(s) ready`;
+            listEl.innerHTML = generated.map((ly, i) => `
+                <label class="plan-ai-suggest-item">
+                    <input type="checkbox" data-sug-idx="${i}" checked>
+                    <span>
+                        <strong>${esc(ly.name || ly.kind)}</strong>
+                        <small>${Number(ly.start || 0).toFixed(2)}s for ${Number(ly.duration || 3).toFixed(1)}s (${esc(ly.kind)})</small>
+                        <div class="plan-layer-hint">${esc(ly.cue_text || ly.text || '')}</div>
+                    </span>
+                </label>
+            `).join('') || '<p class="plan-layer-hint">No matching transcript cues found. Try broader keywords.</p>';
+            addBtn.disabled = generated.length === 0;
+        } catch (err) {
+            statusEl.textContent = err?.message || 'Could not generate suggestions.';
+        } finally {
+            runBtn.disabled = false;
+        }
+    });
+    addBtn?.addEventListener('click', async () => {
+        const picked = [...listEl.querySelectorAll('[data-sug-idx]:checked')].map((cb) => generated[Number(cb.dataset.sugIdx)]).filter(Boolean);
+        if (!picked.length) return;
+        await onApplyLayers?.(picked);
+        shell.close();
+    });
+    return shell;
+}
+
+export function openContinuityQaDrawer({
+    opener = document.activeElement,
+    onRunQa = null,
+    onJumpTime = null,
+} = {}) {
+    const html = `
+        <div class="plan-layer-form" data-qa-wrap>
+            <div class="plan-layer-body">
+                <p class="plan-layer-hint">Inspect chapter loudness jumps, resolution consistency, blank leading frames, and caption coverage across the stitched stream.</p>
+                <div class="plan-layer-row-head">
+                    <button type="button" class="header-button primary" data-qa-run>Run Continuity QA</button>
+                    <label class="plan-board-pop-check"><input type="checkbox" data-qa-ai> Include Astra summary</label>
+                </div>
+                <div class="plan-qa-results" data-qa-results></div>
+            </div>
+            <footer class="plan-layer-foot">
+                <span class="plan-layer-spacer"></span>
+                <button type="button" class="header-button" data-qa-close>Close</button>
+            </footer>
+        </div>
+    `;
+    const shell = openDrawer({ title: 'Stream Continuity QA', opener, html, className: 'plan-layer-drawer' });
+    const wrap = shell.drawer.querySelector('[data-qa-wrap]');
+    const runBtn = wrap.querySelector('[data-qa-run]');
+    const aiCheck = wrap.querySelector('[data-qa-ai]');
+    const resEl = wrap.querySelector('[data-qa-results]');
+    wrap.querySelector('[data-qa-close]')?.addEventListener('click', shell.close);
+
+    const runAudit = async () => {
+        if (!onRunQa) return;
+        runBtn.disabled = true;
+        resEl.innerHTML = '<p class="plan-layer-hint">Probing chapters...</p>';
+        try {
+            const report = await onRunQa({ use_ai: Boolean(aiCheck?.checked) });
+            const issues = Array.isArray(report?.issues) ? report.issues : [];
+            const chapters = Array.isArray(report?.chapters) ? report.chapters : [];
+            resEl.innerHTML = `
+                <div class="plan-qa-summary">
+                    <span class="plan-previz-badge ${report?.verdict === 'pass' ? 'is-ready' : 'is-warn'}">${esc(report?.verdict === 'pass' ? 'PASS' : 'NEEDS REVIEW')} · ${Number(report?.overall_score || 0)}/100</span>
+                    <span>${esc(report?.summary || '')}</span>
+                </div>
+                ${issues.length ? `<h4>Findings (${issues.length})</h4><div class="plan-qa-issue-list">${issues.map((iss) => `
+                    <div class="plan-qa-seg-row">
+                        <div>
+                            <strong>${esc(iss.chapter || 'Stream')}</strong>
+                            <div class="plan-layer-hint">${esc(iss.detail || '')}</div>
+                        </div>
+                        <button type="button" class="header-button plan-previz-chip" data-qa-seek="${Number(iss.global_start_s || 0)}">Jump ${Number(iss.global_start_s || 0).toFixed(1)}s</button>
+                    </div>
+                `).join('')}</div>` : '<p class="plan-layer-hint">Zero loudness, blank-frame, or resolution issues detected.</p>'}
+                ${chapters.length ? `<h4>Chapters (${chapters.length})</h4><div class="plan-qa-chapter-list">${chapters.map((ch) => `
+                    <div class="plan-qa-seg-row">
+                        <span>${esc(ch.title)}</span>
+                        <span class="plan-layer-hint">${Number(ch.duration_s || 0).toFixed(1)}s${ch.mean_volume_db != null ? ` · ${ch.mean_volume_db} dB` : ''} · ${ch.cue_count || 0} cues</span>
+                    </div>
+                `).join('')}</div>` : ''}
+            `;
+            resEl.querySelectorAll('[data-qa-seek]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    onJumpTime?.(Number(btn.dataset.qaSeek) || 0);
+                });
+            });
+        } catch (err) {
+            resEl.innerHTML = `<p class="plan-final-err">${esc(err?.message || 'Continuity QA failed.')}</p>`;
+        } finally {
+            runBtn.disabled = false;
+        }
+    };
+    runBtn?.addEventListener('click', runAudit);
+    runAudit();
+    return shell;
+}
+
+export function openBrandKitDrawer({
+    opener = document.activeElement,
+    initialKit = {},
+    onSave = null,
+    onApplyAll = null,
+} = {}) {
+    const kit = {
+        accent_color: initialKit.accent_color || '#f97316',
+        font_family: initialKit.font_family || 'Quicksand, Inter, system-ui, sans-serif',
+        intro_duration_s: Number(initialKit.intro_duration_s || 4.0),
+        music_volume: Number(initialKit.music_volume != null ? initialKit.music_volume : 0.08),
+    };
+    const html = `
+        <form class="plan-layer-form" data-kit-form>
+            <div class="plan-layer-body">
+                <p class="plan-layer-hint">Configure default accent styling, intro HyperFrame duration, and background music ducking across all chapters in this project.</p>
+                <div class="plan-layer-grid-2">
+                    <label>Accent color
+                        <input type="color" name="accent_color" value="${esc(kit.accent_color)}">
+                    </label>
+                    <label>Intro card length (s)
+                        <input type="number" name="intro_duration_s" min="0.5" max="30" step="0.5" value="${kit.intro_duration_s.toFixed(1)}">
+                    </label>
+                </div>
+                <label>Font family
+                    <input type="text" name="font_family" value="${esc(kit.font_family)}" maxlength="120">
+                </label>
+                <label>Music bed default volume (%)
+                    <input type="number" name="music_volume_pct" min="0" max="100" step="1" value="${Math.round(kit.music_volume * 100)}">
+                </label>
+                <p class="plan-layer-hint" data-kit-status></p>
+            </div>
+            <footer class="plan-layer-foot">
+                <button type="button" class="header-button" data-kit-cancel>Cancel</button>
+                <span class="plan-layer-spacer"></span>
+                <button type="submit" class="header-button">Save defaults</button>
+                <button type="button" class="header-button primary" data-kit-apply-all>Apply to all chapters</button>
+            </footer>
+        </form>
+    `;
+    const shell = openDrawer({ title: 'Project Brand Kit', opener, html, className: 'plan-layer-drawer' });
+    const form = shell.drawer.querySelector('[data-kit-form]');
+    const statusEl = form.querySelector('[data-kit-status]');
+    const readValues = () => ({
+        accent_color: form.elements.accent_color.value || '#f97316',
+        font_family: form.elements.font_family.value.trim() || 'Quicksand, Inter, system-ui, sans-serif',
+        intro_duration_s: Math.max(0.5, Math.min(30, Number(form.elements.intro_duration_s.value) || 4.0)),
+        music_volume: Math.max(0, Math.min(1, (Number(form.elements.music_volume_pct.value) || 8) / 100)),
+    });
+    form.querySelector('[data-kit-cancel]')?.addEventListener('click', shell.close);
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        statusEl.textContent = 'Saving...';
+        await onSave?.(readValues());
+        statusEl.textContent = 'Saved defaults.';
+    });
+    form.querySelector('[data-kit-apply-all]')?.addEventListener('click', async () => {
+        statusEl.textContent = 'Applying across chapters...';
+        await onApplyAll?.(readValues());
+        shell.close();
+    });
     return shell;
 }
