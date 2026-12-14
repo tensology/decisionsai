@@ -3,13 +3,15 @@
 // DecisionsAI. Nothing here runs a model by itself: Run always shows the catalog cost first and needs a Confirm, and the
 // actual call is the host's (/regenerate-frame for image nodes, /generative-run for video and LLM nodes).
 import { esc } from './canvas-chrome.js?v=20261103-ifaces3';
-import { timeOptions, rangeMax, costText } from './shot-modal.js?v=20261207-shot-cards3';
+import { timeOptions, rangeMax, costText } from './shot-modal.js?v=20261214-cutroom2';
 
 const MARK = '# decisions-board: generative';
 const MAIN_MARK = '# decisions-board-main: true';
 const DURATION_MARK = '# decisions-board-duration: ';
 const MARKERS_MARK = '# decisions-board-markers: ';
 const LAYERS_MARK = '# decisions-board-layers: ';
+const ORDER_MARK = '# decisions-board-order: ';
+const TICKET_MARK = '# decisions-board-ticket: ';
 const GRAPH = '# decisions-graph: ';
 export const NODE_KINDS = {
     prompt: { label: 'Prompt', input: false, output: true },
@@ -82,6 +84,49 @@ export function setBoardMain(content, isMain) {
     while (rest.length && !rest[0].trim()) rest.shift();
     if (!isMain) return rest.join('\n').replace(/\n*$/, '\n');
     return [MAIN_MARK, ...rest].join('\n').replace(/\n*$/, '\n');
+}
+
+export function readBoardOrder(content) {
+    const line = lines(content).find((l) => l.startsWith(ORDER_MARK));
+    if (!line) return null;
+    const n = Number(line.slice(ORDER_MARK.length).trim());
+    return Number.isFinite(n) ? n : null;
+}
+
+export function setBoardOrder(content, order) {
+    const rest = lines(content).filter((l) => !l.startsWith(ORDER_MARK));
+    while (rest.length && !rest[0].trim()) rest.shift();
+    if (order == null || !Number.isFinite(Number(order))) return rest.join('\n').replace(/\n*$/, '\n');
+    return [`${ORDER_MARK}${Math.round(Number(order))}`, ...rest].join('\n').replace(/\n*$/, '\n');
+}
+
+export function readBoardTicket(content) {
+    const line = lines(content).find((l) => l.startsWith(TICKET_MARK));
+    if (!line) return null;
+    const n = Number(line.slice(TICKET_MARK.length).trim());
+    return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+export function setBoardTicket(content, ticketId) {
+    const rest = lines(content).filter((l) => !l.startsWith(TICKET_MARK));
+    while (rest.length && !rest[0].trim()) rest.shift();
+    const n = Number(ticketId);
+    if (!Number.isInteger(n) || n <= 0) return rest.join('\n').replace(/\n*$/, '\n');
+    return [`${TICKET_MARK}${n}`, ...rest].join('\n').replace(/\n*$/, '\n');
+}
+
+export function sortStoryboards(boards) {
+    return [...(Array.isArray(boards) ? boards : [])].sort((a, b) => {
+        const oa = readBoardOrder(a?.content || '');
+        const ob = readBoardOrder(b?.content || '');
+        if (oa != null && ob != null && oa !== ob) return oa - ob;
+        if (oa != null && ob == null) return -1;
+        if (oa == null && ob != null) return 1;
+        const ma = isMainBoardContent(a?.content || '') ? 0 : 1;
+        const mb = isMainBoardContent(b?.content || '') ? 0 : 1;
+        if (ma !== mb) return ma - mb;
+        return String(a?.title || '').localeCompare(String(b?.title || ''), undefined, { numeric: true, sensitivity: 'base' });
+    });
 }
 
 export function cleanGraph(raw) {
@@ -187,16 +232,18 @@ export function createGenerativeBoard(host) {
     let busy = false;
     const el = document.createElement('div');
     el.className = 'gen-board';
-    el.innerHTML = `<div class="gen-toolbar" role="toolbar" aria-label="Add a node">
-            <span class="gen-toolbar-label">Add node</span>
-            ${Object.entries(NODE_KINDS).map(([kind, k]) => `<button type="button" class="header-button" data-gen-add="${kind}">${esc(k.label)}</button>`).join('')}
-        </div>
-        <div class="gen-body">
-            <div class="gen-viewport" tabindex="0" role="application" aria-label="Generative board: drag a node by its title to move it; drag from an output dot to an input dot to wire them">
+    el.innerHTML = `<div class="gen-body">
+            <div class="gen-viewport" tabindex="0" role="application" aria-label="Generative board: drag a node by its title to move it; drag from an output dot to an input dot to wire them; right-click to add a node">
                 <div class="gen-stage" style="width:${STAGE_W}px;height:${STAGE_H}px">
                     <svg class="gen-wires" width="${STAGE_W}" height="${STAGE_H}" aria-hidden="true"><defs><marker id="gen-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker></defs><g data-wires></g><path class="gen-wire-draft" data-draft d="" hidden/></svg>
                     <div class="gen-nodes" role="list" aria-label="Nodes"></div>
                 </div>
+            </div>
+            <div class="erd-dock erd-dock-left gen-add-dock" role="toolbar" aria-label="Add a node">
+                <button type="button" class="erd-dock-button erd-dock-wide" data-gen-add-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Add node" title="Add node (or right-click canvas)"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="erd-dock-label erd-dock-label-keep">Add node</span></button>
+            </div>
+            <div class="board-context-menu gen-add-menu hidden" data-gen-add-menu role="menu" aria-label="Add node">
+                ${Object.entries(NODE_KINDS).map(([kind, k]) => `<button type="button" role="menuitem" data-gen-add="${kind}">${esc(k.label)}</button>`).join('')}
             </div>
             <aside class="gen-inspector" aria-label="Node details" hidden></aside>
         </div>`;
@@ -294,19 +341,25 @@ export function createGenerativeBoard(host) {
         if (focus) nodesEl.querySelector(`[data-node="${id}"]`)?.focus({ preventScroll: true });
     }
 
-    function addNode(kind) {
+    function addNode(kind, at = null) {
         let max = 0;
         for (const n of graph.nodes) max = Math.max(max, Number(n.id.slice(1)) || 0);
         const id = `n${max + 1}`;
-        // First free spot in the visible area (left to right, then down), so new nodes never land on top of others.
-        const taken = (x, y) => graph.nodes.some((n) => x < n.x + NODE_W + 30 && n.x < x + NODE_W + 30 && y < n.y + 250 && n.y < y + 250);
-        const left = viewport.scrollLeft + 30, top = viewport.scrollTop + 30;
-        const cols = Math.max(1, Math.floor((viewport.clientWidth - 60) / (NODE_W + 40)));
-        let x = left, y = top;
-        for (let i = 0; i < 400; i += 1) {
-            x = left + (i % cols) * (NODE_W + 40);
-            y = top + Math.floor(i / cols) * 270;
-            if (!taken(x, y)) break;
+        let x, y;
+        if (at && Number.isFinite(at.x) && Number.isFinite(at.y)) {
+            x = Math.max(0, Math.min(STAGE_W - NODE_W, Math.round(at.x)));
+            y = Math.max(0, Math.min(STAGE_H - NODE_H, Math.round(at.y)));
+        } else {
+            // First free spot in the visible area (left to right, then down), so new nodes never land on top of others.
+            const taken = (cx, cy) => graph.nodes.some((n) => cx < n.x + NODE_W + 30 && n.x < cx + NODE_W + 30 && cy < n.y + 250 && n.y < cy + 250);
+            const left = viewport.scrollLeft + 30, top = viewport.scrollTop + 30;
+            const cols = Math.max(1, Math.floor((viewport.clientWidth - 60) / (NODE_W + 40)));
+            x = left; y = top;
+            for (let i = 0; i < 400; i += 1) {
+                x = left + (i % cols) * (NODE_W + 40);
+                y = top + Math.floor(i / cols) * 270;
+                if (!taken(x, y)) break;
+            }
         }
         graph = cleanGraph({ ...graph, nodes: [...graph.nodes, { id, kind, x, y }] });
         renderNodes();
@@ -613,7 +666,60 @@ export function createGenerativeBoard(host) {
         const card = e.target.closest?.('.gen-node');
         if (card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(card.dataset.node); }
     });
-    el.querySelectorAll('[data-gen-add]').forEach((b) => b.addEventListener('click', () => addNode(b.dataset.genAdd)));
+    const addToggle = el.querySelector('[data-gen-add-toggle]');
+    const addMenu = el.querySelector('[data-gen-add-menu]');
+    const genAc = new AbortController();
+    let pendingAddPoint = null;
+    const closeAddMenu = () => {
+        if (!addMenu || addMenu.classList.contains('hidden')) return;
+        addMenu.classList.add('hidden');
+        addToggle?.setAttribute('aria-expanded', 'false');
+        pendingAddPoint = null;
+    };
+    const openAddMenu = (clientX, clientY, stageCoords = null) => {
+        if (!addMenu) return;
+        pendingAddPoint = stageCoords;
+        addMenu.classList.remove('hidden');
+        addMenu.style.position = 'fixed';
+        addMenu.style.left = '0px';
+        addMenu.style.top = '0px';
+        const rect = addMenu.getBoundingClientRect();
+        const left = Math.max(8, Math.min(clientX, window.innerWidth - rect.width - 8));
+        const top = Math.max(8, Math.min(clientY, window.innerHeight - rect.height - 8));
+        addMenu.style.left = `${Math.round(left)}px`;
+        addMenu.style.top = `${Math.round(top)}px`;
+        addMenu.querySelector('[data-gen-add]')?.focus({ preventScroll: true });
+    };
+    addToggle?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!addMenu.classList.contains('hidden')) { closeAddMenu(); return; }
+        const r = addToggle.getBoundingClientRect();
+        addToggle.setAttribute('aria-expanded', 'true');
+        openAddMenu(r.left, Math.max(8, r.top - 190));
+    });
+    viewport.addEventListener('contextmenu', (e) => {
+        if (e.target.closest('.gen-node')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const [px, py] = stagePoint(e);
+        openAddMenu(e.clientX, e.clientY, { x: px, y: py });
+    });
+    addMenu?.addEventListener('keydown', (e) => {
+        const items = [...addMenu.querySelectorAll('[data-gen-add]')];
+        if (!items.length) return;
+        const idx = items.indexOf(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); closeAddMenu(); addToggle?.focus({ preventScroll: true }); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); items[(idx + 1) % items.length].focus(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); items[(idx - 1 + items.length) % items.length].focus(); }
+    });
+    document.addEventListener('pointerdown', (e) => {
+        if (!addMenu?.contains(e.target) && !addToggle?.contains(e.target)) closeAddMenu();
+    }, { signal: genAc.signal });
+    el.querySelectorAll('[data-gen-add]').forEach((b) => b.addEventListener('click', () => {
+        const pt = pendingAddPoint;
+        closeAddMenu();
+        addNode(b.dataset.genAdd, pt);
+    }));
 
     renderNodes();
     renderInspector();
@@ -625,6 +731,6 @@ export function createGenerativeBoard(host) {
             const first = graph.nodes.find((n) => n.id === selected) || graph.nodes[0];
             if (first) { viewport.scrollLeft = Math.max(0, first.x - 40); viewport.scrollTop = Math.max(0, first.y - 40); }
         },
-        destroy() { el.remove(); },
+        destroy() { genAc.abort(); el.remove(); },
     };
 }

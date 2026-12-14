@@ -10,6 +10,7 @@ import {
 import { findClosestTimelineSnap, formatTimelineSnapTime } from './cutroom/timelineSnap.js?v=20261208-nle1';
 import { normalizeTimelineMarkers } from './cutroom/timelineMarkers.js?v=20261208-nle1';
 import { IMAGE_SEGMENT_SECONDS } from './cutroom/editor-config.js?v=20261207-timeline1';
+import { openLayerEditor, openLayerMenu, sanitizeSvgOrHtml } from './layer-editor.js?v=20261214-cutroom2';
 
 const FPS = TIMELINE_FRAME_RATE;
 const MIN_CLIP_SECONDS = 0.2;
@@ -75,46 +76,156 @@ export function shotFrameAt(stills, progress, endHold = DEFAULT_END_HOLD, durati
     return { first: stills[segment], next, opacity: phase * phase * (3 - 2 * phase) };
 }
 
+export function computeSceneSpans(frames = [], clips = []) {
+    if (!Array.isArray(frames) || !frames.length || !Array.isArray(clips) || !clips.length) return [];
+    const sorted = [...frames].sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || a.x - b.x || a.y - b.y);
+    const spans = [];
+    for (const f of sorted) {
+        if (!f || typeof f.id !== 'string') continue;
+        const shotKeys = Array.isArray(f.shotKeys) ? new Set(f.shotKeys) : null;
+        const matched = [];
+        for (let i = 0; i < clips.length; i += 1) {
+            const c = clips[i];
+            const n = c.node;
+            const byKey = Boolean(shotKeys && ((n?.key && shotKeys.has(n.key)) || (n?.screenKey && shotKeys.has(n.screenKey))));
+            const byPos = Boolean(
+                n && Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.w) && Number.isFinite(n.h) &&
+                (n.x + n.w / 2) >= f.x && (n.x + n.w / 2) <= f.x + f.w &&
+                (n.y + n.h / 2) >= f.y && (n.y + n.h / 2) <= f.y + f.h,
+            );
+            if (byKey || byPos) matched.push({ clip: c, index: i });
+        }
+        if (!matched.length) continue;
+        const start = Math.min(...matched.map((m) => m.clip.start));
+        const end = Math.max(...matched.map((m) => m.clip.end));
+        if (!(end > start)) continue;
+        spans.push({
+            id: f.id,
+            title: f.title || 'Scene',
+            color: f.color || 'orange',
+            start,
+            end,
+            duration: round2(end - start),
+            clipCount: matched.length,
+            firstClipIndex: matched[0].index,
+        });
+    }
+    return spans;
+}
+
+export function parseVttTimestamp(raw) {
+    const parts = String(raw || '').trim().replace(',', '.').split(':');
+    if (parts.length === 3) {
+        return (Number(parts[0]) || 0) * 3600 + (Number(parts[1]) || 0) * 60 + (Number(parts[2]) || 0);
+    }
+    if (parts.length === 2) {
+        return (Number(parts[0]) || 0) * 60 + (Number(parts[1]) || 0);
+    }
+    return Number(parts[0]) || 0;
+}
+
+export function parseVttCues(rawText) {
+    const cues = [];
+    const lines = String(rawText || '').replace(/\r/g, '').split('\n');
+    let i = 0;
+    while (i < lines.length) {
+        const line = lines[i].trim();
+        if (line.includes('-->')) {
+            const [left, right] = line.split('-->');
+            const start = parseVttTimestamp(left);
+            const end = parseVttTimestamp((right || '').trim().split(/\s+/)[0]);
+            const body = [];
+            i += 1;
+            while (i < lines.length && lines[i].trim() !== '') {
+                body.push(lines[i].trim());
+                i += 1;
+            }
+            const cleanText = body.join('\n').replace(/<[^>]+>/g, '').trim();
+            if (end > start && cleanText) cues.push({ start, end, text: cleanText });
+        }
+        i += 1;
+    }
+    return cues;
+}
+
 export function createShotTimeline(host, {
     shots = [],
     targetDuration = null,
     markers: initialMarkers = [],
     layers: initialLayers = [],
+    scenes: initialScenes = [],
     audio = null,
+    projectMedia = { items: [], hyperframes: [] },
+    resolveMediaUrl = null,
+    onUploadMedia = null,
+    onCreateHyperframe = null,
+    onExportMp4 = null,
     onUpdateClips = null,
     onSplitClip = null,
     onReorderClips = null,
     onMarkersChange = null,
     onLayersChange = null,
     onUploadAudio = null,
-    onTargetDurationChange = null,
-    onExportMp4 = null,
+    onRemoveAudio = null,
     onOpenShot = null,
+    onShownClip = null,
     onSelectClip = null,
     onSelectAudioClip = null,
+    onSelectScene = null,
     resolveAudioUrl = null,
     initialIndex = null,
 } = {}) {
     let { clips, duration: contentEnd } = layoutShots(shots);
-    let targetSec = Number.isFinite(Number(targetDuration)) && Number(targetDuration) > 0 ? round2(targetDuration) : null;
+    const targetSec = Number.isFinite(Number(targetDuration)) && Number(targetDuration) > 0 ? round2(targetDuration) : null;
     let markers = normalizeTimelineMarkers(initialMarkers);
     let layers = Array.isArray(initialLayers) ? initialLayers.map((l) => ({ ...l })) : [];
+    let scenesList = Array.isArray(initialScenes) ? initialScenes.map((s) => ({ ...s })) : [];
+    let sceneStopAt = null;
     let currentAudio = audio && audio.url ? { ...audio } : null;
     let audioDur = Number.isFinite(Number(currentAudio?.duration)) && Number(currentAudio.duration) > 0 ? Number(currentAudio.duration) : 0;
-    // Generative audio clips are timeline layers with kind 'audio' ({ id, name, url | asset_id, start, duration, node }).
-    // Each sits on its own lane under the soundtrack, on the same timebase as the shots.
     const isAudioLayer = (l) => l?.kind === 'audio';
-    const textLayers = () => layers.filter((l) => !isAudioLayer(l));
+    const isCaptionLayer = (l) => l?.kind === 'captions';
+    const isVisualLayer = (l) => !isAudioLayer(l) && !isCaptionLayer(l);
+    const trackLayers = () => layers.filter((l) => !isAudioLayer(l));
     const genAudio = new Map();
+    const vttCache = new Map();
     let selectedAudioId = null;
-    const audioSpan = (layer) => {
+    let selectedLayerId = null;
+    const layerSpan = (layer, fallbackDur = MIN_CLIP_SECONDS) => {
         const start = Math.max(0, Number(layer.start) || 0);
-        const duration = Math.max(MIN_CLIP_SECONDS, Number(layer.duration) || genAudio.get(layer.id)?.duration || MIN_CLIP_SECONDS);
+        const duration = Math.max(MIN_CLIP_SECONDS, Number(layer.duration) || fallbackDur);
         return { start, end: start + duration, duration };
     };
+    const audioSpan = (layer) => layerSpan(layer, genAudio.get(layer.id)?.duration || MIN_CLIP_SECONDS);
+    const layerEnd = () => layers.reduce((end, l) => {
+        const s = isAudioLayer(l) ? audioSpan(l) : layerSpan(l, 2);
+        return Math.max(end, s.end);
+    }, 0);
     const genAudioEnd = () => layers.filter(isAudioLayer).reduce((end, l) => Math.max(end, audioSpan(l).end), 0);
 
-    const effectiveEnd = () => Math.max(contentEnd, targetSec || 0, audioDur || 0, genAudioEnd(), 1 / FPS);
+    const mediaSrcFor = (relOrUrl) => {
+        const raw = String(relOrUrl || '').trim();
+        if (!raw) return '';
+        if (/^(?:\/(?!\/)|blob:|https?:)/i.test(raw)) return raw;
+        return resolveMediaUrl ? resolveMediaUrl(raw) : raw;
+    };
+
+    const ensureVttLoaded = (layer) => {
+        const url = mediaSrcFor(layer.media_path || layer.url);
+        if (!url || vttCache.has(url)) return vttCache.get(url) || [];
+        vttCache.set(url, []);
+        fetch(url, { credentials: 'same-origin' })
+            .then((r) => (r.ok ? r.text() : ''))
+            .then((txt) => {
+                if (!el.isConnected) return;
+                vttCache.set(url, parseVttCues(txt));
+                paint();
+            })
+            .catch(() => {});
+        return [];
+    };
+
+    const effectiveEnd = () => Math.max(contentEnd, targetSec || 0, audioDur || 0, layerEnd(), 1 / FPS);
     let total = Math.max(contentEnd, 1 / FPS);
     let projectDuration = getTimelineProjectDuration(effectiveEnd());
     const minZoomFor = (dur) => Math.max(TIMELINE_MIN_ZOOM, Math.min(TIMELINE_MAX_ZOOM, getTimelineZoomForVisibleDuration(dur)));
@@ -149,14 +260,28 @@ export function createShotTimeline(host, {
     };
     if (currentAudio) attachAudioElement(currentAudio);
 
+    const resolveAnyAudioUrl = (layer) => {
+        const direct = resolveAudioUrl ? resolveAudioUrl(layer) : '';
+        if (direct) return String(direct);
+        return mediaSrcFor(layer.media_path || layer.url);
+    };
+
     const attachGenAudio = () => {
+        const activeIds = new Set();
         for (const layer of layers.filter(isAudioLayer)) {
-            const url = String((resolveAudioUrl ? resolveAudioUrl(layer) : layer.url) || '');
-            if (!url || genAudio.has(layer.id)) continue;
+            activeIds.add(layer.id);
+            const url = resolveAnyAudioUrl(layer);
+            const existing = genAudio.get(layer.id);
+            if (!url) continue;
+            if (existing && existing.url === url) {
+                existing.el.muted = Boolean(muted || layer.muted);
+                continue;
+            }
+            if (existing) { try { existing.el.pause(); existing.el.src = ''; } catch {} }
             const element = new Audio(url);
             element.preload = 'auto';
-            element.muted = muted;
-            const entry = { el: element, duration: 0 };
+            element.muted = Boolean(muted || layer.muted);
+            const entry = { el: element, url, duration: 0 };
             element.addEventListener('loadedmetadata', () => {
                 if (genAudio.get(layer.id) !== entry || !Number.isFinite(element.duration) || element.duration <= 0) return;
                 entry.duration = round2(element.duration);
@@ -164,26 +289,43 @@ export function createShotTimeline(host, {
             });
             genAudio.set(layer.id, entry);
         }
+        for (const [id, entry] of [...genAudio.entries()]) {
+            if (!activeIds.has(id)) {
+                try { entry.el.pause(); entry.el.src = ''; } catch {}
+                genAudio.delete(id);
+            }
+        }
     };
     attachGenAudio();
-    // Playhead -> generative audio: inside a clip it plays from (playhead - clip start); outside it, or when paused, it is silent.
+
     const syncGenAudio = () => {
         for (const layer of layers.filter(isAudioLayer)) {
             const entry = genAudio.get(layer.id);
             if (!entry) continue;
             const a = entry.el;
-            const { start, end } = audioSpan(layer);
+            const { start, end, duration } = audioSpan(layer);
+            const isMuted = Boolean(muted || layer.muted);
+            a.muted = isMuted;
             if (time < start - 1e-6 || time >= end - 1e-6) { if (!a.paused) a.pause(); continue; }
-            const offset = time - start;
+            const localT = time - start;
+            const baseVol = Math.max(0, Math.min(1, Number(layer.volume ?? 1)));
+            const fadeIn = Math.max(0, Number(layer.fade_in) || 0);
+            const fadeOut = Math.max(0, Number(layer.fade_out) || 0);
+            let env = 1;
+            if (fadeIn > 0 && localT < fadeIn) env = Math.min(env, localT / fadeIn);
+            if (fadeOut > 0 && localT > duration - fadeOut) env = Math.min(env, Math.max(0, (duration - localT) / fadeOut));
+            try { a.volume = Math.max(0, Math.min(1, baseVol * env)); } catch {}
+            const srcOffset = Math.max(0, Number(layer.source_start) || 0) + localT;
+            const targetTime = a.duration ? Math.min(Math.max(0, a.duration - 0.02), srcOffset) : srcOffset;
             try {
-                if (!playing) {
+                if (!playing || isMuted) {
                     if (!a.paused) a.pause();
-                    if (Math.abs((a.currentTime || 0) - offset) > 0.001) a.currentTime = offset;
+                    if (Math.abs((a.currentTime || 0) - targetTime) > 0.02) a.currentTime = targetTime;
                 } else if (a.paused) {
-                    a.currentTime = offset;
+                    a.currentTime = targetTime;
                     a.play().catch(() => {});
-                } else if (Math.abs((a.currentTime || 0) - offset) > 0.08) {
-                    a.currentTime = offset;
+                } else if (Math.abs((a.currentTime || 0) - targetTime) > 0.12) {
+                    a.currentTime = targetTime;
                 }
             } catch { /* metadata not ready yet */ }
         }
@@ -193,89 +335,95 @@ export function createShotTimeline(host, {
     el.className = 'shot-tl';
     el.tabIndex = 0;
     el.setAttribute('role', 'group');
+    el.setAttribute('aria-keyshortcuts', 'Enter Space Home End ArrowLeft ArrowRight Shift+PageUp Shift+PageDown');
     el.setAttribute('aria-label', 'Storyboard timeline editor');
     el.innerHTML = `
         <div class="shot-tl-preview">
             <img data-tl-frame alt="" hidden>
             <img data-tl-next-image alt="" aria-hidden="true" hidden>
+            <video data-tl-clip-video playsinline preload="auto" hidden aria-label="Shot video preview"></video>
+            <video data-tl-previz-video playsinline preload="auto" muted hidden aria-label="Blender previz preview"></video>
+            <div class="shot-tl-stage-overlays" data-tl-stage-overlays aria-label="Stage overlays"></div>
+            <p class="shot-tl-vtt-caption" data-tl-vtt-caption hidden></p>
             <p class="shot-tl-noimage" data-tl-noimage hidden>No image for this shot yet</p>
-            <p class="shot-tl-overlay" data-tl-overlay hidden></p>
-            <p class="shot-tl-caption" data-tl-caption></p>
-        </div>
-        <div class="shot-tl-bar">
-            <div class="shot-tl-transport">
-                <button type="button" class="header-button" data-tl-prev aria-label="Previous frame" title="Previous frame (Left arrow)">&#9664;&#8203;|</button>
-                <button type="button" class="header-button" data-tl-play aria-label="Play" title="Play (Space)">&#9654;</button>
-                <button type="button" class="header-button" data-tl-next aria-label="Next frame" title="Next frame (Right arrow)">|&#8203;&#9654;</button>
-                <span class="shot-tl-time" data-tl-time aria-live="off"></span>
-                <label class="shot-tl-target" title="Target storyboard duration in seconds">
-                    <span>Target</span>
-                    <input type="number" step="0.01" min="0" placeholder="auto" data-tl-target value="${targetSec != null ? esc(targetSec) : ''}" aria-label="Target duration in seconds">
-                    <span>s</span>
-                </label>
+            <div class="erd-dock erd-dock-right shot-tl-preview-mode" data-tl-preview-mode hidden role="group" aria-label="Preview source">
+                <button type="button" class="erd-dock-button" data-tl-mode="stills" aria-pressed="true">Program</button>
+                <button type="button" class="erd-dock-button" data-tl-mode="previz" aria-pressed="false">Previz</button>
             </div>
-            <div class="shot-tl-tools">
-                <button type="button" class="header-button" data-tl-split title="Split shot at playhead (S)" ${onSplitClip ? '' : 'hidden'}>Split</button>
-                <button type="button" class="header-button" data-tl-marker title="Add beat marker at playhead (M)">+ Marker</button>
-                <div class="shot-tl-layer-wrap">
-                    <button type="button" class="header-button" data-tl-add-layer aria-haspopup="menu" aria-expanded="false" title="Add timeline layer">+ Layer</button>
-                    <div class="shot-tl-layer-menu hidden" data-tl-layer-menu role="menu">
-                        <button type="button" role="menuitem" data-tl-add-text-layer>Text overlay layer</button>
-                        <button type="button" role="menuitem" data-tl-add-audio-layer>Audio track (upload MP3/WAV)</button>
+            <div class="erd-dock erd-dock-left shot-tl-transport" role="group" aria-label="Playback">
+                <button type="button" class="erd-dock-button" data-tl-prev aria-label="Previous shot" title="Previous shot"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2.5 3h1.8v10H2.5zM13 3v10L5 8z"/></svg></button>
+                <button type="button" class="erd-dock-button" data-tl-play aria-label="Play" title="Play (Space)"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11L13 8z"/></svg><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 3h3.5v10H3zm6.5 0H13v10H9.5z"/></svg></button>
+                <button type="button" class="erd-dock-button" data-tl-next aria-label="Next shot" title="Next shot"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.7 3h1.8v10h-1.8zM3 3v10l8-5z"/></svg></button>
+                <span class="erd-dock-divider"></span>
+                <span class="shot-tl-time" title="Enter returns to the start" data-tl-time aria-live="off"></span>
+                <span class="erd-dock-divider" data-tl-mute-divider hidden></span>
+                <button type="button" class="erd-dock-button" data-tl-mute aria-pressed="false" aria-label="Mute audio" title="Mute audio" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-3v9.6l-3.4-3H2.5z" fill="currentColor" stroke="none"/><path d="M10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a6 6 0 0 1 0 8.4"/></svg><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-3v9.6l-3.4-3H2.5z" fill="currentColor" stroke="none"/><path d="M10.5 5.8l3.5 4.4M14 5.8l-3.5 4.4"/></svg></button>
+            </div>
+        </div>
+        <input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" data-tl-audio-file hidden>
+        <div class="shot-tl-stage">
+            <div class="shot-tl-scroll" data-tl-scroll>
+                <div class="shot-tl-timeline-wrap" data-tl-timeline-wrap>
+                    <div class="shot-tl-track-labels" data-tl-track-labels aria-hidden="true"></div>
+                    <div class="shot-tl-track" data-tl-track>
+                        <div class="shot-tl-ruler" data-tl-ruler></div>
+                        <div class="shot-tl-scenes" data-tl-scenes aria-label="Chapters and scenes" hidden></div>
+                        <div class="shot-tl-markers" data-tl-markers aria-label="Beat markers"></div>
+                        <div class="shot-tl-row shot-tl-frames" data-tl-frames aria-label="Video track"></div>
+                        <div class="shot-tl-row shot-tl-captions" data-tl-captions aria-label="Shot titles"></div>
+                        <div class="shot-tl-extra-layers" data-tl-extra-layers aria-label="Visual and caption layers"></div>
+                        <div class="shot-tl-row shot-tl-audio" data-tl-audio aria-label="Soundtrack" hidden></div>
+                        <div class="shot-tl-gen-audio" data-tl-gen-audio aria-label="Audio tracks"></div>
+                        <div class="shot-tl-snap-guide" data-tl-snap-guide hidden></div>
+                        <div class="shot-tl-playhead" data-tl-playhead role="slider" aria-label="Playhead" aria-valuemin="0"></div>
                     </div>
                 </div>
-                <input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" data-tl-audio-file hidden>
-                <button type="button" class="header-button" data-tl-snap aria-pressed="true" title="Snap edges to playhead, clips, and markers">Snap</button>
-                <button type="button" class="header-button" data-tl-ripple aria-pressed="true" title="Shift downstream shots when trimming">Ripple</button>
-                <button type="button" class="header-button" data-tl-mute aria-pressed="false" title="Mute / unmute audio track"${currentAudio ? '' : ' hidden'}>Audio</button>
-                ${onExportMp4 ? '<button type="button" class="header-button primary" data-tl-export title="Render storyboard to MP4 using local FFmpeg">Export MP4</button>' : ''}
-                <span class="shot-tl-zoom"><button type="button" class="header-button" data-tl-zoom-out aria-label="Zoom out">&minus;</button><span data-tl-zoom></span><button type="button" class="header-button" data-tl-zoom-in aria-label="Zoom in">+</button></span>
             </div>
-        </div>
-        <div class="shot-tl-inspector" data-tl-inspector>
-            <strong class="shot-tl-insp-title" data-tl-insp-title></strong>
-            <label><span>Start</span><input type="number" step="0.05" min="0" data-tl-insp-start aria-label="Selected shot start seconds"><span>s</span></label>
-            <label><span>End</span><input type="number" step="0.05" min="0.2" data-tl-insp-end aria-label="Selected shot end seconds"><span>s</span></label>
-            <label><span>Dur</span><input type="number" step="0.05" min="0.2" data-tl-insp-dur aria-label="Selected shot duration seconds"><span>s</span></label>
-            <div class="shot-tl-insp-order">
-                <button type="button" class="header-button" data-tl-move-left title="Move shot earlier">&#8592;</button>
-                <button type="button" class="header-button" data-tl-move-right title="Move shot later">&#8594;</button>
+            <div class="erd-dock erd-dock-left shot-tl-footer-tools" role="group" aria-label="Timeline layers">
+                <button type="button" class="erd-dock-button" data-tl-add-layer title="Add text, SVG, widget, HyperFrame, audio stem, or captions">+ Layer</button>
             </div>
-            <span class="shot-tl-shot" data-tl-shot></span>
-            ${onOpenShot ? '<button type="button" class="header-button" data-tl-edit-shot aria-haspopup="dialog">Edit shot</button>' : ''}
-        </div>
-        ${clips.some((clip) => clip.note) ? `
-            <section class="shot-tl-notes" aria-label="Shot notes">
-                <div class="shot-tl-notes-heading">
-                    <span>Shot notes</span>
-                    <strong data-tl-note-title></strong>
-                </div>
-                <div class="shot-tl-notes-body" data-tl-note tabindex="0" aria-label="Current shot notes"></div>
-            </section>` : ''}
-        <div class="shot-tl-scroll" data-tl-scroll>
-            <div class="shot-tl-track" data-tl-track>
-                <div class="shot-tl-ruler" data-tl-ruler></div>
-                <div class="shot-tl-markers" data-tl-markers aria-label="Beat markers"></div>
-                <div class="shot-tl-row shot-tl-frames" data-tl-frames aria-label="Shots"></div>
-                <div class="shot-tl-row shot-tl-captions" data-tl-captions aria-label="Captions"></div>
-                <div class="shot-tl-extra-layers" data-tl-extra-layers></div>
-                <div class="shot-tl-row shot-tl-audio" data-tl-audio aria-label="Audio track"></div>
-                <div class="shot-tl-gen-audio" data-tl-gen-audio aria-label="Generative audio"></div>
-                <div class="shot-tl-target-line" data-tl-target-line hidden></div>
-                <div class="shot-tl-snap-guide" data-tl-snap-guide hidden></div>
-                <div class="shot-tl-playhead" data-tl-playhead role="slider" aria-label="Playhead" aria-valuemin="0"></div>
+            <div class="erd-dock erd-dock-right shot-tl-zoom-dock" role="group" aria-label="Timeline zoom">
+                <button type="button" class="erd-dock-button" data-tl-zoom-out aria-label="Zoom out timeline" title="Zoom out timeline">&minus;</button>
+                <span class="shot-tl-zoom-label" data-tl-zoom></span>
+                <button type="button" class="erd-dock-button" data-tl-zoom-in aria-label="Zoom in timeline" title="Zoom in timeline">+</button>
             </div>
         </div>`;
     host.replaceChildren(el);
 
     const $ = (s) => el.querySelector(s);
-    const scroll = $('[data-tl-scroll]'), track = $('[data-tl-track]'), ruler = $('[data-tl-ruler]');
+    const scroll = $('[data-tl-scroll]'), trackLabels = $('[data-tl-track-labels]'), track = $('[data-tl-track]'), ruler = $('[data-tl-ruler]'), scenesLayer = $('[data-tl-scenes]');
     const markersLayer = $('[data-tl-markers]'), framesRow = $('[data-tl-frames]'), captionsRow = $('[data-tl-captions]');
-    const playhead = $('[data-tl-playhead]'), snapGuide = $('[data-tl-snap-guide]'), targetLine = $('[data-tl-target-line]');
-    const frameImg = $('[data-tl-frame]'), noImage = $('[data-tl-noimage]'), captionEl = $('[data-tl-caption]');
+    const playhead = $('[data-tl-playhead]'), snapGuide = $('[data-tl-snap-guide]');
+    const frameImg = $('[data-tl-frame]'), noImage = $('[data-tl-noimage]');
     const nextImage = $('[data-tl-next-image]');
-    const noteTitle = $('[data-tl-note-title]'), noteBody = $('[data-tl-note]');
-    const inspTitle = $('[data-tl-insp-title]'), inspStart = $('[data-tl-insp-start]'), inspEnd = $('[data-tl-insp-end]'), inspDur = $('[data-tl-insp-dur]');
+    const clipVideo = $('[data-tl-clip-video]');
+    const stageOverlays = $('[data-tl-stage-overlays]');
+    const vttCaptionEl = $('[data-tl-vtt-caption]');
+    const previzVideo = $('[data-tl-previz-video]'), previewModeDock = $('[data-tl-preview-mode]');
+    let previewMode = 'stills';
+    let previzInfo = null;
+    const syncPrevizMute = () => {
+        if (!previzVideo) return;
+        previzVideo.muted = Boolean(audioEl || genAudio.size || muted);
+    };
+    const setPreviewMode = (mode) => {
+        const canPreviz = Boolean(previzInfo?.url && previzVideo?.getAttribute('src'));
+        previewMode = mode === 'previz' && canPreviz ? 'previz' : 'stills';
+        previewModeDock?.querySelectorAll('[data-tl-mode]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', String(btn.dataset.tlMode === previewMode));
+        });
+        if (previewMode !== 'previz' && previzVideo) {
+            try { previzVideo.pause(); } catch {}
+        }
+        syncPrevizMute();
+        paint();
+    };
+    previewModeDock?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-tl-mode]');
+        if (!btn) return;
+        e.stopPropagation();
+        setPreviewMode(btn.dataset.tlMode);
+    });
     const pct = (t) => `${(t / projectDuration) * 100}%`;
 
     const buildSnapPoints = (excludeIdx = -1) => {
@@ -299,9 +447,13 @@ export function createShotTimeline(host, {
     };
 
     const renderTracks = () => {
+        const layerRows = trackLayers();
+        const audioLayerList = layers.filter(isAudioLayer);
+        const hasShotVideoAudio = clips.some((c) => Boolean(c.media_path) && !c.muted);
+
         framesRow.innerHTML = clips.map((c, i) => {
             const stills = images[i];
-            const cls = ['shot-tl-clip', stills.length ? 'has-image' : '', i === selectedIndex ? 'is-selected' : '', i === shownIndex ? 'is-current' : ''].filter(Boolean).join(' ');
+            const cls = ['shot-tl-clip', stills.length ? 'has-image' : '', c.media_path ? 'has-media' : '', i === selectedIndex ? 'is-selected' : '', i === shownIndex ? 'is-current' : ''].filter(Boolean).join(' ');
             const lastHold = c.end_hold ?? DEFAULT_END_HOLD;
             const interval = (1 - lastHold) / Math.max(1, stills.length - 1);
             const fadeShare = (dissolveLength(interval, c.duration) / interval) * 100;
@@ -324,66 +476,81 @@ export function createShotTimeline(host, {
         }).join('');
         const extraLayersEl = $('[data-tl-extra-layers]');
         if (extraLayersEl) {
-            extraLayersEl.innerHTML = textLayers().map((layer) => {
-                const start = Math.max(0, Number(layer.start) || 0);
-                const dur = Math.max(0.5, Number(layer.duration) || Math.min(2, total));
+            extraLayersEl.innerHTML = layerRows.map((layer) => {
+                const { start, end, duration } = layerSpan(layer, 2);
+                const kind = layer.kind || 'text';
+                const laneName = layer.lane || (kind === 'hyperframe' ? 'HyperFrame' : kind === 'captions' ? 'Captions' : kind.charAt(0).toUpperCase() + kind.slice(1));
+                const label = layer.name || layer.text || layer.composition_slug || layer.slug || layer.media_path || laneName;
+                const sel = layer.id === selectedLayerId ? ' is-selected' : '';
                 return `<div class="shot-tl-row shot-tl-overlay-row" data-tl-layer-id="${esc(layer.id)}">
-                    <div class="shot-tl-overlay-clip" style="left:${pct(start)};width:${pct(dur)}" title="Double-click to edit overlay text, right-click to remove">
-                        <span>${esc(layer.text || layer.name || 'Text overlay')}</span>
+                    <div class="shot-tl-overlay-clip is-kind-${esc(kind)}${sel}" data-tl-layer-move="${esc(layer.id)}" style="left:${pct(start)};width:${pct(duration)}" title="${esc(`${label} (${start.toFixed(2)}s-${end.toFixed(2)}s) - Double-click to edit, drag to move`)}">
+                        <span class="shot-tl-handle shot-tl-handle-l" data-tl-layer-trim="l" data-tl-layer-trim-id="${esc(layer.id)}" title="Trim layer start"></span>
+                        <span class="shot-tl-layer-label">${esc(label)}</span>
+                        <span class="shot-tl-handle shot-tl-handle-r" data-tl-layer-trim="r" data-tl-layer-trim-id="${esc(layer.id)}" title="Trim layer duration"></span>
                     </div>
                 </div>`;
             }).join('');
         }
         const audioRow = $('[data-tl-audio]');
         if (audioRow) {
+            const showLegacyRow = Boolean(currentAudio?.url) || (!audioLayerList.length && !hasShotVideoAudio);
+            audioRow.hidden = !showLegacyRow;
             if (currentAudio?.url) {
                 const aLen = audioDur || targetSec || contentEnd || 1;
-                audioRow.innerHTML = `<div class="shot-tl-audio-clip" style="left:0%;width:${pct(aLen)}"><span>&#9835; ${esc(currentAudio.name || 'Audio track')}${audioDur ? ` (${audioDur.toFixed(2)}s)` : ''}</span></div>`;
-            } else {
+                audioRow.innerHTML = `<div class="shot-tl-audio-clip" style="left:0%;width:${pct(aLen)}" title="Right-click to replace or remove audio"><span>&#9835; ${esc(currentAudio.name || 'Audio track')}${audioDur ? ` (${audioDur.toFixed(2)}s)` : ''}</span></div>`;
+            } else if (showLegacyRow) {
                 audioRow.innerHTML = `<button type="button" class="shot-tl-audio-empty" data-tl-attach-audio>+ Attach audio track (MP3 / WAV)</button>`;
+            } else {
+                audioRow.innerHTML = '';
             }
         }
         const genAudioRows = $('[data-tl-gen-audio]');
         if (genAudioRows) {
-            genAudioRows.innerHTML = layers.filter(isAudioLayer).map((layer) => {
+            genAudioRows.innerHTML = audioLayerList.map((layer) => {
                 const { start, end, duration } = audioSpan(layer);
-                const title = layer.name || 'Generative audio';
-                return `<div class="shot-tl-row shot-tl-audio" data-tl-gen-audio-row="${esc(layer.id)}">
-                    <div class="shot-tl-audio-clip shot-tl-gen-audio-clip${layer.id === selectedAudioId ? ' is-selected' : ''}" data-tl-gen-audio-id="${esc(layer.id)}" style="left:${pct(start)};width:${pct(duration)}" title="${esc(`${title}: ${frameTimecode(start)} to ${frameTimecode(end)}`)}">
-                        <span>&#9835; ${esc(title)} · ${start.toFixed(2)}–${end.toFixed(2)}s (${duration.toFixed(2)}s)</span>
+                const title = layer.name || 'Audio stem';
+                const volPct = layer.volume != null ? Math.round(Number(layer.volume) * 100) : 100;
+                const badge = layer.muted ? ' [muted]' : (volPct !== 100 ? ` · ${volPct}%` : '');
+                const sel = (layer.id === selectedAudioId || layer.id === selectedLayerId) ? ' is-selected' : '';
+                return `<div class="shot-tl-row shot-tl-audio" data-tl-gen-audio-row="${esc(layer.id)}" data-tl-layer-id="${esc(layer.id)}">
+                    <div class="shot-tl-audio-clip shot-tl-gen-audio-clip${sel}${layer.muted ? ' is-muted' : ''}" data-tl-gen-audio-id="${esc(layer.id)}" data-tl-layer-move="${esc(layer.id)}" style="left:${pct(start)};width:${pct(duration)}" title="${esc(`${title}: ${start.toFixed(2)}s-${end.toFixed(2)}s (Double-click to edit)`)}">
+                        <span class="shot-tl-handle shot-tl-handle-l" data-tl-layer-trim="l" data-tl-layer-trim-id="${esc(layer.id)}" title="Trim audio start"></span>
+                        <span class="shot-tl-layer-label">&#9835; ${esc(title)}${esc(badge)} · ${start.toFixed(2)}-${end.toFixed(2)}s</span>
+                        <span class="shot-tl-handle shot-tl-handle-r" data-tl-layer-trim="r" data-tl-layer-trim-id="${esc(layer.id)}" title="Trim audio end"></span>
                     </div>
                 </div>`;
             }).join('');
         }
+        const hasAudio = Boolean(currentAudio?.url || genAudio.size || hasShotVideoAudio);
         const muteBtn = $('[data-tl-mute]');
-        if (muteBtn) muteBtn.hidden = !currentAudio?.url && !genAudio.size;
-        markersLayer.innerHTML = markers.map((m) => `<button type="button" class="shot-tl-marker" data-tl-marker-id="${esc(m.id)}" style="left:${pct(m.time)}" title="${esc(m.title || 'Beat marker')} (${formatTimelineSnapTime(m.time)}) — Right-click to delete"><span></span></button>`).join('');
-        if (targetSec != null) {
-            targetLine.style.left = pct(targetSec);
-            targetLine.title = `Target duration: ${targetSec}s`;
-            targetLine.hidden = false;
-        } else {
-            targetLine.hidden = true;
+        const muteDivider = $('[data-tl-mute-divider]');
+        if (muteBtn) muteBtn.hidden = !hasAudio;
+        if (muteDivider) muteDivider.hidden = !hasAudio;
+        markersLayer.innerHTML = markers.map((m) => `<button type="button" class="shot-tl-marker" data-tl-marker-id="${esc(m.id)}" style="left:${pct(m.time)}" title="${esc(m.title || 'Beat marker')} (${formatTimelineSnapTime(m.time)}) - Right-click for options"><span></span></button>`).join('');
+        if (scenesLayer) {
+            const spans = computeSceneSpans(scenesList, clips);
+            scenesLayer.hidden = spans.length === 0;
+            scenesLayer.innerHTML = spans.map((s) => `<button type="button" class="shot-tl-scene" data-tl-scene-id="${esc(s.id)}" data-color="${esc(s.color || 'orange')}" style="left:${pct(s.start)};width:${pct(s.duration)}" title="${esc(`${s.title} · ${s.clipCount} shot(s) · ${s.duration.toFixed(1)}s`)}"><span class="shot-tl-scene-title">${esc(s.title)}</span><span class="shot-tl-scene-dur">${s.duration.toFixed(1)}s</span></button>`).join('');
+        }
+        if (trackLabels) {
+            const labelItems = [
+                { cls: 'is-ruler', label: 'Time' },
+                ...(scenesLayer && !scenesLayer.hidden ? [{ cls: 'is-scenes', label: 'Chapters' }] : []),
+                { cls: 'is-frames', label: 'Video' },
+                { cls: 'is-captions', label: 'Shots' },
+                ...layerRows.map((l) => ({
+                    cls: 'is-overlay',
+                    label: l.lane || (l.kind === 'hyperframe' ? 'HyperFrame' : l.kind === 'captions' ? 'Captions' : l.kind || 'Layer'),
+                })),
+                ...(audioRow && !audioRow.hidden ? [{ cls: 'is-audio', label: 'Audio' }] : []),
+                ...audioLayerList.map((l) => ({
+                    cls: 'is-audio',
+                    label: l.lane || (l.stem === 'music' ? 'Music' : l.stem === 'voice' ? 'Voice' : 'Audio'),
+                })),
+            ];
+            trackLabels.innerHTML = labelItems.map((it) => `<div class="shot-tl-lbl ${it.cls}" title="${esc(it.label)}">${esc(it.label)}</div>`).join('');
         }
         playhead.setAttribute('aria-valuemax', String(Math.round(total * FPS)));
-        syncInspector();
-    };
-
-    const syncInspector = () => {
-        const c = clips[selectedIndex];
-        const insp = $('[data-tl-inspector]');
-        if (!c || !insp) return;
-        const localStart = round2(c.start - (c.boardOffset || 0));
-        const localEnd = round2(c.end - (c.boardOffset || 0));
-        inspTitle.textContent = c.caption || `Shot ${selectedIndex + 1}`;
-        inspStart.value = String(localStart);
-        inspEnd.value = String(localEnd);
-        inspDur.value = String(round2(c.duration));
-        const sameBoardPrev = selectedIndex > 0 && clips[selectedIndex - 1]?.board === c.board;
-        const sameBoardNext = selectedIndex < clips.length - 1 && clips[selectedIndex + 1]?.board === c.board;
-        const moveL = $('[data-tl-move-left]'), moveR = $('[data-tl-move-right]');
-        if (moveL) moveL.disabled = !sameBoardPrev || !onReorderClips;
-        if (moveR) moveR.disabled = !sameBoardNext || !onReorderClips;
     };
 
     const refreshScaleAndRender = () => {
@@ -398,16 +565,19 @@ export function createShotTimeline(host, {
 
     const drawRuler = () => {
         const w = track.clientWidth || 1;
+        const pxPerSec = w / Math.max(0.1, projectDuration);
+        const visibleW = Math.max(100, (scroll.clientWidth || w) - 76);
         const visibleStart = (scroll.scrollLeft / w) * projectDuration;
-        const visibleEnd = ((scroll.scrollLeft + scroll.clientWidth) / w) * projectDuration;
-        ruler.innerHTML = getTimelineRulerTicks(projectDuration, zoom, visibleStart, visibleEnd)
+        const visibleEnd = ((scroll.scrollLeft + visibleW) / w) * projectDuration;
+        ruler.innerHTML = getTimelineRulerTicks(projectDuration, zoom, visibleStart, visibleEnd, { minimumMajorStep: 48 / pxPerSec })
             .map((t) => `<span class="shot-tl-tick${t.isMajor ? ' is-major' : ''}" style="left:${t.left}%">${esc(t.label)}</span>`).join('');
     };
 
     const applyZoom = (next, anchorTime = time) => {
         const anchorX = (anchorTime / projectDuration) * track.clientWidth - scroll.scrollLeft;
         zoom = Math.max(minZoom, clampTimelineZoom(next));
-        track.style.width = `${getTimelineTrackWidthPercent(projectDuration, zoom)}%`;
+        const baseW = Math.max(200, (scroll.clientWidth || 600) - 76);
+        track.style.width = `${Math.round(baseW * getTimelineTrackWidthPercent(projectDuration, zoom) / 100)}px`;
         scroll.scrollLeft = Math.max(0, (anchorTime / projectDuration) * track.clientWidth - anchorX);
         $('[data-tl-zoom]').textContent = getTimelineZoomLabel(zoom);
         $('[data-tl-zoom-out]').disabled = zoom <= minZoom + 1e-6;
@@ -416,8 +586,305 @@ export function createShotTimeline(host, {
     };
 
     const keepPlayheadVisible = () => {
+        const viewW = Math.max(100, scroll.clientWidth - 76);
         const x = (time / projectDuration) * track.clientWidth;
-        if (x < scroll.scrollLeft || x > scroll.scrollLeft + scroll.clientWidth - 24) scroll.scrollLeft = Math.max(0, x - scroll.clientWidth * 0.25);
+        if (x < scroll.scrollLeft || x > scroll.scrollLeft + viewW - 24) scroll.scrollLeft = Math.max(0, x - viewW * 0.25);
+    };
+
+    let mediaState = {
+        items: Array.isArray(projectMedia?.items) ? projectMedia.items : [],
+        hyperframes: Array.isArray(projectMedia?.hyperframes) ? projectMedia.hyperframes : [],
+    };
+    let activeClipVideoUrl = '';
+    let clipVideoFailed = false;
+    if (clipVideo) {
+        clipVideo.addEventListener('error', () => {
+            clipVideoFailed = true;
+            clipVideo.hidden = true;
+            paint();
+        });
+    }
+
+    const seekHyperframeIframe = (iframe, localT) => {
+        try {
+            const win = iframe.contentWindow;
+            if (!win) return;
+            const timelines = win.__timelines;
+            if (timelines && typeof timelines === 'object') {
+                const tlObj = timelines.main || Object.values(timelines)[0];
+                if (tlObj && typeof tlObj.seek === 'function') {
+                    tlObj.pause?.();
+                    tlObj.seek(localT);
+                }
+            }
+            win.postMessage({ type: 'hf-seek', time: localT }, '*');
+        } catch {}
+    };
+
+    let stageDrag = null;
+    const commitLayers = () => {
+        attachGenAudio();
+        refreshScaleAndRender();
+        onLayersChange?.(layers);
+    };
+
+    const openEditorForLayer = (layer, opener = el) => {
+        openLayerEditor({
+            opener,
+            layer,
+            totalDuration: total,
+            playheadTime: time,
+            projectMedia: mediaState,
+            onUploadMedia,
+            onCreateHyperframe: async (spec) => {
+                const created = await onCreateHyperframe?.(spec);
+                if (created?.slug) {
+                    mediaState = {
+                        ...mediaState,
+                        hyperframes: [...mediaState.hyperframes.filter((h) => h.slug !== created.slug), created],
+                    };
+                }
+                return created;
+            },
+            onSave: (saved) => {
+                const idx = layers.findIndex((l) => l.id === saved.id);
+                if (idx >= 0) layers[idx] = saved;
+                else layers.push(saved);
+                selectedLayerId = saved.id;
+                if (isAudioLayer(saved)) selectedAudioId = saved.id;
+                commitLayers();
+            },
+            onDelete: (target) => {
+                layers = layers.filter((l) => l.id !== target.id);
+                if (selectedLayerId === target.id) selectedLayerId = null;
+                if (selectedAudioId === target.id) selectedAudioId = null;
+                commitLayers();
+            },
+        });
+    };
+
+    const buildExportPayload = () => ({
+        fps: FPS,
+        clips: clips.map((c, idx) => ({
+            caption: c.caption || `Shot ${idx + 1}`,
+            duration: round2(c.duration),
+            media_path: c.media_path || '',
+            source_start: Number(c.source_start) || 0,
+            muted: Boolean(c.muted),
+            volume: c.volume != null ? Number(c.volume) : 1,
+            end_hold: c.end_hold ?? DEFAULT_END_HOLD,
+            note: c.note || '',
+            frames: images[idx] || [],
+        })),
+        audio_layers: layers.filter(isAudioLayer),
+        visual_layers: layers.filter((l) => !isAudioLayer(l)),
+    });
+
+    const triggerExportMp4 = () => {
+        if (!onExportMp4) return;
+        onExportMp4(buildExportPayload());
+    };
+
+    const syncCaptions = () => {
+        if (!vttCaptionEl) return;
+        const captionLayers = layers.filter(isCaptionLayer);
+        let activeCue = '';
+        let pos = 'bottom';
+        for (const layer of captionLayers) {
+            const { start, end } = layerSpan(layer, total);
+            if (time < start - 1e-6 || time >= end - 1e-6) continue;
+            const cues = ensureVttLoaded(layer);
+            const localT = time - start;
+            const hit = cues.find((c) => localT >= c.start && localT <= c.end);
+            if (hit) {
+                activeCue = hit.text;
+                pos = layer.position || 'bottom';
+                break;
+            }
+        }
+        vttCaptionEl.dataset.pos = pos;
+        vttCaptionEl.textContent = activeCue;
+        vttCaptionEl.hidden = !activeCue;
+    };
+
+    const syncStageOverlays = () => {
+        if (!stageOverlays) return;
+        const active = layers.filter((layer) => {
+            if (!isVisualLayer(layer)) return false;
+            const { start, end } = layerSpan(layer, 2);
+            return time >= start - 1e-6 && time < end - 1e-6;
+        });
+        const activeIds = new Set(active.map((l) => String(l.id)));
+        for (const node of [...stageOverlays.children]) {
+            if (!activeIds.has(node.dataset.stageLayerId)) node.remove();
+        }
+        for (const layer of active) {
+            const idStr = String(layer.id);
+            const { start, duration } = layerSpan(layer, 2);
+            const localT = Math.max(0, time - start);
+            const progress = Math.max(0, Math.min(1, localT / Math.max(0.05, duration)));
+            let node = stageOverlays.querySelector(`[data-stage-layer-id="${CSS.escape(idStr)}"]`);
+            const renderSig = JSON.stringify([
+                layer.kind, layer.text, layer.svg, layer.html, layer.media_path, layer.url,
+                layer.composition_slug || layer.slug, layer.font_size, layer.color, layer.bg_style, layer.animation,
+            ]);
+            if (!node) {
+                node = document.createElement('div');
+                node.className = `shot-tl-stage-overlay is-kind-${layer.kind || 'text'}`;
+                node.dataset.stageLayerId = idStr;
+                node.addEventListener('dblclick', (ev) => {
+                    ev.stopPropagation();
+                    const cur = layers.find((x) => String(x.id) === idStr);
+                    if (cur) openEditorForLayer(cur, node);
+                });
+                node.addEventListener('pointerdown', (ev) => {
+                    if (ev.button !== 0) return;
+                    ev.stopPropagation();
+                    const cur = layers.find((x) => String(x.id) === idStr);
+                    if (!cur) return;
+                    selectedLayerId = cur.id;
+                    renderTracks();
+                    const rect = stageOverlays.getBoundingClientRect();
+                    stageDrag = {
+                        id: idStr,
+                        pointerId: ev.pointerId,
+                        startClientX: ev.clientX,
+                        startClientY: ev.clientY,
+                        origX: Number(cur.x ?? 50),
+                        origY: Number(cur.y ?? (cur.kind === 'text' ? 14 : 50)),
+                        stageW: Math.max(1, rect.width),
+                        stageH: Math.max(1, rect.height),
+                        moved: false,
+                    };
+                    node.setPointerCapture?.(ev.pointerId);
+                });
+                node.addEventListener('pointermove', (ev) => {
+                    if (!stageDrag || stageDrag.id !== idStr || stageDrag.pointerId !== ev.pointerId) return;
+                    const dxPct = ((ev.clientX - stageDrag.startClientX) / stageDrag.stageW) * 100;
+                    const dyPct = ((ev.clientY - stageDrag.startClientY) / stageDrag.stageH) * 100;
+                    if (Math.abs(dxPct) > 0.3 || Math.abs(dyPct) > 0.3) stageDrag.moved = true;
+                    const cur = layers.find((x) => String(x.id) === idStr);
+                    if (!cur) return;
+                    cur.x = Math.round(Math.max(5, Math.min(95, stageDrag.origX + dxPct)) * 10) / 10;
+                    cur.y = Math.round(Math.max(5, Math.min(95, stageDrag.origY + dyPct)) * 10) / 10;
+                    syncStageOverlays();
+                });
+                const finishStageDrag = (ev) => {
+                    if (!stageDrag || stageDrag.id !== idStr || stageDrag.pointerId !== ev.pointerId) return;
+                    const moved = stageDrag.moved;
+                    stageDrag = null;
+                    if (moved) onLayersChange?.(layers);
+                };
+                node.addEventListener('pointerup', finishStageDrag);
+                node.addEventListener('pointercancel', finishStageDrag);
+                stageOverlays.append(node);
+            }
+            if (node.dataset.renderSig !== renderSig) {
+                node.dataset.renderSig = renderSig;
+                node.className = `shot-tl-stage-overlay is-kind-${layer.kind || 'text'}${layer.id === selectedLayerId ? ' is-selected' : ''}`;
+                if (layer.kind === 'text') {
+                    const bg = layer.bg_style === 'transparent' ? 'transparent' : layer.bg_style === 'card' ? 'rgba(249,115,22,.92)' : 'rgba(15,23,42,.82)';
+                    node.innerHTML = `<div class="shot-tl-stage-text" style="font-size:${Number(layer.font_size) || 28}px;color:${esc(layer.color || '#ffffff')};background:${bg}">${esc(layer.text || '')}</div>`;
+                } else if (layer.kind === 'image') {
+                    const src = mediaSrcFor(layer.media_path || layer.url);
+                    const svgHtml = layer.svg ? sanitizeSvgOrHtml(layer.svg) : '';
+                    node.innerHTML = `${src ? `<img src="${esc(src)}" alt="${esc(layer.name || '')}" draggable="false">` : ''}${svgHtml}`;
+                } else if (layer.kind === 'widget') {
+                    node.innerHTML = `<div class="shot-tl-stage-widget">${sanitizeSvgOrHtml(layer.html || '')}</div>`;
+                } else if (layer.kind === 'hyperframe') {
+                    const slug = layer.composition_slug || layer.slug || '';
+                    const hfUrl = mediaSrcFor(`hyperframes/${slug}/index.html`);
+                    const iframe = document.createElement('iframe');
+                    iframe.className = 'shot-tl-hf-frame';
+                    iframe.src = hfUrl;
+                    iframe.title = layer.name || slug || 'HyperFrame';
+                    iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+                    iframe.addEventListener('load', () => {
+                        try {
+                            const scheme = getComputedStyle(document.documentElement).colorScheme || 'dark';
+                            iframe.style.colorScheme = scheme;
+                            const docEl = iframe.contentDocument?.documentElement;
+                            if (docEl) docEl.style.colorScheme = scheme;
+                        } catch {}
+                        const cur = layers.find((x) => String(x.id) === idStr);
+                        if (!cur) return;
+                        const { start: cs } = layerSpan(cur, 2);
+                        seekHyperframeIframe(iframe, Math.max(0, (Number(cur.in_offset) || 0) + (time - cs)));
+                    });
+                    node.replaceChildren(iframe);
+                }
+            } else {
+                node.classList.toggle('is-selected', layer.id === selectedLayerId);
+            }
+            const boxAnchor = layer.width_pct == null && (layer.w != null || layer.h != null);
+            const x = layer.x != null ? Number(layer.x) : (boxAnchor ? 4 : 50);
+            const y = layer.y != null ? Number(layer.y) : (boxAnchor ? 6 : (layer.kind === 'text' ? 14 : 50));
+            const wPct = layer.width_pct != null ? Number(layer.width_pct) : (layer.w != null ? Number(layer.w) : (layer.kind === 'hyperframe' ? 92 : layer.kind === 'text' ? 84 : 38));
+            const baseOp = layer.opacity != null ? Number(layer.opacity) : 1;
+            let envOp = 1;
+            let animShiftY = 0;
+            let animScale = 1;
+            if ((layer.animation || 'fade') !== 'none') {
+                const fadeS = Math.min(0.35, duration * 0.25);
+                const fadeInK = fadeS > 0 ? Math.min(1, localT / fadeS) : 1;
+                const fadeOutK = fadeS > 0 ? Math.min(1, (duration - localT) / fadeS) : 1;
+                envOp = Math.max(0, Math.min(fadeInK, fadeOutK));
+                if (layer.animation === 'slide-up') animShiftY = (1 - fadeInK) * 14;
+                if (layer.animation === 'pop') animScale = 0.92 + 0.08 * fadeInK;
+            }
+            node.style.left = `${x}%`;
+            node.style.top = `${y}%`;
+            node.style.width = `${wPct}%`;
+            if (boxAnchor && layer.h != null) node.style.height = `${Number(layer.h)}%`;
+            else node.style.height = '';
+            node.style.opacity = String(Math.max(0, Math.min(1, baseOp * envOp)));
+            node.style.transform = boxAnchor
+                ? `translate(0, ${animShiftY.toFixed(1)}px) scale(${animScale.toFixed(3)})`
+                : `translate(-50%, calc(-50% + ${animShiftY.toFixed(1)}px)) scale(${animScale.toFixed(3)})`;
+            node.style.setProperty('--tl-progress', progress.toFixed(4));
+            if (layer.kind === 'hyperframe') {
+                const iframe = node.querySelector('iframe.shot-tl-hf-frame');
+                if (iframe) seekHyperframeIframe(iframe, Math.max(0, (Number(layer.in_offset) || 0) + localT));
+            }
+        }
+    };
+
+    const syncClipVideo = (clip) => {
+        if (!clipVideo) return false;
+        const url = clip?.media_path ? mediaSrcFor(clip.media_path) : '';
+        if (!url) {
+            if (activeClipVideoUrl) {
+                try { clipVideo.pause(); clipVideo.removeAttribute('src'); clipVideo.load?.(); } catch {}
+                activeClipVideoUrl = '';
+            }
+            clipVideo.hidden = true;
+            return false;
+        }
+        if (activeClipVideoUrl !== url) {
+            activeClipVideoUrl = url;
+            clipVideoFailed = false;
+            clipVideo.src = url;
+        }
+        if (clipVideoFailed) {
+            clipVideo.hidden = true;
+            return false;
+        }
+        clipVideo.hidden = false;
+        clipVideo.muted = Boolean(muted || clip.muted);
+        try { clipVideo.volume = Math.max(0, Math.min(1, Number(clip.volume ?? 1))); } catch {}
+        const targetTime = Math.max(0, (Number(clip.source_start) || 0) + (time - clip.start));
+        try {
+            const clamped = clipVideo.duration ? Math.min(Math.max(0, clipVideo.duration - 0.04), targetTime) : targetTime;
+            const drift = Math.abs((clipVideo.currentTime || 0) - clamped);
+            if (!playing) {
+                if (!clipVideo.paused) clipVideo.pause();
+                if (drift > 0.04) clipVideo.currentTime = clamped;
+            } else {
+                if (drift > 0.22) clipVideo.currentTime = clamped;
+                if (clipVideo.paused) clipVideo.play().catch(() => {});
+            }
+        } catch { /* metadata not ready */ }
+        return true;
     };
 
     let shownIndex = -2;
@@ -425,46 +892,66 @@ export function createShotTimeline(host, {
         playhead.style.left = pct(time);
         playhead.setAttribute('aria-valuenow', String(Math.round(time * FPS)));
         playhead.setAttribute('aria-valuetext', frameTimecode(time));
-        const suffix = targetSec != null ? ` (target ${targetSec.toFixed(2)}s)` : '';
-        $('[data-tl-time]').textContent = `${frameTimecode(time)} / ${frameTimecode(total)}${suffix}`;
+        $('[data-tl-time]').textContent = `${frameTimecode(time)} / ${frameTimecode(total)}`;
         const i = clipIndexAt(clips, time);
         const inside = i >= 0 && time >= clips[i].start - 1e-6 && time < clips[i].end - 1e-6;
         const idx = inside || (i === clips.length - 1 && time >= total - 1e-6) ? i : -1;
-        $('[data-tl-shot]').textContent = idx >= 0 ? `Shot ${idx + 1} of ${clips.length}` : (clips.length ? 'Gap' : 'No shots');
-        const overlayEl = $('[data-tl-overlay]');
-        if (overlayEl) {
-            const activeOverlay = textLayers().find((l) => {
-                const s = Math.max(0, Number(l.start) || 0);
-                const d = Math.max(0.5, Number(l.duration) || 2);
-                return time >= s - 1e-6 && time < s + d - 1e-6;
-            });
-            overlayEl.textContent = activeOverlay?.text || '';
-            overlayEl.hidden = !activeOverlay?.text;
-        }
         const clip = clips[idx];
         const stills = images[idx] || [];
         const progress = clip ? (time - clip.start) / clip.duration : 0;
         const frame = shotFrameAt(stills, progress, clip?.end_hold, clip?.duration);
         const first = frame.first?.src || '';
         const next = frame.next?.src || '';
-        if (first && frameImg.getAttribute('src') !== first) frameImg.src = first;
-        if (next && nextImage.getAttribute('src') !== next) nextImage.src = next;
-        frameImg.hidden = !first;
-        nextImage.hidden = !next || frame.opacity === 0;
-        nextImage.style.opacity = frame.opacity;
-        noImage.hidden = idx < 0 || Boolean(first);
+        const showPreviz = previewMode === 'previz' && Boolean(previzVideo?.getAttribute('src'));
+        if (showPreviz) {
+            frameImg.hidden = true;
+            nextImage.hidden = true;
+            noImage.hidden = true;
+            if (clipVideo) { try { clipVideo.pause(); } catch {} clipVideo.hidden = true; }
+            if (stageOverlays) stageOverlays.hidden = true;
+            if (vttCaptionEl) vttCaptionEl.hidden = true;
+            previzVideo.hidden = false;
+            try {
+                const targetTime = Math.min(previzVideo.duration || time, time);
+                const drift = Math.abs((previzVideo.currentTime || 0) - targetTime);
+                if (playing ? drift > 0.14 : drift > 0.04) previzVideo.currentTime = targetTime;
+            } catch { /* metadata not ready yet */ }
+        } else {
+            if (previzVideo) previzVideo.hidden = true;
+            if (stageOverlays) stageOverlays.hidden = false;
+            const usingClipVideo = syncClipVideo(clip);
+            if (usingClipVideo) {
+                frameImg.hidden = true;
+                nextImage.hidden = true;
+                noImage.hidden = true;
+            } else {
+                if (first && frameImg.getAttribute('src') !== first) frameImg.src = first;
+                if (next && nextImage.getAttribute('src') !== next) nextImage.src = next;
+                frameImg.hidden = !first;
+                nextImage.hidden = !next || frame.opacity === 0;
+                nextImage.style.opacity = frame.opacity;
+                noImage.hidden = idx < 0 || Boolean(first);
+            }
+            syncStageOverlays();
+            syncCaptions();
+        }
+        if (scenesLayer && !scenesLayer.hidden) {
+            const spans = computeSceneSpans(scenesList, clips);
+            const active = spans.find((s) => time >= s.start - 1e-6 && time < s.end - 1e-6);
+            scenesLayer.querySelectorAll('[data-tl-scene-id]').forEach((btn) => {
+                btn.classList.toggle('is-active', Boolean(active && btn.dataset.tlSceneId === active.id));
+            });
+        }
         if (idx !== shownIndex) {
             shownIndex = idx;
+            onShownClip?.(clips, idx, opener => openShot(idx, opener));
+            $('[data-tl-prev]').disabled = idx < 0 ? !clips.some(c => c.start < time) : idx === 0;
+            $('[data-tl-next]').disabled = idx < 0 ? !clips.some(c => c.start > time) : idx === clips.length - 1;
             if (idx >= 0 && idx !== selectedIndex && !dragEdit) selectClip(idx, { auto: true });
             el.querySelectorAll('.shot-tl-clip.is-current, .shot-tl-cap.is-current').forEach((n) => n.classList.remove('is-current'));
             if (idx >= 0) el.querySelectorAll(`[data-tl-clip="${idx}"], [data-tl-cap="${idx}"]`).forEach((n) => n.classList.add('is-current'));
             frameImg.alt = idx >= 0 ? (clips[idx].caption || `Shot ${idx + 1}`) : '';
-            captionEl.textContent = idx >= 0 ? (clips[idx].caption || '') : '';
-            if (noteBody) {
-                noteTitle.textContent = clip ? clip.caption || `Shot ${idx + 1}` : 'Timeline gap';
-                noteBody.textContent = clip ? clip.note?.replace(/\n[ \t]*\n+/g, '\n') || 'No notes for this shot.' : '';
-                noteBody.scrollTop = 0;
-            }
+
         }
     };
 
@@ -476,9 +963,9 @@ export function createShotTimeline(host, {
     };
 
     const seek = (t, clip = null) => {
-        const snapped = snapFrame(t);
+        const snapped = clip && t === clip.start ? t : snapFrame(t);
         const position = clip && (snapped < clip.start || snapped >= clip.end) ? clip.start : snapped;
-        time = Math.max(0, Math.min(Math.max(total, targetSec || 0, genAudioEnd()), position));
+        time = Math.max(0, Math.min(Math.max(total, targetSec || 0, layerEnd()), position));
         syncAudioTime();
         syncGenAudio();
         paint();
@@ -486,29 +973,33 @@ export function createShotTimeline(host, {
 
     const stop = () => {
         playing = false;
+        sceneStopAt = null;
         cancelAnimationFrame(raf);
         raf = 0;
         if (audioEl) { try { audioEl.pause(); } catch {} }
+        if (previzVideo) { try { previzVideo.pause(); } catch {} }
+        if (clipVideo) { try { clipVideo.pause(); } catch {} }
         syncGenAudio();
         const b = $('[data-tl-play]');
-        b.innerHTML = '&#9654;';
+        b.classList.remove('is-playing');
         b.setAttribute('aria-label', 'Play');
         b.title = 'Play (Space)';
     };
 
     const tick = (now) => {
-        const playEnd = Math.max(total, audioDur || 0, genAudioEnd());
-        time = Math.min(playEnd, playFrom + (now - playAt) / 1000);
+        const playEnd = Math.max(total, audioDur || 0, layerEnd());
+        const ceiling = sceneStopAt != null ? Math.min(playEnd, sceneStopAt) : playEnd;
+        time = Math.min(ceiling, playFrom + (now - playAt) / 1000);
         syncGenAudio();
         paint();
         keepPlayheadVisible();
-        if (time >= playEnd) { stop(); return; }
+        if (time >= ceiling) { stop(); return; }
         raf = requestAnimationFrame(tick);
     };
 
     const play = () => {
         if (!clips.length) return;
-        const playEnd = Math.max(total, audioDur || 0, genAudioEnd());
+        const playEnd = Math.max(total, audioDur || 0, layerEnd());
         if (time >= playEnd - 1e-6) time = 0;
         playing = true;
         playFrom = time;
@@ -517,9 +1008,15 @@ export function createShotTimeline(host, {
             syncAudioTime();
             audioEl.play().catch(() => {});
         }
+        if (previewMode === 'previz' && previzVideo?.getAttribute('src')) {
+            syncPrevizMute();
+            try { previzVideo.currentTime = Math.min(previzVideo.duration || time, time); } catch {}
+            previzVideo.play().catch(() => {});
+        }
         syncGenAudio();
+        paint();
         const b = $('[data-tl-play]');
-        b.innerHTML = '&#10074;&#10074;';
+        b.classList.add('is-playing');
         b.setAttribute('aria-label', 'Pause');
         b.title = 'Pause (Space)';
         raf = requestAnimationFrame(tick);
@@ -573,7 +1070,6 @@ export function createShotTimeline(host, {
         selectedIndex = idx;
         el.querySelectorAll('.shot-tl-clip.is-selected, .shot-tl-cap.is-selected').forEach((n) => n.classList.remove('is-selected'));
         el.querySelectorAll(`[data-tl-clip="${idx}"], [data-tl-cap="${idx}"]`).forEach((n) => n.classList.add('is-selected'));
-        syncInspector();
         onSelectClip?.(clips[idx], idx, { auto });
     };
 
@@ -586,8 +1082,8 @@ export function createShotTimeline(host, {
         onSelectAudioClip?.(layer, { start_s: round2(start), end_s: round2(end) });
     };
 
-    const addMarkerAtPlayhead = () => {
-        const t = round2(time);
+    const addMarkerAtTime = (targetTime = time) => {
+        const t = round2(Math.max(0, targetTime));
         const existing = markers.find((m) => Math.abs(m.time - t) < 0.05);
         if (existing) return;
         markers = normalizeTimelineMarkers([...markers, { id: `m-${Date.now()}`, type: 'marker', time: t, title: `Beat ${markers.length + 1}`, color: 'amber' }]);
@@ -595,16 +1091,18 @@ export function createShotTimeline(host, {
         onMarkersChange?.(markers);
     };
 
-    const splitAtPlayhead = () => {
-        if (!onSplitClip) return;
-        const idx = clipIndexAt(clips, time);
-        const c = clips[idx];
-        if (!c) return;
-        const splitLocal = round2(time - (c.boardOffset || 0));
+    const splitClipAt = (c, atTime) => {
+        if (!onSplitClip || !c) return;
+        const splitLocal = round2(atTime - (c.boardOffset || 0));
         const localStart = round2(c.start - (c.boardOffset || 0));
         const localEnd = round2(c.end - (c.boardOffset || 0));
         if (splitLocal <= localStart + MIN_CLIP_SECONDS || splitLocal >= localEnd - MIN_CLIP_SECONDS) return;
         onSplitClip(c, splitLocal);
+    };
+
+    const splitAtPlayhead = () => {
+        const idx = clipIndexAt(clips, time);
+        splitClipAt(clips[idx], time);
     };
 
     const reorderSelected = (dir) => {
@@ -622,38 +1120,36 @@ export function createShotTimeline(host, {
         onReorderClips(a.board, keys);
     };
 
-    // Toolbar events
-    $('[data-tl-play]').onclick = () => (playing ? stop() : play());
-    $('[data-tl-prev]').onclick = () => step(-1);
-    $('[data-tl-next]').onclick = () => step(1);
+    const jumpShot = (direction) => {
+        const index = shownIndex >= 0 ? shownIndex + direction
+            : direction > 0 ? clips.findIndex(c => c.start > time) : clips.findLastIndex(c => c.start < time);
+        if (!clips[index]) return;
+        stop();
+        selectClip(index);
+        seek(clips[index].start, clips[index]);
+        keepPlayheadVisible();
+    };
+    const togglePlayback = () => playing ? stop() : play();
+    $('[data-tl-play]').onclick = togglePlayback;
+    $('[data-tl-prev]').onclick = () => jumpShot(-1);
+    $('[data-tl-next]').onclick = () => jumpShot(1);
+    // Return pointer focus to the editor without stealing Tab focus from keyboard users.
+    el.addEventListener('click', (e) => {
+        if (e.detail && e.target.closest('.shot-tl-transport, [data-tl-cap], [data-tl-marker-id], .shot-tl-preview')) {
+            el.focus({ preventScroll: true });
+        }
+    });
     $('[data-tl-zoom-in]').onclick = () => applyZoom(zoom * ZOOM_STEP);
     $('[data-tl-zoom-out]').onclick = () => applyZoom(zoom / ZOOM_STEP);
-    $('[data-tl-split]')?.addEventListener('click', splitAtPlayhead);
-    $('[data-tl-marker]')?.addEventListener('click', addMarkerAtPlayhead);
-    const layerBtn = $('[data-tl-add-layer]');
-    const layerMenu = $('[data-tl-layer-menu]');
-    const audioFileInput = $('[data-tl-audio-file]');
-    const closeLayerMenu = () => {
-        layerMenu?.classList.add('hidden');
-        layerBtn?.setAttribute('aria-expanded', 'false');
-    };
-    layerBtn?.addEventListener('click', (e) => {
+    $('[data-tl-add-layer]')?.addEventListener('click', (e) => {
         e.stopPropagation();
-        const open = layerMenu?.classList.toggle('hidden') === false;
-        layerBtn.setAttribute('aria-expanded', String(open));
+        const btn = e.currentTarget;
+        openLayerMenu(btn, {
+            returnFocus: btn,
+            onPick: (kind) => openEditorForLayer({ kind, start: round2(time) }, btn),
+        });
     });
-    $('[data-tl-add-text-layer]')?.addEventListener('click', () => {
-        closeLayerMenu();
-        const id = `layer-${Date.now().toString(36)}`;
-        layers.push({ id, kind: 'text', name: `Overlay ${layers.length + 1}`, text: `Overlay ${layers.length + 1}`, start: round2(time), duration: round2(Math.min(2.5, Math.max(0.5, total - time) || 2)) });
-        renderTracks();
-        paint();
-        onLayersChange?.(layers);
-    });
-    $('[data-tl-add-audio-layer]')?.addEventListener('click', () => {
-        closeLayerMenu();
-        audioFileInput?.click();
-    });
+    const audioFileInput = $('[data-tl-audio-file]');
     $('[data-tl-audio]')?.addEventListener('click', (e) => {
         if (e.target.closest('[data-tl-attach-audio]')) {
             e.stopPropagation();
@@ -676,80 +1172,21 @@ export function createShotTimeline(host, {
         attachAudioElement({ url: blobUrl, name: file.name });
         refreshScaleAndRender();
     });
-    $('[data-tl-extra-layers]')?.addEventListener('dblclick', (e) => {
-        const row = e.target.closest('[data-tl-layer-id]');
-        if (!row) return;
-        e.stopPropagation();
-        const layer = layers.find((l) => l.id === row.dataset.tlLayerId);
-        if (!layer) return;
-        const next = window.prompt('Overlay text:', layer.text || '');
-        if (next == null) return;
-        layer.text = next.trim() || layer.text;
-        renderTracks();
-        paint();
-        onLayersChange?.(layers);
-    });
-    $('[data-tl-extra-layers]')?.addEventListener('contextmenu', (e) => {
-        const row = e.target.closest('[data-tl-layer-id]');
-        if (!row) return;
-        e.preventDefault();
-        e.stopPropagation();
-        layers = layers.filter((l) => l.id !== row.dataset.tlLayerId);
-        renderTracks();
-        paint();
-        onLayersChange?.(layers);
-    });
-    el.addEventListener('click', () => closeLayerMenu());
-    $('[data-tl-snap]')?.addEventListener('click', (e) => {
-        snapEnabled = !snapEnabled;
-        e.currentTarget.setAttribute('aria-pressed', String(snapEnabled));
-    });
-    $('[data-tl-ripple]')?.addEventListener('click', (e) => {
-        rippleEnabled = !rippleEnabled;
-        e.currentTarget.setAttribute('aria-pressed', String(rippleEnabled));
-    });
     $('[data-tl-mute]')?.addEventListener('click', (e) => {
         muted = !muted;
         if (audioEl) audioEl.muted = muted;
         genAudio.forEach((entry) => { entry.el.muted = muted; });
-        e.currentTarget.setAttribute('aria-pressed', String(muted));
-        e.currentTarget.textContent = muted ? 'Muted' : 'Audio';
+        if (clipVideo) clipVideo.muted = muted;
+        syncPrevizMute();
+        syncGenAudio();
+        paint();
+        const btn = e.currentTarget;
+        btn.classList.toggle('is-muted', muted);
+        btn.setAttribute('aria-pressed', String(muted));
+        btn.setAttribute('aria-label', muted ? 'Unmute audio' : 'Mute audio');
+        btn.title = muted ? 'Unmute audio' : 'Mute audio';
     });
-    $('[data-tl-export]')?.addEventListener('click', (e) => {
-        onExportMp4?.({ clips, total, targetDuration: targetSec, audio, button: e.currentTarget });
-    });
-    $('[data-tl-target]')?.addEventListener('change', (e) => {
-        const raw = e.currentTarget.value.trim();
-        const val = raw === '' ? null : round2(Number(raw));
-        targetSec = val && val > 0 ? val : null;
-        e.currentTarget.value = targetSec != null ? String(targetSec) : '';
-        refreshScaleAndRender();
-        onTargetDurationChange?.(targetSec);
-    });
-
-    // Selected clip inspector events
-    inspStart?.addEventListener('change', () => {
-        const c = clips[selectedIndex];
-        if (!c) return;
-        const s = Math.max(0, Number(inspStart.value) || 0) + (c.boardOffset || 0);
-        applyClipBounds(selectedIndex, s, Math.max(s + MIN_CLIP_SECONDS, c.end), { ripple: false, commit: true });
-    });
-    inspEnd?.addEventListener('change', () => {
-        const c = clips[selectedIndex];
-        if (!c) return;
-        const endVal = Math.max(0, Number(inspEnd.value) || 0) + (c.boardOffset || 0);
-        applyClipBounds(selectedIndex, c.start, endVal, { ripple: rippleEnabled, commit: true });
-    });
-    inspDur?.addEventListener('change', () => {
-        const c = clips[selectedIndex];
-        if (!c) return;
-        const dur = Math.max(MIN_CLIP_SECONDS, Number(inspDur.value) || MIN_CLIP_SECONDS);
-        applyClipBounds(selectedIndex, c.start, c.start + dur, { ripple: rippleEnabled, commit: true });
-    });
-    $('[data-tl-move-left]')?.addEventListener('click', () => reorderSelected(-1));
-    $('[data-tl-move-right]')?.addEventListener('click', () => reorderSelected(1));
-
-    // Markers click / right-click delete
+    // Markers click to seek
     markersLayer.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-tl-marker-id]');
         if (!btn) return;
@@ -757,14 +1194,17 @@ export function createShotTimeline(host, {
         const m = markers.find((x) => x.id === btn.dataset.tlMarkerId);
         if (m) { if (playing) stop(); seek(m.time); }
     });
-    markersLayer.addEventListener('contextmenu', (e) => {
-        const btn = e.target.closest('[data-tl-marker-id]');
+    scenesLayer?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-tl-scene-id]');
         if (!btn) return;
-        e.preventDefault();
         e.stopPropagation();
-        markers = markers.filter((x) => x.id !== btn.dataset.tlMarkerId);
-        renderTracks();
-        onMarkersChange?.(markers);
+        const span = computeSceneSpans(scenesList, clips).find((s) => s.id === btn.dataset.tlSceneId);
+        if (!span) return;
+        if (playing) stop();
+        selectClip(span.firstClipIndex);
+        seek(span.start, clips[span.firstClipIndex]);
+        keepPlayheadVisible();
+        onSelectScene?.(span);
     });
 
     captionsRow.addEventListener('click', (e) => {
@@ -785,18 +1225,275 @@ export function createShotTimeline(host, {
         seek(clips[index].start, clips[index]);
         onOpenShot(clips[index], index, opener);
     };
-    $('[data-tl-edit-shot]')?.addEventListener('click', (e) => openShot(selectedIndex, e.currentTarget));
+    const ac = new AbortController();
+    const contextMenu = document.createElement('div');
+    contextMenu.className = 'board-context-menu shot-tl-context-menu hidden';
+    contextMenu.setAttribute('role', 'menu');
+    contextMenu.setAttribute('aria-label', 'Timeline actions');
+    document.body.append(contextMenu);
+
+    let menuReturnFocus = null;
+    const closeContextMenu = ({ restoreFocus = false } = {}) => {
+        if (contextMenu.classList.contains('hidden')) return;
+        contextMenu.classList.add('hidden');
+        contextMenu.replaceChildren();
+        const target = restoreFocus ? menuReturnFocus : null;
+        menuReturnFocus = null;
+        target?.focus?.({ preventScroll: true });
+    };
+    const openContextMenu = (clientX, clientY, items, returnFocus = null) => {
+        closeContextMenu();
+        if (!items.length) return;
+        menuReturnFocus = returnFocus;
+        contextMenu.replaceChildren(...items.map((item) => {
+            if (item.separator) {
+                const sep = document.createElement('div');
+                sep.className = 'plan-actions-divider';
+                sep.setAttribute('role', 'separator');
+                return sep;
+            }
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('role', item.checked !== undefined ? 'menuitemcheckbox' : 'menuitem');
+            if (item.checked !== undefined) btn.setAttribute('aria-checked', String(Boolean(item.checked)));
+            if (item.disabled) btn.disabled = true;
+            if (item.title) btn.title = item.title;
+            btn.textContent = item.label;
+            btn.addEventListener('click', () => {
+                closeContextMenu();
+                item.action?.();
+            });
+            return btn;
+        }));
+        contextMenu.classList.remove('hidden');
+        contextMenu.style.position = 'fixed';
+        contextMenu.style.left = '0px';
+        contextMenu.style.top = '0px';
+        const rect = contextMenu.getBoundingClientRect();
+        const left = Math.max(8, Math.min(clientX, window.innerWidth - rect.width - 8));
+        const top = Math.max(8, Math.min(clientY, window.innerHeight - rect.height - 8));
+        contextMenu.style.left = `${Math.round(left)}px`;
+        contextMenu.style.top = `${Math.round(top)}px`;
+        contextMenu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+    };
+    contextMenu.addEventListener('keydown', (e) => {
+        const items = [...contextMenu.querySelectorAll('button:not(:disabled)')];
+        if (!items.length) return;
+        const idx = items.indexOf(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeContextMenu({ restoreFocus: true }); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); items[(idx + 1) % items.length].focus(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); items[(idx - 1 + items.length) % items.length].focus(); }
+        else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+        else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
+        else if (e.key === 'Tab') { closeContextMenu(); }
+    });
+    document.addEventListener('pointerdown', (e) => {
+        if (!contextMenu.contains(e.target)) closeContextMenu();
+    }, { signal: ac.signal });
+    window.addEventListener('blur', () => closeContextMenu(), { signal: ac.signal });
+    scroll.addEventListener('scroll', () => closeContextMenu(), { passive: true, signal: ac.signal });
+
     track.addEventListener('dblclick', (e) => {
-        if (e.target.closest('[data-tl-trim]')) return;
+        if (e.target.closest('[data-tl-trim], [data-tl-layer-trim]')) return;
+        const layerEl = e.target.closest('[data-tl-layer-move], [data-tl-layer-id]');
+        if (layerEl) {
+            const lid = layerEl.dataset.tlLayerMove || layerEl.dataset.tlLayerId;
+            const targetLayer = layers.find((l) => String(l.id) === String(lid));
+            if (targetLayer) {
+                if (playing) stop();
+                openEditorForLayer(targetLayer, layerEl);
+                return;
+            }
+        }
         const block = e.target.closest('[data-tl-clip], [data-tl-cap]');
         if (!block) return;
         const index = Number(block.dataset.tlClip ?? block.dataset.tlCap);
         openShot(index, captionsRow.querySelector(`[data-tl-cap="${index}"]`));
     });
+    track.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const clickTime = snapFrame(Math.min(Math.max(total, targetSec || 0, layerEnd()), timeAt(e.clientX)));
+        const addLayerMenuItem = {
+            label: 'Add layer here...',
+            action: () => openLayerMenu({ clientX: e.clientX, clientY: e.clientY }, {
+                returnFocus: el,
+                onPick: (kind) => openEditorForLayer({ kind, start: round2(clickTime) }, el),
+            }),
+        };
+        const exportMenuItems = onExportMp4 ? [{ separator: true }, { label: 'Export MP4...', action: triggerExportMp4 }] : [];
 
-    // Pointer interaction on track: trim handles, clip select, or playhead scrub
+        const markerBtn = e.target.closest('[data-tl-marker-id]');
+        if (markerBtn) {
+            const marker = markers.find((x) => x.id === markerBtn.dataset.tlMarkerId);
+            if (!marker) return;
+            openContextMenu(e.clientX, e.clientY, [
+                { label: 'Jump to marker', action: () => { if (playing) stop(); seek(marker.time); } },
+                { label: 'Delete marker', action: () => { markers = markers.filter((x) => x.id !== marker.id); renderTracks(); onMarkersChange?.(markers); } },
+            ], markerBtn);
+            return;
+        }
+        const layerEl = e.target.closest('[data-tl-layer-id], [data-tl-layer-move]');
+        if (layerEl) {
+            const lid = layerEl.dataset.tlLayerMove || layerEl.dataset.tlLayerId;
+            const targetLayer = layers.find((l) => String(l.id) === String(lid));
+            if (targetLayer) {
+                const items = [
+                    { label: 'Edit layer...', action: () => openEditorForLayer(targetLayer, layerEl) },
+                    {
+                        label: 'Duplicate layer',
+                        action: () => {
+                            const copy = {
+                                ...targetLayer,
+                                id: `${targetLayer.kind || 'layer'}-${Date.now().toString(36)}`,
+                                name: `${targetLayer.name || 'Layer'} (copy)`,
+                                start: round2((Number(targetLayer.start) || 0) + 0.5),
+                            };
+                            layers.push(copy);
+                            selectedLayerId = copy.id;
+                            commitLayers();
+                        },
+                    },
+                ];
+                if (isAudioLayer(targetLayer)) {
+                    items.push({
+                        label: targetLayer.muted ? 'Unmute track' : 'Mute track',
+                        action: () => {
+                            targetLayer.muted = !targetLayer.muted;
+                            syncGenAudio();
+                            commitLayers();
+                        },
+                    });
+                }
+                items.push(
+                    {
+                        label: 'Remove layer',
+                        action: () => {
+                            layers = layers.filter((l) => String(l.id) !== String(targetLayer.id));
+                            if (selectedLayerId === targetLayer.id) selectedLayerId = null;
+                            if (selectedAudioId === targetLayer.id) selectedAudioId = null;
+                            commitLayers();
+                        },
+                    },
+                    { separator: true },
+                    addLayerMenuItem,
+                    ...exportMenuItems,
+                );
+                openContextMenu(e.clientX, e.clientY, items, el);
+                return;
+            }
+        }
+        const audioRow = e.target.closest('[data-tl-audio]');
+        if (audioRow) {
+            const items = [
+                { label: currentAudio?.url ? 'Replace audio track...' : 'Attach audio track...', action: () => audioFileInput?.click() },
+                addLayerMenuItem,
+            ];
+            if (currentAudio?.url && onRemoveAudio) {
+                items.push({
+                    label: 'Remove audio track',
+                    action: async () => {
+                        const ok = await onRemoveAudio();
+                        if (ok === false) return;
+                        if (audioEl) { try { audioEl.pause(); audioEl.src = ''; } catch {} audioEl = null; }
+                        currentAudio = null;
+                        audioDur = 0;
+                        refreshScaleAndRender();
+                    },
+                });
+            }
+            openContextMenu(e.clientX, e.clientY, [...items, ...exportMenuItems], el);
+            return;
+        }
+        const block = e.target.closest('[data-tl-clip], [data-tl-cap]');
+        const snapToggle = { label: 'Snap to edges (hold Option to bypass)', checked: snapEnabled, action: () => { snapEnabled = !snapEnabled; } };
+        const rippleToggle = { label: 'Ripple trim', checked: rippleEnabled, action: () => { rippleEnabled = !rippleEnabled; } };
+        if (block) {
+            const idx = Number(block.dataset.tlClip ?? block.dataset.tlCap);
+            const clip = clips[idx];
+            if (!clip) return;
+            selectClip(idx);
+            const playheadInside = time > clip.start + MIN_CLIP_SECONDS && time < clip.end - MIN_CLIP_SECONDS;
+            const clickInside = clickTime > clip.start + MIN_CLIP_SECONDS && clickTime < clip.end - MIN_CLIP_SECONDS;
+            const splitTarget = playheadInside ? time : (clickInside ? clickTime : null);
+            const canLeft = idx > 0 && clips[idx - 1].board === clip.board;
+            const canRight = idx < clips.length - 1 && clips[idx + 1].board === clip.board;
+            const items = [];
+            if (onOpenShot) items.push({ label: 'Edit shot', action: () => openShot(idx, captionsRow.querySelector(`[data-tl-cap="${idx}"]`)) });
+            if (onSplitClip) items.push({ label: playheadInside ? 'Split at playhead' : 'Split here', disabled: splitTarget == null, title: splitTarget == null ? 'Clip is too short to split here' : '', action: () => splitClipAt(clip, splitTarget) });
+            if (onReorderClips) {
+                items.push({ label: 'Move left', disabled: !canLeft, action: () => reorderSelected(-1) });
+                items.push({ label: 'Move right', disabled: !canRight, action: () => reorderSelected(1) });
+            }
+            items.push({ separator: true }, addLayerMenuItem, { label: 'Add marker here', action: () => addMarkerAtTime(clickTime) }, snapToggle, rippleToggle, ...exportMenuItems);
+            openContextMenu(e.clientX, e.clientY, items, captionsRow.querySelector(`[data-tl-cap="${idx}"]`) || el);
+            return;
+        }
+        openContextMenu(e.clientX, e.clientY, [
+            addLayerMenuItem,
+            { label: 'Add marker here', action: () => addMarkerAtTime(clickTime) },
+            { separator: true },
+            snapToggle,
+            rippleToggle,
+            ...exportMenuItems,
+        ], el);
+    });
+
+    // Pointer interaction on track: trim handles, layer drag/trim, clip select, or playhead scrub
     track.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || e.target.closest('button')) return;
+        const layerTrim = e.target.closest('[data-tl-layer-trim]');
+        if (layerTrim) {
+            const lid = layerTrim.dataset.tlLayerTrimId;
+            const layer = layers.find((l) => String(l.id) === String(lid));
+            if (layer) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (playing) stop();
+                selectedLayerId = layer.id;
+                if (isAudioLayer(layer)) selectAudioClip(layer.id);
+                const span = isAudioLayer(layer) ? audioSpan(layer) : layerSpan(layer, 2);
+                dragEdit = {
+                    mode: layerTrim.dataset.tlLayerTrim === 'l' ? 'layer-trim-l' : 'layer-trim-r',
+                    layerId: layer.id,
+                    pointerId: e.pointerId,
+                    origStart: span.start,
+                    origEnd: span.end,
+                    origDuration: span.duration,
+                    origSourceStart: Number(layer.source_start) || 0,
+                    moved: false,
+                };
+                track.setPointerCapture?.(e.pointerId);
+                renderTracks();
+                return;
+            }
+        }
+        const layerMove = e.target.closest('[data-tl-layer-move]');
+        if (layerMove) {
+            const lid = layerMove.dataset.tlLayerMove;
+            const layer = layers.find((l) => String(l.id) === String(lid));
+            if (layer) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (playing) stop();
+                selectedLayerId = layer.id;
+                if (isAudioLayer(layer)) selectAudioClip(layer.id);
+                const span = isAudioLayer(layer) ? audioSpan(layer) : layerSpan(layer, 2);
+                dragEdit = {
+                    mode: 'layer-move',
+                    layerId: layer.id,
+                    pointerId: e.pointerId,
+                    grabOffset: timeAt(e.clientX) - span.start,
+                    origStart: span.start,
+                    origEnd: span.end,
+                    origDuration: span.duration,
+                    moved: false,
+                };
+                track.setPointerCapture?.(e.pointerId);
+                renderTracks();
+                return;
+            }
+        }
         const handle = e.target.closest('[data-tl-trim]');
         if (handle) {
             e.preventDefault();
@@ -829,13 +1526,62 @@ export function createShotTimeline(host, {
     track.addEventListener('pointermove', (e) => {
         if (dragEdit && dragEdit.pointerId === e.pointerId) {
             const rawT = timeAt(e.clientX);
-            const idx = dragEdit.index;
-            const orig = dragEdit.origClips[idx];
             const pxPerSec = (track.clientWidth || 1) / Math.max(0.1, projectDuration);
             const snapThresh = 10 / Math.max(1, pxPerSec);
+            if (dragEdit.mode.startsWith('layer-')) {
+                const layer = layers.find((l) => String(l.id) === String(dragEdit.layerId));
+                if (!layer) return;
+                let guide = null;
+                if (dragEdit.mode === 'layer-move') {
+                    let candStart = Math.max(0, snapFrame(rawT - dragEdit.grabOffset));
+                    if (snapEnabled && !e.altKey) {
+                        const hitStart = findClosestTimelineSnap(candStart, buildSnapPoints(), snapThresh);
+                        const hitEnd = findClosestTimelineSnap(candStart + dragEdit.origDuration, buildSnapPoints(), snapThresh);
+                        if (hitStart && (!hitEnd || Math.abs(hitStart.time - candStart) <= Math.abs(hitEnd.time - (candStart + dragEdit.origDuration)))) {
+                            candStart = hitStart.time;
+                            guide = hitStart.time;
+                        } else if (hitEnd) {
+                            candStart = Math.max(0, round2(hitEnd.time - dragEdit.origDuration));
+                            guide = hitEnd.time;
+                        }
+                    }
+                    if (Math.abs(candStart - dragEdit.origStart) >= 0.005) dragEdit.moved = true;
+                    layer.start = round2(Math.max(0, candStart));
+                    layer.duration = dragEdit.origDuration;
+                } else if (dragEdit.mode === 'layer-trim-l') {
+                    let snappedT = snapFrame(rawT);
+                    if (snapEnabled && !e.altKey) {
+                        const hit = findClosestTimelineSnap(rawT, buildSnapPoints(), snapThresh);
+                        if (hit) { snappedT = hit.time; guide = hit.time; }
+                    }
+                    const nextStart = round2(Math.max(0, Math.min(dragEdit.origEnd - MIN_CLIP_SECONDS, snappedT)));
+                    const delta = round2(nextStart - dragEdit.origStart);
+                    layer.start = nextStart;
+                    layer.duration = round2(Math.max(MIN_CLIP_SECONDS, dragEdit.origEnd - nextStart));
+                    if (isAudioLayer(layer) && dragEdit.origSourceStart >= 0) {
+                        layer.source_start = round2(Math.max(0, dragEdit.origSourceStart + delta));
+                    }
+                    if (Math.abs(delta) >= 0.005) dragEdit.moved = true;
+                } else {
+                    let snappedT = snapFrame(rawT);
+                    if (snapEnabled && !e.altKey) {
+                        const hit = findClosestTimelineSnap(rawT, buildSnapPoints(), snapThresh);
+                        if (hit) { snappedT = hit.time; guide = hit.time; }
+                    }
+                    const nextEnd = round2(Math.max(dragEdit.origStart + MIN_CLIP_SECONDS, snappedT));
+                    layer.duration = round2(nextEnd - dragEdit.origStart);
+                    if (Math.abs(layer.duration - dragEdit.origDuration) >= 0.005) dragEdit.moved = true;
+                }
+                showSnapGuide(guide);
+                refreshScaleAndRender();
+                syncGenAudio();
+                return;
+            }
+            const idx = dragEdit.index;
+            const orig = dragEdit.origClips[idx];
             let snappedT = snapFrame(rawT);
             let guide = null;
-            if (snapEnabled) {
+            if (snapEnabled && !e.altKey) {
                 const hit = findClosestTimelineSnap(rawT, buildSnapPoints(idx), snapThresh);
                 if (hit) { snappedT = hit.time; guide = hit.time; }
             }
@@ -857,7 +1603,12 @@ export function createShotTimeline(host, {
     const endPointer = (e) => {
         if (dragEdit && dragEdit.pointerId === e.pointerId) {
             showSnapGuide(null);
-            const idx = dragEdit.index;
+            if (dragEdit.mode.startsWith('layer-')) {
+                const moved = dragEdit.moved;
+                dragEdit = null;
+                if (moved) onLayersChange?.(layers);
+                return;
+            }
             const changed = [];
             clips.forEach((c, i) => {
                 const o = dragEdit.origClips[i];
@@ -873,16 +1624,35 @@ export function createShotTimeline(host, {
     track.addEventListener('pointercancel', endPointer);
     scroll.addEventListener('scroll', drawRuler, { passive: true });
 
-    el.addEventListener('keydown', (e) => {
-        if (e.target.closest('input, textarea, select, [data-tl-note]')) return;
-        if (e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); step((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? FPS : 1)); }
-        else if (e.key === ' ') { e.preventDefault(); playing ? stop() : play(); }
+    const timelineKeys = (e) => {
+        if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || !el.isConnected || !el.getClientRects().length) return;
+        if (!el.contains(e.target) && e.target !== document.body) return;
+        if (e.target.isContentEditable || e.target.closest('input, textarea, select, [role="menu"]')) return;
+        if (e.target === document.body) {
+            const visible = node => node.getClientRects().length > 0;
+            if (Array.from(document.querySelectorAll('.shot-tl')).find(visible) !== el) return;
+            if (Array.from(document.querySelectorAll('dialog[open], [aria-modal="true"]')).some(node => visible(node) && !node.contains(el))) return;
+        }
+        if (e.key === ' ' || e.key === 'Enter') {
+            if (e.target.closest('button') && e.target.matches(':focus-visible')) return;
+            e.preventDefault();
+            if (e.repeat) return;
+            if (e.key === ' ') togglePlayback();
+            else { stop(); seek(0); keepPlayheadVisible(); }
+            return;
+        }
+        if (!el.contains(e.target)) return;
+        if (e.shiftKey && (e.key === 'PageUp' || e.key === 'PageDown')) {
+            e.preventDefault();
+            if (!e.repeat) reorderSelected(e.key === 'PageUp' ? -1 : 1);
+        }
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); step((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? FPS : 1)); }
         else if (e.key === 'Home') { e.preventDefault(); if (playing) stop(); seek(0); keepPlayheadVisible(); }
         else if (e.key === 'End') { e.preventDefault(); if (playing) stop(); seek(total); keepPlayheadVisible(); }
-        else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); addMarkerAtPlayhead(); }
+        else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); addMarkerAtTime(time); }
         else if (e.key === 's' || e.key === 'S') { e.preventDefault(); splitAtPlayhead(); }
-    });
+    };
+    document.addEventListener('keydown', timelineKeys, { signal: ac.signal });
 
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => drawRuler()) : null;
     resize?.observe(scroll);
@@ -893,10 +1663,56 @@ export function createShotTimeline(host, {
 
     return {
         el, clips, total,
+        getSceneSpans: () => computeSceneSpans(scenesList, clips),
+        setScenes(nextScenes) {
+            scenesList = Array.isArray(nextScenes) ? nextScenes.map((s) => ({ ...s })) : [];
+            renderTracks();
+            paint();
+        },
+        playScene(sceneId) {
+            const span = computeSceneSpans(scenesList, clips).find((s) => s.id === sceneId);
+            if (!span) return false;
+            stop();
+            selectClip(span.firstClipIndex);
+            seek(span.start, clips[span.firstClipIndex]);
+            keepPlayheadVisible();
+            sceneStopAt = span.end;
+            play();
+            return true;
+        },
         setAudio(info) {
             if (!info?.url) return;
             attachAudioElement(info);
+            syncPrevizMute();
             refreshScaleAndRender();
+        },
+        setPrevizVideo(info, { switchToPreviz = false } = {}) {
+            if (!info?.url || !previzVideo) {
+                previzInfo = null;
+                if (previewModeDock) previewModeDock.hidden = true;
+                if (previzVideo) {
+                    try { previzVideo.pause(); } catch {}
+                    previzVideo.removeAttribute('src');
+                    previzVideo.hidden = true;
+                }
+                setPreviewMode('stills');
+                return;
+            }
+            previzInfo = { ...info };
+            if (previzVideo.getAttribute('src') !== info.url) {
+                previzVideo.src = info.url;
+            }
+            if (previewModeDock) previewModeDock.hidden = false;
+            syncPrevizMute();
+            if (switchToPreviz || previewMode === 'previz') {
+                setPreviewMode('previz');
+            }
+        },
+        setProjectMedia(nextMedia) {
+            mediaState = {
+                items: Array.isArray(nextMedia?.items) ? nextMedia.items : [],
+                hyperframes: Array.isArray(nextMedia?.hyperframes) ? nextMedia.hyperframes : [],
+            };
         },
         setFrames(stillsByClip) {
             for (const [index, stills] of stillsByClip.entries()) {
@@ -907,10 +1723,17 @@ export function createShotTimeline(host, {
             paint();
         },
         destroy() {
+            closeContextMenu();
+            document.querySelector('.shot-tl-add-layer-menu')?.remove();
+            ac.abort();
+            contextMenu.remove();
             stop(); resize?.disconnect();
             if (audioEl) { audioEl.src = ''; audioEl = null; }
+            if (clipVideo) { try { clipVideo.pause(); } catch {} clipVideo.removeAttribute('src'); }
+            if (previzVideo) { try { previzVideo.pause(); } catch {} previzVideo.removeAttribute('src'); }
             genAudio.forEach((entry) => { try { entry.el.pause(); entry.el.src = ''; } catch {} });
             genAudio.clear();
+            vttCache.clear();
             el.remove();
         },
     };

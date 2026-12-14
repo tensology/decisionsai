@@ -1,6 +1,13 @@
 // Owns boards rendering, interactions, and private view state.
 import { bindFileDropZone, collectNoteEdits, flattenNote, noteChanged, noteFieldsHtml, parseNoteJson, serializeNote } from '../shared/ticket-modal.js?v=20261102-proposal-files';
+import { createProductionBoard } from './production.js?v=20261214-cutroom2';
 export function createBoards({ context, actions, el }) {
+    const productionBoard = createProductionBoard({
+        api: actions.api,
+        escapeHtml: actions.escapeHtml,
+        toast: actions.toast,
+        confirmAction: actions.confirmAction,
+    });
     const state = {
         kanbanViewMode: (() => {
             const requested = new URLSearchParams(window.location.search).get('view') || window.localStorage.getItem('decisions.developmentKanbanView');
@@ -155,10 +162,14 @@ export function createBoards({ context, actions, el }) {
         const incompleteHtml = incomplete
             ? `<span class="kanban-run-incomplete" role="status" title="${runLabel}" aria-label="Incomplete run: ${runLabel}">Incomplete</span>`
             : '';
+        const sbMatch = String(ticket.source_url || '').match(/^#plan-storyboard:(\d+):(\d+)$/);
+        const storyboardBtn = sbMatch
+            ? `<button type="button" class="kanban-storyboard-link" data-open-storyboard-item="${actions.escapeHtml(sbMatch[2])}" title="Open this storyboard chapter in Cutroom">Open storyboard</button>`
+            : '';
         return `<article class="development-kanban-card${layout === 'list' ? ' list-row' : ''}" draggable="true" tabindex="0" role="button" data-kanban-ticket="${actions.escapeHtml(key)}" data-ticket-id="${actions.escapeHtml(id)}" aria-label="Open ${actions.escapeHtml(title)}">
             <div class="development-kanban-card-head"><span class="development-kanban-card-badges">${statusHtml}${showSource ? `<span class="kanban-source">${actions.escapeHtml(actions.providerName(source))}</span>` : ''}${complexityLabel ? `<span class="kanban-complexity">${actions.escapeHtml(String(complexityLabel).replaceAll('_', ' '))}</span>` : ''}${priority ? `<span class="kanban-priority ${actions.escapeHtml(String(priority).toLowerCase())}">${actions.escapeHtml(priority)}</span>` : ''}${listTime}</span><button type="button" class="development-kanban-ticket-menu" data-kanban-menu aria-label="Ticket actions" title="Ticket actions">•••</button></div>
             <div class="development-kanban-card-copy"><span class="development-kanban-card-title"><strong title="${actions.escapeHtml(title)}">${actions.escapeHtml(title)}</strong>${incompleteHtml}</span>${layout === 'list' ? listDescription : description ? `<p>${actions.escapeHtml(description)}</p>` : ''}${layout === 'list' ? '' : kanbanTicketMetaHtml(ticket)}</div>
-            <footer>${ticket.source_chat_id ? '<span class="kanban-thread-link">Thread linked</span>' : '<span></span>'}<span>${Array.isArray(ticket.files) && ticket.files.length ? `${ticket.files.length} file${ticket.files.length === 1 ? '' : 's'}` : ''}</span></footer>
+            <footer>${storyboardBtn || (ticket.source_chat_id ? '<span class="kanban-thread-link">Thread linked</span>' : '<span></span>')}<span>${Array.isArray(ticket.files) && ticket.files.length ? `${ticket.files.length} file${ticket.files.length === 1 ? '' : 's'}` : ''}</span></footer>
         </article>`;
     }
 
@@ -363,6 +374,15 @@ export function createBoards({ context, actions, el }) {
                 card.classList.add('dragging');
             });
             card.addEventListener('dragend', () => card.classList.remove('dragging'));
+            card.querySelector('[data-open-storyboard-item]')?.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                const itemId = Number(event.currentTarget.dataset.openStoryboardItem);
+                if (itemId > 0) actions.openStoryboard?.(board.key, itemId);
+            });
+            card.querySelector('[data-open-storyboard-item]')?.addEventListener('dblclick', (event) => {
+                event.stopPropagation();
+            });
             card.querySelector('[data-kanban-menu]')?.addEventListener('click', (event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -432,12 +452,20 @@ export function createBoards({ context, actions, el }) {
     }
 
     function syncKanbanHeader(board) {
+        const isVideo = String(board?.board_type || '').toLowerCase() === 'video_production';
+        if (!isVideo && state.kanbanViewMode === 'stages') state.kanbanViewMode = 'board';
         const mode = state.kanbanViewMode;
         el('development-kanban-view-board').classList.toggle('active', mode === 'board');
         el('development-kanban-view-board').setAttribute('aria-pressed', String(mode === 'board'));
         el('development-kanban-view-list').classList.toggle('active', mode === 'list');
         el('development-kanban-view-list').setAttribute('aria-pressed', String(mode === 'list'));
-        el('development-kanban-view-label').textContent = mode === 'board' ? 'Kanban' : mode === 'archived' ? 'Archived' : 'List';
+        const stagesBtn = el('development-kanban-view-stages');
+        if (stagesBtn) {
+            stagesBtn.classList.toggle('hidden', !isVideo);
+            stagesBtn.classList.toggle('active', mode === 'stages');
+            stagesBtn.setAttribute('aria-pressed', String(mode === 'stages'));
+        }
+        el('development-kanban-view-label').textContent = mode === 'board' ? 'Kanban' : mode === 'stages' ? 'Shot stages' : mode === 'archived' ? 'Archived' : 'List';
         const refreshButton = el('development-kanban-refresh');
         const external = board && (board.provider === 'jira' || board.provider === 'trello');
         refreshButton.classList.toggle('hidden', !external);
@@ -449,7 +477,7 @@ export function createBoards({ context, actions, el }) {
     }
 
     function setKanbanViewMode(mode) {
-        state.kanbanViewMode = mode === 'list' || mode === 'archived' ? mode : 'board';
+        state.kanbanViewMode = mode === 'list' || mode === 'archived' || mode === 'stages' ? mode : 'board';
         try {
             window.localStorage.setItem('decisions.developmentKanbanView', state.kanbanViewMode);
         } catch (_) {
@@ -471,6 +499,12 @@ export function createBoards({ context, actions, el }) {
         }
         el('development-kanban-board').textContent = board.name || 'Untitled board';
         el('development-kanban-view-board')?.closest('.development-kanban-view-toggle')?.classList.remove('hidden');
+        const isVideo = String(board.board_type || '').toLowerCase() === 'video_production';
+        if (isVideo && state.kanbanViewMode === 'stages') {
+            lanesNode.classList.remove('list-view');
+            productionBoard.render(board, lanesNode, () => renderKanbanWorkspace());
+            return;
+        }
         const detail = context.boardDetails[board.key];
         if (!detail) {
             lanesNode.innerHTML = context.boardLoadErrors?.has(board.key)
@@ -1512,6 +1546,7 @@ export function createBoards({ context, actions, el }) {
         el('development-kanban-refresh').addEventListener('click', forceRefreshKanbanBoard);
         el('development-kanban-view-board').addEventListener('click', () => setKanbanViewMode('board'));
         el('development-kanban-view-list').addEventListener('click', () => setKanbanViewMode('list'));
+        el('development-kanban-view-stages')?.addEventListener('click', () => setKanbanViewMode('stages'));
         el('development-kanban-more').addEventListener('click', (event) => {
             event.stopPropagation();
             actions.openBoardContextMenu(event, context.selectedBoardKey);

@@ -5,12 +5,14 @@
 // ever rewrites that last line (and, when metadata is first attached to a wire screen without id=, that screen's
 // `screen` line); the "#|" page-description lines are never touched. Pure functions, no DOM (node-testable).
 export const SHAPES = ['page', 'rectangle', 'square', 'circle', 'oval', 'diamond'];
+export const FRAME_COLORS = ['slate', 'orange', 'blue', 'green', 'violet', 'amber'];
+export const MAX_FRAMES = 50;
 export const NOTE_LIMIT = 2000;
 export const LINK_LABEL_LIMIT = 120;
-export const META_LIMIT_BYTES = 64 * 1024;
+export const META_LIMIT_BYTES = 16 * 1024;
 const PREFIX = { wire: '# decisions-flow:', mermaid: '%% decisions-flow:' };
 const ID = /^[A-Za-z][\w-]{0,63}$/;
-const FIELDS = ['shape', 'image', 'note', 'links', 'state', 'start_s', 'end_s', 'start_frame', 'mid_frame', 'end_frame', 'end_hold', 'model', 'refs', 'source', 'order'];
+const FIELDS = ['shape', 'image', 'note', 'links', 'state', 'start_s', 'end_s', 'start_frame', 'mid_frame', 'end_frame', 'end_hold', 'model', 'refs', 'source', 'order', 'media_path', 'source_start', 'muted', 'volume'];
 
 export const sidecarPrefix = (format) => PREFIX[format] || null;
 const isSidecar = (line, format) => Boolean(PREFIX[format]) && line.trim().startsWith(PREFIX[format]);
@@ -22,11 +24,38 @@ export function stableJson(value) {
     return JSON.stringify(value);
 }
 
-// -> { nodes, body, error }. body = the content without the sidecar line and its trailing blank lines.
+export function cleanFrames(frames) {
+    if (!Array.isArray(frames)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of frames) {
+        if (out.length >= MAX_FRAMES) break;
+        if (!raw || typeof raw !== 'object') continue;
+        const id = String(raw.id || '').trim();
+        if (!ID.test(id) || seen.has(id)) continue;
+        const x = Number(raw.x), y = Number(raw.y), w = Number(raw.w), h = Number(raw.h);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || w < 40 || h < 40) continue;
+        seen.add(id);
+        const frame = {
+            id,
+            title: String(raw.title || 'Group').trim().slice(0, 80) || 'Group',
+            x: Math.round(x),
+            y: Math.round(y),
+            w: Math.round(w),
+            h: Math.round(h),
+        };
+        if (FRAME_COLORS.includes(raw.color) && raw.color !== 'slate') frame.color = raw.color;
+        if (Number.isInteger(raw.order) && raw.order >= 0 && raw.order <= 9999) frame.order = raw.order;
+        out.push(frame);
+    }
+    return out;
+}
+
+// -> { nodes, frames, body, error }. body = the content without the sidecar line and its trailing blank lines.
 // A malformed sidecar is ignored (defaults render) and reported in `error`; it is never thrown.
 export function readSidecar(content, format) {
     const text = String(content ?? '');
-    const empty = { nodes: {}, body: text, error: '' };
+    const empty = { nodes: {}, frames: [], body: text, error: '' };
     if (!PREFIX[format] || !text.includes(PREFIX[format])) return empty;
     const lines = text.split('\n');
     const hits = lines.map((line, i) => (isSidecar(line, format) ? i : -1)).filter((i) => i >= 0);
@@ -38,7 +67,12 @@ export function readSidecar(content, format) {
     try {
         const data = JSON.parse(lines[last].trim().slice(PREFIX[format].length).trim());
         if (!data || typeof data !== 'object' || data.v !== 1 || (data.nodes && typeof data.nodes !== 'object')) throw new Error('bad');
-        return { nodes: cleanNodes(data.nodes || {}, format), body: body ? `${body}\n` : '', error: '' };
+        return {
+            nodes: cleanNodes(data.nodes || {}, format),
+            frames: cleanFrames(data.frames),
+            body: body ? `${body}\n` : '',
+            error: '',
+        };
     } catch { return { ...empty, error: 'Flow metadata is not valid JSON.' }; }
 }
 
@@ -66,6 +100,16 @@ function cleanNode(meta, format) {
             if (typeof meta[field] === 'string' && ID.test(meta[field])) node[field] = meta[field];
         }
         if (Number.isFinite(meta.end_hold) && meta.end_hold >= 0 && meta.end_hold <= 0.95) node.end_hold = meta.end_hold;
+        if (typeof meta.media_path === 'string' && meta.media_path.trim() && !meta.media_path.includes('..') && !meta.media_path.includes('\\')) {
+            node.media_path = meta.media_path.trim().slice(0, 260);
+        }
+        if (meta.source_start != null && Number.isFinite(Number(meta.source_start)) && Number(meta.source_start) >= 0) {
+            node.source_start = Number(meta.source_start);
+        }
+        if (typeof meta.muted === 'boolean') node.muted = meta.muted;
+        if (meta.volume != null && Number.isFinite(Number(meta.volume)) && Number(meta.volume) >= 0 && Number(meta.volume) <= 2) {
+            node.volume = Number(meta.volume);
+        }
     }
     // Storyboard shots: a 1-5 `rating` saved by an earlier version is kept as is (nothing writes it any more), the board's
     // manual frame order, and the Assets-pool slots linked to the shot (`refs`, ids only - the assets themselves are never copied).
@@ -88,13 +132,16 @@ function cleanNode(meta, format) {
     return node;
 }
 
-// Replace (or remove, when `nodes` is empty) the sidecar line. Keys sorted; always the last non-empty line.
-export function writeSidecar(content, format, nodes) {
+// Replace (or remove, when `nodes` and `frames` are empty) the sidecar line. Keys sorted; always the last non-empty line.
+export function writeSidecar(content, format, nodes, frames = []) {
     if (!PREFIX[format]) throw new Error('Flow metadata is only supported for page outlines and Mermaid flows.');
     const lines = trimEnd(String(content ?? '').split('\n').filter((line) => !isSidecar(line, format)));
     const clean = cleanNodes(nodes, format);
-    if (!Object.keys(clean).length) return lines.length ? `${lines.join('\n')}\n` : '';
-    const json = stableJson({ v: 1, nodes: clean });
+    const cleanedFrames = cleanFrames(frames);
+    if (!Object.keys(clean).length && !cleanedFrames.length) return lines.length ? `${lines.join('\n')}\n` : '';
+    const payload = { v: 1, nodes: clean };
+    if (cleanedFrames.length) payload.frames = cleanedFrames;
+    const json = stableJson(payload);
     if (new TextEncoder().encode(json).length > META_LIMIT_BYTES) throw new Error('Flow metadata is larger than 16 KB.');
     return `${lines.join('\n')}\n${PREFIX[format]} ${json}\n`;
 }
@@ -147,7 +194,7 @@ export function updateNodeMeta(content, format, { key = null, screenLine = null,
     let id = key;
     if (!id && format === 'wire' && screenLine) ({ content: text, id } = ensureScreenId(text, screenLine));
     if (!id || !ID.test(id)) throw new Error('This node needs an id before it can hold metadata.');
-    const { nodes } = readSidecar(text, format);
+    const { nodes, frames } = readSidecar(text, format);
     const node = { ...(nodes[id] || {}) };
     for (const field of FIELDS) if (Object.hasOwn(patch, field)) { if (patch[field] == null || patch[field] === '') delete node[field]; else node[field] = patch[field]; }
     if (format === 'mermaid' && Object.hasOwn(patch, 'shape')) throw new Error('Node shapes for Mermaid flows are set in the diagram itself, not in flow metadata.');
@@ -157,7 +204,13 @@ export function updateNodeMeta(content, format, { key = null, screenLine = null,
     const next = {};
     for (const [k, v] of Object.entries({ ...nodes, [id]: node })) if (present.has(k)) next[k] = v;   // orphan keys pruned
     const pruned = Object.keys(nodes).filter((k) => !present.has(k));
-    return { content: writeSidecar(text, format, next), id, pruned };
+    return { content: writeSidecar(text, format, next, frames), id, pruned };
+}
+
+export function updateFramesMeta(content, format, frames = []) {
+    const text = String(content ?? '');
+    const { nodes } = readSidecar(text, format);
+    return writeSidecar(text, format, nodes, frames);
 }
 
 // N6 "rename id" (wire only): rewrite the screen's id= and the sidecar key together, plus any sidecar link
@@ -171,7 +224,7 @@ export function renameNodeId(content, format, from, to) {
     if (ids.includes(to)) throw new Error(`Another page already uses id ${to}.`);
     const re = new RegExp(`(^\\s*screen\\b.*?(?:^|\\s)id=)${from.replace(/[-]/g, '\\-')}(?=\\s|$)`);
     const lines = String(content ?? '').split('\n').map((line) => (/^\s*screen\b/.test(line) && re.test(line) ? line.replace(re, `$1${to}`) : line));
-    const { nodes } = readSidecar(content, 'wire');
+    const { nodes, frames } = readSidecar(content, 'wire');
     const next = {};
     for (const [key, meta] of Object.entries(nodes)) {
         const copy = { ...meta };
@@ -179,5 +232,5 @@ export function renameNodeId(content, format, from, to) {
         next[key === from ? to : key] = copy;
     }
     const text = lines.join('\n');
-    return { content: Object.keys(nodes).length ? writeSidecar(text, 'wire', next) : text, id: to };
+    return { content: (Object.keys(nodes).length || frames.length) ? writeSidecar(text, 'wire', next, frames) : text, id: to };
 }

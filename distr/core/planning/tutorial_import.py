@@ -1,0 +1,683 @@
+"""Tutorial video project importer, VTT cue parser, and HyperFrames composition scaffolder."""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from distr.core.db import get_session
+from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+from distr.core.db.projects import Project
+from distr.core.db.workflow import PlanItem, PlanItemRevision, PlanWorkspace
+from distr.core.planning.files import atomic_write, content_hash, write_item_file
+from distr.core.planning.frame_regen import _write_thumb
+
+_VTT_TIME_RE = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*$")
+_CHAPTER_MP4_RE = re.compile(r"^(\d{2})-(.+)\.mp4$", re.IGNORECASE)
+
+
+def _slug(value: str, fallback: str = "item") -> str:
+    clean = re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower()).strip("-")
+    return (clean or fallback)[:64]
+
+
+def _pretty_chapter_title(stem: str) -> str:
+    clean = re.sub(r"^\d{2}-", "", stem).replace("-", " ").replace("_", " ").strip()
+    acronyms = {"ai": "AI", "tts": "TTS", "ui": "UI", "ocr": "OCR", "apa": "APA", "pms": "PMS", "hr": "HR", "api": "API"}
+    words = [acronyms.get(w.lower(), w.capitalize()) for w in clean.split() if w]
+    return " ".join(words) or "Chapter"
+
+
+def _parse_vtt_seconds(raw: str) -> float | None:
+    m = _VTT_TIME_RE.match(str(raw or ""))
+    if not m:
+        return None
+    hours = int(m.group(1) or 0)
+    mins = int(m.group(2))
+    secs = int(m.group(3))
+    ms = int(m.group(4).ljust(3, "0")[:3])
+    return round(hours * 3600 + mins * 60 + secs + ms / 1000.0, 3)
+
+
+def parse_vtt_cues(vtt_path: Path) -> list[dict[str, Any]]:
+    """Parse WebVTT cues into [{start_s, end_s, text}, ...]."""
+    if not vtt_path or not Path(vtt_path).is_file():
+        return []
+    text = Path(vtt_path).read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
+    blocks = re.split(r"\r?\n\r?\n+", text)
+    cues: list[dict[str, Any]] = []
+    for block in blocks:
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        arrow_idx = next((i for i, ln in enumerate(lines) if "-->" in ln), -1)
+        if arrow_idx < 0:
+            continue
+        parts = lines[arrow_idx].split("-->", 1)
+        start_s = _parse_vtt_seconds(parts[0].strip().split()[0])
+        end_s = _parse_vtt_seconds(parts[1].strip().split()[0])
+        if start_s is None or end_s is None or end_s <= start_s:
+            continue
+        body = " ".join(lines[arrow_idx + 1 :])
+        body = html.unescape(re.sub(r"<[^>]+>", "", body)).strip()
+        if body:
+            cues.append({"start_s": start_s, "end_s": end_s, "text": body})
+    return cues
+
+
+def probe_video_info(mp4_path: Path) -> dict[str, Any]:
+    """Return video duration, dimensions, fps, and audio presence via ffprobe."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe or not Path(mp4_path).is_file():
+        return {"duration_s": 5.0, "width": 1280, "height": 720, "fps": 25.0, "has_audio": False}
+    res = subprocess.run(
+        [ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(mp4_path)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    )
+    info = json.loads(res.stdout or "{}")
+    streams = info.get("streams") or []
+    vstream = next((s for s in streams if s.get("codec_type") == "video"), {})
+    has_audio = any(s.get("codec_type") == "audio" for s in streams)
+    dur_raw = vstream.get("duration") or (info.get("format") or {}).get("duration") or 5.0
+    try:
+        duration_s = round(max(0.5, float(dur_raw)), 2)
+    except (TypeError, ValueError):
+        duration_s = 5.0
+    fps = 25.0
+    rfr = str(vstream.get("r_frame_rate") or "25/1")
+    if "/" in rfr:
+        try:
+            num, den = [float(x) for x in rfr.split("/", 1)]
+            if den > 0:
+                fps = round(num / den, 3)
+        except (TypeError, ValueError):
+            pass
+    return {
+        "duration_s": duration_s,
+        "width": int(vstream.get("width") or 1280),
+        "height": int(vstream.get("height") or 720),
+        "fps": fps,
+        "has_audio": bool(has_audio),
+    }
+
+
+def extract_video_thumbnail(mp4_path: Path, out_png: Path, thumb_jpg: Path, at_s: float = 1.5) -> bool:
+    """Extract one poster frame PNG and companion thumb JPG from a video."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not Path(mp4_path).is_file():
+        return False
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{max(0.0, float(at_s)):.3f}", "-i", str(mp4_path),
+        "-frames:v", "1", "-q:v", "2", str(out_png),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    if res.returncode != 0 or not out_png.is_file():
+        return False
+    _write_thumb(out_png, thumb_jpg)
+    return True
+
+
+def scaffold_hyperframe_composition(
+    dest_dir: Path,
+    *,
+    title: str,
+    subtitle: str = "",
+    accent_color: str = "#f97316",
+    bg_color: str = "transparent",
+    duration_s: float = 4.0,
+) -> dict[str, Any]:
+    """Create a deterministic HyperFrames HTML composition seekable by Cutroom."""
+    dest = Path(dest_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    dur = round(max(0.5, min(60.0, float(duration_s or 4.0))), 2)
+    safe_title = html.escape(str(title or "Chapter title").strip()[:90])
+    safe_subtitle = html.escape(str(subtitle or "").strip()[:140])
+    safe_accent = str(accent_color or "#f97316").strip()
+    if not re.fullmatch(r"#[0-9a-fA-F]{3,8}", safe_accent):
+        safe_accent = "#f97316"
+    safe_bg = "transparent" if str(bg_color or "").strip().lower() in ("", "transparent", "none") else "#070b18"
+
+    doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="viewport" content="width=1920, initial-scale=1" />
+  <title>{safe_title}</title>
+  <style>
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    html, body {{ width: 100%; height: 100%; overflow: hidden; background: {safe_bg}; color-scheme: dark light; font-family: Quicksand, Inter, system-ui, sans-serif; }}
+    #root {{
+      position: relative; width: 100%; height: 100%;
+      display: flex; align-items: flex-end; justify-content: flex-start;
+      padding: 5.5% 5%;
+    }}
+    .hf-card {{
+      display: grid; gap: 6px; max-width: 68%;
+      padding: 18px 24px; border-radius: 14px;
+      background: rgba(11, 17, 36, 0.88);
+      border: 1.5px solid {safe_accent};
+      box-shadow: 0 18px 42px rgba(2, 6, 23, 0.55);
+      color: #f8fafc;
+      will-change: transform, opacity;
+    }}
+    .hf-badge {{
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 15px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      color: {safe_accent};
+    }}
+    .hf-title {{ font-size: clamp(22px, 2.5vw, 38px); font-weight: 700; line-height: 1.15; }}
+    .hf-sub {{ font-size: clamp(14px, 1.35vw, 20px); color: rgba(248, 250, 252, 0.82); line-height: 1.35; }}
+    .hf-bar {{ height: 4px; width: 100%; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; margin-top: 4px; }}
+    .hf-bar-fill {{ height: 100%; width: 0%; background: {safe_accent}; }}
+  </style>
+</head>
+<body data-composition-id="main" data-duration="{dur:.2f}">
+  <div id="root">
+    <div id="chapter-card" class="clip" data-start="0" data-duration="{dur:.2f}">
+      <div class="hf-card" id="hf-card-inner">
+        <div class="hf-badge">HyperFrame</div>
+        <div class="hf-title" data-var-text="title">{safe_title}</div>
+        {f'<div class="hf-sub" data-var-text="subtitle">{safe_subtitle}</div>' if safe_subtitle else ''}
+        <div class="hf-bar"><div class="hf-bar-fill" id="hf-bar-fill"></div></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (() => {{
+      const DURATION = {dur:.2f};
+      const card = document.getElementById('hf-card-inner');
+      const fill = document.getElementById('hf-bar-fill');
+      let curTime = 0;
+      const easeOut = (x) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+      function renderAt(t) {{
+        curTime = Math.max(0, Math.min(DURATION, Number(t) || 0));
+        const enter = easeOut(curTime / 0.5);
+        const exit = easeOut((DURATION - curTime) / 0.45);
+        const vis = Math.min(enter, exit);
+        if (card) {{
+          card.style.opacity = vis.toFixed(3);
+          card.style.transform = `translate3d(0, ${{(1 - vis) * 26}}px, 0) scale(${{(0.96 + 0.04 * vis).toFixed(4)}})`;
+        }}
+        if (fill) fill.style.width = `${{((curTime / DURATION) * 100).toFixed(2)}}%`;
+      }}
+      window.__timelines = window.__timelines || {{}};
+      window.__timelines.main = {{
+        duration: () => DURATION,
+        time: () => curTime,
+        pause() {{ return this; }},
+        seek(t) {{ renderAt(t); return this; }},
+        progress(p) {{ if (p == null) return curTime / DURATION; renderAt(Number(p) * DURATION); return this; }},
+      }};
+      window.addEventListener('message', (ev) => {{
+        if (ev?.data && ev.data.type === 'hf-seek') renderAt(ev.data.time);
+      }});
+      renderAt(0.75);
+    }})();
+  </script>
+</body>
+</html>
+"""
+    index_path = dest / "index.html"
+    atomic_write(index_path, doc)
+    return {
+        "slug": dest.name,
+        "name": str(title or dest.name),
+        "duration_s": dur,
+        "path": str(index_path),
+    }
+
+
+def list_hyperframe_compositions(media_dir: Path) -> list[dict[str, Any]]:
+    hf_root = Path(media_dir) / "hyperframes"
+    if not hf_root.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for sub in sorted(hf_root.iterdir()):
+        if not sub.is_dir() or sub.name.startswith("."):
+            continue
+        index = sub / "index.html"
+        if not index.is_file():
+            continue
+        text = index.read_text(encoding="utf-8", errors="replace")[:4000]
+        m_title = re.search(r"<title>([^<]+)</title>", text, flags=re.IGNORECASE)
+        m_dur = re.search(r'data-duration="([0-9]+(?:\.[0-9]+)?)"', text)
+        title = html.unescape(m_title.group(1).strip()) if m_title else sub.name
+        try:
+            dur = float(m_dur.group(1)) if m_dur else 4.0
+        except ValueError:
+            dur = 4.0
+        out.append({"slug": sub.name, "name": title, "duration_s": round(dur, 2)})
+    return out
+
+
+def _copy_tree_flat_or_nested(src: Path, dst: Path) -> int:
+    if not src or not Path(src).exists():
+        return 0
+    src_p = Path(src)
+    dst.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    if src_p.is_file():
+        target = dst / src_p.name
+        if not target.exists() or target.stat().st_size != src_p.stat().st_size:
+            shutil.copy2(src_p, target)
+            copied += 1
+        return copied
+    for item in sorted(src_p.iterdir()):
+        if item.name.startswith("."):
+            continue
+        if item.is_dir():
+            copied += _copy_tree_flat_or_nested(item, dst / item.name)
+        elif item.is_file():
+            target = dst / item.name
+            if not target.exists() or target.stat().st_size != item.stat().st_size:
+                shutil.copy2(item, target)
+                copied += 1
+    return copied
+
+
+def _extract_timeline_audio(timeline_zip: Path, audio_dir: Path) -> list[Path]:
+    if not timeline_zip or not Path(timeline_zip).is_file():
+        return []
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    extracted: list[Path] = []
+    with zipfile.ZipFile(timeline_zip) as zf:
+        for name in zf.namelist():
+            if not name.startswith("media/audio/") or name.endswith("/"):
+                continue
+            raw_name = Path(name).name
+            clean_name = re.sub(r"^import-[a-f0-9]+-", "", raw_name)
+            dest = audio_dir / clean_name
+            if not dest.is_file():
+                with zf.open(name) as src, tempfile.NamedTemporaryFile(dir=audio_dir, delete=False) as tmp:
+                    shutil.copyfileobj(src, tmp)
+                    tmp_path = Path(tmp.name)
+                tmp_path.replace(dest)
+            extracted.append(dest)
+    return extracted
+
+
+def _ensure_standard_lanes(db, board_id: int) -> dict[str, KanbanLane]:
+    existing = db.query(KanbanLane).filter(KanbanLane.board_id == board_id).order_by(KanbanLane.position, KanbanLane.id).all()
+    by_name = {ln.name.lower(): ln for ln in existing}
+    if existing:
+        return by_name
+    for pos, name in enumerate(("Backlog", "In Progress", "Review", "Done")):
+        ln = KanbanLane(board_id=board_id, name=name, position=pos)
+        db.add(ln)
+        db.flush()
+        by_name[name.lower()] = ln
+    return by_name
+
+
+def import_tutorial_project(
+    *,
+    project_name: str,
+    project_dir: Path,
+    description: str,
+    videos_dir: Path,
+    assets_dirs: list[Path] | None = None,
+    extra_files: list[Path] | None = None,
+    timeline_archive: Path | None = None,
+    music_bed_name: str | None = None,
+    accent_color: str = "#f97316",
+    film_bible_notes: str = "",
+) -> dict[str, Any]:
+    """Copy assets into project_dir/media, build numbered storyboards + tickets, and register in DecisionsAI DB."""
+    pdir = Path(project_dir).expanduser().resolve()
+    media_dir = pdir / "media"
+    videos_out = media_dir / "videos"
+    captions_out = media_dir / "captions"
+    audio_out = media_dir / "audio"
+    assets_out = media_dir / "assets"
+    plan_dir = pdir / ".planning"
+    for d in (videos_out, captions_out, audio_out, assets_out, plan_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    # 1. Copy videos, captions, audio stems, and supporting assets
+    src_videos = Path(videos_dir)
+    for mp4 in sorted(src_videos.glob("*.mp4")):
+        dst = videos_out / mp4.name
+        if not dst.is_file() or dst.stat().st_size != mp4.stat().st_size:
+            shutil.copy2(mp4, dst)
+    for vtt in sorted(src_videos.glob("*.vtt")):
+        dst = captions_out / vtt.name
+        if not dst.is_file() or dst.stat().st_size != vtt.stat().st_size:
+            shutil.copy2(vtt, dst)
+
+    if timeline_archive:
+        _extract_timeline_audio(Path(timeline_archive), audio_out)
+    for adir in assets_dirs or []:
+        _copy_tree_flat_or_nested(Path(adir), assets_out / Path(adir).name if Path(adir).name not in {"assets"} else assets_out)
+    for ef in extra_files or []:
+        _copy_tree_flat_or_nested(Path(ef), assets_out)
+
+    # 2. Scaffold starter HyperFrame composition
+    chapters_src = []
+    for mp4 in sorted(videos_out.glob("*.mp4")):
+        m = _CHAPTER_MP4_RE.match(mp4.name)
+        if not m:
+            continue
+        num = int(m.group(1))
+        if num == 0:
+            continue
+        chapters_src.append((num, mp4.stem, mp4))
+    chapters_src.sort(key=lambda item: item[0])
+    if not chapters_src:
+        raise ValueError(f"No numbered chapter MP4 files (01-*.mp4) found in {src_videos}")
+
+    first_title = _pretty_chapter_title(chapters_src[0][1])
+    scaffold_hyperframe_composition(
+        media_dir / "hyperframes" / "chapter-intro",
+        title=first_title,
+        subtitle=project_name,
+        accent_color=accent_color,
+        duration_s=4.0,
+    )
+
+    # 3. Setup plan-setup.json & film-bible.md
+    setup_path = plan_dir / "plan-setup.json"
+    if not setup_path.is_file():
+        atomic_write(setup_path, json.dumps({"plan_type": "video", "notes": description, "assets": {}}, indent=2) + "\n")
+    bible_path = plan_dir / "film-bible.md"
+    if not bible_path.is_file():
+        atomic_write(
+            bible_path,
+            f"# Film Bible - {project_name}\n\n{description}\n\n"
+            f"## Production Notes\n- Chapters: {len(chapters_src)}\n"
+            f"- Brand accent: `{accent_color}`\n{film_bible_notes}\n",
+        )
+
+    music_file = (audio_out / music_bed_name) if music_bed_name and (audio_out / music_bed_name).is_file() else None
+    music_dur = probe_video_info(music_file)["duration_s"] if music_file else 0.0
+
+    # 4. Register/update Project, KanbanBoard, PlanWorkspace, Tickets, and Ordered Storyboards
+    now_iso = datetime.now(timezone.utc).isoformat()
+    created_boards: list[dict[str, Any]] = []
+    with get_session() as db:
+        project = (
+            db.query(Project)
+            .filter(Project.deleted_at.is_(None), Project.folder_location == str(pdir))
+            .order_by(Project.id.desc())
+            .first()
+        )
+        if project is None:
+            project = Project(
+                name=project_name,
+                description=description,
+                folder_location=str(pdir),
+                coding_backend="pi",
+                start_time_tracker=True,
+            )
+            db.add(project)
+            db.flush()
+        else:
+            project.name = project_name
+            project.description = description
+
+        board = db.get(KanbanBoard, project.kanban_board_id) if project.kanban_board_id else None
+        if board is None:
+            board = (
+                db.query(KanbanBoard)
+                .filter(KanbanBoard.default_project_id == project.id, KanbanBoard.archived.is_(False))
+                .order_by(KanbanBoard.id.desc())
+                .first()
+            )
+        if board is None:
+            board = KanbanBoard(
+                name=project_name,
+                description=description,
+                source="database",
+                default_project_id=project.id,
+                board_type="video_production",
+                color=accent_color,
+            )
+            db.add(board)
+            db.flush()
+        else:
+            board.name = project_name
+            board.board_type = "video_production"
+            board.color = accent_color
+        project.kanban_board_id = board.id
+
+        lanes = _ensure_standard_lanes(db, board.id)
+        backlog_lane = lanes.get("backlog") or next(iter(lanes.values()))
+        in_progress_lane = lanes.get("in progress") or backlog_lane
+
+        board_key = f"decisions:{board.id}"
+        workspace = db.query(PlanWorkspace).filter(PlanWorkspace.board_key == board_key).first()
+        if workspace is None:
+            workspace = PlanWorkspace(
+                board_key=board_key,
+                board_provider="decisions",
+                board_name=project_name,
+                project_id=project.id,
+                root_path=str(plan_dir),
+                status="active",
+            )
+            db.add(workspace)
+            db.flush()
+        else:
+            workspace.board_name = project_name
+            workspace.project_id = project.id
+            workspace.root_path = str(plan_dir)
+
+        cumulative_s = 0.0
+        for seq_idx, (ch_num, stem, mp4_path) in enumerate(chapters_src, start=1):
+            pretty = _pretty_chapter_title(stem)
+            vinfo = probe_video_info(mp4_path)
+            dur = round(float(vinfo["duration_s"]), 2)
+            vtt_path = captions_out / f"{stem}.vtt"
+            cues = parse_vtt_cues(vtt_path) if vtt_path.is_file() else []
+
+            # Poster frame for storyboard card & Cutroom strip
+            shot_key = f"shot_ch_{seq_idx:02d}"
+            poster_png = plan_dir / f"{shot_key}.png"
+            if not poster_png.is_file():
+                extract_video_thumbnail(mp4_path, poster_png, plan_dir / f"{shot_key}.thumb.jpg", at_s=min(2.0, dur * 0.25))
+
+            board_title = f"{seq_idx:02d} - {pretty}"
+            ticket_key = f"tutorial:{workspace.id}:ch-{seq_idx:02d}"
+            ticket = (
+                db.query(KanbanTicket)
+                .filter(KanbanTicket.source_provider == "plan", KanbanTicket.source_external_id == ticket_key)
+                .first()
+            )
+            first_caption = cues[0]["text"] if cues else f"Tutorial chapter {seq_idx:02d}: {pretty}."
+            ticket_desc = (
+                f"Storyboard chapter {seq_idx:02d} ({dur:.2f}s)\n"
+                f"Video: media/videos/{mp4_path.name}\n"
+                + (f"Captions: media/captions/{vtt_path.name} ({len(cues)} cues)\n" if cues else "")
+                + f"\n{first_caption}"
+            )
+            if ticket is None:
+                target_lane = in_progress_lane if seq_idx == 1 else backlog_lane
+                ticket = KanbanTicket(
+                    lane_id=target_lane.id,
+                    title=board_title,
+                    description=ticket_desc,
+                    priority="medium",
+                    complexity="medium",
+                    time_estimate=f"{int(max(1, round(dur / 60)))}m",
+                    position=seq_idx - 1,
+                    linked_project_id=project.id,
+                    source_provider="plan",
+                    source_external_id=ticket_key,
+                    source_label=f"Storyboard {seq_idx:02d}",
+                )
+                db.add(ticket)
+                db.flush()
+            else:
+                ticket.title = board_title
+                ticket.description = ticket_desc
+                ticket.linked_project_id = project.id
+
+            # Build markers from spaced VTT cues (max 6)
+            markers: list[dict[str, Any]] = []
+            if cues:
+                step = max(1, len(cues) // 5)
+                for m_idx, cue in enumerate(cues[::step][:5]):
+                    snippet = cue["text"][:42].strip()
+                    markers.append({
+                        "id": f"ch{seq_idx}-m{m_idx}",
+                        "type": "marker",
+                        "time": round(float(cue["start_s"]), 2),
+                        "title": snippet,
+                        "color": "cyan" if m_idx == 0 else "amber",
+                    })
+
+            layers: list[dict[str, Any]] = []
+            if vtt_path.is_file():
+                layers.append({
+                    "id": f"cap-ch{seq_idx:02d}",
+                    "kind": "captions",
+                    "name": f"{vtt_path.name}",
+                    "media_path": f"captions/{vtt_path.name}",
+                    "start": 0.0,
+                    "duration": dur,
+                    "lane": "captions",
+                })
+            if seq_idx == 1:
+                layers.append({
+                    "id": f"hf-ch{seq_idx:02d}",
+                    "kind": "hyperframe",
+                    "name": "Chapter Intro Card",
+                    "slug": "chapter-intro",
+                    "start": 0.4,
+                    "duration": min(4.0, dur),
+                    "x": 4,
+                    "y": 6,
+                    "w": 92,
+                    "h": 88,
+                    "opacity": 1.0,
+                    "lane": "hyperframe",
+                })
+            if music_file is not None:
+                src_offset = round(cumulative_s % max(1.0, music_dur), 2) if music_dur > 0 else 0.0
+                layers.append({
+                    "id": f"mus-ch{seq_idx:02d}",
+                    "kind": "audio",
+                    "name": music_file.name,
+                    "media_path": f"audio/{music_file.name}",
+                    "start": 0.0,
+                    "source_start": src_offset,
+                    "duration": dur,
+                    "volume": 0.08,
+                    "fade_in": 0.35,
+                    "fade_out": 0.35,
+                    "muted": False,
+                    "lane": "music",
+                })
+
+            flow = {
+                "nodes": {
+                    shot_key: {
+                        "start_s": 0.0,
+                        "end_s": dur,
+                        "order": 0,
+                        "media_path": f"videos/{mp4_path.name}",
+                        "source_start": 0.0,
+                        "muted": False,
+                        "volume": 1.0,
+                        "note": " ".join(c["text"] for c in cues[:3])[:400] or pretty,
+                    }
+                },
+                "v": 1,
+            }
+            wire_lines = [
+                f"# decisions-board-order: {seq_idx}",
+                f"# decisions-board-ticket: {ticket.id}",
+                f"# decisions-board-duration: {dur:.2f}",
+                f"# decisions-board-markers: {json.dumps(markers)}",
+                f"# decisions-board-layers: {json.dumps(layers)}",
+                f'screen "{pretty} (0.00s-{dur:.2f}s)" id={shot_key} route="/shot/{shot_key}" layout=v2 vw=1280 ph=720 bg=dark',
+                '  section w=fill grow=1 flow=col gap=16 pad="24"',
+                f'    heading "{pretty}" fs=28 tone=light',
+                f'    text "Video: media/videos/{mp4_path.name} ({dur:.2f}s)" fs=18 tone=light',
+                f"# decisions-flow: {json.dumps(flow)}",
+            ]
+            wire_content = "\n".join(wire_lines) + "\n"
+
+            rel_file = f"{seq_idx:02d}-{_slug(pretty, f'chapter-{seq_idx}')}.wire"
+            target_file = str(plan_dir / rel_file)
+
+            item = (
+                db.query(PlanItem)
+                .filter(
+                    PlanItem.workspace_id == workspace.id,
+                    PlanItem.item_type == "wireframe",
+                    PlanItem.file_path == target_file,
+                )
+                .first()
+            )
+            if item is None:
+                item = PlanItem(
+                    workspace_id=workspace.id,
+                    item_type="wireframe",
+                    title=board_title,
+                    content_format="wire",
+                    status="draft",
+                    sort_order=seq_idx,
+                    file_path=target_file,
+                )
+                item.content = ""
+                db.add(item)
+                db.flush()
+            else:
+                item.title = board_title
+                item.sort_order = seq_idx
+
+            chash = write_item_file(workspace, item, wire_content, revision=1)
+            item.content_hash = chash
+            item.content = ""
+            rev_count = db.query(PlanItemRevision).filter(PlanItemRevision.item_id == item.id).count()
+            if rev_count == 0:
+                db.add(
+                    PlanItemRevision(
+                        item_id=item.id,
+                        revision=1,
+                        title=board_title,
+                        content=wire_content,
+                        status="draft",
+                        source="import",
+                        instruction=f"Imported tutorial chapter {seq_idx:02d} ({now_iso})",
+                    )
+                )
+
+            ticket.source_url = f"#plan-storyboard:{workspace.id}:{item.id}"
+            created_boards.append({
+                "order": seq_idx,
+                "item_id": int(item.id),
+                "ticket_id": int(ticket.id),
+                "title": board_title,
+                "duration_s": dur,
+                "video": f"videos/{mp4_path.name}",
+                "cues": len(cues),
+            })
+            cumulative_s += dur
+
+        db.commit()
+        return {
+            "project_id": int(project.id),
+            "project_name": project_name,
+            "project_dir": str(pdir),
+            "board_id": int(board.id),
+            "board_key": board_key,
+            "workspace_id": int(workspace.id),
+            "chapters": created_boards,
+            "total_duration_s": round(cumulative_s, 2),
+        }

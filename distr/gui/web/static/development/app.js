@@ -1,6 +1,6 @@
 import { installTooltipPortal } from '../shared/tooltip_portal.js?v=20261123-sidebar-read';
 import { createReports } from './reports/index.js?v=20261207-week-merge';
-import { createThreadLiveUpdates } from './threads/live.js?v=20261205-ag-overview';
+import { createThreadLiveUpdates } from './threads/live.js?v=20261213-orch1';
 import { createThreadSession } from './threads/session.js?v=20261115-workflow-display';
 import { createCatalogLoader } from './shell/catalog.js';
 import { installNavigationGuard } from './shell/navigation-guard.js';
@@ -26,7 +26,7 @@ import {
 } from './shell/board-storage.js';
 import { createThreadDialogsController } from './shell/thread-dialogs.js';
 import { catalogModels, providerLabel } from './shared/models.js';
-import { createPlanning } from './planning/index.js?v=20261213-chat-toggle';
+import { createPlanning } from './planning/index.js?v=20261214-cutroom2';
 import { seedPlanHistory } from './planning/back.js?v=20261102-verify';
 import { planCrumbs, renderPlanCrumbs, clearPlanCrumbs } from './planning/breadcrumb.js?v=20261111-nav-apply-chrome4';
 import { setOverflowLabel } from './shared/overflow-names.js?v=20261111-overflow-names3';
@@ -41,16 +41,16 @@ import { fileDropZoneHtml, proposalThreadToast } from './shared/ticket-modal.js?
 
 import { createWorkflows } from './workflows/index.js?v=20261120-wfplan';
 
-import { createBoards } from './boards/index.js?v=20261208-tickets-only';
+import { createBoards } from './boards/index.js?v=20261214-cutroom2';
 
 import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261110-startup-only1';
 
 import { createThreadsTranscript } from './threads/transcript/index.js?v=20261207-ticket-go4';
 import { createDiffDrawer } from './threads/diff-drawer.js?v=20261204-diff-drawer';
-import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261205-ag-overview';
+import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261213-orch1';
 import { openSourceReply } from './threads/source-reply.js?v=20261112-recipient-select';
 
-import { createThreadsComposer } from './threads/composer/index.js?v=20261205-ps9';
+import { createThreadsComposer } from './threads/composer/index.js?v=20261213-orch1';
 
 import { createThreadCliMode } from './threads/cli-mode.js?v=20261111-nav-apply-chrome12';
 
@@ -1460,7 +1460,11 @@ async function openBoardPlan(boardKey, options) {
     sidebar.closeBoardContextMenu();
     // Push the plan URL now so navigating away mid-load is never overwritten by a late push.
     if (options?.updateUrl !== false) setDevelopmentLocation(developmentBoardPath(board.key, 'plan'), options);
-    await planning.openBoard(board, state.projects, { settingsMode: state.planSettingsMode });
+    await planning.openBoard(board, state.projects, {
+        settingsMode: state.planSettingsMode,
+        storyboardItemId: options?.storyboardItemId,
+        timelineOpen: options?.timelineOpen,
+    });
     // A newer plan open or leaving the plan makes this load stale; planning ignores its result.
     return planToken === state.planOpenToken && state.workspaceMode === 'plan';
 }
@@ -2120,6 +2124,11 @@ const threadLive = createThreadLiveUpdates({
         if (Number(state.currentChat?.id) === Number(id)) {
             threads_transcript?.syncThreadSteps?.(steps);
             thread_sticky_info?.render?.();
+        }
+    },
+    onSubagentUpdate: (id, kind, subagent) => {
+        if (Number(state.currentChat?.id) === Number(id)) {
+            thread_sticky_info?.syncSubagent?.(kind, subagent);
         }
     }
 });
@@ -2900,6 +2909,7 @@ const boards = createBoards({
         loadChat: (...args) => loadChat(...args),
         openBoardContextMenu: (...args) => sidebar.openBoardContextMenu(...args),
         openBoardLinkDialog: (...args) => sidebar.openBoardLinkDialog(...args),
+        openStoryboard: async (boardKey, itemId) => { await openBoardPlan(boardKey, { storyboardItemId: itemId, timelineOpen: true }); },
         providerName: (...args) => providerName(...args),
         renderAttachments: (...args) => threads_composer.renderAttachments(...args),
         renderSidebar: (...args) => sidebar.renderSidebar(...args),

@@ -31,6 +31,55 @@ class FinalRenderRequest(BaseModel):
     dry_run: bool = True
 
 
+class BlenderPrevizRequest(BaseModel):
+    engine: str = Field(default="eevee", max_length=24)
+    hud: bool = True
+    use_ai: bool = True
+    scene_source: str = Field(default="auto", max_length=200)
+    feedback: str = Field(default="", max_length=4000)
+    parent_version: str | None = Field(default=None, max_length=16)
+    duration_s: float = Field(gt=0, le=120, allow_inf_nan=False)
+    shots: list[dict] = Field(min_length=1, max_length=64)
+    spec_overrides: list[dict] | None = None
+    board_context: str = Field(default="", max_length=12000)
+
+
+class BlenderPrevizRerenderRequest(BaseModel):
+    engine: str | None = Field(default=None, max_length=24)
+    hud: bool | None = None
+
+
+class BlenderPrevizExportKeyframesRequest(BaseModel):
+    overwrite: bool = False
+
+
+class FinalRenderPlanRequest(BaseModel):
+    model_id: str
+    duration_s: float = Field(gt=0, le=120, allow_inf_nan=False)
+    shots: list[dict] = Field(min_length=1, max_length=64)
+    closing_frame: str | None = None
+    closing_at_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    chain_frames: bool = True
+    burn_overlays: bool = False
+    duck_audio: bool = True
+    prompt_overrides: dict[str, str] | None = None
+
+
+class FinalRenderReassembleRequest(BaseModel):
+    closing_frame: str | None = None
+    closing_at_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    burn_overlays: bool | None = None
+    duck_audio: bool | None = None
+
+
+class FinalRenderSegmentRegenRequest(BaseModel):
+    prompt_override: str | None = Field(default=None, max_length=2000)
+
+
+class VideoDirectorAuditRequest(BaseModel):
+    dry_run: bool = True
+
+
 async def _plan_call(function, *args, **kwargs):
     try:
         return JSONResponse(await asyncio.to_thread(function, *args, **kwargs))
@@ -1506,11 +1555,243 @@ def register_routes(router, templates):
                 resolved.append({"path": target, "start_s": start_s, "duration_s": duration_s})
         return resolved
 
+    def _resolve_board_text_layers(board_content: str):
+        import json
+
+        prefix = "# decisions-board-layers: "
+        line = next((l for l in str(board_content or "").splitlines() if l.startswith(prefix)), None)
+        if not line:
+            return []
+        try:
+            raw_layers = json.loads(line[len(prefix):])
+        except ValueError:
+            return []
+        if not isinstance(raw_layers, list):
+            return []
+        return [l for l in raw_layers if isinstance(l, dict) and l.get("kind") != "audio" and str(l.get("text") or l.get("name") or "").strip()]
+
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}")
     async def workflow_studio_plan_latest_final_render(workspace_id: int, board_id: int):
-        from distr.core.planning.final_render import latest_final_render
+        from distr.core.planning.final_render import latest_final_render, list_final_renders
+        from distr.core.planning.video_director import director_status
 
-        return await _plan_call(lambda: {"render": latest_final_render(_final_render_board(workspace_id, board_id)[0], board_id)})
+        def run():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            return {
+                "render": latest_final_render(pdir, board_id),
+                "versions": list_final_renders(pdir, board_id),
+                "director": director_status(),
+            }
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/plan")
+    async def workflow_studio_plan_final_render_plan(workspace_id: int, board_id: int, payload: FinalRenderPlanRequest):
+        from distr.core.planning.blender_previz import latest_previz
+        from distr.core.planning.film_bible import read_film_bible
+        from distr.core.planning.final_render import plan_render_segments
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def run():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            setup = load_plan_setup(pdir)
+            bible = (read_film_bible(pdir) or {}).get("content") or ""
+            previz = latest_previz(pdir, board_id)
+            return plan_render_segments(
+                pdir,
+                board_id=board_id,
+                model_id=payload.model_id,
+                shots=payload.shots,
+                duration_s=payload.duration_s,
+                closing_frame=payload.closing_frame,
+                closing_at_s=payload.closing_at_s,
+                chain_frames=payload.chain_frames,
+                burn_overlays=payload.burn_overlays,
+                duck_audio=payload.duck_audio,
+                film_bible_text=bible,
+                setup_notes=str(setup.get("notes") or ""),
+                previz_spec=(previz or {}).get("spec"),
+            )
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs")
+    async def workflow_studio_plan_final_render_start(workspace_id: int, board_id: int, payload: FinalRenderPlanRequest):
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.blender_previz import latest_previz
+        from distr.core.planning.film_bible import read_film_bible
+        from distr.core.planning.final_render import plan_render_segments, start_final_render_job
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def run():
+            pdir, board = _final_render_board(workspace_id, board_id)
+            setup = load_plan_setup(pdir)
+            bible = (read_film_bible(pdir) or {}).get("content") or ""
+            previz = latest_previz(pdir, board_id)
+            plan = plan_render_segments(
+                pdir,
+                board_id=board_id,
+                model_id=payload.model_id,
+                shots=payload.shots,
+                duration_s=payload.duration_s,
+                closing_frame=payload.closing_frame,
+                closing_at_s=payload.closing_at_s,
+                chain_frames=payload.chain_frames,
+                burn_overlays=payload.burn_overlays,
+                duck_audio=payload.duck_audio,
+                film_bible_text=bible,
+                setup_notes=str(setup.get("notes") or ""),
+                previz_spec=(previz or {}).get("spec"),
+            )
+            attachment = (setup["assets"].get("audio") or {}).get("asset_id")
+            audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            content = board.get("content") or ""
+            audio_layers = _resolve_board_audio_layers(workspace_id, content, pdir)
+            text_layers = _resolve_board_text_layers(content)
+            overrides = {int(k): v for k, v in (payload.prompt_overrides or {}).items() if str(k).isdigit()}
+            return start_final_render_job(
+                pdir,
+                board_id=board_id,
+                plan=plan,
+                audio=audio,
+                audio_layers=audio_layers,
+                text_layers=text_layers,
+                prompt_overrides=overrides,
+                background=True,
+            )
+
+        return await _plan_call(run)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}")
+    async def workflow_studio_plan_final_render_job_status(workspace_id: int, board_id: int, version: str):
+        from distr.core.planning.final_render import _validate_version, _version_dir, _read_job
+
+        def run():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            job = _read_job(_version_dir(pdir, board_id, _validate_version(version)))
+            if not job:
+                raise LookupError(f"Final render {version} was not found.")
+            return job
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/resume")
+    async def workflow_studio_plan_final_render_job_resume(workspace_id: int, board_id: int, version: str):
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.final_render import resume_final_render_job
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def run():
+            pdir, board = _final_render_board(workspace_id, board_id)
+            attachment = (load_plan_setup(pdir)["assets"].get("audio") or {}).get("asset_id")
+            audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            content = board.get("content") or ""
+            return resume_final_render_job(
+                pdir,
+                board_id=board_id,
+                version=version,
+                audio=audio,
+                audio_layers=_resolve_board_audio_layers(workspace_id, content, pdir),
+                text_layers=_resolve_board_text_layers(content),
+                background=True,
+            )
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/cancel")
+    async def workflow_studio_plan_final_render_job_cancel(workspace_id: int, board_id: int, version: str):
+        from distr.core.planning.final_render import cancel_final_render_job
+
+        return await _plan_call(lambda: cancel_final_render_job(_final_render_board(workspace_id, board_id)[0], board_id=board_id, version=version))
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/reassemble")
+    async def workflow_studio_plan_final_render_reassemble(
+        workspace_id: int, board_id: int, version: str, payload: FinalRenderReassembleRequest
+    ):
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.final_render import reassemble_final_render
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def run():
+            pdir, board = _final_render_board(workspace_id, board_id)
+            attachment = (load_plan_setup(pdir)["assets"].get("audio") or {}).get("asset_id")
+            audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            content = board.get("content") or ""
+            return reassemble_final_render(
+                pdir,
+                board_id=board_id,
+                version=version,
+                audio=audio,
+                audio_layers=_resolve_board_audio_layers(workspace_id, content, pdir),
+                text_layers=_resolve_board_text_layers(content),
+                closing_frame=payload.closing_frame,
+                closing_at_s=payload.closing_at_s,
+                burn_overlays=payload.burn_overlays,
+                duck_audio=payload.duck_audio,
+            )
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/segments/{segment_index}/regenerate")
+    async def workflow_studio_plan_final_render_regen_segment(
+        workspace_id: int, board_id: int, version: str, segment_index: int, payload: FinalRenderSegmentRegenRequest
+    ):
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.final_render import regenerate_final_segment
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def run():
+            pdir, board = _final_render_board(workspace_id, board_id)
+            attachment = (load_plan_setup(pdir)["assets"].get("audio") or {}).get("asset_id")
+            audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            content = board.get("content") or ""
+            return regenerate_final_segment(
+                pdir,
+                board_id=board_id,
+                version=version,
+                segment_index=segment_index,
+                prompt_override=payload.prompt_override,
+                audio=audio,
+                audio_layers=_resolve_board_audio_layers(workspace_id, content, pdir),
+                text_layers=_resolve_board_text_layers(content),
+                background=True,
+            )
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/audit")
+    async def workflow_studio_plan_final_render_audit(
+        workspace_id: int, board_id: int, version: str, payload: VideoDirectorAuditRequest
+    ):
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.blender_previz import _version_dir as previz_vdir, latest_previz
+        from distr.core.planning.stencil_ops import load_plan_setup
+        from distr.core.planning.video_director import audit_final_render
+
+        def run():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            attachment = (load_plan_setup(pdir)["assets"].get("audio") or {}).get("asset_id")
+            audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            previz = latest_previz(pdir, board_id)
+            previz_mp4 = (previz_vdir(pdir, board_id, previz["version"]) / "previz.mp4") if previz and previz.get("version") else None
+            return audit_final_render(pdir, board_id=board_id, version=version, audio_path=audio, previz_mp4=previz_mp4, dry_run=payload.dry_run)
+
+        return await _plan_call(run)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/media")
+    async def workflow_studio_plan_final_render_job_media(workspace_id: int, board_id: int, version: str, segment: int | None = None):
+        from distr.core.planning.final_render import get_final_render_media
+
+        def _find():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            return get_final_render_media(pdir, board_id, version, segment=segment)
+
+        try:
+            target, media_type = await asyncio.to_thread(_find)
+        except (LookupError, ValueError) as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404 if isinstance(exc, LookupError) else 422)
+        return FileResponse(target, media_type=media_type, content_disposition_type="inline",
+                            headers={"Cache-Control": "private, max-age=60", "X-Content-Type-Options": "nosniff"})
 
     @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}")
     async def workflow_studio_plan_final_render(workspace_id: int, board_id: int, payload: FinalRenderRequest):
@@ -1531,6 +1812,229 @@ def register_routes(router, templates):
             )
 
         return await _plan_call(run)
+
+    def _discover_blend_sources(workspace_id: int, planning_dir: Path) -> list[dict]:
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.iface_shots import _workspace_dirs
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        sources: list[dict] = []
+        seen_paths: set[Path] = set()
+
+        env_entry = (load_plan_setup(planning_dir).get("assets") or {}).get("environment") or {}
+        asset_id = env_entry.get("asset_id")
+        if asset_id:
+            try:
+                path, meta = asset_path(workspace_id, asset_id)
+                resolved = Path(path).resolve()
+                if resolved.is_file() and resolved.suffix.lower() == ".blend":
+                    seen_paths.add(resolved)
+                    sources.append({
+                        "id": "attached",
+                        "name": str(meta.get("name") or env_entry.get("name") or resolved.name),
+                        "path": resolved,
+                        "source": "attached",
+                    })
+            except Exception:
+                pass
+
+        try:
+            folder, _ = _workspace_dirs(workspace_id)
+        except Exception:
+            folder = None
+        if folder:
+            root_dir = Path(folder).resolve()
+            candidates: list[Path] = []
+            for search_dir in (root_dir / "media", root_dir):
+                if search_dir.is_dir():
+                    candidates.extend(sorted(search_dir.glob("*.blend")))
+            for cand in candidates:
+                if cand.name.startswith(".") or not cand.is_file():
+                    continue
+                resolved = cand.resolve()
+                if resolved in seen_paths:
+                    continue
+                seen_paths.add(resolved)
+                try:
+                    rel_posix = resolved.relative_to(root_dir).as_posix()
+                except ValueError:
+                    rel_posix = resolved.name
+                if ".planning/" in rel_posix or rel_posix.startswith(".planning"):
+                    continue
+                sources.append({
+                    "id": f"project:{rel_posix}",
+                    "name": resolved.name,
+                    "rel_path": rel_posix,
+                    "path": resolved,
+                    "source": "project",
+                })
+        return sources
+
+    def _resolve_blend_asset(workspace_id: int, planning_dir, scene_source: str = "auto") -> tuple[Path | None, str | None, list[dict]]:
+        sources = _discover_blend_sources(workspace_id, Path(planning_dir))
+        public = [{"id": s["id"], "name": s["name"], "source": s["source"]} for s in sources]
+        mode_sel = str(scene_source or "auto").strip()
+        if mode_sel == "ai_3d":
+            return None, None, public
+        if mode_sel == "auto":
+            if sources:
+                return sources[0]["path"], sources[0]["name"], public
+            return None, None, public
+        for item in sources:
+            if item["id"] == mode_sel:
+                return item["path"], item["name"], public
+        if sources:
+            return sources[0]["path"], sources[0]["name"], public
+        return None, None, public
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/blender-previz/{board_id}")
+    async def workflow_studio_plan_blender_previz_state(workspace_id: int, board_id: int, scene_source: str = "auto"):
+        from distr.core.planning.blender_previz import (
+            blender_status,
+            inspect_blend_scene,
+            latest_previz,
+            list_previz_versions,
+        )
+
+        def run():
+            planning_dir, _ = _final_render_board(workspace_id, board_id)
+            blend_path, blend_name, available_blends = _resolve_blend_asset(workspace_id, planning_dir, scene_source=scene_source)
+            try:
+                scene_info = inspect_blend_scene(planning_dir, board_id, blend_path)
+            except Exception:
+                scene_info = {
+                    "mode": "blend" if blend_path else "generated_3d",
+                    "blend_name": blend_name,
+                    "object_count": 0,
+                    "objects": [],
+                    "cameras": [],
+                }
+            if blend_name and not scene_info.get("blend_name"):
+                scene_info["blend_name"] = blend_name
+            return {
+                "blender": blender_status(),
+                "scene_source": scene_info,
+                "available_blends": available_blends,
+                "latest": latest_previz(planning_dir, board_id),
+                "versions": list_previz_versions(planning_dir, board_id),
+            }
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/blender-previz/{board_id}")
+    async def workflow_studio_plan_blender_previz_render(workspace_id: int, board_id: int, payload: BlenderPrevizRequest):
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.blender_previz import render_blender_previz
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def run():
+            planning_dir, board = _final_render_board(workspace_id, board_id)
+            blend_path, _, _ = _resolve_blend_asset(workspace_id, planning_dir, scene_source=payload.scene_source)
+            attachment = (load_plan_setup(planning_dir)["assets"].get("audio") or {}).get("asset_id")
+            audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            audio_layers = _resolve_board_audio_layers(workspace_id, board.get("content") or "", planning_dir)
+            return render_blender_previz(
+                planning_dir,
+                board_id=board_id,
+                shots=payload.shots,
+                duration_s=payload.duration_s,
+                blend_path=blend_path,
+                audio=audio,
+                audio_layers=audio_layers,
+                engine=payload.engine,
+                hud=payload.hud,
+                feedback=payload.feedback,
+                parent_version=payload.parent_version,
+                spec_overrides=payload.spec_overrides,
+                use_ai=payload.use_ai,
+                board_context=payload.board_context,
+            )
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/blender-previz/{board_id}/{version}/rerender")
+    async def workflow_studio_plan_blender_previz_rerender(
+        workspace_id: int, board_id: int, version: str, payload: BlenderPrevizRerenderRequest
+    ):
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.blender_previz import rerender_from_blend
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def run():
+            planning_dir, board = _final_render_board(workspace_id, board_id)
+            attachment = (load_plan_setup(planning_dir)["assets"].get("audio") or {}).get("asset_id")
+            audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            audio_layers = _resolve_board_audio_layers(workspace_id, board.get("content") or "", planning_dir)
+            return rerender_from_blend(
+                planning_dir,
+                board_id=board_id,
+                version=version,
+                audio=audio,
+                audio_layers=audio_layers,
+                engine=payload.engine,
+                hud=payload.hud,
+            )
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/blender-previz/{board_id}/{version}/open-blender")
+    async def workflow_studio_plan_blender_previz_open(workspace_id: int, board_id: int, version: str):
+        from distr.core.planning.blender_previz import open_in_blender
+
+        def run():
+            planning_dir, _ = _final_render_board(workspace_id, board_id)
+            return open_in_blender(planning_dir, board_id=board_id, version=version)
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/blender-previz/{board_id}/{version}/export-keyframes")
+    async def workflow_studio_plan_blender_previz_keyframes(
+        workspace_id: int, board_id: int, version: str, payload: BlenderPrevizExportKeyframesRequest
+    ):
+        from distr.core.planning.blender_previz import export_previz_keyframes
+
+        def run():
+            planning_dir, _ = _final_render_board(workspace_id, board_id)
+            return export_previz_keyframes(planning_dir, board_id=board_id, version=version, overwrite=payload.overwrite)
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/blender-previz/{board_id}/{version}/audit")
+    async def workflow_studio_plan_blender_previz_audit(
+        workspace_id: int, board_id: int, version: str, payload: VideoDirectorAuditRequest
+    ):
+        from distr.core.planning.assets import asset_path
+        from distr.core.planning.stencil_ops import load_plan_setup
+        from distr.core.planning.video_director import audit_blender_preview
+
+        def run():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            attachment = (load_plan_setup(pdir)["assets"].get("audio") or {}).get("asset_id")
+            audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
+            return audit_blender_preview(pdir, board_id=board_id, version=version, audio_path=audio, dry_run=payload.dry_run)
+
+        return await _plan_call(run)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/blender-previz/{board_id}/{version}/media/{kind}")
+    async def workflow_studio_plan_blender_previz_media(workspace_id: int, board_id: int, version: str, kind: str):
+        from distr.core.planning.blender_previz import get_previz_media
+
+        def _find():
+            planning_dir, _ = _final_render_board(workspace_id, board_id)
+            return get_previz_media(planning_dir, board_id, version, kind)
+
+        try:
+            target, media_type = await asyncio.to_thread(_find)
+        except (LookupError, ValueError) as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404 if isinstance(exc, LookupError) else 422)
+        disposition = "attachment" if kind == "blend" else "inline"
+        return FileResponse(
+            target,
+            media_type=media_type,
+            filename=target.name if kind == "blend" else None,
+            content_disposition_type=disposition,
+            headers={"Cache-Control": "private, max-age=60", "X-Content-Type-Options": "nosniff"},
+        )
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/production-stages")
     async def workflow_studio_plan_production_stages(workspace_id: int):
@@ -1673,6 +2177,9 @@ def register_routes(router, templates):
                 clips=list(body.get("clips") or []),
                 board_name=str(body.get("board_name") or "storyboard"),
                 audio_asset_id=body.get("audio_asset_id"),
+                project_folder=Path(folder),
+                audio_layers=list(body.get("audio_layers") or []),
+                visual_layers=list(body.get("visual_layers") or []),
             )
             res["download_url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/exports/{res['filename']}"
             return res
@@ -1709,47 +2216,239 @@ def register_routes(router, templates):
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/media-files")
     async def workflow_studio_plan_media_files(workspace_id: int):
-        """List audio/video media files inside the project's media/ folder for timeline auto-discovery."""
+        """Recursively list media assets and HyperFrames compositions under the project's media/ folder."""
         from distr.core.planning.iface_shots import _workspace_dirs
+        from distr.core.planning.tutorial_import import list_hyperframe_compositions
 
-        audio_exts = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
+        ext_kind = {
+            ".mp3": "audio", ".wav": "audio", ".m4a": "audio", ".ogg": "audio", ".flac": "audio", ".aac": "audio",
+            ".mp4": "video", ".mov": "video", ".m4v": "video", ".webm": "video",
+            ".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image", ".gif": "image",
+            ".svg": "svg",
+            ".vtt": "captions", ".srt": "captions",
+            ".pdf": "document", ".md": "document", ".html": "document", ".woff2": "document",
+        }
 
         def _scan():
             folder, _ = _workspace_dirs(workspace_id)
             if not folder:
-                return []
-            media_dir = Path(folder) / "media"
+                return {"items": [], "hyperframes": []}
+            media_dir = (Path(folder) / "media").resolve()
             if not media_dir.is_dir():
-                return []
+                return {"items": [], "hyperframes": []}
             items = []
-            for p in sorted(media_dir.iterdir()):
-                if not p.is_file():
+            for p in sorted(media_dir.rglob("*")):
+                if not p.is_file() or any(part.startswith(".") for part in p.relative_to(media_dir).parts):
                     continue
-                ext = p.suffix.lower()
-                if ext in audio_exts:
-                    items.append({
-                        "name": p.name,
-                        "kind": "audio",
-                        "url": f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/{p.name}",
-                    })
-            return items
+                rel = p.relative_to(media_dir).as_posix()
+                if rel.startswith("hyperframes/"):
+                    continue
+                kind = ext_kind.get(p.suffix.lower())
+                if not kind:
+                    continue
+                items.append({
+                    "name": p.name,
+                    "rel_path": rel,
+                    "kind": kind,
+                    "size": int(p.stat().st_size),
+                    "url": f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/{rel}",
+                })
+            hfs = [
+                {
+                    **hf,
+                    "entry_url": f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/hyperframes/{hf['slug']}/index.html",
+                }
+                for hf in list_hyperframe_compositions(media_dir)
+            ]
+            return {"items": items, "hyperframes": hfs}
 
-        return JSONResponse({"items": await asyncio.to_thread(_scan)})
+        return JSONResponse(await asyncio.to_thread(_scan))
 
-    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/media-files/{filename}")
-    async def workflow_studio_plan_media_file_get(workspace_id: int, filename: str):
-        """Stream an audio file from the project's media/ folder."""
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/media-files/upload")
+    async def workflow_studio_plan_media_file_upload(
+        workspace_id: int, file: UploadFile = File(...), category: str = "images"
+    ):
+        """Upload an image, SVG, video, audio, or VTT file into the project's media/ folder."""
+        import re as _re
+        from distr.core.planning.iface_shots import _workspace_dirs
+
+        allowed_cats = {"images", "videos", "audio", "captions", "assets"}
+        allowed_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".mp4", ".mov", ".webm", ".mp3", ".wav", ".m4a", ".ogg", ".vtt", ".pdf"}
+        ext_kind = {
+            ".mp3": "audio", ".wav": "audio", ".m4a": "audio", ".ogg": "audio",
+            ".mp4": "video", ".mov": "video", ".webm": "video",
+            ".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image", ".gif": "image",
+            ".svg": "svg", ".vtt": "captions", ".pdf": "document",
+        }
+        cat = str(category or "images").strip().lower()
+        if cat not in allowed_cats:
+            cat = "assets"
+        folder, _ = _workspace_dirs(workspace_id)
+        if not folder:
+            return JSONResponse({"detail": "Workspace has no project folder."}, status_code=404)
+        raw_name = Path(file.filename or "upload.bin").name
+        ext = Path(raw_name).suffix.lower()
+        if ext not in allowed_exts:
+            return JSONResponse({"detail": f"Unsupported media file type: {ext}"}, status_code=422)
+        safe_stem = _re.sub(r"[^A-Za-z0-9._-]+", "-", Path(raw_name).stem).strip("-.") or "media"
+        dest_dir = (Path(folder) / "media" / cat).resolve()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = (dest_dir / f"{safe_stem}{ext}").resolve()
+        if dest.exists():
+            import time as _t
+            dest = (dest_dir / f"{safe_stem}-{int(_t.time())}{ext}").resolve()
+        data = await file.read()
+        if len(data) > 250 * 1024 * 1024:
+            return JSONResponse({"detail": "File exceeds 250 MB upload limit."}, status_code=422)
+        await asyncio.to_thread(dest.write_bytes, data)
+        rel = f"{cat}/{dest.name}"
+        return JSONResponse({
+            "name": dest.name,
+            "rel_path": rel,
+            "kind": ext_kind.get(ext, "document"),
+            "size": len(data),
+            "url": f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/{rel}",
+        })
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/hyperframes")
+    async def workflow_studio_plan_hyperframe_create(workspace_id: int, payload: dict):
+        """Scaffold a new seekable HyperFrames composition under media/hyperframes/<slug>/."""
+        import re as _re
+        from distr.core.planning.iface_shots import _workspace_dirs
+        from distr.core.planning.tutorial_import import scaffold_hyperframe_composition
+
+        folder, _ = _workspace_dirs(workspace_id)
+        if not folder:
+            return JSONResponse({"detail": "Workspace has no project folder."}, status_code=404)
+        body = payload or {}
+        title = str(body.get("title") or body.get("name") or "Chapter card").strip()[:90]
+        subtitle = str(body.get("subtitle") or "").strip()[:140]
+        accent = str(body.get("accent_color") or "#f97316").strip()
+        try:
+            duration_s = max(0.5, min(60.0, float(body.get("duration_s") or 4.0)))
+        except (TypeError, ValueError):
+            duration_s = 4.0
+        slug = _re.sub(r"[^a-z0-9-]+", "-", (body.get("slug") or body.get("name") or title).lower()).strip("-")[:48] or "card"
+        hf_dir = (Path(folder) / "media" / "hyperframes" / slug).resolve()
+        if hf_dir.exists():
+            import time as _t
+            slug = f"{slug}-{int(_t.time()) % 10000}"
+            hf_dir = (Path(folder) / "media" / "hyperframes" / slug).resolve()
+        created = await asyncio.to_thread(
+            scaffold_hyperframe_composition, hf_dir, title=title, subtitle=subtitle, accent_color=accent, duration_s=duration_s
+        )
+        created["entry_url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/hyperframes/{created['slug']}/index.html"
+        return JSONResponse(created)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/storyboard-tickets")
+    async def workflow_studio_plan_storyboard_tickets(workspace_id: int):
+        """Return Kanban tickets linked to storyboards in this plan workspace."""
+        from distr.core.db import get_session
+        from distr.core.db.kanban import KanbanLane, KanbanTicket
+        from distr.core.db.workflow import PlanWorkspace
+
+        def _load():
+            with get_session() as db:
+                ws = db.get(PlanWorkspace, int(workspace_id))
+                if ws is None:
+                    raise LookupError("Plan workspace not found.")
+                board_id = int(str(ws.board_key).split(":", 1)[1]) if ":" in str(ws.board_key or "") else 0
+                if not board_id:
+                    return {"items": []}
+                rows = (
+                    db.query(KanbanTicket, KanbanLane.name)
+                    .join(KanbanLane, KanbanTicket.lane_id == KanbanLane.id)
+                    .filter(KanbanLane.board_id == board_id, KanbanTicket.merged_into_ticket_id.is_(None))
+                    .all()
+                )
+                return {
+                    "items": [
+                        {
+                            "ticket_id": int(t.id),
+                            "title": t.title,
+                            "lane": lane_name,
+                            "source_external_id": t.source_external_id or "",
+                            "source_url": t.source_url or "",
+                        }
+                        for t, lane_name in rows
+                    ]
+                }
+
+        return await _plan_call(_load)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/storyboards/{item_id}/ticket")
+    async def workflow_studio_plan_storyboard_ticket_create(workspace_id: int, item_id: int):
+        """Create or return the linked Kanban ticket for one storyboard item."""
+        from distr.core.db import get_session
+        from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket
+        from distr.core.db.workflow import PlanItem, PlanWorkspace
+
+        def _ensure():
+            with get_session() as db:
+                ws = db.get(PlanWorkspace, int(workspace_id))
+                item = db.get(PlanItem, int(item_id))
+                if ws is None or item is None or item.workspace_id != ws.id:
+                    raise LookupError("Storyboard item not found.")
+                board_id = int(str(ws.board_key).split(":", 1)[1]) if ":" in str(ws.board_key or "") else 0
+                board = db.get(KanbanBoard, board_id) if board_id else None
+                if board is None:
+                    raise ValueError("Workspace has no linked Kanban board.")
+                ext_id = f"storyboard:{ws.id}:item-{item.id}"
+                existing = (
+                    db.query(KanbanTicket)
+                    .filter(KanbanTicket.source_provider == "plan", KanbanTicket.source_external_id == ext_id)
+                    .first()
+                )
+                if existing is not None:
+                    return {"ticket_id": int(existing.id), "title": existing.title, "source_url": existing.source_url}
+                lane = (
+                    db.query(KanbanLane)
+                    .filter(KanbanLane.board_id == board.id)
+                    .order_by(KanbanLane.position, KanbanLane.id)
+                    .first()
+                )
+                if lane is None:
+                    raise ValueError("Linked board has no lanes.")
+                t = KanbanTicket(
+                    lane_id=lane.id,
+                    title=item.title,
+                    description=f"Storyboard work ticket for {item.title}.",
+                    priority="medium",
+                    complexity="medium",
+                    linked_project_id=ws.project_id,
+                    source_provider="plan",
+                    source_external_id=ext_id,
+                    source_url=f"#plan-storyboard:{ws.id}:{item.id}",
+                    source_label="Storyboard",
+                )
+                db.add(t)
+                db.commit()
+                db.refresh(t)
+                return {"ticket_id": int(t.id), "title": t.title, "source_url": t.source_url}
+
+        return await _plan_call(_ensure)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/media-files/{relpath:path}")
+    async def workflow_studio_plan_media_file_get(workspace_id: int, relpath: str):
+        """Stream an audio, video, image, SVG, VTT, or HyperFrames asset from the project's media/ folder."""
         import mimetypes
         from distr.core.planning.iface_shots import _workspace_dirs
 
-        if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        clean = str(relpath or "").strip().lstrip("/")
+        if not clean or "\\" in clean or ".." in clean:
             return JSONResponse({"detail": "Invalid filename."}, status_code=422)
         folder, _ = _workspace_dirs(workspace_id)
         if not folder:
             return JSONResponse({"detail": "Workspace has no project folder."}, status_code=404)
         media_root = (Path(folder) / "media").resolve()
-        target = (media_root / filename).resolve()
+        target = (media_root / clean).resolve()
         if media_root not in target.parents or not target.is_file():
             return JSONResponse({"detail": "Media file not found."}, status_code=404)
-        mime, _ = mimetypes.guess_type(str(target))
-        return FileResponse(target, media_type=mime or "application/octet-stream")
+        ext_mimes = {
+            ".vtt": "text/vtt; charset=utf-8",
+            ".svg": "image/svg+xml",
+            ".html": "text/html; charset=utf-8",
+            ".woff2": "font/woff2",
+        }
+        mime = ext_mimes.get(target.suffix.lower()) or mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        return FileResponse(target, media_type=mime, content_disposition_type="inline")

@@ -142,15 +142,18 @@ _SAME_ORIGIN_FRAME_PATHS = frozenset({
     "/api/workflows/studio/incoming/proposals/attachment",
 })
 _SAME_ORIGIN_FRAME_FILE_PREFIX = "/api/workflows/studio/incoming/proposals/files/"
+_HYPERFRAME_MEDIA_RE = re.compile(r"^/api/workflows/studio/plan-workspaces/\d+/media-files/hyperframes/[A-Za-z0-9._-]+(?:/[^\\]+)?$")
 
 
 def _allows_same_origin_framing(path: str) -> bool:
-    """True only for the Incoming attachment preview routes (exact paths, one file-id segment)."""
+    """True only for Incoming attachment previews and Cutroom HyperFrames compositions (SAMEORIGIN)."""
     if path in _SAME_ORIGIN_FRAME_PATHS:
         return True
     if path.startswith(_SAME_ORIGIN_FRAME_FILE_PREFIX):
         tail = path[len(_SAME_ORIGIN_FRAME_FILE_PREFIX):]
         return bool(tail) and "/" not in tail and tail != "ensure"
+    if ".." not in path and _HYPERFRAME_MEDIA_RE.match(path):
+        return True
     return False
 
 
