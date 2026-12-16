@@ -8,7 +8,7 @@ calendar day from seven named sources, runs deterministic detectors, and writes
 Two hard rules:
 
 * raw evidence stays on this machine; only rigorously redacted, size-bounded
-  evidence is sent to hosted DeepSeek (``deepseek/deepseek-v4.1-flash``) to rank
+  evidence is sent to hosted DeepSeek (``deepseek/deepseek-v4.1-flash-1214``) to rank
   the value ideas;
 * the top three findings become *advice* proposals mirrored to Telegram and
   Tensology Incoming - one identity, repeat-safe, and never an auto-applied

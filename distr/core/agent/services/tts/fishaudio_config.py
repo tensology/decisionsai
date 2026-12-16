@@ -11,7 +11,6 @@ VALID_FISHAUDIO_TTS_MODELS = (
     "s3-pro",
     "s2.1-pro",
     "s2-pro",
-    "s1",
 )
 
 FISHAUDIO_TTS_MODEL_OPTIONS = [
@@ -19,12 +18,14 @@ FISHAUDIO_TTS_MODEL_OPTIONS = [
     {"id": "s3-pro", "name": "s3-pro (latest)"},
     {"id": "s2.1-pro", "name": "s2.1-pro"},
     {"id": "s2-pro", "name": "s2-pro"},
-    {"id": "s1", "name": "s1 (deprecated, retires Dec 31, 2026)"},
 ]
 
 
 def resolve_fishaudio_tts_model(raw: str | None = None) -> str:
     value = (raw or "").strip()
+    if value == "s1":
+        # Legacy s1 retires 2026-12-31; migrate transparently to s3-pro.
+        return "s3-pro"
     if value in VALID_FISHAUDIO_TTS_MODELS:
         return value
     return DEFAULT_FISHAUDIO_TTS_MODEL

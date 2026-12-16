@@ -97,10 +97,17 @@ def register_routes(router, templates):
     @route_handler("fetch Masko credit balance")
     async def get_masko_credits():
         """Fetch current Masko credit balance."""
+        from distr.core.settings import load_settings_from_db
+
+        settings = load_settings_from_db()
+        key = (settings.get("masko_key") or "").strip()
+        enabled = bool(settings.get("masko_enabled", False))
+        if not enabled or not key:
+            return JSONResponse({"credits": None, "configured": False})
         client = _get_masko_client()
         try:
             credits = client.get_credits()
-            return JSONResponse({"credits": credits})
+            return JSONResponse({"credits": credits, "configured": True})
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
 

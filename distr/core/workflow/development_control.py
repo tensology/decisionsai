@@ -597,7 +597,7 @@ def update_thread_controls(chat_id: int, **updates: Any) -> dict[str, Any]:
             from distr.core.workflow.development_threads import normalize_autonomy_level
 
             autonomy = normalize_autonomy_level(updates["autonomy_level"])
-            if autonomy not in {"full", "approval", "plan", "goal"}:
+            if autonomy not in {"full", "approval", "plan", "goal", "orchestrate"}:
                 raise ValueError("Unknown autonomy level.")
             chat.autonomy_level = autonomy
         if updates.get("execution_profile") is not None:

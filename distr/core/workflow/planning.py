@@ -518,17 +518,17 @@ def _litellm_model(provider: str, model: str, settings: dict) -> str:
     if provider == "ollama":
         return f"ollama/{model}" if model else "ollama/llama3.2"
     if provider == "openai":
-        return model or "gpt-4o-mini"
+        return model or "gpt-6.1-luna"
     if provider == "anthropic":
-        return model or "claude-3-5-sonnet-20241022"
+        return model or "claude-sonnet-5-5"
     if provider == "groq":
-        return model or "groq/llama-3.1-70b-versatile"
+        return model or "groq/qwen/qwen3.8-27b"
     if provider == "openrouter":
-        return model or "openrouter/openai/gpt-4o-mini"
+        return model or "openrouter/openai/gpt-6.1-luna"
     if provider == "kilocode":
         return model or "kilocode/kilocode"
     if provider == "gemini":
-        return model or "gemini/gemini-2.5-flash"
+        return model or "gemini/gemini-3.8-flash"
     if provider == "nvidia":
         return f"nvidia_nim/{model}" if model else "nvidia_nim/meta/llama-3.3-70b-instruct"
     return f"ollama/{model}" if model else "ollama/llama3.2"

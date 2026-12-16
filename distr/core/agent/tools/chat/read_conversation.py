@@ -55,6 +55,12 @@ class ReadConversationTool(BaseTool):
                 )
             if root is None:
                 return json.dumps({"ok": False, "error": "Conversation not found. Give an agent name, chat id or title."})
+            from distr.core.agent_groups import _member_agents, _speaker, is_group_chat
+
+            is_group = is_group_chat(session, root.id)
+            members = [a.name for a in _member_agents(session, root.id)] if is_group else []
+            names_by_id = {a.id: a.name for a in session.query(ChatAgent).all()} if is_group else {}
+
             total_exchanges = (
                 session.query(Chat)
                 .filter(Chat.parent_id == root.id)
@@ -73,27 +79,35 @@ class ReadConversationTool(BaseTool):
             for row in reversed(rows):
                 u_raw = str(row.input or "")
                 a_raw = str(row.response or "")
-                exchanges.append(
-                    {
-                        "id": int(row.id),
-                        "at": row.created_date.isoformat() if row.created_date else "",
-                        "user": u_raw[:800] + ("… [truncated]" if len(u_raw) > 800 else ""),
-                        "assistant": a_raw[:800] + ("… [truncated]" if len(a_raw) > 800 else ""),
-                        "truncated": len(u_raw) > 800 or len(a_raw) > 800,
-                    }
-                )
-            return json.dumps(
-                {
-                    "ok": True,
-                    "chat_id": int(root.id),
-                    "title": root.title or "",
-                    "agent": label,
-                    "total_exchanges": total_exchanges,
-                    "shown_exchanges": len(exchanges),
-                    "exchanges": exchanges,
-                },
-                ensure_ascii=False,
-            )
+                entry = {
+                    "id": int(row.id),
+                    "at": row.created_date.isoformat() if row.created_date else "",
+                    "user": u_raw[:800] + ("… [truncated]" if len(u_raw) > 800 else ""),
+                    "assistant": a_raw[:800] + ("… [truncated]" if len(a_raw) > 800 else ""),
+                    "truncated": len(u_raw) > 800 or len(a_raw) > 800,
+                }
+                if is_group:
+                    speaker = _speaker(row)
+                    if row.input:
+                        entry["speaker"] = "user"
+                    elif row.response:
+                        entry["speaker"] = names_by_id.get(speaker.get("agent_id")) or speaker.get("agent_name") or "Agent"
+                    if speaker.get("error"):
+                        entry["error"] = True
+                exchanges.append(entry)
+            payload = {
+                "ok": True,
+                "chat_id": int(root.id),
+                "title": root.title or "",
+                "agent": label,
+                "total_exchanges": total_exchanges,
+                "shown_exchanges": len(exchanges),
+                "exchanges": exchanges,
+            }
+            if is_group:
+                payload["is_group"] = True
+                payload["members"] = members
+            return json.dumps(payload, ensure_ascii=False)
 
     async def _arun(self, **kwargs: Any) -> str:
         import asyncio

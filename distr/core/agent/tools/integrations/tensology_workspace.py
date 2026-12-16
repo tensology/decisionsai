@@ -129,7 +129,7 @@ class TensologyWorkspaceTool(BaseTool):
             if action == "capabilities":
                 result = client.get("capabilities")
             elif action == "list_mail":
-                result = client.get("mail/messages", params)
+                result = self._list_mail_filtered(client, params)
             elif action == "read_mail":
                 message_id = params.pop("message_id", None) or params.pop("id", None) or params.pop("_id", None)
                 if not message_id:
@@ -139,9 +139,12 @@ class TensologyWorkspaceTool(BaseTool):
                 result = client.get(f"mail/messages/{message_id}", query)
             elif action == "read_latest_mail":
                 include_thread = self._as_bool(params.pop("include_thread", False))
-                params["limit"] = 1
-                params["page"] = 1
-                listing = client.get("mail/messages", params) or {}
+                if self._has_mail_search_filters(params):
+                    listing = self._list_mail_filtered(client, {**params, "limit": 1}) or {}
+                else:
+                    params["limit"] = 1
+                    params["page"] = 1
+                    listing = client.get("mail/messages", params) or {}
                 emails = listing.get("emails") if isinstance(listing, dict) else None
                 if not isinstance(emails, list) or not emails:
                     result = {"emails": [], "total": 0}
@@ -498,3 +501,138 @@ class TensologyWorkspaceTool(BaseTool):
     @staticmethod
     def _terms(value: str) -> set[str]:
         return {term for term in ''.join(character.lower() if character.isalnum() else ' ' for character in value).split() if len(term) >= 3}
+
+    @staticmethod
+    def _has_mail_search_filters(params: dict[str, Any]) -> bool:
+        return any(
+            str(params.get(key) or "").strip()
+            for key in ("query", "q", "search", "from", "sender", "subject")
+        )
+
+    @staticmethod
+    def _email_matches_query(
+        email: dict[str, Any],
+        raw_query: str,
+        sender_filter: str = "",
+        subject_filter: str = "",
+    ) -> bool:
+        if not isinstance(email, dict):
+            return False
+        sender_haystack = " ".join(str(email.get(k) or "") for k in ("from", "sender", "replyTo", "reply_to")).lower()
+        subject_haystack = str(email.get("subject") or "").lower()
+        if sender_filter and sender_filter.lower() not in sender_haystack:
+            return False
+        if subject_filter and subject_filter.lower() not in subject_haystack:
+            return False
+        if not raw_query:
+            return True
+
+        haystack = " ".join(
+            str(email.get(k) or "")
+            for k in ("subject", "from", "sender", "to", "snippet", "preview", "body", "text_body", "text")
+        ).lower()
+        clauses = [c.strip() for c in re.split(r"\s+\bOR\b\s+", raw_query) if c.strip()]
+        if not clauses:
+            return True
+        for clause in clauses:
+            terms = [t.strip(" \"'()").lower() for t in clause.split()]
+            terms = [t for t in terms if t]
+            if terms and all(t in haystack for t in terms):
+                return True
+        return False
+
+    @staticmethod
+    def _mail_dedup_key(email: dict[str, Any], fallback_idx: int) -> str:
+        for key in ("_id", "id", "messageId", "message_id"):
+            val = str(email.get(key) or "").strip()
+            if val:
+                return val
+        return f"row-{fallback_idx}"
+
+    def _list_mail_filtered(self, client: Any, params: dict[str, Any]) -> Any:
+        if not self._has_mail_search_filters(params):
+            return client.get("mail/messages", params)
+
+        raw_query = str(params.get("query") or params.get("q") or params.get("search") or "").strip()
+        sender_filter = str(params.get("from") or params.get("sender") or "").strip()
+        subject_filter = str(params.get("subject") or "").strip()
+
+        first_response = client.get("mail/messages", dict(params))
+        if not isinstance(first_response, dict):
+            return first_response
+        first_emails = first_response.get("emails")
+        if not isinstance(first_emails, list):
+            return first_response
+
+        if first_emails and all(
+            self._email_matches_query(row, raw_query, sender_filter, subject_filter)
+            for row in first_emails
+        ):
+            return first_response
+
+        try:
+            requested_limit = max(1, min(50, int(params.get("limit") or 10)))
+        except (TypeError, ValueError):
+            requested_limit = 10
+
+        matched: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        scanned = 0
+
+        def _collect(rows: list[Any]) -> None:
+            nonlocal scanned
+            for row in rows:
+                scanned += 1
+                if not isinstance(row, dict):
+                    continue
+                key = self._mail_dedup_key(row, scanned)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if self._email_matches_query(row, raw_query, sender_filter, subject_filter):
+                    matched.append(row)
+
+        _collect(first_emails)
+        first_limit = 0
+        try:
+            first_limit = int(params.get("limit") or 0)
+        except (TypeError, ValueError):
+            first_limit = 0
+        first_page = 1
+        try:
+            first_page = int(params.get("page") or 1)
+        except (TypeError, ValueError):
+            first_page = 1
+
+        # If the server ignored query filters and returned unrelated rows, scan up to 5 pages of 50.
+        try:
+            total_reported = int(first_response.get("total") or 0)
+        except (TypeError, ValueError):
+            total_reported = 0
+        exhausted_first = (
+            first_limit > 0
+            and len(first_emails) < first_limit
+            and first_page == 1
+            and total_reported <= len(first_emails)
+        )
+        if len(matched) < requested_limit and not exhausted_first:
+            start_page = 2 if (first_page == 1 and first_limit >= 50) else 1
+            for page_num in range(start_page, 6):
+                scan_params: dict[str, Any] = {"limit": 50, "page": page_num}
+                if params.get("folder"):
+                    scan_params["folder"] = params["folder"]
+                page_resp = client.get("mail/messages", scan_params) or {}
+                page_rows = page_resp.get("emails") if isinstance(page_resp, dict) else None
+                if not isinstance(page_rows, list) or not page_rows:
+                    break
+                _collect(page_rows)
+                if len(matched) >= requested_limit or len(page_rows) < 50:
+                    break
+
+        return {
+            **first_response,
+            "emails": matched[:requested_limit],
+            "total": len(matched),
+            "filtered_locally": True,
+            "scanned_count": scanned,
+        }

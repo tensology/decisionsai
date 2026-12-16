@@ -18,6 +18,30 @@ DecisionsAI is a free, open-source AI orchestration layer, development environme
 - For software projects, connect a folder, open **Planning** or **Development**, and describe what you want to build.
 - For mobile remote control, link Telegram under **Settings -> Advanced**, then send `remote` to the DecisionsAI bot.
 
+## [2.10.0] - 2026-12-16
+
+### Added
+- **Leaner Tier-0 Install Profile, Bundle Hygiene & On-Demand Local ONNX Speech**: Trimmed the default installation footprint to 49 core packages with 8 deferred capability packs (`browser-heavy`, `db-introspect`, `dev`, `docs`, `rag-heavy`, `remote-rtc`, `vision-ocr`, `voice-cloning-heavy`), added inside-out bundle hygiene verification (`installer/bundle_hygiene.py`), and added zero-API-key local ONNX speech recognition (`Parakeet v3`, `Canary 180M Flash`, `Whisper Small`, `Whisper Turbo`) with SHA-256 verified on-demand downloads and external cache reuse.
+- **Zero-Key 4-Step Onboarding Wizard, Account Discovery & `doctor` Diagnostics**: Added resumable 4-step first-run onboarding (`distr/gui/dialogs/onboarding_wizard.py`, `distr/core/onboarding_state.py`) with per-vendor privacy disclosures, automatic local account and CLI discovery (`distr/core/accounts_discovery.py`) recommending zero-key local Ollama routes out of the box, and `python -m distr.core.doctor` diagnostics that check local speech, LLM routes, macOS privacy permissions, and MemPalace hub health without leaking secrets.
+- **Sub-2ms Instant Voice Commands, Noise-Escape VAD & Predictive PTT Warmup**: Added local deterministic instant command matching (`distr/core/instant_commands.py`), steady-noise-escaping VAD (`distr/core/audio/vad_noise_escape.py`), pause-time speculative early transcription (`distr/core/audio/early_transcriber.py`), and debounced PTT model prewarming (`distr/core/turn_runtime/prewarm.py`).
+- **4-Tier Safety Guard, Streaming Computer-Use Privacy & Kill-Switch**: Added fail-closed 4-tier tool and desktop safety classification (`distr/core/safety/`), Unicode zero-width/homoglyph spoofing detection, double-Escape kill-switch with grace window, private-window frame masking and busy-screen deduplication (`distr/core/capture/`), shared Go/Python Accessibility safety parity (`sidecar/ax_table.go`, `distr/core/ax_elements.py`), and stream-guard deduplication (`distr/core/turn_runtime/stream_guard.py`).
+- **Cutroom Video Studio Overhaul (60fps NLE Timeline, Local Speech/TTS, WYSIWYG Export & Multi-Step Agentic Editing)**:
+  - Added 1 MiB chunked streaming media uploads (250 MiB cap with atomic rename), chunked waveform analysis sliced to trimmed `[source_start, source_start + duration]`, SVG/HTML sandboxed CSP serving, `.planning/cutroom/<board_id>.cutroom.json` sidecar offloading, and Playwright export SSRF/`file://` isolation.
+  - Upgraded the Cutroom NLE timeline with `requestAnimationFrame` pointer coalescing, `0.08s` lip-sync drift with 2s standby `<video>` prebuffering, `J`/`K`/`L`, `-`/`=`, `Delete`/`Backspace`, and `Ctrl/Cmd+wheel` zoom shortcuts, `splitClip` media/`source_start` continuity, top-edge stage action pill flipping, accessible `M`/`S` track controls, and `6.13:1` dark-on-orange contrast on primary controls.
+  - Added WYSIWYG export parity with 24fps animated overlays, 16-layer FFmpeg batching, `Quicksand` typography parity, opt-in burned captions (off by default), and opt-in `-16 LUFS` loudness normalization.
+  - Added multi-provider Cutroom voice synthesis (`auto`, local Kokoro ONNX, Fish Audio, OpenAI TTS, ElevenLabs) with FFmpeg WAV normalization, local ONNX Parakeet/Whisper WebVTT transcription (`POST /cutroom/transcribe`), silence detection, and audio ripple alignment (`POST /cutroom/ripple-voice`).
+  - Unified Blender 3D overlay schemas, camera moves, hex colors, and rotation keyframing (`blender_3d_layer.py`, `blender_previz_runner.py`), and sampled exact trimmed cut-point frames in `final_render.py`.
+  - Added multi-step agentic Cutroom editing tools (`cutroom_inspect`, `cutroom_edit_ops` with `dry_run` diff preview, `split_shot`, `trim_shot`, `reorder_shots`, `add_marker`, and `patch_cutroom_layers`).
+
+### Fixed
+- **CLI Harness & Ecosystem Alignments (Pi, Codex, Hermes, OpenCode, Cline, Antigravity, Warp)**:
+  - Gated `codex exec --trust` on a cached `--help` probe so pre-`0.169.0` Codex CLI installs do not fail on unsupported flags.
+  - Updated `HermesAgentBackend` to pass `-q <prompt>` for non-interactive runs, fixed `OpenCodeBackend` to always pass `--dir` even when model is `"auto"`, added `--cwd` to `ClineBackend`, updated stale `@mariozechner`/`@anthropic-ai` Pi package references to `@earendil-works/pi-coding-agent`, and wired `antigravity`, `warp`, and `hermes_agent` into `catalog_probe.py`.
+- **LLM, Vision, Voice & Cost Ledger Alignments**:
+  - Migrated retired fallback and catalog model references (`claude-sonnet-4-5`, `claude-3-5-sonnet-20241022`, `gpt-5`/`gpt-5-mini`/`o3`, `gpt-4o-mini`, `groq/llama-3.1-70b-versatile`, `gemini-2.5-flash`) to active model families (`gpt-6.2-sol`, `gpt-6.1-luna`, `claude-sonnet-5-5`, `gemini-3.8-flash`, `qwen/qwen3.8-27b`).
+  - Updated `max_completion_tokens`, RAG model validation, and context-window tables for `gpt-6*`, `o5*`, `astra*`, `claude-*-5*`, and `gemini-4*`.
+  - Fixed KiloCode Vision API key/URL routing, OpenAI `gpt-image-*` generation parameters, OpenAI Realtime S2S `gpt-live-transcribe`/`gpt-transcribe` acceptance, AssemblyAI `assemblyai-stt-3.7` realtime streaming mapping, transparent Fish Audio `s1` -> `s3-pro` migration, Anthropic configurable `"1h"` prompt-cache TTL, and Cost Ledger rates for `gemini`, `groq`, `deepseek`, `nvidia`, `kilocode`, `claude_code`, `antigravity`, and `warp` (including cache read/write token pricing).
+
 ## [2.9.8] - 2026-12-05
 
 ### Added

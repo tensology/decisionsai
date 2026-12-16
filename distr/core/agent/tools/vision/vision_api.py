@@ -128,11 +128,11 @@ def is_vision_model_supported(vision_provider: str, vision_model: str) -> bool:
 
 
 def openai_token_limit_param(model: str) -> str:
-    """Return 'max_completion_tokens' for OpenAI reasoning/GPT-5 models, else 'max_tokens'."""
+    """Return 'max_completion_tokens' for OpenAI reasoning/GPT-5+/GPT-6/Astra models, else 'max_tokens'."""
     name = (model or "").strip().lower()
     if "/" in name:
         name = name.split("/", 1)[1]
-    if name.startswith(("gpt-5", "o1", "o3", "o4")):
+    if name.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4", "o5", "astra")):
         return "max_completion_tokens"
     return "max_tokens"
 
@@ -214,7 +214,7 @@ def call_openai_vision(
     # Every screenshot prompt builder requests a JSON object, including summary
     # prompts. Enforcing JSON prevents a prose-only capability disclaimer from
     # being accepted as a successful visual analysis.
-    if any(v in vision_model.lower() for v in ['gpt-4o', 'gpt-4-turbo', 'gpt-4.1', 'gpt-5', 'o1', 'o3', 'o4']):
+    if any(v in vision_model.lower() for v in ['gpt-4o', 'gpt-4-turbo', 'gpt-4.1', 'gpt-5', 'gpt-6', 'o1', 'o3', 'o4', 'o5', 'astra']):
         create_kwargs["response_format"] = {"type": "json_object"}
 
     logger.info(f"ScreenshotAnalyzer: Calling vision API with {len(base64_images)} image(s), model: {vision_model}")

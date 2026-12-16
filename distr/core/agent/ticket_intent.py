@@ -164,6 +164,88 @@ _WEAK_TICKET_TITLES = {
     "todo",
 }
 
+_READONLY_MARKER_RE = re.compile(
+    r"\b(?:read[- ]only|do\s+not\s+create|don['’]?t\s+create|no\s+creating|without\s+creating)\b",
+    re.IGNORECASE,
+)
+
+_READONLY_OPENING_CLAUSE_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?"
+    r"(?:list|show(?:\s+me)?|read(?:\s+out)?|fetch|get|view|display|print|summarize|summarise|count)\b"
+    r".{0,100}?"
+    r"\b(?:all\s+)?(?:tickets|cards|issues|boards|backlog|changelog|"
+    r"ticket\s+(?:descriptions?|list|titles?|summary|statuses?|counts?))\b",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_NON_CREATE_RE = re.compile(
+    r"\b(?:do\s+not|don['’]?t|never|no|without)\s+(?:try\s+to\s+)?"
+    r"creat(?:e|ing)\s+(?:a\s+|an\s+|any\s+)?(?:tickets?|cards?|issues?|handoffs?)\b",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_CREATE_TICKET_RE = re.compile(
+    r"(?:"
+    r"\b(?:create_project_ticket|create_cursor_ticket|create_ticket_and_open_project|create_ticket_batch|create_ticket)\b"
+    r"|\bcreate\s+(?:a\s+|an\s+)?(?:project|cursor|kanban|board|jira|trello)?\s*tickets?\b"
+    r"|\b(?:create|make|add|write|draft|file|log|record|capture|snapshot)\b.{0,60}\b(?:tickets?|cards?|issues?|work\s+items?|handoffs?)\b"
+    r"|\b(?:open|new)\s+(?:a\s+|an\s+)(?:(?:jira|trello|kanban|board|cursor|project)\s+)?(?:ticket|card|issue|work\s+item|handoff)\b"
+    r"|\b(?:add|put|log|move|turn|convert|snapshot)\b.{0,50}\b(?:on(?:to)?|to|into)\s+(?:the\s+)?(?:kanban\s+|ticket\s+|jira\s+|trello\s+)?board\b"
+    r"|\b(?:break|split|turn|convert|scope)\b.{0,120}\b(?:into|as)\b.{0,30}\b(?:tickets?|work\s+items?|tasks?)\b"
+    r"|\b(?:tell|send\s+(?:this|that|it)?\s*to)\s+cursor\b|\bcursor\s+ticket\b|\bticket\s+(?:this|that|it)\b"
+    r"|\b(?:send|turn)\b.{0,40}\b(?:into|to)\s+(?:a\s+)?(?:ticket|kanban|cursor)\b"
+    r"|\b(?:shall\s+i|should\s+i|would\s+you\s+like\s+me\s+to|want\s+me\s+to|do\s+you\s+want\s+me\s+to)\s+"
+    r"(?:create|make|add|open|log|draft|snapshot)\b.{0,60}\b(?:ticket|card|issue|handoff)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_readonly_ticket_payload(
+    title: str = "",
+    text: str = "",
+    instruction: str = "",
+    description: str = "",
+) -> bool:
+    """Return True when a ticket payload actually describes listing/reading tickets."""
+    fields = [str(v or "").strip() for v in (title, instruction, text, description)]
+    for value in fields:
+        if not value:
+            continue
+        if _READONLY_MARKER_RE.search(value):
+            return True
+        clause = re.split(r"[\r\n.!?]+", value, maxsplit=1)[0].strip()
+        if not clause:
+            continue
+        if re.match(
+            r"^\s*(?:create|make|add|new|draft|file|log|write|fix|build|implement|update)\b",
+            clause,
+            re.IGNORECASE,
+        ):
+            continue
+        if _READONLY_OPENING_CLAUSE_RE.search(clause):
+            return True
+    return False
+
+
+def has_explicit_ticket_creation_intent(text: str) -> bool:
+    """Return True only when text explicitly asks or offers to create a ticket."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if _EXPLICIT_NON_CREATE_RE.search(raw) and not re.search(
+        r"\b(?:please\s+)?(?:create|make|add|draft|file|log|snapshot)\s+(?:a\s+|an\s+|the\s+)?(?:ticket|card|issue)\b",
+        raw,
+        re.IGNORECASE,
+    ):
+        return False
+    if _READONLY_OPENING_CLAUSE_RE.search(raw) and not _EXPLICIT_CREATE_TICKET_RE.search(raw):
+        return False
+    if _EXPLICIT_CREATE_TICKET_RE.search(raw):
+        return True
+    intent_kind = classify_ticket_intent(raw).kind
+    return intent_kind in {"kanban_ticket", "cursor_ticket", "debug_decisions_ticket"}
+
 
 def is_weak_ticket_title(title: str) -> bool:
     """Return True for meta/vague ticket titles that should be replaced."""

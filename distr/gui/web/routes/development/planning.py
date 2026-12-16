@@ -1502,6 +1502,11 @@ def register_routes(router, templates):
         from urllib.parse import unquote
         from distr.core.planning.assets import asset_path
         from distr.core.planning.gen_models import audio_path
+        from distr.core.planning.iface_shots import _workspace_dirs
+        from distr.core.planning.timeline_export import _safe_media_path
+
+        folder, _ = _workspace_dirs(workspace_id)
+        proj_folder = Path(folder) if folder else None
 
         prefix = "# decisions-board-layers: "
         line = next((l for l in str(board_content or "").splitlines() if l.startswith(prefix)), None)
@@ -1515,11 +1520,12 @@ def register_routes(router, templates):
             return []
         resolved = []
         for layer in raw_layers:
-            if not isinstance(layer, dict) or layer.get("kind") != "audio":
+            if not isinstance(layer, dict) or layer.get("kind") != "audio" or layer.get("muted"):
                 continue
             target = None
             screen_key = str(layer.get("screen_key") or "").strip()
             aid = str(layer.get("asset_id") or "").strip()
+            mpath = str(layer.get("media_path") or "").strip()
             url = str(layer.get("url") or "").strip()
             if not screen_key and url:
                 m = re.search(r"/generative-audio/([^/?#]+)", url)
@@ -1529,7 +1535,9 @@ def register_routes(router, templates):
                 m = re.search(r"/attachments/([^/?#]+)", url)
                 if m:
                     aid = unquote(m.group(1))
-            if screen_key:
+            if mpath and proj_folder:
+                target = _safe_media_path(proj_folder, mpath)
+            elif screen_key:
                 try:
                     candidate = audio_path(planning_dir, screen_key)
                     if candidate.is_file():
@@ -1553,7 +1561,15 @@ def register_routes(router, templates):
                     duration_s = dur_val if dur_val > 0 else None
                 except (TypeError, ValueError):
                     duration_s = None
-                resolved.append({"path": target, "start_s": start_s, "duration_s": duration_s})
+                stem = str(layer.get("stem") or layer.get("lane") or "").strip().lower()
+                resolved.append({
+                    "path": target,
+                    "start_s": start_s,
+                    "duration_s": duration_s,
+                    "source_start": max(0.0, float(layer.get("source_start") or 0.0)),
+                    "volume": max(0.0, min(2.0, float(layer.get("volume", 1.0)))),
+                    "is_music": stem == "music" or "music" in stem,
+                })
         return resolved
 
     def _resolve_board_text_layers(board_content: str):
@@ -1569,7 +1585,13 @@ def register_routes(router, templates):
             return []
         if not isinstance(raw_layers, list):
             return []
-        return [l for l in raw_layers if isinstance(l, dict) and l.get("kind") != "audio" and str(l.get("text") or l.get("name") or "").strip()]
+        return [
+            l for l in raw_layers
+            if isinstance(l, dict)
+            and l.get("kind") in {"text", "card"}
+            and not l.get("hidden")
+            and str(l.get("text") or l.get("title") or "").strip()
+        ]
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}")
     async def workflow_studio_plan_latest_final_render(workspace_id: int, board_id: int):
@@ -2162,6 +2184,14 @@ def register_routes(router, templates):
         except ValueError as e:
             return JSONResponse({"detail": str(e)}, status_code=422)
 
+    def _clamp_export_dim(raw, default: int) -> int:
+        try:
+            val = int(raw) if raw is not None else int(default)
+        except (TypeError, ValueError):
+            val = int(default)
+        val = max(320, min(3840, val))
+        return val if val % 2 == 0 else val - 1
+
     @router.post("/workflows/studio/plan-workspaces/{workspace_id}/export-mp4")
     async def workflow_studio_plan_export_mp4(workspace_id: int, payload: dict):
         """Render the storyboard timeline to an H.264 MP4 using local FFmpeg."""
@@ -2181,6 +2211,8 @@ def register_routes(router, templates):
                 project_folder=Path(folder),
                 audio_layers=list(body.get("audio_layers") or []),
                 visual_layers=list(body.get("visual_layers") or []),
+                width=_clamp_export_dim(body.get("width"), 1280),
+                height=_clamp_export_dim(body.get("height"), 720),
             )
             res["download_url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/exports/{res['filename']}"
             return res
@@ -2212,7 +2244,11 @@ def register_routes(router, templates):
                 audio_layers=list(body.get("audio_layers") or []),
                 visual_layers=list(body.get("visual_layers") or []),
                 workspace_id=workspace_id,
+                width=_clamp_export_dim(body.get("width"), 1280),
+                height=_clamp_export_dim(body.get("height"), 720),
                 fps=int(body.get("fps") or 24),
+                burn_captions=bool(body.get("burn_captions", False)),
+                normalize_lufs=bool(body.get("normalize_lufs", False)),
             )
 
         try:
@@ -2290,34 +2326,57 @@ def register_routes(router, templates):
             ffmpeg = shutil.which("ffmpeg")
             if not ffmpeg:
                 return {"peaks": [0.35] * n_peaks, "duration_s": 0.0}
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(media_file), "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
-                capture_output=True,
-                timeout=45,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
-            pcm = proc.stdout or b""
-            total_samples = len(pcm) // 2
-            if total_samples == 0:
+            import array as _array
+            import sys as _sys
+            chunk_peaks: list[tuple[int, int]] = []
+            total_samples = 0
+            try:
+                assert proc.stdout is not None
+                # Stream 128 KiB (65,536 s16le samples = ~8.19s) per chunk to avoid RAM spikes on long videos.
+                sub_bucket_samples = 256  # 32 ms resolution
+                leftover = b""
+                while True:
+                    chunk = proc.stdout.read(131072)
+                    if not chunk:
+                        break
+                    buf = leftover + chunk
+                    usable = len(buf) - (len(buf) % 2)
+                    leftover = buf[usable:]
+                    if usable <= 0:
+                        continue
+                    arr = _array.array("h")
+                    arr.frombytes(buf[:usable])
+                    if _sys.byteorder != "little":
+                        arr.byteswap()
+                    n_arr = len(arr)
+                    for off in range(0, n_arr, sub_bucket_samples):
+                        seg = arr[off : off + sub_bucket_samples]
+                        pk = max(abs(min(seg)), abs(max(seg))) if seg else 0
+                        chunk_peaks.append((total_samples + off, pk))
+                    total_samples += n_arr
+                proc.wait(timeout=45)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            if total_samples == 0 or not chunk_peaks:
                 res = {"peaks": [0.05] * n_peaks, "duration_s": 0.0}
                 cache_file.write_text(json.dumps(res), encoding="utf-8")
                 return res
             duration_s = round(total_samples / 8000.0, 2)
-            samples = struct.unpack(f"<{total_samples}h", pcm[: total_samples * 2])
-            bucket = max(1, total_samples // n_peaks)
-            out_peaks: list[float] = []
-            max_seen = 1
-            raw_peaks: list[int] = []
-            for idx in range(n_peaks):
-                s_i = idx * bucket
-                e_i = min(total_samples, s_i + bucket) if idx < n_peaks - 1 else total_samples
-                if s_i >= total_samples:
-                    raw_peaks.append(0)
-                    continue
-                pk = max(abs(x) for x in samples[s_i:e_i])
-                raw_peaks.append(pk)
-                if pk > max_seen:
-                    max_seen = pk
-            out_peaks = [round(pk / max_seen, 3) for pk in raw_peaks]
+            raw_peaks = [0] * n_peaks
+            for sample_idx, pk in chunk_peaks:
+                b_idx = min(n_peaks - 1, int(sample_idx * n_peaks / max(1, total_samples)))
+                if pk > raw_peaks[b_idx]:
+                    raw_peaks[b_idx] = pk
+            # Floor normalization at -24 dBFS (2048/32768) so near-silent room tone doesn't render as 1.0 full scale.
+            max_seen = max(2048, max(raw_peaks) if raw_peaks else 1)
+            out_peaks = [round(min(1.0, pk / max_seen), 3) for pk in raw_peaks]
             res = {"peaks": out_peaks, "duration_s": duration_s}
             cache_file.write_text(json.dumps(res), encoding="utf-8")
             return res
@@ -2347,7 +2406,7 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(e)}, status_code=404 if isinstance(e, LookupError) else 422)
         return FileResponse(
             target,
-            media_type="video/mp4",
+            media_type="text/vtt" if filename.endswith(".vtt") else "video/mp4",
             filename=target.name,
             headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
         )
@@ -2435,16 +2494,31 @@ def register_routes(router, templates):
         if dest.exists():
             import time as _t
             dest = (dest_dir / f"{safe_stem}-{int(_t.time())}{ext}").resolve()
-        data = await file.read()
-        if len(data) > 250 * 1024 * 1024:
-            return JSONResponse({"detail": "File exceeds 250 MB upload limit."}, status_code=422)
-        await asyncio.to_thread(dest.write_bytes, data)
+        max_upload_bytes = 250 * 1024 * 1024
+        part_dest = dest.with_name(f".{dest.name}.part")
+        total_written = 0
+        try:
+            with part_dest.open("wb") as out_fh:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_written += len(chunk)
+                    if total_written > max_upload_bytes:
+                        out_fh.close()
+                        part_dest.unlink(missing_ok=True)
+                        return JSONResponse({"detail": "File exceeds 250 MB upload limit."}, status_code=422)
+                    await asyncio.to_thread(out_fh.write, chunk)
+            await asyncio.to_thread(part_dest.replace, dest)
+        except Exception:
+            part_dest.unlink(missing_ok=True)
+            raise
         rel = f"{cat}/{dest.name}"
         return JSONResponse({
             "name": dest.name,
             "rel_path": rel,
             "kind": ext_kind.get(ext, "document"),
-            "size": len(data),
+            "size": total_written,
             "url": f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/{rel}",
         })
 
@@ -2473,10 +2547,94 @@ def register_routes(router, templates):
             slug = f"{slug}-{int(_t.time()) % 10000}"
             hf_dir = (Path(folder) / "media" / "hyperframes" / slug).resolve()
         created = await asyncio.to_thread(
-            scaffold_hyperframe_composition, hf_dir, title=title, subtitle=subtitle, accent_color=accent, duration_s=duration_s
+            _scaffold_hf, folder, body, slug, title, subtitle, accent, duration_s
         )
         created["entry_url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/hyperframes/{created['slug']}/index.html"
         return JSONResponse(created)
+
+    def _scaffold_hf(folder: str, body: dict, slug: str, title: str, subtitle: str, accent: str, duration_s: float) -> dict:
+        from distr.core.planning.cutroom_3d_templates import THREE_D_TEMPLATES, scaffold_3d_hyperframe
+        from distr.core.planning.tutorial_import import scaffold_hyperframe_composition
+
+        hf_dir = (Path(folder) / "media" / "hyperframes" / slug).resolve()
+        tpl = str(body.get("template") or "").strip()
+        if tpl in THREE_D_TEMPLATES:
+            return scaffold_3d_hyperframe(
+                hf_dir,
+                template=tpl,
+                title=title,
+                subtitle=subtitle,
+                badge=str(body.get("badge") or ""),
+                media_rel_path=str(body.get("media_path") or ""),
+                accent_color=accent,
+                duration_s=duration_s,
+                tilt_x=float(body.get("tilt_x") if body.get("tilt_x") is not None else 12.0),
+                tilt_y=float(body.get("tilt_y") if body.get("tilt_y") is not None else -14.0),
+                orbit_deg=float(body.get("orbit_deg") if body.get("orbit_deg") is not None else 16.0),
+            )
+        return scaffold_hyperframe_composition(
+            hf_dir, title=title, subtitle=subtitle, accent_color=accent, duration_s=duration_s
+        )
+
+    @router.put("/workflows/studio/plan-workspaces/{workspace_id}/production-mode")
+    async def workflow_studio_plan_production_mode_set(workspace_id: int, payload: dict):
+        """Set workspace production_mode (`presentation`, `cinematic_3d`, or `hybrid`)."""
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.stencil_ops import VALID_PRODUCTION_MODES, save_plan_setup
+
+        mode = str((payload or {}).get("production_mode") or "").strip()
+        if mode not in VALID_PRODUCTION_MODES:
+            return JSONResponse({"detail": f"Invalid production_mode. Choose from: {', '.join(VALID_PRODUCTION_MODES)}."}, status_code=422)
+
+        def _save():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder configured.")
+            saved = save_plan_setup(_planning_dir(folder, root_path), {"production_mode": mode})
+            return {"ok": True, "production_mode": saved.get("production_mode")}
+
+        return await _plan_call(_save)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/preflight")
+    async def workflow_studio_plan_preflight(workspace_id: int):
+        """Run Cutroom pre-flight asset, HyperFrame, Blender 3D, and duplicate-music validation."""
+        from distr.core.planning import service
+        from distr.core.planning.iface_shots import _planning_dir, _workspace_dirs
+        from distr.core.planning.preflight import run_cutroom_preflight
+        from distr.core.planning.stencil_ops import load_plan_setup
+
+        def _check():
+            folder, root_path = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder configured.")
+            ws = service.get_workspace(workspace_id)
+            if ws is None:
+                raise LookupError("Plan workspace not found.")
+            pdir = _planning_dir(folder, root_path)
+            setup = load_plan_setup(pdir)
+            return run_cutroom_preflight(pdir, Path(folder), ws.get("items") or [], setup=setup)
+
+        return await _plan_call(_check)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/blender-3d-layers/render")
+    async def workflow_studio_plan_blender_3d_render(workspace_id: int, payload: dict):
+        """Render (or return cached) alpha Blender 3D `.webm` + `.mov` + `poster.png` under media/blender3d/."""
+        from distr.core.planning.blender_3d_layer import render_blender_3d_layer
+        from distr.core.planning.iface_shots import _workspace_dirs
+
+        body = payload or {}
+
+        def _render():
+            folder, _ = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder configured.")
+            out = render_blender_3d_layer(Path(folder), body, force=bool(body.get("force")))
+            out["ok"] = True
+            out["url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/{out['media_path']}"
+            out["poster_url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/media-files/{out['poster_path']}"
+            return out
+
+        return await _plan_call(_render)
 
     @router.get("/workflows/studio/plan-workspaces/{workspace_id}/storyboard-tickets")
     async def workflow_studio_plan_storyboard_tickets(workspace_id: int):
@@ -2556,6 +2714,120 @@ def register_routes(router, templates):
                 return {"ticket_id": int(ticket.id), "lane_id": int(lane.id), "lane_name": lane.name}
 
         return await _plan_call(_move)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/cutroom-preview")
+    async def cutroom_preview(workspace_id: int, payload: dict):
+        from distr.core.planning import cutroom_edit, service
+        import base64
+
+        def preview():
+            workspace = service.get_workspace(workspace_id)
+            if not workspace:
+                raise ValueError("Unknown workspace.")
+            if payload.get("kind") == "voice":
+                audio, actual_s, delta_s, used_provider = cutroom_edit.voice_preview_with_provider(
+                    str(payload.get("text") or ""),
+                    float(payload.get("duration") or 0),
+                    allow_overflow=bool(payload.get("allow_overflow")),
+                    provider=str(payload.get("provider") or "auto"),
+                    voice_id=payload.get("voice_id"),
+                    speed=float(payload.get("speed") or 1.0),
+                )
+                return {
+                    "wav": base64.b64encode(audio).decode("ascii"),
+                    "duration_s": actual_s,
+                    "delta_s": delta_s,
+                    "provider": used_provider,
+                }
+            patch = cutroom_edit.propose(payload.get("fields"), str(payload.get("instruction") or ""),
+                                         payload.get("provider"), payload.get("model"), workspace)
+            return {"patch": patch}
+
+        try:
+            return await asyncio.to_thread(preview)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=422)
+        except Exception:
+            return JSONResponse({"detail": "Preview failed. Check the selected provider and retry."}, status_code=502)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/cutroom/transcribe")
+    async def workflow_studio_plan_cutroom_transcribe(workspace_id: int, payload: dict):
+        """Transcribe a workspace video/audio clip locally with Parakeet v3 / Whisper ONNX into WebVTT + timed lines."""
+        from distr.core.planning.cutroom_audio import transcribe_media_to_vtt
+        from distr.core.planning.iface_shots import _workspace_dirs
+        from distr.core.planning.timeline_export import _safe_media_path
+
+        body = payload or {}
+
+        def _run():
+            folder, _ = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder.")
+            pfolder = Path(folder)
+            src = _safe_media_path(pfolder, body.get("media_path"))
+            if not src:
+                raise ValueError("Specify a valid workspace media_path to transcribe.")
+            out_rel = str(body.get("vtt_rel_path") or f"captions/{src.stem}.vtt").strip().lstrip("/")
+            if ".." in out_rel or "\\" in out_rel:
+                raise ValueError("Invalid vtt_rel_path.")
+            out_vtt = (pfolder / "media" / out_rel).resolve()
+            media_root = (pfolder / "media").resolve()
+            if media_root not in out_vtt.parents:
+                raise ValueError("Output VTT path must stay inside media/.")
+            res = transcribe_media_to_vtt(
+                src,
+                output_vtt_path=out_vtt,
+                stt_spec=str(body.get("stt_spec") or "parakeet:v3"),
+            )
+            res["vtt_rel_path"] = out_rel
+            return res
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_run))
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=422)
+        except Exception as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=500)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/cutroom/ripple-voice")
+    async def workflow_studio_plan_cutroom_ripple_voice(workspace_id: int, payload: dict):
+        """Extend a voice slot duration and ripple downstream layers, markers, shots, and total board duration."""
+        from distr.core.planning import cutroom_edit, service
+
+        body = payload or {}
+
+        def _run():
+            item_id = int(body.get("item_id") or 0)
+            layer_id = str(body.get("layer_id") or "").strip()
+            new_duration_s = float(body.get("new_duration_s") or 0.0)
+            if not item_id or not layer_id or new_duration_s < 0.2:
+                raise ValueError("item_id, layer_id, and new_duration_s >= 0.2 are required.")
+            item = service.get_item(item_id)
+            if not item or int(item.get("workspace_id") or 0) != int(workspace_id):
+                raise LookupError("Storyboard item not found in this workspace.")
+            next_content, delta = cutroom_edit.ripple_voice_slot(
+                str(item.get("content") or ""), layer_id, new_duration_s
+            )
+            updated = service.update_item(
+                item_id,
+                content=next_content,
+                source="user",
+                instruction=f"Rippled voice slot {layer_id} by {delta:+.2f}s",
+                expected_revision=item.get("revision_count"),
+                workspace_id=workspace_id,
+            )
+            return {"ok": True, "delta_s": delta, "item": updated}
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_run))
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=422)
+        except Exception as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=500)
 
     @router.post("/workflows/studio/plan-workspaces/{workspace_id}/ai-suggest-layers")
     async def workflow_studio_plan_ai_suggest_layers(workspace_id: int, payload: dict):
@@ -2798,6 +3070,15 @@ def register_routes(router, templates):
             ".svg": "image/svg+xml",
             ".html": "text/html; charset=utf-8",
             ".woff2": "font/woff2",
+            ".webm": "video/webm",
+            ".mov": "video/quicktime",
+            ".blend": "application/octet-stream",
         }
         mime = ext_mimes.get(target.suffix.lower()) or mimetypes.guess_type(str(target))[0] or "application/octet-stream"
-        return FileResponse(target, media_type=mime, content_disposition_type="inline")
+        headers = {"X-Content-Type-Options": "nosniff"}
+        suf = target.suffix.lower()
+        if suf == ".svg":
+            headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+        elif suf == ".html":
+            headers["Content-Security-Policy"] = "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:"
+        return FileResponse(target, media_type=mime, content_disposition_type="inline", headers=headers)

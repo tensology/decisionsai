@@ -2,7 +2,7 @@
 // Zoom/pan are a single CSS transform; dragging updates only the moved node and its relations (rAF).
 import { parseErd, emitErd, CARDINALITY, RELATION_PRESETS } from './parser.js?v=20261103-rows1';
 import { autoLayout, needsLayout, placeMissing, bounds, TABLE_WIDTH } from './layout.js?v=20261102-verify';
-import { relationGeometry, markerPath, markerTransform } from './geometry.js?v=20261102-verify';
+import { relationGeometry, markerPath, markerTransform } from './geometry.js?v=20261213-affine-canvas';
 import { createStore } from './model.js?v=20261102-verify';
 import { FIELD_TYPE_GROUPS, PARAM_HINT, PARAM_TYPES, splitType, joinType } from './field-types.js?v=20261102-verify';
 import { availableBottom } from '../canvas-chrome.js?v=20261103-ifaces3';
@@ -99,6 +99,9 @@ export function createErdEditor({ text, onSave, onReloadLatest = null, onViewRow
     let savedText = text;
     let status = 'saved', statusMessage = '';
     let saveTimer = null, saving = null, conflict = false;
+    const ERD_EDGE_STYLES = ['ortho', 'curve', 'auto'];
+    const ERD_EDGE_LABELS = { ortho: 'Ortho', curve: 'Curve', auto: 'Auto' };
+    let edgeStyle = 'ortho';
 
     const el = document.createElement('div');
     el.className = 'erd-editor';
@@ -114,6 +117,7 @@ export function createErdEditor({ text, onSave, onReloadLatest = null, onViewRow
             </div>
             <div class="erd-dock erd-dock-left" role="toolbar" aria-label="Edit diagram">
                 <button type="button" class="erd-dock-button erd-dock-wide" data-erd="add-table" aria-label="Add table" title="Add table">${icon('M8 3v10M3 8h10')}<span class="erd-dock-label">Add table</span></button>
+                <button type="button" class="erd-dock-button erd-dock-wide" data-erd="edge-style" aria-label="Relation routing style" title="Switch relation routing (Ortho / Curve / Auto)">${icon('M3 12h4V4h6')}<span class="erd-dock-label erd-dock-label-keep" data-erd-edge-label>Ortho</span></button>
                 <span class="erd-dock-divider" aria-hidden="true"></span>
                 <button type="button" class="erd-dock-button" data-erd="undo" aria-label="Undo" title="Undo (⌘Z)">${icon('M6 4 3 7l3 3M3.5 7H10a3 3 0 0 1 0 6H8')}</button>
                 <button type="button" class="erd-dock-button" data-erd="redo" aria-label="Redo" title="Redo (⇧⌘Z)">${icon('M10 4l3 3-3 3M12.5 7H6a3 3 0 0 0 0 6h2')}</button>
@@ -226,13 +230,14 @@ export function createErdEditor({ text, onSave, onReloadLatest = null, onViewRow
             <button type="button" class="erd-add-field" data-add-field="${esc(t.name)}">+ field</button>
         </div>`;
     }
-    function relationEl(r, i, byName) {
+    function relationEl(r, i, byName, tables = store.state.tables) {
         const a = byName.get(r.from), b = byName.get(r.to);
         if (!a || !b) return '';
-        const g = relationGeometry(a, b);
+        const useOrtho = edgeStyle === 'ortho' || (edgeStyle === 'auto' && tables.length > 2);
+        const g = relationGeometry(a, b, useOrtho ? tables : null);
         const m1 = markerPath(r.left), m2 = markerPath(r.right);
         const marker = (m, p, d) => `<g transform="${markerTransform(p, d)}"><path d="${m.d}"/>${m.circle ? `<circle cx="${m.circle.cx}" cy="0" r="${m.circle.r}"/>` : ''}</g>`;
-        const mid = [(g.p1[0] + g.p2[0]) / 2, (g.p1[1] + g.p2[1]) / 2];
+        const mid = g.mid || [(g.p1[0] + g.p2[0]) / 2, (g.p1[1] + g.p2[1]) / 2];
         const sel = selected?.kind === 'relation' && selected.index === i;
         return `<g class="erd-rel${sel ? ' selected' : ''}${r.identifying === false ? ' dashed' : ''}" data-rel="${i}" data-from="${esc(r.from)}" data-to="${esc(r.to)}">
             <path class="erd-hit" d="${g.path}"/><path class="erd-line" d="${g.path}"/>${marker(m1, g.p1, g.d1)}${marker(m2, g.p2, g.d2)}
@@ -241,11 +246,14 @@ export function createErdEditor({ text, onSave, onReloadLatest = null, onViewRow
     function renderLines(only) {
         const s = store.state;
         const byName = new Map(s.tables.map((t) => [t.name, t]));
-        if (!only) { lines.innerHTML = s.relations.map((r, i) => relationEl(r, i, byName)).join(''); return; }
+        if (!only || (edgeStyle !== 'curve' && s.relations.length <= 60)) {
+            lines.innerHTML = s.relations.map((r, i) => relationEl(r, i, byName, s.tables)).join('');
+            return;
+        }
         lines.querySelectorAll('[data-rel]').forEach((g) => {
             if (g.dataset.from !== only && g.dataset.to !== only) return;
             const i = Number(g.dataset.rel);
-            g.outerHTML = relationEl(s.relations[i], i, byName);
+            g.outerHTML = relationEl(s.relations[i], i, byName, s.tables);
         });
     }
     function sizeLayers() {
@@ -584,6 +592,12 @@ export function createErdEditor({ text, onSave, onReloadLatest = null, onViewRow
         else if (action === 'fit') fit();
         else if (action === 'undo') store.undo();
         else if (action === 'redo') store.redo();
+        else if (action === 'edge-style') {
+            edgeStyle = ERD_EDGE_STYLES[(ERD_EDGE_STYLES.indexOf(edgeStyle) + 1) % ERD_EDGE_STYLES.length];
+            const lbl = $('[data-erd-edge-label]');
+            if (lbl) lbl.textContent = ERD_EDGE_LABELS[edgeStyle];
+            renderLines();
+        }
         else if (action === 'add-table') {
             const [x, y] = toWorld(r.left + r.width / 2 - 110 * view.zoom, r.top + r.height / 2 - 40 * view.zoom);
             const name = store.addTable('NEW_TABLE', x, y);
@@ -657,6 +671,7 @@ export function createErdEditor({ text, onSave, onReloadLatest = null, onViewRow
         else if (g.kind === 'move') {
             const t = store.state.tables.find((x) => x.name === g.name);
             if (g.moved) { const [x, y] = [t.x, t.y]; t.x = g.origin[0]; t.y = g.origin[1]; store.moveTable(g.name, x, y); }
+            renderLines();
         } else if (g.kind === 'link') {
             draft.setAttribute('d', '');
             // Look through the floating panel (it can cover part of the canvas) for the table under the pointer.

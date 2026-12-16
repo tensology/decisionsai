@@ -459,3 +459,14 @@ def test_final_stop_edit_ack_uses_existing_recipient_validation(monkeypatch):
         "type": "message_edited", "client_message_id": token, "chat_id": 12345, "telegram_message_id": 901,
     }))
     confirm.assert_called_once_with(token, chat_id=12345, message_id=901)
+
+
+def test_credit_exhaustion_failure_reports_credits_instead_of_access_block():
+    for sample in (
+        '402: {"message":"This request requires more credits, or fewer max_tokens. code":402}',
+        "Error code: 429 - {'error': {'code': 'credit_balance_exhausted', 'message': 'You have no credits remaining.'}}",
+    ):
+        msg = records._telegram_summary(sample, "failure", "Client issue from Alex Morgan")
+        assert "ran out of credits" in msg
+        assert "access or run problem" not in msg
+        assert_no_internal_text(msg)

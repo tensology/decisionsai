@@ -711,3 +711,78 @@ def test_attachment_restore_rejects_foreign_scope_and_changed_original(tmp_path)
         with pytest.raises(TensologyApiError,match='changed'):
             client.restore_attachment('work-requests/45/attachment?snapshot_id=8',path,sha256=expected,mime_type='application/pdf')
         network.assert_not_called()
+
+
+def test_list_mail_filters_locally_when_server_ignores_query():
+    unrelated = {
+        "_id": "email-bolt",
+        "subject": "Action required: Replace your Google API key",
+        "from": "support@bolt.new",
+    }
+    jevon = {
+        "_id": "email-jevon",
+        "subject": "Jevon / Siobhan handover",
+        "from": "client@example.com",
+    }
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, path, params=None):
+            self.calls.append((path, dict(params or {})))
+            page = (params or {}).get("page", 1)
+            if page == 1 and (params or {}).get("limit", 10) == 10:
+                return {"emails": [unrelated], "total": 2}
+            if page == 1:
+                return {"emails": [unrelated, jevon], "total": 2}
+            return {"emails": [], "total": 0}
+
+    fake = FakeClient()
+    with patch(
+        "distr.core.agent.tools.integrations.tensology_workspace.configured_tensology_client",
+        return_value=fake,
+    ):
+        found = json.loads(TensologyWorkspaceTool()._run(
+            action="list_mail",
+            params={"query": "Jevon OR Siobhan", "limit": 10},
+        ))
+        empty = json.loads(TensologyWorkspaceTool()._run(
+            action="list_mail",
+            params={"query": "NoSuchPersonXYZ", "limit": 10},
+        ))
+
+    assert [e["_id"] for e in found["emails"]] == ["email-jevon"]
+    assert found["filtered_locally"] is True
+    assert empty["emails"] == []
+    assert empty["total"] == 0
+
+
+def test_read_latest_mail_with_query_opens_latest_matching_email():
+    unrelated = {"_id": "email-new", "subject": "Unrelated news", "from": "news@example.com"}
+    jevon = {"_id": "email-jevon", "subject": "Re: Jevon", "from": "siobhan@example.com"}
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, path, params=None):
+            self.calls.append((path, dict(params or {})))
+            if path == "mail/messages":
+                return {"emails": [unrelated, jevon], "total": 2}
+            if path == "mail/messages/email-jevon":
+                return {"email": {**jevon, "body": "Full Jevon story"}}
+            raise AssertionError(f"Unexpected path {path}")
+
+    fake = FakeClient()
+    with patch(
+        "distr.core.agent.tools.integrations.tensology_workspace.configured_tensology_client",
+        return_value=fake,
+    ):
+        result = json.loads(TensologyWorkspaceTool()._run(
+            action="read_latest_mail",
+            params={"query": "Jevon"},
+        ))
+
+    assert result["email"]["_id"] == "email-jevon"
+    assert result["email"]["body"] == "Full Jevon story"

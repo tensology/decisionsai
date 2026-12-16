@@ -224,14 +224,18 @@ class ImageGeneratorTool(BaseTool):
                 )
             logger.info(f"Generating image with OpenAI {model_id}: {enhanced_prompt[:100]}...")
 
-            response = client.images.generate(
-                model=model_id,
-                prompt=enhanced_prompt,
-                n=1,
-                size="1024x1024",  # Options: "1024x1024", "1024x1792", "1792x1024"
-                quality="standard",  # or "hd"
-                response_format="b64_json"  # Get base64 response
-            )
+            gen_kwargs = {
+                "model": model_id,
+                "prompt": enhanced_prompt,
+                "n": 1,
+                "size": "1024x1024",
+            }
+            if model_id.lower().startswith("gpt-image"):
+                gen_kwargs["quality"] = "medium"
+            else:
+                gen_kwargs["quality"] = "standard"
+                gen_kwargs["response_format"] = "b64_json"
+            response = client.images.generate(**gen_kwargs)
             
             if response.data and len(response.data) > 0:
                 image_b64 = response.data[0].b64_json

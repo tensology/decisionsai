@@ -158,6 +158,27 @@ def carry_annotations(previous: str, incoming: str, fmt: str) -> tuple[str, list
             if screen["desc"] and screen["index"] not in used:
                 name = screen["id"] or screen["route"] or screen["label"] or "page"
                 warnings.append(f'The description of page "{name}" was not carried over: the page no longer exists.')
+    if fmt == "wire":
+        board_header_prefixes = (
+            "# decisions-board-layers:",
+            "# decisions-board-markers:",
+            "# decisions-board-duration:",
+            "# decisions-board-order:",
+            "# decisions-board-ticket:",
+            "# decisions-graph:",
+        )
+        prev_lines = str(previous or "").splitlines()
+        out_lines = str(out or "").splitlines()
+        restored_headers: list[str] = []
+        for hp in board_header_prefixes:
+            has_new = any(ln.startswith(hp) for ln in out_lines)
+            if not has_new:
+                old_hdr = next((ln for ln in prev_lines if ln.startswith(hp)), None)
+                if old_hdr:
+                    restored_headers.append(old_hdr)
+        if restored_headers:
+            out = "\n".join(restored_headers + out_lines) + ("\n" if out.endswith("\n") else "")
+            warnings.append("Preserved Cutroom timeline layers, markers, and board metadata omitted by the edit.")
     prefix = SIDECAR_PREFIX.get(fmt)
     if prefix:
         old_side, new_side = sidecar_line(previous, fmt), sidecar_line(out, fmt)

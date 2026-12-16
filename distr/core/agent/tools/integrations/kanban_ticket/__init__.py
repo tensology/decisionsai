@@ -388,6 +388,21 @@ class KanbanTicketTool(
                 elif re.search(r"\bopen\s+(?:the\s+)?(?:(?:local|jira|trello)\s+)?\w.+\s+board\b", text_norm):
                     action = "open_board"
 
+            if (
+                action == "create_ticket"
+                and not has_explicit_ticket_content
+                and re.search(r"\b(?:list|show|read|fetch|get|view)\b", text_norm)
+                and not re.search(r"\b(?:create|make|add|draft|file|log|snapshot)\b", text_norm)
+            ):
+                if "jira" in text_norm:
+                    action = "list_jira_tickets"
+                elif "trello" in text_norm:
+                    action = "list_trello_tickets"
+                elif re.search(r"\bboards?\b", text_norm) and not re.search(r"\b(?:tickets?|cards?|issues?)\b", text_norm):
+                    action = "list_boards"
+                elif re.search(r"\b(?:tickets?|cards?|issues?)\b", text_norm):
+                    action = "list_tickets"
+
             if action == "list_boards":
                 return self._action_list_boards()
             elif action in ("get_active_board", "active_board", "which_board_is_active", "current_board"):
@@ -407,6 +422,13 @@ class KanbanTicketTool(
             elif action == "list_lanes":
                 return self._action_list_lanes(board_id or None, board_name or None)
             elif action == "create_ticket":
+                from distr.core.agent.ticket_intent import is_readonly_ticket_payload
+
+                if is_readonly_ticket_payload(title=title, text=text, description=description):
+                    return (
+                        "Blocked: read-only ticket listing payload cannot be saved as a new ticket. "
+                        "Use action='list_jira_tickets', 'list_trello_tickets', 'list_tickets', or 'list_boards'."
+                    )
                 return self._action_create_ticket(
                     text=text, board_name=board_name, board_id=board_id or None,
                     lane_name=lane_name, title=title, description=description,

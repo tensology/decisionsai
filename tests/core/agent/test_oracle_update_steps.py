@@ -50,7 +50,32 @@ def test_update_steps_tool_persists_and_broadcasts_for_active_chat() -> None:
     assert payload["focus"] == "Auditing route builder backend and operational pages"
     assert payload["total"] == 2
     assert payload["completed"] == 0
+    assert "no background job started" in payload["note"].lower()
     assert saved_calls and saved_calls[0][0] == 42 and saved_calls[0][2] == "Auditing route builder backend and operational pages" and saved_calls[0][3] is True
+
+
+def test_update_steps_tool_omits_note_when_all_steps_done() -> None:
+    manager = SimpleNamespace(get_current_chat=lambda: 42)
+    tool = UpdateStepsTool(chat_manager=manager)
+    done_steps = [
+        {"id": "step-1", "title": "Draft ticket", "status": "done"},
+        {"id": "step-2", "title": "Copy to clipboard", "status": "done"},
+    ]
+    with patch("distr.core.turn_runtime.thread_steps.save_thread_steps", return_value=done_steps):
+        raw = tool._run(steps=done_steps)
+    payload = json.loads(raw)
+    assert payload["ok"] is True
+    assert payload["persisted"] is True
+    assert payload["completed"] == 2
+    assert "note" not in payload
+
+
+def test_plan_step_skips_direct_clipboard_write_requests() -> None:
+    prompt = (
+        "Write up a ticket that's orientated around this for me to put into anti-gravity "
+        "so that it can look at this in cut room and build it out and put it in my clipboard."
+    )
+    assert is_multi_step_request(prompt) is False
 
 
 def test_update_steps_tool_handles_missing_chat_without_crashing() -> None:
@@ -62,10 +87,12 @@ def test_update_steps_tool_handles_missing_chat_without_crashing() -> None:
         ]
     )
     payload = json.loads(raw)
-    assert payload["ok"] is True
+    assert payload["ok"] is False
+    assert payload["persisted"] is False
     assert payload["chat_id"] is None
     assert payload["completed"] == 1
     assert payload["total"] == 2
+    assert "no background job started" in payload["note"].lower()
 
 
 def test_plan_step_detects_large_multi_sentence_ui_request() -> None:

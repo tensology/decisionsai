@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 from PIL import Image, ImageDraw, ImageFont
 
-SAFE_EXPORT_NAME = re.compile(r"^[A-Za-z0-9._-]{1,120}\.mp4$")
+SAFE_EXPORT_NAME = re.compile(r"^[A-Za-z0-9._-]{1,120}\.(?:mp4|vtt)$")
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 VIDEO_EXTS = (".mp4", ".mov", ".m4v", ".webm")
 
@@ -250,6 +250,39 @@ def _run_outside_event_loop(fn: Callable[[], Any]) -> Any:
         return pool.submit(fn).result()
 
 
+def _is_allowed_export_url(url: str, project_folder: Path | None) -> bool:
+    """Allow only data:, blob:, about:, and file:// URLs strictly inside `project_folder/media/`."""
+    u = str(url or "").strip()
+    low = u.lower()
+    if low.startswith(("data:", "blob:", "about:")):
+        return True
+    if low.startswith("file://") and project_folder is not None:
+        from urllib.parse import unquote, urlparse
+
+        parsed = urlparse(u)
+        try:
+            target = Path(unquote(parsed.path)).resolve()
+            media_root = (Path(project_folder).resolve() / "media").resolve()
+            return target == media_root or media_root in target.parents
+        except Exception:
+            return False
+    return False
+
+
+def _install_export_page_isolation(page: Any, project_folder: Path | None) -> None:
+    """Block external network, localhost SSRF, and out-of-workspace file:// loads in headless export."""
+    def _handler(route: Any) -> None:
+        if _is_allowed_export_url(route.request.url, project_folder):
+            route.continue_()
+        else:
+            route.abort("blockedbyclient")
+
+    try:
+        page.route("**/*", _handler)
+    except Exception:
+        pass
+
+
 def _render_browser_layer_overlay(
     tmp_dir: Path,
     *,
@@ -318,30 +351,48 @@ def _render_browser_layer_overlay(
     else:
         return None
 
-    anim_fps = min(10, max(4, int(fps // 2) or 8)) if kind == "hyperframe" else 8
-    n_frames = max(2, min(240, int(math.ceil(dur * anim_fps)))) if (animated and ffmpeg) else 1
+    anim_fps = fps if kind == "hyperframe" else min(fps, 24)
+    n_frames = max(2, int(math.ceil(dur * anim_fps - 1e-7))) if (animated and ffmpeg) else 1
+    anim_meta = _overlay_anim_meta(layer, start=start, end=end, width=width)
+    opacity_val = max(0.05, min(1.0, float(layer.get("opacity") if layer.get("opacity") is not None else 1.0)))
 
     def _capture() -> dict[str, Any] | None:
         frame_dir = tmp_dir / f"browser_ov_{idx:04d}"
         frame_dir.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            context = browser.new_context(viewport={"width": ow, "height": oh}, device_scale_factor=1)
+            cw = max(1, min(4096, int(layer.get("canvas_width") or ow)))
+            ch = max(1, min(4096, int(layer.get("canvas_height") or oh)))
+            context = browser.new_context(viewport={"width": cw, "height": ch}, device_scale_factor=1)
             page = context.new_page()
+            _install_export_page_isolation(page, project_folder)
             try:
                 if url_to_load:
                     page.goto(url_to_load, wait_until="domcontentloaded")
                     page.add_style_tag(content="html,body{background:transparent !important;color-scheme:dark light !important;}")
                 else:
                     page.set_content(html_doc, wait_until="domcontentloaded")
-                page.wait_for_timeout(60)
+                if layer.get("steps"):
+                    page.evaluate("steps => window.setCutroomSteps?.(steps)", layer["steps"])
+                page.evaluate("document.fonts.ready")
+                # A stepped composition may explicitly declare every change time.
+                # Other timelines are evaluated on each output frame.
+                samples = page.evaluate("window.__cutroomSamples || null") if kind == "hyperframe" else None
+                changes = None
+                if isinstance(samples, list) and samples:
+                    changes = {math.ceil((float(t) - in_offset) * anim_fps - 1e-6) for t in samples}
+                last_frame = None
                 if n_frames == 1:
                     out_png = tmp_dir / f"ov_browser_{idx:04d}.png"
                     page.screenshot(path=str(out_png), omit_background=True)
-                    return {"path": out_png, "start": start, "end": end, "x": ox, "y": oy, "animated": False}
+                    return {"path": out_png, "start": start, "end": end, "x": ox, "y": oy, "animated": False, "opacity": opacity_val, **anim_meta}
                 for f_idx in range(n_frames):
                     if cancel_event and cancel_event.is_set():
                         raise RuntimeError("Export cancelled.")
+                    frame = frame_dir / f"frame_{f_idx:05d}.png"
+                    if changes is not None and last_frame and f_idx not in changes:
+                        os.link(last_frame, frame)
+                        continue
                     local_t = min(dur, f_idx / float(anim_fps))
                     progress = max(0.0, min(1.0, local_t / max(0.05, dur)))
                     if kind == "hyperframe":
@@ -355,8 +406,8 @@ def _render_browser_layer_overlay(
                             "(p) => { const el = document.getElementById('wroot'); if (el) el.style.setProperty('--tl-progress', String(p)); }",
                             progress,
                         )
-                    page.wait_for_timeout(15)
-                    page.screenshot(path=str(frame_dir / f"frame_{f_idx:05d}.png"), omit_background=True)
+                    page.screenshot(path=str(frame), omit_background=True)
+                    last_frame = frame
             finally:
                 context.close()
                 browser.close()
@@ -366,7 +417,7 @@ def _render_browser_layer_overlay(
                 ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                 "-framerate", str(anim_fps),
                 "-i", str(frame_dir / "frame_%05d.png"),
-                "-c:v", "png", "-pix_fmt", "rgba",
+                "-vf", f"scale={ow}:{oh}", "-c:v", "png", "-pix_fmt", "rgba",
                 str(out_mov),
             ],
             check=True,
@@ -374,14 +425,96 @@ def _render_browser_layer_overlay(
             text=True,
             timeout=120,
         )
-        return {"path": out_mov, "start": start, "end": end, "x": ox, "y": oy, "animated": True}
+        return {"path": out_mov, "start": start, "end": end, "x": ox, "y": oy, "animated": True, "opacity": opacity_val, **anim_meta}
 
     try:
         return _run_outside_event_loop(_capture)
     except RuntimeError:
         raise
-    except Exception:
-        return None
+    except Exception as exc:
+        raise RuntimeError(f"Could not render {kind} layer {idx}: {exc}") from exc
+
+
+def _overlay_anim_meta(layer: dict[str, Any], *, start: float, end: float, width: int) -> dict[str, Any]:
+    enter_anim = str(layer.get("animation") or "fade").strip()
+    exit_raw = str(layer.get("exit_animation") or "auto").strip()
+    exit_anim = ("none" if enter_anim == "none" else "fade") if exit_raw == "auto" else exit_raw
+    dur = max(0.05, end - start)
+    in_s = min(max(0.05, float(layer.get("anim_in_s") or 0.45)), dur * 0.45)
+    out_s = min(max(0.05, float(layer.get("anim_out_s") or 0.35)), dur * 0.40)
+    return {
+        "enter_anim": enter_anim,
+        "exit_anim": exit_anim,
+        "in_s": round(in_s, 3),
+        "out_s": round(out_s, 3),
+        "scale_factor": max(0.2, width / 1280.0),
+    }
+
+
+def _rasterize_browser_elements(
+    tmp_dir: Path,
+    specs: list[dict[str, Any]],
+    *,
+    width: int,
+    height: int,
+    cancel_event: threading.Event | None = None,
+) -> list[dict[str, Any]]:
+    """Render structured `card` and `text` elements in one shared headless Chromium session."""
+    if not specs:
+        return []
+    from playwright.sync_api import sync_playwright
+    from distr.core.planning.cutroom_elements import build_element_doc
+
+    def _run() -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(
+                viewport={"width": max(1280, width + 160), "height": max(800, height + 160)},
+                device_scale_factor=1,
+            )
+            page = context.new_page()
+            try:
+                page.evaluate("document.fonts.ready")
+                for spec in specs:
+                    if cancel_event and cancel_event.is_set():
+                        raise RuntimeError("Export cancelled.")
+                    layer = spec["layer"]
+                    idx = spec["idx"]
+                    kind = spec["kind"]
+                    doc, _ew = build_element_doc(layer, width=width, default_w=24.0 if kind == "card" else 84.0)
+                    page.set_content(doc, wait_until="domcontentloaded")
+                    el_pad = page.locator("#elpad")
+                    box = el_pad.bounding_box() or {"width": 120, "height": 80}
+                    pw = max(2, float(box["width"]))
+                    ph = max(2, float(box["height"]))
+                    out_png = tmp_dir / f"ov_el_{idx:04d}.png"
+                    el_pad.screenshot(path=str(out_png), omit_background=True)
+
+                    box_anchor = layer.get("width_pct") is None and (layer.get("w") is not None or layer.get("h") is not None)
+                    x_val = float(layer.get("x") if layer.get("x") is not None else (4.0 if box_anchor else 50.0))
+                    y_val = float(layer.get("y") if layer.get("y") is not None else (6.0 if box_anchor else (14.0 if kind == "text" else 50.0)))
+                    if box_anchor:
+                        ox = int(round(width * x_val / 100.0 - 28.0))
+                        oy = int(round(height * y_val / 100.0 - 28.0))
+                    else:
+                        ox = int(round(width * x_val / 100.0 - pw / 2.0))
+                        oy = int(round(height * y_val / 100.0 - ph / 2.0))
+
+                    results.append({
+                        "path": out_png,
+                        "start": spec["start"],
+                        "end": spec["end"],
+                        "x": ox,
+                        "y": oy,
+                        **_overlay_anim_meta(layer, start=spec["start"], end=spec["end"], width=width),
+                    })
+            finally:
+                context.close()
+                browser.close()
+        return results
+
+    return _run_outside_event_loop(_run)
 
 
 def _collect_timed_overlays(
@@ -395,9 +528,9 @@ def _collect_timed_overlays(
     ffmpeg: str | None = None,
     cancel_event: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
-    from distr.core.planning.tutorial_import import parse_vtt_cues
 
     overlays: list[dict[str, Any]] = []
+    browser_el_queue: list[tuple[int, dict[str, Any]]] = []
     idx = 0
     for layer in visual_layers:
         if cancel_event and cancel_event.is_set():
@@ -409,6 +542,46 @@ def _collect_timed_overlays(
         dur = max(0.2, float(layer.get("duration") or 3.0))
         end = start + dur
 
+        if kind == "blender_3d":
+            from distr.core.planning.blender_3d_layer import render_blender_3d_layer
+
+            src_ov = _safe_media_path(project_folder, layer.get("export_media_path")) or _safe_media_path(
+                project_folder, layer.get("media_path")
+            )
+            if src_ov is None:
+                if project_folder is None:
+                    raise ValueError(f"Blender 3D layer '{layer.get('name') or layer.get('id')}' cannot render without a project folder.")
+                rendered_3d = render_blender_3d_layer(project_folder, layer, force=False)
+                src_ov = _safe_media_path(project_folder, rendered_3d.get("export_media_path") or rendered_3d.get("media_path"))
+            if src_ov is None or not src_ov.is_file():
+                raise ValueError(f"Blender 3D layer '{layer.get('name') or layer.get('id')}' is missing rendered media.")
+            idx += 1
+            ox, oy, ow, oh = _compute_layer_box(layer, width=width, height=height, default_w=38.0)
+            box_anchor = layer.get("width_pct") is None and (layer.get("w") is not None or layer.get("h") is not None)
+            if box_anchor and layer.get("h") is not None:
+                use_h = oh
+            else:
+                cw = float(layer.get("canvas_width") or 720.0)
+                ch = float(layer.get("canvas_height") or 720.0)
+                use_h = max(48, min(height, int(round(ow * ch / max(1.0, cw)))))
+                use_h = use_h if use_h % 2 == 0 else use_h + 1
+                if not box_anchor:
+                    cy = height * max(0.0, min(100.0, float(layer.get("y") if layer.get("y") is not None else 50.0))) / 100.0
+                    oy = max(0, min(height - use_h, int(round(cy - use_h / 2.0))))
+            overlays.append({
+                "path": src_ov,
+                "start": start,
+                "end": end,
+                "x": ox,
+                "y": oy,
+                "animated": True,
+                "in_offset": max(0.0, float(layer.get("in_offset") or 0.0)),
+                "scale_w": ow,
+                "scale_h": use_h,
+                "opacity": max(0.05, min(1.0, float(layer.get("opacity") if layer.get("opacity") is not None else 1.0))),
+                **_overlay_anim_meta(layer, start=start, end=end, width=width),
+            })
+            continue
         if kind in {"hyperframe", "widget"} or (kind == "image" and (layer.get("svg") or str(layer.get("media_path") or "").lower().endswith(".svg"))):
             idx += 1
             browser_ov = _render_browser_layer_overlay(
@@ -426,44 +599,24 @@ def _collect_timed_overlays(
                 overlays.append(browser_ov)
                 continue
 
+            if kind == "hyperframe":
+                raise ValueError(f"Missing or unsupported HyperFrame: {layer.get('name') or layer.get('slug')}")
         if kind == "captions":
-            vtt_file = _safe_media_path(project_folder, layer.get("media_path"))
-            for cue in parse_vtt_cues(vtt_file) if vtt_file else []:
-                c_start = round(start + float(cue["start_s"]), 3)
-                c_end = round(min(end, start + float(cue["end_s"])), 3)
-                if c_end <= c_start + 0.05:
-                    continue
-                idx += 1
-                png_path = _render_box_overlay_png(
-                    tmp_dir / f"ov_{idx:04d}.png",
-                    width=width,
-                    height=height,
-                    text=cue["text"],
-                    x_pct=12.0,
-                    y_pct=82.0,
-                    w_pct=76.0,
-                    font_size=26,
-                    bg_hex="#070b18cc",
-                )
-                overlays.append({"path": png_path, "start": c_start, "end": c_end, "x": 0, "y": 0})
-        elif kind == "text":
-            txt = str(layer.get("text") or layer.get("name") or "").strip()
-            if not txt:
+            continue  # Sidecar only. Never composite subtitles into the program.
+        if kind == "card":
+            title = str(layer.get("title") or layer.get("text") or layer.get("name") or "").strip()
+            if not title:
                 continue
             idx += 1
-            png_path = _render_box_overlay_png(
-                tmp_dir / f"ov_{idx:04d}.png",
-                width=width,
-                height=height,
-                text=txt,
-                x_pct=float(layer.get("x") if layer.get("x") is not None else 12.0),
-                y_pct=float(layer.get("y") if layer.get("y") is not None else 76.0),
-                w_pct=float(layer.get("w") if layer.get("w") is not None else (layer.get("width_pct") if layer.get("width_pct") is not None else 76.0)),
-                font_size=int(layer.get("font_size") or 30),
-                fg_hex=str(layer.get("color") or "#f8fafc"),
-                bg_hex=str(layer.get("bg_color") or "#0b1124cc"),
-            )
-            overlays.append({"path": png_path, "start": start, "end": end, "x": 0, "y": 0})
+            browser_el_queue.append((len(overlays), {"layer": layer, "idx": idx, "kind": "card", "start": start, "end": end}))
+            overlays.append({})
+        elif kind == "text":
+            txt = str(layer.get("text") or layer.get("name") or "").strip()
+            if not txt and str(layer.get("bg_style") or "") != "bar":
+                continue
+            idx += 1
+            browser_el_queue.append((len(overlays), {"layer": layer, "idx": idx, "kind": "text", "start": start, "end": end}))
+            overlays.append({})
         elif kind == "widget":
             title = str(layer.get("title") or layer.get("widget_type") or "Note").strip()
             body = str(layer.get("text") or layer.get("body") or layer.get("name") or "").strip()
@@ -490,16 +643,72 @@ def _collect_timed_overlays(
             img_path = _safe_media_path(project_folder, layer.get("media_path"))
             if img_path and img_path.suffix.lower() in IMAGE_EXTS:
                 idx += 1
-                ox = int(round(width * max(0.0, min(95.0, float(layer.get("x") or 8.0))) / 100.0))
-                oy = int(round(height * max(0.0, min(95.0, float(layer.get("y") or 8.0))) / 100.0))
-                ow = max(32, int(round(width * max(4.0, min(100.0, float(layer.get("w") or layer.get("width_pct") or 24.0))) / 100.0)))
+                box_anchor = layer.get("width_pct") is None and (layer.get("w") is not None or layer.get("h") is not None)
+                x_val = float(layer.get("x") if layer.get("x") is not None else (4.0 if box_anchor else 50.0))
+                y_val = float(layer.get("y") if layer.get("y") is not None else (6.0 if box_anchor else 50.0))
+                ow = max(16, int(round(width * max(3.0, min(100.0, float(layer.get("width_pct") or layer.get("w") or 24.0))) / 100.0)))
                 resized = tmp_dir / f"ov_img_{idx:04d}.png"
                 with Image.open(img_path) as im:
                     im = im.convert("RGBA")
-                    im.thumbnail((ow, height))
+                    oh = max(2, int(round(ow * im.height / max(1, im.width))))
+                    im = im.resize((ow, oh), Image.Resampling.LANCZOS)
+                    rot = float(layer.get("rotation") or 0.0)
+                    if abs(rot) > 0.01:
+                        im = im.rotate(-rot, resample=Image.Resampling.BICUBIC, expand=True)
+                    op = max(0.05, min(1.0, float(layer.get("opacity") if layer.get("opacity") is not None else 1.0)))
+                    if op < 0.999:
+                        r, g, b, a = im.split()
+                        a = a.point(lambda v: int(round(v * op)))
+                        im = Image.merge("RGBA", (r, g, b, a))
                     im.save(resized, format="PNG")
-                overlays.append({"path": resized, "start": start, "end": end, "x": ox, "y": oy})
-    return overlays
+                    if box_anchor:
+                        ox = int(round(width * x_val / 100.0))
+                        oy = int(round(height * y_val / 100.0))
+                    else:
+                        ox = int(round(width * x_val / 100.0 - im.width / 2.0))
+                        oy = int(round(height * y_val / 100.0 - im.height / 2.0))
+                overlays.append({
+                    "path": resized, "start": start, "end": end, "x": ox, "y": oy,
+                    **_overlay_anim_meta(layer, start=start, end=end, width=width),
+                })
+
+    if browser_el_queue:
+        try:
+            rendered = _rasterize_browser_elements(
+                tmp_dir,
+                [spec for _, spec in browser_el_queue],
+                width=width,
+                height=height,
+                cancel_event=cancel_event,
+            )
+            for (slot, _), ov in zip(browser_el_queue, rendered):
+                overlays[slot] = ov
+        except RuntimeError:
+            raise
+        except Exception:
+            for slot, spec in browser_el_queue:
+                layer = spec["layer"]
+                txt = str(layer.get("title") or layer.get("text") or layer.get("name") or "").strip()
+                if not txt:
+                    overlays[slot] = {}
+                    continue
+                png_path = _render_box_overlay_png(
+                    tmp_dir / f"ov_fb_{spec['idx']:04d}.png",
+                    width=width,
+                    height=height,
+                    text=txt,
+                    title=str(layer.get("subtitle") or "") if spec["kind"] == "card" else "",
+                    x_pct=float(layer.get("x") if layer.get("x") is not None else 12.0),
+                    y_pct=float(layer.get("y") if layer.get("y") is not None else 76.0),
+                    w_pct=float(layer.get("width_pct") or layer.get("w") or (24.0 if spec["kind"] == "card" else 76.0)),
+                    font_size=int(layer.get("font_size") or 28),
+                    fg_hex=str(layer.get("color") or "#f8fafc"),
+                    bg_hex=str(layer.get("bg_color") or "#10173af0"),
+                    accent_hex=str(layer.get("accent_color") or "#f97316"),
+                    is_widget=spec["kind"] == "card",
+                )
+                overlays[slot] = {"path": png_path, "start": spec["start"], "end": spec["end"], "x": 0, "y": 0}
+    return [ov for ov in overlays if ov]
 
 
 def _build_audio_mix(
@@ -508,6 +717,7 @@ def _build_audio_mix(
     tmp_dir: Path,
     audio_tracks: list[dict[str, Any]],
     total_duration: float,
+    normalize_lufs: bool = False,
 ) -> Path | None:
     usable = [t for t in audio_tracks if t.get("path") and Path(t["path"]).is_file() and not t.get("muted") and float(t.get("volume", 1.0)) > 0.001]
     if not usable:
@@ -519,7 +729,7 @@ def _build_audio_mix(
     music_labels: list[str] = []
     for i, trk in enumerate(usable):
         src_start = max(0.0, float(trk.get("source_start") or 0.0))
-        dur = max(0.1, float(trk.get("duration") or total_duration))
+        dur = max(0.001, float(trk.get("duration") or total_duration))
         start_ms = max(0, int(round(float(trk.get("start") or 0.0) * 1000)))
         vol = max(0.0, min(2.0, float(trk.get("volume", 1.0))))
         cmd += ["-ss", f"{src_start:.3f}", "-t", f"{dur:.3f}", "-i", str(trk["path"])]
@@ -539,24 +749,56 @@ def _build_audio_mix(
         else:
             speech_labels.append(f"[{lbl}]")
 
+    master_tail = ",loudnorm=I=-16:TP=-1.5:LRA=11" if normalize_lufs else ""
     if speech_labels and music_labels:
         # Sidechain-duck music stems gently under narration and recombine without clipping
         sp_in = speech_labels[0] if len(speech_labels) == 1 else "[spmix]"
         if len(speech_labels) > 1:
-            filter_parts.append(f"{''.join(speech_labels)}amix=inputs={len(speech_labels)}:duration=longest:dropout_transition=0[spmix]")
+            filter_parts.append(f"{''.join(speech_labels)}amix=inputs={len(speech_labels)}:duration=longest:dropout_transition=0:normalize=0[spmix]")
         mu_in = music_labels[0] if len(music_labels) == 1 else "[mumix]"
         if len(music_labels) > 1:
-            filter_parts.append(f"{''.join(music_labels)}amix=inputs={len(music_labels)}:duration=longest:dropout_transition=0[mumix]")
+            filter_parts.append(f"{''.join(music_labels)}amix=inputs={len(music_labels)}:duration=longest:dropout_transition=0:normalize=0[mumix]")
         filter_parts.append(f"{sp_in}asplit=2[sp_dry][sp_sc]")
         filter_parts.append(f"{mu_in}[sp_sc]sidechaincompress=threshold=0.025:ratio=4:attack=60:release=350[mu_duck]")
-        filter_parts.append(f"[sp_dry][mu_duck]amix=inputs=2:duration=longest:dropout_transition=0,alimiter=limit=0.95,atrim=duration={total_duration:.3f}[aout]")
+        filter_parts.append(f"[sp_dry][mu_duck]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0{master_tail},alimiter=limit=0.95:latency=1:level=0,apad,atrim=duration={total_duration:.3f}[aout]")
     else:
         all_labels = speech_labels + music_labels
         joined = "".join(all_labels)
-        filter_parts.append(f"{joined}amix=inputs={len(all_labels)}:duration=longest:dropout_transition=0,alimiter=limit=0.95,atrim=duration={total_duration:.3f}[aout]")
+        filter_parts.append(f"{joined}amix=inputs={len(all_labels)}:duration=longest:dropout_transition=0:normalize=0{master_tail},alimiter=limit=0.95:latency=1:level=0,apad,atrim=duration={total_duration:.3f}[aout]")
     cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[aout]", "-c:a", "pcm_s16le", str(out_wav)]
     subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300)
     return out_wav if out_wav.is_file() else None
+
+
+def write_caption_sidecar(path, project_folder, layers, duration):
+    from distr.core.planning.tutorial_import import parse_vtt_cues
+
+    def stamp(t):
+        seconds, ms = divmod(round(t * 1000), 1000)
+        minutes, seconds = divmod(seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours:02}:{minutes:02}:{seconds:02}.{ms:03}"
+
+    cues = []
+    for layer in layers:
+        if layer.get("kind") != "captions" or layer.get("hidden"):
+            continue
+        src = _safe_media_path(project_folder, layer.get("media_path"))
+        if not src:
+            raise ValueError("Missing caption source")
+        start = float(layer.get("start", 0))
+        offset = start - float(layer.get("source_start") or 0)
+        end = min(duration, start + float(layer.get("duration") or duration))
+        for cue in parse_vtt_cues(src):
+            a, b = max(start, cue["start_s"] + offset), min(end, cue["end_s"] + offset)
+            if b > a:
+                cues.append((a, b, cue["text"]))
+    if not cues:
+        return None
+    path.write_text("WEBVTT\n\n" + "".join(
+        f"{stamp(a)} --> {stamp(b)}\n{text}\n\n" for a, b, text in sorted(cues)
+    ), encoding="utf-8")
+    return path.name
 
 
 def export_storyboard_mp4(
@@ -572,6 +814,8 @@ def export_storyboard_mp4(
     width: int = 1280,
     height: int = 720,
     fps: int = 30,
+    burn_captions: bool = False,
+    normalize_lufs: bool = False,
     progress_cb: Callable[[int, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
@@ -594,7 +838,7 @@ def export_storyboard_mp4(
     proj_root = Path(project_folder) if project_folder else pdir.parent
     exports_dir = pdir / "exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{_slug(board_name)}-{int(time.time())}.mp4"
+    filename = f"{_slug(board_name)[:80]}-{time.time_ns()}.mp4"
     out_path = exports_dir / filename
 
     resolved_audio = audio_path if (audio_path and audio_path.is_file()) else _resolve_audio_file(pdir, audio_asset_id)
@@ -605,29 +849,48 @@ def export_storyboard_mp4(
     with tempfile.TemporaryDirectory(prefix="decisions_tl_export_") as tmp:
         tmp_dir = Path(tmp)
         segment_paths: list[Path] = []
+        segment_meta: list[tuple[Path, float, float, float]] = []
         vf = (
             f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=#0b1120,setsar=1,format=yuv420p"
         )
+        rendered_frames = 0
         for idx, clip in enumerate(clips):
             _report(5 + int(35 * (idx / max(1, len(clips)))), f"Processing clip {idx + 1} of {len(clips)}")
             dur = max(0.2, min(1800.0, float(clip.get("duration") or 2.0)))
             clip_start = total_duration
+            rendered_end = round((total_duration + dur) * fps)
             total_duration += dur
+            dur = (rendered_end - rendered_frames) / fps
+            rendered_frames = rendered_end
             src_start = max(0.0, float(clip.get("source_start") or 0.0))
             vid = _safe_media_path(proj_root, clip.get("media_path"))
+            if clip.get("media_path") and vid is None:
+                raise ValueError(f"Missing media for clip {idx + 1}")
             seg = tmp_dir / f"seg_{idx:03d}.mp4"
             if vid is not None and vid.suffix.lower() in VIDEO_EXTS:
+                seg_vf = vf
+                vid_info: dict[str, Any] = {}
+                try:
+                    vid_info = probe_video_info(vid) or {}
+                except Exception:
+                    vid_info = {}
+                src_dur = float(vid_info.get("duration_s") or vid_info.get("duration") or 0.0)
+                avail = max(0.0, src_dur - src_start) if src_dur > 0 else 0.0
+                if src_dur > 0 and dur > avail + 0.05:
+                    pad_s = max(0.1, dur - avail + 0.15)
+                    seg_vf = f"tpad=stop_mode=clone:stop_duration={pad_s:.3f},{vf}"
                 cmd = [
                     ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                    "-ss", f"{src_start:.3f}", "-t", f"{dur:.3f}", "-i", str(vid),
-                    "-an", "-r", str(fps), "-vf", vf,
+                    "-ss", f"{src_start:.3f}", "-i", str(vid),
+                    "-t", f"{dur:.3f}",
+                    "-an", "-r", str(fps), "-vf", seg_vf,
                     "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                     str(seg),
                 ]
                 if not clip.get("muted"):
                     try:
-                        if probe_video_info(vid).get("has_audio"):
+                        if vid_info.get("has_audio"):
                             collected_audio.append({
                                 "path": vid,
                                 "start": clip_start,
@@ -644,7 +907,7 @@ def export_storyboard_mp4(
                 if img is not None:
                     cmd = [
                         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                        "-loop", "1", "-t", f"{dur:.3f}", "-i", str(img),
+                        "-loop", "1", "-framerate", str(fps), "-t", f"{dur:.3f}", "-i", str(img),
                         "-an", "-r", str(fps), "-vf", vf,
                         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                         str(seg),
@@ -658,21 +921,9 @@ def export_storyboard_mp4(
                     ]
             subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300)
             segment_paths.append(seg)
+            segment_meta.append((seg, clip_start, clip_start + dur, dur))
 
-        _report(42, "Concatenating video segments")
-        concat_file = tmp_dir / "concat.txt"
-        concat_file.write_text(
-            "\n".join(f"file '{str(p).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in segment_paths) + "\n",
-            encoding="utf-8",
-        )
-        base_mp4 = tmp_dir / "base.mp4"
-        subprocess.run(
-            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", str(base_mp4)],
-            check=True, capture_output=True, text=True, timeout=300,
-        )
-
-        _report(55, "Rendering overlays")
-        current_video = base_mp4
+        _report(45, "Rendering overlays")
         overlays = _collect_timed_overlays(
             tmp_dir,
             visual_layers=list(visual_layers or []),
@@ -683,26 +934,126 @@ def export_storyboard_mp4(
             ffmpeg=ffmpeg,
             cancel_event=cancel_event,
         )
-        for batch_idx in range(0, len(overlays), 10):
-            _report(65 + int(20 * (batch_idx / max(1, len(overlays)))), f"Compositing overlays ({batch_idx + 1}/{len(overlays)})")
-            chunk = overlays[batch_idx : batch_idx + 10]
-            nxt_video = tmp_dir / f"ov_step_{batch_idx}.mp4"
-            ov_cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(current_video)]
-            f_parts = []
-            prev_lbl = "[0:v]"
-            for j, ov in enumerate(chunk, start=1):
-                if ov.get("animated"):
-                    ov_cmd += ["-itsoffset", f"{ov['start']:.3f}", "-i", str(ov["path"])]
-                    expr = f"overlay={int(ov['x'])}:{int(ov['y'])}:eof_action=pass:enable='between(t,{ov['start']:.3f},{ov['end']:.3f})'"
-                else:
-                    ov_cmd += ["-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(ov["path"])]
-                    expr = f"overlay={int(ov['x'])}:{int(ov['y'])}:enable='between(t,{ov['start']:.3f},{ov['end']:.3f})'"
-                out_lbl = f"[v{j}]" if j < len(chunk) else "[vout]"
-                f_parts.append(f"{prev_lbl}[{j}:v]{expr}{out_lbl}")
-                prev_lbl = out_lbl
-            ov_cmd += ["-filter_complex", ";".join(f_parts), "-map", "[vout]", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(nxt_video)]
-            subprocess.run(ov_cmd, check=True, capture_output=True, text=True, timeout=300)
-            current_video = nxt_video
+        if overlays:
+            for seg_idx, (seg_path, seg_start, seg_end, seg_dur) in enumerate(segment_meta):
+                seg_ovs = [
+                    ov for ov in overlays
+                    if float(ov["end"]) > seg_start + 1e-4 and float(ov["start"]) < seg_end - 1e-4
+                ]
+                if not seg_ovs:
+                    continue
+                cur_seg = seg_path
+                for b_start in range(0, len(seg_ovs), 16):
+                    _report(
+                        55 + int(28 * ((seg_idx + (b_start / max(1, len(seg_ovs)))) / max(1, len(segment_meta)))),
+                        f"Compositing segment {seg_idx + 1}/{len(segment_meta)}",
+                    )
+                    chunk = seg_ovs[b_start : b_start + 16]
+                    nxt_seg = tmp_dir / f"seg_{seg_idx:03d}_ov_{b_start}.mp4"
+                    ov_cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(cur_seg)]
+                    f_parts = []
+                    prev_lbl = "[0:v]"
+                    for j, ov in enumerate(chunk, start=1):
+                        loc_st = float(ov["start"]) - seg_start
+                        loc_en = float(ov["end"]) - seg_start
+                        vis_st = max(0.0, loc_st)
+                        vis_en = min(seg_dur, loc_en)
+                        if ov.get("animated"):
+                            in_off = max(0.0, float(ov.get("in_offset") or 0.0))
+                            if in_off > 0.001:
+                                ov_cmd += ["-ss", f"{in_off:.3f}"]
+                            ov_cmd += ["-itsoffset", f"{loc_st:.3f}", "-i", str(ov["path"])]
+                            ov_src = f"[{j}:v]"
+                            pre_filters: list[str] = []
+                            if ov.get("scale_w"):
+                                pre_filters.append(f"format=rgba,scale={int(ov['scale_w'])}:{int(ov.get('scale_h') or -2)}")
+                            else:
+                                pre_filters.append("format=rgba")
+                            op = float(ov.get("opacity") if ov.get("opacity") is not None else 1.0)
+                            if op < 0.999:
+                                pre_filters.append(f"colorchannelmixer=aa={op:.3f}")
+                            enter_anim = ov.get("enter_anim") or "none"
+                            exit_anim = ov.get("exit_anim") or "none"
+                            in_s = max(0.05, float(ov.get("in_s") or 0.45))
+                            out_s = max(0.05, float(ov.get("out_s") or 0.35))
+                            if enter_anim != "none" and loc_st >= -in_s + 0.02:
+                                pre_filters.append(f"fade=t=in:st={max(0.0, loc_st):.3f}:d={in_s:.3f}:alpha=1")
+                            if exit_anim != "none" and loc_en <= seg_dur + out_s - 0.02:
+                                pre_filters.append(f"fade=t=out:st={max(0.0, loc_en - out_s):.3f}:d={out_s:.3f}:alpha=1")
+                            if pre_filters:
+                                lbl_in = f"[ovin_{j}]"
+                                f_parts.append(f"[{j}:v]{','.join(pre_filters)}{lbl_in}")
+                                ov_src = lbl_in
+                            expr = f"overlay={int(ov['x'])}:{int(ov['y'])}:format=rgb:eof_action=pass:enable='gte(t,{vis_st:.3f})*lt(t,{vis_en:.3f})'"
+                        else:
+                            # Omit -t on looped PNG inputs and use shortest=1 so FFmpeg framesync never deadlocks on staggered EOF.
+                            ov_cmd += ["-loop", "1", "-framerate", str(fps), "-i", str(ov["path"])]
+                            enter_anim = ov.get("enter_anim") or "none"
+                            exit_anim = ov.get("exit_anim") or "none"
+                            in_s = max(0.05, float(ov.get("in_s") or 0.45))
+                            out_s = max(0.05, float(ov.get("out_s") or 0.35))
+                            sf = float(ov.get("scale_factor") or 1.0)
+                            ov_src = f"[{j}:v]"
+                            pre_filters = []
+                            if enter_anim != "none" and loc_st >= -in_s + 0.02:
+                                pre_filters.append(f"fade=t=in:st={max(0.0, loc_st):.3f}:d={in_s:.3f}:alpha=1")
+                            if exit_anim != "none" and loc_en <= seg_dur + out_s - 0.02:
+                                pre_filters.append(f"fade=t=out:st={max(0.0, loc_en - out_s):.3f}:d={out_s:.3f}:alpha=1")
+                            if pre_filters:
+                                lbl_in = f"[ovin_{j}]"
+                                f_parts.append(f"[{j}:v]format=rgba,{','.join(pre_filters)}{lbl_in}")
+                                ov_src = lbl_in
+                            ox_i = int(ov["x"])
+                            oy_i = int(ov["y"])
+                            in_ease = f"pow(max(0,1-(t-{loc_st:.3f})/{in_s:.3f}),3)"
+                            out_ease = f"pow(max(0,1-({loc_en:.3f}-t)/{out_s:.3f}),3)"
+                            x_terms = [str(ox_i)]
+                            y_terms = [str(oy_i)]
+                            if enter_anim == "slide-left":
+                                x_terms.append(f"-{round(44 * sf)}*{in_ease}")
+                            elif enter_anim == "slide-right":
+                                x_terms.append(f"+{round(44 * sf)}*{in_ease}")
+                            elif enter_anim == "slide-up":
+                                y_terms.append(f"+{round(28 * sf)}*{in_ease}")
+                            elif enter_anim == "slide-down":
+                                y_terms.append(f"-{round(28 * sf)}*{in_ease}")
+                            if exit_anim == "slide-left":
+                                x_terms.append(f"-{round(36 * sf)}*{out_ease}")
+                            elif exit_anim == "slide-right":
+                                x_terms.append(f"+{round(36 * sf)}*{out_ease}")
+                            elif exit_anim == "slide-up":
+                                y_terms.append(f"-{round(22 * sf)}*{out_ease}")
+                            elif exit_anim == "slide-down":
+                                y_terms.append(f"+{round(22 * sf)}*{out_ease}")
+                            x_expr = f"'{''.join(x_terms)}'" if len(x_terms) > 1 else x_terms[0]
+                            y_expr = f"'{''.join(y_terms)}'" if len(y_terms) > 1 else y_terms[0]
+                            expr = f"overlay=x={x_expr}:y={y_expr}:shortest=1:enable='gte(t,{vis_st:.3f})*lt(t,{vis_en:.3f})'"
+                        is_last = j == len(chunk)
+                        out_lbl = f"[v{j}]" if not is_last else "[vout]"
+                        post_fmt = ",format=yuv420p" if is_last and any(o.get("animated") for o in chunk) else ""
+                        f_parts.append(f"{prev_lbl}{ov_src}{expr}{post_fmt}{out_lbl}")
+                        prev_lbl = out_lbl
+                    ov_cmd += [
+                        "-filter_complex", ";".join(f_parts),
+                        "-map", "[vout]", "-r", str(fps),
+                        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                        str(nxt_seg),
+                    ]
+                    subprocess.run(ov_cmd, check=True, capture_output=True, text=True, timeout=300)
+                    cur_seg = nxt_seg
+                segment_paths[seg_idx] = cur_seg
+
+        _report(85, "Concatenating video segments")
+        concat_file = tmp_dir / "concat.txt"
+        concat_file.write_text(
+            "\n".join(f"file '{str(p).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in segment_paths) + "\n",
+            encoding="utf-8",
+        )
+        current_video = tmp_dir / "base.mp4"
+        subprocess.run(
+            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", str(current_video)],
+            check=True, capture_output=True, text=True, timeout=300,
+        )
 
         _report(88, "Mixing audio tracks")
         if resolved_audio is not None:
@@ -713,6 +1064,8 @@ def export_storyboard_mp4(
             apath = _safe_media_path(proj_root, al.get("media_path"))
             if not apath and al.get("path") and Path(str(al["path"])).is_file():
                 apath = Path(str(al["path"]))
+            if not apath and al.get("media_path") and not al.get("muted"):
+                raise ValueError("Missing timeline audio")
             if apath:
                 stem = str(al.get("stem") or al.get("lane") or "").strip().lower()
                 collected_audio.append({
@@ -727,19 +1080,42 @@ def export_storyboard_mp4(
                     "is_music": stem == "music" or "music" in stem,
                 })
 
-        mixed_wav = _build_audio_mix(ffmpeg, tmp_dir=tmp_dir, audio_tracks=collected_audio, total_duration=total_duration)
+        mixed_wav = _build_audio_mix(
+            ffmpeg,
+            tmp_dir=tmp_dir,
+            audio_tracks=collected_audio,
+            total_duration=total_duration,
+            normalize_lufs=bool(normalize_lufs),
+        )
+        captions_vtt_path = out_path.with_suffix(".vtt")
+        captions = write_caption_sidecar(captions_vtt_path, proj_root, visual_layers or [], total_duration)
         _report(95, "Finalizing MP4")
+        video_to_mux = current_video
+        if burn_captions and captions and captions_vtt_path.is_file():
+            burned_vid = tmp_dir / "burned.mp4"
+            vtt_esc = str(captions_vtt_path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+            subprocess.run(
+                [
+                    ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                    "-i", str(current_video),
+                    "-vf", f"subtitles='{vtt_esc}':force_style='FontName=Quicksand,FontSize=20,PrimaryColour=&H00F8FAFC,OutlineColour=&H800D1642,BorderStyle=3,Outline=1,MarginV=28'",
+                    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                    str(burned_vid),
+                ],
+                check=True, capture_output=True, text=True, timeout=300,
+            )
+            video_to_mux = burned_vid
         if mixed_wav is not None:
             final_cmd = [
                 ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(current_video), "-i", str(mixed_wav),
+                "-i", str(video_to_mux), "-i", str(mixed_wav),
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
                 "-movflags", "+faststart", str(out_path),
             ]
         else:
             final_cmd = [
                 ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(current_video), "-c:v", "copy", "-movflags", "+faststart", str(out_path),
+                "-i", str(video_to_mux), "-c:v", "copy", "-movflags", "+faststart", str(out_path),
             ]
         subprocess.run(final_cmd, check=True, capture_output=True, text=True, timeout=300)
 
@@ -747,6 +1123,7 @@ def export_storyboard_mp4(
     return {
         "ok": True,
         "filename": filename,
+        "captions": captions,
         "path": str(out_path),
         "duration_s": round(total_duration, 2),
         "clip_count": len(clips),
@@ -786,6 +1163,8 @@ def start_export_job(
     width: int = 1280,
     height: int = 720,
     fps: int = 24,
+    burn_captions: bool = False,
+    normalize_lufs: bool = False,
 ) -> dict[str, Any]:
     job_id = uuid.uuid4().hex[:12]
     cancel_ev = threading.Event()
@@ -800,6 +1179,11 @@ def start_export_job(
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     with _JOBS_LOCK:
+        if len(_EXPORT_JOBS) > 64:
+            finished_ids = [jid for jid, j in _EXPORT_JOBS.items() if j.get("status") != "running"]
+            for old_id in finished_ids[:32]:
+                _EXPORT_JOBS.pop(old_id, None)
+                _EXPORT_CANCEL.pop(old_id, None)
         _EXPORT_JOBS[job_id] = dict(job)
         _EXPORT_CANCEL[job_id] = cancel_ev
         _persist_job(planning_dir, job)
@@ -826,6 +1210,8 @@ def start_export_job(
                 width=width,
                 height=height,
                 fps=fps,
+                burn_captions=burn_captions,
+                normalize_lufs=normalize_lufs,
                 progress_cb=_on_progress,
                 cancel_event=cancel_ev,
             )
@@ -840,6 +1226,8 @@ def start_export_job(
                     cur["message"] = "Export ready"
                     cur["filename"] = res["filename"]
                     cur["duration_s"] = res.get("duration_s")
+                    if res.get("captions") and workspace_id is not None:
+                        cur["captions_url"] = f"/api/workflows/studio/plan-workspaces/{workspace_id}/exports/{res['captions']}"
                     cur["download_url"] = (
                         f"/api/workflows/studio/plan-workspaces/{workspace_id}/exports/{res['filename']}"
                         if workspace_id is not None else ""

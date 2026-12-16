@@ -104,6 +104,8 @@ def _telegram_summary(report, kind, title=""):
         if re.search(r"\b(?:gmail|mailbox)\b", str(report), re.I) and re.search(
                 r"no .*(?:tool|access)|not (?:available|exposed)|unavailable|could not access|missing", str(report), re.I):
             return named("The work did not get done because mailbox access was unavailable. Please reconnect Gmail before trying again.")
+        if re.search(r"credit_balance_exhausted|insufficient_quota|requires more credits|out of credits|add (?:usage )?credits|\b402\b.*credit", str(report), re.I):
+            return named("The run stopped because the AI provider ran out of credits. Add credits or switch models in Settings -> LLMs before trying again.")
         reasons = [
             s for s in sentences
             if re.search(r"\b(?:failed|couldn't|could not|unable|did not|didn't|not found|stopped|stop|paused|pause|cancelled|canceled|missing|required|blocked|error)\b", s, re.I)

@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 from distr.core.agent.tools.clipboard.clipboard_actions import ClipboardActionTool
 
 
@@ -18,6 +20,71 @@ def test_clipboard_action_set_writes_content():
         result = tool._run(action="set", content="hello world")
 
     set_clipboard.assert_called_once_with("hello world")
+    assert "Clipboard updated" in result
+
+
+def test_clipboard_action_set_accepts_text_payload_when_action_explicit():
+    tool = ClipboardActionTool()
+    payload = "Build a Cut Room self-check loop for timing and narration alignment."
+
+    with patch(
+        "distr.core.agent.tools.clipboard.clipboard_actions.set_clipboard_content",
+        return_value=True,
+    ) as set_clipboard:
+        result = tool._run(
+            action="set",
+            text=payload,
+            last_user_message="Can you put that into a prompt in my clipboard?",
+        )
+
+    set_clipboard.assert_called_once_with(payload)
+    assert "Clipboard updated" in result
+
+
+def test_clipboard_action_set_rejects_bare_user_command_echo():
+    tool = ClipboardActionTool()
+
+    with patch(
+        "distr.core.agent.tools.clipboard.clipboard_actions.set_clipboard_content",
+        return_value=True,
+    ) as set_clipboard:
+        result = tool._run(
+            action="set",
+            text="Can you put that into a prompt in my clipboard?",
+            last_user_message="Can you put that into a prompt in my clipboard?",
+        )
+
+    set_clipboard.assert_not_called()
+    assert result.startswith("Error: No clipboard text provided")
+
+
+def test_clipboard_action_set_accepts_alias_kwargs():
+    tool = ClipboardActionTool()
+
+    with patch(
+        "distr.core.agent.tools.clipboard.clipboard_actions.set_clipboard_content",
+        return_value=True,
+    ) as set_clipboard:
+        result_prompt = tool._run(action="set", prompt="Prompt payload")
+        result_body = tool._run(action="write", body="Body payload")
+
+    assert set_clipboard.call_args_list[0].args == ("Prompt payload",)
+    assert set_clipboard.call_args_list[1].args == ("Body payload",)
+    assert "Clipboard updated" in result_prompt
+    assert "Clipboard updated" in result_body
+
+
+@pytest.mark.asyncio
+async def test_clipboard_action_arun_forwards_content_kwarg():
+    tool = ClipboardActionTool()
+
+    with patch(
+        "distr.core.agent.tools.clipboard.clipboard_actions.set_clipboard_content",
+        return_value=True,
+    ) as set_clipboard:
+        result = await tool._arun(action="set", content="hello async")
+
+    set_clipboard.assert_called_once_with("hello async")
     assert "Clipboard updated" in result
 
 

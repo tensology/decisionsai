@@ -76,6 +76,9 @@ def development_thread_metadata(chat: Chat) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+_NON_OWNERSHIP_DEV_KEYS = frozenset({"steps", "steps_focus", "steps_started_at"})
+
+
 def is_development_thread(db, chat_or_id: Chat | int | None) -> bool:
     """Return authoritative surface ownership for a root or child chat row.
 
@@ -104,7 +107,11 @@ def is_development_thread(db, chat_or_id: Chat | int | None) -> bool:
         DevelopmentWorkItem.chat_id == root_id
     ).first() is not None:
         return True
-    return bool(development_thread_metadata(chat))
+    dev_meta = development_thread_metadata(chat)
+    return any(
+        key not in _NON_OWNERSHIP_DEV_KEYS and val not in (None, "", [], {})
+        for key, val in dev_meta.items()
+    )
 
 
 def resolve_conversational_chat_id(db, *candidates: Any) -> int | None:
@@ -1345,13 +1352,14 @@ _AUTONOMY_ALIASES = {
     "full": "full", "work": "full", "auto": "full", "trusted": "full",
     "read_write": "full", "read-write": "full", "read/write": "full", "readwrite": "full",
     "goal": "goal",
+    "orchestrate": "orchestrate", "orchestrator": "orchestrate",
     "plan": "plan", "planning": "plan",
     "approval": "approval", "approve": "approval", "ask": "approval",
 }
 
 
 def normalize_autonomy_level(value: Any, default: str = "full") -> str | None:
-    """Map UI/API autonomy spellings onto full|goal|plan|approval (None if unknown)."""
+    """Map UI/API autonomy spellings onto full|goal|orchestrate|plan|approval (None if unknown)."""
     clean = str(value if value is not None else "").strip().lower()
     if not clean:
         return default

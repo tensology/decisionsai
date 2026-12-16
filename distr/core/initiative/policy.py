@@ -107,68 +107,8 @@ def _extract_rubric(action) -> RubricScore | None:
     return None
 
 
-def _evaluate_operate(action, boundaries: dict) -> PolicyDecision:
-    action_type = action.action_type
-
-    if action_type == "none":
-        return PolicyDecision.SKIP
-
-    if action_type == "routine_task":
-        if boundaries.get("initiative_allow_routine_tasks", False):
-            return PolicyDecision.EXECUTE
-        return PolicyDecision.SUGGEST_ONLY
-
-    if action_type == "suggestion":
-        return PolicyDecision.EXECUTE
-
-    if action_type in ("board_triage", "message_triage", "email_triage", "jira_intake"):
-        return PolicyDecision.EXECUTE
-
-    if action_type == "ticket_lane_move":
-        if boundaries.get("initiative_allow_ticket_lane_moves", False):
-            return PolicyDecision.EXECUTE
-        return PolicyDecision.DRAFT_AND_ASK
-
-    if action_type == "workflow_start":
-        if (
-            boundaries.get("initiative_allow_routine_tasks", False)
-            and boundaries.get("initiative_allow_workflow_start", False)
-        ):
-            return PolicyDecision.EXECUTE
-        return PolicyDecision.DRAFT_AND_ASK
-
-    if action_type == "development_thread_control":
-        if boundaries.get("initiative_allow_routine_tasks", False):
-            return PolicyDecision.EXECUTE
-        return PolicyDecision.DRAFT_AND_ASK
-
-    if action_type == "project_cli_task":
-        if (
-            boundaries.get("initiative_allow_routine_tasks", False)
-            and boundaries.get("initiative_allow_project_cli", False)
-        ):
-            return PolicyDecision.EXECUTE
-        return PolicyDecision.DRAFT_AND_ASK
-
-    if action_type == "external_comms":
-        if boundaries.get("initiative_ask_external_comms", False):
-            return PolicyDecision.DRAFT_AND_ASK
-        return PolicyDecision.EXECUTE
-
-    if action_type == "file_change":
-        if boundaries.get("initiative_ask_file_changes", False):
-            return PolicyDecision.DRAFT_AND_ASK
-        return PolicyDecision.EXECUTE
-
-    if action_type == "sensitive":
-        if boundaries.get("initiative_ask_sensitive", False):
-            return PolicyDecision.DRAFT_AND_ASK
-        return PolicyDecision.EXECUTE
-
-    return PolicyDecision.SKIP
-
-
-def _evaluate_own(action, boundaries: dict) -> PolicyDecision:
+def _evaluate_active(action, boundaries: dict) -> PolicyDecision:
+    """Evaluate action policy for active postures (operate and own)."""
     action_type = action.action_type
 
     if action_type == "none":
@@ -234,14 +174,19 @@ def evaluate(action, level: str, boundaries: dict, policy_context: dict | None =
     Map (action, level, boundaries) to a PolicyDecision.
 
     action      — object with ``action_type``, optional ``payload``, optional ``rubric``
-    level       — observe | assist | operate | own
+    level       — observe | operate | own
     boundaries  — dict with initiative_allow_* / initiative_ask_* keys
     """
+    if level == "observe":
+        # Quiet: only respond when asked. No policy override or rubric can
+        # promote a proactive proposal into a pending approval or notification.
+        return PolicyDecision.SKIP
+
     action_type = action.action_type
     policy = _read_policy_context(action, boundaries, policy_context)
 
     if action_type == "automation_recommendation":
-        return PolicyDecision.SKIP if level == "observe" else PolicyDecision.DRAFT_AND_ASK
+        return PolicyDecision.DRAFT_AND_ASK
 
     if action_type in policy["always_block_action_types"]:
         return PolicyDecision.SKIP
@@ -266,22 +211,11 @@ def evaluate(action, level: str, boundaries: dict, policy_context: dict | None =
 
     rubric_score = _extract_rubric(action)
 
-    if level == "observe":
-        # Quiet: only respond when asked. No rubric can promote a proactive
-        # proposal into a pending approval or notification.
-        return PolicyDecision.SKIP
-
-    if level == "operate":
-        classic = _evaluate_operate(action, boundaries)
+    if level in ("operate", "own"):
+        classic = _evaluate_active(action, boundaries)
         if rubric_score is None:
             return classic
-        return _more_restrictive(classic, rubric_score.policy_decision("operate"))
-
-    if level == "own":
-        classic = _evaluate_own(action, boundaries)
-        if rubric_score is None:
-            return classic
-        return _more_restrictive(classic, rubric_score.policy_decision("own"))
+        return _more_restrictive(classic, rubric_score.policy_decision(level))
 
     return PolicyDecision.SKIP
 

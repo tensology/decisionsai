@@ -13,6 +13,8 @@ import os
 
 logger = logging.getLogger(__name__)
 
+RECOMMENDED_OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1214"
+
 
 def clear_openrouter_cache():
     """Remove the OpenRouter models cache file so fresh data is fetched on next request."""
@@ -94,9 +96,12 @@ def _parse_openrouter_model(model: dict) -> dict | None:
     output_modalities = architecture.get('output_modalities') or []
 
     # Build display name with additional info
+    is_recommended = model_id == RECOMMENDED_OPENROUTER_MODEL
     display_parts = [name]
     if is_free:
         display_parts.append("(free)")
+    if is_recommended:
+        display_parts.append("(Recommended)")
     if context_length:
         context_k = context_length // 1000
         if context_k >= 1000:
@@ -109,6 +114,7 @@ def _parse_openrouter_model(model: dict) -> dict | None:
     return {
         'id': model_id,
         'name': display_name,
+        'recommended': is_recommended,
         'context_window': int(context_length or 0),
         'is_free': is_free,
         'supports_tools': supports_tools,
@@ -118,30 +124,31 @@ def _parse_openrouter_model(model: dict) -> dict | None:
 
 
 def _sort_openrouter_models(models: list) -> list:
-    """Sort OpenRouter models: free first, then tool-supporting, then by popularity."""
+    """Sort OpenRouter models: recommended first, then free, then tool-supporting, then by popularity."""
     def sort_key(m):
         is_free = m.get('is_free', False)
         supports_tools = m.get('supports_tools', False)
         mid = m['id'].lower()
+        rec_prefix = 0 if mid == RECOMMENDED_OPENROUTER_MODEL else 1
         free_prefix = 0 if is_free else 1
         tools_prefix = 0 if supports_tools else 1
         if 'gpt-4o' in mid:
-            return (free_prefix, tools_prefix, 0, mid)
+            return (rec_prefix, free_prefix, tools_prefix, 0, mid)
         elif 'claude' in mid:
-            return (free_prefix, tools_prefix, 1, mid)
+            return (rec_prefix, free_prefix, tools_prefix, 1, mid)
         elif 'gpt-4' in mid:
-            return (free_prefix, tools_prefix, 2, mid)
+            return (rec_prefix, free_prefix, tools_prefix, 2, mid)
         elif 'gemini' in mid:
-            return (free_prefix, tools_prefix, 3, mid)
+            return (rec_prefix, free_prefix, tools_prefix, 3, mid)
         elif 'llama' in mid:
-            return (free_prefix, tools_prefix, 4, mid)
+            return (rec_prefix, free_prefix, tools_prefix, 4, mid)
         elif 'deepseek' in mid:
-            return (free_prefix, tools_prefix, 5, mid)
+            return (rec_prefix, free_prefix, tools_prefix, 5, mid)
         elif 'mistral' in mid:
-            return (free_prefix, tools_prefix, 6, mid)
+            return (rec_prefix, free_prefix, tools_prefix, 6, mid)
         elif 'qwen' in mid:
-            return (free_prefix, tools_prefix, 7, mid)
-        return (free_prefix, tools_prefix, 8, mid)
+            return (rec_prefix, free_prefix, tools_prefix, 7, mid)
+        return (rec_prefix, free_prefix, tools_prefix, 8, mid)
 
     models.sort(key=sort_key)
     return models

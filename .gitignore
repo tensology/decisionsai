@@ -102,6 +102,7 @@ scripts/*
 !scripts/harness_live_proof.py
 !scripts/benchmark_complex_models.py
 !scripts/benchmark_glimmer_ui.py
+!scripts/bench_speed.py
 !scripts/run_workflow_ticket_loop_e2e.sh
 !scripts/workflow_ticket_loop_e2e.py
 !scripts/deploy_changelog.sh
@@ -138,6 +139,7 @@ db/whatsapp_media/
 # --- Docs (local notes only; tracked canonical docs are allowlisted) ---
 docs/*
 !docs/orchestrator.md
+!docs/cutroom-tutorial-acceptance.md
 !docs/local-harness-preflight.md
 !docs/nous-hermes-agent.md
 !docs/RELEASE_CHECKLIST.md

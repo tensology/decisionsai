@@ -131,6 +131,10 @@ def register_routes(router, templates):
     # OpenAI batch model is selectable; live hands-free always pairs with gpt-live-transcribe.
     # Labels are parsed by resolve_stt_config() (model before '+' inside parentheses).
     _STT_CHOICES = {
+        "parakeet_v3": "Parakeet v3 (Local ONNX)",
+        "whisper_onnx_small": "Whisper Small (Local ONNX)",
+        "canary_180m_flash": "Canary 180M Flash (Local ONNX)",
+        "whisper_onnx_turbo": "Whisper Turbo (Local ONNX)",
         "vosk": "Vosk (Local & Offline)",
         "whisper": "Whisper.cpp (Local & Offline)",
         "assemblyai": "AssemblyAI (universal-3-5-pro)",
@@ -145,7 +149,16 @@ def register_routes(router, templates):
     def _stt_short_from_full(raw: str) -> str:
         raw = (raw or "Whisper.cpp (Local & Offline)").strip()
         stt_map_to_short = {
+            "parakeet v3 (local onnx)": "parakeet_v3",
+            "parakeet:v3": "parakeet_v3",
+            "whisper small (local onnx)": "whisper_onnx_small",
+            "whisper:small": "whisper_onnx_small",
+            "canary 180m flash (local onnx)": "canary_180m_flash",
+            "canary:180m-flash": "canary_180m_flash",
+            "whisper turbo (local onnx)": "whisper_onnx_turbo",
+            "whisper:turbo": "whisper_onnx_turbo",
             "vosk (local & offline)": "vosk",
+            "vosk (offline)": "vosk",
             "whisper.cpp (local & offline)": "whisper",
             "assemblyai (universal-2)": "assemblyai",
             "assemblyai (universal-3-5-pro)": "assemblyai",
@@ -178,6 +191,12 @@ def register_routes(router, templates):
         return "whisper"
 
     def _stt_option_available(settings: dict, stt_id: str) -> tuple[bool, str]:
+        if stt_id in {"parakeet_v3", "whisper_onnx_small", "canary_180m_flash", "whisper_onnx_turbo"}:
+            from distr.core.audio.onnx_local_speech import runtime_available
+
+            if runtime_available():
+                return True, ""
+            return False, "Install onnx-asr==0.13.0 to enable local ONNX speech models."
         if stt_id == "assemblyai":
             if settings.get("assemblyai_enabled") and (settings.get("assemblyai_key") or "").strip():
                 return True, ""
@@ -700,7 +719,32 @@ def register_routes(router, templates):
                 provider_key,
             )
 
-        return JSONResponse({"models": models})
+        payload = {"models": models}
+        if provider_key == "openrouter" and type not in {"image", "video"}:
+            from distr.gui.utils.get_openrouter_models import RECOMMENDED_OPENROUTER_MODEL
+
+            rec_rows = []
+            other_rows = []
+            for m in models:
+                mid = (m.get("id") if isinstance(m, dict) else str(m or "")).strip()
+                if mid == RECOMMENDED_OPENROUTER_MODEL:
+                    if isinstance(m, dict):
+                        m["recommended"] = True
+                        cur_name = str(m.get("name") or mid)
+                        if "(recommended)" not in cur_name.lower():
+                            m["name"] = f"{cur_name} (Recommended)"
+                    rec_rows.append(m)
+                else:
+                    other_rows.append(m)
+            if rec_rows:
+                models = rec_rows + other_rows
+                payload["models"] = models
+            payload["recommended_model"] = {
+                "id": RECOMMENDED_OPENROUTER_MODEL,
+                "provider": "openrouter",
+            }
+
+        return JSONResponse(payload)
 
     @router.get("/llms/model-profile")
     @route_handler("get model profile", fallback={"profile": None})

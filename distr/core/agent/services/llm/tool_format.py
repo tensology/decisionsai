@@ -231,13 +231,13 @@ def get_tool_parameters(tool_name: str) -> dict:
                     "description": "REQUIRED. 'read' speaks the current selection (Accessibility first). 'read_clipboard' speaks the existing clipboard without copying. 'get' loads clipboard into chat context. 'explain'/'elaborate' process the selection. 'set'/'write' write text into the clipboard. When the user asks to read it, just read it — do not ask which format they want.",
                     "enum": ["explain", "elaborate", "get", "set", "write", "read", "read_clipboard"]
                 },
-                "text": {
-                    "type": "string",
-                    "description": "The full user request text (used to extract action if action not provided)"
-                },
                 "content": {
                     "type": "string",
-                    "description": "Text to write into the clipboard when action is 'set' or 'write'."
+                    "description": "REQUIRED when action is 'set' or 'write'. The exact, standalone, ready-to-paste text (prompt, ticket, code, message) to place in the clipboard. Never pass conversational filler or spoken commentary here."
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Optional. Raw user command text only used to infer action when action is omitted. For 'set'/'write', pass the clipboard payload in 'content'."
                 }
             },
             "required": ["action"]

@@ -159,12 +159,19 @@ cd "$PROJECT_ROOT"
     --exclude-module tkinter \
     --exclude-module matplotlib \
     --exclude-module pandas \
+    --exclude-module pytest \
+    --exclude-module hypothesis \
+    --exclude-module playwright \
+    --exclude-module cv2 \
+    --exclude-module PyQt6.QtWebEngineWidgets \
     --icon "$ICON_FILE" \
     --osx-bundle-identifier "$BUNDLE_ID" \
     "$PROJECT_ROOT/bin/start.py"
 
 BUILT_APP="$DIST_DIR/$APP_NAME.app"
 [ -d "$BUILT_APP" ] || { printf 'PyInstaller did not produce %s.\n' "$BUILT_APP" >&2; exit 1; }
+"$PYTHON_BIN" "$SCRIPT_DIR/bundle_hygiene.py" prune "$BUILT_APP"
+"$PYTHON_BIN" "$SCRIPT_DIR/bundle_hygiene.py" leaks "$BUILT_APP" --forbid "$BUILD_DIR"
 PLIST="$BUILT_APP/Contents/Info.plist"
 [ -f "$PLIST" ] || { printf 'Built app has no Info.plist.\n' >&2; exit 1; }
 
@@ -184,9 +191,12 @@ set_plist NSAudioCaptureUsageDescription "Decisions uses the microphone for voic
 set_plist NSScreenCaptureUsageDescription "Decisions captures the screen to see what to click and to move windows."
 
 if [ "$RELEASE" -eq 1 ]; then
-    codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$BUILT_APP"
+    "$PYTHON_BIN" "$SCRIPT_DIR/bundle_hygiene.py" sign "$BUILT_APP" --identity "$IDENTITY" --hardened
+elif [ "${DECISIONSAI_LOCAL_SIGN:-0}" = "1" ] && [ -x "$PROJECT_ROOT/bin/local-identity.sh" ]; then
+    LOCAL_ID="$("$PROJECT_ROOT/bin/local-identity.sh")"
+    "$PYTHON_BIN" "$SCRIPT_DIR/bundle_hygiene.py" sign "$BUILT_APP" --identity "$LOCAL_ID"
 else
-    codesign --force --deep --sign - "$BUILT_APP"
+    "$PYTHON_BIN" "$SCRIPT_DIR/bundle_hygiene.py" sign "$BUILT_APP" --identity -
 fi
 codesign --verify --deep --strict --verbose=2 "$BUILT_APP"
 

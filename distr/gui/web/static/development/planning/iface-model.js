@@ -6,6 +6,7 @@
 // note, or the first `#|` line under that screen. Nothing here invents links or writes content.
 import { connectedSitemap, pageAccessGroup } from './sitemap.js?v=20261028-responsive';
 import { hideJunkPages } from './page-filter.js?v=20261112-skip';
+import { layoutSitemapTree } from './sitemap-tree-layout.js?v=20261213-affine-p2';
 
 export const NODE = { w: 200, h: 168, guideH: 96, partH: 120, quietH: 56, gapX: 64, gapY: 56, laneGap: 88, laneHead: 34, linkGap: 48 };
 export const LANES = [
@@ -582,10 +583,21 @@ function layoutStrip(model) {
 // Lanes stacked top to bottom. A connected chain is its own row, with linkGap of open space between cards.
 // Pages with no flow stay in a wrapped grid. Compact "not found" cards start a new row. `aspect` is canvas
 // width / height so the board fits the viewport about right.
-export function layoutIface(model, { aspect = 1.6, pinned = {}, strip = false } = {}) {
+export function layoutIface(model, { aspect = 1.6, pinned = {}, strip = false, mode = 'auto', collapsed = null, treeDirection = 'right' } = {}) {
     if (strip) return layoutStrip(model);
+    if (mode === 'tree') {
+        for (const n of model.nodes || []) n.pinned = false;
+        return layoutSitemapTree(model, {
+            direction: treeDirection,
+            collapsed: collapsed instanceof Set ? collapsed : new Set(collapsed || []),
+        });
+    }
     const large = model.nodes.length > MAX_RADIAL_PAGES;
-    const hub = large ? null : hubNode(model.nodes, model.edges || []);
+    const hub = mode === 'lanes'
+        ? null
+        : mode === 'radial'
+            ? (hubNode(model.nodes, model.edges || []) || model.nodes[0] || null)
+            : (large ? null : hubNode(model.nodes, model.edges || []));
     if (hub) {
         const radial = layoutRadial(model, hub);
         return applyPinned(model, radial, pinned);

@@ -21,6 +21,69 @@ from distr.core.agent.input_mode import requested_input_mode
 
 logger = logging.getLogger(__name__)
 
+_QUOTED_SPAN_RE = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d|\'[^\'\n]*\'')
+_SINGLE_INTENT_PAIR_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:summarize|summarise|read)\s+and\s+(?:summarize|summarise|read)\b",
+    re.IGNORECASE,
+)
+_LEADING_GO_AND_RE = re.compile(
+    r"^\s*(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:go\s+ahead|go|come)\s+and\s+",
+    re.IGNORECASE,
+)
+_IMPERATIVE_ACTION_VERBS = (
+    r"type|dictate|press|hit|tap|click|double[- ]?click|right[- ]?click|"
+    r"copy|cut|paste|open|launch|close|quit|focus|switch|bring|scroll|move|drag|"
+    r"take\s+a\s+(?:screenshot|picture)|screenshot|run|play|pause|stop|mute|unmute|"
+    r"turn\s+(?:(?:the\s+)?volume\s+)?(?:up|down)|volume|search|google|delete|remove|save|send|create|make|"
+    r"write|draft|put|set|ingest|read|summarize|summarise|reword|rewrite|clear|"
+    r"select\s+all|undo|redo|convert|export|check"
+)
+_CLAUSE_SPLIT_RE = re.compile(
+    r"[.?!;]+\s*"
+    r"|\s*,?\s*\band\s+then\b\s*"
+    r"|\s*,\s*then\s+"
+    r"|\s+\bthen\b\s+"
+    r"|\s*,?\s*\bafter\s+that\b\s*"
+    r"|\s*,?\s*\bafterwards\b\s*"
+    r"|\s*,?\s*\band\s+also\b\s*"
+    r"|\s*,?\s*\bbut\s+also\b\s*"
+    r"|\s*,?\s*\bnext\s*,?\s+"
+    rf"|\s*,?\s*\band\s+(?=(?:please\s+)?(?:{_IMPERATIVE_ACTION_VERBS})\b)",
+    re.IGNORECASE,
+)
+_CONVERSATIONAL_FOLLOWUP_RE = re.compile(
+    r"^(?:let'?s\s+(?:talk|discuss|chat|go\s+through|look)|"
+    r"(?:tell|give|show)\s+me\s+(?:what\s+you\s+think|an?\s+update|your\s+thoughts|what'?s\s+going\s+on)|"
+    r"(?:talk|discuss)\s+about\s+(?:it|that|this)|"
+    r"explain\s+(?:what|how|why))\b",
+    re.IGNORECASE,
+)
+_CLAUSE_ACTION_RE = re.compile(
+    rf"\b(?:{_IMPERATIVE_ACTION_VERBS})\b",
+    re.IGNORECASE,
+)
+
+
+def has_multiple_imperative_actions(text: str) -> bool:
+    """Return True when *text* chains two or more distinct executable actions."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    masked = _QUOTED_SPAN_RE.sub(" __QUOTED__ ", raw)
+    if _SINGLE_INTENT_PAIR_RE.match(masked) and masked.count(",") == 0:
+        return False
+    masked = _LEADING_GO_AND_RE.sub("", masked, count=1)
+    clauses = [c.strip(" ,") for c in _CLAUSE_SPLIT_RE.split(masked) if c and c.strip(" ,")]
+    if len(clauses) < 2:
+        return False
+    action_count = 0
+    for clause in clauses:
+        if _CONVERSATIONAL_FOLLOWUP_RE.match(clause):
+            continue
+        if _CLAUSE_ACTION_RE.search(clause):
+            action_count += 1
+    return action_count >= 2
+
 
 class ActionType(Enum):
     """Types of actions that can be detected."""
@@ -218,7 +281,9 @@ class FastActionDetector:
             (re.compile(r'\bdictate\s+from\s+clipboard\b', re.IGNORECASE),
              ActionType.TYPE_TEXT, "type_text", {"source": "clipboard"}, False, "done"),
             # Quoted text: type/dictate "hello world" or type/dictate 'hello world'
-            (re.compile(r'\b(?:type|dictate)\s+(?:out\s+)?["\u201c](.+?)["\u201d]', re.IGNORECASE),
+            (re.compile(r'^\s*(?:(?:can|could|would)\s+you\s+|please\s+)?(?:type|dictate)\s+(?:out\s+)?["\u201c](.+?)["\u201d]\s*[.!?]*$', re.IGNORECASE),
+             ActionType.TYPE_TEXT, "type_text", {"text": "__MATCH_GROUP_PRESERVE_CASE__"}, False, "done"),
+            (re.compile(r"^\s*(?:(?:can|could|would)\s+you\s+|please\s+)?(?:type|dictate)\s+(?:out\s+)?'([^']+)'\s*[.!?]*$", re.IGNORECASE),
              ActionType.TYPE_TEXT, "type_text", {"text": "__MATCH_GROUP_PRESERVE_CASE__"}, False, "done"),
             # Intent keywords: "type text ...", "type message ...", "dictate text ..."
             (re.compile(r'\btype\s+(?:out\s+)?(?:text|message|words?|letters?)\b', re.IGNORECASE),
@@ -229,12 +294,24 @@ class FastActionDetector:
             (re.compile(r'\btype\s+the\s+word\b', re.IGNORECASE),
              ActionType.TYPE_TEXT, "type_text", {"text": "__ORIGINAL_TEXT__"}, False, "done"),
             # Short direct phrases: "type hello", "type the password"
-            # NEGATIVE LOOKAHEAD: exclude figurative/descriptive uses
+            # NEGATIVE LOOKAHEAD: exclude figurative/descriptive uses and compound tails
             #   "type of" ("type of problem"), "type your" ("type your thoughts")
             #   "dictate the terms", "dictate how", "dictate what"
-            (re.compile(r'\btype\s+(?!of\b|your\b|a\s|an\s|the\s+\w{4,})([\w\s]{1,25})$', re.IGNORECASE),
+            (re.compile(
+                r'^\s*(?:(?:can|could|would)\s+you\s+|please\s+)?type\s+'
+                r'(?!of\b|your\b|a\s|an\s|the\s+\w{4,}|out\s+(?:a|an|the|this|that|it|my)\b)'
+                r'(?!.*?\b(?:and|then)\s+(?:press|hit|tap|click|copy|paste|open|close|focus|switch|type|scroll|run|play|save|send|search)\b)'
+                r'([\w\s]{1,25})$',
+                re.IGNORECASE,
+            ),
              ActionType.TYPE_TEXT, "type_text", {"text": "__MATCH_GROUP_PRESERVE_CASE__"}, False, "done"),
-            (re.compile(r'\bdictate\s+(?!the\s+terms|how\b|what\b|that\b|whether\b)([\w\s]{1,25})$', re.IGNORECASE),
+            (re.compile(
+                r'^\s*(?:(?:can|could|would)\s+you\s+|please\s+)?dictate\s+'
+                r'(?!the\s+terms|how\b|what\b|that\b|whether\b)'
+                r'(?!.*?\b(?:and|then)\s+(?:press|hit|tap|click|copy|paste|open|close|focus|switch|type|scroll|run|play|save|send|search)\b)'
+                r'([\w\s]{1,25})$',
+                re.IGNORECASE,
+            ),
              ActionType.TYPE_TEXT, "type_text", {"text": "__MATCH_GROUP_PRESERVE_CASE__"}, False, "done"),
             
             # === ACTION ACTIONS ===
@@ -1310,6 +1387,86 @@ class FastActionDetector:
 
         return None
 
+    def _detect_type_and_enter_action(self, text: str) -> Optional[DetectedAction]:
+        """Handle atomic 'type/dictate <text|from clipboard|last dictation> and press enter'."""
+        raw = (text or "").strip()
+        if not raw:
+            return None
+        lead = r"^\s*(?:(?:can|could|would)\s+you\s+|please\s+)?"
+        enter_tail = r"(?:,?\s*(?:and\s+(?:then\s+)?|then\s+)(?:(?:press|hit|tap)\s+(?:the\s+)?(?:enter|return)(?:\s+key)?|enter))\s*[.!?]*$"
+
+        if re.match(
+            rf"{lead}(?:type|dictate)(?:\s+out)?\s+from\s+(?:the\s+|my\s+)?clipboard{enter_tail}",
+            raw,
+            re.IGNORECASE,
+        ):
+            return DetectedAction(
+                action_type=ActionType.TYPE_TEXT,
+                tool_name="type_text",
+                tool_args={"source": "clipboard", "press_enter": True},
+                needs_copy_first=False,
+                response_type="done",
+                confidence=0.97,
+                original_text=raw,
+            )
+
+        if re.match(
+            rf"{lead}(?:paste|type|insert)[\s,.:;-]+(?:(?:the|my|at)[\s,.:;-]+)?(?:last|latest|previous|lost)[\s,.:;-]+dictation{enter_tail}",
+            raw,
+            re.IGNORECASE,
+        ):
+            return DetectedAction(
+                action_type=ActionType.TYPE_TEXT,
+                tool_name="type_text",
+                tool_args={"source": "last_dictation", "press_enter": True},
+                needs_copy_first=False,
+                response_type="done",
+                confidence=0.97,
+                original_text=raw,
+            )
+
+        for quote_pat in (
+            rf'{lead}(?:type|dictate)(?:\s+out)?\s+["\u201c]([^"\u201d\n]+)["\u201d]{enter_tail}',
+            rf"{lead}(?:type|dictate)(?:\s+out)?\s+'([^'\n]+)'{enter_tail}",
+        ):
+            match = re.match(quote_pat, raw, re.IGNORECASE)
+            if match and match.group(1).strip():
+                return DetectedAction(
+                    action_type=ActionType.TYPE_TEXT,
+                    tool_name="type_text",
+                    tool_args={"text": match.group(1), "press_enter": True},
+                    needs_copy_first=False,
+                    response_type="done",
+                    confidence=0.97,
+                    original_text=raw,
+                )
+
+        unquoted_match = re.match(
+            rf"{lead}(?:type|dictate)(?:\s+out)?\s+"
+            r"(?!of\b|your\b|a\s|an\s|the\s+\w{4,}|from\s+(?:the\s+|my\s+)?clipboard\b)"
+            rf"(.+?){enter_tail}",
+            raw,
+            re.IGNORECASE,
+        )
+        if unquoted_match:
+            payload = unquoted_match.group(1).strip()
+            if (
+                payload
+                and len(payload) <= 60
+                and not re.search(rf"\b(?:and|then)\s+(?:{_IMPERATIVE_ACTION_VERBS})\b", payload, re.IGNORECASE)
+            ):
+                return DetectedAction(
+                    action_type=ActionType.TYPE_TEXT,
+                    tool_name="type_text",
+                    tool_args={"text": payload, "press_enter": True},
+                    needs_copy_first=False,
+                    response_type="done",
+                    confidence=0.95,
+                    original_text=raw,
+                )
+
+        return None
+
     def detect(self, text: str, has_recent_clipboard_context: bool = False) -> DetectedAction:
         """
         Detect action from user input text.
@@ -1345,6 +1502,22 @@ class FastActionDetector:
         # turns with deterministic auto-execution. Let the LLM understand intent.
         if is_non_imperative_or_meta_utterance(text):
             logger.info("FastActionDetector: Non-imperative/meta utterance, routing to LLM: '%s'", text[:80])
+            return DetectedAction(
+                action_type=ActionType.UNKNOWN,
+                tool_name="",
+                tool_args={},
+                needs_copy_first=False,
+                response_type="llm_response",
+                confidence=0.0,
+                original_text=text,
+            )
+
+        type_and_enter = self._detect_type_and_enter_action(text)
+        if type_and_enter is not None:
+            return type_and_enter
+
+        if has_multiple_imperative_actions(text):
+            logger.info("FastActionDetector: Multi-action request detected, routing to LLM: '%s'", text[:80])
             return DetectedAction(
                 action_type=ActionType.UNKNOWN,
                 tool_name="",

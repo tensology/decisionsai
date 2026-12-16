@@ -1529,12 +1529,16 @@ class TelegramWebSocketManager(
                         self._update_stored_connection_data(chat_id=self.chat_id)
 
             elif msg_type == "remote_control":
-                # Handle in background thread to avoid freezing UI during screenshots/uploads
-                threading.Thread(
-                    target=self._handle_remote_control_command,
-                    args=(data,),
-                    daemon=True,
-                ).start()
+                from distr.core.integrations.telegram.remote_control_commands_mixin import FAST_INPUT_COMMANDS
+                if data.get("command") in FAST_INPUT_COMMANDS and hasattr(self, "_enqueue_fast_input"):
+                    self._enqueue_fast_input(data)
+                else:
+                    # Handle in background thread to avoid freezing UI during screenshots/uploads
+                    threading.Thread(
+                        target=self._handle_remote_control_command,
+                        args=(data,),
+                        daemon=True,
+                    ).start()
 
         except json.JSONDecodeError:
             logger.error("Failed to decode JSON from WebSocket")

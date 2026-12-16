@@ -10,6 +10,7 @@ conversational when we're confident it's pure chat.
 """
 
 import logging
+import re
 from typing import List, Dict
 
 from distr.core.agent.services.llm.text_utils import normalize_text
@@ -116,11 +117,31 @@ def get_clipboard_content_fast():
         return None
 
 
+_CLIPBOARD_READ_OR_TRANSFORM_RE = re.compile(
+    r"\b(?:"
+    r"from\s+(?:my\s+|the\s+)?clipboard"
+    r"|what(?:'s|\s+is)\s+(?:in|on)\s+(?:my\s+|the\s+)?clipboard"
+    r"|(?:read|get|show|check|inspect|see|ingest|in\s+just|rework|reword|summari[sz]e|explain|elaborate)\b.{0,40}\bclipboard"
+    r"|explain\s+this|elaborate\s+this|rework\s+this|reword\s+this|summari[sz]e\s+this|read\s+this"
+    r")\b",
+    re.IGNORECASE,
+)
+_CLIPBOARD_WRITE_ONLY_RE = re.compile(
+    r"\b(?:"
+    r"(?:put|write|set|copy|draft|build|generate|make|save|place)\b.{0,60}\b(?:in|into|onto|to)\s+(?:my\s+|the\s+)?clipboard"
+    r"|(?:set|write)\s+(?:my\s+|the\s+)?clipboard\s+(?:to|as)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 def should_inject_clipboard(text: str) -> bool:
     """Check if clipboard content should be injected into context."""
     if not text:
         return False
     text_normalized = normalize_text(text)
+    if _CLIPBOARD_WRITE_ONLY_RE.search(text_normalized) and not _CLIPBOARD_READ_OR_TRANSFORM_RE.search(text_normalized):
+        return False
     clipboard_keywords = [
         'clipboard', 'what\'s in clipboard', 'what is in clipboard',
         'read clipboard', 'get clipboard', 'show clipboard',

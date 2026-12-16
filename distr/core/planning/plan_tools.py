@@ -225,6 +225,16 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                          "access, links, screenshot). Does not create the ticket; pass the draft to plan_build_tickets to create it.",
                          "parameters": {"type": "object", "properties": {"route": {"type": "string"}, "reason": _REASON},
                                         "required": ["route", "reason"]}},
+    "cutroom_inspect": {"description": "Inspect a Cutroom storyboard timeline (all shots, layers, markers, total duration, and missing media).",
+                        "parameters": {"type": "object", "properties": {"item_id": {"type": "integer"}, "reason": _REASON},
+                                       "required": ["item_id", "reason"]}},
+    "cutroom_edit_ops": {"description": "Preview (dry_run=true) or apply a multi-step Cutroom edit sequence (split_shot, trim_shot, reorder_shots, add_marker, add_layer, update_layer, remove_layer, ripple_voice_slot) atomically to a storyboard.",
+                         "parameters": {"type": "object", "properties": {
+                             "item_id": {"type": "integer"},
+                             "ops": {"type": "array", "items": {"type": "object"}},
+                             "dry_run": {"type": "boolean", "default": True},
+                             "reason": _REASON,
+                         }, "required": ["item_id", "ops", "reason"]}},
 }
 
 
@@ -256,6 +266,79 @@ def plan_page_ticket(route: str, *, project_folder: Optional[str] = None, **_: A
     return _ok("plan_page_ticket", f"Draft ticket for {data['route']}: {data['title']}.", **data)
 
 
+def cutroom_inspect(item_id: int, *, project_folder: Optional[str] = None, **_: Any) -> dict[str, Any]:
+    """Inspect a Cutroom storyboard timeline with full untruncated shots, layers, and markers."""
+    from pathlib import Path
+    from distr.core.planning import service
+    from distr.core.planning.cutroom_ops import inspect_timeline
+
+    try:
+        workspace_id = resolve_workspace(project_folder)
+        item = service.get_item(int(item_id))
+        if not item or int(item.get("workspace_id") or 0) != int(workspace_id):
+            raise LookupError(f"Storyboard item {item_id} not found in workspace #{workspace_id}.")
+        pdir = Path(project_folder) if project_folder else None
+        info = inspect_timeline(str(item.get("content") or ""), project_folder=pdir)
+    except Exception as exc:
+        return _fail("cutroom_inspect", str(exc))
+    return _ok(
+        "cutroom_inspect",
+        f"Storyboard #{item_id}: {info['shot_count']} shots, {info['layer_count']} layers, {info['marker_count']} markers ({info['total_duration_s']}s).",
+        item_id=int(item_id),
+        revision=item.get("revision_count"),
+        **info,
+    )
+
+
+def cutroom_edit_ops(
+    item_id: int,
+    ops: list[dict[str, Any]],
+    *,
+    dry_run: bool = True,
+    reason: str = "",
+    project_folder: Optional[str] = None,
+    **_: Any,
+) -> dict[str, Any]:
+    """Dry-run diff or apply a multi-step Cutroom edit sequence atomically."""
+    from pathlib import Path
+    from distr.core.planning import service
+    from distr.core.planning.cutroom_ops import plan_cutroom_diff
+
+    try:
+        workspace_id = resolve_workspace(project_folder)
+        item = service.get_item(int(item_id))
+        if not item or int(item.get("workspace_id") or 0) != int(workspace_id):
+            raise LookupError(f"Storyboard item {item_id} not found in workspace #{workspace_id}.")
+        pdir = Path(project_folder) if project_folder else None
+        diff = plan_cutroom_diff(str(item.get("content") or ""), list(ops or []), project_dir=pdir)
+        if dry_run:
+            return _ok(
+                "cutroom_edit_ops",
+                f"Dry-run diff ({diff['op_count']} ops): shots {diff['before_shots']}->{diff['after_shots']}, "
+                f"layers {diff['before_layers']}->{diff['after_layers']}, duration {diff['before_duration_s']}s->{diff['after_duration_s']}s.",
+                dry_run=True,
+                **{k: v for k, v in diff.items() if k != "next_content"},
+            )
+        updated = service.update_item(
+            int(item_id),
+            content=diff["next_content"],
+            source="ai",
+            instruction=str(reason or f"Applied {diff['op_count']} Cutroom ops"),
+            expected_revision=item.get("revision_count"),
+            workspace_id=workspace_id,
+        )
+        return _ok(
+            "cutroom_edit_ops",
+            f"Applied {diff['op_count']} Cutroom ops to storyboard #{item_id} (rev {updated.get('revision_count')}).",
+            dry_run=False,
+            item_id=int(item_id),
+            revision=updated.get("revision_count"),
+            **{k: v for k, v in diff.items() if k != "next_content"},
+        )
+    except Exception as exc:
+        return _fail("cutroom_edit_ops", str(exc))
+
+
 DISPATCH = {
     "plan_snapshot": plan_snapshot,
     "plan_scan_project": plan_scan_project,
@@ -265,4 +348,6 @@ DISPATCH = {
     "plan_build_tickets": plan_build_tickets,
     "plan_blueprint": plan_blueprint,
     "plan_page_ticket": plan_page_ticket,
+    "cutroom_inspect": cutroom_inspect,
+    "cutroom_edit_ops": cutroom_edit_ops,
 }

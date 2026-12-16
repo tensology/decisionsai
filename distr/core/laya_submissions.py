@@ -9,7 +9,7 @@ Realtime updates reuse the existing mechanisms:
 * EventBus ``ORCHESTRATION_EVENT`` (streamed to the UI by ``GET /api/events/stream``)
 * the per-chat websocket (``/api/ws``) via ``publish_chat_event_threadsafe``
 
-State is kept in an in-memory registry (bounded); there is no submissions table.
+State is kept in an in-memory cache backed by the durable ``laya_submissions`` SQLite table.
 """
 
 from __future__ import annotations
@@ -408,44 +408,211 @@ def _watch(sub: Submission, session_factory: Callable[[], Any], baseline: int, t
             logger.debug("Laya submission watch error: %s", exc)
             continue
         if response is not None:
-            _update(sub, status="done", result=response[:4000])
+            _update(sub, session_factory=session_factory, status="done", result=response[:4000])
             emit(sub, EVENT_DONE, {"result_preview": response[:500]})
             return
-    _update(sub, status="failed", error="timed out waiting for agent response")
+    _update(sub, session_factory=session_factory, status="failed", error="timed out waiting for agent response")
     emit(sub, EVENT_FAILED, {"error": sub.error})
 
 
-def _update(sub: Submission, **changes: Any) -> None:
+def _resolve_session_factory(session_factory: Callable[[], Any] | None = None) -> Callable[[], Any]:
+    if session_factory is not None:
+        return session_factory
+    from distr.core.db import get_session
+
+    return get_session
+
+
+def _ensure_submissions_table(session: Any) -> None:
+    conn = session.connection()
+    conn.exec_driver_sql(
+        """
+        CREATE TABLE IF NOT EXISTS laya_submissions (
+            id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            source TEXT,
+            text TEXT,
+            project_id INTEGER,
+            project_name TEXT,
+            thread_id INTEGER,
+            thread_created INTEGER,
+            reason TEXT,
+            confidence REAL,
+            error TEXT,
+            result TEXT,
+            hints_json TEXT,
+            laya_json TEXT,
+            progress_json TEXT,
+            created_at TEXT,
+            updated_at TEXT
+        )
+        """
+    )
+
+
+def _persist_submission(sub: Submission, session_factory: Callable[[], Any] | None = None) -> None:
+    try:
+        factory = _resolve_session_factory(session_factory)
+        with factory() as session:
+            _ensure_submissions_table(session)
+            session.connection().exec_driver_sql(
+                """
+                INSERT OR REPLACE INTO laya_submissions (
+                    id, status, source, text, project_id, project_name,
+                    thread_id, thread_created, reason, confidence, error, result,
+                    hints_json, laya_json, progress_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sub.id,
+                    sub.status,
+                    sub.source,
+                    sub.text,
+                    sub.project_id,
+                    sub.project_name,
+                    sub.thread_id,
+                    1 if sub.thread_created else 0,
+                    sub.reason,
+                    float(sub.confidence or 0.0),
+                    sub.error,
+                    sub.result,
+                    json.dumps(sub.hints or {}, ensure_ascii=False, default=str),
+                    json.dumps(sub.laya or {}, ensure_ascii=False, default=str),
+                    json.dumps(sub.progress or [], ensure_ascii=False, default=str),
+                    sub.created_at,
+                    sub.updated_at,
+                ),
+            )
+            session.commit()
+    except Exception as exc:
+        logger.debug("Laya submission persist skipped: %s", exc)
+
+
+def _submission_from_row(row: Any) -> Submission:
+    def _load_json(raw: Any, default: Any) -> Any:
+        try:
+            parsed = json.loads(raw) if raw else default
+            return parsed if isinstance(parsed, type(default)) else default
+        except Exception:
+            return default
+
+    return Submission(
+        id=str(row[0]),
+        status=str(row[1] or "accepted"),
+        source=str(row[2] or ""),
+        text=str(row[3] or ""),
+        project_id=row[4],
+        project_name=str(row[5] or ""),
+        thread_id=row[6],
+        thread_created=bool(row[7]),
+        reason=str(row[8] or ""),
+        confidence=float(row[9] or 0.0),
+        error=str(row[10] or ""),
+        result=str(row[11] or ""),
+        hints=_load_json(row[12], {}),
+        laya=_load_json(row[13], {}),
+        progress=_load_json(row[14], []),
+        created_at=str(row[15] or ""),
+        updated_at=str(row[16] or ""),
+    )
+
+
+def _load_submission_from_db(
+    submission_id: str, session_factory: Callable[[], Any] | None = None
+) -> Submission | None:
+    try:
+        factory = _resolve_session_factory(session_factory)
+        with factory() as session:
+            _ensure_submissions_table(session)
+            row = session.connection().exec_driver_sql(
+                """
+                SELECT id, status, source, text, project_id, project_name,
+                       thread_id, thread_created, reason, confidence, error, result,
+                       hints_json, laya_json, progress_json, created_at, updated_at
+                FROM laya_submissions WHERE id = ?
+                """,
+                (str(submission_id),),
+            ).fetchone()
+            return _submission_from_row(row) if row is not None else None
+    except Exception as exc:
+        logger.debug("Laya submission DB lookup skipped: %s", exc)
+        return None
+
+
+def list_submissions(
+    limit: int = 50, session_factory: Callable[[], Any] | None = None
+) -> list[Submission]:
+    try:
+        factory = _resolve_session_factory(session_factory)
+        with factory() as session:
+            _ensure_submissions_table(session)
+            rows = session.connection().exec_driver_sql(
+                """
+                SELECT id, status, source, text, project_id, project_name,
+                       thread_id, thread_created, reason, confidence, error, result,
+                       hints_json, laya_json, progress_json, created_at, updated_at
+                FROM laya_submissions
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (max(1, int(limit)),),
+            ).fetchall()
+            if rows:
+                return [_submission_from_row(row) for row in rows]
+    except Exception as exc:
+        logger.debug("Laya submissions list DB lookup skipped: %s", exc)
+    with _lock:
+        return list(reversed(list(_registry.values())))[: max(1, int(limit))]
+
+
+def _update(sub: Submission, session_factory: Callable[[], Any] | None = None, **changes: Any) -> None:
     with _lock:
         for k, v in changes.items():
             setattr(sub, k, v)
         sub.updated_at = _now()
+    _persist_submission(sub, session_factory=session_factory)
 
 
-def report_progress(submission_id: str, message: str, **extra: Any) -> bool:
+def report_progress(
+    submission_id: str,
+    message: str,
+    session_factory: Callable[[], Any] | None = None,
+    **extra: Any,
+) -> bool:
     """Record a progress note and emit ``laya.submission.progress``."""
-    sub = get_submission(submission_id)
+    sub = get_submission(submission_id, session_factory=session_factory)
     if sub is None:
         return False
     entry = {"message": str(message)[:500], "at": _now(), **extra}
     with _lock:
         sub.progress.append(entry)
         del sub.progress[:-50]
+    _persist_submission(sub, session_factory=session_factory)
     emit(sub, EVENT_PROGRESS, {"message": entry["message"], **extra})
     return True
 
 
-def _store(sub: Submission) -> None:
+def _store(sub: Submission, session_factory: Callable[[], Any] | None = None) -> None:
     with _lock:
         _registry[sub.id] = sub
         if len(_registry) > MAX_REGISTRY:
             for key in list(_registry)[: len(_registry) - MAX_REGISTRY]:
                 _registry.pop(key, None)
+    _persist_submission(sub, session_factory=session_factory)
 
 
-def get_submission(submission_id: str) -> Submission | None:
+def get_submission(
+    submission_id: str, session_factory: Callable[[], Any] | None = None
+) -> Submission | None:
     with _lock:
-        return _registry.get(submission_id)
+        cached = _registry.get(submission_id)
+    if cached is not None:
+        return cached
+    loaded = _load_submission_from_db(submission_id, session_factory=session_factory)
+    if loaded is not None:
+        with _lock:
+            _registry[loaded.id] = loaded
+    return loaded
 
 
 def submit(
@@ -475,7 +642,7 @@ def submit(
         id=uuid.uuid4().hex, text=text, source=str(source or "")[:80], created_at=now, updated_at=now,
         hints={k: v for k, v in {"project": project, "thread_id": thread_id, "new_thread": new_thread or None}.items() if v not in (None, "")},
     )
-    _store(sub)
+    _store(sub, session_factory=session_factory)
     emit(sub, EVENT_ACCEPTED, {"source": sub.source})
     try:
         with session_factory() as session:
@@ -487,17 +654,18 @@ def submit(
             baseline = _latest_row_id(session, tid)
             thread_title = _thread_title(session, tid)
         _update(
-            sub, status="routed", project_id=route.project_id, project_name=route.project_name,
+            sub, session_factory=session_factory,
+            status="routed", project_id=route.project_id, project_name=route.project_name,
             thread_id=tid, thread_created=created, reason=f"{route.reason} | thread: {thread_reason}",
             confidence=route.confidence, laya=route.laya,
         )
         emit(sub, EVENT_ROUTED, {"thread_created": created, "thread_title": thread_title, "scores": route.scores})
         (dispatch or _default_dispatch)(sub)
-        _update(sub, status="dispatched")
-        report_progress(sub.id, "dispatched to agent turn runtime")
+        _update(sub, session_factory=session_factory, status="dispatched")
+        report_progress(sub.id, "dispatched to agent turn runtime", session_factory=session_factory)
     except Exception as exc:
         logger.warning("Laya submission %s failed: %s", sub.id, exc)
-        _update(sub, status="failed", error=str(exc)[:500])
+        _update(sub, session_factory=session_factory, status="failed", error=str(exc)[:500])
         emit(sub, EVENT_FAILED, {"error": sub.error})
         return sub
     if watch:

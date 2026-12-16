@@ -29,12 +29,21 @@ class InstallProfile:
                 result[f"{prefix}_provider"] = self.chat_provider
                 result[f"{prefix}_model"] = self.chat_model
         if self.stt_provider:
-            transcription = {
+            transcription_labels = {
                 "whisper": "Whisper.cpp (Local & Offline)",
                 "vosk": "Vosk (Offline)",
+                "parakeet": "Parakeet v3 (Local ONNX)",
+                "parakeet:v3": "Parakeet v3 (Local ONNX)",
+                "canary": "Canary 180M Flash (Local ONNX)",
+                "canary:180m-flash": "Canary 180M Flash (Local ONNX)",
+                "whisper_onnx_small": "Whisper Small (Local ONNX)",
+                "whisper:small": "Whisper Small (Local ONNX)",
+                "whisper_onnx_turbo": "Whisper Turbo (Local ONNX)",
+                "whisper:turbo": "Whisper Turbo (Local ONNX)",
                 "assemblyai": f"AssemblyAI ({self.stt_model})",
                 "openai": f"OpenAI ({self.stt_model})",
-            }[self.stt_provider]
+            }
+            transcription = transcription_labels[self.stt_provider]
             result.update(transcription_model=transcription, input_speech=transcription)
         else:
             result.update(transcription_model="Disabled", input_speech="Disabled")

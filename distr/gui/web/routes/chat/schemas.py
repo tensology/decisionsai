@@ -69,6 +69,8 @@ class CreateChatRequest(ChatRequestModel):
 class UpdateChatRequest(ChatRequestModel):
     """Request to update chat. All fields optional; only provided fields are updated."""
 
+    name: Optional[str] = Field(default=None, max_length=80)
+    role: Optional[str] = Field(default=None, max_length=4000)
     skin_name: Optional[str] = None
     oracle_background: Optional[str] = Field(default=None, min_length=1, max_length=255)
     title: Optional[str] = None

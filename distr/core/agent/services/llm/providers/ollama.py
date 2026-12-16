@@ -317,6 +317,7 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
         )
 
         self._cancelled = False
+        self._last_turn_failed = False
         await asyncio.sleep(0.05)
         self._activate_requested_chat_for_turn(requested_chat_id)
         if speaker_enabled is not None:

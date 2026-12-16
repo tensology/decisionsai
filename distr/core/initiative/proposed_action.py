@@ -69,8 +69,10 @@ def deserialize(data: dict) -> ProposedAction:
     )
 
 
-def parse_llm_response(raw: str) -> ProposedAction:
+def parse_llm_response(raw: str | None) -> ProposedAction:
     """Parse a JSON action proposal from the LLM response."""
+    if not isinstance(raw, str) or not raw.strip():
+        return ProposedAction(action_type="none")
     text = raw.strip()
     if text.startswith("```json"):
         text = text[len("```json") :]
@@ -84,6 +86,9 @@ def parse_llm_response(raw: str) -> ProposedAction:
         data = json.loads(text)
     except (json.JSONDecodeError, ValueError):
         logger.warning("parse_llm_response: failed to parse JSON from LLM response")
+        return ProposedAction(action_type="none")
+    if not isinstance(data, dict):
+        logger.warning("parse_llm_response: expected JSON object, got %s", type(data).__name__)
         return ProposedAction(action_type="none")
 
     action_type = data.get("action_type", "none")

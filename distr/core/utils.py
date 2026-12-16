@@ -199,6 +199,64 @@ def _secret_is_unreadable(raw: Any) -> bool:
 _MASK_PLACEHOLDER_RE = re.compile(r"(\*{4,}|•{4,})")
 
 
+def _parse_connected_accounts_list(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            return []
+    if isinstance(raw, dict):
+        return [raw]
+    if isinstance(raw, list):
+        return [item for item in raw if isinstance(item, dict)]
+    return []
+
+
+def _match_connected_account(incoming: dict[str, Any], old_accounts: list[dict[str, Any]]) -> dict[str, Any] | None:
+    provider = str(incoming.get("provider") or "").strip().lower()
+    if not provider:
+        return None
+    for id_field in ("name", "email", "jid", "user_id"):
+        ident = str(incoming.get(id_field) or "").strip()
+        if not ident:
+            continue
+        for old in old_accounts:
+            if str(old.get("provider") or "").strip().lower() == provider and str(old.get(id_field) or "").strip() == ident:
+                return old
+    same_provider = [old for old in old_accounts if str(old.get("provider") or "").strip().lower() == provider]
+    if len(same_provider) == 1:
+        return same_provider[0]
+    return None
+
+
+def _preserve_connected_account_secrets(old_raw: Any, incoming_accounts: Any) -> Any:
+    """Keep unreadable or masked secret tokens inside connected_accounts intact across load->save."""
+    if not isinstance(incoming_accounts, list):
+        return incoming_accounts
+    old_accounts = _parse_connected_accounts_list(old_raw)
+    if not old_accounts:
+        return incoming_accounts
+    out: list[Any] = []
+    for account in incoming_accounts:
+        if not isinstance(account, dict):
+            out.append(account)
+            continue
+        cloned = dict(account)
+        old_account = _match_connected_account(cloned, old_accounts)
+        if old_account is not None:
+            for field in CONNECTED_ACCOUNT_SECRET_FIELDS:
+                new_val = cloned.get(field)
+                old_val = old_account.get(field)
+                if not isinstance(old_val, str) or not old_val:
+                    continue
+                if _looks_masked(new_val):
+                    cloned[field] = old_val
+                elif (new_val is None or (isinstance(new_val, str) and not new_val.strip())) and _secret_is_unreadable(old_val):
+                    cloned[field] = old_val
+        out.append(cloned)
+    return out
+
+
 def _looks_masked(value: Any) -> bool:
     """A redacted UI placeholder (mask_secret output, '••••' hints) — never a real secret to store."""
     return isinstance(value, str) and bool(_MASK_PLACEHOLDER_RE.search(value))
@@ -210,7 +268,9 @@ def save_settings_to_db(settings_dict: Dict[str, Any]) -> None:
     for field in SECRET_SETTINGS_FIELDS:
         if field in normalized_settings and isinstance(normalized_settings[field], str):
             normalized_settings[field] = _encrypt_secret(normalized_settings[field])
-    if 'connected_accounts' in normalized_settings:
+    raw_connected_accounts = normalized_settings.get('connected_accounts')
+    defer_connected_accounts_list = 'connected_accounts' in normalized_settings and isinstance(raw_connected_accounts, list)
+    if 'connected_accounts' in normalized_settings and not defer_connected_accounts_list:
         normalized_settings['connected_accounts'] = _encrypt_connected_accounts(normalized_settings['connected_accounts'])
 
     with Session() as session:
@@ -222,7 +282,7 @@ def save_settings_to_db(settings_dict: Dict[str, Any]) -> None:
         # Convert lists to JSON strings before saving
         if 'indexed_folders' in normalized_settings:
             normalized_settings['indexed_folders'] = json.dumps(normalized_settings['indexed_folders'])
-        if 'connected_accounts' in normalized_settings:
+        if 'connected_accounts' in normalized_settings and not defer_connected_accounts_list and not isinstance(normalized_settings['connected_accounts'], str):
             normalized_settings['connected_accounts'] = json.dumps(normalized_settings['connected_accounts'])
         for json_list_field in (
             'monk_sites',
@@ -237,6 +297,9 @@ def save_settings_to_db(settings_dict: Dict[str, Any]) -> None:
         for key, value in normalized_settings.items():
             if hasattr(settings, key):
                 old_value = getattr(settings, key)
+                if key == 'connected_accounts' and defer_connected_accounts_list:
+                    preserved = _preserve_connected_account_secrets(old_value, raw_connected_accounts)
+                    value = json.dumps(_encrypt_connected_accounts(preserved))
                 if key in SECRET_SETTINGS_FIELDS:
                     # Never replace a stored secret with a mask placeholder, and never blank a value we simply
                     # could not decrypt (MAC mismatch makes load return "", and every load->save would wipe it).

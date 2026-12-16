@@ -173,6 +173,78 @@ def test_project_tool_executor_exposes_and_runs_update_steps(tmp_path: Path):
 def test_loop_guard_ignores_step_tools_and_guidance_requires_chunking():
     for name in ("update_steps", "update_plan", "TodoWrite", "todo_write", "write_todos"):
         assert is_harness_read(name) is None
+
+
+def test_save_thread_steps_on_oracle_chat_does_not_reclassify_as_development(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from distr.core.db import Base, Chat
+    from distr.core.turn_runtime.thread_steps import load_thread_steps_state
+    from distr.core.workflow.development_threads import is_development_thread
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'oracle_steps.db'}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+
+    with Session() as db:
+        chat = Chat(title="Oracle chat", params="{}")
+        db.add(chat)
+        db.commit()
+        chat_id = chat.id
+
+    with patch("distr.core.db.get_session", side_effect=lambda: Session()):
+        saved = save_thread_steps(
+            chat_id,
+            [{"title": "Shape ticket", "status": "in_progress"}],
+            focus="Shaping",
+            broadcast=False,
+        )
+        assert len(saved) == 1
+        with Session() as db:
+            chat_row = db.get(Chat, chat_id)
+            assert is_development_thread(db, chat_id) is False
+            stored_params = json.loads(chat_row.params or "{}")
+            assert "development" not in stored_params
+            assert "thread_steps" in stored_params
+        state = load_thread_steps_state(chat_id)
+        assert state["steps"] == saved
+        assert state["focus"] == "Shaping"
+        assert state["started_at"] is not None
+
+
+def test_is_development_thread_ignores_step_only_legacy_development_metadata(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from distr.core.db import Base, Chat
+    from distr.core.workflow.development_threads import is_development_thread
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy_steps.db'}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+
+    with Session() as db:
+        poisoned_chat = Chat(
+            title="Poisoned Oracle chat",
+            params=json.dumps(
+                {
+                    "development": {
+                        "steps": [{"id": "step-1", "title": "Shape ticket", "status": "in_progress"}],
+                        "steps_focus": "Shaping",
+                    }
+                }
+            ),
+        )
+        real_dev_chat = Chat(
+            title="Real Dev thread",
+            params=json.dumps({"development": {"project_id": 1}}),
+        )
+        db.add_all([poisoned_chat, real_dev_chat])
+        db.commit()
+
+        assert is_development_thread(db, poisoned_chat) is False
+        assert is_development_thread(db, real_dev_chat) is True
     assert "update_steps" in DEVELOPMENT_RESPONSE_GUIDANCE
     assert "in_progress" in DEVELOPMENT_RESPONSE_GUIDANCE
     assert "3 to 8 short imperative steps" in DEVELOPMENT_RESPONSE_GUIDANCE

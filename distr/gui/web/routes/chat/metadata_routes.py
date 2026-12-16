@@ -139,10 +139,11 @@ def register_metadata_routes(router: APIRouter) -> None:
 
                 settings = load_settings_from_db()
                 result = []
-                from distr.core.agent_groups import group_chat_ids, orchestrator_id, ordered_agents, primary_agent_id
+                from distr.core.agent_groups import agent_payload, group_chat_ids, orchestrator_id, ordered_agents, primary_agent_id
 
                 group_ids = group_chat_ids(session)
-                agent_rank = {agent.id: index for index, agent in enumerate(ordered_agents(session))}
+                ordered = ordered_agents(session)
+                agent_rank = {agent.id: index for index, agent in enumerate(ordered)}
                 primary_id, orch_id = primary_agent_id(session), orchestrator_id(session)
                 for chat in chats:
                     if is_plan_chat(chat) or chat.id in group_ids:
@@ -182,6 +183,7 @@ def register_metadata_routes(router: APIRouter) -> None:
                             "development_board_ticket_title": development.get("board_ticket_title"),
                             "development_board_ticket_lane": development.get("board_ticket_lane"),
                             "development_execution": development.get("execution") or {},
+                            "development_subagents": development.get("subagents") or [],
                             **({"telegram_proposal_update_status": public_proposal_update_status(_safe_json_obj(chat.params))}
                                if owned_by_development else {}),
                             "ready_acknowledged_at": (
@@ -220,9 +222,14 @@ def register_metadata_routes(router: APIRouter) -> None:
                         agent_current_chat_id = int(agent_current_chat_id)
                     except (TypeError, ValueError):
                         agent_current_chat_id = None
+                agents_list = [
+                    agent_payload(a, primary_id=primary_id, orch_id=orch_id, order=agent_rank.get(a.id))
+                    for a in ordered
+                ]
                 return JSONResponse(
                     {
                         "chats": result,
+                        "agents": agents_list,
                         "last_chat_id": last_chat_id,
                         "agent_current_chat_id": agent_current_chat_id,
                     }

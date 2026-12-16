@@ -148,7 +148,7 @@ DEFAULT_MODELS = {
     "ollama": _ollama_rec["conversational"],
     "openai": "gpt-6.2-sol",
     "anthropic": "claude-sonnet-5-5",
-    "openrouter": "openai/gpt-6.2-sol",
+    "openrouter": "deepseek/deepseek-v4.1-flash-1214",
     "groq": "qwen/qwen3.8-27b",
     "kilocode": "anthropic/claude-sonnet-5.5",
     "gemini": "gemini-3.8-flash",
@@ -262,7 +262,13 @@ VALID_OPENAI_TRANSCRIPTION_MODELS = [
     "whisper-1",
 ]
 DEFAULT_ASSEMBLYAI_MODEL = "assemblyai-stt-3.7"
-VALID_ASSEMBLYAI_MODELS = ["universal-3-5-pro", "universal-2", "nano", "best"]
+VALID_ASSEMBLYAI_MODELS = [
+    "assemblyai-stt-3.7",
+    "assemblyai-stt-3.7-realtime-agent",
+    "assemblyai-stt-3.7-realtime",
+    "universal-3-5-pro",
+    "universal-2",
+]
 DEFAULT_VOSK_MODEL_DIR = "vosk-model-en-us-0.22"
 
 # --- Misc ---

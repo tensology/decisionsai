@@ -202,7 +202,7 @@ export function createThreadStickyInfo({ context, actions, el }) {
         }
     }
 
-    async function spawnSubagent(role, task) {
+    async function spawnSubagent(role, task, { complexity = 'auto', read_only = false } = {}) {
         const chatId = Number(context.currentChat?.id || 0);
         if (!chatId || !role.trim()) return;
         state.spawningSubagent = true;
@@ -210,7 +210,7 @@ export function createThreadStickyInfo({ context, actions, el }) {
         try {
             const resp = await actions.api(`/workflows/studio/tasks/${chatId}/subagents`, {
                 method: 'POST',
-                body: JSON.stringify({ role: role.trim(), task: task.trim() }),
+                body: { role: role.trim(), task: task.trim(), complexity, read_only: Boolean(read_only) },
             });
             if (resp && Array.isArray(resp.subagents)) {
                 state.subagents = resp.subagents;
@@ -227,7 +227,7 @@ export function createThreadStickyInfo({ context, actions, el }) {
         if (!chatId || !subagentId) return;
         const resp = await actions.api(
             `/workflows/studio/tasks/${chatId}/subagents/${encodeURIComponent(subagentId)}`,
-            { method: 'PATCH', body: JSON.stringify({ status: 'stopped' }) }
+            { method: 'PATCH', body: { status: 'stopped' } }
         ).catch(() => null);
         if (resp && Array.isArray(resp.subagents)) {
             state.subagents = resp.subagents;
@@ -326,6 +326,15 @@ export function createThreadStickyInfo({ context, actions, el }) {
             ? `<form class="overview-spawn-form" data-overview-spawn-form>
                 <input type="text" name="role" placeholder="Role (e.g. Codebase Researcher)" required maxlength="120" />
                 <input type="text" name="task" placeholder="Task description" maxlength="500" />
+                <div class="overview-spawn-controls">
+                    <select name="complexity" aria-label="Complexity tier">
+                        <option value="auto">Tier: Auto</option>
+                        <option value="low">Tier: Low</option>
+                        <option value="medium">Tier: Medium</option>
+                        <option value="high">Tier: High</option>
+                    </select>
+                    <label class="overview-spawn-ro"><input type="checkbox" name="read_only" /><span>Read-only</span></label>
+                </div>
                 <button type="submit" class="overview-submit-btn" ${state.spawningSubagent ? 'disabled' : ''}>${state.spawningSubagent ? 'Spawning...' : 'Spawn'}</button>
             </form>`
             : '';
@@ -334,9 +343,16 @@ export function createThreadStickyInfo({ context, actions, el }) {
             .map((sub) => {
                 const st = String(sub.status || 'idle').toLowerCase();
                 const isRunning = ['running', 'queued', 'waiting'].includes(st);
+                const metaParts = [
+                    sub.complexity ? String(sub.complexity).toUpperCase() : '',
+                    sub.model_name || '',
+                    sub.workspace_mode === 'worktree' ? 'worktree' : '',
+                    sub.read_only ? 'read-only' : '',
+                ].filter(Boolean);
+                const summaryText = sub.error ? String(sub.error) : String(sub.summary || '');
                 return `<div class="overview-detail-row">
                     <span class="sticky-dot status-${esc(st)}"></span>
-                    <span class="overview-row-text"><strong>${esc(sub.role || sub.name || 'Subagent')}</strong>${sub.task ? `<span>${esc(sub.task)}</span>` : ''}</span>
+                    <span class="overview-row-text"><strong>${esc(sub.role || sub.name || 'Subagent')}</strong>${metaParts.length ? `<code class="overview-sub-meta">${esc(metaParts.join(' · '))}</code>` : ''}${sub.task ? `<span>${esc(sub.task)}</span>` : ''}${summaryText ? `<span class="overview-sub-summary">${esc(summaryText.slice(0, 180))}</span>` : ''}</span>
                     <span class="overview-row-actions">
                         ${isRunning ? `<button type="button" class="overview-link-btn" data-overview-stop-subagent="${esc(sub.id)}">Stop</button>` : ''}
                         <button type="button" class="overview-link-btn danger" data-overview-remove-subagent="${esc(sub.id)}" title="Remove">×</button>
@@ -599,7 +615,10 @@ export function createThreadStickyInfo({ context, actions, el }) {
         host.querySelector('[data-overview-spawn-form]')?.addEventListener('submit', (event) => {
             event.preventDefault();
             const fd = new FormData(event.currentTarget);
-            spawnSubagent(String(fd.get('role') || ''), String(fd.get('task') || ''));
+            spawnSubagent(String(fd.get('role') || ''), String(fd.get('task') || ''), {
+                complexity: String(fd.get('complexity') || 'auto'),
+                read_only: fd.get('read_only') !== null,
+            });
         });
         host.querySelectorAll('[data-overview-stop-subagent]').forEach((btn) => {
             btn.addEventListener('click', () => stopSubagent(btn.dataset.overviewStopSubagent));
@@ -633,10 +652,26 @@ export function createThreadStickyInfo({ context, actions, el }) {
         });
     }
 
+    function syncSubagent(kind, subagent) {
+        if (!subagent || !subagent.id) return;
+        const list = [...threadSubagents()];
+        if (kind === 'deleted') {
+            state.subagents = list.filter((item) => String(item.id) !== String(subagent.id));
+        } else {
+            const idx = list.findIndex((item) => String(item.id) === String(subagent.id));
+            if (idx >= 0) list[idx] = { ...list[idx], ...subagent };
+            else list.unshift(subagent);
+            state.subagents = list;
+        }
+        if (context.currentChat) context.currentChat.development_subagents = state.subagents;
+        render();
+    }
+
     return {
         render,
         resetForThread,
         loadTerminals,
         loadSubagents,
+        syncSubagent,
     };
 }

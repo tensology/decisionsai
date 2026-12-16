@@ -76,7 +76,7 @@ class OpenAIRealtimeS2SBridge(FrameProcessor):
         model: str = "gpt-realtime-2.1",
         voice: str = "marin",
         instructions: str = "",
-        transcription_model: str = "gpt-4o-mini-transcribe",
+        transcription_model: str = "gpt-live-transcribe",
         enabled: bool = False,
         event_queue=None,
         chat_manager=None,
@@ -96,6 +96,8 @@ class OpenAIRealtimeS2SBridge(FrameProcessor):
             "You are a helpful voice assistant. Speak clearly and briefly."
         )
         supported_transcription_models = {
+            "gpt-live-transcribe",
+            "gpt-transcribe",
             "gpt-4o-mini-transcribe",
             "gpt-4o-transcribe",
             "whisper-1",
@@ -104,7 +106,7 @@ class OpenAIRealtimeS2SBridge(FrameProcessor):
         self.transcription_model = (
             requested_transcription_model
             if requested_transcription_model in supported_transcription_models
-            else "gpt-4o-mini-transcribe"
+            else "gpt-live-transcribe"
         )
         self.event_queue = event_queue
         self.chat_manager = chat_manager

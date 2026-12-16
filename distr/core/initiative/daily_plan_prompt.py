@@ -30,22 +30,9 @@ def maybe_suggest_daily_plan_automation(service, settings: dict) -> None:
 
     mark_daily_plan_prompt_sent()
     try:
-        service._log_to_chat(f"[Initiative]\n\n{_SUGGESTION_TEXT}")
+        service._log_to_chat(f"[Initiative]\n\n{_SUGGESTION_TEXT}", settings)
     except Exception:
         logger.debug("daily plan suggestion chat log failed", exc_info=True)
-
-    allow_telegram = settings.get("initiative_allow_telegram", False)
-    if allow_telegram:
-        try:
-            service._send_telegram_if_allowed(
-                _SUGGESTION_TEXT,
-                settings,
-                kind="initiative_suggestion",
-                requires_response=True,
-                priority="normal",
-            )
-        except Exception:
-            logger.debug("daily plan suggestion telegram failed", exc_info=True)
 
     from distr.core.initiative.proposed_action import ProposedAction
 

@@ -2204,7 +2204,7 @@ def register_routes(router, templates):
         from distr.core.pi_rpc import PiRpcSession
         pi_path = PiRpcSession.find_pi()
         if not pi_path:
-            return JSONResponse({"success": False, "error": "Pi is not installed. Run: npm install -g @mariozechner/pi-coding-agent"}, status_code=400)
+            return JSONResponse({"success": False, "error": "Pi is not installed. Run: npm install -g @earendil-works/pi-coding-agent"}, status_code=400)
         try:
             import subprocess
             subprocess.Popen([pi_path, "/login"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

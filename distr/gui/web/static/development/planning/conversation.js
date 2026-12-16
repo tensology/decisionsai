@@ -19,13 +19,13 @@ import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=2026111
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta, updateFramesMeta } from './flow-meta.js?v=20261214-cutroom3';
 import { buildIfaceModel, focusIfaceJourney, layoutIface, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261213-affine-p2';
-import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261214-p4';
-import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer } from './layer-editor.js?v=20261214-p4';
+import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261215-3d1';
+import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20261215-3d1';
 import { openFinalRender } from './final-render.js?v=20261213-previz3d';
 import { openBlenderPreviz } from './blender-previz.js?v=20261213-previz3d';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
 import { createIfaceCanvas } from './iface-canvas.js?v=20261213-affine-p2';
-import { openShotModal as openShotModalView } from './shot-modal.js?v=20261213-previz3d';
+import { openShotModal as openShotModalView } from './shot-modal.js?v=20261215-elements2';
 import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readBoardOrder, readBoardTicket, sortStoryboards, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261214-cutroom2';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js?v=20261207-storyboard-audit';
@@ -5340,7 +5340,7 @@ export function createPlanConversation(host, root) {
     // ---- Studio selection context -----------------------------------------------------------------------------
     // The node, shot or clip the user last picked on the generative canvas, storyboard or timeline. It shows as a chip above
     // the composer and rides along with the next message as a one-line prefix (the message route takes no extra fields).
-    const STUDIO_LABELS = { canvas_node: 'Canvas node', storyboard_shot: 'Storyboard shot', timeline_clip: 'Timeline clip', timeline_audio: 'Timeline audio' };
+    const STUDIO_LABELS = { canvas_node: 'Canvas node', storyboard_shot: 'Storyboard shot', timeline_clip: 'Timeline clip', timeline_audio: 'Timeline audio', timeline_step: 'Guide step', timeline_layer: 'Timeline layer' };
     const studioClip = (text, max = 240) => { const s = String(text ?? '').replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
     function liveStudioContext(session) {
         const ctx = session.studioContext;
@@ -5388,7 +5388,8 @@ export function createPlanConversation(host, root) {
     // message as a single-line prefix (the message route takes no extra fields), the same way the studio selection does.
     const OUTLINE_MAX = 1800;
     const OUTLINE_PREFIX = /^\[Board sitemap: [^\n]*\]\n\n/m;
-    const withoutBoardOutline = (text) => String(text ?? '').replace(OUTLINE_PREFIX, '');
+    const CUTROOM_PREFIX = /^\[Cutroom context: [^\n]*\]\n\n/m;
+    const withoutBoardOutline = (text) => String(text ?? '').replace(OUTLINE_PREFIX, '').replace(CUTROOM_PREFIX, '');
     const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     function websiteSitemapModel(session) {
         const ws = session.workspace;
@@ -5465,6 +5466,57 @@ export function createPlanConversation(host, root) {
         return value;
     }
 
+    function buildCutroomContextPrefix(session) {
+        if (!session?.timelineOpen || !session?.activeTimeline) return '';
+        let st = null;
+        try { st = session.activeTimeline.getState?.(); } catch { st = null; }
+        if (!st) return '';
+        const t = Number(st.time) || 0;
+        const boards = shotBoardItems(session);
+        const activeClip = (st.clips || []).find((c) => t >= c.start - 1e-6 && t < c.end - 1e-6) || (st.clips || [])[0] || null;
+        const board = boards.find((b) => String(b.id) === String(activeClip?.board)) || boards[0] || null;
+        const boardId = board?.id ?? null;
+        const activeLayers = (st.layers || []).filter((l) => {
+            const ls = Number(l.start) || 0;
+            const le = ls + Math.max(0.05, Number(l.duration) || 2);
+            return (boardId != null && String(l._boardId ?? boardId) === String(boardId)) || (t >= ls - 1e-6 && t < le - 1e-6);
+        });
+        const compactLayers = activeLayers.slice(0, 12).map((l) => ({
+            id: l.id,
+            kind: l.kind,
+            lane: l.lane || null,
+            name: l.name || null,
+            start: Math.round((Number(l.start) || 0) * 100) / 100,
+            duration: Math.round((Number(l.duration) || 0) * 100) / 100,
+            ...(l.stem ? { stem: l.stem } : {}),
+            ...(l.entity_kind ? { entity_kind: l.entity_kind } : {}),
+            ...(l.camera_move ? { camera_move: l.camera_move } : {}),
+            ...(l.blend_path ? { blend_path: l.blend_path } : {}),
+            ...(l.export_media_path || l.mov_path ? { export_media_path: l.export_media_path || l.mov_path } : {}),
+            ...(l.webm_path || l.media_path ? { media_path: l.media_path || l.webm_path } : {}),
+            ...(Array.isArray(l.lines) ? { lines: l.lines.slice(0, 8) } : {}),
+            ...(Array.isArray(l.steps) && (l.id === st.selectedLayerId || String(l._boardId ?? '') === String(boardId ?? ''))
+                ? { steps: l.steps.map((s, idx) => ({ index: idx, time: s[0], title: s[1], body: s[2] })) }
+                : {}),
+        }));
+        const pfIssues = Array.isArray(session.cutroomPreflight?.issues) ? session.cutroomPreflight.issues : [];
+        const payload = {
+            playhead_s: Math.round(t * 100) / 100,
+            fps: st.fps || 30,
+            production_mode: session.planSetup?.production_mode || null,
+            available_3d_templates: ['3d-device-frame', '3d-camera-tilt', '3d-floating-hero'],
+            available_blend_files: session.cutroomPreflight?.blend_files || [],
+            preflight_warnings: pfIssues.slice(0, 6).map((i) => ({ code: i.code, message: i.detail || i.message || '', time: i.time ?? null })),
+            board_id: boardId,
+            board_title: board?.title || null,
+            expected_revision: board?.revision_count ?? null,
+            selected_layer_id: st.selectedLayerId ?? null,
+            selected_step_index: st.selectedStepIndex ?? null,
+            layers: compactLayers,
+        };
+        return `[Cutroom context: ${JSON.stringify(payload)}]\n\n`;
+    }
+
     async function send(session) {
         if (blocked(session) || !session.draft.trim() || !modelAvailable(session)) return;
         const attachments = [...new Set([...session.attachments.map((asset) => asset.id), ...(session.viewedAsset ? [Number(session.viewedAsset)] : [])])];
@@ -5473,10 +5525,11 @@ export function createPlanConversation(host, root) {
             ? `[Use skills: ${(session.selectedSkills || []).map((s) => s.id).join(', ')}]\n\n`
             : '';
         const studioPrefix = studioContextPrefix(liveStudioContext(session));
+        const cutroomPrefix = buildCutroomContextPrefix(session);
         const outlinePrefix = buildBoardSitemapSummary(session, { fresh: true })?.text || '';
         const submittedDraft = session.draft;
         const submittedText = submittedDraft.trim();
-        const body = { message: `${skillPrefix}${outlinePrefix}${studioPrefix}${submittedText}`, provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts) };
+        const body = { message: `${skillPrefix}${outlinePrefix}${cutroomPrefix}${studioPrefix}${submittedText}`, provider: session.provider, model_name: session.model, tab: session.tab, item_id: selectedItem?.id ?? null, page_id: selectedItem?.content_format === 'wire' ? session.pages?.[selectedItem.id] ?? null : null, attachments, chat_id: session.chatId || null, drafts: draftsPayload(session.inlineDrafts) };
         const payload = JSON.stringify(body);
         const previous = session.messageRequest;
         // Clear the composer immediately on submit and show an optimistic user bubble;
@@ -6023,7 +6076,7 @@ export function createPlanConversation(host, root) {
             for (const l of readBoardLayers(board.content || '')) {
                 layers.push({
                     ...l,
-                    start: Math.round(((Number(l.start) || 0) + bOff) * 100) / 100,
+                    start: Math.round(((Number(l.start) || 0) + bOff) * 1000) / 1000,
                     _boardId: board.id,
                     _boardOffset: bOff,
                 });
@@ -6053,11 +6106,17 @@ export function createPlanConversation(host, root) {
         }
         const picker = root.querySelector('.plan-artifact-picker-right');
         const camera = root.querySelector('[data-plan-timeline]');
+        const resolveProdMode = () => session.planSetup?.production_mode || (
+            (layers.some((l) => Boolean(l.steps) || l.kind === 'card' || l.kind === 'captions' || l.kind === 'hyperframe') && !genBoards(session).length && !session.planSetup?.blender_previz)
+                ? 'presentation'
+                : 'cinematic_3d'
+        );
         const previzButton = document.createElement('button');
         previzButton.type = 'button';
         previzButton.className = 'header-button plan-blender-previz-button';
         previzButton.textContent = 'Blender previz';
         previzButton.setAttribute('aria-haspopup', 'dialog');
+        previzButton.hidden = resolveProdMode() === 'presentation';
         const renderButton = document.createElement('button');
         renderButton.type = 'button';
         renderButton.className = 'header-button primary plan-final-render-button';
@@ -6069,7 +6128,23 @@ export function createPlanConversation(host, root) {
             renderButton.insertAdjacentElement('beforebegin', previzButton);
         }
 
-        const saveBatchTimings = async (edits) => {
+        let saveQueue = Promise.resolve();
+        const enqueueSave = (fn) => {
+            const run = saveQueue.then(fn, fn);
+            saveQueue = run.catch(() => {});
+            return run;
+        };
+
+        const liveOffsetForBoard = (bId) => {
+            const liveClips = tl?.getState?.()?.clips;
+            if (Array.isArray(liveClips) && liveClips.length) {
+                const match = liveClips.find((c) => String(c.board) === String(bId));
+                if (match && Number.isFinite(Number(match.boardOffset))) return Number(match.boardOffset);
+            }
+            return offsetForBoard(bId);
+        };
+
+        const saveBatchTimings = (edits) => enqueueSave(async () => {
             const byBoard = new Map();
             for (const ed of edits) {
                 const list = byBoard.get(ed.board) || [];
@@ -6097,14 +6172,21 @@ export function createPlanConversation(host, root) {
                             lines[i] = lines[i].replace(/\d+(?:\.\d+)?s\s*-\s*\d+(?:\.\d+)?s/i, rangeStr);
                         }
                     }
-                    if (key) nodes[key] = { ...(nodes[key] || {}), start_s: ed.start_s, end_s: ed.end_s };
+                    if (key) {
+                        const prevNode = nodes[key] || {};
+                        const nextNode = { ...prevNode, start_s: ed.start_s, end_s: ed.end_s };
+                        if (ed.source_start != null && Number.isFinite(Number(ed.source_start))) {
+                            nextNode.source_start = Math.max(0, Math.round(Number(ed.source_start) * 100) / 100);
+                        }
+                        nodes[key] = nextNode;
+                    }
                 }
                 const finalContent = writeSidecar(lines.join('\n'), 'wire', nodes);
                 await applyPageSource(session, item, finalContent, null, { render: false });
             }
-        };
+        });
 
-        const splitClip = async (clip, splitLocal) => {
+        const splitClip = (clip, splitLocal) => enqueueSave(async () => {
             const item = boardById(clip.board);
             if (!item) return;
             const localStart = Math.round((clip.start - (clip.boardOffset || 0)) * 100) / 100;
@@ -6116,6 +6198,7 @@ export function createPlanConversation(host, root) {
             const sidecar = readSidecar(item.content || '', 'wire');
             const nodes = { ...(sidecar.nodes || {}) };
             const key = clip.node?.screenKey || clip.node?.key || '';
+            const prevMeta = (key && nodes[key]) ? nodes[key] : {};
             let lines = sidecar.body.split('\n');
             const parsed = parseWireframe(item.content || '');
             const screen = (parsed.sourceScreens || []).find((sc) => String(sc.id) === String(clip.node?.screenId) || sc.attrs?.id === key);
@@ -6123,14 +6206,21 @@ export function createPlanConversation(host, root) {
                 lines[screen.line - 1] = lines[screen.line - 1].replace(/^(\s*screen\s+)"[^"]*"/, `$1${JSON.stringify(`${baseCaption} (${rangeA})`)}`);
             }
             const newBlock = `\nscreen ${JSON.stringify(`${baseCaption} B (${rangeB})`)} id=${newId} route="/shot/${newId}"\n  header ${JSON.stringify(`${baseCaption} B · ${rangeB}`)}\n`;
-            if (key) nodes[key] = { ...(nodes[key] || {}), start_s: localStart, end_s: splitLocal };
-            nodes[newId] = { start_s: splitLocal, end_s: localEnd };
+            const origSourceStart = Number(prevMeta.source_start ?? clip.source_start ?? 0) || 0;
+            const splitSourceStart = Math.max(0, Math.round((origSourceStart + Math.max(0, splitLocal - localStart)) * 100) / 100);
+            if (key) nodes[key] = { ...prevMeta, start_s: localStart, end_s: splitLocal };
+            nodes[newId] = {
+                ...prevMeta,
+                start_s: splitLocal,
+                end_s: localEnd,
+                ...(prevMeta.media_path || clip.media_path ? { media_path: prevMeta.media_path || clip.media_path, source_start: splitSourceStart } : {}),
+            };
             const finalContent = writeSidecar(`${lines.join('\n').trimEnd()}\n${newBlock}`, 'wire', nodes);
             await applyPageSource(session, item, finalContent);
             host.toast?.(`Split "${baseCaption}" at ${fmtSec(splitLocal)}s.`, 'success');
-        };
+        });
 
-        const reorderClips = async (boardId, orderedKeys) => {
+        const reorderClips = (boardId, orderedKeys) => enqueueSave(async () => {
             const item = boardById(boardId);
             if (!item) return;
             const sidecar = readSidecar(item.content || '', 'wire');
@@ -6140,7 +6230,7 @@ export function createPlanConversation(host, root) {
             });
             const finalContent = writeSidecar(sidecar.body, 'wire', nodes);
             await applyPageSource(session, item, finalContent);
-        };
+        });
 
         const boardIdForTime = (t) => {
             for (const b of shotBoardsList) {
@@ -6150,12 +6240,12 @@ export function createPlanConversation(host, root) {
             return primaryBoard?.id ?? shotBoardsList[0]?.id ?? null;
         };
 
-        const saveMarkers = async (nextMarkers) => {
+        const saveMarkers = (nextMarkers) => enqueueSave(async () => {
             const grouped = new Map(shotBoardsList.map((b) => [String(b.id), []]));
             for (const m of nextMarkers) {
                 const ownerId = m._boardId != null && grouped.has(String(m._boardId)) ? m._boardId : boardIdForTime(m.time || 0);
                 if (ownerId == null) continue;
-                const bOff = offsetForBoard(ownerId);
+                const bOff = liveOffsetForBoard(ownerId);
                 const { _boardId, _boardOffset, ...rest } = m;
                 grouped.get(String(ownerId)).push({ ...rest, time: Math.max(0, Math.round(((Number(m.time) || 0) - bOff) * 100) / 100) });
             }
@@ -6165,18 +6255,18 @@ export function createPlanConversation(host, root) {
                 if (JSON.stringify(nextList) === JSON.stringify(prevList)) continue;
                 await applyPageSource(session, board, setBoardMarkers(board.content || '', nextList), null, { render: false });
             }
-        };
+        });
 
-        const saveLayers = async (nextLayers) => {
+        const saveLayers = (nextLayers) => enqueueSave(async () => {
             const grouped = new Map(shotBoardsList.map((b) => [String(b.id), []]));
             for (const layer of nextLayers) {
                 const ownerId = layer._boardId != null && grouped.has(String(layer._boardId)) ? layer._boardId : boardIdForTime(layer.start || 0);
                 if (ownerId == null) continue;
-                const bOff = offsetForBoard(ownerId);
+                const bOff = liveOffsetForBoard(ownerId);
                 const { _boardId, _boardOffset, ...rest } = layer;
                 grouped.get(String(ownerId)).push({
                     ...rest,
-                    start: Math.max(0, Math.round(((Number(layer.start) || 0) - bOff) * 100) / 100),
+                    start: Math.max(0, Math.round(((Number(layer.start) || 0) - bOff) * 1000) / 1000),
                 });
             }
             for (const board of shotBoardsList) {
@@ -6185,7 +6275,7 @@ export function createPlanConversation(host, root) {
                 if (JSON.stringify(nextList) === JSON.stringify(prevList)) continue;
                 await applyPageSource(session, board, setBoardLayers(board.content || '', nextList), null, { render: false });
             }
-        };
+        });
 
         const uploadAudioTrack = async (file) => {
             try {
@@ -6246,7 +6336,7 @@ export function createPlanConversation(host, root) {
             exportPill?.remove();
             exportPill = null;
         };
-        const renderExportPill = ({ jobId = '', percent = 0, message = 'Preparing...', status = 'running', downloadUrl = '', filename = 'storyboard.mp4' }) => {
+        const renderExportPill = ({ jobId = '', percent = 0, message = 'Preparing...', status = 'running', downloadUrl = '', captionsUrl = '', filename = 'storyboard.mp4' }) => {
             if (!alive) return;
             if (!exportPill) {
                 exportPill = document.createElement('div');
@@ -6256,7 +6346,7 @@ export function createPlanConversation(host, root) {
             }
             const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
             if ((status === 'completed' || status === 'done') && downloadUrl) {
-                exportPill.innerHTML = `<span class="shot-tl-export-msg">Exported ${esc(filename)}</span><a class="header-button primary" href="${esc(downloadUrl)}" download="${esc(filename)}">Download MP4</a><button type="button" class="header-button" data-exp-close>Close</button>`;
+                exportPill.innerHTML = `<span class="shot-tl-export-msg">Exported ${esc(filename)}</span><a class="header-button primary" href="${esc(downloadUrl)}" download="${esc(filename)}">Download MP4</a>${captionsUrl ? `<a class="header-button" href="${esc(captionsUrl)}" download>Captions</a>` : ''}<button type="button" class="header-button" data-exp-close>Close</button>`;
                 exportPill.querySelector('[data-exp-close]')?.addEventListener('click', clearExportUi);
                 return;
             }
@@ -6284,7 +6374,12 @@ export function createPlanConversation(host, root) {
             try {
                 const startRes = await api(path(session, '/export-mp4/jobs'), {
                     method: 'POST',
-                    body: { board_id: primaryBoard?.id || null, board_name: primaryBoard?.title || session.board?.name || 'storyboard', ...payload },
+                    body: {
+                        board_id: primaryBoard?.id || null,
+                        board_name: primaryBoard?.title || session.board?.name || 'storyboard',
+                        audio_asset_id: session.planSetup?.assets?.audio?.asset_id || null,
+                        ...payload,
+                    },
                 });
                 const jobId = startRes?.job_id;
                 if (!jobId) throw new Error('Server did not return an export job ID.');
@@ -6298,7 +6393,7 @@ export function createPlanConversation(host, root) {
                             exportTimer = null;
                             const dlUrl = job.download_url || '';
                             const fname = job.filename || 'storyboard.mp4';
-                            renderExportPill({ jobId, percent: 100, status: 'completed', downloadUrl: dlUrl, filename: fname });
+                            renderExportPill({ jobId, percent: 100, status: 'completed', downloadUrl: dlUrl, captionsUrl: job.captions_url, filename: fname });
                             if (dlUrl) {
                                 const a = document.createElement('a');
                                 a.href = dlUrl;
@@ -6331,11 +6426,14 @@ export function createPlanConversation(host, root) {
             }
         };
 
+        const tlKey = shotBoardsList.map((b) => b.id).join(',');
         const heldClip = session.studioContext?.surface === 'timeline_clip' ? session.studioContext.fields : null;
         const heldIndex = heldClip ? shots.findIndex((shot) => String(shot.board) === String(heldClip.board_id) && shot.node?.key === heldClip.item_id) : -1;
+        const initialTimelineTime = session.lastTimelineTime?.key === tlKey ? session.lastTimelineTime.time : null;
         const tl = createShotTimeline(preview, {
             shots,
             initialIndex: heldIndex >= 0 ? heldIndex : null,
+            initialTime: initialTimelineTime,
             targetDuration,
             markers,
             layers,
@@ -6345,11 +6443,17 @@ export function createPlanConversation(host, root) {
             resolveWaveformUrl: (relPath) => `/api${path(session, `/media-waveform?path=${encodeURIComponent(relPath)}`)}`,
             onUploadMedia: uploadProjectMedia,
             onCreateHyperframe: createHyperframeComp,
+            onRenderBlender3d: (spec) => api(path(session, '/blender-3d-layers/render'), { method: 'POST', body: spec }),
             onExportMp4: exportTimelineMp4,
+            onPreviewEdit: body => api(path(session, '/cutroom-preview'), {
+                method: 'POST', body: { ...body, provider: session.provider, model: session.model },
+            }),
+            onApplyEdit: saveLayers,
             onAiSuggestLayers: ({ addLayers }) => openAiLayerSuggestDrawer({
                 opener: document.activeElement,
-                onGenerate: ({ instruction }) => {
-                    const capLayer = layers.find((l) => l.kind === 'captions' && l.media_path);
+                onGenerate: ({ instruction, use_ai = true }) => {
+                    const liveLayers = tl.getState?.()?.layers || layers;
+                    const capLayer = liveLayers.find((l) => l.kind === 'captions' && l.media_path);
                     return api(path(session, '/ai-suggest-layers'), {
                         method: 'POST',
                         body: {
@@ -6357,7 +6461,7 @@ export function createPlanConversation(host, root) {
                             instruction,
                             duration_s: tl.total,
                             accent_color: session.planSetup?.brand_kit?.accent_color || '#f97316',
-                            use_ai: false,
+                            use_ai: Boolean(use_ai),
                         },
                     });
                 },
@@ -6397,12 +6501,25 @@ export function createPlanConversation(host, root) {
                 openBrandKitDrawer({
                     opener: document.activeElement,
                     initialKit,
+                    initialProductionMode: resolveProdMode(),
                     onSave: async (kit) => {
+                        if (kit.production_mode) {
+                            const mr = await api(path(session, '/production-mode'), { method: 'PUT', body: { production_mode: kit.production_mode } });
+                            if (!session.planSetup) session.planSetup = {};
+                            session.planSetup.production_mode = mr?.production_mode || kit.production_mode;
+                            previzButton.hidden = session.planSetup.production_mode === 'presentation';
+                        }
                         const r = await api(path(session, '/brand-kit'), { method: 'PUT', body: kit });
                         if (session.planSetup) session.planSetup.brand_kit = r?.brand_kit || kit;
                         host.toast?.('Saved Brand Kit defaults.', 'success');
                     },
                     onApplyAll: async (kit) => {
+                        if (kit.production_mode) {
+                            const mr = await api(path(session, '/production-mode'), { method: 'PUT', body: { production_mode: kit.production_mode } });
+                            if (!session.planSetup) session.planSetup = {};
+                            session.planSetup.production_mode = mr?.production_mode || kit.production_mode;
+                            previzButton.hidden = session.planSetup.production_mode === 'presentation';
+                        }
                         const r = await api(path(session, '/brand-kit/apply-all'), { method: 'POST', body: kit });
                         if (session.planSetup) session.planSetup.brand_kit = r?.brand_kit || kit;
                         host.toast?.(`Applied Brand Kit across ${r?.updated_hyperframes ?? 0} HyperFrames and ${r?.updated_boards ?? 0} storyboards.`, 'success');
@@ -6413,14 +6530,26 @@ export function createPlanConversation(host, root) {
             onUpdateClips: (edits) => { saveBatchTimings(edits).catch((e) => host.toast?.(e?.message || 'Could not save timing.', 'error')); },
             onSplitClip: (clip, splitLocal) => { splitClip(clip, splitLocal).catch((e) => host.toast?.(e?.message || 'Could not split shot.', 'error')); },
             onReorderClips: (bId, keys) => { reorderClips(bId, keys).catch((e) => host.toast?.(e?.message || 'Could not reorder shots.', 'error')); },
-            onMarkersChange: (m) => { saveMarkers(m).catch(() => {}); },
-            onLayersChange: (l) => { saveLayers(l).catch(() => {}); },
+            onMarkersChange: (m) => { saveMarkers(m).catch((e) => host.toast?.(e?.message || 'Could not save markers.', 'error')); },
+            onLayersChange: (l) => { saveLayers(l).catch((e) => host.toast?.(e?.message || 'Could not save layers.', 'error')); },
             onUploadAudio: uploadAudioTrack,
             onRemoveAudio: removeAudioTrack,
             onShownClip: (clips, index, edit) => showShotNotes(session, clips.map(c => c.node), index, clips[index], edit),
             onSelectClip: (clip, index, { auto = false } = {}) => {
                 if (auto && session.studioContext?.surface !== 'timeline_clip') return;
                 setStudioContext(session, 'timeline_clip', timelineClipFields(clip, index), () => tl.el.isConnected);
+            },
+            onSelectLayer: (layer, info) => {
+                const isStep = Boolean(info?.step);
+                setStudioContext(session, isStep ? 'timeline_step' : 'timeline_layer', {
+                    board_id: layer._boardId ?? primaryBoard?.id ?? null,
+                    item_id: layer.id,
+                    layer_id: layer.id,
+                    kind: layer.kind,
+                    title: isStep ? `Step ${info.stepIndex + 1}: ${info.step[1]}` : (layer.name || layer.kind || 'Layer'),
+                    step_index: info?.stepIndex ?? null,
+                    time_s: Math.round(((info?.time ?? layer.start) || 0) * 100) / 100,
+                }, () => tl.el.isConnected);
             },
             // Generative audio clips (kind 'audio' layers): same-origin URLs, generated audio keys, media_path, or workspace attachments.
             resolveAudioUrl: (layer) => {
@@ -6442,14 +6571,31 @@ export function createPlanConversation(host, root) {
                     .catch((error) => host.toast?.(error?.message || 'Could not open the shot.', 'error'));
             },
         });
+        const reviewBtn = document.createElement('button');
+        reviewBtn.type = 'button';
+        reviewBtn.textContent = 'Preview edit';
+        reviewBtn.title = 'Review a change to the current guide using the chat draft or selected note';
+        reviewBtn.className = 'header-button';
+        reviewBtn.onclick = () => {
+            const note = root.querySelector('#story-notes:not([hidden]) [data-story-shot] p');
+            const selection = window.getSelection();
+            const instruction = note ? (note.contains(selection.anchorNode) && selection.toString() || note.textContent) : session.draft;
+            Promise.resolve().then(() => tl.reviewCurrent(instruction)).catch(e => host.toast?.(e.message, 'error'));
+        };
+        if (layers.some(l => l.steps || l.kind === 'captions' || l.kind === 'card' || (l.kind === 'audio' && Array.isArray(l.lines) && l.lines.length))) (previzButton.hidden ? renderButton : previzButton).before(reviewBtn);
         if (heldIndex >= 0) setStudioContext(session, 'timeline_clip', timelineClipFields(tl.clips[heldIndex], heldIndex), () => tl.el.isConnected, { restore: true });
         queueMicrotask(() => paintStudioContext(session));
+        session.activeTimeline = tl;
         let alive = true;
         session.previewCleanup = () => {
             alive = false;
+            const st = tl.getState?.();
+            if (st && Number.isFinite(st.time)) session.lastTimelineTime = { key: tlKey, time: st.time };
+            if (session.activeTimeline === tl) session.activeTimeline = null;
             clearExportUi();
             ticketLaneSelect?.remove();
             ticketLaneSelect = null;
+            reviewBtn.remove();
             previzButton.remove();
             renderButton.remove();
             tl.destroy();
@@ -6545,7 +6691,7 @@ export function createPlanConversation(host, root) {
                 previzButton.disabled = false;
             }
         };
-        renderButton.onclick = async () => {
+        const openAiVideoRender = async () => {
             renderButton.disabled = true;
             try {
                 const endpoint = path(session, `/final-render/${primaryBoard.id}`);
@@ -6560,7 +6706,7 @@ export function createPlanConversation(host, root) {
                 const last = clips.at(-1);
                 const duration = targetDuration || last.end - last.boardOffset;
                 const candidates = new Map();
-                const shots = clips.map((clip) => {
+                const boardShots = clips.map((clip) => {
                     const frames = [['Start', matchSavedShot(pictures, clip.node)], ['Middle', clip.mid_frame], ['End', clip.end_frame]];
                     for (const [role, key] of frames) {
                         if (key && !candidates.has(key) && pictures.shots?.[key]) {
@@ -6574,7 +6720,7 @@ export function createPlanConversation(host, root) {
                 });
                 const extraImages = [
                     ...Object.entries(setup.assets || {}).map(([slot, asset]) => [asset.screen_key, asset.name || slot]),
-                    ...shots.flatMap((shot) => shot.refs.filter((id) => id.startsWith('image:')).map((id) => [id.slice(6), shot.caption])),
+                    ...boardShots.flatMap((shot) => shot.refs.filter((id) => id.startsWith('image:')).map((id) => [id.slice(6), shot.caption])),
                     ...parseReferences(bible?.content || '').map((ref) => [ref.target.match(/\/interface-shots\/([\w-]+)/)?.[1], ref.name]),
                 ];
                 for (const [key, name] of extraImages) {
@@ -6599,7 +6745,7 @@ export function createPlanConversation(host, root) {
                     closing ? 'The approved closing image will be added during final assembly. Leave generated picture free of lettering where the story calls for a clean plate.' : '',
                     setup.notes, bible?.content?.split(/^##\s+References\b/im)[0].trim(), ...(new Set(graphPrompts)),
                     Object.entries(setup.assets || {}).map(([slot, asset]) => `${slot}: ${asset.name || asset.screen_key || ''}`).join('\n'),
-                    shots.map((clip) => [
+                    boardShots.map((clip) => [
                         `${clip.before} to ${clip.after}s · ${clip.caption}`, clip.note,
                         clip.frames.map(([role, key]) => `${role} image: ${key}`).join('; '),
                         clip.refs.length ? `Linked references: ${clip.refs.join(', ')}` : '',
@@ -6610,11 +6756,11 @@ export function createPlanConversation(host, root) {
                     previzState?.latest?.camera_map_context ? `Approved Blender camera & motion map (${previzState.latest.version})\n${previzState.latest.camera_map_context}` : '',
                 ].filter(Boolean).join('\n\n');
                 const audioLayerCount = layers.filter((l) => l.kind === 'audio').length;
-                const firstRefs = shots[0].frames;
+                const firstRefs = boardShots[0].frames;
                 const first = firstRefs.find(([role]) => role === 'End')?.[1] || firstRefs[0]?.[1];
-                const lastRefs = shots.at(-1).frames;
+                const lastRefs = boardShots.at(-1).frames;
                 const finish = lastRefs.find(([role]) => role === (closing ? 'Start' : 'End'))?.[1] || lastRefs.at(-1)?.[1];
-                const finalShots = shots.map((clip) => ({
+                const finalShots = boardShots.map((clip) => ({
                     shot_key: clip.node?.screenKey || clip.node?.key || '',
                     caption: clip.caption,
                     start_s: Number(clip.before),
@@ -6642,6 +6788,92 @@ export function createPlanConversation(host, root) {
                 renderButton.disabled = false;
             }
         };
+        let activeDrawerJobId = null;
+        const cancelActiveDrawerJob = async () => {
+            if (!activeDrawerJobId) return;
+            const jid = activeDrawerJobId;
+            activeDrawerJobId = null;
+            await api(path(session, `/export-mp4/jobs/${encodeURIComponent(jid)}/cancel`), { method: 'POST' }).catch(() => {});
+        };
+        const runExportJobAsync = async ({ width, height, fps, burn_captions, scope, onProgress }) => {
+            const basePayload = tl.getExportPayload ? tl.getExportPayload() : {};
+            const startRes = await api(path(session, '/export-mp4/jobs'), {
+                method: 'POST',
+                body: {
+                    ...basePayload,
+                    width: width || basePayload.width || 1280,
+                    height: height || basePayload.height || 720,
+                    fps: fps || basePayload.fps || 25,
+                    burn_captions: Boolean(burn_captions),
+                    scope: scope || 'current',
+                    audio_asset_id: session.planSetup?.assets?.audio?.asset_id || null,
+                    board_id: primaryBoard?.id || null,
+                    board_name: primaryBoard?.title || session.board?.name || 'storyboard',
+                },
+            });
+            const jobId = startRes?.job_id;
+            if (!jobId) throw new Error('Server did not return an export job ID.');
+            activeDrawerJobId = jobId;
+            onProgress?.(startRes.percent ?? 10, startRes.message || 'Starting render...');
+            try {
+                while (alive) {
+                    await new Promise((r) => setTimeout(r, 750));
+                    if (!alive) break;
+                    const job = await api(path(session, `/export-mp4/jobs/${encodeURIComponent(jobId)}`));
+                    if (job?.status === 'completed' || job?.status === 'done') {
+                        return { url: job.download_url, vtt_url: job.captions_url, filename: job.filename || 'program.mp4' };
+                    }
+                    if (job?.status === 'failed' || job?.status === 'error' || job?.status === 'cancelled') {
+                        throw new Error(job?.error || job?.message || 'Export failed.');
+                    }
+                    onProgress?.(job?.percent ?? 15, job?.message || 'Encoding...');
+                }
+            } finally {
+                if (activeDrawerJobId === jobId) activeDrawerJobId = null;
+            }
+            return null;
+        };
+        renderButton.onclick = async () => {
+            const mode = resolveProdMode();
+            if (mode === 'cinematic_3d') {
+                await openAiVideoRender();
+                return;
+            }
+            renderButton.disabled = true;
+            try {
+                const pf = await api(path(session, '/preflight')).catch(() => session.cutroomPreflight || null);
+                if (!alive) return;
+                if (pf) session.cutroomPreflight = pf;
+                const liveState = tl.getState?.();
+                const liveLayers = liveState?.layers || layers;
+                openProgramRenderDrawer({
+                    opener: renderButton,
+                    title: primaryBoard?.title || session.board?.name || 'Cutroom',
+                    productionMode: mode,
+                    totalDuration: tl.total,
+                    currentDuration: tl.total,
+                    clipsCount: (liveState?.clips || tl.clips || []).length,
+                    chaptersCount: shotBoardsList.length,
+                    hasBlender3d: liveLayers.some((l) => l.kind === 'blender_3d'),
+                    preflight: pf,
+                    onChangeProductionMode: async (nextMode) => {
+                        const r = await api(path(session, '/production-mode'), { method: 'PUT', body: { production_mode: nextMode } });
+                        if (!session.planSetup) session.planSetup = {};
+                        session.planSetup.production_mode = r?.production_mode || nextMode;
+                        previzButton.hidden = session.planSetup.production_mode === 'presentation';
+                    },
+                    onRunExport: runExportJobAsync,
+                    onCancelExport: cancelActiveDrawerJob,
+                    onJumpTime: (t) => tl.seekTo(t),
+                    onOpenAiRender: primaryBoard ? openAiVideoRender : null,
+                    toast: host.toast,
+                });
+            } catch (error) {
+                host.toast?.(error?.message || 'Could not open Program Render.', 'error');
+            } finally {
+                renderButton.disabled = false;
+            }
+        };
         (async () => {
             if (!session.planSetup) {
                 try {
@@ -6649,9 +6881,22 @@ export function createPlanConversation(host, root) {
                 } catch {}
             }
             let mediaRes = null;
+            let pfRes = null;
             try {
-                mediaRes = await api(path(session, '/media-files'));
-                if (alive && mediaRes) tl.setProjectMedia(mediaRes);
+                [mediaRes, pfRes] = await Promise.all([
+                    api(path(session, '/media-files')).catch(() => null),
+                    api(path(session, '/preflight')).catch(() => null),
+                ]);
+                if (alive && pfRes) {
+                    session.cutroomPreflight = pfRes;
+                    previzButton.hidden = resolveProdMode() === 'presentation';
+                }
+                if (alive && (mediaRes || pfRes)) {
+                    tl.setProjectMedia({
+                        ...(mediaRes || { items: [], hyperframes: [] }),
+                        blend_files: pfRes?.blend_files || [],
+                    });
+                }
             } catch {}
             const hasStemOrClipAudio = layers.some((l) => l.kind === 'audio') || shots.some((s) => Boolean(s.media_path));
             if (alive && !audio && session.planSetup?.assets?.audio?.asset_id) {

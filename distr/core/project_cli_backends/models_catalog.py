@@ -176,6 +176,9 @@ def recommend_cli_model(
         # Kilo's moving aliases are deliberately stable as individual free
         # promotions expire. Prefer the free alias over a dated model that may
         # still linger in the provider catalog after its free period ends.
+        if not prefer_local and not prefer_free and str(model.get("provider") or "").lower() == "openrouter":
+            if model_id == "deepseek/deepseek-v4.1-flash-1214":
+                value += 60
         if not prefer_local and str(model.get("provider") or "").lower() == "kilocode":
             if model_id == "kilo-auto/free":
                 value += 140
@@ -256,12 +259,10 @@ def models_from_pi_json() -> list[dict]:
         logger.debug("Failed to load models.json: %s", exc)
 
     builtin_openai = [
+        "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-luna",
         "gpt-5.4-pro", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano",
         "gpt-5.3-codex", "gpt-5.3-codex-spark", "gpt-5.2-codex", "gpt-5.2-pro",
-        "gpt-5.1-codex-max", "gpt-5.1-codex", "gpt-5-pro", "gpt-5",
-        "o3-pro", "o3", "o3-deep-research", "o4-mini", "o4-mini-deep-research",
-        "o1", "o1-pro", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
-        "gpt-4o", "gpt-4o-mini",
+        "o4-mini", "o4-mini-deep-research",
     ]
     for mid in builtin_openai:
         if not any(m["id"] == mid for m in models):

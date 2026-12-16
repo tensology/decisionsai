@@ -489,20 +489,22 @@ class InitiativeNotificationMixin:
             "execution_session_id": event_context.get("execution_session_id"),
         }
         try:
-            if decision.channel == "desktop":
+            channel = decision.channel
+            if channel == "desktop":
                 from distr.core.signals import speak_text_directly_event_queue
                 speak_text_directly_event_queue(outbound_text, source="background:service")
                 logger.info("InitiativeService: sent desktop notification (%s): %s", decision.route_reason, outbound_text[:100])
                 self._telegram_record_copy(text, requires_response, allow_telegram, reply_markup, interaction_token)
                 return
-            if decision.channel == "remote":
+            if channel == "remote":
                 if self._send_remote_notification(outbound_text, context=base_event_data):
                     logger.info("InitiativeService: sent remote notification (%s): %s", decision.route_reason, outbound_text[:100])
                     self._telegram_record_copy(text, requires_response, allow_telegram, reply_markup, interaction_token)
                     return
                 if not allow_telegram:
                     return
-            if decision.channel == "telegram":
+                channel = "telegram"
+            if channel == "telegram":
                 if event_queue is not None:
                     try:
                         payload = {

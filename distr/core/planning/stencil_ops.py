@@ -206,6 +206,8 @@ DEFAULT_PLAN_SETUP: dict[str, Any] = {
 _VALID_PLAN_TYPES = {"website", "video", "client_app"}
 _VALID_PHASES = {"discovery", "spec", "build", "maintenance"}
 _VALID_DB_MODES = {"existing", "ai_derived"}
+VALID_PRODUCTION_MODES: tuple[str, ...] = ("presentation", "cinematic_3d", "hybrid")
+_VALID_PRODUCTION_MODES = frozenset(VALID_PRODUCTION_MODES)
 
 # Video / storyboard asset vault slots (the vault PRODUCTION_BIBLE.md and the video type rules describe).
 # `kind` decides whether a slot can be generated: only image slots go through the frame generator.
@@ -262,10 +264,19 @@ def load_plan_setup(planning_dir: str | Any) -> dict[str, Any]:
             out["development_phase"] = raw["development_phase"]
         if raw.get("db_mode") in _VALID_DB_MODES:
             out["db_mode"] = raw["db_mode"]
+        if raw.get("production_mode") in _VALID_PRODUCTION_MODES:
+            out["production_mode"] = raw["production_mode"]
+        if isinstance(raw.get("brand_kit"), dict):
+            out["brand_kit"] = raw["brand_kit"]
         if isinstance(raw.get("notes"), str):
             out["notes"] = raw["notes"][:8000]
+        if isinstance(raw.get("pinned_notes"), list):
+            out["pinned_notes"] = raw["pinned_notes"][:100]
         out["assets"] = clean_setup_assets(raw.get("assets"))
     return out
+
+
+_PLAN_SETUP_LOCK = __import__("threading").Lock()
 
 
 def save_plan_setup(planning_dir: str | Any, payload: dict[str, Any]) -> dict[str, Any]:
@@ -273,23 +284,30 @@ def save_plan_setup(planning_dir: str | Any, payload: dict[str, Any]) -> dict[st
     import json
     from pathlib import Path
 
-    current = load_plan_setup(planning_dir)
-    if payload.get("plan_type") in _VALID_PLAN_TYPES:
-        current["plan_type"] = payload["plan_type"]
-    if payload.get("development_phase") in _VALID_PHASES:
-        current["development_phase"] = payload["development_phase"]
-    if payload.get("db_mode") in _VALID_DB_MODES:
-        current["db_mode"] = payload["db_mode"]
-    if "notes" in payload and isinstance(payload["notes"], str):
-        current["notes"] = payload["notes"][:8000]
-    if "assets" in payload:
-        current["assets"] = clean_setup_assets(payload["assets"])
-    root = Path(planning_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    tmp = root / "plan-setup.tmp.json"
-    tmp.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(root / "plan-setup.json")
-    return current
+    with _PLAN_SETUP_LOCK:
+        current = load_plan_setup(planning_dir)
+        if payload.get("plan_type") in _VALID_PLAN_TYPES:
+            current["plan_type"] = payload["plan_type"]
+        if payload.get("development_phase") in _VALID_PHASES:
+            current["development_phase"] = payload["development_phase"]
+        if payload.get("db_mode") in _VALID_DB_MODES:
+            current["db_mode"] = payload["db_mode"]
+        if payload.get("production_mode") in _VALID_PRODUCTION_MODES:
+            current["production_mode"] = payload["production_mode"]
+        if isinstance(payload.get("brand_kit"), dict):
+            current["brand_kit"] = payload["brand_kit"]
+        if "notes" in payload and isinstance(payload["notes"], str):
+            current["notes"] = payload["notes"][:8000]
+        if "pinned_notes" in payload and isinstance(payload["pinned_notes"], list):
+            current["pinned_notes"] = payload["pinned_notes"][:100]
+        if "assets" in payload:
+            current["assets"] = clean_setup_assets(payload["assets"])
+        root = Path(planning_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        tmp = root / "plan-setup.tmp.json"
+        tmp.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(root / "plan-setup.json")
+        return current
 
 
 def setup_prompt_block(setup: dict[str, Any]) -> str:
@@ -313,6 +331,9 @@ def setup_prompt_block(setup: dict[str, Any]) -> str:
         "client_app": "Plan type is CLIENT-SIDE APPLICATION: treat screens as app views, modals, and state flows rather than server-rendered URLs.",
     }.get(ptype, "")
     if ptype == "video":
+        pmode = setup.get("production_mode")
+        if pmode in _VALID_PRODUCTION_MODES:
+            type_rules += f" Production mode is {pmode.upper()}."
         # Storyboards have no ERD strategy; the Plan AI is told which vault assets are attached instead.
         assets = setup.get("assets") if isinstance(setup.get("assets"), dict) else {}
         lines = []

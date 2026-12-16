@@ -57,6 +57,18 @@ def test_dry_run_prices_without_calls(pdir, monkeypatch):
     assert res["dry_run"] and res["estimated_cost_usd"] == 0.30 and res["reference_files"] == ["gen-1-n1.png", "gen-1-n2.png"]
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("refs, message", [
+    (["closing", "gen-1-n1", "gen-1-n2"], "at most 2"),
+    (["missing", "gen-1-n2"], "missing or invalid"),
+])
+def test_veo_rejects_silent_frame_loss(pdir, dry_run, refs, message):
+    (pdir / "closing.png").write_bytes(PNG)
+    with pytest.raises(ValueError, match=message):
+        gm.run_generative_node(pdir, screen_key="take", model_id="kie:veo-3-1:veo3_fast",
+                               prompt="orbit", reference_screens=refs, dry_run=dry_run, settings=KEYS)
+
+
 def test_validation(pdir, monkeypatch):
     with pytest.raises(ValueError, match="not in the video/LLM catalog"):
         gm.run_generative_node(pdir, screen_key="k", model_id="nope", prompt="p", settings=KEYS)

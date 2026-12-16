@@ -166,12 +166,6 @@ class InitiativeCycleMixin:
         except Exception:
             logger.debug("daily plan automation suggestion skipped", exc_info=True)
         try:
-            from distr.core.initiative.automation_recommendations import maybe_suggest_automation_from_initiative
-
-            maybe_suggest_automation_from_initiative(self, settings)
-        except Exception:
-            logger.debug("automation recommendation suggestion skipped", exc_info=True)
-        try:
             from distr.core.initiative.outcome_flow import maybe_send_recommendations
 
             maybe_send_recommendations(settings)
@@ -410,6 +404,14 @@ class InitiativeCycleMixin:
 
             # Assemble context
             bundle = self._context_assembler.build(settings)
+            try:
+                from distr.core.initiative.automation_recommendations import (
+                    maybe_suggest_automation_from_initiative,
+                )
+
+                maybe_suggest_automation_from_initiative(self, settings, bundle=bundle)
+            except Exception:
+                logger.debug("automation recommendation suggestion skipped", exc_info=True)
             try:
                 bundle.situational = build_situational(
                     active_project=bundle.active_project,

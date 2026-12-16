@@ -3,6 +3,13 @@ let viewedChatSkin = null;
 let viewedOracleBackground = null;
 let sidebarReadRequest = null;
 let sidebarLoadSequence = 0;
+let _chatClickTimer = null;
+
+window.cancelPendingChatSelect = function () {
+    clearTimeout(_chatClickTimer);
+    _chatClickTimer = null;
+    if (typeof _selectSeq === 'number') ++_selectSeq;
+};
 
 async function acknowledgeChatRead(chatId, replyId) {
     if (chatId !== currentChatId || document.visibilityState !== 'visible' || !document.hasFocus() || replyId == null) return;
@@ -197,7 +204,7 @@ function renderChatList(chats) {
     const rows = chats.map(chat => {
         const id = String(chat.id);
         const row = existing.get(id);
-        const identity = JSON.stringify([chat.agent_id, chat.is_primary]);
+        const identity = JSON.stringify([chat.agent_id, chat.is_primary, chat.is_orchestrator]);
         if (row?.dataset.identity !== identity) return createChatItem(chat);
         updateChatItem(row, chat);
         return row;
@@ -217,7 +224,7 @@ function createChatItem(chat) {
     const div = document.createElement('div');
     div.className = 'chat-item';
     div.setAttribute('data-chat-id', String(chat.id));
-    div.dataset.identity = JSON.stringify([chat.agent_id, chat.is_primary]);
+    div.dataset.identity = JSON.stringify([chat.agent_id, chat.is_primary, chat.is_orchestrator]);
     div.setAttribute('title', 'Click to view. Use Load to activate the agent.');
     div.setAttribute('tabindex', '0');
     div.setAttribute('role', 'option');
@@ -232,6 +239,7 @@ function createChatItem(chat) {
             <span class="chat-item-title"></span>
             <span class="chat-item-preview"></span>
         </span>
+        <span class="agent-orchestrator-badge" ${chat.is_orchestrator || chat.is_primary ? '' : 'hidden'}>Orchestrator</span>
         <span class="chat-unread-dot" ${chat.unread ? '' : 'hidden'} aria-label="Unread replies"></span>
         ${chat.agent_id != null ? `<button type="button" class="agent-star${chat.is_primary ? ' is-primary' : ''}" aria-pressed="${chat.is_primary ? 'true' : 'false'}" aria-label="${chat.is_primary ? 'Active agent' : 'Make this the active agent'}" title="${chat.is_primary ? 'Active agent' : 'Make this the active agent'}">${chat.is_primary ? '★' : '☆'}</button>` : ''}
     `;
@@ -249,7 +257,6 @@ function createChatItem(chat) {
 
     bindAgentDrag(div);
     updateChatItem(div, chat);
-    let clickTimer = null;
     div.addEventListener('click', (e) => {
         // Lock immediately, before the single-vs-double-click delay, so a typed
         // message cannot submit against the previously selected chat.
@@ -257,16 +264,16 @@ function createChatItem(chat) {
         currentChatId = chat.id;
         showChatView(false);
         updateLoadButtonVisibility();
-        clearTimeout(clickTimer);
-        clickTimer = setTimeout(() => {
-            clickTimer = null;
+        clearTimeout(_chatClickTimer);
+        _chatClickTimer = setTimeout(() => {
+            _chatClickTimer = null;
             selectChat(chat.id);
         }, 220);
     });
     div.addEventListener('dblclick', (e) => {
         e.preventDefault();
-        clearTimeout(clickTimer);
-        clickTimer = null;
+        clearTimeout(_chatClickTimer);
+        _chatClickTimer = null;
         selectChat(chat.id).then(() => focusMessageInput());
     });
     div.addEventListener('contextmenu', (e) => {
@@ -287,6 +294,8 @@ function updateChatItem(row, chat) {
     if (title.textContent !== name) title.textContent = name;
     if (preview.textContent !== message) preview.textContent = message;
     row.querySelector('.chat-unread-dot').toggleAttribute('hidden', !chat.unread);
+    const orchBadge = row.querySelector('.agent-orchestrator-badge');
+    if (orchBadge) orchBadge.toggleAttribute('hidden', !(chat.is_orchestrator || chat.is_primary));
     const avatar = row.querySelector('.chat-thread-avatar');
     const skin = (sidebarSkins || []).find(item => item.folder_name === chat.skin_name);
     const key = JSON.stringify([skin, chat.oracle_background, name[0]]);
@@ -353,6 +362,11 @@ function bindChatListKeyboard() {
 bindChatListKeyboard();
 
 function showChatContextMenu(e, chatId) {
+    const groupMenu = document.getElementById('groupContextMenu');
+    if (groupMenu) {
+        groupMenu.style.display = 'none';
+        groupMenu.removeAttribute('data-group-id');
+    }
     contextMenuChatId = chatId;
     if (!chatContextMenu) return;
     chatContextMenu.setAttribute('data-chat-id', String(chatId));
@@ -476,6 +490,7 @@ function renderLoadEarlierMessagesControl(chatId) {
 // Select Chat: show messages and UI for this chat, but do NOT load into agent.
 // Called on single click. Use loadChat() to also hot-swap the agent.
 async function selectChat(chatId) {
+    if (document.body.classList.contains('group-mode')) return;
     const seq = ++_selectSeq;
     if (currentChatId !== chatId && typeof closeTTSPlayer === 'function') closeTTSPlayer();
     currentChatId = chatId;
@@ -496,7 +511,7 @@ async function selectChat(chatId) {
         const response = await fetch(`${API_BASE}/agent-conversations/${chatId}?limit=${INITIAL_CHAT_MESSAGE_LIMIT}`);
         const data = await response.json();
         // Discard if a newer selectChat/loadChat has already taken over
-        if (seq !== _selectSeq) return;
+        if (seq !== _selectSeq || document.body.classList.contains('group-mode')) return;
         setViewedChatAppearance(data);
         // Do not block initial message rendering on avatar skin metadata fetch.
         void loadAssistantAvatarSkin(true);
@@ -640,7 +655,7 @@ function updateActiveChat() {
     }
     const liveId = loadedChatId;
     document.getElementById('primaryAgentCard')?.classList.toggle('active', currentChatId === primaryAgentData?.main_conversation_id);
-    document.querySelectorAll('.chat-item').forEach(item => {
+    document.querySelectorAll('#chatList .chat-item').forEach(item => {
         const id = parseInt(item.getAttribute('data-chat-id'), 10);
         item.classList.toggle('active', id === currentChatId);
         item.setAttribute('aria-selected', id === currentChatId ? 'true' : 'false');

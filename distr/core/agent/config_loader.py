@@ -78,8 +78,13 @@ def resolve_stt_config(transcription_model: str) -> dict:
     so the parsing logic lives in one place.
     """
     result = {}
+    from distr.core.audio.onnx_local_speech import normalize_onnx_spec
 
-    if 'Vosk' in transcription_model:
+    onnx_spec = normalize_onnx_spec(transcription_model)
+    if onnx_spec is not None:
+        result['engine'] = 'onnx_local'
+        result['model'] = onnx_spec
+    elif 'Vosk' in transcription_model:
         result['engine'] = 'vosk'
     elif 'AssemblyAI' in transcription_model:
         result['engine'] = 'assemblyai'

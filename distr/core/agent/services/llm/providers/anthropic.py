@@ -203,12 +203,17 @@ class AnthropicLLMService(BaseLLMService):
                 if self._cancelled:
                     break
 
+                cache_ttl = (os.environ.get("DECISIONSAI_ANTHROPIC_CACHE_TTL") or "1h").strip()
+                cache_control: dict[str, Any] = {"type": "ephemeral"}
+                if cache_ttl in {"5m", "1h"}:
+                    cache_control["ttl"] = cache_ttl
+
                 if isinstance(system_message, dict) and system_message.get("static_prefix"):
                     cached_system = [
                         {
                             "type": "text",
                             "text": str(system_message["static_prefix"]),
-                            "cache_control": {"type": "ephemeral"},
+                            "cache_control": dict(cache_control),
                         }
                     ]
                     if system_message.get("dynamic_suffix"):
@@ -216,7 +221,7 @@ class AnthropicLLMService(BaseLLMService):
                 else:
                     sys_text = system_message["content"] if isinstance(system_message, dict) else str(system_message or "")
                     cached_system = (
-                        [{"type": "text", "text": sys_text, "cache_control": {"type": "ephemeral"}}]
+                        [{"type": "text", "text": sys_text, "cache_control": dict(cache_control)}]
                         if sys_text
                         else ""
                     )
@@ -227,7 +232,7 @@ class AnthropicLLMService(BaseLLMService):
                 )
                 if anthropic_tools:
                     cached_tools = sorted((dict(t) for t in anthropic_tools), key=lambda t: str(t.get("name") or ""))
-                    cached_tools[-1]["cache_control"] = {"type": "ephemeral"}
+                    cached_tools[-1]["cache_control"] = dict(cache_control)
                     create_kwargs["tools"] = cached_tools
 
                 logger.info("Anthropic round %d: %d messages, tools=%s",

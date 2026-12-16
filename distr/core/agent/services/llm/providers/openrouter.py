@@ -6,6 +6,7 @@ Uses OpenAI-compatible API format.
 """
 
 import logging
+import os
 
 from ..openai_compat import OpenAICompatibleLLMService
 
@@ -24,7 +25,7 @@ class OpenRouterLLMService(OpenAICompatibleLLMService):
     """OpenRouter-based LLM service using Pipecat (OpenAI-compatible API)"""
 
     SERVICE_NAME = "OpenRouterLLMService"
-    DEFAULT_MODEL = "openai/gpt-4o"
+    DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 
     def __init__(self, api_key: str, model_name: str = None, **kwargs):
         if not OPENAI_AVAILABLE:
@@ -38,3 +39,18 @@ class OpenRouterLLMService(OpenAICompatibleLLMService):
 
     def _get_provider_name(self) -> str:
         return "OpenRouter"
+
+    @staticmethod
+    def _openrouter_max_tokens() -> int:
+        raw = str(os.environ.get("DECISIONSAI_OPENROUTER_MAX_TOKENS") or "").strip()
+        if raw:
+            try:
+                parsed = int(raw)
+                if parsed > 0:
+                    return parsed
+            except ValueError:
+                pass
+        return 4096
+
+    def _chat_completion_compatibility_kwargs(self, tools_list) -> dict:
+        return {"max_tokens": self._openrouter_max_tokens()}

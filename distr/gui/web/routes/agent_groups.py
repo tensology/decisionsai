@@ -32,6 +32,11 @@ class GroupMembersRequest(BaseModel):
     agent_ids: List[int]
 
 
+class GroupUpdateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=120)
+    agent_ids: Optional[List[int]] = None
+
+
 class GroupMessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
 
@@ -161,6 +166,14 @@ def register_agent_group_routes(router) -> None:
         except ag.GroupError as exc:
             _bad(exc)
 
+    @router.patch("/groups/{chat_id}")
+    async def update_group(chat_id: int, body: GroupUpdateRequest):
+        try:
+            return JSONResponse({"group": await asyncio.to_thread(
+                ag.update_group, chat_id, title=body.title, agent_ids=body.agent_ids)})
+        except ag.GroupError as exc:
+            _bad(exc, 404 if "not found" in str(exc).lower() else 422)
+
     @router.delete("/groups/{chat_id}")
     async def archive_group(chat_id: int):
         try:
@@ -172,24 +185,38 @@ def register_agent_group_routes(router) -> None:
     @router.post("/groups/{chat_id}/messages")
     async def post_group_message(chat_id: int, body: GroupMessageRequest):
         """Stream the turn as NDJSON: message, start/token/done per agent, capped, end."""
+        import queue
+        import threading
+
         def check():
             from distr.core.db import Chat, get_session
 
             with get_session() as session:
-                if not session.get(Chat, chat_id) or not ag.is_group_chat(session, chat_id):
+                root = session.get(Chat, chat_id)
+                if not root or root.is_archived or not ag.is_group_chat(session, chat_id):
                     raise ag.GroupError("Group not found.")
 
         try:
             await asyncio.to_thread(check)
         except ag.GroupError as exc:
             _bad(exc, 404)
-        events = ag.stream_turn(chat_id, body.message)
+        cancel_event = threading.Event()
+        events = ag.stream_turn_queue(chat_id, body.message, cancel_event=cancel_event)
 
         async def body_iter():
-            while True:
-                event = await asyncio.to_thread(next, events, None)
-                if event is None:
-                    return
-                yield json.dumps(event, ensure_ascii=False) + "\n"
+            try:
+                while True:
+                    try:
+                        event = events.get_nowait()
+                    except queue.Empty:
+                        try:
+                            event = await asyncio.to_thread(events.get, True, 0.15)
+                        except queue.Empty:
+                            continue
+                    if event is None:
+                        return
+                    yield json.dumps(event, ensure_ascii=False) + "\n"
+            finally:
+                cancel_event.set()
 
         return StreamingResponse(body_iter(), media_type="application/x-ndjson")

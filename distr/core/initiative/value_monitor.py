@@ -347,8 +347,10 @@ def run_proactive_value_cycle(
     force: bool = False,
 ) -> dict[str, Any]:
     """Run all read-only proactive value checks through policy, dedup, and suggestion gates."""
+    from distr.core.initiative.policy import migrate_initiative_level
+
     cfg = dict(settings or {})
-    level = str(cfg.get("initiative_level") or "operate").strip().lower()
+    level = migrate_initiative_level(str(cfg.get("initiative_level") or "operate").strip().lower())
     if level == "observe" and not force:
         return {"skipped": "observe_level", "recorded": [], "interrupts": []}
     if not force and _is_quiet_hours(cfg, now_hour=now_hour):

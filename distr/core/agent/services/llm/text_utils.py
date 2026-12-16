@@ -724,6 +724,8 @@ def humanize_tool_completion(tool_name: Optional[str], result: object) -> Option
         return None
     if lowered in {"done", "the action completed", "the action completed."}:
         return brief_tool_completion_message(key)
+    if key == "type_text" and "and pressed enter" in lowered:
+        return "I've typed that and pressed Enter."
     if key == "type_text" and re.match(r"^(typed|pasted) \d+ characters", lowered):
         return brief_tool_completion_message(key)
     if key in {"rework_clipboard", "summarize_clipboard"} and re.match(

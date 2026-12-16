@@ -18,7 +18,7 @@ REVIEWER_ENV_KEY = "DECISIONS_SELFIMPROVE_REVIEWER"  # force codex|claude|decisi
 # Debug-mode self-review (daily ~06:00 SAST + "review yourself"). Off switch and model.
 REVIEW_ENV_KEY = "DECISIONS_SELFIMPROVE_REVIEW"        # 0 = never run the debug review
 REVIEW_MODEL_ENV_KEY = "DECISIONS_SELFIMPROVE_REVIEW_MODEL"
-DEFAULT_REVIEW_MODEL = "deepseek/deepseek-v4.1-flash"
+DEFAULT_REVIEW_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 
 # Projects / skills whose lessons must never be auto-proposed (P1 / live money).
 EXCLUDE_PATTERNS = [

@@ -40,7 +40,7 @@
                 </div>
                 <div class="min-w-0">
                     <div class="text-sm font-medium text-white mb-1">Own outcomes</div>
-                    <div class="text-xs text-gray-300 leading-relaxed">Picks up new work, runs it end to end and sends clients a friendly update on the channel they used.</div>
+                    <div class="text-xs text-gray-300 leading-relaxed">Picks up new work, runs it end to end, and drafts or sends client updates per your safety checks.</div>
                 </div>
             </div>
         </button>
@@ -59,7 +59,8 @@
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_scan_external_boards" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Watch Jira and Trello boards<span class="block text-xs leading-snug text-gray-400">Read linked Jira and Trello cards for new or stuck work.</span></span></label>
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_suggest_backlog_promotion" class="settings-toggle__input" checked><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Suggest promoting backlog items<span class="block text-xs leading-snug text-gray-400">Point out backlog tickets that look ready to start.</span></span></label>
     </div>
-    <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 mt-6">What I may do without asking</div>
+    <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1 mt-6">What I may run</div>
+    <p class="text-xs text-gray-400 mb-2">Asks first in Standard; runs automatically in Own outcomes.</p>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-gray-300">
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_allow_routine_tasks" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Run routines automatically<span class="block text-xs leading-snug text-gray-400">Carry out routine tasks you've already approved.</span></span></label>
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_allow_ticket_lane_moves" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Move tickets between lanes<span class="block text-xs leading-snug text-gray-400">Advance tickets on a board when the work moves on.</span></span></label>
@@ -71,6 +72,11 @@
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_allow_telegram" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Allow Telegram conversations<span class="block text-xs leading-snug text-gray-400">Message you in Telegram and act on your replies there.</span></span></label>
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_telegram_notify_suggestions" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Send triage updates to Telegram<span class="block text-xs leading-snug text-gray-400">A short note in Telegram when new work has been sorted.</span></span></label>
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_recommendations" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Be my assistant<span class="block text-xs leading-snug text-gray-400">Helpful suggestions during the day, without interrupting. Follows your projects, incoming messages and calendar, and offers what's useful when it fits. Standard and Own outcomes only.</span></span></label>
+    </div>
+    <div id="initiative-assistant-nudges" class="mt-3 hidden rounded-lg border border-white/10 bg-black/10 p-3" aria-live="polite">
+        <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2">From your assistant</div>
+        <ul id="initiative-assistant-nudges-list" class="space-y-2 text-sm text-gray-300"></ul>
+        <div class="mt-2 text-xs text-gray-500">Act on any of these by asking in chat, or let them go. They fade on their own.</div>
     </div>
     <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 mt-6">Proactive health &amp; quiet hours</div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-gray-300">
@@ -109,11 +115,6 @@
             <span class="block text-xs leading-snug text-gray-400 mt-1">Optional. Where the project's app is served, so Planning can read a rendered page when its source does not describe it (translated text, client-rendered pages). Leave empty to skip.</span>
         </label>
         <label class="settings-toggle items-start"><input type="checkbox" id="orchestrator_debug_enabled" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Watch my own friction<span class="block text-xs leading-snug text-gray-400">Off by default. When on, the agent watches its own errors, repeated warnings and failed tool calls, scores what is worst, and writes a fix suggestion per finding into downloads/DecisionsAI/Tickets/. This is about the Decisions platform itself, not your projects.</span></span></label>
-    </div>
-    <div id="initiative-assistant-nudges" class="mt-3 hidden rounded-lg border border-white/10 bg-black/10 p-3" aria-live="polite">
-        <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2">From your assistant</div>
-        <ul id="initiative-assistant-nudges-list" class="space-y-2 text-sm text-gray-300"></ul>
-        <div class="mt-2 text-xs text-gray-500">Act on any of these by asking in chat, or let them go. They fade on their own.</div>
     </div>
     <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 mt-6">Safety checks</div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-gray-300">

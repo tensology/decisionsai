@@ -81,7 +81,7 @@ def gate(
         if not isinstance(candidate, dict):
             continue
         confidence = _confidence(candidate)
-        if confidence < 0.0:
+        if confidence < min_speak:
             continue
         text = _text(candidate)
         if not text:
@@ -104,8 +104,6 @@ def gate(
     inbox: list[dict[str, Any]] = []
     interrupts: list[dict[str, Any]] = []
     for confidence, entry in scored:
-        if confidence < min_speak:
-            continue
         inbox.append(entry)
         if (
             confidence >= threshold

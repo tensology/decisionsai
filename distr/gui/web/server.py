@@ -250,9 +250,13 @@ def create_app() -> FastAPI:
                 "/skills/static/", "/projects/static/", "/oauth/static/",
                 "/static/shared/", "/static/development/",
             ]):
-                # Versioned assets (?v=) can be cached for a long time: a content
-                # change bumps the query key. Unversioned files still revalidate.
-                if request.query_params.get("v"):
+                # Cutroom & planning modules iterate fast: always revalidate (ETag/304) so browsers
+                # never mix cached old CSS with newer JS modules after edits.
+                always_revalidate = (
+                    path.startswith("/static/development/planning/")
+                    or path in {"/static/development/styles.css", "/static/development/app.js"}
+                )
+                if request.query_params.get("v") and not always_revalidate:
                     response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
                     if "pragma" in response.headers:
                         del response.headers["Pragma"]
@@ -1468,6 +1472,12 @@ class UnifiedGuiServer:
     def _run_server_thread(self):
         """Run the server in a thread"""
         try:
+            try:
+                from distr.core.agent.services.rag.project import deactivate_all_projects
+
+                deactivate_all_projects()
+            except Exception as e:
+                logger.warning("Startup project deactivation skipped: %s", e)
             logger.info("Creating unified GUI app...")
             self.app = create_app()
             self.app.state.unified_gui_server = self

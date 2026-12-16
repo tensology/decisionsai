@@ -721,7 +721,26 @@ def _make_track(grabber: ScreenGrabber, executor: ThreadPoolExecutor, fps: int =
             self._next = 0.0
             self._last = None
             self._fps = clamp_fps(fps)
+            self._grabber = grabber
+            self._swap_lock = threading.Lock()
             self.frames = 0
+
+        @property
+        def current_grabber(self):
+            with self._swap_lock:
+                return self._grabber
+
+        def set_grabber(self, new_grabber) -> None:
+            with self._swap_lock:
+                old_grabber = self._grabber
+                self._grabber = new_grabber
+                self._last = None
+            close_fn = getattr(old_grabber, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
 
         def set_fps(self, value: int) -> None:
             self._fps = clamp_fps(value, default=self._fps)
@@ -736,11 +755,14 @@ def _make_track(grabber: ScreenGrabber, executor: ThreadPoolExecutor, fps: int =
             elif self._next > now:
                 await asyncio.sleep(self._next - now)
             self._next = max(self._next + 1.0 / current_fps, time.monotonic() - 0.5 / current_fps)
-            frame = await loop.run_in_executor(executor, _safe_grab, grabber)
+            with self._swap_lock:
+                active_grabber = self._grabber
+            frame = await loop.run_in_executor(executor, _safe_grab, active_grabber)
             if frame is None:
                 frame = self._last
             if frame is None:
-                frame = av.VideoFrame(grabber.size[0], grabber.size[1], "yuv420p")
+                w, h = active_grabber.size
+                frame = av.VideoFrame(w, h, "yuv420p")
                 for plane, fill in zip(frame.planes, (16, 128, 128)):
                     plane.update(bytes([fill]) * plane.buffer_size)
             self._last = frame
@@ -952,23 +974,28 @@ class WebRTCScreenServer:
 
     def __init__(self, input_handler: Callable[[dict], None], cursor_path: Optional[str] = None,
                  grabber_factory: Callable[[dict], ScreenGrabber] = None, stun_urls=None,
-                 ice_servers=None, fps: int = FPS, audio_factory=None):
+                 ice_servers=None, fps: int = FPS, audio_factory=None,
+                 on_pointer_frame: Optional[Callable[[Optional[dict]], None]] = None):
         self._input_handler = input_handler
         self._cursor_path = cursor_path
         self._grabber_factory = grabber_factory or (
             lambda geo, displays=None: ScreenGrabber(geo, cursor_path, displays=displays)
         )
         self._audio_factory = audio_factory
+        self._on_pointer_frame = on_pointer_frame
         if ice_servers is not None:
             self._ice_servers = sanitize_ice_servers(ice_servers)
         else:
             self._ice_servers = [{"urls": url} for url in (STUN_URLS if stun_urls is None else stun_urls)]
         self._stun_urls = [s["urls"] if isinstance(s["urls"], str) else s["urls"][0] for s in self._ice_servers]
         self._fps = fps
+        self._active_quality: Optional[str] = None
+        self._active_local_cursor: bool = False
         self._loop = None
         self._loop_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webrtc-capture")
         self._session = None  # (session_id, pc, pump, track, audio_track)
+        self._whip_teardown = None  # {"url": str, "headers": dict}
 
     def _ensure_loop(self):
         with self._loop_lock:
@@ -1012,6 +1039,50 @@ class WebRTCScreenServer:
             )
         )
 
+    def publish_whip(self, whip_url: str, headers: dict, geometry: dict, session_id: str,
+                     ice_servers=None, displays=None, quality: Optional[str] = None,
+                     fps: Optional[int] = None, stream_audio: bool = DEFAULT_STREAM_AUDIO) -> dict:
+        """Publish one desktop stream upstream to an SFU WHIP endpoint."""
+        if not whip_url or not isinstance(whip_url, str):
+            raise RuntimeError("Missing WHIP URL")
+        if not screen_capture_allowed():
+            raise RuntimeError(PERMISSION_ERROR)
+        grabber = self._make_grabber(geometry, displays)
+        servers = sanitize_ice_servers(ice_servers) if ice_servers is not None else self._ice_servers
+        return self._run(
+            self._publish_whip(
+                whip_url, dict(headers or {}), grabber, str(session_id or ""), servers,
+                quality=quality, fps=fps, stream_audio=bool(stream_audio),
+            )
+        )
+
+    def switch_screen(self, geometry: dict, displays=None, quality: Optional[str] = None) -> dict:
+        """Swap the active WebRTC capture grabber in-place without tearing down the session."""
+        session = self._session
+        if not session:
+            return {"switched": False}
+        track = session[3]
+        preset = quality_preset(quality if quality is not None else self._active_quality)
+        if quality is not None:
+            self._active_quality = quality
+        new_grabber = self._make_grabber(geometry, displays)
+        set_max_size = getattr(new_grabber, "set_max_size", None)
+        if callable(set_max_size):
+            set_max_size(preset["max_width"], preset["max_height"])
+        set_local_cursor = getattr(new_grabber, "set_local_cursor", None)
+        if callable(set_local_cursor):
+            set_local_cursor(self._active_local_cursor)
+        track.set_grabber(new_grabber)
+        out = {
+            "switched": True,
+            "width": new_grabber.size[0],
+            "height": new_grabber.size[1],
+        }
+        pointer = getattr(new_grabber, "pointer_position", lambda: None)()
+        if pointer:
+            out["pointer"] = pointer
+        return out
+
     def close(self, session_id: Optional[str] = None) -> bool:
         """Close the live session (only if it matches ``session_id`` when one is given)."""
         if self._loop is None:
@@ -1023,11 +1094,23 @@ class WebRTCScreenServer:
         if not session or (session_id is not None and session[0] != session_id):
             return False
         self._session = None
+        whip = self._whip_teardown
+        self._whip_teardown = None
         _, pc, pump, _track, audio_track = session
         pump.stop()
         if audio_track is not None:
             try:
                 audio_track.stop()
+            except Exception:
+                pass
+        if whip and whip.get("url"):
+            try:
+                import requests
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(
+                    None,
+                    lambda: requests.delete(whip["url"], headers=whip.get("headers") or {}, timeout=3),
+                )
             except Exception:
                 pass
         try:
@@ -1038,6 +1121,105 @@ class WebRTCScreenServer:
         logger.info("WebRTC screen session %s closed", session[0][:12])
         return True
 
+    async def _publish_whip(self, whip_url: str, headers: dict, grabber: ScreenGrabber, session_id: str,
+                            ice_servers=None, quality: Optional[str] = None, fps: Optional[int] = None,
+                            stream_audio: bool = DEFAULT_STREAM_AUDIO) -> dict:
+        from urllib.parse import urljoin
+        import requests
+        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+        from aiortc.rtcrtpsender import RTCRtpSender
+
+        started_at = time.monotonic()
+        await self._close()
+        self._active_quality = quality
+        self._active_local_cursor = True
+        preset = quality_preset(quality)
+        set_max_size = getattr(grabber, "set_max_size", None)
+        if callable(set_max_size):
+            set_max_size(preset["max_width"], preset["max_height"])
+        set_local_cursor = getattr(grabber, "set_local_cursor", None)
+        if callable(set_local_cursor):
+            set_local_cursor(True)
+        effective_fps = clamp_fps(fps, default=self._fps) if fps is not None else self._fps
+        tune_encoders(preset["bitrates"])
+        tune_ice_gathering()
+        config = RTCConfiguration(iceServers=_rtc_ice_servers(ice_servers if ice_servers is not None else self._ice_servers))
+        pc = RTCPeerConnection(configuration=config)
+        pump = InputPump(self._input_handler)
+        track = None
+
+        def report_whip_pointer():
+            if callable(self._on_pointer_frame) and track is not None:
+                active = track.current_grabber
+                pointer = getattr(active, "pointer_position", lambda: None)()
+                self._on_pointer_frame(pointer)
+
+        track = _make_track(grabber, self._executor, effective_fps, on_frame=report_whip_pointer)
+        audio_track = None
+        self._session = (session_id, pc, pump, track, None)
+
+        @pc.on("connectionstatechange")
+        async def on_state():
+            logger.info("WebRTC WHIP session %s: %s", session_id[:12], pc.connectionState)
+            if pc.connectionState in ("failed", "closed"):
+                await self._close(session_id)
+
+        try:
+            video_transceiver = pc.addTransceiver(track, direction="sendonly")
+            caps = RTCRtpSender.getCapabilities("video").codecs
+            prefs = [c for c in caps if c.mimeType == "video/H264"] + [c for c in caps if c.mimeType == "video/VP8"]
+            if prefs:
+                video_transceiver.setCodecPreferences(prefs)
+            if stream_audio and (self._audio_factory is not None or system_audio_available()):
+                try:
+                    audio_track = _make_audio_track(self._audio_factory)
+                    pc.addTransceiver(audio_track, direction="sendonly")
+                    self._session = (session_id, pc, pump, track, audio_track)
+                except Exception as exc:
+                    logger.warning("WebRTC WHIP desktop audio unavailable, continuing with video only: %s", exc)
+                    audio_track = None
+
+            offer = await pc.createOffer()
+            await pc.setLocalDescription(offer)
+            req_headers = {"Content-Type": "application/sdp", **headers}
+            loop = asyncio.get_running_loop()
+            resp = await loop.run_in_executor(
+                None,
+                lambda: requests.post(whip_url, data=pc.localDescription.sdp.encode("utf-8"), headers=req_headers, timeout=15),
+            )
+            if resp.status_code not in (200, 201):
+                raise RuntimeError(f"SFU WHIP error ({resp.status_code}): {resp.text[:200]}")
+            loc = resp.headers.get("Location")
+            teardown_url = urljoin(whip_url, loc) if loc else whip_url
+            self._whip_teardown = {"url": teardown_url, "headers": headers}
+            await pc.setRemoteDescription(RTCSessionDescription(sdp=resp.text, type="answer"))
+        except Exception:
+            await self._close(session_id)
+            raise
+
+        logger.info(
+            "WebRTC WHIP session %s live in %.0fms at %sx%s, %s fps (quality=%s, audio=%s)",
+            session_id[:12],
+            (time.monotonic() - started_at) * 1000,
+            *grabber.size,
+            effective_fps,
+            quality or "high",
+            bool(audio_track),
+        )
+        out = {
+            "success": True,
+            "sdp": True,
+            "transport": "sfu",
+            "session_id": session_id,
+            "width": grabber.size[0],
+            "height": grabber.size[1],
+            "audio": bool(audio_track),
+        }
+        pointer = getattr(grabber, "pointer_position", lambda: None)()
+        if pointer:
+            out["pointer"] = pointer
+        return out
+
     async def _answer(self, offer_sdp: str, grabber: ScreenGrabber, session_id: str, ice_servers=None,
                       quality: Optional[str] = None, fps: Optional[int] = None,
                       stream_audio: bool = DEFAULT_STREAM_AUDIO) -> dict:
@@ -1046,6 +1228,8 @@ class WebRTCScreenServer:
 
         started_at = time.monotonic()
         await self._close()
+        self._active_quality = quality
+        self._active_local_cursor = False
         preset = quality_preset(quality)
         set_max_size = getattr(grabber, "set_max_size", None)
         if callable(set_max_size):
@@ -1058,13 +1242,18 @@ class WebRTCScreenServer:
         pump = InputPump(self._input_handler)
         pointer_channel = None
         last_pointer_report = None
+        track = None
 
         def report_pointer():
             nonlocal last_pointer_report
+            active = track.current_grabber if track is not None else grabber
+            pointer = getattr(active, "pointer_position", lambda: None)()
+            if callable(self._on_pointer_frame):
+                self._on_pointer_frame(pointer)
             if pointer_channel is None or pointer_channel.readyState != "open" or pointer_channel.bufferedAmount > 4096:
                 return
             sequence = pump.pointer_sequence
-            pointer = getattr(grabber, "pointer_position", lambda: None)()
+            pointer = getattr(active, "pointer_position", lambda: None)()
             if sequence != pump.pointer_sequence:
                 return  # input completed during the sample; use the next frame
             state = (sequence, pointer)
@@ -1089,13 +1278,16 @@ class WebRTCScreenServer:
                     return
                 view = parse_viewport(raw)
                 if view is not None:
-                    setter = getattr(grabber, "set_view", None)
+                    target_grabber = track.current_grabber if track is not None else grabber
+                    setter = getattr(target_grabber, "set_view", None)
                     if setter:
                         setter(view)
                     return
                 overlay = parse_cursor_overlay(raw)
                 if overlay is not None:
-                    setter = getattr(grabber, "set_local_cursor", None)
+                    self._active_local_cursor = bool(overlay)
+                    target_grabber = track.current_grabber if track is not None else grabber
+                    setter = getattr(target_grabber, "set_local_cursor", None)
                     if setter:
                         setter(overlay)
                     return
@@ -1111,7 +1303,8 @@ class WebRTCScreenServer:
                     return
                 sync_id = parse_pointer_sync(raw)
                 if sync_id is not None:
-                    pointer = getattr(grabber, "pointer_position", lambda: None)()
+                    target_grabber = track.current_grabber if track is not None else grabber
+                    pointer = getattr(target_grabber, "pointer_position", lambda: None)()
                     channel.send(json.dumps({"type": "pointer_synced", "sync_id": sync_id, "pointer": pointer}))
 
             @channel.on("close")

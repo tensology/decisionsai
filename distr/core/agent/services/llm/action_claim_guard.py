@@ -43,6 +43,7 @@ _ACTIONABLE_REQUEST_RE = re.compile(
     # Apps / browser / files / clipboard / tickets
     r"|\b(?:open|launch|close|quit|restart|focus)\s+(?:the\s+)?(?:app|chrome|brave|safari|firefox|cursor|terminal|finder|slack|spotify|notes|calendar|decisions|browser|url|website|page|file)\b"
     r"|\b(?:take\s+a\s+screenshot|read\s+(?:my\s+|the\s+)?clipboard|paste\s+|copy\s+|create\s+(?:a\s+)?ticket|move\s+(?:the\s+)?ticket|delete\s+(?:the\s+)?file|run\s+(?:the\s+)?command|search\s+the\s+web)\b"
+    r"|\b(?:put|write|set|save|copy|draft|build|generate)\b.{0,50}\bclipboard\b"
     r")"
 )
 
@@ -68,6 +69,7 @@ _COMPLETION_CLAIM_RE = re.compile(
     r"|\b(?:volume|brightness)\s+(?:is\s+now|has\s+been\s+set|set\s+to)\b"
     r"|\b(?:now\s+playing|playing\s+(?:spotify|apple\s+music|music|the\s+music|your\s+music|that\s+(?:song|track))|spotify\s+is\s+(?:now\s+)?playing|music\s+(?:is\s+)?(?:now\s+)?(?:playing|paused|stopped))\b"
     r"|\b(?:wi-?fi|bluetooth|dark\s+mode|light\s+mode)\s+(?:is\s+now|has\s+been)\s+(?:on|off|enabled|disabled|toggled)\b"
+    r"|\b(?:in|to|into|onto)\s+your\s+clipboard\b"
     r"|\b(?:you\s+have\s+(?:no|\d+)\s+(?:new\s+|unread\s+)?(?:emails|messages)|your\s+(?:gmail|inbox|battery)\s+(?:is|shows|has))\b"
     r")"
 )
@@ -75,7 +77,14 @@ _COMPLETION_CLAIM_RE = re.compile(
 
 def is_actionable_user_request(user_message: str) -> bool:
     """Return True when the user asked for a real tool/side-effect or live data check."""
-    text = str(user_message or "").strip()
+    try:
+        from distr.core.agent.services.llm.tool_execution_policy import (
+            _latest_user_instruction,
+        )
+
+        text = _latest_user_instruction(user_message)
+    except Exception:
+        text = str(user_message or "").strip()
     if not text or len(text) < 3:
         return False
     # Ignore pure explanatory / conceptual questions ("how do I mute Spotify?", "what is volume?")

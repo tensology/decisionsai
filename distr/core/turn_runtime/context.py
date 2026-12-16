@@ -57,11 +57,22 @@ def development_system_instruction(
     project_folder: str,
     autonomy_level: str,
 ) -> str:
-    mode = (
-        "Inspect and plan with read-only project tools. Do not modify files or run mutating commands."
-        if autonomy_level == "plan"
-        else "Work as the active coding agent. Inspect the project architecture first, edit with scoped tools, run relevant checks, and continue until the request is handled or a user decision is required."
-    )
+    if autonomy_level == "plan":
+        mode = "Inspect and plan with read-only project tools. Do not modify files or run mutating commands."
+    elif autonomy_level == "orchestrate":
+        mode = (
+            "You are in Thread Orchestrator Mode, acting as the conversational orchestrator coordinating this work. "
+            "Break multi-step tasks into 3 to 8 ordered steps using `update_steps`. "
+            "Delegate independent research, coding, or audit slices to worker subagents via `spawn_subagent` or `spawn_subagents_parallel` "
+            "(setting `complexity` to `low`, `medium`, `high`, or `auto`, and `read_only=true` for research/audits), "
+            "collect results with `wait_subagents`, verify material changes yourself before declaring completion, "
+            "and return a concise, verified summary."
+        )
+    else:
+        mode = (
+            "Work as the active coding agent. Inspect the project architecture first, edit with scoped tools, "
+            "run relevant checks, and continue until the request is handled or a user decision is required."
+        )
     scope = [
         f"Project folder: {project_folder}" if project_folder else "",
         f"Board: {metadata.get('board_key')}" if metadata.get("board_key") else "",

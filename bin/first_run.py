@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 import getpass
 import hashlib
+import importlib.metadata
 from importlib.metadata import PackageNotFoundError, version
 import json
 import os
@@ -41,6 +42,8 @@ CHAT_PROVIDERS = {
     "anthropic": "Anthropic",
     "groq": "Groq",
     "": "Set up chat later",
+    "chatgpt": "ChatGPT subscription via signed-in Codex CLI (no API key)",
+    "demo": "Offline Demo Mode (no API key, safe practice & dry-run)",
 }
 STT_PROVIDERS = {
     "assemblyai": "AssemblyAI (cloud)",
@@ -48,7 +51,14 @@ STT_PROVIDERS = {
     "whisper": "Whisper.cpp base.en (local, 148 MB model)",
     "vosk": "Vosk small English (local, 41 MB model)",
     "": "Set up speech later",
+    "parakeet:v3": "Parakeet v3 ONNX (local, 670 MB, 25 languages - recommended)",
+    "whisper:small": "Whisper Small ONNX (local, 249 MB, 99 languages)",
+    "canary:180m-flash": "Canary 180M Flash ONNX (local, 580 MB, EN/DE/ES/FR)",
+    "whisper:turbo": "Whisper Turbo ONNX (local, 1.08 GB, 99 languages)",
 }
+LOCAL_STT_PROVIDERS = frozenset(
+    {"whisper", "vosk", "parakeet:v3", "whisper:small", "canary:180m-flash", "whisper:turbo"}
+)
 TTS_PROVIDERS = {
     "openai": "OpenAI speech (cloud)",
     "elevenlabs": "ElevenLabs (cloud)",
@@ -83,13 +93,15 @@ def read_answer(terminal, prompt):
 
 def pick(terminal, title, choices, default):
     items = list(choices)
+    default_key = default if default in items else items[0]
+    default_num = items.index(default_key) + 1
     print("\n" + title)
     for position, name in enumerate(items, 1):
         print(f"  {position}. {choices[name]}")
     while True:
-        value = read_answer(terminal, f"Choose [{items.index(default) + 1}]: ")
+        value = read_answer(terminal, f"Choose [{default_num}]: ")
         if not value:
-            return default
+            return default_key
         if value.isascii() and value.isdecimal() and 1 <= int(value) <= len(items):
             return items[int(value) - 1]
         print(f"Enter a number from 1 to {len(items)}.")
@@ -99,11 +111,16 @@ def connect(terminal, vendor, keys):
     if vendor not in KEY_PAGES or vendor in keys:
         return True
     while True:
-        action = pick(terminal, f"Connect {vendor}", {
-            "paste": "Paste an API key",
-            "open": "Open the provider’s API key page",
-            "back": "Choose another provider",
-        }, "paste")
+        action = pick(
+            terminal,
+            f"Connect {vendor}",
+            {
+                "paste": "Paste an API key",
+                "open": "Open the provider's API key page",
+                "back": "Choose another provider",
+            },
+            "paste",
+        )
         if action == "back":
             return False
         if action == "open":
@@ -136,6 +153,44 @@ def model(terminal, title, default):
         print("Enter a model ID from your provider.")
 
 
+def _choose_zero_key_auto_profile(terminal):
+    from distr.core.accounts_discovery import detect_local_accounts
+
+    print("\nScanning signed-in tools and local models on this computer...")
+    accounts = detect_local_accounts()
+    for line in accounts.summary_lines():
+        print(f"  - {line}")
+    chat_prov, chat_mod, note = accounts.recommend_zero_key_route()
+    print(f"Recommended route: {note}")
+
+    stt_choice = pick(
+        terminal,
+        "Local on-device speech recognition (no API key)",
+        {
+            "parakeet:v3": STT_PROVIDERS["parakeet:v3"],
+            "whisper:small": STT_PROVIDERS["whisper:small"],
+            "": "Skip speech download for now",
+        },
+        "parakeet:v3",
+    )
+    tts_choice = ""
+    voice = ""
+    if stt_choice:
+        use_kokoro = pick(
+            terminal,
+            "Local spoken replies",
+            {
+                "off": "Off by default (written replies only)",
+                "kokoro": TTS_PROVIDERS["kokoro"],
+            },
+            "off",
+        )
+        if use_kokoro == "kokoro":
+            tts_choice = "kokoro"
+            voice = "af_heart"
+    return InstallProfile(chat_prov, chat_mod, stt_choice, "", tts_choice, "", voice)
+
+
 def choose_profile(terminal):
     if terminal is None:
         print("Installing core only. Run setup again with --setup-providers to connect providers.")
@@ -146,70 +201,133 @@ def choose_profile(terminal):
 
     print("\nDecisionsAI first-run setup")
     keys = {}
-    mode = pick(terminal, "How would you like to set up DecisionsAI?", {
-        "quick": "Quick Setup: one OpenAI API key for chat, transcription, and voice",
-        "manual": "Manual Setup: choose each provider and model",
-        "later": "Install core and connect providers later",
-    }, "quick")
+    mode = pick(
+        terminal,
+        "How would you like to set up DecisionsAI?",
+        {
+            "quick": "Quick Setup: one OpenAI API key for chat, transcription, and voice",
+            "manual": "Manual Setup: choose each provider and model",
+            "later": "Install core and connect providers later",
+            "auto": "Zero-Key Setup: auto-detect signed-in ChatGPT (Codex), local Ollama, or offline Demo",
+        },
+        "quick",
+    )
     if mode == "quick" and connect(terminal, "openai", keys):
         profile = InstallProfile(
-            "openai", DEFAULT_MODELS["openai"], "openai", DEFAULT_OPENAI_WHISPER_MODEL,
-            "openai", DEFAULT_OPENAI_TTS_MODEL, "alloy",
+            "openai",
+            DEFAULT_MODELS["openai"],
+            "openai",
+            DEFAULT_OPENAI_WHISPER_MODEL,
+            "openai",
+            DEFAULT_OPENAI_TTS_MODEL,
+            "alloy",
         )
     elif mode == "later":
         profile = InstallProfile("", "")
+    elif mode == "auto":
+        profile = _choose_zero_key_auto_profile(terminal)
     else:
         profile = choose_manual_profile(terminal, keys)
     print(f"\nChat: {CHAT_PROVIDERS[profile.chat_provider]}{f' / {profile.chat_model}' if profile.chat_model else ''}")
     print("Transcription: " + " / ".join(filter(None, (STT_PROVIDERS[profile.stt_provider], profile.stt_model))))
-    print("Speech: " + " / ".join(filter(None, (
-        TTS_PROVIDERS.get(profile.tts_provider, "Set up later"), profile.tts_model, profile.voice,
-    ))))
+    print(
+        "Speech: "
+        + " / ".join(
+            filter(
+                None,
+                (
+                    TTS_PROVIDERS.get(profile.tts_provider, "Set up later"),
+                    profile.tts_model,
+                    profile.voice,
+                ),
+            )
+        )
+    )
     print(f"Audio: {profile.input_device} / {profile.output_device}")
     if profile.download_ollama:
         print(f"Ollama: download {profile.chat_model} (can be several GB)")
-    if pick(terminal, "Apply these settings and install the selected dependencies?",
-            {"install": "Install and save settings", "cancel": "Cancel setup"}, "install") == "cancel":
+    if (
+        pick(
+            terminal,
+            "Apply these settings and install the selected dependencies?",
+            {"install": "Install and save settings", "cancel": "Cancel setup"},
+            "install",
+        )
+        == "cancel"
+    ):
         raise InterruptedError
     return profile, keys
 
 
 def choose_manual_profile(terminal, keys):
     from distr.core.agent.constants import (
-        DEFAULT_ASSEMBLYAI_MODEL, DEFAULT_MODELS, DEFAULT_OPENAI_WHISPER_MODEL,
-        KOKORO_VOICES, VALID_ASSEMBLYAI_MODELS, VALID_OPENAI_TRANSCRIPTION_MODELS,
+        DEFAULT_ASSEMBLYAI_MODEL,
+        DEFAULT_MODELS,
+        DEFAULT_OPENAI_WHISPER_MODEL,
+        KOKORO_VOICES,
+        VALID_ASSEMBLYAI_MODELS,
+        VALID_OPENAI_TRANSCRIPTION_MODELS,
     )
     from distr.core.agent.services.tts.openai_tts_config import (
-        DEFAULT_OPENAI_TTS_MODEL, VALID_OPENAI_TTS_MODELS, voices_for_openai_tts_model,
+        DEFAULT_OPENAI_TTS_MODEL,
+        VALID_OPENAI_TTS_MODELS,
+        voices_for_openai_tts_model,
     )
 
+    chat_defaults = {
+        **DEFAULT_MODELS,
+        "chatgpt": "codex-default",
+        "demo": "offline-practice",
+    }
     chat = provider(terminal, "1. Chat provider", CHAT_PROVIDERS, "", keys)
-    chat_model = model(terminal, "Chat model ID", DEFAULT_MODELS.get(chat, "")) if chat else ""
+    chat_model = model(terminal, "Chat model ID", chat_defaults.get(chat, "")) if chat else ""
     download_ollama = False
     if chat == "ollama" and shutil.which("ollama"):
-        download_ollama = pick(terminal, "Local Ollama model", {
-            "later": "Use an installed model or download it later",
-            "download": f"Download {chat_model} now (can be several GB)",
-        }, "later") == "download"
+        download_ollama = (
+            pick(
+                terminal,
+                "Local Ollama model",
+                {
+                    "later": "Use an installed model or download it later",
+                    "download": f"Download {chat_model} now (can be several GB)",
+                },
+                "later",
+            )
+            == "download"
+        )
     stt = provider(terminal, "2. Speech to text", STT_PROVIDERS, "", keys)
     stt_model = ""
     if stt == "assemblyai":
-        stt_model = pick(terminal, "Transcription model",
-                         {item: item for item in VALID_ASSEMBLYAI_MODELS},
-                         DEFAULT_ASSEMBLYAI_MODEL)
+        stt_model = pick(
+            terminal,
+            "Transcription model",
+            {item: item for item in VALID_ASSEMBLYAI_MODELS},
+            DEFAULT_ASSEMBLYAI_MODEL,
+        )
     if stt == "openai":
-        stt_model = pick(terminal, "Transcription model",
-                         {item: item for item in VALID_OPENAI_TRANSCRIPTION_MODELS},
-                         DEFAULT_OPENAI_WHISPER_MODEL)
+        stt_model = pick(
+            terminal,
+            "Transcription model",
+            {item: item for item in VALID_OPENAI_TRANSCRIPTION_MODELS},
+            DEFAULT_OPENAI_WHISPER_MODEL,
+        )
 
     tts = tts_model = voice = ""
     if stt:
         tts = provider(terminal, "3. Text to speech", TTS_PROVIDERS, "openai", keys)
         if tts == "openai":
-            tts_model = pick(terminal, "Voice model", {item: item for item in VALID_OPENAI_TTS_MODELS},
-                             DEFAULT_OPENAI_TTS_MODEL)
-            voice = pick(terminal, "Voice", {item: item for item in sorted(voices_for_openai_tts_model(tts_model))},
-                         "alloy")
+            tts_model = pick(
+                terminal,
+                "Voice model",
+                {item: item for item in VALID_OPENAI_TTS_MODELS},
+                DEFAULT_OPENAI_TTS_MODEL,
+            )
+            voice = pick(
+                terminal,
+                "Voice",
+                {item: item for item in sorted(voices_for_openai_tts_model(tts_model))},
+                "alloy",
+            )
         elif tts == "elevenlabs":
             tts_model = model(terminal, "Voice model ID", "eleven_flash_v2_5")
             voice = model(terminal, "Voice ID from your ElevenLabs account", "")
@@ -220,16 +338,46 @@ def choose_manual_profile(terminal, keys):
     print("System Default follows your operating system when headphones or microphones change.")
     input_device = read_answer(terminal, "Microphone name [System Default]: ") or "System Default"
     output_device = read_answer(terminal, "Speaker name [System Default]: ") or "System Default"
-    return InstallProfile(chat, chat_model, stt, stt_model, tts, tts_model, voice, input_device,
-                          output_device, download_ollama)
+    return InstallProfile(
+        chat,
+        chat_model,
+        stt,
+        stt_model,
+        tts,
+        tts_model,
+        voice,
+        input_device,
+        output_device,
+        download_ollama,
+    )
+
+
+def _find_uv_binary() -> str | None:
+    managed = Path.home() / ".decisions" / "runtime" / "bin" / "uv"
+    if managed.is_file() and os.access(managed, os.X_OK):
+        return str(managed)
+    return shutil.which("uv")
 
 
 def install_packages(requirements):
     with tempfile.TemporaryDirectory(prefix="decisions-install-") as directory:
         requirements_file = Path(directory) / "requirements.txt"
         requirements_file.write_text("\n".join(requirements) + "\n", encoding="utf-8")
-        subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(requirements_file)],
-                       check=True, env={**os.environ, "DEBUG": "0"})
+        env = {**os.environ, "DEBUG": "0"}
+        uv_bin = _find_uv_binary()
+        if uv_bin and os.environ.get("DECISIONS_DISABLE_UV_PIP") != "1":
+            res = subprocess.run(
+                [uv_bin, "pip", "install", "--python", sys.executable, "-r", str(requirements_file)],
+                check=False,
+                env=env,
+            )
+            if res.returncode == 0:
+                return
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-r", str(requirements_file)],
+            check=True,
+            env=env,
+        )
 
 
 def requirements_missing(requirements):
@@ -241,13 +389,17 @@ def requirements_missing(requirements):
             name = name.partition(separator)[0]
         try:
             version(name)
+            dist = importlib.metadata.distribution(name)
+            installer_marker = dist.read_text("INSTALLER")
+            if installer_marker is not None and not installer_marker.strip():
+                return True
         except PackageNotFoundError:
             return True
     return False
 
 
 def install_speech_models(profile):
-    local_stt = profile.stt_provider in ("whisper", "vosk")
+    local_stt = profile.stt_provider in LOCAL_STT_PROVIDERS
     local_tts = profile.tts_provider == "kokoro"
     if not (local_stt or local_tts):
         return
@@ -261,13 +413,16 @@ def install_speech_models(profile):
 
         def progress(received, total):
             nonlocal previous
-            percent = received * 100 // total
+            percent = received * 100 // max(1, total)
             if show_bar and percent != previous:
                 width = 24
                 filled = percent * width // 100
                 bar = "#" * filled + "-" * (width - filled)
-                print(f"\r[{bar}] {percent:3d}%  {received / 1e6:6.1f} / {total / 1e6:.1f} MB",
-                      end="", flush=True)
+                print(
+                    f"\r[{bar}] {percent:3d}%  {received / 1e6:6.1f} / {total / 1e6:.1f} MB",
+                    end="",
+                    flush=True,
+                )
                 previous = percent
 
         try:
@@ -310,7 +465,9 @@ def install_step(operation, argument, terminal, label):
 
 
 def apply_profile(profile, keys, existing, configure, terminal):
-    requirements = selected_requirements(ROOT / "requirements.txt", stt=profile.stt_provider, tts=profile.tts_provider)
+    requirements = selected_requirements(
+        ROOT / "requirements.txt", stt=profile.stt_provider, tts=profile.tts_provider
+    )
     if sys.platform == "darwin":
         requirements.append("pyobjc-framework-Cocoa")
     fingerprint = hashlib.sha256("\n".join(requirements).encode()).hexdigest()
@@ -320,6 +477,7 @@ def apply_profile(profile, keys, existing, configure, terminal):
     if configure or existing is None:
         install_step(install_models, profile, terminal, "Preparing local models")
         from distr.core.utils import save_settings_to_db
+
         save_settings_to_db(profile.settings(keys))
         print("\nSetup complete. You can update your choices in Settings.")
         if profile.chat_provider == "ollama" and not profile.download_ollama:
@@ -328,7 +486,10 @@ def apply_profile(profile, keys, existing, configure, terminal):
             print(f"Local chat uses your Ollama server. If needed, run: ollama pull {profile.chat_model}")
     MARKER.parent.mkdir(parents=True, exist_ok=True)
     pending = MARKER.with_suffix(".pending")
-    pending.write_text(json.dumps({"choices": asdict(profile), "requirements": fingerprint}), encoding="utf-8")
+    pending.write_text(
+        json.dumps({"choices": asdict(profile), "requirements": fingerprint}),
+        encoding="utf-8",
+    )
     pending.replace(MARKER)
 
 
@@ -355,8 +516,10 @@ def main():
         print(f"\n{exc or 'Setup cancelled.'} Run the installer again to continue.", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError:
-        print("\nA dependency or model could not be installed. Review the error above and rerun setup.",
-              file=sys.stderr)
+        print(
+            "\nA dependency or model could not be installed. Review the error above and rerun setup.",
+            file=sys.stderr,
+        )
         return 1
     except (OSError, ValueError) as exc:
         print(f"\nSetup could not finish. {exc}. Run the installer again to retry.", file=sys.stderr)

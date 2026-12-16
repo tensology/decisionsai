@@ -1,13 +1,18 @@
 import { esc, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
+import { CUTROOM_ICONS, EXIT_TRANSITION_OPTIONS, TRANSITION_OPTIONS } from './cutroom-icons.js?v=20261215-elements1';
 
 export const LAYER_TYPES = [
     { kind: 'text', label: 'Text overlay' },
+    { kind: 'card', label: 'Icon card' },
     { kind: 'image', label: 'Image / SVG' },
     { kind: 'widget', label: 'Widget (HTML / CSS)' },
     { kind: 'hyperframe', label: 'HyperFrame card' },
+    { kind: 'blender_3d', label: '3D Scene (Blender)' },
     { kind: 'audio', label: 'Audio track (Voice / Music / SFX)' },
     { kind: 'captions', label: 'Captions (.vtt)' },
 ];
+
+const CARD_SWATCHES = ['#f97316', '#38bdf8', '#4ade80', '#f87171', '#c084fc', '#fbbf24'];
 
 const WIDGET_PRESETS = {
     lower_third: {
@@ -133,12 +138,14 @@ export function openLayerEditor({
     onDelete = null,
     onUploadMedia = null,
     onCreateHyperframe = null,
+    onRenderBlender3d = null,
 } = {}) {
     const isNew = !layer?.id;
     const kind = layer?.kind || 'text';
     const typeMeta = LAYER_TYPES.find((t) => t.kind === kind) || LAYER_TYPES[0];
     const items = Array.isArray(projectMedia?.items) ? projectMedia.items : [];
     const hyperframes = Array.isArray(projectMedia?.hyperframes) ? projectMedia.hyperframes : [];
+    const blendFiles = Array.isArray(projectMedia?.blend_files) ? projectMedia.blend_files : [];
     const images = items.filter((m) => m.kind === 'image');
     const audios = items.filter((m) => m.kind === 'audio');
     const captions = items.filter((m) => m.kind === 'captions' || String(m.name || '').toLowerCase().endsWith('.vtt'));
@@ -146,7 +153,7 @@ export function openLayerEditor({
     const startVal = Number.isFinite(Number(layer.start)) ? Number(layer.start) : Math.max(0, Math.round(playheadTime * 100) / 100);
     const durDefault = kind === 'captions' || kind === 'audio' ? Math.max(2, totalDuration) : 4;
     const durVal = Number.isFinite(Number(layer.duration)) && Number(layer.duration) > 0 ? Number(layer.duration) : durDefault;
-    const isVisual = ['text', 'image', 'widget', 'hyperframe'].includes(kind);
+    const isVisual = ['text', 'card', 'image', 'widget', 'hyperframe', 'blender_3d'].includes(kind);
 
     const mediaOptions = (list, selectedPath, emptyLabel) => {
         const opts = [`<option value="">${esc(emptyLabel)}</option>`];
@@ -183,9 +190,9 @@ export function openLayerEditor({
                     <label>Duration (s)
                         <input type="number" name="duration" step="0.05" min="0.2" value="${durVal.toFixed(2)}">
                     </label>
-                    ${isVisual ? `<label>Animation
+                    ${isVisual ? `<label>Entrance animation
                         <select name="animation">
-                            ${[['none', 'None'], ['fade', 'Fade in / out'], ['slide-up', 'Slide up'], ['pop', 'Pop']].map(([v, l]) => `<option value="${v}"${(layer.animation || 'fade') === v ? ' selected' : ''}>${l}</option>`).join('')}
+                            ${TRANSITION_OPTIONS.map(([v, l]) => `<option value="${v}"${(layer.animation || 'fade') === v ? ' selected' : ''}>${l}</option>`).join('')}
                         </select>
                     </label>` : `<label>Stem / Role
                         <select name="stem">
@@ -193,6 +200,57 @@ export function openLayerEditor({
                         </select>
                     </label>`}
                 </div>
+                ${isVisual ? `
+                    <div class="plan-layer-grid-3">
+                        <label>Exit animation
+                            <select name="exit_animation">
+                                ${EXIT_TRANSITION_OPTIONS.map(([v, l]) => `<option value="${v}"${(layer.exit_animation || 'auto') === v ? ' selected' : ''}>${l}</option>`).join('')}
+                            </select>
+                        </label>
+                        <label>Enter dur (s)
+                            <input type="number" name="anim_in_s" step="0.05" min="0.05" max="3" value="${Number(layer.anim_in_s ?? 0.45).toFixed(2)}">
+                        </label>
+                        <label>Rotation (deg)
+                            <input type="number" name="rotation" step="0.5" min="-25" max="25" value="${Number(layer.rotation || 0)}">
+                        </label>
+                    </div>
+                ` : ''}
+                ${kind === 'card' ? `
+                    <div class="plan-layer-grid-2">
+                        <label>Card title
+                            <input type="text" name="title" value="${esc(layer.title || layer.name || 'Key Feature')}" required maxlength="120" placeholder="e.g. Scattered Terminals">
+                        </label>
+                        <label>Pill / Badge (optional)
+                            <input type="text" name="subtitle" value="${esc(layer.subtitle || '')}" maxlength="80" placeholder="e.g. Local or Cloud">
+                        </label>
+                    </div>
+                    <div class="plan-layer-grid-2">
+                        <label>Card style
+                            <select name="card_style">
+                                ${[['tile', 'Tile card'], ['emblem', 'Glowing emblem card'], ['row', 'Horizontal banner / row']].map(([v, l]) => `<option value="${v}"${(layer.card_style || 'tile') === v ? ' selected' : ''}>${l}</option>`).join('')}
+                            </select>
+                        </label>
+                        <label>Accent color
+                            <div class="plan-color-swatches">
+                                <input type="color" name="accent_color" value="${esc(layer.accent_color || '#f97316')}">
+                                ${CARD_SWATCHES.map((hex) => `<button type="button" class="plan-color-swatch" data-card-swatch="${hex}" style="background:${hex}" title="Use ${hex}" aria-label="Use ${hex}"></button>`).join('')}
+                            </div>
+                        </label>
+                    </div>
+                    <div class="plan-layer-icon-field">
+                        <span class="plan-layer-hint">Icon (${esc(layer.icon || 'spark')})</span>
+                        <input type="hidden" name="icon" value="${esc(layer.icon || 'spark')}">
+                        <div class="plan-icon-grid" role="radiogroup" aria-label="Card icon">
+                            ${Object.entries(CUTROOM_ICONS).map(([key, pathMarkup]) => {
+                                const active = (layer.icon || 'spark') === key;
+                                const svg = pathMarkup
+                                    ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${pathMarkup}</svg>`
+                                    : '<span>&#8709;</span>';
+                                return `<button type="button" class="plan-icon-btn${active ? ' is-selected' : ''}" data-card-icon="${esc(key)}" title="${esc(key)}" aria-pressed="${active}">${svg}</button>`;
+                            }).join('')}
+                        </div>
+                    </div>
+                ` : ''}
                 ${kind === 'text' ? `
                     <label>Text
                         <textarea name="text" rows="3" placeholder="On-screen caption or title text">${esc(layer.text || '')}</textarea>
@@ -206,9 +264,11 @@ export function openLayerEditor({
                         </label>
                         <label>Backdrop
                             <select name="bg_style">
-                                <option value="pill"${(layer.bg_style || 'pill') === 'pill' ? ' selected' : ''}>Dark pill</option>
-                                <option value="card"${layer.bg_style === 'card' ? ' selected' : ''}>Accent card</option>
                                 <option value="transparent"${layer.bg_style === 'transparent' ? ' selected' : ''}>Transparent</option>
+                                <option value="pill"${(layer.bg_style || 'pill') === 'pill' ? ' selected' : ''}>Dark pill</option>
+                                <option value="white-pill"${layer.bg_style === 'white-pill' ? ' selected' : ''}>White pill</option>
+                                <option value="card"${layer.bg_style === 'card' ? ' selected' : ''}>Accent card</option>
+                                <option value="bar"${layer.bg_style === 'bar' ? ' selected' : ''}>Orange divider bar</option>
                             </select>
                         </label>
                     </div>
@@ -245,8 +305,16 @@ export function openLayerEditor({
                         <input type="number" name="in_offset" step="0.1" min="0" value="${Number(layer.in_offset) || 0}">
                     </label>
                     <details class="plan-previz-details">
-                        <summary>+ Scaffold new HyperFrame composition in media/hyperframes/</summary>
+                        <summary>+ Scaffold new HyperFrame / 3D CSS composition in media/hyperframes/</summary>
                         <div class="plan-layer-hf-create">
+                            <label>Template style
+                                <select data-hf-template>
+                                    <option value="">Standard intro card</option>
+                                    <option value="3d-device-frame">3D Device Frame (perspective screen)</option>
+                                    <option value="3d-camera-tilt">3D Camera Tilt</option>
+                                    <option value="3d-floating-hero">3D Floating Hero Badge</option>
+                                </select>
+                            </label>
                             <label>Card title <input type="text" data-hf-title placeholder="e.g. Chapter Intro Card"></label>
                             <label>Subtitle <input type="text" data-hf-subtitle placeholder="DecisionsAI Walkthrough"></label>
                             <div class="plan-layer-grid-2">
@@ -256,6 +324,53 @@ export function openLayerEditor({
                             <button type="button" class="header-button" data-hf-create-btn>Create &amp; select HyperFrame</button>
                         </div>
                     </details>
+                ` : ''}
+                ${kind === 'blender_3d' ? `
+                    <div class="plan-layer-grid-2">
+                        <label>3D Entity / Scene
+                            <select name="entity_kind">
+                                ${[['device', '3D Device Frame'], ['mascot', '3D Mascot / Companion'], ['glass_orb', 'Glowing 3D Orb'], ['text_3d', 'Extruded 3D Title'], ['stage', 'Studio Proxy Stage'], ['custom_blend', 'Custom .blend File']].map(([v, l]) => `<option value="${v}"${(layer.entity_kind || 'device') === v ? ' selected' : ''}>${l}</option>`).join('')}
+                            </select>
+                        </label>
+                        <label>Camera Move
+                            <select name="camera_move">
+                                ${[['orbit_right', 'Orbit Right'], ['orbit_left', 'Orbit Left'], ['push_in', 'Hero Push In'], ['pull_out', 'Dolly Pull Out'], ['pan_left', 'Pan Left'], ['pan_right', 'Pan Right'], ['static', 'Static Locked']].map(([v, l]) => `<option value="${v}"${(layer.camera_move || 'orbit_right') === v ? ' selected' : ''}>${l}</option>`).join('')}
+                            </select>
+                        </label>
+                    </div>
+                    <div class="plan-layer-grid-3">
+                        <label>Lighting
+                            <select name="lighting">
+                                ${[['studio', 'Studio'], ['rim', 'Cyan/Orange Rim'], ['dramatic', 'Dramatic'], ['soft', 'Soft Fill']].map(([v, l]) => `<option value="${v}"${(layer.lighting || 'studio') === v ? ' selected' : ''}>${l}</option>`).join('')}
+                            </select>
+                        </label>
+                        <label>Accent <input type="color" name="accent_color" value="${esc(layer.accent_color || '#f97316')}"></label>
+                        <label>In-offset (s) <input type="number" name="in_offset" step="0.1" min="0" value="${Number(layer.in_offset) || 0}"></label>
+                    </div>
+                    <label>3D Title / Text (used for Extruded 3D Title or label)
+                        <input type="text" name="text_3d" value="${esc(layer.text_3d || layer.title || '')}" placeholder="DecisionsAI" maxlength="80">
+                    </label>
+                    <label>Optional .blend file (for custom_blend or project asset)
+                        <select name="blend_path">
+                            <option value="">Built-in AI procedural rig</option>
+                            ${blendFiles.map((bf) => {
+                                const p = bf.rel_path || bf;
+                                return `<option value="${esc(p)}"${layer.blend_path === p ? ' selected' : ''}>${esc(p)}</option>`;
+                            }).join('')}
+                            ${layer.blend_path && !blendFiles.some((bf) => (bf.rel_path || bf) === layer.blend_path) ? `<option value="${esc(layer.blend_path)}" selected>${esc(layer.blend_path)}</option>` : ''}
+                        </select>
+                    </label>
+                    <label class="plan-layer-check">
+                        <input type="checkbox" name="transparent"${layer.transparent !== false ? ' checked' : ''}>
+                        Transparent alpha overlay (VP9 .webm preview + RGBA .mov 1:1 MP4 export)
+                    </label>
+                    <input type="hidden" name="webm_path" value="${esc(layer.media_path || layer.webm_path || '')}">
+                    <input type="hidden" name="mov_path" value="${esc(layer.export_media_path || layer.mov_path || '')}">
+                    <input type="hidden" name="poster_path" value="${esc(layer.poster_path || '')}">
+                    <div class="plan-layer-row-head">
+                        <button type="button" class="header-button" data-b3d-render-btn>Render 3D Alpha Overlay</button>
+                        <span class="plan-layer-hint" data-b3d-status>${(layer.media_path || layer.webm_path) ? `Rendered: ${esc(layer.media_path || layer.webm_path)}` : 'Not rendered yet - renders locally via Blender.'}</span>
+                    </div>
                 ` : ''}
                 ${kind === 'audio' ? `
                     <label>Audio file (from media/audio/)
@@ -301,13 +416,13 @@ export function openLayerEditor({
                 ${isVisual ? `
                     <div class="plan-layer-grid-4">
                         <label>X (%)
-                            <input type="number" name="x" min="5" max="95" value="${Math.round(Number(layer.x ?? 50))}">
+                            <input type="number" name="x" min="0" max="100" step="0.5" value="${Number.isFinite(Number(layer.x)) ? Number(layer.x) : 50}">
                         </label>
                         <label>Y (%)
-                            <input type="number" name="y" min="5" max="95" value="${Math.round(Number(layer.y ?? (kind === 'text' ? 14 : 50)))}">
+                            <input type="number" name="y" min="0" max="100" step="0.5" value="${Number.isFinite(Number(layer.y)) ? Number(layer.y) : (kind === 'text' ? 14 : 50)}">
                         </label>
                         <label>Width (%)
-                            <input type="number" name="width_pct" min="8" max="100" value="${Math.round(Number(layer.width_pct ?? (kind === 'hyperframe' ? 100 : kind === 'text' ? 84 : 38)))}">
+                            <input type="number" name="width_pct" min="5" max="100" value="${Math.round(Number(layer.width_pct ?? layer.w ?? (kind === 'hyperframe' ? 100 : kind === 'text' ? 84 : kind === 'card' ? 24 : 38)))}">
                         </label>
                         <label>Opacity
                             <input type="number" name="opacity" min="0.05" max="1" step="0.05" value="${Number(layer.opacity ?? 1).toFixed(2)}">
@@ -344,6 +459,26 @@ export function openLayerEditor({
     form.querySelector('[data-layer-delete]')?.addEventListener('click', async () => {
         await onDelete?.(layer);
         shell.close();
+    });
+
+    form.querySelectorAll('[data-card-icon]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const key = btn.dataset.cardIcon || 'spark';
+            if (form.elements.icon) form.elements.icon.value = key;
+            form.querySelectorAll('[data-card-icon]').forEach((b) => {
+                const on = b === btn;
+                b.classList.toggle('is-selected', on);
+                b.setAttribute('aria-pressed', String(on));
+            });
+            const lbl = form.querySelector('.plan-layer-icon-field .plan-layer-hint');
+            if (lbl) lbl.textContent = `Icon (${key})`;
+        });
+    });
+
+    form.querySelectorAll('[data-card-swatch]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            if (form.elements.accent_color) form.elements.accent_color.value = btn.dataset.cardSwatch || '#f97316';
+        });
     });
 
     form.querySelectorAll('[data-widget-preset]').forEach((btn) => {
@@ -393,6 +528,7 @@ export function openLayerEditor({
     const hfCreateBtn = form.querySelector('[data-hf-create-btn]');
     hfCreateBtn?.addEventListener('click', async () => {
         if (!onCreateHyperframe) return;
+        const template = form.querySelector('[data-hf-template]')?.value || '';
         const title = form.querySelector('[data-hf-title]')?.value?.trim() || form.elements.name?.value?.trim() || 'Chapter Card';
         const subtitle = form.querySelector('[data-hf-subtitle]')?.value?.trim() || '';
         const accent_color = form.querySelector('[data-hf-accent]')?.value || '#f97316';
@@ -400,7 +536,7 @@ export function openLayerEditor({
         hfCreateBtn.disabled = true;
         showErr('');
         try {
-            const created = await onCreateHyperframe({ title, subtitle, accent_color, duration_s });
+            const created = await onCreateHyperframe({ title, subtitle, accent_color, duration_s, template });
             if (created?.slug && form.elements.composition_slug) {
                 const opt = document.createElement('option');
                 opt.value = created.slug;
@@ -417,6 +553,41 @@ export function openLayerEditor({
         }
     });
 
+    const b3dRenderBtn = form.querySelector('[data-b3d-render-btn]');
+    const b3dStatus = form.querySelector('[data-b3d-status]');
+    b3dRenderBtn?.addEventListener('click', async () => {
+        if (!onRenderBlender3d) return;
+        b3dRenderBtn.disabled = true;
+        showErr('');
+        if (b3dStatus) b3dStatus.textContent = 'Rendering 3D overlay in Blender (VP9 alpha + RGBA MOV)...';
+        try {
+            const spec = {
+                id: layer.id || `blender_3d-${Date.now().toString(36)}`,
+                name: form.elements.name?.value?.trim() || '3D Scene',
+                entity_kind: form.elements.entity_kind?.value || 'device',
+                camera_move: form.elements.camera_move?.value || 'orbit',
+                lighting: form.elements.lighting?.value || 'studio',
+                accent_color: form.elements.accent_color?.value || '#f97316',
+                text_3d: form.elements.text_3d?.value?.trim() || '',
+                blend_path: form.elements.blend_path?.value?.trim() || '',
+                transparent: form.elements.transparent ? Boolean(form.elements.transparent.checked) : true,
+                duration: Math.max(0.5, Number(form.elements.duration?.value) || 4),
+            };
+            const res = await onRenderBlender3d(spec);
+            const webmRel = res?.media_path || res?.webm_path || '';
+            const movRel = res?.export_media_path || res?.mov_path || '';
+            if (webmRel && form.elements.webm_path) form.elements.webm_path.value = webmRel;
+            if (movRel && form.elements.mov_path) form.elements.mov_path.value = movRel;
+            if (res?.poster_path && form.elements.poster_path) form.elements.poster_path.value = res.poster_path;
+            if (b3dStatus) b3dStatus.textContent = `Rendered${res?.cached ? ' (cached)' : ''}: ${webmRel || 'ready'}`;
+        } catch (err) {
+            showErr(err?.message || 'Could not render Blender 3D overlay.');
+            if (b3dStatus) b3dStatus.textContent = 'Render failed.';
+        } finally {
+            b3dRenderBtn.disabled = false;
+        }
+    });
+
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         showErr('');
@@ -430,18 +601,40 @@ export function openLayerEditor({
             duration: Math.max(0.2, Math.round((Number(form.elements.duration.value) || 2) * 100) / 100),
         };
         if (isVisual) {
-            next.x = Math.max(0, Math.min(100, Number(form.elements.x.value) || 50));
-            next.y = Math.max(0, Math.min(100, Number(form.elements.y.value) || 50));
-            next.width_pct = Math.max(5, Math.min(100, Number(form.elements.width_pct.value) || 40));
-            next.opacity = Math.max(0.05, Math.min(1, Number(form.elements.opacity.value) || 1));
+            const rawX = Number(form.elements.x.value);
+            const rawY = Number(form.elements.y.value);
+            const rawW = Number(form.elements.width_pct.value);
+            const rawOp = Number(form.elements.opacity.value);
+            const rawRot = Number(form.elements.rotation?.value);
+            const boxAnchor = layer.width_pct == null && (layer.w != null || layer.h != null);
+            next.x = Math.max(0, Math.min(100, Number.isFinite(rawX) ? rawX : 50));
+            next.y = Math.max(0, Math.min(100, Number.isFinite(rawY) ? rawY : 50));
+            if (boxAnchor) {
+                next.w = Math.max(3, Math.min(100, Number.isFinite(rawW) ? rawW : (Number(layer.w) || 92)));
+                delete next.width_pct;
+            } else {
+                next.width_pct = Math.max(3, Math.min(100, Number.isFinite(rawW) ? rawW : 40));
+            }
+            next.opacity = Math.max(0.05, Math.min(1, Number.isFinite(rawOp) ? rawOp : 1));
             next.animation = form.elements.animation?.value || 'fade';
+            next.exit_animation = form.elements.exit_animation?.value || 'auto';
+            next.anim_in_s = Math.max(0.05, Math.min(3, Number(form.elements.anim_in_s?.value) || 0.45));
+            next.rotation = Math.max(-25, Math.min(25, Number.isFinite(rawRot) ? rawRot : 0));
         }
         if (kind === 'text') {
             next.text = form.elements.text.value;
-            if (!next.text.trim()) { showErr('Enter text for this overlay.'); return; }
+            if (!next.text.trim() && form.elements.bg_style.value !== 'bar') { showErr('Enter text for this overlay.'); return; }
             next.font_size = Math.max(12, Math.min(96, Number(form.elements.font_size.value) || 28));
             next.color = form.elements.color.value || '#ffffff';
             next.bg_style = form.elements.bg_style.value || 'pill';
+        } else if (kind === 'card') {
+            next.title = form.elements.title.value.trim();
+            if (!next.title) { showErr('Enter a card title.'); return; }
+            next.subtitle = form.elements.subtitle?.value.trim() || '';
+            next.card_style = form.elements.card_style?.value || 'tile';
+            next.accent_color = form.elements.accent_color?.value || '#f97316';
+            next.icon = form.elements.icon?.value || 'spark';
+            if (!layer.name || next.name === typeMeta.label) next.name = next.title;
         } else if (kind === 'image') {
             next.media_path = form.elements.media_path.value.trim();
             next.svg = sanitizeSvgOrHtml(form.elements.svg.value);
@@ -453,6 +646,20 @@ export function openLayerEditor({
             next.composition_slug = form.elements.composition_slug.value.trim();
             next.in_offset = Math.max(0, Number(form.elements.in_offset.value) || 0);
             if (!next.composition_slug) { showErr('Select or create a HyperFrame composition.'); return; }
+        } else if (kind === 'blender_3d') {
+            next.entity_kind = form.elements.entity_kind?.value || 'device';
+            next.camera_move = form.elements.camera_move?.value || 'orbit';
+            next.lighting = form.elements.lighting?.value || 'studio';
+            next.accent_color = form.elements.accent_color?.value || '#f97316';
+            next.text_3d = form.elements.text_3d?.value?.trim() || '';
+            next.blend_path = form.elements.blend_path?.value?.trim() || '';
+            next.transparent = form.elements.transparent ? Boolean(form.elements.transparent.checked) : true;
+            next.in_offset = Math.max(0, Number(form.elements.in_offset?.value) || 0);
+            next.webm_path = form.elements.webm_path?.value?.trim() || next.webm_path || '';
+            next.mov_path = form.elements.mov_path?.value?.trim() || next.mov_path || '';
+            next.poster_path = form.elements.poster_path?.value?.trim() || next.poster_path || '';
+            if (next.webm_path) next.media_path = next.webm_path;
+            if (next.mov_path) next.export_media_path = next.mov_path;
         } else if (kind === 'audio') {
             next.media_path = form.elements.media_path.value.trim();
             if (!next.media_path && !next.url && !next.asset_id && !next.screen_key) {
@@ -624,6 +831,7 @@ export function openContinuityQaDrawer({
 export function openBrandKitDrawer({
     opener = document.activeElement,
     initialKit = {},
+    initialProductionMode = '',
     onSave = null,
     onApplyAll = null,
 } = {}) {
@@ -633,10 +841,18 @@ export function openBrandKitDrawer({
         intro_duration_s: Number(initialKit.intro_duration_s || 4.0),
         music_volume: Number(initialKit.music_volume != null ? initialKit.music_volume : 0.08),
     };
+    const modeVal = ['presentation', 'cinematic_3d', 'hybrid'].includes(initialProductionMode) ? initialProductionMode : 'presentation';
     const html = `
         <form class="plan-layer-form" data-kit-form>
             <div class="plan-layer-body">
-                <p class="plan-layer-hint">Configure default accent styling, intro HyperFrame duration, and background music ducking across all chapters in this project.</p>
+                <p class="plan-layer-hint">Configure production mode, accent styling, intro HyperFrame duration, and background music ducking across this project.</p>
+                <label>Production mode
+                    <select name="production_mode">
+                        <option value="presentation"${modeVal === 'presentation' ? ' selected' : ''}>Presentation / Tutorial (HyperFrames + Screen Captures + Voice)</option>
+                        <option value="hybrid"${modeVal === 'hybrid' ? ' selected' : ''}>Hybrid 3D + Presentation (Program MP4 + 3D Overlays + Optional Previz)</option>
+                        <option value="cinematic_3d"${modeVal === 'cinematic_3d' ? ' selected' : ''}>Cinematic 3D / AI Video (Blender Previz + Veo / Gen Video)</option>
+                    </select>
+                </label>
                 <div class="plan-layer-grid-2">
                     <label>Accent color
                         <input type="color" name="accent_color" value="${esc(kit.accent_color)}">
@@ -665,6 +881,7 @@ export function openBrandKitDrawer({
     const form = shell.drawer.querySelector('[data-kit-form]');
     const statusEl = form.querySelector('[data-kit-status]');
     const readValues = () => ({
+        production_mode: form.elements.production_mode?.value || 'presentation',
         accent_color: form.elements.accent_color.value || '#f97316',
         font_family: form.elements.font_family.value.trim() || 'Quicksand, Inter, system-ui, sans-serif',
         intro_duration_s: Math.max(0.5, Math.min(30, Number(form.elements.intro_duration_s.value) || 4.0)),
@@ -681,6 +898,173 @@ export function openBrandKitDrawer({
         statusEl.textContent = 'Applying across chapters...';
         await onApplyAll?.(readValues());
         shell.close();
+    });
+    return shell;
+}
+
+export function openProgramRenderDrawer({
+    opener = document.activeElement,
+    title = 'Cutroom Program',
+    productionMode = 'presentation',
+    totalDuration = 0,
+    currentDuration = 0,
+    clipsCount = 0,
+    chaptersCount = 1,
+    hasBlender3d = false,
+    preflight = null,
+    onChangeProductionMode = null,
+    onRunExport = null,
+    onJumpTime = null,
+    onOpenAiRender = null,
+    toast = null,
+} = {}) {
+    const modeLabel = productionMode === 'hybrid'
+        ? 'Hybrid 3D + Presentation'
+        : productionMode === 'cinematic_3d'
+            ? 'Cinematic 3D / AI Video'
+            : 'Presentation / Tutorial';
+    const issues = Array.isArray(preflight?.issues) ? preflight.issues : [];
+    const html = `
+        <div class="plan-program-render" data-program-render>
+            <div class="plan-program-render-body">
+                <div class="plan-program-render-mode-row">
+                    <div>
+                        <span class="plan-program-render-label">Production Mode</span>
+                        <strong data-pr-mode-label>${esc(modeLabel)}</strong>
+                    </div>
+                    <select data-pr-mode-select aria-label="Production mode">
+                        <option value="presentation"${productionMode === 'presentation' ? ' selected' : ''}>Presentation</option>
+                        <option value="hybrid"${productionMode === 'hybrid' ? ' selected' : ''}>Hybrid 3D</option>
+                        <option value="cinematic_3d"${productionMode === 'cinematic_3d' ? ' selected' : ''}>Cinematic 3D</option>
+                    </select>
+                </div>
+                <div class="plan-program-render-preflight ${issues.length ? 'has-issues' : 'is-clean'}" data-pr-preflight>
+                    <div class="plan-program-render-pf-head">
+                        <span>${issues.length ? `Pre-Flight Check: ${issues.length} warning(s)` : 'Pre-Flight Check: Ready'}</span>
+                        ${hasBlender3d ? '<span class="plan-preflight-pill">3D Alpha Overlays Ready</span>' : ''}
+                    </div>
+                    ${issues.length ? `<ul class="plan-program-render-issues">${issues.slice(0, 6).map((iss) => `
+                        <li>
+                            <span>[${esc(iss.code || 'check')}] ${esc(iss.detail || iss.message || '')}</span>
+                            ${iss.time != null ? `<button type="button" class="header-button" data-pr-jump="${Number(iss.time) || 0}">Jump</button>` : ''}
+                        </li>
+                    `).join('')}</ul>` : '<p class="plan-layer-hint">All clips, audio tracks, HyperFrames, and 3D overlays resolved cleanly.</p>'}
+                </div>
+                <div class="plan-layer-grid-2">
+                    <label>Render Scope
+                        <select data-pr-scope>
+                            <option value="current">Current view (${clipsCount} shot(s), ${Number(currentDuration || totalDuration || 0).toFixed(1)}s)</option>
+                            ${chaptersCount > 1 ? `<option value="stream">Continuous Stream (${chaptersCount} chapters, ${Number(totalDuration || 0).toFixed(1)}s)</option>` : ''}
+                        </select>
+                    </label>
+                    <label>Output Resolution
+                        <select data-pr-res>
+                            <option value="1280x720@25">720p HD (1280x720, 25fps)</option>
+                            <option value="1920x1080@25">1080p Full HD (1920x1080, 25fps)</option>
+                            <option value="1280x720@30">720p Smooth (1280x720, 30fps)</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="plan-layer-check">
+                    <input type="checkbox" data-pr-burn-cc>
+                    Burn captions (.vtt) into MP4 (off by default; external .vtt sidecar always exported)
+                </label>
+                <div class="plan-program-render-progress" data-pr-progress hidden>
+                    <div class="plan-program-render-bar"><span data-pr-bar style="width:0%"></span></div>
+                    <p class="plan-layer-hint" data-pr-status>Preparing render...</p>
+                </div>
+                <div class="plan-program-render-result" data-pr-result hidden></div>
+            </div>
+            <footer class="plan-layer-foot">
+                ${onOpenAiRender ? '<button type="button" class="header-button" data-pr-ai-render>Open AI Video Render</button>' : ''}
+                <span class="plan-layer-spacer"></span>
+                <button type="button" class="header-button" data-pr-cancel hidden>Cancel render</button>
+                <button type="button" class="header-button" data-pr-close>Close</button>
+                <button type="button" class="header-button primary" data-pr-start>Start Program Render (MP4)</button>
+            </footer>
+        </div>
+    `;
+    const shell = openDrawer({ title: `Program Render: ${title}`, opener, html, className: 'plan-layer-drawer plan-program-render-drawer' });
+    const wrap = shell.drawer.querySelector('[data-program-render]');
+    const modeSel = wrap.querySelector('[data-pr-mode-select]');
+    const modeLbl = wrap.querySelector('[data-pr-mode-label]');
+    const startBtn = wrap.querySelector('[data-pr-start]');
+    const cancelBtn = wrap.querySelector('[data-pr-cancel]');
+    const closeBtn = wrap.querySelector('[data-pr-close]');
+    const aiBtn = wrap.querySelector('[data-pr-ai-render]');
+    const progWrap = wrap.querySelector('[data-pr-progress]');
+    const barEl = wrap.querySelector('[data-pr-bar]');
+    const statusEl = wrap.querySelector('[data-pr-status]');
+    const resultEl = wrap.querySelector('[data-pr-result]');
+
+    closeBtn?.addEventListener('click', shell.close);
+    cancelBtn?.addEventListener('click', async () => {
+        cancelBtn.disabled = true;
+        statusEl.textContent = 'Cancelling render...';
+        await onCancelExport?.();
+    });
+    aiBtn?.addEventListener('click', () => { shell.close(); onOpenAiRender?.(); });
+    wrap.querySelectorAll('[data-pr-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            onJumpTime?.(Number(btn.dataset.prJump) || 0);
+        });
+    });
+    modeSel?.addEventListener('change', async () => {
+        const nextMode = modeSel.value;
+        try {
+            await onChangeProductionMode?.(nextMode);
+            if (modeLbl) {
+                modeLbl.textContent = nextMode === 'hybrid' ? 'Hybrid 3D + Presentation' : nextMode === 'cinematic_3d' ? 'Cinematic 3D / AI Video' : 'Presentation / Tutorial';
+            }
+            toast?.(`Switched production mode to ${nextMode}.`, 'success');
+        } catch (err) {
+            toast?.(err?.message || 'Could not update production mode.', 'error');
+        }
+    });
+
+    startBtn?.addEventListener('click', async () => {
+        if (!onRunExport) return;
+        const scope = wrap.querySelector('[data-pr-scope]')?.value || 'current';
+        const resVal = wrap.querySelector('[data-pr-res]')?.value || '1280x720@25';
+        const [wh, fpsStr] = resVal.split('@');
+        const [wStr, hStr] = wh.split('x');
+        const burn_captions = Boolean(wrap.querySelector('[data-pr-burn-cc]')?.checked);
+        startBtn.disabled = true;
+        if (cancelBtn) { cancelBtn.hidden = !onCancelExport; cancelBtn.disabled = false; }
+        progWrap.hidden = false;
+        resultEl.hidden = true;
+        statusEl.textContent = 'Starting Cutroom Program Render...';
+        barEl.style.width = '12%';
+        try {
+            const out = await onRunExport({
+                scope,
+                width: Number(wStr) || 1280,
+                height: Number(hStr) || 720,
+                fps: Number(fpsStr) || 25,
+                burn_captions,
+                onProgress: (pct, msg) => {
+                    barEl.style.width = `${Math.max(5, Math.min(100, Number(pct) || 10))}%`;
+                    if (msg) statusEl.textContent = msg;
+                },
+            });
+            barEl.style.width = '100%';
+            statusEl.textContent = 'Program Render complete.';
+            if (out?.url) {
+                resultEl.hidden = false;
+                resultEl.innerHTML = `
+                    <div class="plan-program-render-links">
+                        <a class="header-button primary" href="${esc(out.url)}" download="${esc(out.filename || 'program.mp4')}">Download MP4</a>
+                        ${out.vtt_url ? `<a class="header-button" href="${esc(out.vtt_url)}" download>Download Captions (.vtt)</a>` : ''}
+                    </div>
+                `;
+            }
+        } catch (err) {
+            statusEl.textContent = err?.message || 'Program Render failed.';
+            toast?.(err?.message || 'Program Render failed.', 'error');
+        } finally {
+            startBtn.disabled = false;
+            if (cancelBtn) cancelBtn.hidden = true;
+        }
     });
     return shell;
 }

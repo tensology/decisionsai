@@ -118,12 +118,12 @@ class LlamaIndexRAGService:
         if re.match(r'^gpt-3\.5-turbo(-\d{4}-\d{2}-\d{2})?$', model_lower):
             return True
         
-        # Check for o1/o3 models
-        if re.match(r'^o[13](-preview|-mini)?$', model_lower):
+        # Check for o1/o3/o4/o5 models
+        if re.match(r'^o[1345](-[a-z0-9][a-z0-9.-]*)*$', model_lower):
             return True
         
-        # GPT-5 family (e.g. gpt-5, gpt-5.4, gpt-5.4-mini, gpt-5.2-chat)
-        if re.match(r'^gpt-5(\.[0-9]+)?(-[a-z0-9][a-z0-9.-]*)*$', model_lower):
+        # GPT-5 / GPT-6 / Astra families (e.g. gpt-6.2-sol, gpt-6.3-astra, gpt-5.4, astra-preview)
+        if re.match(r'^(gpt-[56]|astra)(\.[0-9]+)?(-[a-z0-9][a-z0-9.-]*)*$', model_lower):
             return True
         
         return False

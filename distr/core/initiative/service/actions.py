@@ -112,7 +112,7 @@ class InitiativeActionMixin:
             self._execute_action(action, settings, tier=_Tier.NOTIFY)
             return
 
-        if action.action_type == "ticket_lane_move" and tier_override is None:
+        if decision == PolicyDecision.EXECUTE and action.action_type == "ticket_lane_move" and tier_override is None:
             from distr.core.initiative.approval_notice import is_routine_lane_move
 
             if is_routine_lane_move(action.action_type, _svc()._derive_initiative_action_context(action), settings):

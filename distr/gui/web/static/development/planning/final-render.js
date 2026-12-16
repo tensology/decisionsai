@@ -1,121 +1,538 @@
 import { esc, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 
-export function openFinalRender({ opener, title, models, duration, candidates, defaultRefs, context, audio, audioLayerCount = 0, closing, latest, submit, videoUrl }) {
-    const choices = models.filter((model) => model.kind === 'video' && model.duration_s >= duration);
-    const audioParts = [audio ? esc(audio) : '', audioLayerCount ? `${audioLayerCount} audio ${audioLayerCount === 1 ? 'layer' : 'layers'}` : ''].filter(Boolean);
+export function openFinalRender({
+    opener,
+    title,
+    models = [],
+    duration = 0,
+    shots = [],
+    candidates = [],
+    defaultRefs = [],
+    context = '',
+    audio = '',
+    audioLayerCount = 0,
+    textLayerCount = 0,
+    closing = null,
+    latest = null,
+    versions: initialVersions = [],
+    director = null,
+    api = null,
+    endpointBase = '',
+    submit = null,
+    videoUrl = null,
+    toast = null,
+}) {
+    const videoModels = models.filter((model) => model.kind === 'video');
+    const audioParts = [
+        audio ? esc(audio) : '',
+        audioLayerCount ? `${audioLayerCount} audio ${audioLayerCount === 1 ? 'layer' : 'layers'}` : '',
+    ].filter(Boolean);
     const audioNote = audioParts.length ? ` Final assembly mixes ${audioParts.join(' + ')}.` : '';
-    const { drawer } = openDrawer({ title: 'Render final', opener, className: 'plan-final-render', html: `
+    const useSegmented = Boolean(api && endpointBase && shots.length);
+
+    let pollTimer = null;
+    const stopPolling = () => {
+        if (pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+        }
+    };
+
+    const { drawer, close } = openDrawer({
+        title: 'Render final',
+        opener,
+        className: 'plan-final-render',
+        onClose: stopPolling,
+        html: `
         <div class="plan-final-body">
-        <div class="plan-final-summary">
-            <strong>${esc(title)}</strong>
-            <span>${duration.toFixed(3)} s${audioParts.length ? ` · ${audioParts.join(' + ')}` : ''}</span>
+            <div class="plan-final-summary">
+                <strong>${esc(title)}</strong>
+                <span>${Number(duration || 0).toFixed(2)} s · ${shots.length} ${shots.length === 1 ? 'shot' : 'shots'}${audioParts.length ? ` · ${audioParts.join(' + ')}` : ''}</span>
+            </div>
+            <label>Video model
+                <select data-final-model aria-label="Video model">
+                    <option value="">Choose a video model</option>
+                    ${videoModels.map((m) => `<option value="${esc(m.id)}"${m.available ? '' : ' disabled'}>${esc(m.name)}${duration > m.duration_s ? ' (auto-chained)' : ''}</option>`).join('')}
+                </select>
+            </label>
+            <div class="plan-final-toggles">
+                <label class="plan-previz-check">
+                    <input type="checkbox" data-final-chain checked>
+                    <span>Chain last frame into next segment</span>
+                </label>
+                <label class="plan-previz-check">
+                    <input type="checkbox" data-final-overlays${textLayerCount ? ' checked' : ''}>
+                    <span>Burn Cutroom text overlays cleanly in FFmpeg${textLayerCount ? ` (${textLayerCount})` : ''}</span>
+                </label>
+                <label class="plan-previz-check">
+                    <input type="checkbox" data-final-duck checked>
+                    <span>Auto-duck music during voiceover layers</span>
+                </label>
+            </div>
+            ${closing ? `<p class="plan-final-hint">Final assembly holds the last storyboard image from ${closing.at.toFixed(2)} s.${audioNote}</p>`
+                : audioNote ? `<p class="plan-final-hint">${audioNote.trim()}</p>` : ''}
+            <section class="plan-final-chain" data-final-chain-plan hidden></section>
+            <div class="plan-previz-versions" data-final-versions hidden></div>
+            <div class="plan-final-output" data-final-output hidden></div>
+            <section class="plan-final-qa" data-final-qa hidden></section>
+            <details><summary>Full storyboard &amp; Blender context</summary><pre tabindex="0">${esc(context)}</pre></details>
         </div>
-        <label>Video model<select data-final-model aria-label="Video model">
-            <option value="">Choose a video model</option>
-            ${choices.map((m) => `<option value="${esc(m.id)}"${m.available ? '' : ' disabled'}>${esc(m.name)}</option>`).join('')}
-        </select></label>
-        <fieldset>
-            <legend>Model input images</legend>
-            <p class="plan-final-hint" data-final-limit>Choose a model to see its image limit.</p>
-            <div class="plan-final-selected" data-final-selected></div>
-            <details><summary>Change input images</summary>
-                <div class="plan-final-references">
-                    ${candidates.map((frame) => `<label><input type="checkbox" value="${esc(frame.key)}" data-final-reference disabled>
-                        <img src="${esc(frame.thumb)}" alt="" loading="lazy"><span>${esc(frame.label)}</span></label>`).join('')}
-                </div>
-            </details>
-        </fieldset>
-        ${closing ? `<p class="plan-final-hint">Final assembly holds the last storyboard image from ${closing.at.toFixed(2)} s.${audioNote}</p>`
-            : audioNote ? `<p class="plan-final-hint">${audioNote.trim()}</p>` : ''}
-        <details><summary>Story context sent to the model</summary><pre tabindex="0">${esc(context)}</pre></details>
-        <div class="plan-final-output" data-final-output hidden></div>
-        </div>
-        <footer><p class="plan-final-hint" role="status" data-final-status></p>
-            <button type="button" class="header-button primary" data-final-generate disabled>Generate</button>
+        <footer>
+            <p class="plan-final-hint" role="status" data-final-status></p>
+            <button type="button" class="header-button" data-final-cancel hidden>Cancel</button>
+            <button type="button" class="header-button primary" data-final-generate disabled>Render final</button>
         </footer>
-    ` });
+    `,
+    });
+
     const $ = (selector) => drawer.querySelector(selector);
     const picker = $('[data-final-model]');
-    const selections = [...drawer.querySelectorAll('[data-final-reference]')];
-    const button = $('[data-final-generate]');
-    const limit = $('[data-final-limit]');
-    const status = $('[data-final-status]');
-    let request = null;
-    let revision = 0;
+    const chainCheck = $('[data-final-chain]');
+    const overlayCheck = $('[data-final-overlays]');
+    const duckCheck = $('[data-final-duck]');
+    const chainPlanEl = $('[data-final-chain-plan]');
+    const versionsEl = $('[data-final-versions]');
+    const outputEl = $('[data-final-output]');
+    const qaEl = $('[data-final-qa]');
+    const statusEl = $('[data-final-status]');
+    const cancelBtn = $('[data-final-cancel]');
+    const generateBtn = $('[data-final-generate]');
 
-    const showResult = (render) => {
-        if (!render?.screen_key) return;
-        const href = videoUrl(render.screen_key);
-        const output = $('[data-final-output]');
-        output.innerHTML = `<strong>Latest final render</strong><video controls playsinline preload="metadata" tabindex="0" aria-label="Final render" src="${esc(href)}"></video>
-            <a tabindex="0" href="${esc(href)}" download="${esc(render.screen_key)}.mp4">Download MP4</a>`;
-        output.hidden = false;
+    let versions = Array.isArray(initialVersions) ? [...initialVersions] : [];
+    let selectedJob = latest || versions.at(-1) || null;
+    let currentPlan = null;
+    let promptOverrides = {};
+    let planRevision = 0;
+
+    const thumbByKey = new Map(candidates.map((c) => [c.key, c]));
+
+    const mediaHref = (version, segment = null) => {
+        const q = segment != null ? `?segment=${encodeURIComponent(segment)}` : '';
+        if (endpointBase && /^v\d{3}$/.test(String(version || ''))) {
+            return `/api${endpointBase}/jobs/${encodeURIComponent(version)}/media${q}`;
+        }
+        return videoUrl ? videoUrl(version) : '';
     };
-    showResult(latest);
-    const modelSelected = () => choices.find((model) => model.id === picker.value);
-    const review = async () => {
-        const version = ++revision;
-        const model = modelSelected();
-        const refs = selections.filter((input) => input.checked).map((input) => input.value);
-        $('[data-final-selected]').innerHTML = candidates.filter((frame) => refs.includes(frame.key)).map((frame) => `
-            <figure><img src="${esc(frame.thumb)}" alt=""><figcaption>${esc(frame.label)}</figcaption></figure>
-        `).join('');
-        request = null;
-        button.disabled = true;
+
+    const renderChainPlan = (plan) => {
+        if (!plan) {
+            chainPlanEl.hidden = true;
+            chainPlanEl.innerHTML = '';
+            return;
+        }
+        chainPlanEl.hidden = false;
+        const multiNote = plan.segment_count > 1
+            ? `Storyboard (${Number(duration).toFixed(2)}s) exceeds ${plan.model_max_duration_s}s single-clip limit, split automatically into ${plan.segment_count} chained segments.`
+            : `Single ${plan.model_max_duration_s}s clip covers ${Number(plan.active_motion_end).toFixed(2)}s motion.`;
+        chainPlanEl.innerHTML = `
+            <div class="plan-final-chain-head">
+                <strong>Segment plan (${plan.segment_count} ${plan.segment_count === 1 ? 'segment' : 'segments'})</strong>
+                <span class="plan-previz-badge">${esc(plan.cost_label || '')}</span>
+            </div>
+            <p class="plan-final-hint">${esc(multiNote)}</p>
+            <div class="plan-final-seg-list">
+                ${(plan.segments || []).map((seg) => {
+                    const refsHtml = (seg.reference_screens || []).map((rk) => {
+                        if (rk === '__chain_prev__') return `<span class="plan-seg-ref-pill">Chained from Seg ${seg.index} end</span>`;
+                        const cand = thumbByKey.get(rk);
+                        return cand
+                            ? `<span class="plan-seg-ref-pill"><img src="${esc(cand.thumb)}" alt="">${esc(cand.label)}</span>`
+                            : `<span class="plan-seg-ref-pill">${esc(rk)}</span>`;
+                    }).join('');
+                    const val = promptOverrides[seg.index] ?? seg.prompt;
+                    return `
+                        <div class="plan-final-seg-card">
+                            <div class="plan-final-seg-head">
+                                <strong>Seg ${seg.index + 1} (${Number(seg.start_s).toFixed(2)}s - ${Number(seg.end_s).toFixed(2)}s)</strong>
+                                <span>${esc((seg.shots || []).join(' · '))}</span>
+                            </div>
+                            ${refsHtml ? `<div class="plan-final-seg-refs">${refsHtml}</div>` : ''}
+                            <details>
+                                <summary>Segment brief (${val.length} chars)</summary>
+                                <textarea rows="3" data-seg-prompt="${seg.index}">${esc(val)}</textarea>
+                            </details>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        `;
+        chainPlanEl.querySelectorAll('[data-seg-prompt]').forEach((box) => {
+            box.addEventListener('input', () => {
+                promptOverrides[box.dataset.segPrompt] = box.value;
+            });
+        });
+    };
+
+    const renderQaReport = (job) => {
+        if (!job || !job.version || job.status !== 'completed' || !job.has_video) {
+            qaEl.hidden = true;
+            qaEl.innerHTML = '';
+            return;
+        }
+        qaEl.hidden = false;
+        const report = job.qa_report;
+        if (!report) {
+            qaEl.innerHTML = `
+                <div class="plan-qa-head">
+                    <strong>Multimodal QA (GPT-6.3 Astra)</strong>
+                    <button type="button" class="header-button" data-final-audit-quote>Audit video &amp; audio sync</button>
+                </div>
+                <p class="plan-final-hint">Watches the final MP4 alongside your soundtrack and Film Bible to flag continuity breaks or beat drift.</p>
+                <div data-final-audit-confirm hidden></div>
+            `;
+            qaEl.querySelector('[data-final-audit-quote]')?.addEventListener('click', () => quoteAudit(job));
+            return;
+        }
+
+        const verdictClass = report.verdict === 'pass' ? 'is-ready' : 'is-warn';
+        const segVerdicts = report.segment_verdicts || [];
+        qaEl.innerHTML = `
+            <div class="plan-qa-head">
+                <strong>GPT-6.3 Astra Continuity QA</strong>
+                <span class="plan-previz-badge ${verdictClass}">${esc(String(report.overall_score ?? 0))}/100 · ${esc(report.verdict || '')}</span>
+                <button type="button" class="header-button" data-final-audit-quote>Re-audit</button>
+            </div>
+            <p class="plan-final-hint">${esc(report.summary || '')}</p>
+            ${report.audio_sync_notes ? `<p class="plan-final-hint"><strong>Audio sync:</strong> ${esc(report.audio_sync_notes)}</p>` : ''}
+            ${report.visual_continuity_notes ? `<p class="plan-final-hint"><strong>Continuity:</strong> ${esc(report.visual_continuity_notes)}</p>` : ''}
+            ${(report.issues || []).length ? `<ul class="plan-qa-issues">${report.issues.map((iss) => `<li><strong>${Number(iss.timestamp_s || 0).toFixed(1)}s (${esc(iss.category || '')}):</strong> ${esc(iss.detail || '')}</li>`).join('')}</ul>` : ''}
+            ${segVerdicts.length ? `<div class="plan-qa-segments">${segVerdicts.map((sv) => {
+                const idx = Number(sv.segment_index || 0);
+                const failed = String(sv.status || '').toLowerCase() === 'fail';
+                return `
+                    <div class="plan-qa-seg-row">
+                        <div>
+                            <span class="plan-previz-badge ${failed ? 'is-missing' : 'is-ready'}">Seg ${idx + 1}: ${esc(sv.status || 'pass')}</span>
+                            <span class="plan-final-hint">${esc(sv.note || '')}</span>
+                        </div>
+                        <button type="button" class="header-button" data-regen-seg="${idx}" data-regen-fix="${esc(sv.suggested_prompt_fix || '')}">Regenerate Seg ${idx + 1}</button>
+                    </div>
+                `;
+            }).join('')}</div>` : ''}
+            <div data-final-audit-confirm hidden></div>
+        `;
+        qaEl.querySelector('[data-final-audit-quote]')?.addEventListener('click', () => quoteAudit(job));
+        qaEl.querySelectorAll('[data-regen-seg]').forEach((btn) => {
+            btn.addEventListener('click', () => regenSegment(job, Number(btn.dataset.regenSeg), btn.dataset.regenFix || ''));
+        });
+    };
+
+    const quoteAudit = async (job) => {
+        const confirmBox = qaEl.querySelector('[data-final-audit-confirm]');
+        if (!confirmBox) return;
+        try {
+            const quote = await api(`${endpointBase}/jobs/${encodeURIComponent(job.version)}/audit`, {
+                method: 'POST',
+                body: { dry_run: true },
+            });
+            if (!quote.available) {
+                statusEl.textContent = 'Configure an OpenAI API key in Settings to run GPT-6.3 Astra QA.';
+                return;
+            }
+            confirmBox.hidden = false;
+            confirmBox.innerHTML = `
+                <div class="plan-qa-quote">
+                    <span>Audit ${esc(job.version)} with GPT-6.3 Astra (${esc(quote.cost_label || '~$0.03')})?</span>
+                    <button type="button" class="header-button primary" data-final-audit-run>Run Astra audit</button>
+                </div>
+            `;
+            confirmBox.querySelector('[data-final-audit-run]')?.addEventListener('click', async () => {
+                confirmBox.innerHTML = '<span class="plan-final-hint">GPT-6.3 Astra is watching the video &amp; listening to the soundtrack...</span>';
+                try {
+                    const res = await api(`${endpointBase}/jobs/${encodeURIComponent(job.version)}/audit`, {
+                        method: 'POST',
+                        body: { dry_run: false },
+                    });
+                    job.qa_report = res.report;
+                    renderQaReport(job);
+                    statusEl.textContent = `${job.version}: Astra QA audit finished.`;
+                } catch (err) {
+                    confirmBox.innerHTML = `<span class="plan-final-hint">${esc(err?.message || 'Astra audit failed.')}</span>`;
+                }
+            });
+        } catch (err) {
+            statusEl.textContent = err?.message || 'Could not quote Astra audit.';
+        }
+    };
+
+    const regenSegment = async (job, segmentIndex, suggestedFix) => {
+        try {
+            statusEl.textContent = `Cloning passing segments for $0 and regenerating Seg ${segmentIndex + 1}...`;
+            const nextJob = await api(`${endpointBase}/jobs/${encodeURIComponent(job.version)}/segments/${segmentIndex}/regenerate`, {
+                method: 'POST',
+                body: { prompt_override: suggestedFix || null },
+            });
+            upsertJob(nextJob);
+            startPolling(nextJob.version);
+        } catch (err) {
+            statusEl.textContent = err?.message || 'Could not regenerate segment.';
+            toast?.(statusEl.textContent, 'error');
+        }
+    };
+
+    const renderVersionStrip = () => {
+        if (!versions.length) {
+            versionsEl.hidden = true;
+            versionsEl.innerHTML = '';
+            return;
+        }
+        versionsEl.hidden = false;
+        versionsEl.innerHTML = `<span class="plan-previz-ver-label">Renders</span>` + versions.map((v) => {
+            const active = selectedJob?.version === v.version;
+            return `<button type="button" class="header-button plan-previz-ver-chip${active ? ' is-active' : ''}" data-final-ver="${esc(v.version)}">${esc(v.version)}</button>`;
+        }).join('');
+        versionsEl.querySelectorAll('[data-final-ver]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const found = versions.find((v) => v.version === btn.dataset.finalVer);
+                if (found) {
+                    selectedJob = found;
+                    renderJobOutput(found);
+                }
+            });
+        });
+    };
+
+    const renderJobOutput = (job) => {
+        renderVersionStrip();
+        if (!job) {
+            outputEl.hidden = true;
+            qaEl.hidden = true;
+            cancelBtn.hidden = true;
+            return;
+        }
+        // Legacy single-clip render shape fallback
+        if (!job.version && job.screen_key) {
+            outputEl.hidden = false;
+            const href = mediaHref(job.screen_key);
+            outputEl.innerHTML = `<strong>Latest final render</strong><video controls playsinline preload="metadata" tabindex="0" aria-label="Final render" src="${esc(href)}"></video>
+                <a class="header-button" tabindex="0" href="${esc(href)}" download="${esc(job.screen_key)}.mp4">Download MP4</a>`;
+            return;
+        }
+
+        outputEl.hidden = false;
+        const isActive = job.status === 'queued' || job.status === 'running';
+        cancelBtn.hidden = !isActive;
+        const canResume = job.status === 'failed' || job.status === 'cancelled';
+        const allSegsDone = (job.segments || []).length > 0 && (job.segments || []).every((s) => s.status === 'completed');
+
+        const segChips = (job.segments || []).map((s) => {
+            const cls = s.status === 'completed' ? 'is-ready' : s.status === 'failed' ? 'is-missing' : s.status === 'running' ? 'is-active' : '';
+            return `<span class="plan-previz-badge ${cls}">Seg ${s.index + 1}: ${esc(s.status)}</span>`;
+        }).join('');
+
+        const href = job.has_video ? mediaHref(job.version) : '';
+        const warningsHtml = (job.warnings || []).length
+            ? `<p class="plan-final-hint">${esc(job.warnings.join(' '))}</p>` : '';
+
+        outputEl.innerHTML = `
+            <div class="plan-final-job-head">
+                <strong>${esc(job.version)} · ${esc(job.model_name || job.model_id || '')}</strong>
+                <span class="plan-previz-badge">${esc(job.status)}</span>
+            </div>
+            ${segChips ? `<div class="plan-final-job-segs">${segChips}</div>` : ''}
+            ${job.error ? `<p class="plan-final-hint plan-final-err">${esc(job.error)}</p>` : ''}
+            ${warningsHtml}
+            ${href ? `<video controls playsinline preload="metadata" tabindex="0" aria-label="Final render ${esc(job.version)}" src="${esc(href)}"></video>` : ''}
+            <div class="plan-previz-actions">
+                ${href ? `<a class="header-button" tabindex="0" href="${esc(href)}" download="board-${esc(job.board_id)}-${esc(job.version)}-final.mp4">Download MP4</a>` : ''}
+                ${allSegsDone && !isActive ? `<button type="button" class="header-button" data-final-reassemble>$0 Re-assemble (audio &amp; overlays)</button>` : ''}
+                ${canResume ? `<button type="button" class="header-button primary" data-final-resume>Resume unfinished segments</button>` : ''}
+            </div>
+        `;
+
+        outputEl.querySelector('[data-final-reassemble]')?.addEventListener('click', async () => {
+            try {
+                statusEl.textContent = 'Re-assembling existing segments via FFmpeg ($0)...';
+                const reassembled = await api(`${endpointBase}/jobs/${encodeURIComponent(job.version)}/reassemble`, {
+                    method: 'POST',
+                    body: {
+                        closing_frame: closing?.key || null,
+                        closing_at_s: closing?.at || null,
+                        burn_overlays: overlayCheck.checked,
+                        duck_audio: duckCheck.checked,
+                    },
+                });
+                upsertJob(reassembled);
+                toast?.(`Re-assembled ${reassembled.version} for $0.00.`, 'success');
+                statusEl.textContent = `${reassembled.version}: FFmpeg re-assembly complete ($0.00).`;
+            } catch (err) {
+                statusEl.textContent = err?.message || 'Could not re-assemble.';
+                toast?.(statusEl.textContent, 'error');
+            }
+        });
+
+        outputEl.querySelector('[data-final-resume]')?.addEventListener('click', async () => {
+            try {
+                statusEl.textContent = `Resuming ${job.version} from saved segment progress...`;
+                const resumed = await api(`${endpointBase}/jobs/${encodeURIComponent(job.version)}/resume`, { method: 'POST', body: {} });
+                upsertJob(resumed);
+                startPolling(resumed.version);
+            } catch (err) {
+                statusEl.textContent = err?.message || 'Could not resume render.';
+                toast?.(statusEl.textContent, 'error');
+            }
+        });
+
+        renderQaReport(job);
+    };
+
+    const upsertJob = (job) => {
+        if (!job?.version) return;
+        versions = [...versions.filter((v) => v.version !== job.version), job];
+        selectedJob = job;
+        renderJobOutput(job);
+    };
+
+    const startPolling = (version) => {
+        stopPolling();
+        pollTimer = setInterval(async () => {
+            if (!drawer.isConnected) {
+                stopPolling();
+                return;
+            }
+            try {
+                const fresh = await api(`${endpointBase}/jobs/${encodeURIComponent(version)}`);
+                upsertJob(fresh);
+                if (fresh.status === 'completed') {
+                    stopPolling();
+                    generateBtn.disabled = false;
+                    statusEl.textContent = `${fresh.version}: Final render ready.`;
+                    toast?.(`Final video ${fresh.version} saved.`, 'success');
+                } else if (fresh.status === 'failed' || fresh.status === 'cancelled') {
+                    stopPolling();
+                    generateBtn.disabled = false;
+                    statusEl.textContent = fresh.error || `Render ${fresh.version} ${fresh.status}.`;
+                }
+            } catch {
+                /* keep polling next tick */
+            }
+        }, 2500);
+    };
+
+    const refreshPlan = async () => {
+        const rev = ++planRevision;
+        const model = videoModels.find((m) => m.id === picker.value);
+        currentPlan = null;
+        generateBtn.disabled = true;
         if (!model) {
-            status.textContent = choices.length ? '' : 'The video catalog has no model long enough for this storyboard.';
+            renderChainPlan(null);
+            statusEl.textContent = videoModels.length ? '' : 'No video models found in catalog.';
             return;
         }
-        limit.textContent = `${refs.length} selected · up to ${model.max_images} ${model.max_images === 1 ? 'image' : 'images'} in storyboard order. ${model.notes || ''}`.trim();
-        if (refs.length > model.max_images || refs.length < model.min_images) {
-            status.textContent = `Choose ${model.min_images === model.max_images ? model.min_images : `${model.min_images} to ${model.max_images}`} input images.`;
+        if (!useSegmented) {
+            generateBtn.disabled = false;
             return;
         }
-        const draft = {
-            run_id: crypto.randomUUID().replaceAll('-', ''), model_id: model.id,
-            prompt: context, reference_screens: refs, duration_s: duration,
-            ...(closing ? { closing_frame: closing.key, closing_at_s: closing.at } : {}),
-        };
-        status.textContent = 'Checking model and files…';
+        statusEl.textContent = 'Planning segment chain and cost estimate...';
         try {
-            const quote = await submit({ ...draft, dry_run: true });
-            if (version !== revision) return;
-            if (!quote.available) throw new Error('The selected model is unavailable.');
-            request = draft;
-            status.textContent = `Estimated cost ${quote.cost_label || 'unavailable'}${quote.reference_files.length ? ` · ${quote.reference_files.join(', ')}` : ''}`;
-            button.disabled = false;
-        } catch (error) {
-            if (version === revision) status.textContent = error.message;
+            const plan = await api(`${endpointBase}/plan`, {
+                method: 'POST',
+                body: {
+                    model_id: model.id,
+                    duration_s: Number(duration || 5),
+                    shots,
+                    closing_frame: closing?.key || null,
+                    closing_at_s: closing?.at || null,
+                    chain_frames: chainCheck.checked,
+                    burn_overlays: overlayCheck.checked,
+                    duck_audio: duckCheck.checked,
+                },
+            });
+            if (rev !== planRevision) return;
+            currentPlan = plan;
+            renderChainPlan(plan);
+            statusEl.textContent = plan.available
+                ? `Estimated cost: ${plan.cost_label}`
+                : `${plan.model_name} API key is not configured in Settings.`;
+            generateBtn.disabled = !plan.available;
+        } catch (err) {
+            if (rev === planRevision) statusEl.textContent = err?.message || 'Could not plan segments.';
         }
     };
-    picker.addEventListener('change', () => {
-        const model = modelSelected();
-        const defaults = new Set(defaultRefs.slice(0, model?.max_images || 0));
-        for (const input of selections) {
-            input.checked = defaults.has(input.value);
-            input.disabled = !model?.max_images;
-        }
-        void review();
-    });
-    for (const input of selections) input.addEventListener('change', review);
-    button.addEventListener('click', async () => {
-        if (!request || button.disabled) return;
-        button.disabled = picker.disabled = true;
-        selections.forEach((input) => { input.disabled = true; });
-        status.textContent = 'Generating picture and assembling the final video…';
+
+    picker.addEventListener('change', refreshPlan);
+    chainCheck.addEventListener('change', refreshPlan);
+    overlayCheck.addEventListener('change', refreshPlan);
+    duckCheck.addEventListener('change', refreshPlan);
+
+    cancelBtn.addEventListener('click', async () => {
+        if (!selectedJob?.version || !endpointBase) return;
+        cancelBtn.disabled = true;
         try {
-            const output = await submit({ ...request, dry_run: false });
-            if (!output.ok) throw new Error('The runner did not return a completed video.');
-            showResult(output);
-            $('[data-final-output]').scrollIntoView({ block: 'nearest' });
-            request = null;
-            status.textContent = 'Final video saved to this storyboard.';
-        } catch (error) {
-            status.textContent = error.message;
-            button.disabled = false;
+            const cancelled = await api(`${endpointBase}/jobs/${encodeURIComponent(selectedJob.version)}/cancel`, { method: 'POST', body: {} });
+            stopPolling();
+            upsertJob(cancelled);
+            generateBtn.disabled = false;
+            statusEl.textContent = `${cancelled.version}: Cancellation requested.`;
+        } catch (err) {
+            statusEl.textContent = err?.message || 'Could not cancel.';
         } finally {
-            picker.disabled = false;
-            selections.forEach((input) => { input.disabled = !modelSelected()?.max_images; });
+            cancelBtn.disabled = false;
         }
     });
+
+    generateBtn.addEventListener('click', async () => {
+        if (generateBtn.disabled) return;
+        const model = videoModels.find((m) => m.id === picker.value);
+        if (!model) return;
+        generateBtn.disabled = true;
+        if (useSegmented) {
+            statusEl.textContent = 'Starting durable final render job...';
+            try {
+                const job = await api(`${endpointBase}/jobs`, {
+                    method: 'POST',
+                    body: {
+                        model_id: model.id,
+                        duration_s: Number(duration || 5),
+                        shots,
+                        closing_frame: closing?.key || null,
+                        closing_at_s: closing?.at || null,
+                        chain_frames: chainCheck.checked,
+                        burn_overlays: overlayCheck.checked,
+                        duck_audio: duckCheck.checked,
+                        prompt_overrides: promptOverrides,
+                    },
+                });
+                upsertJob(job);
+                startPolling(job.version);
+                statusEl.textContent = `Rendering ${job.version} (${job.segment_count} segment${job.segment_count === 1 ? '' : 's'}) in background...`;
+            } catch (err) {
+                statusEl.textContent = err?.message || 'Could not start final render job.';
+                generateBtn.disabled = false;
+            }
+            return;
+        }
+        // Fallback for legacy single-clip callers
+        if (submit) {
+            try {
+                const output = await submit({
+                    run_id: crypto.randomUUID().replaceAll('-', ''),
+                    model_id: model.id,
+                    prompt: context,
+                    reference_screens: defaultRefs.slice(0, model.max_images || 0),
+                    duration_s: duration,
+                    ...(closing ? { closing_frame: closing.key, closing_at_s: closing.at } : {}),
+                    dry_run: false,
+                });
+                if (!output.ok) throw new Error('Render did not complete.');
+                renderJobOutput(output);
+                statusEl.textContent = 'Final video saved.';
+            } catch (err) {
+                statusEl.textContent = err?.message || 'Render failed.';
+                generateBtn.disabled = false;
+            }
+        }
+    });
+
+    renderJobOutput(selectedJob);
+    if (selectedJob?.version && (selectedJob.status === 'queued' || selectedJob.status === 'running')) {
+        startPolling(selectedJob.version);
+    }
+    if (!selectedJob && videoModels.some((m) => m.available)) {
+        const preferred = videoModels.find((m) => m.available);
+        if (preferred) {
+            picker.value = preferred.id;
+            void refreshPlan();
+        }
+    }
 }

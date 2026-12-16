@@ -153,6 +153,8 @@ class ProjectToolExecutor:
         chat_id: int | None = None,
         untrusted_external: bool = False,
         pmc_preflight: dict | None = None,
+        autonomy_level: str = "full",
+        subagent_depth: int = 0,
     ) -> None:
         root = Path(project_folder).expanduser().resolve()
         if not root.is_dir():
@@ -160,6 +162,8 @@ class ProjectToolExecutor:
         self.root = root
         self.chat_id = int(chat_id) if chat_id is not None else (int(automation_thread_id) if automation_thread_id else None)
         self.execution_session_id = None
+        self.autonomy_level = str(autonomy_level or "full").strip().lower()
+        self.subagent_depth = max(0, int(subagent_depth or 0))
         from distr.core.workflow.pmc_contract import is_pmc_project, validate_preflight
         self.pmc_preflight = (validate_preflight(root, pmc_preflight)
                               if (pmc_preflight is not None or is_pmc_project(folder=str(root))) and not read_only else None)
@@ -197,6 +201,24 @@ class ProjectToolExecutor:
             )
         if self.automation_id and self.pmc_preflight is None:
             self._handlers["automation_control"] = self._automation_control
+        from distr.core.workflow.subagent_runtime import MAX_SUBAGENT_DEPTH
+
+        self._subagents_enabled = (
+            self.chat_id is not None
+            and not self.untrusted_external
+            and self.subagent_depth < MAX_SUBAGENT_DEPTH
+        )
+        if self._subagents_enabled:
+            self._handlers.update(
+                {
+                    "spawn_subagent": self._spawn_subagent,
+                    "spawn_subagents_parallel": self._spawn_subagents_parallel,
+                    "wait_subagents": self._wait_subagents,
+                    "list_subagents": self._list_subagents,
+                    "message_subagent": self._message_subagent,
+                    "stop_subagent": self._stop_subagent,
+                }
+            )
         if not self.read_only:
             self._handlers.update(
                 {
@@ -397,6 +419,71 @@ class ProjectToolExecutor:
                     },
                     ["command"],
                 )
+            )
+        if self._subagents_enabled:
+            subagent_schema = {
+                "role": {"type": "string", "description": "Short role title, e.g. 'Codebase Researcher' or 'API Implementer'."},
+                "task": {"type": "string", "description": "Clear, bounded task description and expected deliverable."},
+                "complexity": {"type": "string", "enum": ["auto", "low", "medium", "high"], "default": "auto"},
+                "read_only": {"type": "boolean", "default": False},
+                "workspace_mode": {"type": "string", "enum": ["auto", "inherit", "worktree"], "default": "auto"},
+                "backend": {"type": "string", "description": "Optional backend override (pi, codex, claude_code, cursor)."},
+                "model": {"type": "string", "description": "Optional model override."},
+            }
+            definitions.extend(
+                [
+                    _definition(
+                        "spawn_subagent",
+                        "Launch one scoped background subagent in this Development thread. Routes by complexity tier (Low/Medium/High) or explicit backend/model.",
+                        subagent_schema,
+                        ["role", "task"],
+                    ),
+                    _definition(
+                        "spawn_subagents_parallel",
+                        "Launch up to 3 independent subagents concurrently (auto-isolating concurrent writers in detached git worktrees). Set wait=true to collect results in one call.",
+                        {
+                            "tasks": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": subagent_schema,
+                                    "required": ["role", "task"],
+                                    "additionalProperties": False,
+                                },
+                            },
+                            "wait": {"type": "boolean", "default": False},
+                            "timeout_seconds": {"type": "number", "minimum": 1, "maximum": 600, "default": 180},
+                        },
+                        ["tasks"],
+                    ),
+                    _definition(
+                        "wait_subagents",
+                        "Wait for running subagents in this thread to finish and return their statuses, summaries, and diff outputs.",
+                        {
+                            "subagent_ids": {"type": "array", "items": {"type": "string"}},
+                            "timeout_seconds": {"type": "number", "minimum": 1, "maximum": 600, "default": 180},
+                        },
+                        [],
+                    ),
+                    _definition(
+                        "list_subagents",
+                        "List all subagents spawned in this thread and their current statuses and summaries.",
+                        {},
+                        [],
+                    ),
+                    _definition(
+                        "message_subagent",
+                        "Send follow-up steering guidance to a currently running subagent in this thread.",
+                        {"subagent_id": {"type": "string"}, "guidance": {"type": "string"}},
+                        ["subagent_id", "guidance"],
+                    ),
+                    _definition(
+                        "stop_subagent",
+                        "Stop a running subagent in this thread.",
+                        {"subagent_id": {"type": "string"}},
+                        ["subagent_id"],
+                    ),
+                ]
             )
         return definitions
 
@@ -912,6 +999,101 @@ class ProjectToolExecutor:
             status="success",
             summary=summary,
             output={"steps": saved, "done": done_count, "total": len(saved)},
+        )
+
+    def _spawn_subagent(self, arguments: dict[str, Any]) -> ToolObservation:
+        from distr.core.workflow.subagent_runtime import spawn_subagent
+
+        read_only = True if self.read_only else bool(arguments.get("read_only", False))
+        created, _ = spawn_subagent(
+            int(self.chat_id),
+            role=str(arguments.get("role") or ""),
+            task=str(arguments.get("task") or ""),
+            complexity=str(arguments.get("complexity") or "auto"),
+            read_only=read_only,
+            workspace_mode=str(arguments.get("workspace_mode") or "auto"),
+            backend=str(arguments.get("backend") or ""),
+            model_name=str(arguments.get("model") or ""),
+            depth=self.subagent_depth,
+        )
+        return ToolObservation(
+            status="success",
+            summary=f"Spawned subagent {created['id']} ({created['role']}) on {created['backend']}/{created['model_name']}.",
+            output=created,
+        )
+
+    def _spawn_subagents_parallel(self, arguments: dict[str, Any]) -> ToolObservation:
+        from distr.core.workflow.subagent_runtime import spawn_subagents_parallel
+
+        raw_tasks = arguments.get("tasks") if isinstance(arguments.get("tasks"), list) else []
+        tasks = [
+            {**item, "read_only": True if self.read_only else bool(item.get("read_only", False))}
+            for item in raw_tasks
+            if isinstance(item, dict)
+        ]
+        result = spawn_subagents_parallel(
+            int(self.chat_id),
+            tasks,
+            depth=self.subagent_depth,
+            wait=bool(arguments.get("wait", False)),
+            timeout_seconds=float(arguments.get("timeout_seconds") or 180.0),
+        )
+        return ToolObservation(
+            status="success",
+            summary=f"Launched {len(result['spawned_ids'])} parallel subagents.",
+            output=result,
+        )
+
+    def _wait_subagents(self, arguments: dict[str, Any]) -> ToolObservation:
+        from distr.core.workflow.subagent_runtime import wait_subagents
+
+        ids = arguments.get("subagent_ids")
+        subagent_ids = [str(item) for item in ids] if isinstance(ids, list) else None
+        rows = wait_subagents(
+            int(self.chat_id),
+            subagent_ids,
+            timeout_seconds=float(arguments.get("timeout_seconds") or 180.0),
+        )
+        done = sum(1 for row in rows if row.get("status") in {"completed", "failed", "stopped"})
+        return ToolObservation(
+            status="success",
+            summary=f"Subagents settled: {done}/{len(rows)}.",
+            output={"subagents": rows},
+        )
+
+    def _list_subagents(self, arguments: dict[str, Any]) -> ToolObservation:
+        from distr.core.workflow.subagent_runtime import list_subagents
+
+        del arguments
+        rows = list_subagents(int(self.chat_id))
+        return ToolObservation(
+            status="success",
+            summary=f"Listed {len(rows)} subagent(s).",
+            output={"subagents": rows},
+        )
+
+    def _message_subagent(self, arguments: dict[str, Any]) -> ToolObservation:
+        from distr.core.workflow.subagent_runtime import message_subagent
+
+        result = message_subagent(
+            int(self.chat_id),
+            str(arguments.get("subagent_id") or ""),
+            str(arguments.get("guidance") or ""),
+        )
+        return ToolObservation(
+            status="success" if result.get("accepted") else "warning",
+            summary="Guidance delivered to subagent." if result.get("accepted") else "Subagent is not running.",
+            output=result,
+        )
+
+    def _stop_subagent(self, arguments: dict[str, Any]) -> ToolObservation:
+        from distr.core.workflow.subagent_runtime import stop_subagent
+
+        updated, _ = stop_subagent(int(self.chat_id), str(arguments.get("subagent_id") or ""))
+        return ToolObservation(
+            status="success",
+            summary=f"Stopped subagent {updated['id']}.",
+            output=updated,
         )
 
     def cancel_active(self) -> None:

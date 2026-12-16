@@ -62,7 +62,7 @@ class IntentGroup:
         return any(re.search(pattern, text, re.IGNORECASE) for pattern in self.patterns)
 
 
-DEVELOPMENT_TOOLS = ("development_control", "kanban_ticket", "terminal_overview", "planning")
+DEVELOPMENT_TOOLS = ("development_control", "create_ticket", "kanban_ticket", "terminal_overview", "planning")
 
 DEVELOPMENT_GROUP = IntentGroup(
     name="development",
@@ -70,7 +70,7 @@ DEVELOPMENT_GROUP = IntentGroup(
     patterns=(
         r"\bdevelopment\b",
         r"\b(?:dev|development)\s+(?:area|tab|page|side|threads?|work)\b",
-        r"\b(?:kanban|ticket|tickets|backlog|sprint|lane|lanes)\b",
+        r"\b(?:kanban|jira|trello|ticket|tickets|backlog|sprint|lane|lanes)\b",
         r"\b(?:workflow|automation|agent)\s+runs?\b",
         r"\bruns?\s+(?:status|failed|running|stuck)\b",
         r"\b(?:terminal|terminals)\b",

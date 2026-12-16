@@ -166,6 +166,29 @@ def ensure_delivery_lanes(
     return {name: by_name[name.lower()] for name in DELIVERY_LANES}
 
 
+_ALLOWED_DELIVERY_TRANSITIONS = frozenset({
+    ("Backlog", "In Progress"),
+    ("In Progress", "QA"),
+    # A rejected QA result may be sent back through the workflow for rework.
+    ("QA", "In Progress"),
+})
+
+
+def delivery_lane_transition_error(current_lane_name: str, target_name: str) -> str | None:
+    """Return an error string if moving ``current_lane_name`` to ``target_name`` is disallowed."""
+    current_name = str(current_lane_name or "").strip()
+    canonical_current = canonical_delivery_lane_name(current_name)
+    canonical_target = canonical_delivery_lane_name(target_name)
+    if canonical_current == canonical_target:
+        return None
+    if (canonical_current, canonical_target) in _ALLOWED_DELIVERY_TRANSITIONS:
+        return None
+    return (
+        f"Automation may not move a ticket from {current_name or 'an unknown lane'} "
+        f"to {canonical_target}; expected Backlog -> In Progress -> QA"
+    )
+
+
 def move_ticket_to_delivery_lane(
     session: Any,
     ticket_id: int,
@@ -200,17 +223,10 @@ def move_ticket_to_delivery_lane(
     if already_there and not raise_on_validation_failure:
         return False
     current_name = str(current_lane.name or "").strip()
-    allowed_transitions = {
-        ("Backlog", "In Progress"),
-        ("In Progress", "QA"),
-        # A rejected QA result may be sent back through the workflow for rework.
-        ("QA", "In Progress"),
-    }
-    if not already_there and (current_name, target_name) not in allowed_transitions:
-        raise ValueError(
-            f"Automation may not move a ticket from {current_name or 'an unknown lane'} "
-            f"to {target_name}; expected Backlog → In Progress → QA"
-        )
+    if not already_there:
+        transition_error = delivery_lane_transition_error(current_name, target_name)
+        if transition_error:
+            raise ValueError(transition_error)
     from distr.core.kanban.validation import ValidationBlocked, require_validation_lane
 
     project_id = ticket.linked_project_id

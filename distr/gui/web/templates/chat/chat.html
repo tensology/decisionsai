@@ -4,7 +4,7 @@
 {% block title %}Agents{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="{{ base_path }}/static/css/chat.css?v={{ app_version or 'dev' }}-20261206-chat-steps-v2">
+<link rel="stylesheet" href="{{ base_path }}/static/css/chat.css?v={{ app_version or 'dev' }}-20261214-grp1">
 <link rel="stylesheet" href="/static/shared/css/mermaid_viewer.css?v=20261028-responsive">
 {% endblock %}
 
@@ -146,18 +146,27 @@
         <!-- Input Area -->
         <section class="group-view" id="groupView" hidden aria-label="Group conversation">
             <header class="group-view-header">
+                <button type="button" class="header-icon-btn group-back-btn" id="groupBackBtn" aria-label="Back to groups" title="Back to groups">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+                </button>
                 <h1 class="group-view-title" id="groupViewTitle"></h1>
                 <div class="group-view-members" id="groupViewMembers"></div>
-                <button type="button" class="header-icon-btn" id="groupAddMemberBtn" aria-label="Add or remove agents" title="Add or remove agents" aria-haspopup="dialog">
+                <button type="button" class="header-icon-btn" id="groupAddMemberBtn" aria-label="Edit group" title="Edit group name and agents" aria-haspopup="dialog">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+                </button>
+                <button type="button" class="header-icon-btn" id="groupDeleteBtn" aria-label="Remove group" title="Remove group">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
                 </button>
             </header>
             <div class="group-messages" id="groupMessages" aria-live="polite"></div>
             <div class="input-container group-input">
                 <div class="input-wrapper">
-                    <textarea id="groupInput" class="message-input" rows="1" placeholder="Message the group. Use @name to ask someone."></textarea>
+                    <textarea id="groupInput" class="message-input" rows="1" placeholder="Message group (@name or @all)..."></textarea>
                     <button class="speaker-toggle" id="groupSpeakerToggle" type="button" title="Read replies aloud" aria-pressed="false">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg>
+                    </button>
+                    <button class="group-stop-button" id="groupStopButton" type="button" title="Stop group replies" aria-label="Stop group replies" hidden>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
                     </button>
                     <button class="send-button" id="groupSendButton" aria-label="Send to group" disabled>
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"></path></svg>
@@ -218,6 +227,14 @@
     <button type="button" role="menuitem" tabindex="-1" class="chat-context-menu-item flex items-center gap-2" data-action="rename"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>Rename</button>
     <hr class="chat-context-menu-separator" role="separator">
     <button type="button" role="menuitem" tabindex="-1" class="chat-context-menu-item chat-context-menu-item-danger flex items-center gap-2" data-action="delete"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>Delete</button>
+</div>
+
+<!-- Group item context menu (Open, Edit group, Remove group) -->
+<div id="groupContextMenu" class="chat-context-menu" role="menu" aria-label="Group actions" style="display: none;">
+    <button type="button" role="menuitem" tabindex="-1" class="chat-context-menu-item flex items-center gap-2" data-action="open"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>Open</button>
+    <button type="button" role="menuitem" tabindex="-1" class="chat-context-menu-item flex items-center gap-2" data-action="edit"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>Edit group</button>
+    <hr class="chat-context-menu-separator" role="separator">
+    <button type="button" role="menuitem" tabindex="-1" class="chat-context-menu-item chat-context-menu-item-danger flex items-center gap-2" data-action="remove"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>Remove group</button>
 </div>
 
 <!-- Current Chat Configuration Modal -->
@@ -553,7 +570,7 @@
 <script src="{{ base_path }}/static/js/chat-usage-benchmark.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-realtime.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
-<script src="{{ base_path }}/static/js/chat-sidebar.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-sidebar.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}-orch1"></script>
 <script src="{{ base_path }}/static/js/chat-messages.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-messaging.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-config-modal.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
@@ -561,6 +578,6 @@
 <script src="{{ base_path }}/static/js/chat-modal-skins.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-turn-activity.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-custom-voice.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
-<script src="{{ base_path }}/static/js/chat-groups.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
+<script src="{{ base_path }}/static/js/chat-groups.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}-grp2"></script>
 <script src="/static/shared/js/provider_model_info.js"></script>
 {% endblock %}

@@ -192,3 +192,26 @@ def test_http_routes(monkeypatch):
     assert client.get("/api/laya/submissions/sid1").json()["thread_id"] == 7
     assert client.get("/api/laya/submissions/nope").status_code == 404
     assert client.post("/api/laya/submissions", json={"text": ""}).status_code == 422
+
+
+def test_submissions_persist_to_sqlite_and_survive_registry_clear(db, events):
+    sub = svc.submit(
+        "Fix the orchestrator routing in DecisionsAI",
+        source="orchestrator",
+        session_factory=db,
+        dispatch=lambda _s: None,
+        assess=no_laya,
+        watch=False,
+    )
+    assert sub.status == "dispatched"
+    svc._registry.clear()
+
+    loaded = svc.get_submission(sub.id, session_factory=db)
+    assert loaded is not None
+    assert loaded.id == sub.id
+    assert loaded.project_name == "DecisionsAI"
+    assert loaded.status == "dispatched"
+    assert len(loaded.progress) >= 1
+
+    listed = svc.list_submissions(limit=10, session_factory=db)
+    assert any(item.id == sub.id for item in listed)

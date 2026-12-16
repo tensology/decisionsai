@@ -105,7 +105,11 @@ class OpenAICompatibleModelAdapter:
     @staticmethod
     def _token_parameter(model: str) -> tuple[str, int]:
         lower = model.lower()
-        key = "max_completion_tokens" if lower.startswith(("gpt-5", "o1", "o3", "o4")) else "max_tokens"
+        key = (
+            "max_completion_tokens"
+            if lower.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4", "o5", "astra"))
+            else "max_tokens"
+        )
         return key, 8192
 
     def _complete_sync(

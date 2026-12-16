@@ -13,6 +13,7 @@ from typing import Any
 
 _SERVICE_EXPORTS = {
     "WhisperSTTService": (".stt.whisper", True),
+    "OnnxLocalSTTService": (".stt.onnx_local", False),
     "VoskSTTService": (".stt.vosk", False),
     "OpenAIWhisperSTTService": (".stt.openai", False),
     "AssemblyAISTTService": (".stt.assemblyai", False),

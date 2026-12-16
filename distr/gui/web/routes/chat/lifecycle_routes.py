@@ -415,12 +415,24 @@ def register_lifecycle_routes(router: APIRouter) -> None:
     @router.delete("/chats/{chat_id}", include_in_schema=False)
     @router.delete("/agent-conversations/{chat_id}", include_in_schema=False)
     @router.delete("/agents/{chat_id}", summary="Delete an agent")
-    async def delete_chat(chat_id: int, confirm: Optional[int] = None):
+    async def delete_chat(chat_id: int, request: Request, confirm: Optional[int] = None):
         """Delete a chat and every thread-owned Development relationship.
 
         Agent conversations are only deleted when ``confirm`` names this exact
         conversation id (the UI's own confirm dialog passes it).
         """
+        if confirm is None and request.url.path.rstrip("/").endswith(f"/agents/{chat_id}"):
+            from distr.core import agent_groups as ag
+            from distr.core.db import ChatAgent
+
+            with get_session() as session:
+                is_roster_agent = session.get(ChatAgent, int(chat_id)) is not None
+            if is_roster_agent:
+                try:
+                    return JSONResponse(await asyncio.to_thread(ag.delete_agent, chat_id))
+                except ag.GroupError as exc:
+                    status = 404 if "not found" in str(exc) else 409
+                    raise HTTPException(status_code=status, detail=str(exc)) from exc
         try:
             with get_session() as session:
                 chat = session.query(Chat).filter(Chat.id == chat_id).first()

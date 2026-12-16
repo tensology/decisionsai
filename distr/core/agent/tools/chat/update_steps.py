@@ -46,7 +46,9 @@ UPDATE_STEPS_DESCRIPTION = (
     "Use immediately at the start of any multi-step request (3+ distinct steps) to break the work into 3 to 8 "
     "short imperative steps (2 to 6 plain words each), marking the current step 'in_progress' and the rest 'pending'. "
     "Always pass the full ordered list when advancing steps, and mark every finished step 'done' (or 'failed'/'skipped') "
-    "before your final reply. Skip for quick 1-2 step questions or lookups."
+    "before your final reply. Skip for quick 1-2 step questions, lookups, or writing/drafting prompts, tickets, "
+    "or text to the clipboard. This tool ONLY updates the UI checklist and does NOT queue or start any background work: "
+    "immediately call the actual action tools in the same turn and never stop with 'give me a second' or leave steps pending."
 )
 
 
@@ -113,18 +115,22 @@ class UpdateStepsTool(BaseTool):
         else:
             saved = normalize_thread_steps(coerced)
         completed = sum(1 for item in saved if item.get("status") == "done")
-        return json.dumps(
-            {
-                "ok": persisted,
-                "persisted": persisted,
-                "chat_id": target_chat_id,
-                "steps": saved,
-                "focus": str(focus or "").strip(),
-                "completed": completed,
-                "total": len(saved),
-            },
-            ensure_ascii=False,
-        )
+        has_unfinished = any(item.get("status") in ("in_progress", "pending") for item in saved)
+        payload: dict[str, Any] = {
+            "ok": persisted,
+            "persisted": persisted,
+            "chat_id": target_chat_id,
+            "steps": saved,
+            "focus": str(focus or "").strip(),
+            "completed": completed,
+            "total": len(saved),
+        }
+        if has_unfinished:
+            payload["note"] = (
+                "Checklist updated only (no background job started). "
+                "Continue calling the actual tools now to complete the pending steps in this turn."
+            )
+        return json.dumps(payload, ensure_ascii=False)
 
     async def _arun(
         self,
