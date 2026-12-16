@@ -806,6 +806,164 @@ def find_benchmark_row(model: str, provider: str = "", force_refresh: bool = Fal
     return None
 
 
+METRIC_GLOSSARY: dict[str, dict[str, str]] = {
+    "performance_score": {
+        "label": "Quality",
+        "short": "Composite 0-100 independent benchmark score",
+        "detail": "Weighted blend of Terminal-Bench 2.1, Artificial Analysis Intelligence Index, Kilo coding completion, Onyx, and OpenWebUI leaderboards.",
+    },
+    "value_score": {
+        "label": "Value",
+        "short": "Quality per dollar (higher = better efficiency)",
+        "detail": "Rewards high independent quality scores at lower blended token cost per 1M tokens.",
+    },
+    "completion_percent": {
+        "label": "Kilo %",
+        "short": "Real coding task completion rate (Kilo Leaderboard)",
+        "detail": "Percentage of real-world multi-file coding tasks completed end-to-end on the Kilo Leaderboard.",
+    },
+    "intelligence_index": {
+        "label": "AA Index",
+        "short": "Artificial Analysis Intelligence Index",
+        "detail": "Independent reasoning, coding, and math composite published by Artificial Analysis.",
+    },
+    "blended_price_per_1m": {
+        "label": "Blended $/1M",
+        "short": "3:1 input/output blended USD per 1M tokens",
+        "detail": "Standard 3:1 input-to-output weighted price per million tokens for apples-to-apples cost comparison.",
+    },
+    "output_speed_tps": {
+        "label": "Speed (t/s)",
+        "short": "Median output tokens per second",
+        "detail": "Higher tokens/second means faster interactive replies and shorter tool-call waits.",
+    },
+    "context_window": {
+        "label": "Context",
+        "short": "Maximum prompt + output token window",
+        "detail": "Larger context windows hold more files, conversation history, and tool output before compacting.",
+    },
+}
+
+_PROVIDER_DISPLAY_NAMES: dict[str, str] = {
+    "openrouter": "OpenRouter",
+    "kilocode": "Kilo",
+    "openai": "OpenAI",
+    "anthropic": "Anthropic",
+    "gemini": "Google Gemini",
+    "groq": "Groq",
+    "nvidia": "NVIDIA",
+    "ollama": "Ollama (Local)",
+    "deepseek": "DeepSeek",
+}
+
+
+def _extract_catalog_price_per_1m(row: dict[str, Any]) -> tuple[float | None, float | None, float | None]:
+    """Extract (input_per_1m, output_per_1m, blended_per_1m) from a cached catalog model dict."""
+    pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
+
+    def _to_per_1m(val: Any) -> float | None:
+        if val is None or val == "":
+            return None
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return None
+        if num < 0:
+            return None
+        # OpenRouter/Kilo raw API pricing is per-token (e.g. 0.0000015 -> $1.50/1M)
+        if 0 < num < 0.01:
+            return round(num * 1_000_000.0, 4)
+        return round(num, 4)
+
+    inp = _to_per_1m(pricing.get("input_per_1m") if pricing.get("input_per_1m") is not None else pricing.get("prompt"))
+    out = _to_per_1m(pricing.get("output_per_1m") if pricing.get("output_per_1m") is not None else pricing.get("completion"))
+    blended = _to_per_1m(pricing.get("blended_per_1m"))
+    if blended is None and inp is not None and out is not None:
+        blended = round((3.0 * inp + out) / 4.0, 4)
+    elif blended is None and inp is not None:
+        blended = inp
+    return inp, out, blended
+
+
+def build_cross_provider_pricing(model_query: str) -> list[dict[str, Any]]:
+    """Compare cached catalog pricing for the same model across all providers (e.g. OpenRouter vs Kilo vs direct)."""
+    target_key = normalize_model_key(model_query)
+    if not target_key:
+        return []
+    try:
+        from distr.core.services.model_catalog_cache import MODEL_CATALOG_CACHE_DIR
+    except Exception:
+        return []
+    cache_dir = MODEL_CATALOG_CACHE_DIR
+    if not os.path.isdir(cache_dir):
+        return []
+
+    quotes: list[dict[str, Any]] = []
+    seen_providers: set[str] = set()
+    for fname in sorted(os.listdir(cache_dir)):
+        if not fname.endswith(".json"):
+            continue
+        provider_slug = fname[:-5].lower()
+        if provider_slug in {"pixazo_image", "pixazo_video", "kie_image", "kie_video"}:
+            continue
+        fpath = os.path.join(cache_dir, fname)
+        try:
+            with open(fpath, "r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except Exception:
+            continue
+        rows = payload.get("models") if isinstance(payload, dict) else (payload if isinstance(payload, list) else [])
+        best_match = None
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            mid = str(row.get("id") or row.get("name") or "").strip()
+            rkey = normalize_model_key(mid)
+            if not rkey:
+                continue
+            if rkey == target_key:
+                best_match = row
+                break
+            if best_match is None and (target_key in rkey or rkey in target_key):
+                best_match = row
+        if not best_match or provider_slug in seen_providers:
+            continue
+        seen_providers.add(provider_slug)
+        inp, out, blended = _extract_catalog_price_per_1m(best_match)
+        is_free = (provider_slug == "ollama") or (blended == 0.0) or (":free" in str(best_match.get("id") or "").lower())
+        if is_free:
+            inp = 0.0 if inp is None else inp
+            out = 0.0 if out is None else out
+            blended = 0.0 if blended is None else blended
+        quotes.append({
+            "provider": provider_slug,
+            "provider_label": _PROVIDER_DISPLAY_NAMES.get(provider_slug, provider_slug.title()),
+            "model_id": str(best_match.get("id") or best_match.get("name") or ""),
+            "input_per_1m": inp,
+            "output_per_1m": out,
+            "blended_per_1m": blended,
+            "is_free": bool(is_free),
+        })
+
+    paid_blended = [q["blended_per_1m"] for q in quotes if isinstance(q.get("blended_per_1m"), (int, float)) and q["blended_per_1m"] > 0]
+    cheapest_paid = min(paid_blended) if paid_blended else None
+    for q in quotes:
+        b = q.get("blended_per_1m")
+        if q.get("is_free"):
+            q["delta_label"] = "Free"
+            q["markup_pct"] = -100.0
+        elif isinstance(b, (int, float)) and cheapest_paid and cheapest_paid > 0:
+            pct = round(((b - cheapest_paid) / cheapest_paid) * 100.0, 1)
+            q["markup_pct"] = pct
+            q["delta_label"] = "Cheapest paid" if abs(pct) < 0.5 else f"+{pct:.0f}% vs cheapest"
+        else:
+            q["markup_pct"] = None
+            q["delta_label"] = "Price unlisted"
+
+    quotes.sort(key=lambda q: (0 if q.get("is_free") else 1, q.get("blended_per_1m") if isinstance(q.get("blended_per_1m"), (int, float)) else 999999.0))
+    return quotes
+
+
 def build_llm_benchmark_payload(
     *,
     llm_type: str,
@@ -836,25 +994,47 @@ def build_llm_benchmark_payload(
     selected = _profile_from_row(selected_row, llm_type=llm_type, requested_provider=provider) if selected_row else _fallback_profile(model, provider, llm_type)
     comparison_row = find_benchmark_row(compare_model, "", allow_sync_fill=False) if compare_model else (rows[1] if len(rows) > 1 else None)
     comparison = _profile_from_row(comparison_row, llm_type=llm_type) if comparison_row else _fallback_profile(compare_model or "Comparison model", "", llm_type)
-    sort_key = "value_score" if str(sort or "").lower() == "value" else "performance_score"
+
+    sort_norm = str(sort or "performance").strip().lower()
+    if sort_norm not in {"performance", "value", "price", "speed", "completion"}:
+        sort_norm = "performance"
+
     leaderboard = [_profile_from_row(row, llm_type=llm_type) for row in rows]
-    leaderboard.sort(
-        key=lambda row: (
-            float(row.get(sort_key) or 0.0),
-            float(row.get("performance_score") or 0.0),
-            int(row.get("submission_count") or 0),
-        ),
-        reverse=True,
-    )
+    if sort_norm == "value":
+        leaderboard.sort(key=lambda r: (float(r.get("value_score") or 0.0), float(r.get("performance_score") or 0.0)), reverse=True)
+    elif sort_norm == "price":
+        def _price_key(r: dict[str, Any]) -> tuple[int, float]:
+            m = r.get("metrics") or {}
+            p = m.get("blended_price_per_1m")
+            return (0, float(p)) if isinstance(p, (int, float)) else (1, 999999.0)
+        leaderboard.sort(key=_price_key)
+    elif sort_norm == "speed":
+        leaderboard.sort(key=lambda r: float((r.get("metrics") or {}).get("output_speed_tps") or 0.0), reverse=True)
+    elif sort_norm == "completion":
+        leaderboard.sort(key=lambda r: float((r.get("metrics") or {}).get("completion_percent") or 0.0), reverse=True)
+    else:
+        leaderboard.sort(
+            key=lambda r: (
+                float(r.get("performance_score") or 0.0),
+                float(r.get("value_score") or 0.0),
+                int(r.get("submission_count") or 0),
+            ),
+            reverse=True,
+        )
+
+    selected["provider_prices"] = build_cross_provider_pricing(model or selected.get("label") or "")
+    comparison["provider_prices"] = build_cross_provider_pricing(compare_model or comparison.get("label") or "")
+
     return {
         "type": llm_type,
-        "sort": "value" if sort_key == "value_score" else "performance",
+        "sort": sort_norm,
         "selected_model": selected,
         "comparison_model": comparison,
         "leaderboard": leaderboard[: max(int(limit or 40), 1)],
+        "glossary": METRIC_GLOSSARY,
         "source": {
             "id": "multi_source",
-            "label": "Multi-source benchmark cache",
+            "label": "Multi-source independent benchmark cache",
             "url": TERMINAL_BENCH_URL,
         },
         "sources": data.get("sources") or {},
