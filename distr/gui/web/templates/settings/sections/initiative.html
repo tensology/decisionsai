@@ -73,11 +73,6 @@
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_telegram_notify_suggestions" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Send triage updates to Telegram<span class="block text-xs leading-snug text-gray-400">A short note in Telegram when new work has been sorted.</span></span></label>
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_recommendations" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Be my assistant<span class="block text-xs leading-snug text-gray-400">Helpful suggestions during the day, without interrupting. Follows your projects, incoming messages and calendar, and offers what's useful when it fits. Standard and Own outcomes only.</span></span></label>
     </div>
-    <div id="initiative-assistant-nudges" class="mt-3 hidden rounded-lg border border-white/10 bg-black/10 p-3" aria-live="polite">
-        <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2">From your assistant</div>
-        <ul id="initiative-assistant-nudges-list" class="space-y-2 text-sm text-gray-300"></ul>
-        <div class="mt-2 text-xs text-gray-500">Act on any of these by asking in chat, or let them go. They fade on their own.</div>
-    </div>
     <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 mt-6">Safety checks</div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-gray-300">
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_ask_external_comms" class="settings-toggle__input" checked><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Ask before messaging clients or others<span class="block text-xs leading-snug text-gray-400">Check with you before anything is sent outside.</span></span></label>
@@ -103,4 +98,10 @@
 
 <div class="flex justify-center">
     <button type="button" id="initiative-inline-save" class="px-4 py-2 rounded-md bg-[#f97316] hover:bg-[#ea580c] text-white text-sm font-medium transition-colors">Save</button>
+</div>
+
+<div id="initiative-assistant-nudges" class="mt-6 hidden rounded-lg border border-white/10 bg-black/10 p-4" aria-live="polite">
+    <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2">From your assistant</div>
+    <ul id="initiative-assistant-nudges-list" class="space-y-2 text-sm text-gray-300"></ul>
+    <div class="mt-2 text-xs text-gray-500">Act on any of these by asking in chat, or let them go. They fade on their own.</div>
 </div>
