@@ -108,12 +108,10 @@ def _supports_llm_type(model, llm_type: str, provider_key: str) -> bool:
 
     if llm_type in {"conversational", "coding", "workflow", "step_runner", "kanban"}:
         return supports_tools
-    if llm_type == "vision":
+    if llm_type in {"vision", "computer_use"}:
         return "image" in input_modalities
     if llm_type == "video":
         return "video" in output_modalities
-    if llm_type == "computer_use":
-        return True
     if llm_type != "image":
         return True
 
@@ -160,7 +158,7 @@ def register_routes(router, templates):
     # OpenAI batch model is selectable; live hands-free always pairs with gpt-live-transcribe.
     # Labels are parsed by resolve_stt_config() (model before '+' inside parentheses).
     _STT_CHOICES = {
-        "parakeet_v3": "Parakeet v3 (Local ONNX)",
+        "parakeet_v3": "Parakeet v3 (Local ONNX · Recommended)",
         "whisper_onnx_small": "Whisper Small (Local ONNX)",
         "canary_180m_flash": "Canary 180M Flash (Local ONNX)",
         "whisper_onnx_turbo": "Whisper Turbo (Local ONNX)",
@@ -252,7 +250,7 @@ def register_routes(router, templates):
         return options, hidden
 
     def _fallback_stt_choice(options: list[dict]) -> str:
-        preferred = ("whisper", "vosk")
+        preferred = ("parakeet_v3", "whisper", "vosk")
         ids = {o["id"] for o in options}
         for stt_id in preferred:
             if stt_id in ids:
@@ -794,7 +792,7 @@ def register_routes(router, templates):
             filtered = [m for m in models if _supports_llm_type(m, type, provider_key)]
             # Modality-specific types are strict: never fall back to the unfiltered list
             # (that is how non-vision or image models leaked into the wrong tabs).
-            if type in {"image", "video", "vision", "planning"}:
+            if type in {"image", "video", "vision", "computer_use", "planning"}:
                 models = filtered
             elif filtered:
                 models = filtered
@@ -847,6 +845,31 @@ def register_routes(router, templates):
                 "provider": "openrouter",
             }
 
+        if type == "computer_use" and models:
+            _cu_rec = {
+                "openrouter": "anthropic/claude-sonnet-5.5",
+                "anthropic": "claude-sonnet-5-5",
+                "openai": "gpt-6.2-sol",
+                "gemini": "gemini-3.8-flash",
+                "ollama": "qwen3-vl:2b",
+            }.get(provider_key, "")
+            if _cu_rec:
+                cu_rec_rows, cu_other_rows = [], []
+                for m in models:
+                    mid = (m.get("id") if isinstance(m, dict) else str(m or "")).strip()
+                    if mid == _cu_rec:
+                        if isinstance(m, dict):
+                            m["recommended"] = True
+                            cur_name = str(m.get("name") or mid)
+                            if "(recommended)" not in cur_name.lower():
+                                m["name"] = f"{cur_name} (Recommended)"
+                        cu_rec_rows.append(m)
+                    else:
+                        cu_other_rows.append(m)
+                if cu_rec_rows:
+                    models = cu_rec_rows + cu_other_rows
+                    payload["models"] = models
+                payload["recommended_model"] = {"id": _cu_rec, "provider": provider_key}
         return JSONResponse(payload)
 
     @router.get("/llms/model-profile")
@@ -1106,6 +1129,31 @@ def register_routes(router, templates):
             sort=sort,
             limit=clamp_limit(limit, default=40),
         )
+        if type == "computer_use" and models:
+            _cu_rec = {
+                "openrouter": "anthropic/claude-sonnet-5.5",
+                "anthropic": "claude-sonnet-5-5",
+                "openai": "gpt-6.2-sol",
+                "gemini": "gemini-3.8-flash",
+                "ollama": "qwen3-vl:2b",
+            }.get(provider_key, "")
+            if _cu_rec:
+                cu_rec_rows, cu_other_rows = [], []
+                for m in models:
+                    mid = (m.get("id") if isinstance(m, dict) else str(m or "")).strip()
+                    if mid == _cu_rec:
+                        if isinstance(m, dict):
+                            m["recommended"] = True
+                            cur_name = str(m.get("name") or mid)
+                            if "(recommended)" not in cur_name.lower():
+                                m["name"] = f"{cur_name} (Recommended)"
+                        cu_rec_rows.append(m)
+                    else:
+                        cu_other_rows.append(m)
+                if cu_rec_rows:
+                    models = cu_rec_rows + cu_other_rows
+                    payload["models"] = models
+                payload["recommended_model"] = {"id": _cu_rec, "provider": provider_key}
         return JSONResponse(payload)
 
     @router.post("/llms/recommendations/refresh")
