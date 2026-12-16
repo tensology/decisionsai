@@ -81,6 +81,8 @@ class SignalManager(QObject):
 
     # Shortcut settings changed (web/native settings -> live hotkey listeners)
     shortcut_settings_changed = pyqtSignal()
+    # Non-conversational LLM / tool settings changed (Vision, Coding, Image, Video, Computer Use)
+    tool_settings_refreshed = pyqtSignal()
 
     # Voice/action handler signals
     voice_set_is_listening = pyqtSignal(bool)

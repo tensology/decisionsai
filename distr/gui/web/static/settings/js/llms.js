@@ -54,13 +54,19 @@ async function populateProviderDropdowns() {
             'computer_use': 'Disabled (accessibility tree only)',
             'video': 'Disabled',
         };
+        const imageCapableIds = new Set(['ollama', 'openai', 'openrouter', 'gemini', 'pixazo', 'kie']);
         for (const type of llmTypes) {
             const sel = document.getElementById(`${type}_provider`);
             if (!sel) continue;
             let providers = baseProviders;
             if (type === 'image') {
-                const seen = new Set(baseProviders.map(p => p.id));
-                providers = baseProviders.concat(mediaProviders.filter(p => !seen.has(p.id)));
+                const seen = new Set();
+                providers = baseProviders.concat(mediaProviders).filter(p => {
+                    const pid = String((p && p.id) || '').toLowerCase();
+                    if (!imageCapableIds.has(pid) || seen.has(pid)) return false;
+                    seen.add(pid);
+                    return true;
+                });
             } else if (type === 'video') {
                 providers = mediaProviders.length ? mediaProviders : [];
             }
@@ -465,6 +471,7 @@ async function loadLLMsSettings(opts) {
 
             const providerSelect = document.getElementById(`${type}_provider`);
             let effectiveProvider = provider;
+            let providerMismatch = false;
             if (providerSelect) {
                 providerSelect.value = provider;
                 if (providerSelect.value !== provider && providerSelect.options.length) {
@@ -475,29 +482,46 @@ async function loadLLMsSettings(opts) {
                         providerSelect.selectedIndex = 0;
                     }
                     effectiveProvider = providerSelect.value;
+                    providerMismatch = Boolean(provider) && (effectiveProvider !== provider);
                 }
-            }
-
-            if (effectiveProvider) {
-                await loadLLMModels(type, effectiveProvider, { notifyOnMissingProviderKey: false });
             }
 
             const modelSelect = document.getElementById(`${type}_model`);
+            if (!effectiveProvider) {
+                if (modelSelect) {
+                    modelSelect.innerHTML = '<option value="">Disabled (select a provider first)</option>';
+                    modelSelect.value = '';
+                    modelSelect.disabled = true;
+                }
+                return;
+            }
+
+            await loadLLMModels(type, effectiveProvider, { notifyOnMissingProviderKey: false });
+
             if (modelSelect) {
+                modelSelect.disabled = false;
                 let found = false;
-                for (let i = 0; i < modelSelect.options.length; i++) {
-                    if (modelSelect.options[i].value === model) {
-                        modelSelect.selectedIndex = i;
-                        found = true;
-                        break;
+                if (model && !providerMismatch) {
+                    for (let i = 0; i < modelSelect.options.length; i++) {
+                        if (modelSelect.options[i].value === model) {
+                            modelSelect.selectedIndex = i;
+                            found = true;
+                            break;
+                        }
                     }
                 }
-                if (!found && model) {
+                const looksCloudModel = /^(gpt-|o[1345]-|astra|claude-|gemini-|openai\/|anthropic\/|google\/|deepseek\/)/i.test(model);
+                const allowFallbackAppend = Boolean(model)
+                    && !providerMismatch
+                    && !(effectiveProvider === 'ollama' && looksCloudModel);
+                if (!found && allowFallbackAppend) {
                     const option = document.createElement('option');
                     option.value = model;
                     option.textContent = model;
                     modelSelect.appendChild(option);
                     modelSelect.value = model;
+                } else if (!found) {
+                    modelSelect.value = '';
                 }
             }
         });
@@ -649,21 +673,30 @@ async function loadLLMModels(type, provider, opts) {
         modelSelect.innerHTML = '<option value="">Select model...</option>';
 
         if (models.length === 0) {
-            if (provider !== 'ollama') {
+            if (provider === 'ollama') {
                 const option = document.createElement('option');
                 option.value = '';
-                option.textContent = `Configure ${provider} API key in API Keys`;
+                option.textContent = `No ${type} models found in Ollama`;
+                option.disabled = true;
+                modelSelect.appendChild(option);
+            } else if (data.empty_reason === 'missing_key') {
+                const option = document.createElement('option');
+                option.value = '';
+                option.textContent = `Configure ${provider} API key in Third Party Vendors`;
                 option.disabled = true;
                 modelSelect.appendChild(option);
                 if (notifyOnMissingProviderKey) {
-                    showNotification(`${provider} API key not configured. Go to API Keys.`, 'warning');
+                    showNotification(`${provider} API key not configured. Go to Third Party Vendors.`, 'warning');
                 }
             } else {
                 const option = document.createElement('option');
                 option.value = '';
-                option.textContent = 'No models found - check Ollama is running';
+                option.textContent = `No ${type} models available for ${provider}`;
                 option.disabled = true;
                 modelSelect.appendChild(option);
+                if (notifyOnMissingProviderKey) {
+                    showNotification(`No ${type} models available for ${provider}.`, 'warning');
+                }
             }
         } else {
             models.forEach(m => {
@@ -1558,9 +1591,13 @@ if (document.readyState === 'loading') {
                         if (this.value) {
                             loadLLMModels(type, this.value, { notifyOnMissingProviderKey: true });
                         } else {
-                            // Empty provider — clear model dropdown
+                            // Empty provider — clear and disable model dropdown
                             const modelSelect = document.getElementById(`${type}_model`);
-                            if (modelSelect) modelSelect.innerHTML = '<option value="">Select model...</option>';
+                            if (modelSelect) {
+                                modelSelect.innerHTML = '<option value="">Disabled (select a provider first)</option>';
+                                modelSelect.value = '';
+                                modelSelect.disabled = true;
+                            }
                         }
                         updateDownloadButtonVisibility();
                     });
@@ -1599,7 +1636,11 @@ if (document.readyState === 'loading') {
                         loadLLMModels(type, this.value, { notifyOnMissingProviderKey: true });
                     } else {
                         const modelSelect = document.getElementById(`${type}_model`);
-                        if (modelSelect) modelSelect.innerHTML = '<option value="">Select model...</option>';
+                        if (modelSelect) {
+                            modelSelect.innerHTML = '<option value="">Disabled (select a provider first)</option>';
+                            modelSelect.value = '';
+                            modelSelect.disabled = true;
+                        }
                     }
                     updateDownloadButtonVisibility();
                 });

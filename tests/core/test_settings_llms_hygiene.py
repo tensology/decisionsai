@@ -1,0 +1,117 @@
+"""Regression tests for Settings -> LLMs provider/model isolation, Kie.ai media wiring, and live tool refresh."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi import APIRouter, FastAPI
+from fastapi.testclient import TestClient
+
+from distr.core.agent.command_handler import _cmd_refresh_tool_settings
+from distr.gui.web.routes.settings.llms import (
+    _sanitize_provider_model_pair,
+    register_routes,
+)
+
+
+def _make_client():
+    app = FastAPI()
+    router = APIRouter(prefix="/api")
+    register_routes(router, templates=None)
+    app.include_router(router)
+    return TestClient(app)
+
+
+def test_sanitize_provider_model_pair_blocks_cross_provider_and_disabled_leaks():
+    assert _sanitize_provider_model_pair("ollama", "gpt-5.6-sol") == ("ollama", "")
+    assert _sanitize_provider_model_pair("ollama", "anthropic/claude-opus-5.5") == ("ollama", "")
+    assert _sanitize_provider_model_pair("ollama", "qwen3-vl:2b") == ("ollama", "qwen3-vl:2b")
+    assert _sanitize_provider_model_pair("", "seedance-2") == ("", "")
+    assert _sanitize_provider_model_pair("", "anthropic/claude-opus-5.5") == ("", "")
+    assert _sanitize_provider_model_pair("openrouter", "deepseek/deepseek-v4.1-flash-1214") == (
+        "openrouter",
+        "deepseek/deepseek-v4.1-flash-1214",
+    )
+
+
+def test_llms_routes_expose_kie_media_models_and_honest_empty_reason():
+    client = _make_client()
+    fake_settings = {
+        "kie_enabled": True,
+        "kie_key": "kie-test-key",
+        "pixazo_enabled": True,
+        "pixazo_key": "px-test-key",
+        "nvidia_enabled": True,
+        "nvidia_key": "nv-test-key",
+        "video_llm_provider": "",
+        "video_llm_model": "seedance-2",
+        "computer_use_provider": "",
+        "computer_use_model": "anthropic/claude-opus-5.5",
+        "vision_llm_provider": "ollama",
+        "vision_llm_model": "gpt-5.6-sol",
+    }
+
+    with patch("distr.core.settings.load_settings_from_db", return_value=fake_settings):
+        # 1. GET /api/llms never forces video_provider="ollama" or leaks disabled/cloud-under-ollama models
+        res = client.get("/api/llms")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["video_provider"] == ""
+        assert body["video_model"] == ""
+        assert body["computer_use_provider"] == ""
+        assert body["computer_use_model"] == ""
+        assert body["vision_provider"] == "ollama"
+        assert body["vision_model"] == ""
+
+        # 2. Kie.ai appears in available-media-providers
+        media_res = client.get("/api/llms/available-media-providers")
+        assert media_res.status_code == 200
+        ids = [p["id"] for p in media_res.json()["providers"]]
+        assert "kie" in ids and "pixazo" in ids
+
+        # 3. Kie.ai returns video & image models
+        vid_res = client.get("/api/llms/models?type=video&provider=kie")
+        assert vid_res.status_code == 200
+        vid_ids = [m["id"] for m in vid_res.json()["models"]]
+        assert any("kling" in mid for mid in vid_ids)
+        assert any("veo" in mid for mid in vid_ids)
+
+        img_res = client.get("/api/llms/models?type=image&provider=kie")
+        assert img_res.status_code == 200
+        assert any(m["id"] == "nano-banana-pro" for m in img_res.json()["models"])
+
+        # 4. Configured provider with 0 image models returns empty_reason=no_matching_models (not missing_key)
+        with patch(
+            "distr.core.services.model_catalog_cache.get_or_fetch_model_catalog",
+            return_value=[{"id": "meta/llama-3.3-70b-instruct", "name": "Llama 3.3", "output_modalities": ["text"]}],
+        ):
+            nv_img = client.get("/api/llms/models?type=image&provider=nvidia")
+            assert nv_img.status_code == 200
+            nv_body = nv_img.json()
+            assert nv_body["models"] == []
+            assert nv_body["empty_reason"] == "no_matching_models"
+
+    # 5. Kie.ai is hidden when disabled or missing a key (never shown or auto-selected without key)
+    with patch("distr.core.settings.load_settings_from_db", return_value={"kie_enabled": True, "kie_key": ""}):
+        media_no_key = client.get("/api/llms/available-media-providers")
+        assert media_no_key.status_code == 200
+        assert all(p["id"] != "kie" for p in media_no_key.json()["providers"])
+
+
+def test_refresh_tool_settings_updates_live_session_without_hijacking_agent_model():
+    session = SimpleNamespace(
+        settings={"vision_llm_provider": "ollama", "vision_llm_model": "old"},
+        llm_service=SimpleNamespace(settings={"vision_llm_provider": "ollama", "vision_llm_model": "old"}, _model_name="custom-agent-model"),
+        logger=SimpleNamespace(info=lambda *a, **k: None),
+    )
+    with patch(
+        "distr.core.settings.load_settings_from_db",
+        return_value={"vision_llm_provider": "openrouter", "vision_llm_model": "google/gemini-3.8-flash"},
+    ):
+        _cmd_refresh_tool_settings(session, {})
+
+    assert session.settings["vision_llm_provider"] == "openrouter"
+    assert session.settings["vision_llm_model"] == "google/gemini-3.8-flash"
+    assert session.llm_service.settings["vision_llm_model"] == "google/gemini-3.8-flash"
+    assert session.llm_service._model_name == "custom-agent-model"

@@ -213,6 +213,18 @@ def notify_conversational_llm_saved_for_running_agent(
     _run_on_qt_main_thread(_do, label="model_hot_reload")
 
 
+def notify_tool_settings_refreshed_for_running_agent() -> None:
+    """Refresh in-memory tool/modality settings (Vision, Coding, Image, Video, Computer Use)
+    in the live agent subprocess without hijacking the active agent's conversational model."""
+    def _do():
+        _safe_emit(
+            _signal("tool_settings_refreshed"),
+            label="tool_settings_refreshed (llms web save)",
+        )
+
+    _run_on_qt_main_thread(_do, label="tool_settings_refreshed")
+
+
 def update_setting(key: str, value: Any, *, signal=None, signal_args: tuple = (), signal_label: str = "") -> dict:
     """Load settings, set *key* to *value*, save, optionally emit *signal*."""
     settings = load_settings_from_db()
