@@ -70,16 +70,27 @@ def test_llms_routes_expose_kie_media_models_and_honest_empty_reason():
         ids = [p["id"] for p in media_res.json()["providers"]]
         assert "kie" in ids and "pixazo" in ids
 
-        # 3. Kie.ai returns video & image models
-        vid_res = client.get("/api/llms/models?type=video&provider=kie")
-        assert vid_res.status_code == 200
-        vid_ids = [m["id"] for m in vid_res.json()["models"]]
-        assert any("kling" in mid for mid in vid_ids)
-        assert any("veo" in mid for mid in vid_ids)
+        # 3. Kie.ai dynamically fetches video & image models from /api/v1/models
+        fake_kie_raw = [
+            {"model": "kling/v2-1-pro", "provider": "Kling", "taskType": ["Text to Video"]},
+            {"model": "veo-3-1", "provider": "Google", "taskType": ["Text to Video"]},
+            {"model": "google/imagen4", "provider": "Google", "taskType": ["Text to Image"]},
+            {"model": "gpt-image-2-text-to-image", "provider": "OpenAI", "taskType": ["Text to Image"]},
+        ]
+        with patch("distr.gui.utils.get_kie_models._fetch_kie_raw_models", return_value=fake_kie_raw):
+            with patch(
+                "distr.core.services.model_catalog_cache.get_or_fetch_model_catalog",
+                side_effect=lambda key, fetcher, **kw: fetcher(),
+            ):
+                vid_res = client.get("/api/llms/models?type=video&provider=kie")
+                assert vid_res.status_code == 200
+                vid_ids = [m["id"] for m in vid_res.json()["models"]]
+                assert "kling/v2-1-pro" in vid_ids and "veo-3-1" in vid_ids
 
-        img_res = client.get("/api/llms/models?type=image&provider=kie")
-        assert img_res.status_code == 200
-        assert any(m["id"] == "nano-banana-pro" for m in img_res.json()["models"])
+                img_res = client.get("/api/llms/models?type=image&provider=kie")
+                assert img_res.status_code == 200
+                img_ids = [m["id"] for m in img_res.json()["models"]]
+                assert "google/imagen4" in img_ids and "gpt-image-2-text-to-image" in img_ids
 
         # 4. Configured provider with 0 image models returns empty_reason=no_matching_models (not missing_key)
         with patch(

@@ -742,33 +742,9 @@ def register_routes(router, templates):
             if provider_key == "kie" and settings.get("kie_enabled"):
                 api_key = (settings.get("kie_key") or "").strip()
                 if api_key:
-                    def _kie_models():
-                        if type == "image":
-                            from distr.core.planning.frame_regen import FRAME_MODEL_CATALOG as FRAME_MODELS
-                            return [
-                                {
-                                    "id": m["model"],
-                                    "name": m["name"],
-                                    "input_modalities": ["text", "image"],
-                                    "output_modalities": ["image"],
-                                }
-                                for m in FRAME_MODELS
-                                if m.get("provider") == "kie"
-                            ]
-                        if type == "video":
-                            from distr.core.planning.gen_models import GEN_MODEL_CATALOG
-                            return [
-                                {
-                                    "id": m["id"].replace("kie:", "", 1),
-                                    "name": m["name"],
-                                    "input_modalities": ["text", "image"],
-                                    "output_modalities": ["video"],
-                                }
-                                for m in GEN_MODEL_CATALOG
-                                if m.get("provider") == "kie" and m.get("kind") == "video"
-                            ]
-                        return []
-                    return (_kie_models, normalize_auth_fingerprint(api_key))
+                    from distr.gui.utils.get_kie_models import get_kie_models
+                    media_type = "image" if type == "image" else "video" if type == "video" else None
+                    return (lambda: get_kie_models(api_key, media_type), normalize_auth_fingerprint(api_key))
             return (None, None)
 
         fetcher, auth_fingerprint = _provider_fetcher_and_fingerprint()
