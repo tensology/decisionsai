@@ -87,7 +87,7 @@ button.kanban-run-status:focus-visible { box-shadow: 0 0 0 1px var(--studio-acce
 .kanban-list-time { padding: 0 !important; background: transparent !important; color: var(--studio-dim) !important; font: 8px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; text-transform: none !important; }
 .development-kanban-card.list-row footer { display: none; }
 .development-kanban-empty { display: grid; flex: 1 1 100%; width: 100%; min-height: min(360px, 100%); place-items: center; padding: 28px; color: var(--studio-muted); text-align: center; }
-html.dev-board-route .thread-conversation, html.dev-board-route #development-composer-layer, html.dev-board-route #task-state { display: none !important; }
+html.dev-board-route .thread-conversation, html.dev-board-route #development-composer-layer, html.dev-board-route #thread-cli-pane, html.dev-board-route #task-state { display: none !important; }
 .kanban-ticket-dialog { width: var(--ticket-modal-width); height: var(--ticket-modal-height); max-height: var(--ticket-modal-height); border-radius: var(--ticket-modal-radius); }
 .kanban-ticket-dialog form { display: grid; height: 100%; max-height: var(--ticket-modal-height); grid-template-rows: auto auto minmax(0, 1fr) auto; margin: 0; }
 .kanban-ticket-dialog form > header { padding: var(--ticket-modal-header-pad); }
