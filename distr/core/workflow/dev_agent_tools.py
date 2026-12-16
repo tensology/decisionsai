@@ -123,23 +123,28 @@ def tools_status(settings: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Configuration presence per tool (never returns key values)."""
     s = settings if settings is not None else _settings()
     try:
-        from distr.core.third_party_keys import pixazo_api_key
+        from distr.core.third_party_keys import kie_api_key, pixazo_api_key
         pixazo = bool(pixazo_api_key())
+        kie = bool(kie_api_key())
     except Exception:
         pixazo = False
+        kie = False
     try:
         from distr.core.agent.services.llm.image_utils import resolve_vision_model
         vision = resolve_vision_model(s)
     except Exception:
         vision = None
+    vid_prov = (s.get("video_llm_provider") or "").strip().lower()
+    vid_key_ok = (vid_prov == "kie" and kie) or (vid_prov == "pixazo" and pixazo)
     return {
         "image_generate": {"provider": s.get("image_llm_provider") or "", "model": s.get("image_llm_model") or "",
                            "configured": bool((s.get("image_llm_model") or "").strip())},
         "vision_analyze": {"provider": vision[0] if vision else "", "model": vision[1] if vision else "",
                            "configured": bool(vision)},
         "video_generate": {"provider": s.get("video_llm_provider") or "", "model": s.get("video_llm_model") or "",
-                           "configured": bool((s.get("video_llm_model") or "").strip()) and pixazo,
-                           "pixazo_key_present": pixazo},
+                           "configured": bool((s.get("video_llm_model") or "").strip()) and vid_key_ok,
+                           "pixazo_key_present": pixazo,
+                           "kie_key_present": kie},
         "computer_use": {"provider": s.get("computer_use_provider") or "", "model": s.get("computer_use_model") or "",
                          "configured": False, "enabled": False, "reason": "disabled by design (scaffold only)"},
     }

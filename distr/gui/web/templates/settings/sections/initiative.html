@@ -78,48 +78,9 @@
         <ul id="initiative-assistant-nudges-list" class="space-y-2 text-sm text-gray-300"></ul>
         <div class="mt-2 text-xs text-gray-500">Act on any of these by asking in chat, or let them go. They fade on their own.</div>
     </div>
-    <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 mt-6">Proactive health &amp; quiet hours</div>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-gray-300">
-        <label class="block">
-            <span class="block text-sm text-gray-300 mb-1">Monitored site URLs</span>
-            <textarea id="initiative_monitored_urls" rows="3" class="w-full rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm text-gray-200 font-mono" placeholder="https://brightside.example.com&#10;https://decisions.tensology.com"></textarea>
-            <span class="block text-xs leading-snug text-gray-400 mt-1">One HTTPS URL per line. Checked every 30 minutes alongside configured project URLs; only real outages surface in Development &gt; Incoming &gt; Proactive.</span>
-        </label>
-        <div>
-            <div class="grid grid-cols-2 gap-3">
-                <label class="block">
-                    <span class="block text-sm text-gray-300 mb-1">Quiet hours start</span>
-                    <select id="initiative_quiet_hours_start" class="w-full rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm text-gray-200">
-                        {% for h in range(24) %}
-                        <option value="{{ h }}"{% if h == 22 %} selected{% endif %}>{{ "%02d:00" % h }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <label class="block">
-                    <span class="block text-sm text-gray-300 mb-1">Quiet hours end</span>
-                    <select id="initiative_quiet_hours_end" class="w-full rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm text-gray-200">
-                        {% for h in range(24) %}
-                        <option value="{{ h }}"{% if h == 7 %} selected{% endif %}>{{ "%02d:00" % h }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-            </div>
-            <p class="mt-2 text-xs leading-snug text-gray-400">Proactive background alerts pause during quiet hours (set start equal to end to disable). Manual scans in Incoming still work anytime.</p>
-        </div>
-    </div>
-    <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 mt-6">Debug</div>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-gray-300">
-        <label class="block">
-            <span class="block text-sm text-gray-300 mb-1">Planning dev-server URL</span>
-            <input type="url" id="planning_dev_server_url" class="w-full rounded-lg bg-black/20 border border-white/10 px-3 py-2 text-sm text-gray-200" placeholder="http://127.0.0.1:5173">
-            <span class="block text-xs leading-snug text-gray-400 mt-1">Optional. Where the project's app is served, so Planning can read a rendered page when its source does not describe it (translated text, client-rendered pages). Leave empty to skip.</span>
-        </label>
-        <label class="settings-toggle items-start"><input type="checkbox" id="orchestrator_debug_enabled" class="settings-toggle__input"><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Watch my own friction<span class="block text-xs leading-snug text-gray-400">Off by default. When on, the agent watches its own errors, repeated warnings and failed tool calls, scores what is worst, and writes a fix suggestion per finding into downloads/DecisionsAI/Tickets/. This is about the Decisions platform itself, not your projects.</span></span></label>
-    </div>
     <div class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2 mt-6">Safety checks</div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-gray-300">
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_ask_external_comms" class="settings-toggle__input" checked><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Ask before messaging clients or others<span class="block text-xs leading-snug text-gray-400">Check with you before anything is sent outside.</span></span></label>
-        <label class="settings-toggle items-start"><input type="checkbox" id="initiative_ask_file_changes" class="settings-toggle__input" checked><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Ask before changing files<span class="block text-xs leading-snug text-gray-400">Check with you before files in a project are edited.</span></span></label>
         <label class="settings-toggle items-start"><input type="checkbox" id="initiative_ask_sensitive" class="settings-toggle__input" checked><span class="settings-toggle__switch shrink-0" aria-hidden="true"></span><span class="settings-toggle__label">Ask before sensitive actions<span class="block text-xs leading-snug text-gray-400">Check with you before risky or hard-to-undo actions.</span></span></label>
     </div>
 </div>

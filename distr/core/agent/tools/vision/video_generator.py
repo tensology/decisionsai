@@ -51,29 +51,18 @@ class VideoGeneratorTool(BaseTool):
         if not provider or not model:
             return "Error: Video generation not configured. Set Provider and Model under Settings → LLMs → Video generation."
 
-        if provider != "pixazo":
-            return f"Error: Unsupported video provider '{provider}'. Only Pixazo is supported for native video generation."
+        if provider not in {"pixazo", "kie"}:
+            return f"Error: Unsupported video provider '{provider}'. Configure Kie.ai or Pixazo under Settings → LLMs → Video generation."
 
         try:
-            from distr.core.third_party_keys import pixazo_api_key
-            from distr.core.pixazo_client import download_url_to_bytes, pixazo_generate_media_urls
             from distr.core.settings import resolve_folder_path
-
-            api_key = pixazo_api_key()
-            if not api_key:
-                return "Error: Pixazo API key not configured. Add it in Settings → API Keys."
-
-            extra = {}
-            if duration_sec:
-                extra["duration"] = duration_sec
-            urls = pixazo_generate_media_urls(api_key, model, prompt.strip(), extra=extra, timeout_sec=600)
-            if not urls:
-                return "Error: Pixazo returned no video URL."
 
             if output_path and output_path.lower() in {"desktop", "my desktop"}:
                 folder = resolve_folder_path("desktop")
+                final_path = None
             elif output_path and os.path.isdir(output_path):
                 folder = output_path
+                final_path = None
             elif output_path:
                 final_path = output_path
                 folder = None
@@ -84,6 +73,36 @@ class VideoGeneratorTool(BaseTool):
             if folder is not None:
                 safe = "".join(c for c in prompt[:40] if c.isalnum() or c in (" ", "-", "_")).strip().replace(" ", "_") or "video"
                 final_path = os.path.join(folder, f"{safe}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4")
+
+            if provider == "kie":
+                from distr.core.third_party_keys import kie_api_key
+                from distr.core.planning.gen_models import generate_video_to_file
+
+                api_key = kie_api_key()
+                if not api_key:
+                    return "Error: Kie.ai API key not configured. Add it in Settings → Third Party Vendors."
+                model_id = model if model.startswith("kie:") else f"kie:{model}"
+                out = generate_video_to_file(
+                    model_id=model_id,
+                    prompt=prompt.strip(),
+                    out_path=Path(final_path),
+                    duration_s=duration_sec,
+                )
+                return f"Video saved to: {out}\n\nPrompt: {prompt.strip()}"
+
+            from distr.core.third_party_keys import pixazo_api_key
+            from distr.core.pixazo_client import download_url_to_bytes, pixazo_generate_media_urls
+
+            api_key = pixazo_api_key()
+            if not api_key:
+                return "Error: Pixazo API key not configured. Add it in Settings → Third Party Vendors."
+
+            extra = {}
+            if duration_sec:
+                extra["duration"] = duration_sec
+            urls = pixazo_generate_media_urls(api_key, model, prompt.strip(), extra=extra, timeout_sec=600)
+            if not urls:
+                return "Error: Pixazo returned no video URL."
 
             data = download_url_to_bytes(urls[0], timeout=300)
             Path(final_path).parent.mkdir(parents=True, exist_ok=True)
