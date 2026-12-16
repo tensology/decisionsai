@@ -93,7 +93,7 @@ const PROVIDERS = [
         helper: 'Great when you want very fast hosted completions and supported Groq model access.',
         infoHtml: 'Get your Groq API key from <a href="https://console.groq.com/keys" target="_blank">Groq Console</a> → API Keys → Create API Key',
         color: 'from-fuchsia-400/25 to-pink-500/10',
-        iconPath: '/assets/img/providers/groq.png'
+        iconPath: '/assets/img/providers/groq.svg'
     },
     {
         id: 'openrouter',
@@ -146,18 +146,6 @@ const PROVIDERS = [
         iconPath: '/assets/img/providers/composio.png'
     },
     {
-        id: 'jev',
-        name: 'JevAI',
-        keyField: 'key',
-        blurb: 'Decision routing, tool-call guards, research checks, and completion review through the Jev MCP.',
-        docsLabel: 'JevAI agent keys',
-        docsUrl: 'https://www.jevai.org/agent/keys',
-        helper: 'Create a personal key, validate it here, and save it to connect the Jev MCP to new chats.',
-        infoHtml: 'Create a personal key at <a href="https://www.jevai.org/agent/keys" target="_blank" rel="noopener">jevai.org/agent/keys</a>. Decisions stores it encrypted, registers <code>https://www.jevai.org/api/mcp</code>, and exposes the six <code>jev_*</code> routing and review tools to new chats.',
-        color: 'from-violet-400/25 to-cyan-500/10',
-        iconPath: '/assets/img/providers/jev.png'
-    },
-    {
         id: 'pixazo',
         name: 'Pixazo',
         keyField: 'key',
@@ -195,15 +183,15 @@ const PROVIDERS = [
     },
     {
         id: 'cursor',
-        name: 'Cursor',
+        name: 'Grok Build',
         keyField: 'key',
-        blurb: 'Cursor-specific API and model access when available.',
-        docsLabel: 'Cursor Dashboard',
+        blurb: 'Grok Build (formerly Cursor) API and coding-agent access.',
+        docsLabel: 'Grok Build Dashboard',
         docsUrl: 'https://cursor.com/dashboard',
-        helper: 'Use this when Cursor account-backed model access is part of your workspace setup.',
-        infoHtml: 'Get your Cursor API key from <a href="https://cursor.com/dashboard" target="_blank">Cursor Dashboard</a> → API Keys',
+        helper: 'Use this when Grok Build account-backed model access is part of your workspace setup.',
+        infoHtml: 'Get your Grok Build API key from your <a href="https://cursor.com/dashboard" target="_blank">Grok Build Dashboard</a> → API Keys',
         color: 'from-blue-400/25 to-cyan-500/10',
-        iconPath: '/assets/img/providers/cursor.png'
+        iconPath: '/assets/img/providers/grok_build.svg'
     }
 ];
 
@@ -225,12 +213,6 @@ const CONNECT_PROVIDERS = [
         name: 'WhatsApp',
         blurb: 'Connect WhatsApp using the local service so conversations and linked-device workflows stay available.',
         iconPath: '/assets/img/providers/connect/whatsapp.svg'
-    },
-    {
-        id: 'mobile',
-        name: 'Mobile App',
-        blurb: 'Scan with the DecisionsAI iPhone app to keep a remote link. The link lasts until the phone is idle for 14 days.',
-        iconPath: '/assets/img/providers/connect/mobile.svg'
     },
     {
         id: 'jira',
@@ -255,18 +237,6 @@ const CONNECT_PROVIDERS = [
         name: 'Slack',
         blurb: 'Save Slack bot credentials and signing secrets for Slack events and messaging flows.',
         iconPath: '/assets/img/providers/connect/slack.svg'
-    },
-    {
-        id: 'clickup',
-        name: 'ClickUp',
-        blurb: 'Store your ClickUp token so Initiative and project tooling can access ClickUp workspaces.',
-        iconPath: '/assets/img/providers/connect/clickup.svg'
-    },
-    {
-        id: 'monday',
-        name: 'Monday',
-        blurb: 'Store your Monday token for connected boards and vendor-backed project routing.',
-        iconPath: '/assets/img/providers/connect/mondaydotcom.svg'
     }
 ];
 
@@ -580,7 +550,7 @@ function renderThirdPartyProviderDetail() {
                         (validationStates[provider.id]
                             ? '<span class="inline-flex items-center px-2 py-0.5 rounded border text-xs font-medium ' + indicatorMeta.classes + '">' + escapeThirdPartyHtml(indicatorMeta.text) + '</span>' +
                               (indicatorTooltip ? '<span class="text-xs ' + (validationStates[provider.id] === 'invalid' ? 'text-red-300' : 'text-[#9ca3af]') + '">' + escapeThirdPartyHtml(indicatorTooltip) + '</span>' : '')
-                            : '<span class="text-xs text-[#9ca3af]">Enable the switch above to enter or update this API key.</span>') +
+                            : '<span class="text-xs text-[#9ca3af]">' + (draft.hasStoredKey ? 'Saved API key on file. Enable the switch above to activate it without re-entering the key.' : 'Enable the switch above to enter or update this API key.') + '</span>') +
                       '</div>'
                     : '') +
             '</div>' +

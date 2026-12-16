@@ -179,9 +179,8 @@
     function init() {
         var btn = document.getElementById('mcp-view-local-commands');
         if (btn) btn.addEventListener('click', window.openMCPLocalCommands);
-        ensureCard();
-        var grid = document.getElementById('thirdparty_connect_grid');
-        if (grid && window.MutationObserver) new MutationObserver(ensureCard).observe(grid, { childList: true });
+        var serverModeBtn = document.getElementById('mcp-open-server-mode');
+        if (serverModeBtn) serverModeBtn.addEventListener('click', openServerMode);
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

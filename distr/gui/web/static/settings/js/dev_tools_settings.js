@@ -31,9 +31,9 @@
     function post(path, body) {
         return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
     }
-    function open() {
-        var body = modal('Development agent tools');
-        body.innerHTML = '<p class="text-sm text-[#9ca3af]">Loading…</p>';
+    function renderInto(body) {
+        if (!body) return;
+        body.innerHTML = '<p class="text-sm text-[#9ca3af]">Loading...</p>';
         fetch('/api/dev-tools/settings', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(draw)
             .catch(function () { body.innerHTML = '<p class="text-sm text-red-300">Could not load settings.</p>'; });
         function draw(st) {
@@ -51,7 +51,7 @@
                 '<input id="devtools-icloud-id" type="email" autocomplete="off" class="' + INPUT + '" placeholder="' + (st.icloud_apple_id_set ? 'Leave blank to keep' : 'name@icloud.com') + '"></label>' +
                 '<label class="mb-2 block text-xs text-[#d1d5db]">App-specific password ' + (st.icloud_app_password_set ? '(saved)' : '') +
                 '<input id="devtools-icloud-pw" type="password" autocomplete="new-password" class="' + INPUT + '" placeholder="' + (st.icloud_app_password_set ? '••••••••  (leave blank to keep)' : 'xxxx-xxxx-xxxx-xxxx') + '"></label>' +
-                '<div class="mb-2 text-xs text-[#9ca3af]">Create one at account.apple.com → Sign-In and Security → App-Specific Passwords.</div>' +
+                '<div class="mb-2 text-xs text-[#9ca3af]">Create one at account.apple.com -> Sign-In and Security -> App-Specific Passwords.</div>' +
                 '<label class="mb-2 block text-xs text-[#d1d5db]">iCloud calendar name (optional)<input id="devtools-icloud-cal" class="' + INPUT + '" value="' + esc(st.icloud_calendar_name) + '" placeholder="First calendar"></label>' +
                 '<div class="flex flex-wrap gap-2"><button type="button" class="' + BTN + '" id="devtools-save">Save</button><button type="button" class="' + BTN + '" id="devtools-test">Test iCloud</button>' +
                 (st.icloud_apple_id_set ? '<button type="button" class="' + BTN + '" id="devtools-clear">Remove iCloud</button>' : '') +
@@ -70,9 +70,9 @@
             }
             body.querySelector('#devtools-files').addEventListener('change', function () { save(); });
             body.querySelector('#devtools-browser').addEventListener('change', function () { save(); });
-            body.querySelector('#devtools-save').addEventListener('click', function () { msg.textContent = 'Saving…'; save().then(function () { var m = body.querySelector('#devtools-msg'); if (m) m.textContent = 'Saved'; }); });
+            body.querySelector('#devtools-save').addEventListener('click', function () { msg.textContent = 'Saving...'; save().then(function () { var m = body.querySelector('#devtools-msg'); if (m) m.textContent = 'Saved'; }); });
             body.querySelector('#devtools-test').addEventListener('click', function () {
-                msg.textContent = 'Testing…';
+                msg.textContent = 'Testing...';
                 save().then(function () { return post('/api/dev-tools/icloud/test'); }).then(function (r) { var m = body.querySelector('#devtools-msg'); if (m) m.textContent = r.message || (r.ok ? 'Connected' : 'Failed'); });
             });
             var clr = body.querySelector('#devtools-clear');
@@ -82,25 +82,21 @@
             });
         }
     }
-    function ensureCard() {
-        var grid = document.getElementById('thirdparty_connect_grid');
-        if (!grid || document.getElementById(CARD_ID)) return;
-        var card = document.createElement('div');
-        card.id = CARD_ID;
-        card.className = 'relative w-full h-full text-center rounded-xl border border-[#565869] bg-[#111827]/70 p-6 transition-colors cursor-pointer hover:border-[#f97316]';
-        card.setAttribute('role', 'button'); card.setAttribute('tabindex', '0');
-        card.innerHTML = '<div class="flex h-full flex-col items-center justify-center gap-4"><div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-white/95 p-2 shadow-sm">' +
-            '<svg viewBox="0 0 24 24" class="h-10 w-10" fill="none" stroke="#111827" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"></path></svg></div>' +
-            '<div class="text-base font-semibold leading-5 text-white">Development agent tools</div></div>';
-        card.addEventListener('click', open);
-        card.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-        grid.appendChild(card);
+    function open() {
+        renderInto(modal('Agent tools'));
+    }
+    function mountInline() {
+        var mount = document.getElementById('advanced-agent-tools-mount');
+        if (mount && !mount.dataset.loaded) {
+            mount.dataset.loaded = '1';
+            renderInto(mount);
+        }
     }
     window.openDevToolsSettings = open;
     function init() {
-        ensureCard();
-        var grid = document.getElementById('thirdparty_connect_grid');
-        if (grid && window.MutationObserver) new MutationObserver(ensureCard).observe(grid, { childList: true });
+        mountInline();
+        var tabBtn = document.querySelector('[data-advanced-subtab="agent_tools"]');
+        if (tabBtn) tabBtn.addEventListener('click', mountInline);
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

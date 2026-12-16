@@ -22,6 +22,13 @@
                     aria-selected="false">
                 Directory Management
             </button>
+            <button type="button"
+                    class="llm-config-tab"
+                    data-advanced-subtab="agent_tools"
+                    role="tab"
+                    aria-selected="false">
+                Agent Tools
+            </button>
         </div>
 
         <div class="llm-config-panel is-active" data-advanced-panel="permissions">
@@ -89,6 +96,14 @@
                             class="px-6 py-2 bg-[#f97316] hover:bg-[#ea580c] text-white rounded-md text-sm font-semibold transition-colors whitespace-nowrap">
                         Save
                     </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="llm-config-panel" data-advanced-panel="agent_tools">
+            <div class="border border-[#565869] rounded-lg rounded-tl-none p-6 bg-[#1a1f3a]">
+                <div id="advanced-agent-tools-mount">
+                    <p class="text-sm text-[#9ca3af]">Loading agent tool settings...</p>
                 </div>
             </div>
         </div>
