@@ -177,49 +177,23 @@ def capture_all_screens(output_dir: str) -> list:
     screenshot_paths = []
 
     try:
+        import threading
+        is_main_thread = threading.current_thread() is threading.main_thread()
+
         if system == "Darwin":
             import subprocess
             os.makedirs(output_dir, exist_ok=True)
 
-            result = subprocess.run(
-                ['system_profiler', 'SPDisplaysDataType'],
-                capture_output=True, text=True, timeout=10,
-            )
-
-            try:
-                from PyQt6.QtWidgets import QApplication
-                from PyQt6.QtGui import QScreen
-                import sys
-
+            # Never instantiate QApplication(sys.argv) off the main thread on macOS:
+            # AppKit aborts the process with NSInternalInconsistencyException when
+            # NSApplication/NSMenu is initialized from a worker thread.
+            if is_main_thread:
                 try:
-                    screens = QScreen.availableScreens()
-                    if screens:
-                        screens = sorted(screens, key=lambda s: s.geometry().left())
-                        logger.info(f"Found {len(screens)} screen(s) via QScreen.availableScreens()")
-                        for i, screen in enumerate(screens):
-                            geo = screen.geometry()
-                            logger.info(f"Screen {i+1}: {screen.name()} at X={geo.left()}, Y={geo.top()}, {geo.width()}x{geo.height()}")
-                            screenshot_path = os.path.join(output_dir, f"screen_{i+1}.png")
-                            try:
-                                pixmap = screen.grabWindow(0)
-                                if pixmap.save(screenshot_path, 'PNG'):
-                                    screenshot_paths.append(screenshot_path)
-                                    logger.info(f"Captured screen {i+1}: {screen.name()} -> {screenshot_path}")
-                                else:
-                                    logger.warning(f"Failed to save screenshot for screen {i+1}")
-                            except Exception as e:
-                                logger.warning(f"Error capturing screen {i+1}: {e}")
-                    else:
-                        raise AttributeError("No screens available")
-                except (AttributeError, TypeError) as e:
-                    logger.debug(f"QScreen.availableScreens() failed: {e}, trying QApplication")
+                    from PyQt6.QtWidgets import QApplication
                     app = QApplication.instance()
-                    if app is None:
-                        app = QApplication(sys.argv)
-
-                    if hasattr(app, 'screens'):
+                    if app is not None and hasattr(app, 'screens'):
                         screens = sorted(app.screens(), key=lambda s: s.geometry().left())
-                        logger.info(f"Found {len(screens)} screen(s) via QApplication")
+                        logger.info(f"Found {len(screens)} screen(s) via existing QApplication")
                         for i, screen in enumerate(screens):
                             geo = screen.geometry()
                             logger.info(f"Screen {i+1}: {screen.name()} at X={geo.left()}, Y={geo.top()}, {geo.width()}x{geo.height()}")
@@ -233,113 +207,84 @@ def capture_all_screens(output_dir: str) -> list:
                                     logger.warning(f"Failed to save screenshot for screen {i+1}")
                             except Exception as e:
                                 logger.warning(f"Error capturing screen {i+1}: {e}")
-                    else:
-                        logger.warning("QApplication.screens() not available")
+                        if screenshot_paths:
+                            return screenshot_paths
+                except Exception as e:
+                    logger.debug(f"Qt main-thread screen capture skipped: {e}")
 
-                    if screenshot_paths:
-                        return screenshot_paths
+            # Thread-safe native macOS multi-display capture via screencapture -x -D <n>.
+            display_count = 0
+            try:
+                import Quartz
+                err, active_displays, count = Quartz.CGGetActiveDisplayList(16, None, None)
+                if err == 0 and count:
+                    display_count = int(count)
+            except Exception:
+                pass
+            if display_count <= 0:
+                try:
+                    sp = subprocess.run(
+                        ['system_profiler', 'SPDisplaysDataType'],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    display_count = max(1, sp.stdout.count("Resolution:"))
+                except Exception:
+                    display_count = 1
 
-                    try:
-                        result = subprocess.run(
-                            ['system_profiler', 'SPDisplaysDataType'],
-                            capture_output=True, text=True, timeout=10,
-                        )
-                        display_count = result.stdout.count("Resolution:")
-                        logger.info(f"Detected {display_count} display(s) via system_profiler")
+            for idx in range(1, display_count + 1):
+                screenshot_path = os.path.join(output_dir, f"screen_{idx}.png")
+                res = subprocess.run(
+                    ['screencapture', '-x', '-D', str(idx), screenshot_path],
+                    capture_output=True, timeout=10,
+                )
+                if res.returncode == 0 and os.path.exists(screenshot_path) and os.path.getsize(screenshot_path) > 0:
+                    screenshot_paths.append(screenshot_path)
+                    logger.info(f"Captured macOS display {idx}/{display_count} -> {screenshot_path}")
 
-                        screenshot_path = os.path.join(output_dir, "screen_1.png")
-                        result = subprocess.run(
-                            ['screencapture', '-x', screenshot_path],
-                            capture_output=True, timeout=10,
-                        )
-                        if result.returncode == 0 and os.path.exists(screenshot_path):
-                            screenshot_paths.append(screenshot_path)
-                            logger.warning("Only captured primary screen.")
-                    except Exception as e:
-                        logger.warning(f"Error detecting displays: {e}")
-                        screenshot_path = os.path.join(output_dir, "screen_1.png")
-                        result = subprocess.run(
-                            ['screencapture', '-x', screenshot_path],
-                            capture_output=True, timeout=10,
-                        )
-                        if result.returncode == 0 and os.path.exists(screenshot_path):
-                            screenshot_paths.append(screenshot_path)
-            except ImportError:
-                logger.warning("PyQt6 not available, using fallback method")
+            if not screenshot_paths:
                 screenshot_path = os.path.join(output_dir, "screen_1.png")
-                result = subprocess.run(
+                res = subprocess.run(
                     ['screencapture', '-x', screenshot_path],
                     capture_output=True, timeout=10,
                 )
-                if result.returncode == 0 and os.path.exists(screenshot_path):
+                if res.returncode == 0 and os.path.exists(screenshot_path):
                     screenshot_paths.append(screenshot_path)
 
         elif system == "Windows":
             try:
                 from PIL import ImageGrab
-                from PyQt6.QtWidgets import QApplication
-                from PyQt6.QtGui import QScreen
-                import sys
-
-                try:
-                    screens = QScreen.availableScreens()
-                    if screens:
-                        screens = sorted(screens, key=lambda s: s.geometry().left())
-                        for i, screen in enumerate(screens):
-                            screenshot_path = os.path.join(output_dir, f"screen_{i+1}.png")
-                            pixmap = screen.grabWindow(0)
-                            if pixmap.save(screenshot_path, 'PNG'):
-                                screenshot_paths.append(screenshot_path)
-                                logger.info(f"Captured screen {i+1}: {screen.name()} -> {screenshot_path}")
-                    else:
-                        raise AttributeError("No screens available")
-                except (AttributeError, TypeError):
+                app = None
+                if is_main_thread:
+                    from PyQt6.QtWidgets import QApplication
                     app = QApplication.instance()
-                    if app is None:
-                        app = QApplication(sys.argv)
-                    if hasattr(app, 'screens'):
-                        for i, screen in enumerate(app.screens()):
-                            screenshot_path = os.path.join(output_dir, f"screen_{i+1}.png")
-                            pixmap = screen.grabWindow(0)
-                            if pixmap.save(screenshot_path, 'PNG'):
-                                screenshot_paths.append(screenshot_path)
-                                logger.info(f"Captured screen {i+1}: {screen.name()} -> {screenshot_path}")
-                    else:
-                        screenshot_path = os.path.join(output_dir, "screen_1.png")
-                        screenshot = ImageGrab.grab()
-                        screenshot.save(screenshot_path, 'PNG')
-                        screenshot_paths.append(screenshot_path)
+                if app is not None and hasattr(app, 'screens'):
+                    for i, screen in enumerate(app.screens()):
+                        screenshot_path = os.path.join(output_dir, f"screen_{i+1}.png")
+                        pixmap = screen.grabWindow(0)
+                        if pixmap.save(screenshot_path, 'PNG'):
+                            screenshot_paths.append(screenshot_path)
+                            logger.info(f"Captured screen {i+1}: {screen.name()} -> {screenshot_path}")
+                else:
+                    screenshot_path = os.path.join(output_dir, "screen_1.png")
+                    screenshot = ImageGrab.grab()
+                    screenshot.save(screenshot_path, 'PNG')
+                    screenshot_paths.append(screenshot_path)
             except ImportError:
                 logger.error("PIL/Pillow or PyQt6 not installed")
 
         else:  # Linux
             try:
-                from PyQt6.QtWidgets import QApplication
-                from PyQt6.QtGui import QScreen
-                import sys
-
-                try:
-                    screens = QScreen.availableScreens()
-                    if screens:
-                        for i, screen in enumerate(screens):
-                            screenshot_path = os.path.join(output_dir, f"screen_{i+1}.png")
-                            pixmap = screen.grabWindow(0)
-                            if pixmap.save(screenshot_path, 'PNG'):
-                                screenshot_paths.append(screenshot_path)
-                                logger.info(f"Captured screen {i+1}: {screen.name()} -> {screenshot_path}")
-                    else:
-                        raise AttributeError("No screens available")
-                except (AttributeError, TypeError):
+                app = None
+                if is_main_thread:
+                    from PyQt6.QtWidgets import QApplication
                     app = QApplication.instance()
-                    if app is None:
-                        app = QApplication(sys.argv)
-                    if hasattr(app, 'screens'):
-                        for i, screen in enumerate(app.screens()):
-                            screenshot_path = os.path.join(output_dir, f"screen_{i+1}.png")
-                            pixmap = screen.grabWindow(0)
-                            if pixmap.save(screenshot_path, 'PNG'):
-                                screenshot_paths.append(screenshot_path)
-                                logger.info(f"Captured screen {i+1}: {screen.name()} -> {screenshot_path}")
+                if app is not None and hasattr(app, 'screens'):
+                    for i, screen in enumerate(app.screens()):
+                        screenshot_path = os.path.join(output_dir, f"screen_{i+1}.png")
+                        pixmap = screen.grabWindow(0)
+                        if pixmap.save(screenshot_path, 'PNG'):
+                            screenshot_paths.append(screenshot_path)
+                            logger.info(f"Captured screen {i+1}: {screen.name()} -> {screenshot_path}")
                 else:
                     import subprocess
                     screenshot_path = os.path.join(output_dir, "screen_1.png")
