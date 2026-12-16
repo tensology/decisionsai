@@ -240,9 +240,9 @@
             document.getElementById(FIELDS.allowTicketLaneMoves).checked = !!data.initiative_allow_ticket_lane_moves;
             document.getElementById(FIELDS.allowWorkflowStart).checked = !!data.initiative_allow_workflow_start;
             document.getElementById(FIELDS.allowProjectCli).checked = !!data.initiative_allow_project_cli;
-            document.getElementById(FIELDS.askExternalComms).checked = data.initiative_ask_external_comms !== false;
-            document.getElementById(FIELDS.askFileChanges).checked = data.initiative_ask_file_changes !== false;
-            document.getElementById(FIELDS.askSensitive).checked = data.initiative_ask_sensitive !== false;
+            setChecked(FIELDS.askExternalComms, data.initiative_ask_external_comms !== false);
+            setChecked(FIELDS.askFileChanges, data.initiative_ask_file_changes !== false);
+            setChecked(FIELDS.askSensitive, data.initiative_ask_sensitive !== false);
             setChecked(FIELDS.triageTelegram, !!data.initiative_telegram_notify_suggestions);
             setChecked(FIELDS.recommendations, !!data.initiative_recommendations);
             syncRecommendationsAvailability(normalizeLevel(data.initiative_level || 'operate'));
@@ -278,9 +278,9 @@
             initiative_allow_ticket_lane_moves: document.getElementById(FIELDS.allowTicketLaneMoves).checked,
             initiative_allow_workflow_start: document.getElementById(FIELDS.allowWorkflowStart).checked,
             initiative_allow_project_cli: document.getElementById(FIELDS.allowProjectCli).checked,
-            initiative_ask_external_comms: document.getElementById(FIELDS.askExternalComms).checked,
-            initiative_ask_file_changes: document.getElementById(FIELDS.askFileChanges).checked,
-            initiative_ask_sensitive: document.getElementById(FIELDS.askSensitive).checked,
+            initiative_ask_external_comms: !!(document.getElementById(FIELDS.askExternalComms) || {}).checked,
+            initiative_ask_file_changes: document.getElementById(FIELDS.askFileChanges) ? !!document.getElementById(FIELDS.askFileChanges).checked : false,
+            initiative_ask_sensitive: !!(document.getElementById(FIELDS.askSensitive) || {}).checked,
             initiative_telegram_notify_suggestions: !!(document.getElementById(FIELDS.triageTelegram) || {}).checked,
             initiative_recommendations: !!(document.getElementById(FIELDS.recommendations) || {}).checked,
             initiative_own_channel: getOwnChannel(),
