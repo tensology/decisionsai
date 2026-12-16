@@ -345,7 +345,7 @@ def _build_fixes(
                 id="install_pi",
                 label="Install Pi (npm)",
                 action="copy_command",
-                payload={"command": "npm install -g @mariozechner/pi-coding-agent"},
+                payload={"command": "npm install -g @earendil-works/pi-coding-agent"},
             )
         )
 
@@ -525,7 +525,7 @@ def preflight_pi_coding_cli(
         add(
             "pi_binary",
             False,
-            "Pi coding agent is not installed. Install with: npm install -g @mariozechner/pi-coding-agent",
+            "Pi coding agent is not installed. Install with: npm install -g @earendil-works/pi-coding-agent",
         )
         _build_fixes(result, set())
         return result

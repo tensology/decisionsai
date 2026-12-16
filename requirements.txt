@@ -6,6 +6,8 @@ pywhispercpp @ git+https://github.com/absadiki/pywhispercpp@f7bf62118c0a33a43cf8
 PyQt6
 PyQt6-WebEngine
 vosk
+# On-device CPU speech-to-text (Parakeet v3 / Canary / quantized Whisper on ONNX Runtime)
+onnx-asr==0.13.0
 pyautogui
 pyaudio
 sentence-transformers

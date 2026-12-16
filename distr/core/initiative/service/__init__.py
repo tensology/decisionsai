@@ -248,8 +248,10 @@ class InitiativeService(
         now = _svc().time.time()
         if self._consecutive_cycle_failures >= 3:
             status = "failing"
-        elif self._consecutive_cycle_failures > 0 or self._cycle_running:
+        elif self._consecutive_cycle_failures > 0:
             status = "degraded"
+        elif self._cycle_running:
+            status = "running"
         else:
             status = "healthy"
         return {

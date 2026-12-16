@@ -857,7 +857,7 @@ def start_workflow_run(
                 asyncio.set_event_loop(agent_loop)
                 agent_loop.run_forever()
 
-            agent_thread = threading.Thread(
+            agent_thread = getattr(_d().threading, "Thread", threading.Thread)(
                 target=_run_loop,
                 name=f"workflow-agent-loop-{run_id}",
                 daemon=True,
@@ -902,7 +902,7 @@ def start_workflow_run(
             return {"error": f"Workflow worker initialization failed: {exc}"}
 
     def _dispatch_first_step() -> Dict[str, Any]:
-        _tid = threading.get_ident()
+        _tid = _d().threading.get_ident()
         _d()._set_workflow_thread_env(_tid, run_id, first_step_id, workflow_id)
         # Also keep os.environ for backward compat with tools that read it directly.
         os.environ["DECISIONS_WORKFLOW_RUN_ID"] = str(run_id)
@@ -1018,7 +1018,7 @@ def start_workflow_run(
         # before catalogue refresh and worker imports begin competing for the
         # GIL. A plain Thread.start() can otherwise let the new thread monopolize
         # a cold process and make a successful Run click appear to time out.
-        dispatch_thread = threading.Timer(0.1, _initialize_then_continue)
+        dispatch_thread = _d().threading.Timer(0.1, _initialize_then_continue)
         dispatch_thread.name = f"workflow-initialize-{run_id}"
         dispatch_thread.daemon = True
         dispatch_thread.start()

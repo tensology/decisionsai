@@ -42,17 +42,17 @@ def _litellm_model(provider: str, model: str, settings: dict) -> str:
         os.environ.setdefault("OLLAMA_API_BASE", base)
         return f"ollama/{model}" if model else "ollama/llama3.2"
     if p == "openai":
-        return model or "gpt-4o-mini"
+        return model or "gpt-6.1-luna"
     if p == "anthropic":
-        return model or "claude-3-5-sonnet-20241022"
+        return model or "claude-sonnet-5-5"
     if p == "groq":
-        return f"groq/{model}" if model else "groq/llama-3.1-70b-versatile"
+        return f"groq/{model}" if model else "groq/qwen/qwen3.8-27b"
     if p == "openrouter":
-        return f"openrouter/{model}" if model else "openrouter/openai/gpt-4o-mini"
+        return f"openrouter/{model}" if model else "openrouter/openai/gpt-6.1-luna"
     if p in ("kilocode", "kilo"):
         return model or "kilocode/kilocode"
     if p == "gemini":
-        return f"gemini/{model}" if model else "gemini/gemini-2.5-flash"
+        return f"gemini/{model}" if model else "gemini/gemini-3.8-flash"
     return f"ollama/{model}" if model else "ollama/llama3.2"
 
 
@@ -66,7 +66,7 @@ def _completion_options(litellm_model: str) -> dict[str, Any]:
     """Return provider-safe LiteLLM options for planner calls."""
     model_name = (litellm_model or "").split("/")[-1].lower()
     options: dict[str, Any] = {"max_tokens": 3072}
-    if not model_name.startswith(("o1", "o3", "o4")):
+    if not model_name.startswith(("o1", "o3", "o4", "o5", "gpt-5", "gpt-6", "astra")):
         options["temperature"] = 0.45
     return options
 

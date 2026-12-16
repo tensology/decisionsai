@@ -303,3 +303,176 @@ export function lintStencilPage(model, fracText = '') {
     }
     return findings;
 }
+
+// Ported from AFFiNE BlockSuite (MIT License): affine/gfx/template/src/toolbar/builtin-templates.ts
+export function lcsScore(a, b) {
+    const text1 = String(a || '').toLowerCase();
+    const text2 = String(b || '').toLowerCase();
+    if (!text1 || !text2) return 0;
+    const m = text1.length, n = text2.length;
+    const prev = new Array(n + 1).fill(0);
+    const curr = new Array(n + 1).fill(0);
+    for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+            curr[j] = text1[i - 1] === text2[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], curr[j - 1]);
+        }
+        for (let j = 0; j <= n; j++) prev[j] = curr[j];
+    }
+    return prev[n];
+}
+
+export function rankInsertEntries(query, entries = []) {
+    const q = String(query || '').trim().toLowerCase();
+    const list = Array.isArray(entries) ? entries : [];
+    if (!q) return list.slice();
+    const scored = [];
+    for (const entry of list) {
+        const label = String(entry.label || entry.title || entry.name || '').toLowerCase();
+        const hay = `${label} ${String(entry.desc || entry.description || '')} ${(entry.tags || []).join(' ')}`.toLowerCase();
+        let rank = 0;
+        if (label === q) rank = 1000;
+        else if (label.startsWith(q)) rank = 800;
+        else if (label.includes(q)) rank = 600;
+        else if (hay.includes(q)) rank = 400;
+        else {
+            const lcs = lcsScore(q, label || hay);
+            const ratio = lcs / Math.max(1, q.length);
+            if (lcs >= Math.min(q.length, 2) && ratio >= 0.7) rank = Math.round(ratio * 200);
+        }
+        if (rank > 0) scored.push({ entry, rank, label });
+    }
+    scored.sort((a, b) => b.rank - a.rank || a.label.localeCompare(b.label));
+    return scored.map(item => item.entry);
+}
+
+export function insertLibraryWire(source, layout, wireBody, index) {
+    if (!layout || typeof wireBody !== 'string') return null;
+    const rawLines = wireBody.replace(/\r\n/g, '\n').split('\n').filter(ln => ln.trim());
+    if (!rawLines.length) return null;
+    // Strip an outer `screen` header if a page-template was inserted inside a page.
+    let bodyLines = rawLines;
+    if (/^\s*screen\b/.test(bodyLines[0])) {
+        bodyLines = bodyLines.slice(1);
+        if (!bodyLines.length) return null;
+    }
+    const minIndent = Math.min(...bodyLines.map(ln => ln.match(/^ */)[0].length));
+    const normalized = bodyLines.map(ln => ln.slice(minIndent));
+    const newline = source.includes('\r\n') ? '\r\n' : '\n';
+    const lines = source.split(newline);
+    const before = Number.isInteger(index) ? layout.children[index] : null;
+    let end = before ? before.line - 1 : endOf(layout);
+    if (!before) while (/^\s*#\|/.test(lines[end] || '')) end++;
+    const pad = ' '.repeat(layout.column + 1);
+    const block = normalized.map(ln => (ln.trim() ? pad + ln : ln));
+    lines.splice(end, 0, ...block);
+    return { source: lines.join(newline), line: end + 1 };
+}
+
+export function removeWidgets(source, nodes, parent) {
+    if (!parent || !Array.isArray(nodes) || !nodes.length) return null;
+    const valid = nodes
+        .filter(n => n && n.type !== 'screen' && n.type !== 'content')
+        .sort((a, b) => a.line - b.line);
+    if (!valid.length) return null;
+    const newline = source.includes('\r\n') ? '\r\n' : '\n';
+    const lines = source.split(newline);
+    const ranges = valid.map(n => ({ first: n.line - 1, end: blockEnd(lines, n) }));
+    for (let i = ranges.length - 1; i >= 0; i--) {
+        const { first, end } = ranges[i];
+        lines.splice(first, end - first);
+    }
+    const firstIdx = parent.children.indexOf(valid[0]);
+    const remaining = parent.children.filter(c => !valid.includes(c));
+    const nextNode = remaining[Math.max(0, firstIdx - 1)] || remaining[0] || parent;
+    return { source: lines.join(newline), line: Math.min(nextNode.line, lines.length) };
+}
+
+export function wrapWidgets(source, nodes, parent, wrapper = 'card') {
+    if (!parent || !Array.isArray(nodes) || !nodes.length) return null;
+    const valid = nodes
+        .filter(n => n && n.type !== 'screen' && n.type !== 'content')
+        .sort((a, b) => a.line - b.line);
+    if (!valid.length) return null;
+    if (valid.length === 1) return wrapWidget(source, valid[0], parent, wrapper);
+    const template = WIDGETS[wrapper] || WIDGETS.card;
+    const newline = source.includes('\r\n') ? '\r\n' : '\n';
+    const lines = source.split(newline);
+    const ranges = valid.map(n => ({ first: n.line - 1, end: blockEnd(lines, n), indent: n.column - 1 }));
+    const targetIndent = ' '.repeat(Math.max(0, ranges[0].indent));
+    const collected = [];
+    for (const r of ranges) {
+        const slice = lines.slice(r.first, r.end).map(ln => {
+            if (!ln.trim()) return ln;
+            const delta = ranges[0].indent - r.indent;
+            const adjusted = delta >= 0 ? ' '.repeat(delta) + ln : ln.slice(Math.min(-delta, ln.match(/^ */)[0].length));
+            return '  ' + adjusted;
+        });
+        collected.push(...slice);
+    }
+    const insertLine = ranges[0].first;
+    for (let i = ranges.length - 1; i >= 0; i--) {
+        lines.splice(ranges[i].first, ranges[i].end - ranges[i].first);
+    }
+    lines.splice(insertLine, 0, targetIndent + template, ...collected);
+    return { source: lines.join(newline), line: insertLine + 1 };
+}
+
+/**
+ * Compact 64x40 schematic SVG thumbnail for entries in the Page Designer / quick-insert menu.
+ */
+export function renderMiniBlockThumb(entry) {
+    const kind = entry?.kind || 'widget';
+    const key = entry?.widgetKey || entry?.presetKey || '';
+    const wireText = kind === 'preset' && SECTION_PRESETS[key]
+        ? SECTION_PRESETS[key].lines.join('\n')
+        : String(entry?.wire || '');
+    const wrap = (body) => `<svg viewBox="0 0 64 40" width="52" height="34" aria-hidden="true" focusable="false">${body}</svg>`;
+
+    if (kind === 'widget') {
+        const shapes = {
+            row: '<rect x="6" y="10" width="15" height="20" rx="2" fill="#cbd5e1"/><rect x="24" y="10" width="16" height="20" rx="2" fill="#cbd5e1"/><rect x="43" y="10" width="15" height="20" rx="2" fill="#cbd5e1"/>',
+            stack: '<rect x="10" y="6" width="44" height="7" rx="2" fill="#cbd5e1"/><rect x="10" y="16" width="44" height="7" rx="2" fill="#cbd5e1"/><rect x="10" y="26" width="44" height="7" rx="2" fill="#cbd5e1"/>',
+            card: '<rect x="8" y="6" width="48" height="28" rx="4" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/><rect x="14" y="12" width="24" height="4" rx="1.5" fill="#1e293b"/><rect x="14" y="20" width="36" height="3" rx="1" fill="#94a3b8"/>',
+            header: '<rect x="4" y="8" width="56" height="11" rx="2" fill="#1e293b"/><rect x="9" y="12" width="14" height="3" rx="1" fill="#f8fafc"/><rect x="43" y="11" width="12" height="5" rx="1.5" fill="#f97316"/>',
+            footer: '<rect x="4" y="21" width="56" height="11" rx="2" fill="#e2e8f0"/><rect x="9" y="25" width="16" height="3" rx="1" fill="#64748b"/><rect x="41" y="25" width="14" height="3" rx="1" fill="#94a3b8"/>',
+            heading: '<rect x="8" y="14" width="38" height="6" rx="2" fill="#0f172a"/><rect x="8" y="23" width="24" height="3" rx="1" fill="#94a3b8"/>',
+            text: '<rect x="8" y="12" width="46" height="3" rx="1" fill="#64748b"/><rect x="8" y="18" width="42" height="3" rx="1" fill="#94a3b8"/><rect x="8" y="24" width="28" height="3" rx="1" fill="#94a3b8"/>',
+            button: '<rect x="14" y="13" width="36" height="14" rx="4" fill="#f97316"/><rect x="22" y="18.5" width="20" height="3" rx="1" fill="#ffffff"/>',
+            input: '<rect x="8" y="13" width="48" height="14" rx="3" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/><rect x="13" y="18.5" width="18" height="3" rx="1" fill="#94a3b8"/>',
+            link: '<rect x="16" y="17" width="32" height="3.5" rx="1.5" fill="#2563eb"/><line x1="16" y1="23" x2="48" y2="23" stroke="#2563eb" stroke-width="1.4"/>',
+            image: '<rect x="10" y="6" width="44" height="28" rx="3" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.2"/><path d="M14 29l11-11 8 8 6-5 11 8z" fill="#64748b"/><circle cx="22" cy="14" r="3" fill="#f97316"/>',
+            note: '<rect x="8" y="8" width="48" height="24" rx="3" fill="#fff7ed" stroke="#f97316" stroke-dasharray="3 2" stroke-width="1.4"/><rect x="13" y="14" width="26" height="3" rx="1" fill="#ea580c"/><rect x="13" y="20" width="34" height="2.5" rx="1" fill="#fb923c"/>',
+        };
+        return wrap(shapes[key] || shapes.card);
+    }
+
+    if (key === 'hero') {
+        return wrap('<rect x="16" y="8" width="32" height="5" rx="1.5" fill="#0f172a"/><rect x="12" y="16" width="40" height="3" rx="1" fill="#94a3b8"/><rect x="16" y="24" width="15" height="7" rx="2.5" fill="#f97316"/><rect x="34" y="24" width="14" height="7" rx="2.5" fill="#cbd5e1"/>');
+    }
+    if (key === 'features') {
+        return wrap('<rect x="6" y="7" width="15" height="26" rx="2.5" fill="#ffffff" stroke="#94a3b8"/><rect x="24.5" y="7" width="15" height="26" rx="2.5" fill="#ffffff" stroke="#94a3b8"/><rect x="43" y="7" width="15" height="26" rx="2.5" fill="#ffffff" stroke="#94a3b8"/>');
+    }
+    if (key === 'split') {
+        return wrap('<rect x="6" y="10" width="24" height="4" rx="1" fill="#0f172a"/><rect x="6" y="17" width="22" height="3" rx="1" fill="#94a3b8"/><rect x="6" y="24" width="14" height="6" rx="2" fill="#f97316"/><rect x="35" y="8" width="23" height="24" rx="3" fill="#cbd5e1"/>');
+    }
+    if (key === 'form') {
+        return wrap('<rect x="10" y="5" width="44" height="30" rx="3" fill="#ffffff" stroke="#94a3b8"/><rect x="15" y="10" width="20" height="3" rx="1" fill="#0f172a"/><rect x="15" y="16" width="34" height="5" rx="1.5" fill="#e2e8f0"/><rect x="15" y="25" width="18" height="6" rx="2" fill="#f97316"/>');
+    }
+    if (key === 'modal') {
+        return wrap('<rect x="6" y="4" width="52" height="32" rx="3" fill="#e2e8f0"/><rect x="13" y="7" width="38" height="26" rx="3" fill="#ffffff" stroke="#475569"/><rect x="17" y="12" width="20" height="3.5" rx="1" fill="#0f172a"/><rect x="33" y="24" width="14" height="5" rx="1.5" fill="#f97316"/>');
+    }
+
+    const lower = wireText.toLowerCase();
+    const parts = [];
+    if (/\bheader\b/.test(lower)) parts.push('<rect x="6" y="5" width="52" height="6" rx="1.5" fill="#1e293b"/>');
+    if (/\bgrid\b|\brow\b/.test(lower)) {
+        parts.push('<rect x="6" y="14" width="24" height="18" rx="2" fill="#ffffff" stroke="#94a3b8"/><rect x="34" y="14" width="24" height="18" rx="2" fill="#ffffff" stroke="#94a3b8"/>');
+    } else if (/\binput\b|\bfield\b|\bform\b/.test(lower)) {
+        parts.push('<rect x="10" y="14" width="44" height="5" rx="1.5" fill="#e2e8f0" stroke="#94a3b8"/><rect x="10" y="22" width="44" height="5" rx="1.5" fill="#e2e8f0" stroke="#94a3b8"/><rect x="10" y="30" width="18" height="5" rx="1.5" fill="#f97316"/>');
+    } else if (/\bbutton\b/.test(lower)) {
+        parts.push('<rect x="10" y="14" width="38" height="4" rx="1" fill="#0f172a"/><rect x="10" y="21" width="44" height="3" rx="1" fill="#94a3b8"/><rect x="10" y="28" width="18" height="6" rx="2" fill="#f97316"/>');
+    } else {
+        parts.push('<rect x="8" y="13" width="48" height="20" rx="3" fill="#ffffff" stroke="#94a3b8"/><rect x="14" y="18" width="28" height="3.5" rx="1" fill="#1e293b"/><rect x="14" y="24" width="36" height="3" rx="1" fill="#94a3b8"/>');
+    }
+    return wrap(parts.join(''));
+}

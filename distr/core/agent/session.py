@@ -332,11 +332,17 @@ class AgentSession(SessionServicesMixin, SessionHotSwapMixin, SessionPipelineMix
                 self.logger.debug(f"📝 STT Configuration: Using agent config fallback: '{transcription_model}'")
         
         if getattr(sys, "frozen", False):
-            from distr.core.packaged_stt import selected_model
+            from distr.core.packaged_stt import ONNX_ENGINES, selected_model
+            from distr.core.audio.onnx_local_speech import SPEC_TO_DISPLAY_LABEL
             selection = selected_model()
             if not selection:
                 raise RuntimeError("Choose and download a speech engine using the Speech engine menu before enabling voice.")
-            transcription_model = "Vosk" if selection["engine"] == "vosk" else "Whisper"
+            if selection["engine"] == "vosk":
+                transcription_model = "Vosk"
+            elif selection["engine"] in ONNX_ENGINES:
+                transcription_model = SPEC_TO_DISPLAY_LABEL[selection["engine"]]
+            else:
+                transcription_model = "Whisper"
 
         self.logger.debug(f"📝 STT Configuration: transcription_model='{transcription_model}'")
         self.logger.debug(f"📝 STT Configuration: All settings keys: {list(self.settings.keys())}")

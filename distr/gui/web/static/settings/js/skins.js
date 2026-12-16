@@ -1310,7 +1310,8 @@ var _maskoConfigured = false;
 
 function _checkMaskoConfigured() {
     return fetch('/api/masko/credits')
-        .then(function(r) { return r.ok; })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(data) { return Boolean(data && data.configured !== false); })
         .catch(function() { return false; });
 }
 
@@ -1499,8 +1500,13 @@ async function _fetchCredits() {
         var resp = await fetch('/api/masko/credits');
         if (resp.ok) {
             var data = await resp.json();
-            _csCreditsBalance = data.credits;
-            if (balEl) balEl.textContent = data.credits + ' credits';
+            if (data.configured === false || data.credits == null) {
+                _csCreditsBalance = null;
+                if (balEl) balEl.textContent = 'Not configured';
+            } else {
+                _csCreditsBalance = data.credits;
+                if (balEl) balEl.textContent = data.credits + ' credits';
+            }
         } else {
             _csCreditsBalance = null;
             if (balEl) balEl.textContent = 'Could not fetch balance';

@@ -254,8 +254,83 @@ def _project_and_scope(chat_id: int) -> tuple[Any, dict[str, Any], int | None, i
     )
 
 
+def resolve_orchestrator_model_route() -> tuple[str, str, dict[str, Any]] | None:
+    """Resolve the active conversational chat agent's model for Thread Orchestrator Mode.
+
+    The conversational chat agent IS the orchestrator, separate from Low/Medium/High
+    coding models in Auto settings.
+    """
+    from distr.core.db import ChatAgent, Settings
+    from distr.core.agent_groups import orchestrator_id
+    from distr.core.settings import load_settings_from_db
+    from distr.core.turn_runtime.model_registry import normalize_native_provider, supports_native_provider
+
+    provider = ""
+    model = ""
+    agent_name = ""
+    agent_role = ""
+    try:
+        with _dh().get_session() as db:
+            oid = orchestrator_id(db)
+            agent = db.get(ChatAgent, int(oid)) if oid else None
+            if agent is not None:
+                provider = str(agent.provider or "").strip()
+                model = str(agent.model_name or "").strip()
+                agent_name = str(agent.name or "").strip()
+                agent_role = str(agent.role or "").strip()
+            if not provider or not model:
+                settings_row = db.query(Settings).first()
+                if settings_row is not None:
+                    provider = provider or str(
+                        getattr(settings_row, "conversational_llm_provider", None)
+                        or getattr(settings_row, "agent_provider", None)
+                        or ""
+                    ).strip()
+                    model = model or str(
+                        getattr(settings_row, "conversational_llm_model", None)
+                        or getattr(settings_row, "agent_model", None)
+                        or ""
+                    ).strip()
+    except Exception:
+        logger.debug("Could not load orchestrator ChatAgent", exc_info=True)
+
+    if not provider or not model:
+        try:
+            settings = load_settings_from_db()
+            provider = provider or str(
+                settings.get("conversational_llm_provider")
+                or settings.get("agent_provider")
+                or ""
+            ).strip()
+            model = model or str(
+                settings.get("conversational_llm_model")
+                or settings.get("agent_model")
+                or ""
+            ).strip()
+        except Exception:
+            logger.debug("Could not load fallback conversational settings", exc_info=True)
+
+    norm_provider = normalize_native_provider(provider) if provider else ""
+    if not norm_provider or not model or model.lower() == "auto" or not supports_native_provider(norm_provider):
+        return None
+    opts: dict[str, Any] = {
+        "model_provider": norm_provider,
+        "required_capabilities": ["tools", "files"],
+    }
+    if agent_name:
+        opts["orchestrator_agent_name"] = agent_name
+    if agent_role:
+        opts["orchestrator_agent_role"] = agent_role
+    return "native", model, opts
+
+
 def _route(
-    project: Any, metadata: dict[str, Any], assessment: dict[str, Any], *, board_id: int | None = None,
+    project: Any,
+    metadata: dict[str, Any],
+    assessment: dict[str, Any],
+    *,
+    board_id: int | None = None,
+    autonomy_level: str = "full",
 ) -> tuple[str, str, dict[str, Any], str]:
     from distr.core.kanban.ticket_policy import resolve_ticket_cli_route
     from distr.core.project_cli_backends import normalize_backend_id
@@ -270,6 +345,11 @@ def _route(
         "service_tier": str(model_route.get("service_tier") or "standard"),
         "required_capabilities": ["tools", "files"],
     }
+    if str(autonomy_level or "").strip().lower() == "orchestrate" and mode != "manual":
+        orch_route = resolve_orchestrator_model_route()
+        if orch_route is not None:
+            orch_backend, orch_model, orch_opts = orch_route
+            return orch_backend, orch_model, {**adapter_options, **orch_opts}, complexity
     pinned_backend = normalize_backend_id(model_route.get("backend") or "") if mode == "manual" else ""
     local_sel = _dh().resolve_local_harness_selection(model_route.get("backend")) if mode == "manual" else None
     if mode == "manual" and local_sel:
@@ -453,7 +533,8 @@ def _metadata_with_runtime_identity(
     return {
         **metadata,
         "active_runtime_identity": {
-            "agent": "Decisions Development agent",
+            "agent": str(adapter_options.get("orchestrator_agent_name") or "Decisions Development agent"),
+            "orchestrator_role": str(adapter_options.get("orchestrator_agent_role") or ""),
             "provider": str(adapter_options.get("model_provider") or "").strip().lower(),
             "model": str(model or "auto").strip() or "auto",
             "turn_runtime": str(runtime_id or "runtime-selected").strip().lower(),

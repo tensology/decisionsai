@@ -29,3 +29,38 @@ def test_long_research_intent_triggers_acknowledgment():
         [_tool_call("execute_code")],
     )
     assert should is True
+
+
+def test_clipboard_and_update_steps_never_trigger_queued_acknowledgment():
+    long_prompt = (
+        "Can you analyze why this video timing drifts and put that into a prompt in my clipboard?"
+    )
+    assert (
+        OpenAICompatibleLLMService._should_speak_acknowledgment(
+            long_prompt,
+            [_tool_call("clipboard_action")],
+        )
+        is False
+    )
+    assert (
+        OpenAICompatibleLLMService._should_speak_acknowledgment(
+            long_prompt,
+            [_tool_call("update_steps")],
+        )
+        is False
+    )
+
+
+def test_injected_clipboard_content_does_not_trigger_acknowledgment():
+    wrapped = (
+        "Put that into my clipboard\n\n"
+        "[Clipboard content:\n"
+        "Why does the audio pipeline analyze and debug timing drift across frames?]"
+    )
+    assert (
+        OpenAICompatibleLLMService._should_speak_acknowledgment(
+            wrapped,
+            [_tool_call("execute_code")],
+        )
+        is False
+    )

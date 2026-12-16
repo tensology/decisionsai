@@ -76,6 +76,14 @@ def _latest_user_instruction(user_text: str) -> str:
         text = user_text
     text = str(text or "")
     try:
+        from distr.core.human_engagement import remote_user_reply_text
+
+        text = remote_user_reply_text(text)
+    except Exception:
+        pass
+    if "\n\n[Clipboard content:\n" in text:
+        text = text.split("\n\n[Clipboard content:\n", 1)[0]
+    try:
         from distr.core.agent.plan_step import PLAN_HEADER
 
         marker = "\n\n" + PLAN_HEADER
@@ -342,6 +350,139 @@ def development_redirect_hint(args: dict[str, Any], user_text: str) -> str:
     )
 
 
+def _recent_ticket_creation_authorized(owner: Any, user_text: str) -> bool:
+    """Allow short affirmative follow-ups only when the preceding exchange asked to create a ticket."""
+    if owner is None or not user_text:
+        return False
+    words = user_text.split()
+    if len(words) > 10:
+        return False
+    try:
+        from distr.core.agent.side_effect_confirmation import is_affirmative
+        from distr.core.agent.tool_intents import is_workflow_follow_up
+
+        follow_up = is_affirmative(user_text) or is_workflow_follow_up(user_text)
+    except Exception:
+        follow_up = False
+    if not follow_up:
+        return False
+
+    from distr.core.agent.ticket_intent import (
+        has_explicit_ticket_creation_intent,
+        is_readonly_ticket_payload,
+    )
+
+    messages = getattr(owner, "_messages", None) or []
+    recent_texts: list[str] = []
+    for msg in messages:
+        if msg.get("role") not in {"user", "assistant"}:
+            continue
+        content = msg.get("content")
+        if isinstance(content, str) and content.strip():
+            recent_texts.append(_latest_user_instruction(content))
+    if recent_texts and recent_texts[-1].strip() == user_text.strip():
+        recent_texts = recent_texts[:-1]
+
+    for prev_text in reversed(recent_texts[-4:]):
+        if has_explicit_ticket_creation_intent(prev_text):
+            return True
+        if is_readonly_ticket_payload(text=prev_text) or re.search(
+            r"\b(?:list|show|read|fetch)\b.{0,40}\b(?:tickets?|cards?|issues?|boards?)\b",
+            prev_text,
+            re.IGNORECASE,
+        ):
+            return False
+    return False
+
+
+_TICKET_CREATION_TOOLS = {
+    "create_project_ticket",
+    "create_cursor_ticket",
+    "create_ticket_and_open_project",
+}
+
+_LIST_TICKETS_REDIRECT = (
+    "For listing or inspecting tickets, call create_ticket with action='list_jira_tickets', "
+    "action='list_trello_tickets', action='list_tickets', or action='list_boards' instead."
+)
+
+
+def ticket_creation_block_reason(
+    owner: Any,
+    tool_name: str,
+    arguments: dict[str, Any] | None,
+    user_text: str,
+) -> str:
+    """Block unrequested or read-only ticket creation (e.g. 'List Jira tickets')."""
+    name = str(tool_name or "").strip().lower()
+    args = arguments if isinstance(arguments, dict) else {}
+    action = _action_name(args)
+    is_creation_call = name in _TICKET_CREATION_TOOLS or (
+        name == "create_ticket" and action in {"", "create_ticket", "create_ticket_batch"}
+    )
+    if not is_creation_call:
+        return ""
+
+    from distr.core.agent.ticket_intent import (
+        has_explicit_ticket_creation_intent,
+        is_readonly_ticket_payload,
+    )
+
+    # Layer A: Reject payloads that literally describe a read-only listing/inspection task.
+    if is_readonly_ticket_payload(
+        title=str(args.get("title") or ""),
+        text=str(args.get("text") or ""),
+        instruction=str(args.get("instruction") or ""),
+        description=str(args.get("description") or ""),
+    ):
+        return (
+            "Blocked wrong-domain ticket creation: this payload is a read-only request to list or "
+            f"inspect tickets, not a work item to create. {_LIST_TICKETS_REDIRECT}"
+        )
+    batch_items = args.get("tickets")
+    if name == "create_ticket" and action == "create_ticket_batch" and isinstance(batch_items, list):
+        for item in batch_items:
+            if isinstance(item, dict) and is_readonly_ticket_payload(
+                title=str(item.get("title") or ""),
+                text=str(item.get("text") or ""),
+                instruction=str(item.get("instruction") or ""),
+                description=str(item.get("description") or ""),
+            ):
+                return (
+                    "Blocked wrong-domain ticket creation: a batch item is a read-only listing "
+                    f"request, not a work item to create. {_LIST_TICKETS_REDIRECT}"
+                )
+
+    # Layer B: Require explicit ticket creation intent from the user (or direct follow-up).
+    if getattr(owner, "_is_automation_turn", False):
+        return ""
+    cleaned_user = str(user_text or "").strip()
+    if not cleaned_user:
+        return ""
+    if name == "create_ticket" and not any(
+        str(args.get(k) or "").strip() for k in ("title", "description", "tickets")
+    ) and re.search(
+        r"\b(?:list|show|read|fetch|get|view)\b.{0,60}\b(?:tickets?|cards?|issues?|boards?)\b",
+        str(args.get("text") or cleaned_user),
+        re.IGNORECASE,
+    ):
+        # Plain read/list phrasing routed with default action='create_ticket': let KanbanTicketTool auto-route it.
+        return ""
+    if is_readonly_ticket_payload(text=cleaned_user) and not has_explicit_ticket_creation_intent(cleaned_user):
+        return (
+            "Blocked unrequested ticket creation: the user asked to list or inspect tickets, not to "
+            f"create one. {_LIST_TICKETS_REDIRECT}"
+        )
+    if has_explicit_ticket_creation_intent(cleaned_user):
+        return ""
+    if _recent_ticket_creation_authorized(owner, cleaned_user):
+        return ""
+    return (
+        "Blocked unrequested ticket creation: the user did not ask to create a ticket. "
+        f"{_LIST_TICKETS_REDIRECT} Only create a ticket when the user explicitly asks to create one."
+    )
+
+
 def tool_execution_block_reason(
     owner: Any,
     tool_name: str,
@@ -376,6 +517,9 @@ def tool_execution_block_reason(
     reply_reason = reply_tool_block_reason(owner, name, action, args, user_text)
     if reply_reason:
         return reply_reason
+    ticket_reason = ticket_creation_block_reason(owner, tool_name, args, user_text)
+    if ticket_reason:
+        return ticket_reason
     if not is_mutating_tool_call(tool_name, args):
         return ""
     if no_action_requested(reply_user_instruction(name, action, user_text)):

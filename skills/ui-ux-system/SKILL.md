@@ -183,6 +183,12 @@ Each rule cites the evidence theme. `n` = count of Paul's chat turns matching th
    action that adds to a list or table (for example "Add itinerary") may sit beneath that table.
 7. **Long text.** Genuinely long titles may marquee (respecting `prefers-reduced-motion`); truncate
    with a `title` tooltip otherwise.
+8. **Spatial congruency and mode navigation.** Group related controls together and anchor mode-entry
+   buttons (such as a Cutroom camera trigger) on the far right, never sandwiched between related
+   management controls. Once inside that sub-mode, do not keep showing its entry icon: replace it
+   with a Back button on the far left and keep the mode's primary action on the far right. Never
+   stack container padding on child viewport padding; align content edges flush with the toolbar
+   above them.
 
 ## 2b. Theme completeness and colour pairing (release blockers)
 

@@ -1116,7 +1116,8 @@ html.dev-board-route #chrome-play-group #development-kanban-more { display: grid
 .model-menu-row.is-inactive, .model-menu-row:disabled { cursor: default; opacity: .55; }
 .model-menu-row.is-inactive:hover, .model-menu-row:disabled:hover { background: transparent; }
 .model-menu-row.is-auto > strong { color: var(--studio-dim); }
-.model-auto-chip { min-width: 0; max-width: 260px; margin-left: auto; overflow: hidden; padding: 2px 7px; border: 1px solid var(--studio-line); border-radius: 999px; color: var(--studio-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.model-auto-chip { min-width: 0; max-width: 260px; margin-left: auto; overflow: hidden; padding: 2px 7px; border: 1px solid var(--studio-line); border-radius: 999px; color: var(--studio-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.model-auto-chip.is-orchestrate-rec { border-color: var(--studio-accent); color: var(--studio-accent); background: rgba(249, 115, 22, 0.10); }
 .model-auto-chip:not([hidden]) + .model-button { margin-left: 4px; }
 @media (max-width: 680px) { .model-auto-chip { display: none; } }
 
@@ -1858,11 +1859,17 @@ button.thread-source-file { border: 0; background: transparent; padding: 0; curs
     font-size: 11px;
 }
 .composer-toolbar .model-auto-chip {
+    display: inline-block;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 190px;
     height: 28px;
     min-height: 28px;
     padding: 0 8px;
     border-radius: 6px;
     font-size: 10px;
+    line-height: 26px;
+    vertical-align: middle;
 }
 .composer-toolbar .send-button {
     width: 28px;
@@ -3343,7 +3350,8 @@ html.dev-chat-route #chrome-cli-divider { display: none !important; }
     gap: 6px;
     margin-bottom: 8px;
 }
-.overview-spawn-form input {
+.overview-spawn-form input,
+.overview-spawn-form select {
     height: 30px;
     padding: 0 8px;
     border-radius: 7px;
@@ -3351,6 +3359,38 @@ html.dev-chat-route #chrome-cli-divider { display: none !important; }
     background: rgba(255, 255, 255, 0.05);
     color: #eef2ff;
     font-size: 12px;
+}
+.overview-spawn-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.overview-spawn-controls select {
+    flex: 1;
+    min-width: 0;
+}
+.overview-spawn-ro {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: #b5bedc;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.overview-spawn-ro input {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+}
+.overview-sub-meta {
+    font-size: 10px;
+    color: #9bb1e8;
+}
+.overview-sub-summary {
+    font-size: 11px;
+    color: #cbd5f5;
+    white-space: normal;
 }
 .overview-submit-btn {
     height: 30px;

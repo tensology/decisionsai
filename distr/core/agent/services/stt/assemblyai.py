@@ -89,9 +89,12 @@ class AssemblyAISTTService(BaseSTTService):
 
     def _streaming_parameters(self):
         """Build parameters for the selected AssemblyAI streaming model."""
+        stream_model = self.speech_model
+        if stream_model == "assemblyai-stt-3.7":
+            stream_model = "assemblyai-stt-3.7-realtime-agent"
         return StreamingParameters(
             sample_rate=16000,
-            speech_model=self.speech_model,
+            speech_model=stream_model,
             language_detection=True,
         )
 

@@ -1,0 +1,846 @@
+"""Real execution runtime for Development thread subagents."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from distr.core.turn_runtime.contracts import (
+    CancellationToken,
+    ModelRoute,
+    SteeringChannel,
+    TurnCancelled,
+    TurnRequest,
+    TurnScope,
+)
+from distr.core.workflow.dev_delegate_tools import _DISALLOWED_DELEGATION_TARGETS
+
+logger = logging.getLogger(__name__)
+
+MAX_SUBAGENT_DEPTH = 2
+MAX_CONCURRENT_SUBAGENTS = 3
+DEFAULT_SUBAGENT_MAX_ITERATIONS = 15
+ACTIVE_SUBAGENT_STATUSES = frozenset({"queued", "running", "waiting"})
+ALLOWED_SUBAGENT_STATUSES = frozenset({"queued", "running", "waiting", "completed", "stopped", "failed"})
+
+
+class SubagentCapacityError(ValueError):
+    """Raised when a Development thread already has the maximum concurrent subagents."""
+
+
+@dataclass
+class _ActiveSubagent:
+    chat_id: int
+    subagent_id: str
+    token: CancellationToken
+    steering: SteeringChannel
+    done_event: threading.Event = field(default_factory=threading.Event)
+    read_only: bool = False
+    worktree_path: str | None = None
+    project_folder: str = ""
+    runtime: Any = None
+
+
+_active_lock = threading.Lock()
+_active_runs: dict[str, _ActiveSubagent] = {}
+
+
+def _utc_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _worktrees_root() -> Path:
+    explicit = os.environ.get("DECISIONS_WORKTREES_DIR", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path.home() / ".decisions" / "worktrees"
+
+
+def _subagent_key(chat_id: int, subagent_id: str) -> str:
+    return f"{int(chat_id)}:{str(subagent_id).strip()}"
+
+
+def _parse_params(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    try:
+        parsed = json.loads(raw or "{}")
+        return parsed if isinstance(parsed, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def list_subagents(chat_id: int) -> list[dict[str, Any]]:
+    from distr.core.db import Chat, get_session
+
+    with get_session() as db:
+        chat = db.get(Chat, int(chat_id))
+        if not chat:
+            raise LookupError("Thread not found.")
+        dev = _parse_params(chat.params).get("development")
+        subs = dev.get("subagents") if isinstance(dev, dict) else None
+        return [dict(item) for item in subs] if isinstance(subs, list) else []
+
+
+def get_subagent(chat_id: int, subagent_id: str) -> dict[str, Any]:
+    target_id = str(subagent_id or "").strip()
+    for item in list_subagents(chat_id):
+        if str(item.get("id") or "") == target_id:
+            return item
+    raise LookupError("Subagent not found.")
+
+
+def _mutate_subagents(chat_id: int, mutator: Callable[[list[dict[str, Any]]], Any]) -> tuple[Any, list[dict[str, Any]]]:
+    from distr.core.db import Chat, get_session
+
+    with get_session() as db:
+        if db.get_bind().dialect.name == "sqlite":
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        chat = db.get(Chat, int(chat_id))
+        if not chat:
+            raise LookupError("Thread not found.")
+        params = _parse_params(chat.params)
+        dev = params.get("development")
+        if not isinstance(dev, dict):
+            dev = {}
+        subs = dev.get("subagents")
+        subs = [dict(item) for item in subs] if isinstance(subs, list) else []
+        result = mutator(subs)
+        dev["subagents"] = subs
+        params["development"] = dev
+        chat.params = json.dumps(params, ensure_ascii=False, default=str)
+        db.commit()
+        return result, [dict(item) for item in subs]
+
+
+def _save_subagent(chat_id: int, record: dict[str, Any]) -> list[dict[str, Any]]:
+    def _insert(subs: list[dict[str, Any]]) -> dict[str, Any]:
+        subs.insert(0, dict(record))
+        return record
+
+    _, subs = _mutate_subagents(chat_id, _insert)
+    return subs
+
+
+def _update_subagent_record(chat_id: int, subagent_id: str, **fields: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    target_id = str(subagent_id or "").strip()
+
+    def _apply(subs: list[dict[str, Any]]) -> dict[str, Any]:
+        for item in subs:
+            if str(item.get("id") or "") == target_id:
+                for key, value in fields.items():
+                    if value is not None:
+                        item[key] = value
+                item["updated_at"] = _utc_iso()
+                return dict(item)
+        raise LookupError("Subagent not found.")
+
+    return _mutate_subagents(chat_id, _apply)
+
+
+def _publish_subagent_event(chat_id: int, event_kind: str, subagent: dict[str, Any]) -> None:
+    payload = {
+        "event": "development_subagent_updated",
+        "chat_id": int(chat_id),
+        "kind": str(event_kind or "updated"),
+        "subagent": dict(subagent),
+    }
+    try:
+        from distr.gui.web.routes.chat import publish_chat_event_threadsafe
+
+        publish_chat_event_threadsafe(payload)
+    except Exception:
+        logger.debug("Subagent chat websocket publish skipped", exc_info=True)
+    try:
+        from distr.core.events import ORCHESTRATION_EVENT, get_event_bus
+
+        get_event_bus().publish(ORCHESTRATION_EVENT, payload)
+    except Exception:
+        logger.debug("Subagent orchestration bus publish skipped", exc_info=True)
+
+
+def _resolve_subagent_route(
+    project: Any,
+    board: Any,
+    task: str,
+    *,
+    complexity: str = "auto",
+    backend: str = "",
+    model_name: str = "",
+) -> dict[str, str]:
+    from distr.core.kanban.ticket_policy import resolve_ticket_cli_route
+    from distr.core.project_cli_backends import normalize_backend_id
+    from distr.core.workflow.execution_mode import assess_development_request
+
+    clean_complexity = str(complexity or "auto").strip().lower()
+    if clean_complexity not in {"low", "medium", "high"}:
+        try:
+            assessed = assess_development_request(task or "")
+            clean_complexity = str(assessed.get("complexity") or "medium").strip().lower()
+        except Exception:
+            clean_complexity = "medium"
+        if clean_complexity not in {"low", "medium", "high"}:
+            clean_complexity = "medium"
+
+    resolved = resolve_ticket_cli_route(project, clean_complexity, board=board)
+    resolved_backend = normalize_backend_id(str(backend or resolved.get("backend") or "pi"))
+    resolved_provider = str(resolved.get("model_provider") or "").strip().lower()
+    resolved_model = str(model_name or resolved.get("model") or "auto").strip() or "auto"
+    if backend:
+        if resolved_backend == "codex":
+            resolved_provider = "openai"
+        elif resolved_backend == "claude_code":
+            resolved_provider = "anthropic"
+        elif resolved_backend == "cursor":
+            resolved_provider = "cursor"
+    if not resolved_provider:
+        if resolved_backend == "codex":
+            resolved_provider = "openai"
+        elif resolved_backend == "claude_code":
+            resolved_provider = "anthropic"
+        elif resolved_backend == "pi" and "/" in resolved_model:
+            resolved_provider = "openrouter"
+    return {
+        "complexity": clean_complexity,
+        "backend": resolved_backend,
+        "provider": resolved_provider,
+        "model_name": resolved_model,
+    }
+
+
+def _git_clean_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for name in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ):
+        env.pop(name, None)
+    return env
+
+
+def _is_git_repo(folder: str) -> bool:
+    if not folder or not Path(folder).is_dir():
+        return False
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(folder), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env=_git_clean_env(),
+            check=False,
+        )
+        return res.returncode == 0 and res.stdout.strip().lower() == "true"
+    except Exception:
+        return False
+
+
+def _maybe_create_worktree(
+    project_folder: str,
+    chat_id: int,
+    subagent_id: str,
+    *,
+    requested_mode: str,
+    read_only: bool,
+) -> tuple[str, str | None]:
+    mode = str(requested_mode or "auto").strip().lower()
+    if read_only or mode == "inherit" or not _is_git_repo(project_folder):
+        return "inherit", None
+
+    if mode == "auto":
+        with _active_lock:
+            concurrent_writers = sum(
+                1
+                for entry in _active_runs.values()
+                if entry.chat_id == int(chat_id) and not entry.done_event.is_set() and not entry.read_only
+            )
+        if concurrent_writers == 0:
+            return "inherit", None
+    elif mode != "worktree":
+        return "inherit", None
+
+    wt_path = _worktrees_root() / str(int(chat_id)) / str(subagent_id)
+    try:
+        wt_path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["git", "-C", str(project_folder), "worktree", "add", "--detach", str(wt_path), "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=_git_clean_env(),
+            check=True,
+        )
+        return "worktree", str(wt_path)
+    except Exception:
+        logger.debug("Could not create detached worktree for subagent %s; falling back to inherit", subagent_id, exc_info=True)
+        return "inherit", None
+
+
+def _cleanup_worktree(project_folder: str, worktree_path: str | None) -> str:
+    if not worktree_path:
+        return ""
+    wt = Path(worktree_path)
+    diff_parts: list[str] = []
+    if wt.is_dir():
+        try:
+            env = _git_clean_env()
+            st = subprocess.run(
+                ["git", "-C", str(wt), "status", "--short"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                env=env,
+                check=False,
+            )
+            if st.returncode == 0 and st.stdout.strip():
+                diff_parts.append(st.stdout.strip())
+            df = subprocess.run(
+                ["git", "-C", str(wt), "diff", "--stat"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                env=env,
+                check=False,
+            )
+            if df.returncode == 0 and df.stdout.strip():
+                diff_parts.append(df.stdout.strip())
+        except Exception:
+            logger.debug("Failed to collect worktree diff summary for %s", worktree_path, exc_info=True)
+    if project_folder and Path(project_folder).is_dir():
+        try:
+            subprocess.run(
+                ["git", "-C", str(project_folder), "worktree", "remove", "--force", str(wt)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                env=_git_clean_env(),
+                check=False,
+            )
+        except Exception:
+            logger.debug("git worktree remove failed for %s", worktree_path, exc_info=True)
+    if wt.exists():
+        shutil.rmtree(wt, ignore_errors=True)
+    return "\n".join(diff_parts)[:2000]
+
+
+def _build_subagent_system_prompt(role: str, read_only: bool, working_dir: str) -> str:
+    access = "read-only" if read_only else "read-write"
+    return (
+        f"You are a scoped Development subagent assigned the role: {role}.\n"
+        f"Working directory: {working_dir or 'project workspace'} ({access}).\n"
+        "Complete only the assigned subtask. Verify relevant files or checks before reporting, "
+        "and return a concise, factual summary of findings or changes."
+    )
+
+
+def _execute_real_subagent(
+    *,
+    chat_id: int,
+    project: Any,
+    board_id: int | None,
+    subagent_id: str,
+    role: str,
+    task: str,
+    route: dict[str, str],
+    read_only: bool,
+    working_dir: str,
+    depth: int,
+    active: _ActiveSubagent,
+) -> dict[str, Any]:
+    from distr.core.settings import load_settings_from_db
+    from distr.core.turn_runtime.model_registry import create_native_model_adapter, supports_native_provider
+    from distr.core.turn_runtime.native import NativeTurnRuntime
+    from distr.core.turn_runtime.project_tools import ProjectToolExecutor
+
+    provider = str(route.get("provider") or "").strip().lower()
+    model_name = str(route.get("model_name") or "").strip()
+    backend = str(route.get("backend") or "pi").strip().lower()
+
+    if supports_native_provider(provider) and model_name and model_name != "auto" and working_dir and Path(working_dir).is_dir():
+        tools = ProjectToolExecutor(
+            working_dir,
+            read_only=read_only,
+            chat_id=chat_id,
+            subagent_depth=depth + 1,
+        )
+        runtime = NativeTurnRuntime(
+            max_iterations=DEFAULT_SUBAGENT_MAX_ITERATIONS,
+            model=create_native_model_adapter(
+                provider=provider,
+                model=model_name,
+                settings=load_settings_from_db(),
+            ),
+            tools=tools,
+        )
+        active.runtime = runtime
+        sys_prompt = _build_subagent_system_prompt(role, read_only, working_dir)
+        request = TurnRequest(
+            instruction=task,
+            project=project,
+            route=ModelRoute(
+                provider=provider,
+                model=model_name,
+                backend_id=backend,
+                adapter_options={"model_provider": provider},
+            ),
+            scope=TurnScope(
+                chat_id=int(chat_id),
+                project_id=int(getattr(project, "id", 0) or 0),
+                board_id=board_id,
+                project_folder=working_dir,
+            ),
+            autonomy_level="plan" if read_only else "full",
+            complexity=route.get("complexity") or "medium",
+            context_messages=(
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": task},
+            ),
+            metadata={"source": "subagent", "subagent_id": subagent_id, "subagent_depth": depth + 1},
+        )
+        result = asyncio.run(
+            runtime.execute(request, cancellation=active.token, steering=active.steering)
+        )
+        output = str(result.output or result.summary or "")
+        return {
+            "ok": bool(result.success),
+            "summary": str(result.summary or output[:1500]),
+            "output": output[:8000],
+            "error": str(result.error or ""),
+        }
+
+    project_id = int(getattr(project, "id", 0) or 0)
+    if not project_id:
+        raise ValueError("A linked project with a valid folder is required to execute this subagent.")
+
+    from distr.core.project_cli_backends.registry.runner import run_project_task
+
+    prev_depth = os.environ.get("DECISIONS_DELEGATION_DEPTH")
+    os.environ["DECISIONS_DELEGATION_DEPTH"] = str(depth + 1)
+    try:
+        res = asyncio.run(
+            run_project_task(
+                project_id=project_id,
+                instruction=f"[Subagent Role: {role}]\n\n{task}",
+                origin="delegated_subtask",
+                backend_id_override=backend,
+                model_override=None if model_name == "auto" else model_name,
+                adapter_options={
+                    "read_only_expected": bool(read_only),
+                    "delegation_depth": depth + 1,
+                    "working_dir_override": working_dir or None,
+                },
+            )
+        )
+    finally:
+        if prev_depth is None:
+            os.environ.pop("DECISIONS_DELEGATION_DEPTH", None)
+        else:
+            os.environ["DECISIONS_DELEGATION_DEPTH"] = prev_depth
+
+    ok = bool(getattr(res, "success", False))
+    output = str(getattr(res, "output", "") or getattr(res, "error", "") or "")
+    return {
+        "ok": ok,
+        "summary": output[:1500] or ("done" if ok else "failed"),
+        "output": output[:8000],
+        "error": "" if ok else (str(getattr(res, "error", "") or output)[:1000]),
+    }
+
+
+def _run_subagent_worker(
+    *,
+    chat_id: int,
+    subagent_id: str,
+    project: Any,
+    board_id: int | None,
+    role: str,
+    task: str,
+    route: dict[str, str],
+    read_only: bool,
+    working_dir: str,
+    project_folder: str,
+    worktree_path: str | None,
+    depth: int,
+    active: _ActiveSubagent,
+    executor: Callable[..., dict[str, Any]] | None,
+) -> None:
+    key = _subagent_key(chat_id, subagent_id)
+    diff_summary = ""
+    try:
+        if active.token.cancelled:
+            raise TurnCancelled("Subagent stopped before starting.")
+        running_item, _ = _update_subagent_record(chat_id, subagent_id, status="running")
+        _publish_subagent_event(chat_id, "running", running_item)
+
+        if executor is not None:
+            result = executor(
+                chat_id=chat_id,
+                subagent_id=subagent_id,
+                role=role,
+                task=task,
+                route=route,
+                read_only=read_only,
+                working_dir=working_dir,
+                depth=depth,
+                cancellation=active.token,
+                steering=active.steering,
+            )
+        else:
+            result = _execute_real_subagent(
+                chat_id=chat_id,
+                project=project,
+                board_id=board_id,
+                subagent_id=subagent_id,
+                role=role,
+                task=task,
+                route=route,
+                read_only=read_only,
+                working_dir=working_dir,
+                depth=depth,
+                active=active,
+            )
+
+        diff_summary = _cleanup_worktree(project_folder, worktree_path)
+        if active.token.cancelled:
+            status = "stopped"
+        else:
+            status = "completed" if bool((result or {}).get("ok", True)) else "failed"
+        summary = str((result or {}).get("summary") or (result or {}).get("output") or status)[:1500]
+        output = str((result or {}).get("output") or summary)[:8000]
+        error = str((result or {}).get("error") or "")[:1500]
+        final_item, _ = _update_subagent_record(
+            chat_id,
+            subagent_id,
+            status=status,
+            summary=summary,
+            output=output,
+            diff_summary=diff_summary,
+            error=error,
+        )
+        _publish_subagent_event(chat_id, status, final_item)
+    except TurnCancelled:
+        diff_summary = _cleanup_worktree(project_folder, worktree_path)
+        try:
+            stopped_item, _ = _update_subagent_record(
+                chat_id,
+                subagent_id,
+                status="stopped",
+                diff_summary=diff_summary,
+                summary="Stopped by operator.",
+            )
+            _publish_subagent_event(chat_id, "stopped", stopped_item)
+        except Exception:
+            logger.debug("Could not persist stopped subagent %s", subagent_id, exc_info=True)
+    except Exception as exc:
+        diff_summary = _cleanup_worktree(project_folder, worktree_path)
+        logger.warning("Subagent %s failed: %s", subagent_id, exc, exc_info=True)
+        try:
+            failed_item, _ = _update_subagent_record(
+                chat_id,
+                subagent_id,
+                status="failed",
+                diff_summary=diff_summary,
+                error=str(exc)[:1500],
+                summary=f"Failed: {str(exc)[:300]}",
+            )
+            _publish_subagent_event(chat_id, "failed", failed_item)
+        except Exception:
+            logger.debug("Could not persist failed subagent %s", subagent_id, exc_info=True)
+    finally:
+        active.done_event.set()
+        with _active_lock:
+            _active_runs.pop(key, None)
+
+
+def spawn_subagent(
+    chat_id: int,
+    *,
+    role: str,
+    task: str = "",
+    complexity: str = "auto",
+    read_only: bool = False,
+    workspace_mode: str = "auto",
+    backend: str = "",
+    model_name: str = "",
+    depth: int = 0,
+    _executor: Callable[..., dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    clean_role = str(role or "").strip()[:120]
+    if not clean_role:
+        raise ValueError("role is required")
+    clean_task = str(task or "").strip()[:4000] or clean_role
+    if int(depth) >= MAX_SUBAGENT_DEPTH:
+        raise ValueError(f"Subagent depth limit ({MAX_SUBAGENT_DEPTH}) reached; refusing nested delegation.")
+    requested_backend = str(backend or "").strip().lower().replace("-", "_")
+    if requested_backend in _DISALLOWED_DELEGATION_TARGETS:
+        raise ValueError(
+            "Cross-harness delegation into Antigravity is disabled to comply with Google Antigravity ToS."
+        )
+
+    from distr.core.db import Chat, get_session
+    from distr.core.db.projects import Project
+    from distr.core.workflow.development_threads import development_board, development_thread_metadata
+
+    with get_session() as db:
+        chat = db.get(Chat, int(chat_id))
+        if not chat:
+            raise LookupError("Thread not found.")
+        meta = development_thread_metadata(chat)
+        dev_raw = _parse_params(chat.params).get("development")
+        existing_subs = dev_raw.get("subagents") if isinstance(dev_raw, dict) else []
+        existing_subs = list(existing_subs) if isinstance(existing_subs, list) else []
+        with _active_lock:
+            active_mem = sum(
+                1 for entry in _active_runs.values() if entry.chat_id == int(chat_id) and not entry.done_event.is_set()
+            )
+        if active_mem >= MAX_CONCURRENT_SUBAGENTS:
+            raise SubagentCapacityError(
+                f"Maximum concurrent subagents ({MAX_CONCURRENT_SUBAGENTS}) reached for this thread."
+            )
+        project = db.get(Project, int(chat.project_id)) if chat.project_id is not None else None
+        board = development_board(db, ticket_id=meta.get("ticket_id"), board_key=meta.get("board_key"))
+        board_id = int(board.id) if board is not None else None
+        project_folder = str(getattr(project, "folder_location", "") or "").strip()
+        if project is not None:
+            db.expunge(project)
+
+    route = _resolve_subagent_route(
+        project,
+        board,
+        clean_task,
+        complexity=complexity,
+        backend=requested_backend,
+        model_name=str(model_name or "").strip()[:120],
+    )
+    if route["backend"] in _DISALLOWED_DELEGATION_TARGETS:
+        raise ValueError("Cross-harness delegation into Antigravity is disabled.")
+
+    sub_id = uuid.uuid4().hex[:10]
+    effective_mode, worktree_path = _maybe_create_worktree(
+        project_folder,
+        int(chat_id),
+        sub_id,
+        requested_mode=workspace_mode,
+        read_only=bool(read_only),
+    )
+    working_dir = worktree_path or project_folder
+    now = _utc_iso()
+    record = {
+        "id": sub_id,
+        "role": clean_role,
+        "task": clean_task,
+        "read_only": bool(read_only),
+        "complexity": route["complexity"],
+        "backend": route["backend"],
+        "provider": route["provider"],
+        "model_name": route["model_name"],
+        "workspace_mode": effective_mode,
+        "worktree_path": worktree_path or "",
+        "depth": int(depth),
+        "status": "queued",
+        "summary": "",
+        "output": "",
+        "diff_summary": "",
+        "error": "",
+        "created_at": now,
+        "updated_at": now,
+    }
+    subs = _save_subagent(int(chat_id), record)
+    _publish_subagent_event(int(chat_id), "queued", record)
+
+    active = _ActiveSubagent(
+        chat_id=int(chat_id),
+        subagent_id=sub_id,
+        token=CancellationToken(),
+        steering=SteeringChannel(),
+        read_only=bool(read_only),
+        worktree_path=worktree_path,
+        project_folder=project_folder,
+    )
+    with _active_lock:
+        _active_runs[_subagent_key(int(chat_id), sub_id)] = active
+
+    worker = threading.Thread(
+        target=_run_subagent_worker,
+        kwargs={
+            "chat_id": int(chat_id),
+            "subagent_id": sub_id,
+            "project": project,
+            "board_id": board_id,
+            "role": clean_role,
+            "task": clean_task,
+            "route": route,
+            "read_only": bool(read_only),
+            "working_dir": working_dir,
+            "project_folder": project_folder,
+            "worktree_path": worktree_path,
+            "depth": int(depth),
+            "active": active,
+            "executor": _executor,
+        },
+        name=f"dev-subagent-{chat_id}-{sub_id}",
+        daemon=True,
+    )
+    worker.start()
+    return record, subs
+
+
+def wait_subagents(
+    chat_id: int,
+    subagent_ids: list[str] | None = None,
+    *,
+    timeout_seconds: float = 180.0,
+) -> list[dict[str, Any]]:
+    wanted = [str(item).strip() for item in (subagent_ids or []) if str(item).strip()]
+    with _active_lock:
+        if wanted:
+            entries = [
+                _active_runs.get(_subagent_key(int(chat_id), sid))
+                for sid in wanted
+            ]
+            active_entries = [entry for entry in entries if entry is not None]
+        else:
+            active_entries = [
+                entry for entry in _active_runs.values() if entry.chat_id == int(chat_id)
+            ]
+
+    deadline = time.monotonic() + max(0.1, float(timeout_seconds))
+    for entry in active_entries:
+        remaining = max(0.0, deadline - time.monotonic())
+        entry.done_event.wait(timeout=remaining)
+
+    items = list_subagents(int(chat_id))
+    if not wanted:
+        return items
+    wanted_set = set(wanted)
+    return [item for item in items if str(item.get("id") or "") in wanted_set]
+
+
+def spawn_subagents_parallel(
+    chat_id: int,
+    tasks: list[dict[str, Any]],
+    *,
+    depth: int = 0,
+    wait: bool = False,
+    timeout_seconds: float = 180.0,
+    _executor: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    clean_tasks = [item for item in (tasks or []) if isinstance(item, dict)]
+    if not clean_tasks:
+        raise ValueError("At least one task is required.")
+    if len(clean_tasks) > MAX_CONCURRENT_SUBAGENTS:
+        raise SubagentCapacityError(
+            f"Cannot spawn {len(clean_tasks)} subagents at once; maximum is {MAX_CONCURRENT_SUBAGENTS}."
+        )
+    created: list[dict[str, Any]] = []
+    for item in clean_tasks:
+        sub, _ = spawn_subagent(
+            chat_id,
+            role=str(item.get("role") or ""),
+            task=str(item.get("task") or ""),
+            complexity=str(item.get("complexity") or "auto"),
+            read_only=bool(item.get("read_only", False)),
+            workspace_mode=str(item.get("workspace_mode") or "auto"),
+            backend=str(item.get("backend") or ""),
+            model_name=str(item.get("model") or item.get("model_name") or ""),
+            depth=depth,
+            _executor=_executor,
+        )
+        created.append(sub)
+    spawned_ids = [item["id"] for item in created]
+    results = wait_subagents(chat_id, spawned_ids, timeout_seconds=timeout_seconds) if wait else created
+    return {"subagents": results, "spawned_ids": spawned_ids, "waited": bool(wait)}
+
+
+def message_subagent(chat_id: int, subagent_id: str, guidance: str) -> dict[str, Any]:
+    clean_guidance = str(guidance or "").strip()
+    if not clean_guidance:
+        raise ValueError("guidance is required")
+    record = get_subagent(int(chat_id), subagent_id)
+    with _active_lock:
+        active = _active_runs.get(_subagent_key(int(chat_id), subagent_id))
+    if active is None or active.done_event.is_set():
+        return {"accepted": False, "reason": "subagent_not_running", "subagent": record}
+    active.steering.put(clean_guidance)
+    return {"accepted": True, "subagent": record}
+
+
+def stop_subagent(chat_id: int, subagent_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    with _active_lock:
+        active = _active_runs.get(_subagent_key(int(chat_id), subagent_id))
+    if active is not None:
+        active.token.cancel()
+        if active.runtime is not None and callable(getattr(active.runtime, "cancel_active", None)):
+            try:
+                active.runtime.cancel_active()
+            except Exception:
+                pass
+    updated, subs = _update_subagent_record(
+        int(chat_id),
+        subagent_id,
+        status="stopped",
+        summary="Stopped by operator.",
+    )
+    _publish_subagent_event(int(chat_id), "stopped", updated)
+    return updated, subs
+
+
+def update_subagent_metadata(
+    chat_id: int,
+    subagent_id: str,
+    *,
+    status: str | None = None,
+    summary: str | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    fields: dict[str, Any] = {}
+    if status is not None:
+        clean_status = str(status).strip().lower()
+        if clean_status == "stopped":
+            return stop_subagent(chat_id, subagent_id)
+        if clean_status in ALLOWED_SUBAGENT_STATUSES:
+            fields["status"] = clean_status
+    if summary is not None:
+        fields["summary"] = str(summary).strip()[:2000]
+    updated, subs = _update_subagent_record(int(chat_id), subagent_id, **fields)
+    _publish_subagent_event(int(chat_id), updated.get("status") or "updated", updated)
+    return updated, subs
+
+
+def delete_subagent(chat_id: int, subagent_id: str) -> list[dict[str, Any]]:
+    target_id = str(subagent_id or "").strip()
+    with _active_lock:
+        active = _active_runs.get(_subagent_key(int(chat_id), target_id))
+    if active is not None:
+        active.token.cancel()
+        if active.runtime is not None and callable(getattr(active.runtime, "cancel_active", None)):
+            try:
+                active.runtime.cancel_active()
+            except Exception:
+                pass
+        _cleanup_worktree(active.project_folder, active.worktree_path)
+
+    def _remove(subs: list[dict[str, Any]]) -> str:
+        before = len(subs)
+        subs[:] = [item for item in subs if str(item.get("id") or "") != target_id]
+        if len(subs) == before:
+            raise LookupError("Subagent not found.")
+        return target_id
+
+    _, subs = _mutate_subagents(int(chat_id), _remove)
+    _publish_subagent_event(int(chat_id), "deleted", {"id": target_id})
+    return subs

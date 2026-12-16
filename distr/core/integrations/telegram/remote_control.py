@@ -389,26 +389,159 @@ class TelegramRemoteControlMixin(
                 server = WebRTCScreenServer(
                     self._apply_webrtc_input,
                     cursor_path=os.path.join(IMAGES_DIR, "cursor.png"),
+                    on_pointer_frame=self._on_webrtc_pointer_frame,
                 )
                 self._webrtc_server = server
             return server
+
+    def _screen_containing_point(self, screens: list, x: int, y: int) -> Optional[dict]:
+        for s in screens or ():
+            geo = s.get("geometry") or {}
+            w = geo.get("width") or 0
+            h = geo.get("height") or 0
+            gx = geo.get("x") or 0
+            gy = geo.get("y") or 0
+            if gx <= x < gx + w and gy <= y < gy + h:
+                return s
+        return None
+
+    def _switch_screen_from_desktop(self, target: dict) -> None:
+        try:
+            target_num = int(target.get("screen_number") or 1)
+            server = self._webrtc_screen_server()
+            server.switch_screen(target["geometry"])
+            self._active_remote_screen = {"screen_number": target_num, "all_screens": False}
+            self._send_websocket_message({
+                "type": "remote_screen_state",
+                "screen_number": target_num,
+                "all_screens": False,
+                "source": "desktop",
+            })
+        except Exception as exc:
+            logger.debug("Desktop screen-follow switch failed: %s", exc)
+        finally:
+            self._desktop_switch_inflight = False
+
+    def _on_webrtc_pointer_frame(self, pointer: Optional[dict]) -> None:
+        if not isinstance(pointer, dict):
+            return
+        px, py = pointer.get("x"), pointer.get("y")
+        if not isinstance(px, (int, float)) or not isinstance(py, (int, float)):
+            return
+        now = time.monotonic()
+        screens = self._get_screens_list() or []
+        hit = self._screen_containing_point(screens, int(px), int(py))
+        cur_screen_num = hit.get("screen_number") if hit else None
+
+        last_remote = float(getattr(self, "_last_remote_input_ts", 0.0) or 0.0)
+        if now - last_remote > 0.12:
+            last_pos = getattr(self, "_last_pointer_emit_pos", None)
+            last_ts = float(getattr(self, "_last_pointer_emit_ts", 0.0) or 0.0)
+            if pointer != last_pos and now - last_ts >= 0.05:
+                self._last_pointer_emit_pos = dict(pointer)
+                self._last_pointer_emit_ts = now
+                self._send_websocket_message({
+                    "type": "remote_pointer_sync",
+                    "pointer": {"x": pointer["x"], "y": pointer["y"]},
+                    "screen_number": cur_screen_num,
+                })
+
+        active = getattr(self, "_active_remote_screen", None) or {"screen_number": 1, "all_screens": False}
+        if active.get("all_screens") or len(screens) <= 1 or now - last_remote <= 0.5:
+            self._desktop_screen_candidate = (None, 0.0)
+            return
+        if hit is not None and cur_screen_num != active.get("screen_number"):
+            cand_num, cand_since = getattr(self, "_desktop_screen_candidate", (None, 0.0))
+            if cand_num != cur_screen_num:
+                self._desktop_screen_candidate = (cur_screen_num, now)
+            elif now - cand_since >= 0.25 and not getattr(self, "_desktop_switch_inflight", False):
+                self._desktop_screen_candidate = (None, 0.0)
+                self._desktop_switch_inflight = True
+                threading.Thread(
+                    target=self._switch_screen_from_desktop,
+                    args=(hit,),
+                    name="webrtc-desktop-screen-switch",
+                    daemon=True,
+                ).start()
+        else:
+            self._desktop_screen_candidate = (None, 0.0)
+
+    @staticmethod
+    def _normalize_mouse_button(button: object) -> str:
+        """Strictly normalize mouse button names to left, right, or middle."""
+        raw = str(button or "").strip().lower()
+        return raw if raw in ("left", "right", "middle") else "left"
+
+    @staticmethod
+    def _mac_quartz_event_source(quartz_mod):
+        """Return a private Quartz event source so synthetic flags stay isolated from HID state."""
+        create = getattr(quartz_mod, "CGEventSourceCreate", None)
+        private_state = getattr(quartz_mod, "kCGEventSourceStatePrivate", None)
+        if create is not None and private_state is not None:
+            try:
+                return create(private_state)
+            except Exception:
+                return None
+        return None
+
+    @staticmethod
+    def _mac_quartz_button_spec(quartz_mod, button: str):
+        kinds = {
+            "left": (quartz_mod.kCGMouseButtonLeft, quartz_mod.kCGEventLeftMouseDown, quartz_mod.kCGEventLeftMouseUp, quartz_mod.kCGEventLeftMouseDragged),
+            "right": (quartz_mod.kCGMouseButtonRight, quartz_mod.kCGEventRightMouseDown, quartz_mod.kCGEventRightMouseUp, quartz_mod.kCGEventRightMouseDragged),
+            "middle": (quartz_mod.kCGMouseButtonCenter, quartz_mod.kCGEventOtherMouseDown, quartz_mod.kCGEventOtherMouseUp, quartz_mod.kCGEventOtherMouseDragged),
+        }
+        return kinds.get(button, kinds["left"])
+
+    def _mac_quartz_mouse_click(self, button: str, x=None, y=None, clicks: int = 1) -> bool:
+        """Post explicit down/up Quartz mouse clicks with zero inherited modifier flags."""
+        try:
+            import Quartz
+
+            btn = self._normalize_mouse_button(button)
+            source = self._mac_quartz_event_source(Quartz)
+            cg_button, down, up, _ = self._mac_quartz_button_spec(Quartz, btn)
+            if x is None or y is None:
+                loc = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+                pt = (loc.x, loc.y)
+            else:
+                pt = (x, y)
+            for i in range(max(1, int(clicks))):
+                for kind in (down, up):
+                    event = Quartz.CGEventCreateMouseEvent(source, kind, pt, cg_button)
+                    Quartz.CGEventSetFlags(event, 0)
+                    Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, i + 1)
+                    Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+            return True
+        except Exception as exc:
+            logger.debug("Quartz mouse click failed for button=%s: %s", button, exc)
+            return False
 
     def _apply_webrtc_input(self, msg: dict) -> None:
         """Pointer input from the WebRTC data channel (already validated)."""
         if not pyautogui:
             return
+        self._last_remote_input_ts = time.monotonic()
         with self._remote_control_lock:
             if msg["command"] == "scroll":
                 self._webrtc_scroll(msg.get("dx", 0), msg.get("dy", 0))
                 return
+            button = self._normalize_mouse_button(msg.get("button"))
             held = getattr(self, "_webrtc_button_held", None)
+            if msg["command"] == "mouse_down" and held:
+                # Release any prior held button (e.g. lost right-click mouse_up) before pressing a new button.
+                if platform.system() == "Darwin":
+                    self._webrtc_mac_mouse("up", held)
+                else:
+                    pyautogui.mouseUp(button=held)
+                self._webrtc_button_held = None
+                held = None
             if "x" in msg and "y" in msg:
                 if held and platform.system() == "Darwin":
                     # macOS only treats a held move as a drag when it is a "dragged" event.
                     self._webrtc_mac_mouse("drag", held, msg["x"], msg["y"], msg.get("screen_number", 1))
                 else:
                     self._move_mouse_to(msg["x"], msg["y"], msg.get("screen_number", 1), instant=True)
-            button = msg.get("button") or "left"
             if msg["command"] == "mouse_down":
                 if platform.system() == "Darwin":
                     self._webrtc_mac_mouse("down", button)
@@ -427,24 +560,27 @@ class TelegramRemoteControlMixin(
         count so a quick second tap is a real double-click."""
         import Quartz
 
-        kinds = {
-            "left": (Quartz.kCGMouseButtonLeft, Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGEventLeftMouseDragged),
-            "right": (Quartz.kCGMouseButtonRight, Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGEventRightMouseDragged),
-            "middle": (Quartz.kCGMouseButtonCenter, Quartz.kCGEventOtherMouseDown, Quartz.kCGEventOtherMouseUp, Quartz.kCGEventOtherMouseDragged),
-        }
-        cg_button, down, up, dragged = kinds.get(button, kinds["left"])
+        button = self._normalize_mouse_button(button)
+        source = self._mac_quartz_event_source(Quartz)
+        cg_button, down, up, dragged = self._mac_quartz_button_spec(Quartz, button)
         if action == "drag":
             x, y = self._clamp_to_screen(x, y, screen_number)
-            event = Quartz.CGEventCreateMouseEvent(None, dragged, (x, y), cg_button)
+            event = Quartz.CGEventCreateMouseEvent(source, dragged, (x, y), cg_button)
+            Quartz.CGEventSetFlags(event, 0)
         else:
-            loc = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
-            event = Quartz.CGEventCreateMouseEvent(None, down if action == "down" else up, (loc.x, loc.y), cg_button)
+            if x is not None and y is not None:
+                px, py = self._clamp_to_screen(x, y, screen_number)
+            else:
+                loc = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+                px, py = loc.x, loc.y
+            event = Quartz.CGEventCreateMouseEvent(source, down if action == "down" else up, (px, py), cg_button)
+            Quartz.CGEventSetFlags(event, 0)
             if action == "down":
                 now = time.monotonic()
                 last = getattr(self, "_webrtc_last_press", None)
-                near = last and last[1] == button and abs(last[2] - loc.x) <= 6 and abs(last[3] - loc.y) <= 6
+                near = last and last[1] == button and abs(last[2] - px) <= 6 and abs(last[3] - py) <= 6
                 count = last[4] + 1 if near and now - last[0] <= 0.5 else 1
-                self._webrtc_last_press = (now, button, loc.x, loc.y, count)
+                self._webrtc_last_press = (now, button, px, py, count)
             last = getattr(self, "_webrtc_last_press", None)
             Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, last[4] if last else 1)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
@@ -470,7 +606,7 @@ class TelegramRemoteControlMixin(
         return x, y
 
     def _dispatch_webrtc(self, data: dict) -> None:
-        """Answer a live-screen WebRTC offer, or close the session, off the input lock."""
+        """Answer a live-screen WebRTC offer, publish to SFU, or close the session, off the input lock."""
         command = data.get("command")
         request_id = data.get("request_id")
         command_data = data.get("data", {}) or {}
@@ -478,7 +614,7 @@ class TelegramRemoteControlMixin(
         response = {"type": "remote_control_response", "command": command, "request_id": request_id}
         try:
             server = self._webrtc_screen_server()
-            if command == "webrtc_close":
+            if command in ("webrtc_close", "webrtc_sfu_stop"):
                 response["data"] = {"success": True, "closed": server.close(session_id or None)}
             else:
                 try:
@@ -501,15 +637,6 @@ class TelegramRemoteControlMixin(
 
                     geometry = union_geometry(screens)
                     displays = [s.get("geometry") or {} for s in screens]
-                    response["data"] = server.answer(
-                        command_data.get("sdp"),
-                        command_data.get("type"),
-                        geometry,
-                        session_id,
-                        ice_servers=command_data.get("ice_servers"),
-                        displays=displays,
-                        **extra_kwargs,
-                    )
                 else:
                     screen = next(
                         (s for s in screens if s.get("screen_number") == screen_number),
@@ -517,14 +644,76 @@ class TelegramRemoteControlMixin(
                     )
                     if not screen or not (screen.get("geometry") or {}).get("width"):
                         raise RuntimeError(f"Screen {screen_number} not found")
-                    response["data"] = server.answer(
-                        command_data.get("sdp"),
-                        command_data.get("type"),
-                        screen["geometry"],
-                        session_id,
-                        ice_servers=command_data.get("ice_servers"),
-                        **extra_kwargs,
+                    geometry = screen["geometry"]
+                    displays = None
+
+                if command == "set_active_screen":
+                    self._last_remote_input_ts = time.monotonic()
+                    self._active_remote_screen = {
+                        "screen_number": 0 if all_screens else screen_number,
+                        "all_screens": bool(all_screens),
+                    }
+                    switched = server.switch_screen(
+                        geometry,
+                        displays=displays if all_screens else None,
+                        quality=command_data.get("quality"),
                     )
+                    if not all_screens:
+                        pt = switched.get("pointer")
+                        if not isinstance(pt, dict) or not (
+                            geometry["x"] <= pt.get("x", -1) < geometry["x"] + geometry["width"]
+                            and geometry["y"] <= pt.get("y", -1) < geometry["y"] + geometry["height"]
+                        ):
+                            cx = geometry["x"] + geometry["width"] // 2
+                            cy = geometry["y"] + geometry["height"] // 2
+                            self._move_mouse_to(cx, cy, screen_number, instant=True)
+                    response["data"] = {
+                        "success": True,
+                        "screen_number": 0 if all_screens else screen_number,
+                        "all_screens": bool(all_screens),
+                        **switched,
+                    }
+                elif command == "webrtc_sfu_start":
+                    self._active_remote_screen = {
+                        "screen_number": 0 if all_screens else screen_number,
+                        "all_screens": bool(all_screens),
+                    }
+                    headers = {}
+                    if command_data.get("sfu_token"):
+                        headers["X-Decisions-SFU-Token"] = str(command_data["sfu_token"])
+                    if all_screens:
+                        extra_kwargs["displays"] = displays
+                    response["data"] = {
+                        **server.publish_whip(
+                            command_data.get("whip_url"),
+                            headers,
+                            geometry,
+                            session_id,
+                            ice_servers=command_data.get("ice_servers"),
+                            **extra_kwargs,
+                        ),
+                        "screen_number": 0 if all_screens else screen_number,
+                        "all_screens": bool(all_screens),
+                    }
+                else:
+                    self._active_remote_screen = {
+                        "screen_number": 0 if all_screens else screen_number,
+                        "all_screens": bool(all_screens),
+                    }
+                    if all_screens:
+                        extra_kwargs["displays"] = displays
+                    response["data"] = {
+                        **server.answer(
+                            command_data.get("sdp"),
+                            command_data.get("type"),
+                            geometry,
+                            session_id,
+                            ice_servers=command_data.get("ice_servers"),
+                            **extra_kwargs,
+                        ),
+                        "screen_number": 0 if all_screens else screen_number,
+                        "all_screens": bool(all_screens),
+                    }
         except Exception as exc:
             reason = str(exc) or "Live screen setup timed out"
             logger.warning("WebRTC %s failed: %s", command, reason)

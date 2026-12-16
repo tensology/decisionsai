@@ -78,24 +78,13 @@ class SessionHotSwapMixin:
 
         Called from inside the failing service's generation task, so the swap
         and replay are scheduled on the agent loop instead of run inline. The
-        chat row is updated too, so the model shown is the model that runs.
+        chat row is updated only after the fallback turn succeeds so a broken
+        backup provider never gets persisted onto the chat.
         """
         import asyncio
         from distr.core.agent.constants import ENGINE_TO_PROVIDER
 
         provider_display = ENGINE_TO_PROVIDER.get(target.provider, target.provider)
-        if chat_id:
-            try:
-                from distr.core.db import Chat, get_session
-
-                with get_session() as db_sess:
-                    chat = db_sess.get(Chat, int(chat_id))
-                    if chat is not None:
-                        chat.provider = target.provider
-                        chat.model_name = target.model
-                        db_sess.commit()
-            except Exception:
-                self.logger.warning("Provider failover: could not persist chat model", exc_info=True)
         try:
             loop = asyncio.get_event_loop()
         except Exception:
@@ -106,14 +95,34 @@ class SessionHotSwapMixin:
                 self._hot_swap_llm_service(provider_display, target.model, chat_id)
                 service = self.llm_service
                 service._failover_tried = list(tried)
-                loop.create_task(
-                    service.process_chat_input(
-                        text,
-                        is_telegram=bool(is_telegram),
-                        skip_user_persist=True,
-                        requested_chat_id=chat_id,
-                    )
-                )
+                service._last_turn_failed = False
+
+                async def _run_replay():
+                    try:
+                        await service.process_chat_input(
+                            text,
+                            is_telegram=bool(is_telegram),
+                            skip_user_persist=True,
+                            requested_chat_id=chat_id,
+                        )
+                    except Exception:
+                        service._last_turn_failed = True
+                        self.logger.error("Provider failover: replay failed", exc_info=True)
+                        return
+                    if chat_id and self.llm_service is service and not getattr(service, "_last_turn_failed", False):
+                        try:
+                            from distr.core.db import Chat, get_session
+
+                            with get_session() as db_sess:
+                                chat = db_sess.get(Chat, int(chat_id))
+                                if chat is not None:
+                                    chat.provider = target.provider
+                                    chat.model_name = target.model
+                                    db_sess.commit()
+                        except Exception:
+                            self.logger.warning("Provider failover: could not persist chat model", exc_info=True)
+
+                loop.create_task(_run_replay())
                 self.logger.warning(
                     "Provider failover: chat %s now on %s/%s", chat_id, target.provider, target.model
                 )

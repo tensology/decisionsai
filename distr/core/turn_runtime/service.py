@@ -187,6 +187,8 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
             chat_id=request.scope.chat_id,
             untrusted_external=bool(request.metadata.get("untrusted_external_input")),
             pmc_preflight=deepcopy(pmc_preflight),
+            autonomy_level=request.autonomy_level,
+            subagent_depth=int(request.metadata.get("subagent_depth") or 0),
         )
         if tools.pmc_preflight is not None:
             # The executor updates its file hashes after edits. Keep the verified launch snapshot.

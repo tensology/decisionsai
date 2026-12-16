@@ -15,6 +15,14 @@ from typing import Any
 PROVIDER_RATES_USD_PER_1M: dict[str, dict[str, float]] = {
     "openai": {"input": 2.50, "output": 10.00},
     "anthropic": {"input": 3.00, "output": 15.00},
+    "claude_code": {"input": 3.00, "output": 15.00},
+    "gemini": {"input": 0.30, "output": 2.50},
+    "antigravity": {"input": 0.30, "output": 2.50},
+    "groq": {"input": 0.35, "output": 0.75},
+    "deepseek": {"input": 0.28, "output": 0.42},
+    "nvidia": {"input": 0.40, "output": 1.20},
+    "kilocode": {"input": 3.00, "output": 12.00},
+    "warp": {"input": 3.00, "output": 12.00},
     "cursor": {"input": 5.00, "output": 15.00},
     "codex": {"input": 5.00, "output": 15.00},
     "openrouter": {"input": 3.00, "output": 10.00},
@@ -77,6 +85,8 @@ def estimate_provider_cost_usd(
     tokens_in: int | None = None,
     tokens_out: int | None = None,
     tokens_total: int | None = None,
+    cache_read_tokens: int | None = None,
+    cache_write_tokens: int | None = None,
 ) -> float:
     """Estimate provider USD from token counts. Local providers return 0."""
     if is_local_provider(provider):
@@ -84,12 +94,21 @@ def estimate_provider_cost_usd(
     rates = rates_for(provider)
     tin = max(0, int(tokens_in or 0))
     tout = max(0, int(tokens_out or 0))
+    cread = max(0, int(cache_read_tokens or 0))
+    cwrite = max(0, int(cache_write_tokens or 0))
     if tin == 0 and tout == 0 and tokens_total:
         # Split unknown total 40/60 in/out when providers only report one number.
         total = max(0, int(tokens_total))
         tin = int(total * 0.4)
         tout = total - tin
-    cost = (tin / 1_000_000.0) * float(rates["input"]) + (tout / 1_000_000.0) * float(rates["output"])
+    in_rate = float(rates["input"])
+    out_rate = float(rates["output"])
+    cost = (
+        (tin / 1_000_000.0) * in_rate
+        + (tout / 1_000_000.0) * out_rate
+        + (cread / 1_000_000.0) * (in_rate * 0.1)
+        + (cwrite / 1_000_000.0) * (in_rate * 1.25)
+    )
     return round(max(0.0, cost), 8)
 
 

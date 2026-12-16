@@ -236,6 +236,12 @@ def fast_tool_matcher(transcription: str, tools: List[BaseTool], tools_dict: Dic
     ):
         logger.debug("Fast matcher: skipping developer-context question: '%s'", transcription[:80])
         return None
+
+    from distr.core.agent.services.llm.fast_action_detector import has_multiple_imperative_actions
+
+    if has_multiple_imperative_actions(transcription):
+        logger.debug("Fast matcher: skipping multi-action request: '%s'", transcription[:80])
+        return None
     
     # Pre-calculate word set for faster lookup
     transcription_words = set(re.findall(r'\w+', transcription_norm))

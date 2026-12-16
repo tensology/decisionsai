@@ -4,6 +4,7 @@ from __future__ import annotations
 
 __all__ = (
     "AssemblyAISTTService",
+    "OnnxLocalSTTService",
     "OpenAIWhisperSTTService",
     "VoskSTTService",
     "WhisperSTTService",
@@ -11,6 +12,10 @@ __all__ = (
 
 
 def __getattr__(name: str):
+    if name == "OnnxLocalSTTService":
+        from .onnx_local import OnnxLocalSTTService as _OnnxLocalSTTService
+
+        return _OnnxLocalSTTService
     if name == "WhisperSTTService":
         from .whisper import WhisperSTTService as _WhisperSTTService
 

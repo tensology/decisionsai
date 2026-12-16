@@ -4,9 +4,22 @@ import logging
 import os
 import platform
 import re
+import subprocess
 import threading
 import time
 from typing import Optional
+
+_MAC_KEYCODES = {
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+    "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
+    "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28,
+    "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "enter": 36,
+    "return": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43,
+    "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50,
+    "backspace": 51, "escape": 53, "esc": 53, "home": 115, "pageup": 116,
+    "delete": 117, "end": 119, "pagedown": 121, "left": 123, "right": 124,
+    "down": 125, "up": 126,
+}
 
 try:
     import pyautogui
@@ -98,6 +111,7 @@ class RemoteControlInputMixin:
                 x = max(screen_x, min(x, screen_x + screen_width - 1))
                 y = max(screen_y, min(y, screen_y + screen_height - 1))
 
+            button = self._normalize_mouse_button(button)
             logger.info(
                 f"set_mouse_position: Moving to absolute coordinates ({x}, {y}) on screen {screen_number}"
             )
@@ -107,12 +121,14 @@ class RemoteControlInputMixin:
             time.sleep(0.3)
 
             # Click
-            if button == "right":
+            if platform.system() == "Darwin" and self._mac_quartz_mouse_click(button, x=x, y=y):
+                pass
+            elif button == "right":
                 pyautogui.rightClick(x, y)
             elif button == "middle":
                 pyautogui.middleClick(x, y)
             else:
-                pyautogui.click(x, y)
+                pyautogui.click(x, y, button="left")
 
             # Screenshot if requested
             if take_screenshot:
@@ -209,7 +225,10 @@ class RemoteControlInputMixin:
             time.sleep(0.3)
 
             # Double click
-            pyautogui.doubleClick(x, y)
+            if platform.system() == "Darwin" and self._mac_quartz_mouse_click("left", x=x, y=y, clicks=2):
+                pass
+            else:
+                pyautogui.doubleClick(x, y)
 
             # Screenshot if requested
             if take_screenshot:
@@ -253,9 +272,13 @@ class RemoteControlInputMixin:
                 logger.error("Failed to set clipboard for remote paste_text")
                 return False
 
-            modifier = "command" if platform.system() == "Darwin" else "ctrl"
-            time.sleep(0.08)
-            pyautogui.hotkey(modifier, "v")
+            if platform.system() == "Darwin":
+                time.sleep(0.015)
+                if not self._mac_quartz_key_event("v", ["command"]):
+                    pyautogui.hotkey("command", "v")
+            else:
+                time.sleep(0.05)
+                pyautogui.hotkey("ctrl", "v")
             success = True
 
             if take_screenshot:
@@ -328,12 +351,69 @@ class RemoteControlInputMixin:
             logger.error(f"Error typing text: {e}")
             return False
 
+    def _mac_quartz_key_event(self, key: str, modifiers: Optional[list] = None) -> bool:
+        """Post a native macOS Quartz keyboard event with sub-millisecond latency."""
+        keycode = _MAC_KEYCODES.get(str(key or "").strip().lower())
+        if keycode is None:
+            return False
+        try:
+            import Quartz
+
+            mod_map = {
+                "cmd": Quartz.kCGEventFlagMaskCommand,
+                "command": Quartz.kCGEventFlagMaskCommand,
+                "ctrl": Quartz.kCGEventFlagMaskControl,
+                "control": Quartz.kCGEventFlagMaskControl,
+                "alt": Quartz.kCGEventFlagMaskAlternate,
+                "option": Quartz.kCGEventFlagMaskAlternate,
+                "shift": Quartz.kCGEventFlagMaskShift,
+            }
+            flags = 0
+            for mod in (modifiers or []):
+                flags |= mod_map.get(str(mod).strip().lower(), 0)
+
+            source = self._mac_quartz_event_source(Quartz)
+            down = Quartz.CGEventCreateKeyboardEvent(source, keycode, True)
+            up = Quartz.CGEventCreateKeyboardEvent(source, keycode, False)
+            if down is None or up is None:
+                return False
+            Quartz.CGEventSetFlags(down, flags)
+            Quartz.CGEventSetFlags(up, flags)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, down)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, up)
+            return True
+        except Exception as exc:
+            logger.debug("Quartz keyboard event failed for key=%s: %s", key, exc)
+            return False
+
+    def _get_remote_clipboard_text(self) -> str:
+        """Read current desktop clipboard text without mutating clipboard."""
+        try:
+            if platform.system() == "Darwin":
+                res = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=2)
+                return res.stdout if res.returncode == 0 else ""
+            from distr.core.agent.tools.clipboard.clipboard_actions import get_clipboard_content
+            return str(get_clipboard_content() or "")
+        except Exception as exc:
+            logger.debug("Read desktop clipboard failed: %s", exc)
+            return ""
+
+    def _set_remote_clipboard_text(self, text: str) -> bool:
+        """Write text onto the desktop clipboard."""
+        payload = "" if text is None else str(text)
+        try:
+            if platform.system() == "Darwin":
+                res = subprocess.run(["pbcopy"], input=payload, text=True, timeout=2)
+                return res.returncode == 0
+            from distr.core.agent.tools.clipboard.clipboard_actions import set_clipboard_content
+            return bool(set_clipboard_content(payload))
+        except Exception as exc:
+            logger.debug("Write desktop clipboard failed: %s", exc)
+            return False
+
     def _press_key(self, key: str, take_screenshot: bool = False) -> bool:
         """Press a single key."""
         try:
-            import time
-            import platform
-
             if not pyautogui:
                 logger.error("pyautogui not available")
                 return False
@@ -341,62 +421,32 @@ class RemoteControlInputMixin:
             success = False
             system = platform.system()
 
-            # Map key names to pyautogui key names
             key_map = {
                 "up": "up",
                 "down": "down",
+                "left": "left",
+                "right": "right",
                 "enter": "enter",
+                "return": "enter",
+                "space": "space",
+                "tab": "tab",
                 "backspace": "backspace",
+                "delete": "delete",
                 "escape": "escape",
+                "home": "home",
+                "end": "end",
                 "pageup": "pageup",
                 "pagedown": "pagedown",
             }
-
             pyautogui_key = key_map.get(key.lower(), key.lower())
 
-            if system == "Darwin":  # macOS
-                import subprocess
-
-                # Map to AppleScript key codes
-                applescript_key_map = {
-                    "up": "126",  # Up arrow
-                    "down": "125",  # Down arrow
-                    "enter": "36",  # Enter
-                    "pageup": "116",  # Page Up
-                    "pagedown": "121",  # Page Down
-                }
-                key_code = applescript_key_map.get(pyautogui_key)
-                if key_code:
-                    try:
-                        result = subprocess.run(
-                            [
-                                "osascript",
-                                "-e",
-                                f'tell application "System Events" to key code {key_code}',
-                            ],
-                            capture_output=True,
-                            text=True,
-                            timeout=5,
-                        )
-                        if result.returncode == 0:
-                            success = True
-                        else:
-                            logger.warning(
-                                "Remote key osascript failed for %s: %s",
-                                pyautogui_key,
-                                (result.stderr or result.stdout or "").strip(),
-                            )
-                            pyautogui.press(pyautogui_key)
-                            success = True
-                    except Exception:
-                        # Fallback to pyautogui
-                        pyautogui.press(pyautogui_key)
-                        success = True
+            if system == "Darwin":
+                if self._mac_quartz_key_event(pyautogui_key):
+                    success = True
                 else:
                     pyautogui.press(pyautogui_key)
                     success = True
             else:
-                # Windows/Linux
                 pyautogui.press(pyautogui_key)
                 success = True
 
@@ -439,9 +489,6 @@ class RemoteControlInputMixin:
     def _press_key_combination(self, keys: list, take_screenshot: bool = False) -> bool:
         """Press a key combination (e.g., ['ctrl', 'c'])."""
         try:
-            import time
-            import platform
-
             if not pyautogui:
                 logger.error("pyautogui not available")
                 return False
@@ -449,62 +496,18 @@ class RemoteControlInputMixin:
             success = False
             system = platform.system()
 
-            if system == "Darwin":  # macOS
-                import subprocess
-
-                if len(keys) == 2:
-                    modifier = keys[0].lower()
-                    key_char = keys[1].lower()
-
-                    # Map modifier to AppleScript modifier name
-                    if modifier in ["ctrl", "control"]:
-                        applescript_modifier = "control"
-                    elif modifier in ["cmd", "command"]:
-                        applescript_modifier = "command"
-                    elif modifier in ["alt", "option"]:
-                        applescript_modifier = "option"
-                    elif modifier == "shift":
-                        applescript_modifier = "shift"
-                    else:
-                        applescript_modifier = modifier
-
-                    # Map common keys to AppleScript
-                    key_map = {"a": "a", "c": "c", "v": "v", "x": "x"}
-
-                    if key_char in key_map:
-                        try:
-                            subprocess.run(
-                                [
-                                    "osascript",
-                                    "-e",
-                                    f'tell application "System Events" to keystroke "{key_map[key_char]}" using {applescript_modifier} down',
-                                ],
-                                capture_output=True,
-                                timeout=5,
-                            )
-                            success = True
-                        except Exception:
-                            # Fallback to pyautogui
-                            # On macOS, pyautogui.hotkey uses Command by default for standard shortcuts
-                            # But we want to respect the modifier specified
-                            if modifier in ["cmd", "command"]:
-                                pyautogui.hotkey("command", key_char)
-                            else:
-                                pyautogui.hotkey(*keys)
-                            success = True
-                    else:
-                        # Use pyautogui for other combinations
-                        if modifier in ["cmd", "command"]:
-                            pyautogui.hotkey("command", key_char)
-                        else:
-                            pyautogui.hotkey(*keys)
-                        success = True
+            if system == "Darwin":
+                mod_names = {"ctrl", "control", "cmd", "command", "alt", "option", "shift"}
+                norm = [str(k).strip().lower() for k in (keys or []) if k]
+                mods = [k for k in norm[:-1] if k in mod_names]
+                final_key = norm[-1] if norm else ""
+                if final_key and len(mods) == max(0, len(norm) - 1) and self._mac_quartz_key_event(final_key, mods):
+                    success = True
                 else:
-                    # Use pyautogui for other combinations
-                    pyautogui.hotkey(*keys)
+                    mapped = ["command" if k in ("cmd", "command") else k for k in norm]
+                    pyautogui.hotkey(*mapped)
                     success = True
             else:
-                # Windows/Linux
                 pyautogui.hotkey(*keys)
                 success = True
 

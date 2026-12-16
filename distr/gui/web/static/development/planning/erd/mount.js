@@ -26,7 +26,7 @@ export async function mountErdItem({ preview, item, session, api, toast = () => 
     if (!entry) {
         // Guard a second mount racing the first one's dynamic import: both await the same creation.
         session.erdMounting[item.id] ||= (async () => {
-            const { createErdEditor } = await import('./canvas.js?v=20261112-readable-data');
+            const { createErdEditor } = await import('./canvas.js?v=20261213-affine-p2');
             const created = { ctx };
             created.editor = createErdEditor({
                 text: item.content || '',

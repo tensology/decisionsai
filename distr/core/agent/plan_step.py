@@ -31,12 +31,21 @@ _CLAUSE_SPLIT_RE = re.compile(r"(?:[,;.!?]|\band\b|\bthen\b|\balso\b)", re.IGNOR
 PLAN_HEADER = "[PLAN FIRST]"
 
 
+_CLIPBOARD_WRITE_INTENT_RE = re.compile(
+    r"\b(?:put|write|set|copy|draft|build|generate|make|save|place|turn)\b.{0,80}\b(?:in|into|onto|to)\s+(?:my\s+|the\s+)?clipboard\b"
+    r"|\b(?:set|write)\s+(?:my\s+|the\s+)?clipboard\b",
+    re.IGNORECASE,
+)
+
+
 def is_multi_step_request(text: str) -> bool:
     clean = str(text or "").strip()
     if len(clean) < 20 or clean.startswith(PLAN_HEADER):
         return False
     if len(_NUMBERED_RE.findall(clean)) >= 2:
         return True
+    if _CLIPBOARD_WRITE_INTENT_RE.search(clean) and not _SEQUENCE_RE.search(clean):
+        return False
     clauses_with_verbs = sum(1 for clause in _CLAUSE_SPLIT_RE.split(clean) if _VERB_RE.search(clause or ""))
     if _SEQUENCE_RE.search(clean) and clauses_with_verbs >= 2:
         return True

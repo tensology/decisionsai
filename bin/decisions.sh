@@ -25,6 +25,14 @@ for _arg in "$@"; do
         --permissions|--setup-permissions)
             exec "$SCRIPT_DIR/bin/decisions-permissions.sh" "$@"
             ;;
+        --doctor)
+            source "$SCRIPT_DIR/bin/decisions-env.sh" 2>/dev/null || true
+            _DOCTOR_VENV_PY="${VENV_DIR:-$HOME/.virtualenvs/decisions}/bin/python"
+            if [ -x "$_DOCTOR_VENV_PY" ]; then
+                exec "$_DOCTOR_VENV_PY" "$SCRIPT_DIR/bin/diagnose.py" "$@"
+            fi
+            exec "${DECISIONS_PYTHON:-python3}" "$SCRIPT_DIR/bin/diagnose.py" "$@"
+            ;;
     esac
 done
 

@@ -112,15 +112,21 @@ def recommend_automation_from_work_scan(scan: dict[str, Any]) -> ProposedAction 
     return None
 
 
-def maybe_suggest_automation_from_initiative(service: Any, settings: dict[str, Any]) -> None:
+def maybe_suggest_automation_from_initiative(
+    service: Any,
+    settings: dict[str, Any],
+    *,
+    bundle: Any = None,
+) -> None:
     """Queue one automation preset recommendation through Initiative approvals."""
     level = service._get_level(settings)
     if level == "observe":
         return
-    try:
-        bundle = service._context_assembler.build(settings)
-    except Exception:
-        return
+    if bundle is None:
+        try:
+            bundle = service._context_assembler.build(settings)
+        except Exception:
+            return
     action = recommend_automation_from_work_scan(getattr(bundle, "work_scan", {}) or {})
     if action is None:
         return

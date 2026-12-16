@@ -448,8 +448,15 @@ class ContextPromptMixin:
         dropped_files_context = ""
         developer_context_text = ""
         desktop_inject = ""
+        active_project_id = None
         if include_live_context:
             dropped_files_context = self._get_dropped_files_context(chat_id=chat_id)
+            try:
+                from distr.core.agent.services.rag.project import get_active_project
+
+                active_project_id = (get_active_project() or {}).get("id")
+            except Exception:
+                active_project_id = None
             try:
                 from distr.core.developer_context import build_developer_context
 
@@ -463,8 +470,9 @@ class ContextPromptMixin:
             except Exception:
                 pass
 
-        ctx_hash = hash((self._agent_name, include_live_context, dropped_files_context,
-                         developer_context_text, desktop_inject, include_tools_description))
+        ctx_hash = hash((self._agent_name, include_live_context, active_project_id,
+                         dropped_files_context, developer_context_text, desktop_inject,
+                         include_tools_description))
 
         if (hasattr(self, '_cached_template_hash')
                 and self._cached_template_hash == ctx_hash
@@ -576,6 +584,18 @@ class ContextPromptMixin:
         telegram_briefing = getattr(self, "_telegram_operational_briefing", "")
         if telegram_briefing:
             dynamic_parts.append(telegram_briefing)
+
+        if include_live_context:
+            suggestion = getattr(self, "_pending_project_activation_suggestion", None)
+            if isinstance(suggestion, dict) and suggestion.get("project_name"):
+                proj_name = str(suggestion["project_name"]).strip()
+                dynamic_parts.append(
+                    f"Project mention note: The user's message strongly matches project '{proj_name}' "
+                    f"(>= 90%), and that project is not currently active. Do NOT silently activate it or guess "
+                    f"it is for that project unless they explicitly asked to switch/activate it (if they explicitly "
+                    f"asked to switch/activate, call switch_project). Otherwise, answer their request directly and "
+                    f"ask: \"Would you like to activate {proj_name}?\""
+                )
 
         if chat_id:
             try:

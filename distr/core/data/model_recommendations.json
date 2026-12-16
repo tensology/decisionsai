@@ -757,30 +757,26 @@
       "categories": {
         "tool_calling": {
           "paid": {
-            "model_id": "anthropic/claude-sonnet-4-20250514",
-            "model_name": "Claude Sonnet 4 (Anthropic)",
-            "description": "Top-tier reasoning with excellent tool-calling accuracy, ideal for complex multi-step agent workflows requiring precise function invocation.",
-            "released": "2025-05",
-            "context_window": 131072,
+            "model_id": "deepseek/deepseek-v4.1-flash-1214",
+            "model_name": "DeepSeek V4.1 Flash 1214",
+            "description": "Fast, affordable 1M-context everyday workhorse with parallel and strict tool calling, strong reasoning, and vision input via OpenRouter.",
+            "released": "2026-12",
+            "context_window": 1048576,
             "pricing": {
-              "input": 3.0,
-              "output": 15.0,
-              "per_prompt_est": "~$0.045"
+              "input": 0.3,
+              "output": 1.2,
+              "per_prompt_est": "~$0.004"
             },
             "quality": {
               "overall": 9,
-              "speed": 8,
+              "speed": 10,
               "reasoning": 9,
-              "cost_efficiency": 7
+              "cost_efficiency": 10
             },
             "sources": [
               {
                 "title": "OpenRouter Model Catalog",
-                "url": "https://openrouter.ai/models/anthropic/claude-sonnet-4-20250514"
-              },
-              {
-                "title": "Anthropic Pricing",
-                "url": "https://www.anthropic.com/pricing"
+                "url": "https://openrouter.ai/models/deepseek/deepseek-v4.1-flash-1214"
               }
             ]
           },
@@ -819,30 +815,26 @@
         },
         "coding": {
           "paid": {
-            "model_id": "anthropic/claude-opus-4-20250805",
-            "model_name": "Claude Opus 4 (Anthropic)",
-            "description": "Best-in-class for complex code generation, debugging, and agentic coding workflows with superior reasoning over large codebases.",
-            "released": "2025-08",
-            "context_window": 131072,
+            "model_id": "deepseek/deepseek-v4.1-flash-1214",
+            "model_name": "DeepSeek V4.1 Flash 1214",
+            "description": "Recommended daily coding agent on OpenRouter: 1M context window, high throughput, strict tool schemas, and strong multi-file editing at low token cost.",
+            "released": "2026-12",
+            "context_window": 1048576,
             "pricing": {
-              "input": 15.0,
-              "output": 75.0,
-              "per_prompt_est": "~$0.225"
+              "input": 0.3,
+              "output": 1.2,
+              "per_prompt_est": "~$0.004"
             },
             "quality": {
               "overall": 9,
-              "speed": 6,
-              "reasoning": 10,
-              "cost_efficiency": 5
+              "speed": 10,
+              "reasoning": 9,
+              "cost_efficiency": 10
             },
             "sources": [
               {
                 "title": "OpenRouter Model Catalog",
-                "url": "https://openrouter.ai/models/anthropic/claude-opus-4-20250805"
-              },
-              {
-                "title": "Best AI Models for Coding | OpenRouter",
-                "url": "https://openrouter.ai"
+                "url": "https://openrouter.ai/models/deepseek/deepseek-v4.1-flash-1214"
               }
             ]
           },
@@ -881,34 +873,26 @@
         },
         "vision": {
           "paid": {
-            "model_id": "openai/gpt-4o",
-            "model_name": "GPT-4o (OpenAI)",
-            "description": "Native vision capabilities with high-resolution image understanding; best for complex visual analysis, OCR, and multimodal reasoning.",
-            "released": "2024-05",
-            "context_window": 128000,
+            "model_id": "deepseek/deepseek-v4.1-flash-1214",
+            "model_name": "DeepSeek V4.1 Flash 1214",
+            "description": "Native text+image multimodal vision with 1M context and tool calling on OpenRouter for UI screenshots, diagrams, and document inspection.",
+            "released": "2026-12",
+            "context_window": 1048576,
             "pricing": {
-              "input": 2.5,
-              "output": 10.0,
-              "per_prompt_est": "~$0.03"
+              "input": 0.3,
+              "output": 1.2,
+              "per_prompt_est": "~$0.004"
             },
             "quality": {
               "overall": 9,
-              "speed": 8,
+              "speed": 10,
               "reasoning": 9,
-              "cost_efficiency": 7
+              "cost_efficiency": 10
             },
             "sources": [
               {
-                "title": "OpenAI GPT-4o Pricing",
-                "url": "https://openai.com/pricing"
-              },
-              {
-                "title": "Models|OpenRouter",
-                "url": "https://openrouter.ai/models"
-              },
-              {
-                "title": "OpenRouterDiscounts2026: fees, freemodels, and cost-saving...",
-                "url": "https://costbench.com/software/llm-api-providers/openrouter/discounts/"
+                "title": "OpenRouter Model Catalog",
+                "url": "https://openrouter.ai/models/deepseek/deepseek-v4.1-flash-1214"
               }
             ]
           },

@@ -1,5 +1,5 @@
 // Owns the selected thread socket, reconnect delay and coalesced refresh timer.
-export function createThreadLiveUpdates({ token, isActive, refresh, onStreamToken, onThreadSteps }) {
+export function createThreadLiveUpdates({ token, isActive, refresh, onStreamToken, onThreadSteps, onSubagentUpdate }) {
     let socket = null,
         reconnect = null,
         refreshTimer = null;
@@ -37,6 +37,10 @@ export function createThreadLiveUpdates({ token, isActive, refresh, onStreamToke
                 }
                 if (message.event === 'thread_steps' && Array.isArray(message.steps)) {
                     onThreadSteps?.(id, message.steps);
+                    return;
+                }
+                if (message.event === 'development_subagent_updated' && message.subagent) {
+                    onSubagentUpdate?.(id, message.kind || 'updated', message.subagent);
                     return;
                 }
                 // Automatic sounds belong to new Incoming proposals. Thread

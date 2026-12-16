@@ -68,12 +68,31 @@ def assess_development_request(
         complexity = "medium"
     if complexity == "medium" and ("risk" in signals or {"blocked", "failure"}.issubset(signals)):
         complexity = "high"
+    _workstream_groups = (
+        ("backend", "api", "endpoint", "route", "server", "database", "migration", "schema", "model"),
+        ("frontend", "ui", "template", "css", "html", "javascript", "page", "dialog", "button"),
+        ("test", "pytest", "playwright", "e2e", "verify", "verification"),
+        ("audit", "review", "security", "investigate", "diagnose", "compare"),
+    )
+    matched_streams = sum(1 for terms in _workstream_groups if any(term in combined for term in terms))
+    explicit_orch = any(
+        term in combined
+        for term in ("orchestrate", "orchestrator", "parallel", "subagent", "sub-agent", "end-to-end", "multi-agent", "concurrent")
+    )
+    parallelizable = bool(explicit_orch or matched_streams >= 2 or complexity == "high")
+    recommended_mode = (
+        "orchestrate"
+        if (complexity == "high" or (complexity != "low" and (explicit_orch or matched_streams >= 2)))
+        else "direct"
+    )
     return {
         "complexity": complexity,
         "operational_state": operational_state,
         "sentiment": operational_state,
         "signals": signals,
         "decision_engine": "laya" if laya["used"] else "heuristic",
+        "recommended_mode": recommended_mode,
+        "parallelizable": parallelizable,
         "laya": laya,
     }
 

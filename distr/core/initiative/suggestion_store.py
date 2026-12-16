@@ -161,8 +161,23 @@ def get_by_id(suggestion_id: Any) -> dict[str, Any] | None:
 
 
 def recent_texts(*, limit: int = 10) -> list[str]:
-    """Texts already suggested, for the assessor's 'do not repeat' list."""
-    return [str(row.get("text") or "") for row in recent(limit=limit)]
+    """Texts already suggested (including dismissed), for the assessor's 'do not repeat' list."""
+    return [str(row.get("text") or "") for row in recent(limit=limit, include_dismissed=True)]
+
+
+def count_since(since_ts: float) -> int:
+    """Count suggestions recorded since ``since_ts`` (UTC epoch seconds)."""
+    try:
+        ensure_tables()
+        with engine.begin() as conn:
+            row = conn.execute(
+                sql_text("SELECT COUNT(*) FROM initiative_suggestions WHERE created_at >= :since"),
+                {"since": float(since_ts)},
+            ).first()
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        logger.debug("suggestion_store: count_since failed", exc_info=True)
+        return 0
 
 
 def dismiss(suggestion_id: Any) -> bool:

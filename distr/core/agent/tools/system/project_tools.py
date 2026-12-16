@@ -1105,25 +1105,25 @@ class DeactivateProjectTool(BaseTool):
     def _run(self, text: str = "", **kwargs) -> str:
         """Execute deactivate project action."""
         try:
-            from distr.core.agent.services.rag.project import get_active_project, deactivate_project
+            from distr.core.agent.services.rag.project import (
+                deactivate_all_projects,
+                get_active_project,
+            )
 
             # Get current project
             project = get_active_project()
+
+            result = deactivate_all_projects()
+            if not result.get("success"):
+                return f"Error deactivating project: {result.get('error')}"
 
             if not project:
                 return "No project is currently active."
 
             project_id = project['id']
             project_name = project['name']
-
-            # Deactivate the project
-            result = deactivate_project(project_id)
-
-            if result.get('success'):
-                logger.info(f"Deactivated project: {project_name} (ID: {project_id})")
-                return f"Okay, you're no longer working on **{project_name}**. Project context has been deactivated."
-            else:
-                return f"Error deactivating project: {result.get('error')}"
+            logger.info(f"Deactivated project: {project_name} (ID: {project_id})")
+            return f"Okay, you're no longer working on **{project_name}**. Project context has been deactivated."
 
         except Exception as e:
             logger.error(f"Error in deactivate_project tool: {e}", exc_info=True)
@@ -1327,22 +1327,19 @@ class CreateProjectTicketTool(BaseTool):
     """Tool for creating a work ticket in the active project's .tickets folder."""
 
     name: str = "create_project_ticket"
-    description: str = """Create a work ticket/task in the active project. ALWAYS pass the user's instruction.
+    description: str = """Create a legacy .tickets/*.md work-item file in the active project for IDE/Cursor handoff.
+    NEVER use this tool to list, read, summarize, or search Jira, Trello, or Kanban tickets or boards.
+    For listing or managing boards and tickets (local, Jira, or Trello), always use create_ticket with
+    action='list_boards', 'list_tickets', 'list_jira_tickets', or 'list_trello_tickets'.
 
     REQUIRED PARAMETERS:
-    - instruction: The full text of what the user wants done (string). Pass the user's exact words or a clear summary.
+    - instruction: Explicit work item to implement in the project (never a read-only listing prompt).
 
     OPTIONAL PARAMETERS:
-    - title: Short title for the ticket (string). Auto-generated if not provided.
+    - title: Short title for the work ticket (string). Auto-generated if not provided.
     - context: Additional context (string).
 
-    IMPORTANT: When user says "create a ticket for X" or describes work they want done, call this tool with:
-    instruction="<the full description of the work>"
-
-    Example: User says "change the search background from green to dark blue"
-    Call: create_project_ticket(instruction="change the search background from green to dark blue")
-
-    DO NOT ask clarifying questions. Just create the ticket with whatever information is provided.
+    Only call this when the user explicitly wants a project/Cursor work ticket created.
     """
     event_queue: Any = Field(default=None, exclude=True)
 
@@ -1375,6 +1372,20 @@ class CreateProjectTicketTool(BaseTool):
 
             if not instruction_text:
                 return "Error: No instruction provided for the ticket."
+
+            from distr.core.agent.ticket_intent import is_readonly_ticket_payload
+
+            if is_readonly_ticket_payload(
+                title=title,
+                instruction=instruction_text,
+                text=text,
+                description=context,
+            ):
+                return (
+                    "Blocked: create_project_ticket only creates work tickets; it cannot list or "
+                    "read Jira/Trello/Kanban tickets. Use create_ticket with action='list_jira_tickets', "
+                    "action='list_trello_tickets', action='list_tickets', or action='list_boards' instead."
+                )
 
             # Get active project
             project = get_active_project()
@@ -1627,6 +1638,7 @@ class CreateTicketAndOpenProjectTool(BaseTool):
             if isinstance(ticket_result, str) and (
                 ticket_result.startswith("Error:")
                 or ticket_result.startswith("No project")
+                or ticket_result.startswith("Blocked")
             ):
                 return ticket_result
 

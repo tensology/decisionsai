@@ -200,3 +200,75 @@ def test_mcp_protocol_config_diagnostics_and_image_saving(tmp_path: Path):
     assert "[MCP image (image/png," in formatted
     assert tiny_png not in formatted
     assert "mcp_image_" in formatted
+
+
+def test_dec15_cli_harness_and_provider_alignments(tmp_path: Path):
+    from distr.core.agent.constants import VALID_ASSEMBLYAI_MODELS
+    from distr.core.agent.services.rag.indexing import LlamaIndexRAGService
+    from distr.core.agent.services.tts.fishaudio_config import resolve_fishaudio_tts_model
+    from distr.core.agent.tools.vision.vision_api import openai_token_limit_param
+    from distr.core.cost_ledger.pricing import estimate_provider_cost_usd, rates_for
+    from distr.core.project_cli_backends.catalog_probe import CLI_BACKEND_IDS, backend_probe_commands
+    from distr.core.project_cli_backends.registry.backends import (
+        ClineBackend,
+        HermesAgentBackend,
+        OpenCodeBackend,
+        PiBackend,
+    )
+    from distr.core.services.context_window import context_window_for_model
+    from distr.core.turn_runtime.openai_compatible import OpenAICompatibleModelAdapter
+
+    # 1. CLI harnesses: Pi package, Hermes -q, OpenCode --dir on auto, Cline --cwd, Codex --trust gate
+    assert "@earendil-works/pi-coding-agent" in PiBackend.setup_instructions
+    task = ProjectTask(project_id=1, project_name="Demo", folder="/tmp/demo", instruction="Run checks", model="auto")
+    hermes_cmd = HermesAgentBackend()._build_command("/usr/local/bin/hermes", task)
+    assert hermes_cmd[-2:] == ["-q", "Run checks"]
+    opencode_cmd = OpenCodeBackend()._build_command("/usr/local/bin/opencode", task)
+    assert "--dir" in opencode_cmd and "/tmp/demo" in opencode_cmd
+    cline_cmd = ClineBackend()._build_command("/usr/local/bin/cline", task)
+    assert "--cwd" in cline_cmd and "/tmp/demo" in cline_cmd
+
+    fake_old_codex = tmp_path / "codex"
+    fake_old_codex.write_text("#!/bin/sh\necho 'usage: codex exec [--json]'\n", encoding="utf-8")
+    fake_old_codex.chmod(0o755)
+    CodexBackend._TRUST_FLAG_CACHE.pop(str(fake_old_codex), None)
+    old_cmd = CodexBackend()._build_command(str(fake_old_codex), task)
+    assert "--trust" not in old_cmd
+
+    # 2. Catalog probe includes antigravity, warp, hermes_agent
+    for bid in ("antigravity", "warp", "hermes_agent"):
+        assert bid in CLI_BACKEND_IDS
+        assert backend_probe_commands(bid, None)
+
+    # 3. GPT-6 / O5 / Astra / Claude-5 / Gemini-4 token param, RAG validator, context window
+    assert OpenAICompatibleModelAdapter._token_parameter("gpt-6.2-sol")[0] == "max_completion_tokens"
+    assert OpenAICompatibleModelAdapter._token_parameter("astra-preview")[0] == "max_completion_tokens"
+    assert openai_token_limit_param("gpt-6.3-astra") == "max_completion_tokens"
+    assert openai_token_limit_param("o5-mini") == "max_completion_tokens"
+    rag = object.__new__(LlamaIndexRAGService)
+    assert rag._validate_openai_model("gpt-6.2-sol")
+    assert rag._validate_openai_model("astra-preview")
+    assert rag._validate_openai_model("o5-mini")
+    assert context_window_for_model("openai", "gpt-6.2-sol") >= 1_000_000
+    assert context_window_for_model("anthropic", "claude-sonnet-5-5") >= 1_000_000
+    assert context_window_for_model("gemini", "gemini-4-neon") >= 2_000_000
+
+    # 4. AssemblyAI, Fish Audio s1 migration, Cost Ledger provider & cache rates
+    assert "assemblyai-stt-3.7" in VALID_ASSEMBLYAI_MODELS
+    assert "assemblyai-stt-3.7-realtime-agent" in VALID_ASSEMBLYAI_MODELS
+    assert resolve_fishaudio_tts_model("s1") == "s3-pro"
+    assert "s1" not in VALID_FISHAUDIO_TTS_MODELS
+    assert rates_for("deepseek")["input"] < 1.0
+    assert rates_for("gemini")["input"] < 1.0
+    cached_cost = estimate_provider_cost_usd(
+        provider="anthropic",
+        tokens_in=0,
+        tokens_out=0,
+        cache_read_tokens=1_000_000,
+    )
+    assert cached_cost == 0.3
+
+    # 5. Composio MCP config uses streamable_http
+    mcp_doc = json.loads(Path("models/mcp_config.json").read_text(encoding="utf-8"))
+    composio = next(s for s in mcp_doc["servers"] if s["name"] == "composio")
+    assert composio["transport"] == "streamable_http"

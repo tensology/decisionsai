@@ -177,8 +177,11 @@ class SessionServicesMixin:
                 is_hands_free=self.is_hands_free
             )
             self.logger.debug(f"✅ Vosk STT service created successfully")
+        from distr.core.agent import session as _session_mod
         if stt_config['engine'] == 'openai_whisper':
-            if not OPENAI_STT_AVAILABLE or OpenAIWhisperSTTService is None:
+            _openai_avail = getattr(_session_mod, "OPENAI_STT_AVAILABLE", OPENAI_STT_AVAILABLE)
+            _openai_cls = getattr(_session_mod, "OpenAIWhisperSTTService", OpenAIWhisperSTTService)
+            if not _openai_avail or _openai_cls is None:
                 raise ImportError("OpenAIWhisperSTTService is not available. Please ensure openai library is installed.")
             api_key = self.settings.get('openai_key', '')
             if not api_key:
@@ -188,7 +191,7 @@ class SessionServicesMixin:
             noise = (self.settings.get("openai_stt_noise_reduction") or "").strip() or None
             if noise not in ("near_field", "far_field"):
                 noise = None
-            self.stt_service = OpenAIWhisperSTTService(
+            self.stt_service = _openai_cls(
                 api_key=api_key,
                 model=model,
                 event_queue=self.event_queue,
@@ -198,23 +201,39 @@ class SessionServicesMixin:
             )
             self.logger.debug(f"✅ OpenAI Whisper STT service created successfully")
         if stt_config['engine'] == 'assemblyai':
-            if not ASSEMBLYAI_STT_AVAILABLE or AssemblyAISTTService is None:
+            _aai_avail = getattr(_session_mod, "ASSEMBLYAI_STT_AVAILABLE", ASSEMBLYAI_STT_AVAILABLE)
+            _aai_cls = getattr(_session_mod, "AssemblyAISTTService", AssemblyAISTTService)
+            if not _aai_avail or _aai_cls is None:
                 raise ImportError("AssemblyAISTTService is not available. Please ensure assemblyai library is installed. Install with: pip install assemblyai")
             api_key = self.settings.get('assemblyai_key', '')
             if not api_key:
                 raise ValueError("AssemblyAI API key is required but not found in settings for STT")
             model_name = stt_config.get('model', DEFAULT_ASSEMBLYAI_MODEL)
             self.logger.info(f"🔧 Creating AssemblyAI STT service with model: {model_name}")
-            self.stt_service = AssemblyAISTTService(
+            self.stt_service = _aai_cls(
                 api_key=api_key,
                 model=model_name,
                 event_queue=self.event_queue,
                 is_hands_free=self.is_hands_free
             )
             self.logger.info(f"✅ AssemblyAI STT service created successfully (type: {type(self.stt_service).__name__})")
+        if stt_config['engine'] == 'onnx_local':
+            from .services import OnnxLocalSTTService
+            if OnnxLocalSTTService is None:
+                raise ImportError("OnnxLocalSTTService is unavailable. Install onnx-asr==0.13.0.")
+            onnx_spec = stt_config.get('model') or 'parakeet:v3'
+            self.logger.info(f"🔧 Creating Local ONNX STT service with model: {onnx_spec}")
+            self.stt_service = OnnxLocalSTTService(
+                model_spec=onnx_spec,
+                event_queue=self.event_queue,
+                is_hands_free=self.is_hands_free,
+            )
+            self.stt_service.warm_up_async()
+            self.logger.info(f"✅ Local ONNX STT service created ({onnx_spec})")
         if stt_config['engine'] not in (
             'whisper',
             'vosk',
+            'onnx_local',
             'openai_whisper',
             'assemblyai',
         ):

@@ -106,3 +106,55 @@ def test_dev_tools_view_masks_icloud_password_and_store_is_encrypted():
     assert _raw("icloud_app_password").startswith(utils.ENCRYPTION_PREFIX)
     view = dts._view(utils.load_settings_from_db())
     assert view["icloud_app_password_set"] is True and FAKE["icloud_app_password"] not in str(view)
+
+
+def test_connected_accounts_failed_decrypt_and_masks_never_blank_tokens(monkeypatch):
+    import json
+
+    monkeypatch.setenv("DECISIONSAI_SETTINGS_SECRET", "FAKE-other-machine-secret")
+    foreign_google = {
+        "provider": "google",
+        "access_token": utils._encrypt_secret("FAKE-google-access"),
+        "refresh_token": utils._encrypt_secret("FAKE-google-refresh"),
+    }
+    foreign_jira = {
+        "provider": "jira",
+        "name": "Jira Account",
+        "api_token": utils._encrypt_secret("FAKE-jira-token"),
+    }
+    monkeypatch.delenv("DECISIONSAI_SETTINGS_SECRET")
+
+    _write_raw(
+        connected_accounts=json.dumps([foreign_google, foreign_jira]),
+        masko_key="FAKE-plain-masko",
+    )
+    loaded = utils.load_settings_from_db()
+    assert loaded["connected_accounts"][0]["access_token"] == ""
+    assert loaded["connected_accounts"][0]["refresh_token"] == ""
+    assert loaded["connected_accounts"][1]["api_token"] == ""
+
+    raw_after_load = json.loads(_raw("connected_accounts"))
+    assert raw_after_load == [foreign_google, foreign_jira]
+
+    # Round-trip save must preserve unreadable tokens, and masked placeholders must not overwrite.
+    utils.save_settings_to_db(loaded)
+    assert json.loads(_raw("connected_accounts")) == [foreign_google, foreign_jira]
+
+    utils.save_settings_to_db({
+        "connected_accounts": [
+            {"provider": "google", "access_token": "••••••••", "refresh_token": "****"},
+            {"provider": "jira", "name": "Jira Account", "api_token": "••••••••"},
+        ]
+    })
+    assert json.loads(_raw("connected_accounts")) == [foreign_google, foreign_jira]
+
+    # Explicit new value still updates and encrypts; removing an account still removes it.
+    utils.save_settings_to_db({
+        "connected_accounts": [
+            {"provider": "google", "access_token": "FAKE-new-access", "refresh_token": "FAKE-new-refresh"},
+        ]
+    })
+    updated = utils.load_settings_from_db()["connected_accounts"]
+    assert len(updated) == 1
+    assert updated[0]["access_token"] == "FAKE-new-access"
+    assert updated[0]["refresh_token"] == "FAKE-new-refresh"

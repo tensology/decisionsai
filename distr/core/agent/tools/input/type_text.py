@@ -13,6 +13,7 @@ This is a DIRECT, EXPLICIT command - no ambiguity. When user says "type" followe
 
 import logging
 import re
+import time
 from typing import Optional, Any
 from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
@@ -98,6 +99,10 @@ class TypeTextInput(BaseModel):
         ),
     )
     source: Optional[str] = Field(default="auto", description="Source of text: 'clipboard', 'last_dictation', 'direct', or 'auto' (extract from command).")
+    press_enter: bool = Field(
+        default=False,
+        description="Press Enter/Return immediately after typing or pasting the text (use for 'type X and press enter').",
+    )
 
 
 class TypeTextTool(BaseTool):
@@ -143,6 +148,7 @@ class TypeTextTool(BaseTool):
         "- Generative request: compose the requested content first, then pass only the finished content in 'text'\n"
         "- NEVER type the user's instruction itself when it asks for a story, email, draft, reply, or other new content\n"
         "- 'type from clipboard' is EXPLICIT - only use clipboard if user says 'from clipboard'\n"
+        "- Set press_enter=true when the user asks to type/paste text and press Enter/Return so both happen in one call\n"
         "- This is SENSITIVE - be explicit about what you're typing\n"
         "- DO NOT ask for confirmation - just execute\n"
         "- DO NOT use this for general transcription - only for explicit 'type' commands"
@@ -269,7 +275,7 @@ class TypeTextTool(BaseTool):
         
         return None
     
-    def _run(self, text: Optional[str] = None, source: str = "auto", **kwargs) -> str:
+    def _run(self, text: Optional[str] = None, source: str = "auto", press_enter: bool = False, **kwargs) -> str:
         """
         Type text directly as keyboard input.
         
@@ -323,18 +329,30 @@ class TypeTextTool(BaseTool):
                 return "Error: No text to type. Please provide text in quotes, brackets, or use 'type from clipboard'."
             
             # Last dictation must never touch the clipboard, regardless of its size.
-            logger.info(f"TypeText: Delivering {len(text_to_type)} characters")
+            logger.info(f"TypeText: Delivering {len(text_to_type)} characters (press_enter={bool(press_enter)})")
+            should_enter = bool(press_enter)
             if source == "last_dictation":
-                success = insert_text(text_to_type, instant=True, press_enter=False)
+                success = insert_text(text_to_type, instant=True, press_enter=should_enter)
                 verb = "Pasted"
             elif should_paste_text(text_to_type):
-                success = insert_text(text_to_type, press_enter=False)
+                success = insert_text(text_to_type, press_enter=should_enter)
                 verb = "Pasted"
             else:
                 success = type_text(text_to_type)
                 verb = "Typed"
-            
+                if success and should_enter:
+                    time.sleep(0.04)
+                    try:
+                        from distr.core.actions.keyboard import press_keys
+
+                        if not press_keys(["enter"]):
+                            return f"Typed {len(text_to_type)} characters, but failed to press Enter."
+                    except Exception as exc:
+                        return f"Typed {len(text_to_type)} characters, but failed to press Enter: {exc}"
+
             if success:
+                if should_enter:
+                    return f"{verb} {len(text_to_type)} characters and pressed Enter."
                 return f"{verb} {len(text_to_type)} characters as keyboard input."
             else:
                 return f"Error: Failed to type text. Please check logs for details."
@@ -343,6 +361,6 @@ class TypeTextTool(BaseTool):
             logger.error(f"Error in TypeTextTool: {e}", exc_info=True)
             return f"Error typing text: {str(e)}"
     
-    async def _arun(self, text: Optional[str] = None, source: str = "auto", **kwargs) -> str:
+    async def _arun(self, text: Optional[str] = None, source: str = "auto", press_enter: bool = False, **kwargs) -> str:
         """Async version of _run."""
-        return self._run(text=text, source=source, **kwargs)
+        return self._run(text=text, source=source, press_enter=press_enter, **kwargs)

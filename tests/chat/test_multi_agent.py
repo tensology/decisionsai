@@ -542,17 +542,19 @@ def test_playwright_tool_fails_closed_and_follows_capabilities(ma, monkeypatch):
     ids = ma['ids']
     read = 'page.goto("https://example.com"); print(page.title())'
     click = 'page.goto("https://example.com"); page.click("text=More")'
-    # primary: reading runs, clicking needs approval while the safety setting is on
+    sensitive = 'page.goto("https://example.com"); page.click("text=Delete")'
+    # primary: reading and benign clicks run, sensitive actions need approval while the safety setting is on
     monkeypatch.setattr(ag, 'current_agent_id', lambda strict=False: ids['Hayley'])
     tool = PlaywrightTool()
     from distr.core.chat_approvals import Decision
     verdict = {'answer': None}
     asked = _cards(monkeypatch, answer=lambda s: verdict['answer'](s) if verdict['answer'] else Decision(False, 'No answer.'))
     assert tool._safety_refusal(read, 'x') == ''
-    assert 'not approved' in tool._safety_refusal(click, 'x')              # unanswered card => no
+    assert tool._safety_refusal(click, 'x') == ''
+    assert 'not approved' in tool._safety_refusal(sensitive, 'x')          # unanswered card => no
     assert asked and 'Hayley wants to' in asked[-1]
     ma['save']({'initiative_ask_sensitive': False})  # 'Ask before sensitive actions' off
-    assert tool._safety_refusal(click, 'x') == ''                           # Paul's setting honoured for full agents
+    assert tool._safety_refusal(sensitive, 'x') == ''                       # Paul's setting honoured for full agents
     # limited agent: clicking always asks, even with the setting off
     monkeypatch.setattr(ag, 'current_agent_id', lambda strict=False: ids['Uncle Roger'])
     assert tool._safety_refusal(read, 'x') == ''

@@ -1,4 +1,5 @@
 """Remote control command dispatch mixin."""
+import collections
 import difflib
 import logging
 import os
@@ -29,8 +30,119 @@ _WEBRTC_SERVER_LOCK = threading.Lock()
 
 REMOTE_STT_DIRECT_EXTS = {".wav", ".flac"}
 
+FAST_INPUT_COMMANDS = frozenset({
+    "mouse_move",
+    "mouse_down",
+    "mouse_up",
+    "scroll",
+    "left_click",
+    "right_click",
+    "double_click",
+    "set_mouse_position",
+    "type_text",
+    "paste_text",
+    "set_clipboard",
+    "get_clipboard",
+    "key_up",
+    "key_down",
+    "key_left",
+    "key_right",
+    "key_enter",
+    "key_space",
+    "key_tab",
+    "key_backspace",
+    "key_delete",
+    "key_escape",
+    "key_home",
+    "key_end",
+    "key_page_up",
+    "key_page_down",
+    "key_break",
+    "key_swap_window",
+    "key_minimize",
+    "key_maximize",
+    "key_close_window",
+    "key_select_all",
+    "key_copy",
+    "key_paste",
+    "key_combo",
+})
+
 
 class RemoteControlCommandsMixin:
+    def _ensure_fast_input_worker(self):
+        cond = getattr(self, "_fast_input_cond", None)
+        if cond is None:
+            cond = threading.Condition()
+            self._fast_input_cond = cond
+            self._fast_input_queue = collections.deque()
+            self._fast_pending_move = None
+            self._fast_pending_scroll = None
+            self._fast_input_worker = threading.Thread(
+                target=self._run_fast_input_worker,
+                name="rc-fast-input",
+                daemon=True,
+            )
+            self._fast_input_worker.start()
+        return cond
+
+    def _run_fast_input_worker(self):
+        cond = self._fast_input_cond
+        while True:
+            with cond:
+                while (
+                    self._fast_pending_move is None
+                    and self._fast_pending_scroll is None
+                    and not self._fast_input_queue
+                ):
+                    cond.wait()
+                pending_move = self._fast_pending_move
+                self._fast_pending_move = None
+                pending_scroll = self._fast_pending_scroll
+                self._fast_pending_scroll = None
+                next_item = self._fast_input_queue.popleft() if self._fast_input_queue else None
+
+            if pending_move is not None:
+                try:
+                    self._handle_remote_control_command(pending_move)
+                except Exception as exc:
+                    logger.debug("Fast mouse_move worker error: %s", exc)
+            if pending_scroll is not None:
+                try:
+                    self._handle_remote_control_command(pending_scroll)
+                except Exception as exc:
+                    logger.debug("Fast scroll worker error: %s", exc)
+            if next_item is not None:
+                try:
+                    self._handle_remote_control_command(next_item)
+                except Exception as exc:
+                    logger.debug("Fast input worker error: %s", exc)
+
+    def _enqueue_fast_input(self, data: dict) -> None:
+        """Coalesce bursts of mouse_move/scroll while keeping key/click ordering intact."""
+        cond = self._ensure_fast_input_worker()
+        cmd = data.get("command")
+        with cond:
+            if cmd == "mouse_move":
+                self._fast_pending_move = data
+            elif cmd == "scroll":
+                cmd_data = data.get("data") if isinstance(data.get("data"), dict) else {}
+                try:
+                    dx = int(cmd_data.get("dx") or 0)
+                    dy = int(cmd_data.get("dy") or 0)
+                except (TypeError, ValueError):
+                    dx, dy = 0, 0
+                prev = self._fast_pending_scroll
+                if prev is not None and isinstance(prev.get("data"), dict):
+                    dx += int(prev["data"].get("dx") or 0)
+                    dy += int(prev["data"].get("dy") or 0)
+                self._fast_pending_scroll = {
+                    **data,
+                    "data": {**cmd_data, "dx": dx, "dy": dy},
+                }
+            else:
+                self._fast_input_queue.append(data)
+            cond.notify()
     def _handle_remote_control_command(self, data: dict):
         """
         Handle remote control commands from the server via WebSocket.
@@ -63,7 +175,7 @@ class RemoteControlCommandsMixin:
         if command == "screenshot_stream":
             self._dispatch_screenshot_stream(data)
             return
-        if command in ("webrtc_offer", "webrtc_close"):
+        if command in ("webrtc_offer", "webrtc_close", "webrtc_sfu_start", "webrtc_sfu_stop", "set_active_screen"):
             self._dispatch_webrtc(data)
             return
         if command == "remote_presence":
@@ -308,7 +420,7 @@ class RemoteControlCommandsMixin:
                     x = command_data.get("x")
                     y = command_data.get("y")
                     screen_number = command_data.get("screen_number")
-                    button = command_data.get("button", "left")
+                    button = self._normalize_mouse_button(command_data.get("button", "left"))
 
                     logger.info(
                         f"set_mouse_position received: x={x}, y={y}, screen={screen_number}"
@@ -357,17 +469,29 @@ class RemoteControlCommandsMixin:
                     )
 
                 elif command == "mouse_down":
+                    self._last_remote_input_ts = time.monotonic()
                     # Press and hold mouse button at optional x,y (or current position)
                     x = command_data.get("x")
                     y = command_data.get("y")
                     screen_number = command_data.get("screen_number")
-                    button = command_data.get("button", "left")
+                    button = self._normalize_mouse_button(command_data.get("button", "left"))
+                    instant = bool(command_data.get("instant"))
                     try:
+                        held = getattr(self, "_webrtc_button_held", None)
+                        if held:
+                            if platform.system() == "Darwin":
+                                self._webrtc_mac_mouse("up", held)
+                            elif pyautogui:
+                                pyautogui.mouseUp(button=held)
+                            self._webrtc_button_held = None
                         if x is not None and y is not None and screen_number is not None:
                             self._move_mouse_to(
-                                x, y, screen_number, instant=bool(command_data.get("instant"))
+                                x, y, screen_number, instant=instant
                             )
-                        if pyautogui:
+                        if instant and platform.system() == "Darwin":
+                            self._webrtc_mac_mouse("down", button)
+                            self._webrtc_button_held = button
+                        elif pyautogui:
                             pyautogui.mouseDown(button=button)
                         self._send_websocket_message({
                             "type": "remote_control_response", "command": "mouse_down",
@@ -380,10 +504,14 @@ class RemoteControlCommandsMixin:
                         })
 
                 elif command == "mouse_up":
+                    self._last_remote_input_ts = time.monotonic()
                     # Release mouse button
-                    button = command_data.get("button", "left")
+                    button = self._normalize_mouse_button(command_data.get("button", "left"))
                     try:
-                        if pyautogui:
+                        if (bool(command_data.get("instant")) or getattr(self, "_webrtc_button_held", None)) and platform.system() == "Darwin":
+                            self._webrtc_mac_mouse("up", button)
+                            self._webrtc_button_held = None
+                        elif pyautogui:
                             pyautogui.mouseUp(button=button)
                         self._send_websocket_message({
                             "type": "remote_control_response", "command": "mouse_up",
@@ -396,24 +524,47 @@ class RemoteControlCommandsMixin:
                         })
 
                 elif command == "mouse_move":
+                    self._last_remote_input_ts = time.monotonic()
                     # Move mouse to absolute x,y without clicking (for drag operations)
                     x = command_data.get("x")
                     y = command_data.get("y")
                     screen_number = command_data.get("screen_number")
                     if x is not None and y is not None and screen_number is not None:
                         try:
-                            self._move_mouse_to(
-                                x, y, screen_number, instant=bool(command_data.get("instant"))
-                            )
-                            self._send_websocket_message({
-                                "type": "remote_control_response", "command": "mouse_move",
-                                "request_id": request_id, "data": {"success": True},
-                            })
+                            held = getattr(self, "_webrtc_button_held", None)
+                            if held and platform.system() == "Darwin":
+                                self._webrtc_mac_mouse("drag", held, x, y, screen_number)
+                            else:
+                                self._move_mouse_to(
+                                    x, y, screen_number, instant=bool(command_data.get("instant"))
+                                )
+                            if not command_data.get("no_ack"):
+                                self._send_websocket_message({
+                                    "type": "remote_control_response", "command": "mouse_move",
+                                    "request_id": request_id, "data": {"success": True},
+                                })
                         except Exception as e:
                             self._send_websocket_message({
                                 "type": "remote_control_response", "command": "mouse_move",
                                 "request_id": request_id, "error": str(e), "data": {},
                             })
+
+                elif command == "scroll":
+                    self._last_remote_input_ts = time.monotonic()
+                    try:
+                        dx = int(command_data.get("dx") or 0)
+                        dy = int(command_data.get("dy") or 0)
+                        self._webrtc_scroll(dx, dy)
+                        if not command_data.get("no_ack"):
+                            self._send_websocket_message({
+                                "type": "remote_control_response", "command": "scroll",
+                                "request_id": request_id, "data": {"success": True},
+                            })
+                    except Exception as e:
+                        self._send_websocket_message({
+                            "type": "remote_control_response", "command": "scroll",
+                            "request_id": request_id, "error": str(e), "data": {},
+                        })
 
                 elif command == "right_click":
                     x = command_data.get("x")
@@ -439,7 +590,9 @@ class RemoteControlCommandsMixin:
                     else:
                         # Right click current pos
                         try:
-                            if pyautogui:
+                            if platform.system() == "Darwin" and self._mac_quartz_mouse_click("right"):
+                                pass
+                            elif pyautogui:
                                 pyautogui.rightClick()
                             # Take screenshot
                             screens_info = self._get_screens_list()
@@ -467,8 +620,10 @@ class RemoteControlCommandsMixin:
                 elif command == "left_click":
                     # Left click at current cursor position (no coordinates needed)
                     try:
-                        if pyautogui:
-                            pyautogui.click()
+                        if platform.system() == "Darwin" and self._mac_quartz_mouse_click("left"):
+                            pass
+                        elif pyautogui:
+                            pyautogui.click(button="left")
                         if take_screenshot:
                             # Take screenshot after click
                             try:
@@ -722,6 +877,87 @@ class RemoteControlCommandsMixin:
                         }
                     )
 
+                elif command == "key_left":
+                    success = self._press_key("left", take_screenshot=take_screenshot)
+                    self._send_websocket_message(
+                        {
+                            "type": "remote_control_response",
+                            "command": "key_left",
+                            "request_id": request_id,
+                            "data": {"success": success},
+                        }
+                    )
+
+                elif command == "key_right":
+                    success = self._press_key("right", take_screenshot=take_screenshot)
+                    self._send_websocket_message(
+                        {
+                            "type": "remote_control_response",
+                            "command": "key_right",
+                            "request_id": request_id,
+                            "data": {"success": success},
+                        }
+                    )
+
+                elif command == "key_delete":
+                    success = self._press_key("delete", take_screenshot=take_screenshot)
+                    self._send_websocket_message(
+                        {
+                            "type": "remote_control_response",
+                            "command": "key_delete",
+                            "request_id": request_id,
+                            "data": {"success": success},
+                        }
+                    )
+
+                elif command == "key_home":
+                    success = self._press_key("home", take_screenshot=take_screenshot)
+                    self._send_websocket_message(
+                        {
+                            "type": "remote_control_response",
+                            "command": "key_home",
+                            "request_id": request_id,
+                            "data": {"success": success},
+                        }
+                    )
+
+                elif command == "key_end":
+                    success = self._press_key("end", take_screenshot=take_screenshot)
+                    self._send_websocket_message(
+                        {
+                            "type": "remote_control_response",
+                            "command": "key_end",
+                            "request_id": request_id,
+                            "data": {"success": success},
+                        }
+                    )
+
+                elif command == "key_combo":
+                    raw_keys = command_data.get("keys")
+                    keys = [
+                        str(k).strip().lower()
+                        for k in (raw_keys if isinstance(raw_keys, list) else [])
+                        if isinstance(k, str) and 1 <= len(k.strip()) <= 16
+                    ]
+                    if keys:
+                        success = self._press_key_combination(
+                            keys, take_screenshot=take_screenshot
+                        )
+                    else:
+                        success = False
+                    resp_data = {"success": success}
+                    if success and command_data.get("sync_clipboard") and keys and keys[-1] in ("c", "x"):
+                        time.sleep(0.05)
+                        resp_data["clipboard_text"] = self._get_remote_clipboard_text()
+                    self._send_websocket_message(
+                        {
+                            "type": "remote_control_response",
+                            "command": "key_combo",
+                            "request_id": request_id,
+                            "data": resp_data,
+                        }
+                    )
+
                 elif command == "key_enter":
                     success = self._press_key("enter", take_screenshot=take_screenshot)
                     self._send_websocket_message(
@@ -815,7 +1051,6 @@ class RemoteControlCommandsMixin:
 
                 elif command == "key_swap_window":
                     # Command + ~ (macOS) or Alt + Tab (Windows/Linux) — switch windows
-                    import platform
                     if platform.system() == "Darwin":
                         success = self._press_key_combination(
                             ["command", "`"], take_screenshot=take_screenshot
@@ -834,7 +1069,6 @@ class RemoteControlCommandsMixin:
                     )
 
                 elif command == "key_minimize":
-                    import platform
                     if platform.system() == "Darwin":
                         success = self._press_key_combination(["command", "m"], take_screenshot=take_screenshot)
                     else:
@@ -845,7 +1079,6 @@ class RemoteControlCommandsMixin:
                     })
 
                 elif command == "key_maximize":
-                    import platform
                     if platform.system() == "Darwin":
                         success = self._press_key_combination(["ctrl", "command", "f"], take_screenshot=take_screenshot)
                     else:
@@ -856,7 +1089,6 @@ class RemoteControlCommandsMixin:
                     })
 
                 elif command == "key_close_window":
-                    import platform
                     if platform.system() == "Darwin":
                         success = self._press_key_combination(["command", "w"], take_screenshot=take_screenshot)
                     else:
@@ -868,8 +1100,6 @@ class RemoteControlCommandsMixin:
 
                 elif command == "key_select_all":
                     # Control + A (or Command + A on macOS) - Select all
-                    import platform
-
                     if platform.system() == "Darwin":
                         # Use Command on macOS for standard shortcuts
                         success = self._press_key_combination(
@@ -891,31 +1121,55 @@ class RemoteControlCommandsMixin:
 
                 elif command == "key_copy":
                     # Control + C (or Command + C on macOS) - Copy
-                    import platform
-
                     if platform.system() == "Darwin":
-                        # Use Command on macOS for standard shortcuts
                         success = self._press_key_combination(
                             ["command", "c"], take_screenshot=take_screenshot
                         )
                     else:
-                        # Use Control on Windows/Linux
                         success = self._press_key_combination(
                             ["ctrl", "c"], take_screenshot=take_screenshot
                         )
+                    resp_data = {"success": success}
+                    if success and command_data.get("sync_clipboard"):
+                        time.sleep(0.05)
+                        resp_data["clipboard_text"] = self._get_remote_clipboard_text()
                     self._send_websocket_message(
                         {
                             "type": "remote_control_response",
                             "command": "key_copy",
                             "request_id": request_id,
-                            "data": {"success": success},
+                            "data": resp_data,
+                        }
+                    )
+
+                elif command == "set_clipboard":
+                    clip_text = command_data.get("text")
+                    if clip_text is None:
+                        clip_text = ""
+                    success = self._set_remote_clipboard_text(str(clip_text))
+                    if not command_data.get("no_ack"):
+                        self._send_websocket_message(
+                            {
+                                "type": "remote_control_response",
+                                "command": "set_clipboard",
+                                "request_id": request_id,
+                                "data": {"success": bool(success)},
+                            }
+                        )
+
+                elif command == "get_clipboard":
+                    clip_text = self._get_remote_clipboard_text()
+                    self._send_websocket_message(
+                        {
+                            "type": "remote_control_response",
+                            "command": "get_clipboard",
+                            "request_id": request_id,
+                            "data": {"success": True, "clipboard_text": clip_text},
                         }
                     )
 
                 elif command == "key_paste":
                     # Control + V (or Command + V on macOS) - Paste
-                    import platform
-
                     if platform.system() == "Darwin":
                         # Use Command on macOS for standard shortcuts
                         success = self._press_key_combination(

@@ -497,11 +497,26 @@ class ToolWiringMixin:
             ticket_routing_tokens = (
                 "create_ticket",
                 "list_tickets",
+                "list_boards",
+                "list_jira_tickets",
+                "list_trello_tickets",
+                "list_external_tickets",
                 "move_ticket",
                 "delete_ticket",
                 "update_ticket",
                 "get_ticket",
                 "list tickets",
+                "show tickets",
+                "read tickets",
+                "fetch tickets",
+                "list boards",
+                "jira tickets",
+                "trello tickets",
+                "jira",
+                "trello",
+                "kanban",
+                "ticket board",
+                "board tickets",
                 "move ticket",
                 "delete ticket",
                 "update ticket",
@@ -513,21 +528,35 @@ class ToolWiringMixin:
                 tn = "create_ticket"
                 existing = self._tools_dict.get(tn)
                 if existing is not None:
-                    msg = (
-                        f"Use the '{tn}' tool directly — it is already in your active set. "
-                        "For board work use action='list_tickets', 'move_ticket', "
-                        "'update_ticket', 'delete_ticket', or 'merge_ticket' "
-                        "with keep_id and duplicate_id."
-                    )
+                    sticky_names = set(getattr(self, "_sticky_tool_names", set()))
+                    newly_exposed = tn not in sticky_names
+                    if newly_exposed:
+                        sticky_names.add(tn)
+                        self._sticky_tool_names = sticky_names
+                        msg = (
+                            f"Tool '{tn}' is now exposed for this request. "
+                            "For board or ticket listing/management call it directly with "
+                            "action='list_boards', 'list_tickets', 'list_jira_tickets', "
+                            "'list_trello_tickets', 'move_ticket', 'update_ticket', "
+                            "'delete_ticket', or 'merge_ticket' with keep_id and duplicate_id."
+                        )
+                    else:
+                        msg = (
+                            f"Use the '{tn}' tool directly — it is already in your active set. "
+                            "For board work use action='list_boards', 'list_tickets', "
+                            "'list_jira_tickets', 'list_trello_tickets', 'move_ticket', "
+                            "'update_ticket', 'delete_ticket', or 'merge_ticket' "
+                            "with keep_id and duplicate_id."
+                        )
                     log_request_tool_event(
                         query=qnorm,
                         success=True,
                         injected_tool_name=tn,
                         model_name=_mn,
-                        injection_performed=False,
+                        injection_performed=newly_exposed,
                         message=msg,
                     )
-                    return (True, msg, False)
+                    return (True, msg, newly_exposed)
                 cached = _tool_cache.get(tn)
                 if cached is not None:
                     self._tools.append(cached)
@@ -537,7 +566,8 @@ class ToolWiringMixin:
                     self._sticky_tool_names.add(cached.name)
                     msg = (
                         f"Tool '{tn}' is now available for ticket board operations. "
-                        "Call it with action='list_tickets', 'move_ticket', "
+                        "Call it with action='list_boards', 'list_tickets', "
+                        "'list_jira_tickets', 'list_trello_tickets', 'move_ticket', "
                         "'update_ticket', 'delete_ticket', or 'merge_ticket' "
                         "with keep_id and duplicate_id."
                     )

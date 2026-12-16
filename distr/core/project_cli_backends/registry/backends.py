@@ -131,7 +131,7 @@ class PiBackend(ProjectCliBackend):
     description = "Pi coding agent via RPC. This remains the default project backend."
     supports_rpc = True
     supports_install = False
-    setup_instructions = "Install Pi with: npm install -g @mariozechner/pi-coding-agent"
+    setup_instructions = "Install Pi with: npm install -g @earendil-works/pi-coding-agent"
     capabilities = BackendCapabilities(
         persistent_session=True,
         steering=True,
@@ -1443,8 +1443,35 @@ class CodexBackend(OneShotCliBackend):
     name = "Codex CLI"
     description = "OpenAI Codex CLI backend for project implementation tasks."
     executable_candidates = ["codex"]
-    command_args = ["exec", "--skip-git-repo-check", "--trust"]
+    command_args = ["exec", "--skip-git-repo-check"]
     structured_jsonl = True
+    _TRUST_FLAG_CACHE: dict[str, bool] = {}
+
+    @classmethod
+    def _supports_trust_flag(cls, executable: str) -> bool:
+        """Return True if the installed codex binary supports `codex exec --trust` (0.169.0+)."""
+        key = str(executable or "").strip()
+        if not key:
+            return True
+        if key in cls._TRUST_FLAG_CACHE:
+            return cls._TRUST_FLAG_CACHE[key]
+        if not os.path.isfile(key):
+            # Synthetic or unresolvable path (e.g. unit tests) assumes upstream 0.169.0+ CLI.
+            return True
+        try:
+            proc = subprocess.run(
+                [key, "exec", "--help"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                check=False,
+            )
+            help_text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            supported = "--trust" in help_text
+        except Exception:
+            supported = False
+        cls._TRUST_FLAG_CACHE[key] = supported
+        return supported
     setup_instructions = (
         "Install and authenticate Codex CLI, then make sure the codex command is on PATH."
     )
@@ -1593,7 +1620,10 @@ class CodexBackend(OneShotCliBackend):
         return totals
 
     def _build_command(self, executable: str, task: ProjectTask) -> list[str]:
-        cmd = [executable] + self.command_args + ["--json"]
+        cmd = [executable] + list(self.command_args)
+        if self._supports_trust_flag(executable) and "--trust" not in cmd:
+            cmd.append("--trust")
+        cmd.append("--json")
         # Planning and independent-review steps are contracts for observation,
         # not implementation. Enforce that boundary in Codex itself instead of
         # merely detecting writes after the worker has polluted the project.
@@ -1653,7 +1683,7 @@ class HermesAgentBackend(OneShotCliBackend):
         cmd = [executable] + self.command_args
         if task.model and task.model not in ("auto", "default"):
             cmd += ["--model", task.model]
-        return cmd + [task.instruction]
+        return cmd + ["-q", task.instruction]
 
 
 class OpenCodeBackend(OneShotCliBackend):
@@ -1671,12 +1701,14 @@ class OpenCodeBackend(OneShotCliBackend):
 
     def _build_command(self, executable: str, task: ProjectTask) -> list[str]:
         cmd = [executable] + self.command_args
+        if task.folder:
+            cmd += ["--dir", task.folder]
         if task.model and task.model not in ("auto", "default", ""):
             model = task.model
             provider = str(task.adapter_options.get("model_provider") or "").strip().lower()
             if provider == "kilocode" and not model.startswith("kilo/"):
                 model = f"kilo/{model}"
-            cmd += ["--dir", task.folder, "-m", model]
+            cmd += ["-m", model]
         return cmd + [task.instruction]
 
     async def send_task(self, task: ProjectTask, on_event: Optional[EventCallback] = None) -> BackendTaskResult:
@@ -1727,6 +1759,8 @@ class ClineBackend(OneShotCliBackend):
 
     def _build_command(self, executable: str, task: ProjectTask) -> list[str]:
         cmd = [executable] + self.command_args
+        if task.folder:
+            cmd += ["--cwd", task.folder]
         if task.model and task.model not in ("auto", "default", ""):
             cmd += ["--model", task.model]
         return cmd + [task.instruction]

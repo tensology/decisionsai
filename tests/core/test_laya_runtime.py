@@ -112,3 +112,19 @@ def test_low_confidence_discussion_assessment_requires_full_model_review(monkeyp
 
     assert result["needs_full_model_review"] is True
     assert result["qualified_for_routing"] is False
+
+
+def test_assess_development_request_recommends_orchestrate_vs_direct(monkeypatch):
+    from distr.core.workflow.execution_mode import assess_development_request
+
+    monkeypatch.setattr(laya_runtime, "get_mode", lambda: "off")
+
+    simple = assess_development_request("Fix typo in README")
+    assert simple["recommended_mode"] == "direct"
+    assert simple["parallelizable"] is False
+
+    complex_req = assess_development_request(
+        "Build backend API endpoints, frontend UI components, and Playwright verification tests end-to-end across modules"
+    )
+    assert complex_req["recommended_mode"] == "orchestrate"
+    assert complex_req["parallelizable"] is True

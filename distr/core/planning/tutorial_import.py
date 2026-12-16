@@ -410,11 +410,11 @@ def import_tutorial_project(
     src_videos = Path(videos_dir)
     for mp4 in sorted(src_videos.glob("*.mp4")):
         dst = videos_out / mp4.name
-        if not dst.is_file() or dst.stat().st_size != mp4.stat().st_size:
+        if not dst.is_file():
             shutil.copy2(mp4, dst)
     for vtt in sorted(src_videos.glob("*.vtt")):
         dst = captions_out / vtt.name
-        if not dst.is_file() or dst.stat().st_size != vtt.stat().st_size:
+        if not dst.is_file():
             shutil.copy2(vtt, dst)
 
     if timeline_archive:
@@ -561,9 +561,26 @@ def import_tutorial_project(
         total_chapters = len(chapters_src)
         for seq_idx, (ch_num, stem, mp4_path) in enumerate(chapters_src, start=1):
             pretty = _pretty_chapter_title(stem)
+            target = plan_dir / f"{seq_idx:02d}-{_slug(pretty, f'chapter-{seq_idx}')}.wire"
+            prior = db.query(PlanItem).filter_by(workspace_id=workspace.id, file_path=str(target)).first()
+            if prior and target.is_file():
+                # Reimport is additive. Preserve chapter edits, ticket links and custom compositions.
+                text = target.read_text(encoding="utf-8")
+                def header(name, fallback):
+                    prefix = f"# decisions-board-{name}: "
+                    return next((line[len(prefix):] for line in text.splitlines() if line.startswith(prefix)), fallback)
+                prior_duration = float(header("duration", "0"))
+                flow_line = next((line for line in text.splitlines() if line.startswith("# decisions-flow: ")), "")
+                nodes = json.loads(flow_line.removeprefix("# decisions-flow: ") or "{}").get("nodes", {})
+                created_boards.append(dict(order=seq_idx, item_id=prior.id, ticket_id=int(header("ticket", "0")),
+                    title=prior.title, duration_s=prior_duration, video=next(iter(nodes.values()), {}).get("media_path"),
+                    cues=len(parse_vtt_cues(captions_out / f"{stem}.vtt"))))
+                cumulative_s += prior_duration
+                continue
             vinfo = probe_video_info(mp4_path)
             raw_dur = float(vinfo["duration_s"])
-            source_start = detect_leading_blank_seconds(mp4_path)
+            # Black video frames can contain speech. Never silently trim a narrated opening.
+            source_start = 0.0 if vinfo["has_audio"] else detect_leading_blank_seconds(mp4_path)
             dur = round(max(0.5, raw_dur - source_start), 2)
             vtt_path = captions_out / f"{stem}.vtt"
             cues = parse_vtt_cues(vtt_path) if vtt_path.is_file() else []
@@ -641,6 +658,7 @@ def import_tutorial_project(
                     "kind": "captions",
                     "name": f"{vtt_path.name}",
                     "media_path": f"captions/{vtt_path.name}",
+                    "source_start": source_start,
                     "start": 0.0,
                     "duration": dur,
                     "lane": "captions",
@@ -660,7 +678,15 @@ def import_tutorial_project(
                 "opacity": 1.0,
                 "lane": "hyperframe",
             })
-            if music_file is not None:
+            if vinfo["has_audio"]:
+                # Keep the complete recording (which may already include music) on one editable lane.
+                layers.append({
+                    "id": f"voice-ch{seq_idx:02d}", "kind": "audio", "stem": "voice",
+                    "lane": "Voice", "name": pretty, "media_path": f"videos/{mp4_path.name}",
+                    "start": 0.0, "duration": dur, "volume": 1.0,
+                    "lines": [[c["start_s"], c["end_s"], c["text"]] for c in cues],
+                })
+            elif music_file is not None:
                 src_offset = round(cumulative_s % max(1.0, music_dur), 2) if music_dur > 0 else 0.0
                 layers.append({
                     "id": f"mus-ch{seq_idx:02d}",
@@ -685,7 +711,7 @@ def import_tutorial_project(
                         "order": 0,
                         "media_path": f"videos/{mp4_path.name}",
                         "source_start": source_start,
-                        "muted": False,
+                        "muted": vinfo["has_audio"],
                         "volume": 1.0,
                         "note": " ".join(c["text"] for c in cues[:3])[:400] or pretty,
                     }
@@ -871,9 +897,30 @@ def apply_brand_kit(project_dir: Path, workspace_id: int | None, brand_kit: dict
                                 lines[idx] = "# decisions-board-layers: " + json.dumps(layer_list)
                                 changed = True
                     if changed:
+                        from sqlalchemy import func
+                        from distr.core.db.workflow import PlanItemRevision
+
                         new_content = "\n".join(lines) + "\n"
-                        chash = write_item_file(ws, item, new_content)
+                        max_rev = (
+                            db.query(func.max(PlanItemRevision.revision))
+                            .filter(PlanItemRevision.item_id == item.id)
+                            .scalar()
+                            or 0
+                        )
+                        next_rev = int(max_rev) + 1
+                        chash = write_item_file(ws, item, new_content, revision=next_rev)
+                        item.content = new_content
                         item.content_hash = chash
+                        db.add(
+                            PlanItemRevision(
+                                item_id=item.id,
+                                revision=next_rev,
+                                title=item.title,
+                                content=new_content,
+                                source="brand_kit",
+                                instruction="Applied Brand Kit across storyboards",
+                            )
+                        )
                         updated_boards += 1
                 db.commit()
 

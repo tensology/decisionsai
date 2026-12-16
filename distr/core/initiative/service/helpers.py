@@ -481,6 +481,18 @@ def _maybe_suggest_from_desktop_awareness(settings: dict) -> None:
     """Ambient suggestions: observe -> assess -> speak. Fail-closed all the way."""
     if not bool(settings.get("initiative_recommendations")):
         return
+    from distr.core.initiative.policy import migrate_initiative_level
+
+    level = migrate_initiative_level(str(settings.get("initiative_level") or "operate"))
+    if level == "observe":
+        return
+    try:
+        from distr.core.initiative.value_monitor import _is_quiet_hours
+
+        if _is_quiet_hours(settings):
+            return
+    except Exception:
+        pass
 
     from distr.core.initiative import suggestion_store as store
     from distr.core.initiative.situation_log import summarise as situation_summary
@@ -505,6 +517,8 @@ def _maybe_suggest_from_desktop_awareness(settings: dict) -> None:
         budget = max(0, int(settings.get("initiative_suggestion_budget_per_day", 6)))
     except (TypeError, ValueError):
         budget = 6
+    used_today = store.count_since(time.time() - 86400.0)
+    budget_remaining = max(0, budget - used_today)
     try:
         threshold = float(settings.get("initiative_interrupt_threshold", 0.85))
     except (TypeError, ValueError):
@@ -540,7 +554,7 @@ def _maybe_suggest_from_desktop_awareness(settings: dict) -> None:
     inbox, interrupts = gate(
         [assessment],
         interrupt_threshold=threshold,
-        budget_remaining=budget,
+        budget_remaining=budget_remaining,
         seen=known,
     )
     if not inbox:

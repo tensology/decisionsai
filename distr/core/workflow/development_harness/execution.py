@@ -1245,7 +1245,7 @@ def dispatch_development_prompt(
     if autonomy_level is None:
         raise ValueError(
             f"Unsupported Development autonomy level {str(raw_autonomy)!r}; "
-            "expected full, goal, plan or approval."
+            "expected full, goal, orchestrate, plan or approval."
         )
     if autonomy_level == "goal":
         # Goal threads (Tensology approvals, composer "Goal") dispatch exactly
@@ -1358,7 +1358,7 @@ def dispatch_development_prompt(
         logger.debug("Skill auto-match failed for chat %s; continuing without skills", chat_id, exc_info=True)
         turn_skill_ids = list(explicit_skill_ids)
         skill_recommendation = ""
-    selected_route = _dh()._route(project, metadata, assessment, board_id=board_id)
+    selected_route = _dh()._route(project, metadata, assessment, board_id=board_id, autonomy_level=autonomy_level)
     backend, model, adapter_options, complexity = selected_route
     if metadata.get("worktree") is not None:
         from distr.core.project_cli_backends.ide_handoff import is_ide_backend

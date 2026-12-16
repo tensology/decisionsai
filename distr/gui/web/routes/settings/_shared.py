@@ -324,6 +324,15 @@ class InitiativeSettings(BaseModel):
     initiative_ask_external_comms: bool = True
     initiative_ask_file_changes: bool = True
     initiative_ask_sensitive: bool = True
+    initiative_telegram_notify_suggestions: bool = False
+    initiative_recommendations: bool = False
+    initiative_own_channel: str = ""
+    initiative_owner_whatsapp: str = ""
+    orchestrator_debug_enabled: bool = False
+    planning_dev_server_url: str = ""
+    initiative_monitored_urls: str = ""
+    initiative_quiet_hours_start: int = 22
+    initiative_quiet_hours_end: int = 7
 
 
 # ---------------------------------------------------------------------------

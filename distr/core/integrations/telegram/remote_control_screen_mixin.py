@@ -444,7 +444,9 @@ class RemoteControlScreenMixin:
             try:
                 import Quartz
 
-                event = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x, y), 0)
+                source = self._mac_quartz_event_source(Quartz)
+                event = Quartz.CGEventCreateMouseEvent(source, Quartz.kCGEventMouseMoved, (x, y), 0)
+                Quartz.CGEventSetFlags(event, 0)
                 Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
                 return
             except Exception:

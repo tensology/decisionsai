@@ -87,6 +87,39 @@ def delegate_task(
             "artifacts": [],
         }
 
+    try:
+        chat_id = int(os.environ.get("DECISIONS_CHAT_ID", "0") or 0)
+    except ValueError:
+        chat_id = 0
+    if _runner is None and chat_id > 0:
+        from distr.core.workflow.subagent_runtime import spawn_subagent, wait_subagents
+
+        try:
+            created, _ = spawn_subagent(
+                chat_id,
+                role=f"Delegate ({target_backend})",
+                task=clean_instruction,
+                read_only=bool(read_only),
+                backend=target_backend,
+                model_name=(model or "").strip(),
+                depth=depth,
+            )
+            results = wait_subagents(chat_id, [created["id"]], timeout_seconds=300.0)
+            final = results[0] if results else created
+            ok = final.get("status") == "completed"
+            summary = str(final.get("summary") or final.get("output") or final.get("error") or final.get("status") or "")[:2000]
+            return {
+                "ok": ok,
+                "tool": "delegate_task",
+                "summary": summary,
+                "artifacts": [],
+                "backend": target_backend,
+                "model": final.get("model_name") or model or "",
+                "subagent_id": created["id"],
+            }
+        except Exception as exc:
+            return {"ok": False, "tool": "delegate_task", "summary": f"Delegation failed: {exc}", "artifacts": []}
+
     project_id = int(os.environ.get("DECISIONS_PROJECT_ID", "0") or 0)
     if _runner is None:
         if not project_id:

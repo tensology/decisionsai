@@ -1,4 +1,4 @@
-"""macOS desktop permission setup dialog — shown on .app launch when checks fail."""
+"""macOS desktop permission setup dialog - styled with canonical `--studio-*` tokens and focus auto-refresh."""
 
 from __future__ import annotations
 
@@ -18,51 +18,115 @@ from distr.core.macos_permissions import (
 
 logger = logging.getLogger(__name__)
 
-_DIALOG_STYLE = """
+# Canonical DecisionsAI `--studio-*` contract from design-system.html
+_STUDIO_DIALOG_STYLE = """
     QDialog {
-        background-color: #343541;
+        background-color: #0d1642;
         color: #ececf1;
     }
     QLabel {
         color: #ececf1;
         background: transparent;
         border: none;
+        font-size: 13px;
     }
-    QPushButton {
-        background-color: #40414f;
-        color: #ececf1;
-        border: 1px solid #565869;
+    QLabel#mutedIntro {
+        color: #a5acc5;
+        font-size: 13px;
+    }
+    QLabel#itemDetail {
+        color: #a5acc5;
+        font-size: 12px;
+    }
+    QLabel#badgeWarn {
+        background-color: rgba(245, 158, 11, 0.16);
+        color: #fbbf24;
+        border: 1px solid rgba(245, 158, 11, 0.38);
+        border-radius: 6px;
+        padding: 3px 9px;
+        font-size: 11px;
+        font-weight: 600;
+    }
+    QLabel#badgeOk {
+        background-color: rgba(34, 197, 94, 0.16);
+        color: #4ade80;
+        border: 1px solid rgba(34, 197, 94, 0.38);
+        border-radius: 6px;
+        padding: 3px 9px;
+        font-size: 11px;
+        font-weight: 600;
+    }
+    QScrollBar:vertical {
+        background: transparent;
+        width: 8px;
+        margin: 2px 0 2px 4px;
+    }
+    QScrollBar::handle:vertical {
+        background: rgba(255, 255, 255, 0.22);
         border-radius: 4px;
-        padding: 6px 12px;
+        min-height: 24px;
     }
-    QPushButton:hover {
-        background-color: #565869;
+    QScrollBar::handle:vertical:hover {
+        background: rgba(255, 255, 255, 0.34);
     }
-    QPushButton#primaryBtn {
-        background-color: #007bff;
-        border-color: #007bff;
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+        height: 0px;
     }
-    QPushButton#primaryBtn:hover {
-        background-color: #0069d9;
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+        background: transparent;
     }
     QFrame#itemFrame {
-        background-color: #40414f;
-        border: 1px solid #565869;
-        border-radius: 6px;
+        background-color: #1b2140;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 10px;
+    }
+    QPushButton {
+        background-color: #28315e;
+        color: #ececf1;
+        border: 1px solid rgba(255, 255, 255, 0.20);
+        border-radius: 8px;
+        padding: 7px 14px;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    QPushButton:hover {
+        background-color: #323d73;
+    }
+    QPushButton:focus {
+        border: 2px solid #f97316;
+    }
+    QPushButton#ghostBtn {
+        background-color: transparent;
+        color: #a5acc5;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    QPushButton#ghostBtn:hover {
+        color: #ececf1;
+        background-color: #1b2140;
+    }
+    QPushButton#primaryBtn {
+        background-color: #f97316;
+        color: #0d1642;
+        border: 1px solid #f97316;
+    }
+    QPushButton#primaryBtn:hover {
+        background-color: #fb923c;
+        border-color: #fb923c;
     }
 """
 
 
 class MacOSPermissionsDialog(QtWidgets.QDialog):
-    """Guide the user through macOS privacy toggles for desktop tools."""
+    """Guide the user through macOS privacy toggles, auto-refreshing when switching back from System Settings."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, initial_report: dict | None = None, start_sidecar: bool = True):
         super().__init__(parent)
-        self.setWindowTitle("Allow Decisions on this Mac")
+        self.setWindowTitle("Allow DecisionsAI on this Mac")
         self.setModal(True)
-        self.setMinimumWidth(520)
-        self.setMinimumHeight(320)
-        self.setStyleSheet(_DIALOG_STYLE)
+        self.setMinimumWidth(540)
+        self.setMinimumHeight(340)
+        self.resize(560, 470)
+        self.setStyleSheet(_STUDIO_DIALOG_STYLE)
         self.setWindowFlags(
             Qt.WindowType.Dialog
             | Qt.WindowType.WindowStaysOnTopHint
@@ -70,15 +134,21 @@ class MacOSPermissionsDialog(QtWidgets.QDialog):
             | Qt.WindowType.WindowCloseButtonHint
         )
 
-        self._report: dict = {}
+        self._start_sidecar = start_sidecar
+        self._report: dict = initial_report or {}
         self._items_layout: QtWidgets.QVBoxLayout | None = None
+        self._was_inactive = False
 
         root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
+
         intro = QtWidgets.QLabel(
-            "Decisions needs macOS permission for screenshots, clicks, and voice. "
-            "Enable Decisions in System Settings, then click Check again. "
-            "You can continue without voice if you do not use it."
+            "Enable the permissions below in System Settings so DecisionsAI can capture frames, "
+            "act inside windows, and hear push-to-talk. Switching back here refreshes status automatically. "
+            "After granting Screen Recording, macOS asks to reopen DecisionsAI and resumes right where you left off."
         )
+        intro.setObjectName("mutedIntro")
         intro.setWordWrap(True)
         root.addWidget(intro)
 
@@ -87,29 +157,50 @@ class MacOSPermissionsDialog(QtWidgets.QDialog):
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         self._items_host = QtWidgets.QWidget()
+        self._items_host.setStyleSheet("background: transparent;")
         self._items_layout = QtWidgets.QVBoxLayout(self._items_host)
         self._items_layout.setContentsMargins(0, 0, 0, 0)
+        self._items_layout.setSpacing(10)
         scroll.setWidget(self._items_host)
         root.addWidget(scroll, stretch=1)
 
         actions = QtWidgets.QHBoxLayout()
-        self._check_btn = QtWidgets.QPushButton("Check again")
-        self._check_btn.setObjectName("primaryBtn")
+        actions.setSpacing(10)
+
+        self._continue_btn = QtWidgets.QPushButton("Skip for now")
+        self._continue_btn.setObjectName("ghostBtn")
+        self._continue_btn.clicked.connect(self._continue)
+        actions.addWidget(self._continue_btn)
+
+        actions.addStretch()
+
+        self._check_btn = QtWidgets.QPushButton("Refresh")
         self._check_btn.clicked.connect(self._reload)
         actions.addWidget(self._check_btn)
 
         self._open_all_btn = QtWidgets.QPushButton("Open System Settings")
+        self._open_all_btn.setObjectName("primaryBtn")
         self._open_all_btn.clicked.connect(self._open_all_missing)
         actions.addWidget(self._open_all_btn)
 
-        actions.addStretch()
-
-        continue_btn = QtWidgets.QPushButton("Continue")
-        continue_btn.clicked.connect(self._continue)
-        actions.addWidget(continue_btn)
         root.addLayout(actions)
 
-        self._reload()
+        app = QtWidgets.QApplication.instance()
+        if app is not None and hasattr(app, "applicationStateChanged"):
+            app.applicationStateChanged.connect(self._on_app_state_changed)
+
+        if initial_report is not None:
+            self._render_report(initial_report)
+        else:
+            self._reload()
+
+    def _on_app_state_changed(self, state: Qt.ApplicationState) -> None:
+        if state != Qt.ApplicationState.ApplicationActive:
+            self._was_inactive = True
+            return
+        if self.isVisible() and self._was_inactive:
+            self._was_inactive = False
+            self._reload()
 
     def _continue(self) -> None:
         mark_permissions_setup_dismissed()
@@ -124,8 +215,21 @@ class MacOSPermissionsDialog(QtWidgets.QDialog):
                 child.widget().deleteLater()
 
     def _reload(self) -> None:
-        """Refresh checks and close automatically when setup is complete."""
-        self._report = collect_permission_report(start_sidecar=True)
+        try:
+            from distr.core.onboarding_state import load_onboarding_state, save_onboarding_state
+
+            st = load_onboarding_state()
+            if not st.completed and st.resume_step != "permissions":
+                st.advance_to("permissions")
+                save_onboarding_state(st)
+        except Exception:
+            pass
+
+        report = collect_permission_report(start_sidecar=self._start_sidecar)
+        self._render_report(report)
+
+    def _render_report(self, report: dict) -> None:
+        self._report = report
         if not permissions_setup_needed(self._report):
             mark_permissions_setup_dismissed()
             self.accept()
@@ -146,46 +250,52 @@ class MacOSPermissionsDialog(QtWidgets.QDialog):
         frame = QtWidgets.QFrame()
         frame.setObjectName("itemFrame")
         layout = QtWidgets.QVBoxLayout(frame)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(6)
 
         header = QtWidgets.QHBoxLayout()
         title = QtWidgets.QLabel(item.get("title") or item.get("id") or "Permission")
-        title.setStyleSheet("font-weight: 600; border: none; background: transparent;")
+        title.setStyleSheet("font-weight: 600; font-size: 13px;")
         header.addWidget(title, stretch=1)
-        status = QtWidgets.QLabel("Needs setup")
-        status.setStyleSheet("color: #fbbf24; border: none; background: transparent;")
-        header.addWidget(status)
+
+        status = QtWidgets.QLabel("NEEDS SETUP")
+        status.setObjectName("badgeWarn")
+        header.addWidget(status, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(header)
 
         if item.get("detail"):
             detail = QtWidgets.QLabel(str(item["detail"]))
+            detail.setObjectName("itemDetail")
             detail.setWordWrap(True)
-            detail.setStyleSheet("color: #9ca3af; font-size: 13px; border: none; background: transparent;")
             layout.addWidget(detail)
 
-        if item.get("enable_in_settings"):
+        if item.get("enable_in_settings") and item.get("enable_in_settings") != item.get("detail"):
             hint = QtWidgets.QLabel(str(item["enable_in_settings"]))
+            hint.setObjectName("itemDetail")
             hint.setWordWrap(True)
-            hint.setStyleSheet("color: #9ca3af; font-size: 12px; border: none; background: transparent;")
             layout.addWidget(hint)
 
-        row = QtWidgets.QHBoxLayout()
         pane = item.get("settings_pane")
-        if pane:
-            open_btn = QtWidgets.QPushButton("Open Settings")
-            open_btn.clicked.connect(lambda _=False, p=pane: open_privacy_pane(str(p)))
-            row.addWidget(open_btn)
-        if item.get("can_prompt") and item.get("prompt_target"):
-            prompt_btn = QtWidgets.QPushButton("Show permission prompt")
-            target = str(item["prompt_target"])
+        can_prompt = bool(item.get("can_prompt") and item.get("prompt_target"))
+        if pane or can_prompt:
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(8)
+            if pane:
+                open_btn = QtWidgets.QPushButton("Open pane")
+                open_btn.clicked.connect(lambda _=False, p=pane: open_privacy_pane(str(p)))
+                row.addWidget(open_btn)
+            if can_prompt:
+                prompt_btn = QtWidgets.QPushButton("Prompt now")
+                target = str(item["prompt_target"])
 
-            def _prompt(t=target) -> None:
-                request_python_permission(t)
-                self._reload()
+                def _prompt(_checked=False, t=target) -> None:
+                    request_python_permission(t)
+                    self._reload()
 
-            prompt_btn.clicked.connect(_prompt)
-            row.addWidget(prompt_btn)
-        row.addStretch()
-        layout.addLayout(row)
+                prompt_btn.clicked.connect(_prompt)
+                row.addWidget(prompt_btn)
+            row.addStretch()
+            layout.addLayout(row)
 
         return frame
 
@@ -203,11 +313,7 @@ class MacOSPermissionsDialog(QtWidgets.QDialog):
 
 
 def offer_macos_permissions_setup(parent=None) -> bool:
-    """
-    Show the setup dialog only when desktop permissions are still incomplete.
-
-    Returns True when setup is complete (or platform is not macOS).
-    """
+    """Show the setup dialog only when desktop permissions are still incomplete."""
     import platform
 
     if platform.system() != "Darwin":
@@ -215,14 +321,9 @@ def offer_macos_permissions_setup(parent=None) -> bool:
 
     report = collect_permission_report(start_sidecar=True)
     if not permissions_setup_needed(report):
-        logger.debug("macOS permissions complete — skipping setup dialog")
+        logger.debug("macOS permissions complete - skipping setup dialog")
         return True
 
-    try:
-        dialog = MacOSPermissionsDialog(parent=parent)
-        dialog.exec()
-    except Exception as exc:
-        logger.warning("macOS permissions dialog failed: %s", exc, exc_info=True)
-        return False
-
+    dlg = MacOSPermissionsDialog(parent, initial_report=report)
+    dlg.exec()
     return not permissions_setup_needed(collect_permission_report(start_sidecar=False))

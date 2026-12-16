@@ -112,3 +112,28 @@ def test_generative_board_text_passes_page_outline_checks():
     text = "# decisions-board: generative\n# decisions-graph: " + json.dumps(graph) + "\n"
     assert validate_wireframe(text) == []
     assert validate_flow_sidecar(text, "wire", asset_ids=set()) == []
+
+
+def test_frames_sidecar_validation():
+    valid_payload = {
+        "v": 1,
+        "nodes": {"customers": {"note": "Primary list"}},
+        "frames": [
+            {"id": "frame-1", "title": "Customer Flow", "x": 10, "y": 20, "w": 480, "h": 320, "color": "orange", "order": 0},
+        ],
+    }
+    line = f"# decisions-flow: {json.dumps(valid_payload, sort_keys=True, separators=(',', ':'))}\n"
+    assert validate_flow_sidecar(PAGE + line, "wire", asset_ids=set()) == []
+
+    bad_cases = [
+        ({"v": 1, "nodes": {}, "frames": "nope"}, "must be a list"),
+        ({"v": 1, "nodes": {}, "frames": [{"id": "9bad", "title": "X", "x": 0, "y": 0, "w": 100, "h": 100}]}, "valid id"),
+        ({"v": 1, "nodes": {}, "frames": [{"id": "f1", "title": "", "x": 0, "y": 0, "w": 100, "h": 100}]}, "title of 1 to 80"),
+        ({"v": 1, "nodes": {}, "frames": [{"id": "f1", "title": "X", "x": 0, "y": 0, "w": 20, "h": 100}]}, "numeric \"w\" >= 40"),
+        ({"v": 1, "nodes": {}, "frames": [{"id": "f1", "title": "X", "x": 0, "y": 0, "w": 100, "h": 100, "color": "pink"}]}, "unknown color"),
+        ({"v": 1, "nodes": {}, "frames": [{"id": "f1", "title": "X", "x": 0, "y": 0, "w": 100, "h": 100}, {"id": "f1", "title": "Y", "x": 0, "y": 0, "w": 100, "h": 100}]}, "Duplicate flow frame id"),
+    ]
+    for payload, msg in bad_cases:
+        bad_line = f"# decisions-flow: {json.dumps(payload, separators=(',', ':'))}\n"
+        with pytest.raises(PlanValidationError, match=msg):
+            validate_flow_sidecar(PAGE + bad_line, "wire", asset_ids=set())

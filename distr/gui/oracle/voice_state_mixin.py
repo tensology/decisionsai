@@ -108,6 +108,12 @@ class OracleVoiceStateMixin:
         signal_manager.push_to_talk_start.emit()
         self.ptt_requested = True
         self._dismiss_tts_player_for_capture("ptt_press")
+        try:
+            from distr.core.turn_runtime.prewarm import trigger_ptt_prewarm_async
+
+            trigger_ptt_prewarm_async()
+        except Exception:
+            pass
     
     def _on_ptt_delay_complete(self):
         """

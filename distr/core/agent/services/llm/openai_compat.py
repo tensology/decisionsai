@@ -77,6 +77,49 @@ class OpenAICompatibleLLMService(BaseLLMService):
     # against this and abandons its response instead of speaking it a second time.
     _response_generation = 0
     _DIRECT_SPEECH_TOOLS = {"speak_on_desktop"}
+    _FAST_LOCAL_NO_ACK_TOOLS = frozenset({
+        "clipboard_action",
+        "update_steps",
+        "text_editing",
+        "create_snippet",
+        "use_snippet",
+        "snippets",
+        "volume_control",
+        "media_control",
+        "window_management",
+        "launch_app",
+        "smart_open",
+        "special_key",
+        "mouse_movement",
+        "mode_control",
+        "chat_settings",
+        "read_aloud",
+        "speak_on_desktop",
+    })
+    _BOOKKEEPING_ONLY_TOOLS = frozenset({"update_steps"})
+    _ASYNC_DELEGATION_TOOLS = frozenset({
+        "dispatch_workstreams",
+        "pi_agent",
+        "run_workflow",
+        "continue_workflow",
+        "delegated_workflow",
+    })
+    _DEFERRED_WORK_PROMISE_RE = re.compile(
+        r"(?i)\b(?:"
+        r"give\s+me\s+a\s+(?:second|moment|sec|minute)"
+        r"|i['’]?m\s+(?:shaping|working\s+on|putting\s+together|building|writing|drafting)"
+        r"|i['’]?ll\s+(?:shape|turn\s+it\s+into|write\s+it|put\s+it|build\s+it|draft\s+it)"
+        r"|not\s+yet"
+        r"|working\s+on\s+it"
+        r")\b"
+    )
+    _UNFINISHED_UPDATE_STEPS_CORRECTION_PROMPT = (
+        "System check: You only updated the `update_steps` checklist and left steps pending or in_progress "
+        "without executing the requested action. `update_steps` does NOT queue or start any background work. "
+        "Do NOT tell the user to wait or say you are shaping it. Complete the requested action now in this turn "
+        "(for example, call `clipboard_action` with `action='set'` and the standalone ready-to-paste `content`), "
+        "mark the finished steps done, and then confirm."
+    )
     _GENERIC_TOOL_COMPLETIONS = {"done", "done.", "finished", "finished."}
     _MAX_PROVIDER_TOOLS = 128
     _MUTATING_ORCHESTRATION_TOOLS = {
@@ -592,6 +635,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
             # ── Agentic tool loop: keep calling LLM while it returns tool_calls ──
             round_num = 0
+            unfinished_steps_guard_retried = False
             from distr.core.agent.loop_guard import ReadLoopGuard
             max_tool_rounds = limits.tool_rounds if tool_calls else 0
             read_guard = ReadLoopGuard.for_chat()
@@ -697,11 +741,54 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     begin_synthesis(current_chat_id)
                 except Exception:
                     logger.debug("Could not mark chat synthesis", exc_info=True)
+                guard_stream = (
+                    not unfinished_steps_guard_retried
+                    and OpenAICompatibleLLMService._needs_unfinished_steps_continuation(self)
+                )
                 follow_up_content, follow_up_tool_calls = await watch.wait(
-                    self._process_follow_up(tools_list=tools_list), chat_id=current_chat_id)
+                    self._process_follow_up(tools_list=tools_list, suppress_chat_stream=guard_stream),
+                    chat_id=current_chat_id,
+                )
                 if my_generation != self._response_generation or self._cancelled:
                     await watch.record_stop("interrupted", current_chat_id)
                     return
+                if (
+                    not follow_up_tool_calls
+                    and not unfinished_steps_guard_retried
+                    and round_num < max_tool_rounds
+                    and OpenAICompatibleLLMService._needs_unfinished_steps_continuation(
+                        self, follow_up_content
+                    )
+                ):
+                    unfinished_steps_guard_retried = True
+                    logger.warning(
+                        "%s: Model stopped after update_steps with unfinished steps and no real work executed; forcing continuation",
+                        self.SERVICE_NAME,
+                    )
+                    if follow_up_content.strip():
+                        self._messages.append({"role": "assistant", "content": follow_up_content})
+                    self._messages.append({
+                        "role": "user",
+                        "content": OpenAICompatibleLLMService._UNFINISHED_UPDATE_STEPS_CORRECTION_PROMPT,
+                    })
+                    follow_up_content, follow_up_tool_calls = await watch.wait(
+                        self._process_follow_up(tools_list=tools_list),
+                        chat_id=current_chat_id,
+                    )
+                    if my_generation != self._response_generation or self._cancelled:
+                        await watch.record_stop("interrupted", current_chat_id)
+                        return
+                elif (
+                    guard_stream
+                    and not follow_up_tool_calls
+                    and follow_up_content.strip()
+                    and self.event_queue
+                ):
+                    from distr.core.agent.services.llm.text_utils import clean_model_text_for_chat
+
+                    display = clean_model_text_for_chat(follow_up_content, strip_whitespace=False)
+                    if display:
+                        self.event_queue.put(('chat_stream_token', {'token': display}), block=False)
                 if not follow_up_tool_calls:
                     await self._auto_send_file_to_telegram()
 
@@ -1481,7 +1568,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
             except Exception:
                 logger.debug("Could not emit round-cap event", exc_info=True)
 
-    async def _process_follow_up(self, tools_list=None):
+    async def _process_follow_up(self, tools_list=None, *, suppress_chat_stream: bool = False):
         """Make a follow-up API call after tool execution. Returns (content, tool_calls).
         
         If tools_list is provided, the LLM can call more tools in the next round.
@@ -1537,6 +1624,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
                         self.event_queue
                         and not tool_call_detected
                         and not suppress_direct_speech_completion
+                        and not suppress_chat_stream
                     ):
                         from distr.core.agent.services.llm.text_utils import clean_model_text_for_chat
                         display_chunk = clean_model_text_for_chat(c, strip_whitespace=False)
@@ -1568,7 +1656,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
         if suppress_direct_speech_completion and not tool_calls and content:
             if OpenAICompatibleLLMService._is_generic_tool_completion(content):
                 content = ""
-            elif self.event_queue:
+            elif self.event_queue and not suppress_chat_stream:
                 from distr.core.agent.services.llm.text_utils import clean_model_text_for_chat
                 display = clean_model_text_for_chat(content, strip_whitespace=False)
                 if display:
@@ -1693,19 +1781,76 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 self._messages.append({"tool_call_id": tc["id"], "role": "tool", "name": func_name,
                                        "content": f"Error: Tool '{func_name}' not found"})
 
+    def _needs_unfinished_steps_continuation(self, reply_text: str = "") -> bool:
+        """Return True when the turn updated `update_steps` with pending work but didn't act."""
+        called_tools: set[str] = set()
+        latest_steps_payload: dict | None = None
+        for msg in reversed(getattr(self, "_messages", []) or []):
+            if msg.get("role") == "user":
+                break
+            if msg.get("role") != "tool":
+                continue
+            name = str(msg.get("name") or "").strip()
+            if not name:
+                continue
+            called_tools.add(name)
+            if name == "update_steps" and latest_steps_payload is None:
+                try:
+                    parsed = json.loads(str(msg.get("content") or ""))
+                    if isinstance(parsed, dict):
+                        latest_steps_payload = parsed
+                except (TypeError, json.JSONDecodeError):
+                    latest_steps_payload = None
+        if "update_steps" not in called_tools or (called_tools & OpenAICompatibleLLMService._ASYNC_DELEGATION_TOOLS):
+            return False
+        if not latest_steps_payload:
+            return False
+        steps = latest_steps_payload.get("steps") or []
+        has_unfinished = any(
+            isinstance(step, dict) and str(step.get("status") or "").lower() in {"in_progress", "pending"}
+            for step in steps
+        )
+        if not has_unfinished:
+            return False
+        if called_tools.issubset(OpenAICompatibleLLMService._BOOKKEEPING_ONLY_TOOLS):
+            return True
+        clean_reply = str(reply_text or "").strip()
+        return bool(clean_reply and OpenAICompatibleLLMService._DEFERRED_WORK_PROMISE_RE.search(clean_reply))
+
     @staticmethod
     def _should_speak_acknowledgment(last_user_message: str, tool_calls: list) -> bool:
         """Return True when a brief progress acknowledgment is actually useful.
 
         Heuristic:
-        - Avoid repetitive acknowledgments for quick/direct commands.
+        - Never speak a queued/preparing preamble for fast local tools (clipboard,
+          update_steps, snippets, volume/media, UI hotkeys).
+        - Strip injected RAG/clipboard/plan wrappers before counting words or
+          checking long-running intent markers.
         - Use acknowledgments for likely long-running requests so users are not left
           in silence while background work begins.
         """
         if not tool_calls:
             return False
 
-        message = (last_user_message or "").strip().lower()
+        called_names = {
+            str(tc.get("function", {}).get("name", "")).strip()
+            for tc in tool_calls
+            if isinstance(tc, dict)
+        }
+        called_names.discard("")
+        if called_names and called_names.issubset(OpenAICompatibleLLMService._FAST_LOCAL_NO_ACK_TOOLS):
+            return False
+
+        try:
+            from distr.core.agent.services.llm.tool_execution_policy import (
+                _latest_user_instruction,
+            )
+
+            cleaned_message = _latest_user_instruction(last_user_message or "")
+        except Exception:
+            cleaned_message = str(last_user_message or "")
+
+        message = cleaned_message.strip().lower()
         words = [w for w in re.split(r"\s+", message) if w]
 
         # Short direct commands ("open chrome", "paste", "click here") should not
@@ -1719,11 +1864,6 @@ class OpenAICompatibleLLMService(BaseLLMService):
             "continue_workflow",
             "playwright_browser",
             "screenshot_analyzer",
-        }
-        called_names = {
-            tc.get("function", {}).get("name", "")
-            for tc in tool_calls
-            if isinstance(tc, dict)
         }
         if called_names & long_running_tools:
             return True

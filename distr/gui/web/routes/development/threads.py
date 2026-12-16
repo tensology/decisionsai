@@ -228,9 +228,9 @@ def register_routes(router, templates):
         execution_profile = str(data.execution_profile or "code").strip().lower()
         if route_mode not in {"auto", "manual"}:
             return JSONResponse({"detail": "route_mode must be auto or manual"}, status_code=422)
-        if autonomy_level not in {"full", "approval", "plan", "goal"}:
+        if autonomy_level not in {"full", "approval", "plan", "goal", "orchestrate"}:
             return JSONResponse(
-                {"detail": f"Unknown autonomy level {autonomy_level!r}; expected full, goal, plan or approval."},
+                {"detail": f"Unknown autonomy level {autonomy_level!r}; expected full, goal, orchestrate, plan or approval."},
                 status_code=422,
             )
         if execution_profile not in {"code", "design", "research", "operations"}:
@@ -1383,49 +1383,12 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(e)}, status_code=500)
 
 
-    def _load_thread_subagents(chat_id: int) -> list[dict]:
-        from distr.core.db import Chat, get_session
-
-        with get_session() as db:
-            chat = db.get(Chat, int(chat_id))
-            if not chat:
-                raise LookupError("Thread not found.")
-            try:
-                params = json.loads(chat.params or "{}") if isinstance(chat.params, str) else dict(chat.params or {})
-            except Exception:
-                params = {}
-            dev = params.get("development") if isinstance(params.get("development"), dict) else {}
-            subs = dev.get("subagents")
-            return list(subs) if isinstance(subs, list) else []
-
-    def _mutate_thread_subagents(chat_id: int, mutator):
-        from distr.core.db import Chat, get_session
-
-        with get_session() as db:
-            chat = db.get(Chat, int(chat_id))
-            if not chat:
-                raise LookupError("Thread not found.")
-            try:
-                params = json.loads(chat.params or "{}") if isinstance(chat.params, str) else dict(chat.params or {})
-            except Exception:
-                params = {}
-            dev = params.get("development")
-            if not isinstance(dev, dict):
-                dev = {}
-            subs = dev.get("subagents")
-            if not isinstance(subs, list):
-                subs = []
-            result = mutator(subs)
-            dev["subagents"] = subs
-            params["development"] = dev
-            chat.params = json.dumps(params, ensure_ascii=False)
-            db.commit()
-            return result, subs
-
     @router.get("/workflows/studio/tasks/{chat_id}/subagents")
     async def workflow_studio_list_subagents(chat_id: int):
         try:
-            subs = await asyncio.to_thread(_load_thread_subagents, chat_id)
+            from distr.core.workflow.subagent_runtime import list_subagents
+
+            subs = await asyncio.to_thread(list_subagents, chat_id)
             return JSONResponse({"success": True, "chat_id": int(chat_id), "subagents": subs})
         except LookupError as e:
             return JSONResponse({"detail": str(e)}, status_code=404)
@@ -1433,40 +1396,49 @@ def register_routes(router, templates):
             logger.error("List thread subagents failed: %s", e, exc_info=True)
             return JSONResponse({"detail": str(e)}, status_code=500)
 
+    @router.get("/workflows/studio/tasks/{chat_id}/subagents/{subagent_id}")
+    async def workflow_studio_get_subagent(chat_id: int, subagent_id: str):
+        try:
+            from distr.core.workflow.subagent_runtime import get_subagent
+
+            sub = await asyncio.to_thread(get_subagent, chat_id, subagent_id)
+            return JSONResponse({"success": True, "chat_id": int(chat_id), "subagent": sub})
+        except LookupError as e:
+            return JSONResponse({"detail": str(e)}, status_code=404)
+        except Exception as e:
+            logger.error("Get thread subagent failed: %s", e, exc_info=True)
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
     @router.post("/workflows/studio/tasks/{chat_id}/subagents")
     async def workflow_studio_spawn_subagent(chat_id: int, payload: dict):
         try:
-            import uuid
-            from datetime import datetime, timezone
+            from distr.core.workflow.subagent_runtime import SubagentCapacityError, spawn_subagent
 
             role = str(payload.get("role") or "").strip()[:120]
-            task = str(payload.get("task") or "").strip()[:2000]
+            task = str(payload.get("task") or "").strip()[:4000]
             if not role:
                 return JSONResponse({"detail": "role is required"}, status_code=422)
-            model_name = str(payload.get("model_name") or "").strip()[:120]
-            workspace_mode = str(payload.get("workspace_mode") or "inherit").strip()[:40]
-
-            def _add(subs: list[dict]):
-                item = {
-                    "id": uuid.uuid4().hex[:10],
-                    "role": role,
-                    "task": task,
-                    "model_name": model_name,
-                    "workspace_mode": workspace_mode,
-                    "status": "running",
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }
-                subs.insert(0, item)
-                return item
-
-            created, subs = await asyncio.to_thread(_mutate_thread_subagents, chat_id, _add)
+            created, subs = await asyncio.to_thread(
+                spawn_subagent,
+                chat_id,
+                role=role,
+                task=task,
+                complexity=str(payload.get("complexity") or "auto"),
+                read_only=bool(payload.get("read_only", False)),
+                workspace_mode=str(payload.get("workspace_mode") or "auto"),
+                backend=str(payload.get("backend") or ""),
+                model_name=str(payload.get("model_name") or payload.get("model") or ""),
+            )
             return JSONResponse(
                 {"success": True, "subagent": created, "subagents": subs},
                 status_code=201,
             )
         except LookupError as e:
             return JSONResponse({"detail": str(e)}, status_code=404)
+        except SubagentCapacityError as e:
+            return JSONResponse({"detail": str(e)}, status_code=409)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=422)
         except Exception as e:
             logger.error("Spawn thread subagent failed: %s", e, exc_info=True)
             return JSONResponse({"detail": str(e)}, status_code=500)
@@ -1474,27 +1446,30 @@ def register_routes(router, templates):
     @router.patch("/workflows/studio/tasks/{chat_id}/subagents/{subagent_id}")
     async def workflow_studio_update_subagent(chat_id: int, subagent_id: str, payload: dict):
         try:
-            from datetime import datetime, timezone
+            from distr.core.workflow.subagent_runtime import (
+                list_subagents,
+                message_subagent,
+                update_subagent_metadata,
+            )
 
-            allowed_statuses = {"queued", "running", "waiting", "completed", "stopped", "failed"}
+            guidance = str(payload.get("guidance") or payload.get("message") or "").strip()
+            if guidance:
+                delivery = await asyncio.to_thread(message_subagent, chat_id, subagent_id, guidance)
+                subs = await asyncio.to_thread(list_subagents, chat_id)
+                return JSONResponse({"success": bool(delivery.get("accepted")), **delivery, "subagents": subs})
 
-            def _update(subs: list[dict]):
-                for item in subs:
-                    if str(item.get("id")) == str(subagent_id):
-                        if "status" in payload:
-                            st = str(payload.get("status") or "").strip().lower()
-                            if st in allowed_statuses:
-                                item["status"] = st
-                        if "summary" in payload:
-                            item["summary"] = str(payload.get("summary") or "").strip()[:2000]
-                        item["updated_at"] = datetime.now(timezone.utc).isoformat()
-                        return item
-                raise LookupError("Subagent not found.")
-
-            updated, subs = await asyncio.to_thread(_mutate_thread_subagents, chat_id, _update)
+            updated, subs = await asyncio.to_thread(
+                update_subagent_metadata,
+                chat_id,
+                subagent_id,
+                status=payload.get("status"),
+                summary=payload.get("summary"),
+            )
             return JSONResponse({"success": True, "subagent": updated, "subagents": subs})
         except LookupError as e:
             return JSONResponse({"detail": str(e)}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=422)
         except Exception as e:
             logger.error("Update thread subagent failed: %s", e, exc_info=True)
             return JSONResponse({"detail": str(e)}, status_code=500)
@@ -1502,14 +1477,9 @@ def register_routes(router, templates):
     @router.delete("/workflows/studio/tasks/{chat_id}/subagents/{subagent_id}")
     async def workflow_studio_delete_subagent(chat_id: int, subagent_id: str):
         try:
-            def _remove(subs: list[dict]):
-                before = len(subs)
-                subs[:] = [item for item in subs if str(item.get("id")) != str(subagent_id)]
-                if len(subs) == before:
-                    raise LookupError("Subagent not found.")
-                return subagent_id
+            from distr.core.workflow.subagent_runtime import delete_subagent
 
-            _, subs = await asyncio.to_thread(_mutate_thread_subagents, chat_id, _remove)
+            subs = await asyncio.to_thread(delete_subagent, chat_id, subagent_id)
             return JSONResponse({"success": True, "subagents": subs})
         except LookupError as e:
             return JSONResponse({"detail": str(e)}, status_code=404)

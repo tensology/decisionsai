@@ -137,6 +137,21 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
 
         logger.info("ComputerUse[%s]: starting — goal=%r max_iter=%d", execution_id, goal[:80], max_iter)
 
+        # Optional zero-LLM instant desktop command short-circuit (<2 ms) after first cancellation check
+        if config.get("enable_instant_commands"):
+            if _se()._computer_use_cancelled(run_id=run_id, chat_id=chat_id, turn_id=turn_id):
+                return {
+                    "output": self._cu_format_summary(
+                        goal,
+                        iteration_log,
+                        "Cancelled before the next computer-use action.",
+                    ),
+                    "passed": False,
+                }
+            instant_outcome = self._cu_try_instant_goal(goal, config)
+            if instant_outcome is not None:
+                return instant_outcome
+
         for i in range(max_iter):
             if _se()._computer_use_cancelled(run_id=run_id, chat_id=chat_id, turn_id=turn_id):
                 return {
@@ -367,8 +382,13 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
         except Exception as exc:
             return False, f"post_check {check_type!r} failed closed: {exc}"
 
-    def _cu_capture_screenshot(self, max_width: int = 1280) -> Optional[str]:
-        """Capture the screen and return a base64 JPEG resized to max_width."""
+    def _cu_capture_screenshot(
+        self,
+        max_width: int = 1280,
+        *,
+        private_window_rects: Optional[List[List[int]]] = None,
+    ) -> Optional[str]:
+        """Capture the screen and return a base64 JPEG resized to max_width (with optional app-scoped window masking)."""
         try:
             from distr.core.agent.tools.input.sidecar_http import call_sidecar_tool
             result = call_sidecar_tool("capture_screen", {}, timeout=15)
@@ -380,16 +400,226 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
             from PIL import Image
             raw = base64.b64decode(raw_b64)
             img = Image.open(io.BytesIO(raw)).convert("RGB")
+            if private_window_rects is not None:
+                from distr.core.capture.privacy_guard import FrameGuard, mask_frame_to_rects
+
+                img = mask_frame_to_rects(img, private_window_rects)
             w, h = img.size
             if w > max_width:
                 scale = max_width / w
                 img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=80)
-            return base64.b64encode(buf.getvalue()).decode()
+            jpeg_bytes = buf.getvalue()
+            if private_window_rects is not None:
+                scaled_rects = private_window_rects
+                if w > max_width:
+                    s = max_width / w
+                    scaled_rects = [
+                        [int(r[0] * s), int(r[1] * s), max(1, int(r[2] * s)), max(1, int(r[3] * s))]
+                        for r in private_window_rects
+                        if len(r) == 4
+                    ]
+                guard = FrameGuard(scaled_rects, size=img.size)
+                if not guard.check_jpeg(jpeg_bytes):
+                    logger.error("ComputerUse: FrameGuard blocked frame (%s)", guard.tripped)
+                    return None
+            return base64.b64encode(jpeg_bytes).decode()
         except Exception as exc:
             logger.error("ComputerUse: screenshot failed: %s", exc)
             return None
+
+    def _cu_try_instant_goal(self, goal: str, config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Attempt <2 ms zero-LLM instant command dispatch gated by SafetyGate."""
+        from distr.core.instant_commands import InstantError, default_instant_tracker
+        from distr.core.safety import SafetyGate, parse_command_line
+
+        mode = str(config.get("mode") or "background")
+        pointer = config.get("pointer")
+        ptr_tuple = (int(pointer[0]), int(pointer[1])) if isinstance(pointer, (list, tuple)) and len(pointer) == 2 else None
+        try:
+            matched = default_instant_tracker.match_and_plan(
+                goal,
+                width=int(config.get("frame_width", 1440)),
+                height=int(config.get("frame_height", 900)),
+                pointer=ptr_tuple,
+                app=config.get("target_app"),
+            )
+        except InstantError:
+            return None
+        if matched is None:
+            return None
+
+        _intent, lines = matched
+        return self.execute_streamed_computer_use_plan(
+            [line + "\n" for line in lines],
+            mode=mode,  # type: ignore[arg-type]
+            element_table=config.get("element_table"),
+            target_pid=config.get("target_pid"),
+        )
+
+    def execute_streamed_computer_use_plan(
+        self,
+        stream_chunks,
+        *,
+        mode: str = "background",
+        coordinate_space: str = "pixels",
+        frame_width: int = 1440,
+        frame_height: int = 900,
+        element_table=None,
+        target_pid: Optional[int] = None,
+        killswitch=None,
+        on_target_preview=None,
+        sidecar_caller=None,
+    ) -> Dict[str, Any]:
+        """Dispatch streamed command lines as each newline arrives, guarded by StreamGuard, SafetyGate, and KillSwitch."""
+        from distr.core.action_clock import ActionTiming, SessionClock
+        from distr.core.safety import EscTwiceKillSwitch, LineParser, SafetyGate, moves_focus
+        from distr.core.turn_runtime.stream_guard import StreamGuard
+
+        if sidecar_caller is None:
+            from distr.core.agent.tools.input.sidecar_http import call_sidecar_tool
+
+            sidecar_caller = call_sidecar_tool
+
+        clock = SessionClock()
+        guard = StreamGuard()
+        parser = LineParser(
+            coordinate_space=coordinate_space,
+            frame_width=frame_width,
+            frame_height=frame_height,
+        )
+        gate = SafetyGate(mode=mode)  # type: ignore[arg-type]
+        ks = killswitch or EscTwiceKillSwitch()
+        timings: List[Dict[str, Any]] = []
+        executed: List[str] = []
+        focused_el = None
+        req_t = clock.now()
+
+        def _dispatch_one(cmd, idx: int) -> tuple[bool, str]:
+            nonlocal focused_el
+            if ks.tripped:
+                for rel in ks.held.drain_release_commands():
+                    executed.append(f"released:{rel.raw}")
+                return False, f"Aborted by killswitch: {ks.tripped_reason}"
+
+            timing = ActionTiming(turn=1, index=idx, command=cmd.raw, frame_t=0.0, request_t=req_t, headers_t=req_t)
+            timing.line_start_t = clock.now()
+            timing.line_done_t = timing.line_start_t
+
+            target_el = element_table.get(cmd.element_id) if (element_table is not None and cmd.element_id) else None
+
+            # Parallel target preview feedback before safety gate finishes
+            if callable(on_target_preview):
+                if target_el is not None:
+                    on_target_preview(
+                        int(target_el["x"]) + int(target_el["w"]) // 2,
+                        int(target_el["y"]) + int(target_el["h"]) // 2,
+                        cmd.raw,
+                    )
+                elif "x" in cmd.args and "y" in cmd.args:
+                    on_target_preview(int(cmd.args["x"]), int(cmd.args["y"]), cmd.raw)
+
+            verdict = gate.evaluate_sync(
+                cmd,
+                target_element=target_el,
+                focused_element=focused_el,
+                held_modifiers=ks.held.any_held,
+            )
+            if verdict.decision == "deny":
+                timing.dispatched_t = clock.now()
+                timings.append(timing.to_dict())
+                return False, f"Blocked by safety gate ({verdict.reason}): {cmd.raw}"
+            if verdict.decision == "confirm":
+                timing.dispatched_t = clock.now()
+                timings.append(timing.to_dict())
+                return False, f"Confirmation required ({verdict.reason}): {cmd.raw}"
+
+            ks.held.record(cmd)
+            if moves_focus(cmd):
+                focused_el = target_el
+
+            if mode == "dry-run" or mode == "guide":
+                executed.append(f"{mode}:{cmd.raw}")
+            elif cmd.verb in ("el_press", "el_focus", "el_type"):
+                op = "press" if cmd.verb == "el_press" else ("focus" if cmd.verb == "el_focus" else "type")
+                payload: Dict[str, Any] = {"op": op, "n": cmd.element_id}
+                if element_table is not None:
+                    payload["table_id"] = element_table.table_id
+                if target_pid:
+                    payload["pid"] = target_pid
+                if cmd.verb == "el_type":
+                    payload["text"] = cmd.args.get("text", "")
+                sidecar_caller("act_element_background", payload, timeout=10)
+                executed.append(cmd.raw)
+            elif cmd.verb == "scroll":
+                direction = "down" if int(cmd.args.get("dy", 0)) >= 0 else "up"
+                sidecar_caller(
+                    "scroll",
+                    {"x": cmd.args["x"], "y": cmd.args["y"], "direction": direction, "amount": 3},
+                    timeout=10,
+                )
+                executed.append(cmd.raw)
+            elif cmd.verb in ("click", "double"):
+                act = "double_click" if cmd.verb == "double" else (
+                    "right_click" if cmd.args.get("button") == "right" else "click"
+                )
+                sidecar_caller("click_at", {"x": cmd.args["x"], "y": cmd.args["y"], "action": act}, timeout=10)
+                executed.append(cmd.raw)
+            elif cmd.verb == "press":
+                sidecar_caller("press_keys", {"keys": ",".join(cmd.args.get("keys", ()))}, timeout=10)
+                executed.append(cmd.raw)
+            elif cmd.verb == "type":
+                sidecar_caller("type_clipboard", {"text": cmd.args.get("text", "")}, timeout=10)
+                executed.append(cmd.raw)
+            elif cmd.verb == "open":
+                sidecar_caller("launch_app", {"executable": cmd.args.get("text", "")}, timeout=15)
+                executed.append(cmd.raw)
+            else:
+                executed.append(cmd.raw)
+
+            timing.dispatched_t = clock.now()
+            timings.append(timing.to_dict())
+            return True, ""
+
+        cmd_idx = 0
+        for chunk in stream_chunks:
+            safe_text = guard.feed(chunk)
+            if guard.diverged is not None:
+                return {
+                    "passed": False,
+                    "output": f"Stream diverged mid-turn: {guard.diverged}",
+                    "executed": executed,
+                    "action_timings": timings,
+                }
+            for cmd in parser.feed(safe_text):
+                cmd_idx += 1
+                ok, err_msg = _dispatch_one(cmd, cmd_idx)
+                if not ok:
+                    return {
+                        "passed": False,
+                        "output": err_msg,
+                        "executed": executed,
+                        "action_timings": timings,
+                    }
+
+        for cmd in parser.finish():
+            cmd_idx += 1
+            ok, err_msg = _dispatch_one(cmd, cmd_idx)
+            if not ok:
+                return {
+                    "passed": False,
+                    "output": err_msg,
+                    "executed": executed,
+                    "action_timings": timings,
+                }
+
+        return {
+            "passed": True,
+            "output": f"Executed {len(executed)} streamed command(s).",
+            "executed": executed,
+            "action_timings": timings,
+        }
 
     def _cu_decide_action(
         self,

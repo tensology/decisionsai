@@ -348,7 +348,7 @@ class TerminalSession:
         for common in ["/usr/local/bin/pi", "/opt/homebrew/bin/pi",
                        os.path.expanduser("~/.local/bin/pi"),
                        os.path.expanduser("~/bin/pi"),
-                       "/opt/homebrew/lib/node_modules/@anthropic-ai/pi-coding-agent/bin/pi"]:
+                       "/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/bin/pi"]:
             if os.path.isfile(common) and os.access(common, os.X_OK):
                 return [common]
         # Fallback to the user's shell

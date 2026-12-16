@@ -351,7 +351,22 @@ Examples:
     parser.add_argument("--all", action="store_true", help="Show everything from current session")
     parser.add_argument("--errors", action="store_true", help="Show only errors")
     parser.add_argument("--logs-only", action="store_true", help="Show only log entries (no chat)")
+    parser.add_argument("--doctor", action="store_true", help="Run unified permissions, keys, accounts, and speech health check")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output (with --doctor)")
+    parser.add_argument("--ping", action="store_true", help="Send an opt-in 20-token test request to configured model (with --doctor)")
+    parser.add_argument("--ping-spec", type=str, default="", help="Test one specific vendor:model (implies --doctor --ping)")
     args = parser.parse_args()
+
+    if args.doctor or args.ping or args.ping_spec:
+        import json as _json
+        from distr.core.doctor import run_doctor
+
+        rep = run_doctor(ping=bool(args.ping or args.ping_spec), ping_spec=args.ping_spec or None)
+        if args.json:
+            print(_json.dumps(rep.to_dict(), indent=2))
+        else:
+            print(rep.format_text())
+        raise SystemExit(0 if rep.ok else 1)
 
     print(f"\n{BOLD}{CYAN}DecisionsAI Diagnostic Tool{RESET}")
     print(f"{DIM}DB: {DB_PATH}{RESET}")

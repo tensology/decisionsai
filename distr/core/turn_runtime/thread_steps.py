@@ -120,6 +120,41 @@ def _broadcast_thread_steps(
         logger.debug("Could not broadcast thread_steps for chat %s", chat_id, exc_info=True)
 
 
+def extract_thread_steps_state(raw_params: Any) -> dict[str, Any]:
+    """Extract normalized steps, focus, and started_at from chat/thread params.
+
+    Reads surface-neutral ``params["thread_steps"]`` first, falling back to
+    ``params["development"]`` for legacy Development threads.
+    """
+    if isinstance(raw_params, str):
+        try:
+            params = json.loads(raw_params or "{}")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            params = {}
+    elif isinstance(raw_params, dict):
+        params = raw_params
+    else:
+        params = {}
+    if not isinstance(params, dict):
+        params = {}
+
+    ts = params.get("thread_steps") if isinstance(params.get("thread_steps"), dict) else None
+    dev = params.get("development") if isinstance(params.get("development"), dict) else {}
+    if ts is not None:
+        raw_steps = ts.get("steps")
+        focus = str(ts.get("focus") or "").strip()[:200]
+        started_at = ts.get("started_at") or None
+    else:
+        raw_steps = dev.get("steps")
+        focus = str(dev.get("steps_focus") or "").strip()[:200]
+        started_at = dev.get("steps_started_at") or None
+    return {
+        "steps": normalize_thread_steps(raw_steps),
+        "focus": focus,
+        "started_at": started_at,
+    }
+
+
 def load_thread_steps_state(chat_id: int) -> dict[str, Any]:
     """Load persisted steps, focus text, and start timestamp for a chat or thread."""
     from distr.core.db import Chat, get_session
@@ -128,13 +163,7 @@ def load_thread_steps_state(chat_id: int) -> dict[str, Any]:
         chat = db.get(Chat, int(chat_id))
         if chat is None:
             raise LookupError("Thread not found.")
-        params = json.loads(chat.params or "{}") if isinstance(chat.params, str) else dict(chat.params or {})
-        dev = params.get("development") if isinstance(params.get("development"), dict) else {}
-        return {
-            "steps": normalize_thread_steps(dev.get("steps")),
-            "focus": str(dev.get("steps_focus") or "").strip()[:200],
-            "started_at": dev.get("steps_started_at") or None,
-        }
+        return extract_thread_steps_state(chat.params)
 
 
 def load_thread_steps(chat_id: int) -> list[dict[str, str]]:
@@ -149,8 +178,9 @@ def save_thread_steps(
     focus: str | None = None,
     broadcast: bool = True,
 ) -> list[dict[str, str]]:
-    """Persist normalized steps on a Development thread and optionally broadcast over WS."""
+    """Persist normalized steps on a chat or Development thread and optionally broadcast over WS."""
     from distr.core.db import Chat, get_session
+    from distr.core.workflow.development_threads import is_development_thread
 
     cleaned = normalize_thread_steps(raw_steps)
     has_active = any(step["status"] == "in_progress" for step in cleaned)
@@ -158,26 +188,39 @@ def save_thread_steps(
         chat = db.get(Chat, int(chat_id))
         if chat is None:
             raise LookupError("Thread not found.")
+        owned_by_development = is_development_thread(db, chat)
         params = json.loads(chat.params or "{}") if isinstance(chat.params, str) else dict(chat.params or {})
-        dev = params.get("development")
-        if not isinstance(dev, dict):
-            dev = {}
-        dev["steps"] = cleaned
+        if not isinstance(params, dict):
+            params = {}
+        prior = extract_thread_steps_state(params)
         if focus is not None:
             focus_text = str(focus).strip()[:200]
         elif has_active:
             active_step = next((s for s in cleaned if s["status"] == "in_progress"), None)
-            focus_text = str(dev.get("steps_focus") or (active_step["title"] if active_step else "")).strip()[:200]
+            focus_text = str(prior.get("focus") or (active_step["title"] if active_step else "")).strip()[:200]
         else:
             focus_text = ""
-        dev["steps_focus"] = focus_text
         if has_active:
-            started_at = dev.get("steps_started_at") or datetime.now(timezone.utc).isoformat()
-            dev["steps_started_at"] = started_at
+            started_at = prior.get("started_at") or datetime.now(timezone.utc).isoformat()
         else:
             started_at = None
-            dev.pop("steps_started_at", None)
-        params["development"] = dev
+
+        params["thread_steps"] = {
+            "steps": cleaned,
+            "focus": focus_text,
+            "started_at": started_at,
+        }
+        if owned_by_development:
+            dev = params.get("development")
+            if not isinstance(dev, dict):
+                dev = {}
+            dev["steps"] = cleaned
+            dev["steps_focus"] = focus_text
+            if started_at:
+                dev["steps_started_at"] = started_at
+            else:
+                dev.pop("steps_started_at", None)
+            params["development"] = dev
         chat.params = json.dumps(params, ensure_ascii=False, default=str)
         db.commit()
     if broadcast:

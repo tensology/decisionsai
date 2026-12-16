@@ -184,6 +184,7 @@ class InitiativeNudgeMixin:
         if not run_id:
             return ""
         try:
+            from distr.core.db import get_session
             from distr.core.db.workflow import AutoWorkflowRun
             from distr.core.orchestration_events import clean_user_text
 

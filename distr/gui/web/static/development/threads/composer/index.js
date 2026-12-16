@@ -238,16 +238,6 @@ export function createThreadsComposer({ context, actions, el, token }) {
             fullLabel = `${harness} · ${pretty}${speed}`;
             tooltip = `${harness} · ${pretty}${manualEffort}${speed}`;
         }
-        // Footer shows Auto OR the pinned model name, never both. The last
-        // automatic pick stays on the button tooltip (see tooltip above).
-        const chip = el('model-auto-chip');
-        if (chip) {
-            chip.hidden = true;
-            chip.textContent = '';
-            chip.removeAttribute('title');
-            delete chip.dataset.tooltip;
-            delete chip.dataset.tooltipIfTruncated;
-        }
         el('model-label').textContent = fullLabel;
         el('model-label').title = '';
         el('model-button').dataset.tooltip = tooltip;
@@ -276,20 +266,84 @@ export function createThreadsComposer({ context, actions, el, token }) {
         return [tier, pick].filter(Boolean).join(', ');
     }
 
+    function bindAutoChipAction(chip) {
+        if (!chip || chip.dataset.boundAction) return;
+        chip.dataset.boundAction = '1';
+        const activate = () => {
+            const recOrch =
+                context.routingAssessment?.recommended_mode === 'orchestrate' &&
+                (context.draft.autonomy_level || 'full') !== 'orchestrate';
+            if (recOrch) {
+                setRunMode('orchestrate');
+            } else {
+                openModelDialog();
+            }
+        };
+        chip.addEventListener('click', activate);
+        chip.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                activate();
+            }
+        });
+    }
+
     function syncRoutePreview() {
         const preview = el('model-route-preview');
         const text = el('model-route-preview-text');
-        if (!preview || !text) return;
+        const chip = el('model-auto-chip');
         const automatic = context.draft.route_mode !== 'manual';
+        const assessment = context.routingAssessment;
+        const hasPrompt = Boolean(String(el('task-prompt')?.value || '').trim());
+
+        if (chip) {
+            bindAutoChipAction(chip);
+            const showChip = automatic && hasPrompt && Boolean(assessment);
+            if (!showChip) {
+                chip.hidden = true;
+                chip.textContent = '';
+                chip.classList.remove('is-orchestrate-rec');
+                chip.removeAttribute('role');
+                chip.removeAttribute('tabindex');
+                chip.removeAttribute('title');
+                delete chip.dataset.tooltip;
+            } else {
+                const complexity = String(assessment.complexity || '').toLowerCase();
+                const tier = complexity ? complexity[0].toUpperCase() + complexity.slice(1) : '';
+                const isLaya = assessment.decision_engine === 'laya';
+                const isOrchRec =
+                    assessment.recommended_mode === 'orchestrate' &&
+                    (context.draft.autonomy_level || 'full') !== 'orchestrate';
+                const parts = [];
+                if (isLaya) parts.push('Laya');
+                if (tier) parts.push(tier);
+                if (isOrchRec) parts.push('Orchestrate');
+                chip.textContent = parts.join(' · ');
+                chip.hidden = !chip.textContent;
+                chip.classList.toggle('is-orchestrate-rec', isOrchRec);
+                chip.setAttribute('role', 'button');
+                chip.setAttribute('tabindex', '0');
+                chip.dataset.tooltip = isOrchRec
+                    ? 'Click to enable Thread Orchestrator Mode'
+                    : autoDecisionText() || 'Automatic routing assessment';
+            }
+        }
+
+        if (!preview || !text) return;
         preview.hidden = !automatic;
         if (!automatic) return;
-        const assessment = context.routingAssessment;
         if (!assessment) {
             text.textContent = '';
             preview.hidden = true;
             return;
         }
-        text.textContent = `Would use: ${autoDecisionText()}`;
+        const suffix = [
+            assessment.decision_engine === 'laya' ? 'Laya' : '',
+            assessment.recommended_mode === 'orchestrate' ? 'Orchestrate recommended' : '',
+        ]
+            .filter(Boolean)
+            .join(' · ');
+        text.textContent = `Would use: ${autoDecisionText()}${suffix ? ` · ${suffix}` : ''}`;
     }
 
     function composerScope() {
@@ -368,7 +422,7 @@ export function createThreadsComposer({ context, actions, el, token }) {
     function updateModeLabel() {
         const mode = context.draft.autonomy_level || 'full';
         el('mode-button').classList.toggle('hidden', mode === 'full');
-        el('mode-label').textContent = mode === 'goal' ? 'Goal' : mode === 'approval' ? 'Approval' : 'Plan';
+        el('mode-label').textContent = mode === 'orchestrate' ? 'Orchestrate' : mode === 'goal' ? 'Goal' : mode === 'approval' ? 'Approval' : 'Plan';
         document.querySelectorAll('[data-prompt-mode]').forEach((button) => {
             button.setAttribute('aria-pressed', button.dataset.promptMode === mode ? 'true' : 'false');
         });
@@ -1398,6 +1452,18 @@ export function createThreadsComposer({ context, actions, el, token }) {
         }
     }
 
+    function withTimeout(promise, ms, message) {
+        let timer = null;
+        return Promise.race([
+            promise,
+            new Promise((_, reject) => {
+                timer = window.setTimeout(() => reject(new Error(message)), ms);
+            }),
+        ]).finally(() => {
+            if (timer !== null) window.clearTimeout(timer);
+        });
+    }
+
     async function openComplexityDialog() {
         const dialog = el('complexity-dialog');
         if (el('model-dialog').open) el('model-dialog').close('cancel');
@@ -1406,14 +1472,22 @@ export function createThreadsComposer({ context, actions, el, token }) {
         renderComplexityDialog();
         if (!dialog.open) dialog.showModal();
         try {
-            const setup = await actions.api('/workflows/orchestrator-setup');
+            const setup = await withTimeout(
+                actions.api('/workflows/orchestrator-setup'),
+                10000,
+                'Timed out loading Auto settings.'
+            );
             complexitySetup = { enabled: setup.enabled, routing: JSON.parse(JSON.stringify(setup.routing || {})) };
             renderComplexityDialog();
             const harnesses = [...new Set(COMPLEXITY_LEVELS.map(({ id }) => tierHarnessId(complexitySetup.routing[id])))];
-            await Promise.all(harnesses.map((h) => ensureCliModels(h)));
+            await Promise.all(harnesses.map((h) =>
+                withTimeout(ensureCliModels(h), 10000, `Timed out loading ${h} models.`).catch(() => [])
+            ));
             if (dialog.open) renderComplexityDialog();
         } catch (error) {
-            el('complexity-dialog-rows').innerHTML = `<p class="complexity-note">Auto settings are unavailable: ${actions.escapeHtml(error.message || 'error')}</p>`;
+            const rows = el('complexity-dialog-rows');
+            rows.innerHTML = `<p class="complexity-note">Auto settings are unavailable: ${actions.escapeHtml(error.message || 'error')} <button type="button" class="complexity-retry-btn" data-complexity-retry>Retry</button></p>`;
+            rows.querySelector('[data-complexity-retry]')?.addEventListener('click', () => openComplexityDialog());
         }
     }
 
@@ -1472,7 +1546,7 @@ export function createThreadsComposer({ context, actions, el, token }) {
 
     function openModeDialog() {
         const mode = context.currentChat?.autonomy_level || context.draft.autonomy_level || 'full';
-        const radio = el('mode-dialog').querySelector(`input[name="run-mode"][value="${['approval', 'plan', 'goal'].includes(mode) ? mode : 'full'}"]`);
+        const radio = el('mode-dialog').querySelector(`input[name="run-mode"][value="${['approval', 'plan', 'goal', 'orchestrate'].includes(mode) ? mode : 'full'}"]`);
         if (radio) radio.checked = true;
         el('mode-dialog').showModal();
     }
@@ -1486,7 +1560,7 @@ export function createThreadsComposer({ context, actions, el, token }) {
     }
 
     async function setRunMode(autonomyLevel) {
-        if (!['full', 'approval', 'plan', 'goal'].includes(autonomyLevel)) return false;
+        if (!['full', 'approval', 'plan', 'goal', 'orchestrate'].includes(autonomyLevel)) return false;
         context.draft.autonomy_level = autonomyLevel;
         if (context.currentChat) {
             try {
@@ -1501,7 +1575,8 @@ export function createThreadsComposer({ context, actions, el, token }) {
                     full: 'Work mode enabled.',
                     approval: 'Approval mode enabled.',
                     plan: 'Plan mode enabled.',
-                    goal: 'Goal mode enabled.'
+                    goal: 'Goal mode enabled.',
+                    orchestrate: 'Orchestrator mode enabled.'
                 };
                 actions.toast(labels[autonomyLevel]);
             } catch (error) {

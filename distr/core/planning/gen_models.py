@@ -147,12 +147,16 @@ def list_generative_models(settings: dict[str, Any] | None = None) -> list[dict[
     """Image models (frame_regen catalog, kind=image) plus the video and LLM models, each with `available`."""
     from distr.core.planning.frame_regen import list_frame_models
 
-    cfg = settings if settings is not None else _load_settings()
+    explicit = settings is not None
+    cfg = settings if explicit else _load_settings()
     out = [{**m, "kind": "image"} for m in list_frame_models(cfg)]
     extra = []
     for entry in GEN_MODEL_CATALOG:
         row = {k: entry.get(k) for k in _PUBLIC_FIELDS}
-        row["available"] = bool(str(cfg.get(entry["setting_key"]) or "").strip())
+        if explicit:
+            row["available"] = bool(str(cfg.get(entry["setting_key"]) or "").strip())
+        else:
+            row["available"] = bool(_api_key(entry["setting_key"], cfg))
         extra.append(row)
     extra.sort(key=lambda m: (m["kind"], not m["available"], m["cost_usd"] is None, m["cost_usd"] or 0))
     return out + extra
@@ -203,30 +207,39 @@ def _kie_upload(api_key: str, path: Path) -> str:
     return str(url)
 
 
+def _kie_poll_once(api_key: str, task_id: str) -> dict[str, Any]:
+    try:
+        body = _http_json("GET", f"{KIE_BASE}/api/v1/jobs/recordInfo?taskId={task_id}", _kie_headers(api_key), timeout=30)
+    except Exception:
+        return {"state": "pending", "urls": [], "error": ""}
+    data = body.get("data") or {}
+    state = str(data.get("state") or "").lower()
+    if state == "success":
+        raw = data.get("resultJson") or "{}"
+        parsed = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        nested = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
+        urls = parsed.get("resultUrls") or nested.get("result_urls") or nested.get("origin_urls") or []
+        if not urls:
+            return {"state": "failed", "urls": [], "error": "Kie.ai task succeeded without result URLs."}
+        return {"state": "completed", "urls": [str(u) for u in urls], "error": ""}
+    if state in {"fail", "failed", "error"}:
+        return {"state": "failed", "urls": [], "error": str(data.get("failMsg") or "Kie.ai generation failed.")}
+    return {"state": "pending", "urls": [], "error": ""}
+
+
 def _kie_wait(api_key: str, task_id: str, timeout_s: float = 900, poll_s: float = 5) -> list[str]:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         _sleep(poll_s)
-        try:
-            body = _http_json("GET", f"{KIE_BASE}/api/v1/jobs/recordInfo?taskId={task_id}", _kie_headers(api_key), timeout=30)
-        except Exception:
-            continue
-        data = body.get("data") or {}
-        state = str(data.get("state") or "").lower()
-        if state == "success":
-            raw = data.get("resultJson") or "{}"
-            parsed = json.loads(raw) if isinstance(raw, str) else (raw or {})
-            nested = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
-            urls = parsed.get("resultUrls") or nested.get("result_urls") or nested.get("origin_urls") or []
-            if not urls:
-                raise RuntimeError("Kie.ai task succeeded without result URLs.")
-            return [str(u) for u in urls]
-        if state == "fail":
-            raise RuntimeError(str(data.get("failMsg") or "Kie.ai generation failed."))
+        res = _kie_poll_once(api_key, task_id)
+        if res["state"] == "completed":
+            return res["urls"]
+        if res["state"] == "failed":
+            raise RuntimeError(res["error"])
     raise TimeoutError("Kie.ai video timed out.")
 
 
-def _kie_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str) -> bytes:
+def _kie_submit_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str) -> str:
     urls = [_kie_upload(api_key, p) for p in images]
     if spec["model"] == "veo-3-1":
         inp: dict[str, Any] = {"prompt": prompt, "model": spec["tier"], "aspect_ratio": "16:9", "resolution": "720p",
@@ -242,7 +255,12 @@ def _kie_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: s
     task_id = data.get("taskId")
     if not task_id:
         raise RuntimeError("Kie.ai returned no taskId.")
-    return _download(_kie_wait(api_key, str(task_id))[0])
+    return str(task_id)
+
+
+def _kie_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str) -> bytes:
+    task_id = _kie_submit_video(spec, prompt, images, api_key)
+    return _download(_kie_wait(api_key, task_id)[0])
 
 
 def _kie_llm(spec: dict[str, Any], prompt: str, api_key: str) -> str:
@@ -285,7 +303,7 @@ def _pixazo_submit(api_key: str, url: str, body: dict[str, Any]) -> str:
     return str(rid)
 
 
-def _pixazo_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str) -> bytes:
+def _pixazo_submit_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str) -> str:
     content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
     if spec["max_images"]:
         for i, p in enumerate(images):
@@ -298,12 +316,81 @@ def _pixazo_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key
         body = {"content": content, "resolution": "480p", "ratio": "adaptive", "duration": spec["duration_s"]}
     else:
         body = {"content": content, "resolution": "480p", "ratio": "16:9", "duration": spec["duration_s"]}
-    out = _pixazo_wait(api_key, _pixazo_submit(api_key, spec["endpoint"], body))
+    return _pixazo_submit(api_key, spec["endpoint"], body)
+
+
+def _pixazo_poll_once(api_key: str, request_id: str) -> dict[str, Any]:
+    from distr.core.pixazo_client import pixazo_poll_status
+
+    try:
+        data = pixazo_poll_status(api_key, request_id)
+    except Exception:
+        return {"state": "pending", "urls": [], "error": ""}
+    status = str(data.get("status") or "").upper()
+    if status == "COMPLETED":
+        out = data.get("output") or {}
+        urls = out.get("media_url") or out.get("media_urls") or []
+        urls = [urls] if isinstance(urls, str) else urls
+        if not urls:
+            return {"state": "failed", "urls": [], "error": "Pixazo finished without a video URL."}
+        return {"state": "completed", "urls": [str(u) for u in urls], "error": ""}
+    if status in {"FAILED", "ERROR"}:
+        return {"state": "failed", "urls": [], "error": str(data.get("error") or "Pixazo generation failed.")}
+    return {"state": "pending", "urls": [], "error": ""}
+
+
+def _pixazo_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str) -> bytes:
+    out = _pixazo_wait(api_key, _pixazo_submit_video(spec, prompt, images, api_key))
     urls = out.get("media_url") or out.get("media_urls") or []
     urls = [urls] if isinstance(urls, str) else urls
     if not urls:
         raise RuntimeError("Pixazo finished without a video URL.")
     return _download(urls[0])
+
+
+def submit_video_task(
+    *,
+    model_id: str,
+    prompt: str,
+    image_paths: list[Path],
+    settings: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Create a provider video task without blocking on polling, returning provider + task_id."""
+    spec = next((e for e in GEN_MODEL_CATALOG if e["id"] == model_id and e["kind"] == "video"), None)
+    if not spec:
+        raise ValueError("Choose a supported video model.")
+    cfg = settings if settings is not None else _load_settings()
+    api_key = _api_key(spec["setting_key"], cfg)
+    if not api_key:
+        raise ValueError(f"{spec['name']} is not configured in DecisionsAI Settings.")
+    if spec["provider"] == "kie":
+        task_id = _kie_submit_video(spec, prompt, image_paths, api_key)
+    else:
+        task_id = _pixazo_submit_video(spec, prompt, image_paths, api_key)
+    return {"provider": spec["provider"], "task_id": task_id}
+
+
+def poll_video_task_once(
+    *,
+    model_id: str,
+    task_id: str,
+    settings: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Check one submitted video task once and return state ('pending'|'completed'|'failed'), urls, error."""
+    spec = next((e for e in GEN_MODEL_CATALOG if e["id"] == model_id and e["kind"] == "video"), None)
+    if not spec:
+        raise ValueError("Choose a supported video model.")
+    cfg = settings if settings is not None else _load_settings()
+    api_key = _api_key(spec["setting_key"], cfg)
+    if not api_key:
+        raise ValueError(f"{spec['name']} is not configured in DecisionsAI Settings.")
+    if spec["provider"] == "kie":
+        return _kie_poll_once(api_key, task_id)
+    return _pixazo_poll_once(api_key, task_id)
+
+
+def download_video_url(url: str) -> bytes:
+    return _download(url)
 
 
 def _pixazo_llm(spec: dict[str, Any], prompt: str, api_key: str) -> str:
@@ -400,7 +487,15 @@ def run_generative_node(
     if not text:
         raise ValueError("Add an instruction, or wire a prompt node in.")
     cfg = settings if settings is not None else _load_settings()
-    images = _resolve_reference_files(planning_dir, key, reference_screens)[: spec["max_images"]] if spec["max_images"] else []
+    images = []
+    if spec["max_images"]:
+        # Losing a reference here can silently turn a closing plate into the first frame.
+        refs = list(dict.fromkeys(reference_screens or []))
+        if len(refs) > spec["max_images"]:
+            raise ValueError(f"{spec['name']} accepts at most {spec['max_images']} images. Select the intended frames in order.")
+        images = _resolve_reference_files(planning_dir, key, refs)
+        if len(images) != len(refs):
+            raise ValueError("A linked frame is missing or invalid. Check the image inputs before generating.")
     if len(images) < spec["min_images"]:
         raise ValueError(f"{spec['name']} needs {spec['min_images']} wired image input{'s' if spec['min_images'] > 1 else ''} with an output.")
     api_key = _api_key(spec["setting_key"], cfg)

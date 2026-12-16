@@ -19,7 +19,7 @@ import urllib.request
 PROVIDER_ENV = "DECISIONS_SELFIMPROVE_LLM_PROVIDER"
 MODELS_ENV = "DECISIONS_SELFIMPROVE_LLM_MODELS"
 DEFAULT_PROVIDER = "openrouter"
-DEFAULT_MODELS = ["minimax/minimax-m3.1-flash", "thinkingmachines/inkling-small:free"]
+DEFAULT_MODELS = ["deepseek/deepseek-v4.1-flash-1214", "minimax/minimax-m3.1-flash", "thinkingmachines/inkling-small:free"]
 
 _ENDPOINTS = {
     "openrouter": ("openrouter_key", "OPENROUTER_API_KEY", "https://openrouter.ai/api/v1"),

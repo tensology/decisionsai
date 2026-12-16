@@ -110,12 +110,31 @@ class LLMSharedMixin(
             )
         except Exception:
             return False, ""
+        tried = list(getattr(self, "_failover_tried", []) or [])
         category = classify_provider_error(exc)
         if category not in FAILOVER_CATEGORIES:
-            return False, ""
+            status = getattr(exc, "status_code", None)
+            lowered = str(exc or "").lower()
+            is_backup_auth = bool(
+                tried
+                and (
+                    status == 401
+                    or any(
+                        marker in lowered
+                        for marker in (
+                            "401",
+                            "invalid_token",
+                            "authentication_required",
+                            "invalid api key",
+                            "invalid_api_key",
+                        )
+                    )
+                )
+            )
+            if not is_backup_auth:
+                return False, ""
         provider = self._get_provider_name()
         model = str(getattr(self, "_model_name", "") or "")
-        tried = list(getattr(self, "_failover_tried", []) or [])
         target = next_failover(provider, model, tried=tried, error=exc)
         log_failover("chat", provider, model, exc, target)
         notice = provider_down_notice(provider, model, exc, target)
@@ -188,6 +207,7 @@ class LLMSharedMixin(
             self._post_provider_notice(notice)
             return ""
 
+        self._last_turn_failed = True
         msg = notice or format_model_error(
             exc,
             provider=self._get_provider_name(),
@@ -545,7 +565,7 @@ class LLMSharedMixin(
             return True
 
         tool_args = getattr(fast_action, "tool_args", {}) or {}
-        if tool_args.get("source") == "clipboard":
+        if tool_args.get("source") == "clipboard" or tool_args.get("press_enter"):
             return False
 
         # Very short unpunctuated fragments are often mid-utterance ASR slices —
@@ -626,14 +646,15 @@ class LLMSharedMixin(
         from distr.core.agent.services.llm.bulk_instruction import should_bypass_fast_action_detection
         if getattr(self, "_bypass_fast_actions_for_turn", False):
             return None
-        from distr.core.agent.services.llm.oracle_context import strip_rag_block
+        from distr.core.agent.services.llm.tool_execution_policy import _latest_user_instruction
 
         if not self._messages:
             return None
-        # Route on the ORIGINAL user text, never on an injected RAG block.
-        last_message = strip_rag_block(self._messages[-1].get("content", ""))
-        if not isinstance(last_message, str):
+        # Route on the ORIGINAL user text, never on an injected RAG/clipboard/plan block.
+        raw_last_message = self._messages[-1].get("content", "")
+        if not isinstance(raw_last_message, str):
             return None
+        last_message = _latest_user_instruction(raw_last_message)
         if should_bypass_fast_action_detection(last_message):
             return None
         if last_message in self._processed_fast_actions:
@@ -775,14 +796,17 @@ class LLMSharedMixin(
         NOTE: Does NOT auto-create chats. The web route should create chats
         explicitly before sending messages.
         """
+        self._pending_project_activation_suggestion = None
         if skip:
             if getattr(self, "chat_manager", None):
                 current_chat_id = self.chat_manager.get_current_chat()
                 if current_chat_id:
                     if (text or "").strip():
-                        from distr.core.project_routing import auto_activate_project_from_message
+                        from distr.core.project_routing import detect_project_activation_candidate
 
-                        auto_activate_project_from_message(text.strip(), chat_id=int(current_chat_id))
+                        self._pending_project_activation_suggestion = detect_project_activation_candidate(
+                            text.strip(), chat_id=int(current_chat_id), min_confidence=0.90
+                        )
                     from distr.core.chat_manager import bind_active_chat_turn
                     from distr.core.chat_turns import resolve_active_chat_turn_row_id
 
@@ -799,9 +823,11 @@ class LLMSharedMixin(
         if not current_chat_id:
             logger.debug("_ensure_user_message_persisted: No current chat, not auto-creating")
             return None
-        from distr.core.project_routing import auto_activate_project_from_message
+        from distr.core.project_routing import detect_project_activation_candidate
 
-        auto_activate_project_from_message(text.strip(), chat_id=int(current_chat_id))
+        self._pending_project_activation_suggestion = detect_project_activation_candidate(
+            text.strip(), chat_id=int(current_chat_id), min_confidence=0.90
+        )
         src = getattr(self, "_external_surface", None)
         if not src and getattr(self, "_is_telegram_request", False):
             src = "telegram"

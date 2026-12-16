@@ -13,9 +13,21 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
+from distr.core.audio.onnx_local_speech import (
+    MODELS as ONNX_MODELS,
+    install_model as install_onnx_model,
+    is_installed as is_onnx_installed,
+    model_dir as onnx_model_dir,
+    normalize_onnx_spec,
+    recommend_local_stt_spec,
+)
+
 MANIFEST = "https://decisions.tensology.com/downloads/models/manifest.json"
 WHISPER_FILE = "ggml-base.en.bin"
 VOSK_DIR = "vosk-model-small-en-us-0.15"
+LEGACY_ENGINES = ("whisper", "vosk")
+ONNX_ENGINES = tuple(ONNX_MODELS.keys())
+ALL_STT_ENGINES = LEGACY_ENGINES + ONNX_ENGINES
 
 
 def _root():
@@ -23,33 +35,65 @@ def _root():
     return user_data_root() / "models" / "speech"
 
 
+def _canonical_engine(engine: str | None) -> str | None:
+    if not engine:
+        return None
+    if engine in ("whisper", "vosk", "kokoro", "optional_media"):
+        return engine
+    return normalize_onnx_spec(engine)
+
+
 def selected_model():
     try:
-        data = json.loads((_root() / "selection.json").read_text())
-        path = (_root() / data["relative_path"]).resolve()
-        if not path.is_relative_to(_root().resolve()) or data["engine"] not in ("whisper", "vosk") or not path.exists():
+        root = _root()
+        data = json.loads((root / "selection.json").read_text())
+        raw_engine = data["engine"]
+        canonical = _canonical_engine(raw_engine)
+        path = (root / data["relative_path"]).resolve()
+        if not path.is_relative_to(root.resolve()) or canonical not in ALL_STT_ENGINES or not path.exists():
             return None
-        return {"engine": data["engine"], "path": str(path)}
+        if canonical in ONNX_ENGINES and not is_onnx_installed(canonical, root=root):
+            return None
+        return {"engine": canonical, "path": str(path)}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
 def cached_model_path(engine):
-    if engine == "whisper":
-        model = _root() / WHISPER_FILE
+    canonical = _canonical_engine(engine)
+    root = _root()
+    if canonical == "whisper":
+        model = root / WHISPER_FILE
         if model.is_file():
             return str(model)
-    if engine == "vosk":
-        model = _root() / VOSK_DIR
+    elif canonical == "vosk":
+        model = root / VOSK_DIR
         if (model / "am" / "final.mdl").is_file():
             return str(model)
+    elif canonical in ONNX_ENGINES:
+        if is_onnx_installed(canonical, root=root):
+            return str(onnx_model_dir(canonical, root=root))
     return None
 
 
+def _write_selection(root: Path, engine: str, relative_path: str) -> None:
+    selection = {"engine": engine, "relative_path": relative_path}
+    pending = root / "selection.pending"
+    pending.write_text(json.dumps(selection), encoding="utf-8")
+    os.replace(pending, root / "selection.json")
+
+
 def download_model(engine, progress, cancelled):
-    """Download from the site's allowlisted mirror; checksum before activation."""
+    """Download from allowlisted mirror (legacy/voice/media) or SHA-256-pinned ONNX catalog."""
     root = _root()
     root.mkdir(parents=True, exist_ok=True)
+
+    onnx_spec = normalize_onnx_spec(engine)
+    if onnx_spec is not None and engine not in ("whisper", "vosk", "kokoro", "optional_media"):
+        folder = install_onnx_model(onnx_spec, progress=progress, cancelled=cancelled, root=root)
+        _write_selection(root, onnx_spec, folder.name)
+        return str(folder)
+
     with urllib.request.urlopen(MANIFEST, timeout=15) as response:
         meta = json.loads(response.read(65536))[engine]
     url = urlparse(meta["url"])
@@ -109,84 +153,170 @@ def download_model(engine, progress, cancelled):
         else:
             target = root / WHISPER_FILE
             os.replace(archive, target)
-        selection = {"engine": engine, "relative_path": target.name}
-        pending = root / "selection.pending"
-        pending.write_text(json.dumps(selection))
-        os.replace(pending, root / "selection.json")
+        _write_selection(root, engine, target.name)
         return str(target)
+
+
+_DIALOG_STUDIO_STYLE = """
+    QDialog { background-color: #0d1642; color: #ececf1; }
+    QLabel { color: #ececf1; font-size: 13px; }
+    QComboBox {
+        background-color: #1b2140; color: #ececf1;
+        border: 1px solid rgba(255, 255, 255, 0.20);
+        border-radius: 8px; padding: 7px 28px 7px 10px;
+    }
+    QComboBox::drop-down {
+        border: none; background: transparent; width: 26px;
+    }
+    QComboBox QAbstractItemView {
+        background-color: #1b2140; color: #ececf1;
+        selection-background-color: #28315e;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+    QProgressBar {
+        background-color: #1b2140; color: #ececf1;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 6px; text-align: center; height: 18px;
+    }
+    QProgressBar::chunk { background-color: #f97316; border-radius: 5px; }
+    QPushButton {
+        background-color: #28315e; color: #ececf1;
+        border: 1px solid rgba(255, 255, 255, 0.20);
+        border-radius: 8px; padding: 8px 14px; font-weight: 600;
+    }
+    QPushButton:hover { background-color: #323d73; }
+    QPushButton#primaryBtn {
+        background-color: #f97316; color: #0d1642; border-color: #f97316;
+    }
+    QPushButton#primaryBtn:hover { background-color: #fb923c; }
+"""
 
 
 def choose_stt(*, force=False, media_only=False, voice_only=False):
     """First-run dialog and later menu action. Downloads begin only on a click."""
     if selected_model() and not force and not media_only and not voice_only:
         return
-    from PyQt6.QtCore import QTimer
-    from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QComboBox, QPushButton, QProgressBar
+    from PyQt6.QtCore import QPointF, QTimer, Qt
+    from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+    from PyQt6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
+
+    class _SpeechComboBox(QComboBox):
+        def paintEvent(self, event) -> None:
+            super().paintEvent(event)
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            pen = QPen(QColor("#a5acc5"), 1.75)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            cx = float(self.width() - 15)
+            cy = float(self.height()) / 2.0
+            path = QPainterPath()
+            path.moveTo(QPointF(cx - 4.5, cy - 2.0))
+            path.lineTo(QPointF(cx, cy + 2.5))
+            path.lineTo(QPointF(cx + 4.5, cy - 2.0))
+            painter.drawPath(path)
+            painter.end()
+
+    recommended = recommend_local_stt_spec()
     dialog = QDialog()
-    dialog.setWindowTitle("DecisionsAI — choose speech recognition")
-    dialog.resize(520, 250)
+    dialog.setWindowTitle("DecisionsAI - Speech Recognition")
+    dialog.setStyleSheet(_DIALOG_STUDIO_STYLE)
+    dialog.resize(540, 224)
     layout = QVBoxLayout(dialog)
-    label = QLabel("No speech models are included. Choose an engine and click Download.\nVosk: lightweight English streaming (~40 MB).\nWhisper base.en: larger English model (~148 MB).\nDownloads stay in your Application Support folder, not the app.")
+    layout.setContentsMargins(20, 18, 20, 18)
+    layout.setSpacing(12)
+
+    label = QLabel(
+        "No speech models are bundled in the app. Choose an on-device engine and click Download. "
+        "Existing verified local copies on this Mac are reused automatically."
+    )
     label.setWordWrap(True)
     layout.addWidget(label)
-    engine = QComboBox()
-    engine.addItem("Vosk — smaller, faster CPU streaming", "vosk")
-    engine.addItem("Whisper base.en — larger, more robust transcription", "whisper")
+
+    engine = _SpeechComboBox()
+    engine.addItem("Parakeet v3 ONNX - fastest & most accurate CPU model, 25 languages (670 MB)", "parakeet:v3")
+    engine.addItem("Whisper Small ONNX - compact 99-language quantized model (249 MB)", "whisper:small")
+    engine.addItem("Canary 180M Flash ONNX - EN / DE / ES / FR fast model (580 MB)", "canary:180m-flash")
+    engine.addItem("Whisper Turbo ONNX - maximum 99-language accuracy (1.08 GB)", "whisper:turbo")
+    engine.addItem("Whisper base.en - legacy whisper.cpp English model (148 MB)", "whisper")
+    engine.addItem("Vosk - ultra-low-RAM English fallback (41 MB)", "vosk")
+    idx = engine.findData(recommended)
+    if idx >= 0:
+        engine.setCurrentIndex(idx)
+
     if media_only:
         engine.clear()
         engine.addItem("Optional avatars, intro and sounds (~119 MB)", "optional_media")
-        label.setText("Optional visual media and sounds are not bundled. Click Download to install them into Application Support. The basic app works without this pack.")
-        dialog.setWindowTitle("DecisionsAI — optional media")
+        label.setText(
+            "Optional visual media and sounds are not bundled. Click Download to install them into Application Support."
+        )
+        dialog.setWindowTitle("DecisionsAI - Optional Media")
     if voice_only:
         engine.clear()
-        engine.addItem("Kokoro local voice (separate optional download)", "kokoro")
-        label.setText("Local voice output requires Kokoro weights (~354 MB uncompressed). Click Download to install them in Application Support, or configure a cloud voice in Settings instead.")
-        dialog.setWindowTitle("DecisionsAI — optional local voice")
+        engine.addItem("Kokoro local voice (~327 MB voice pack)", "kokoro")
+        label.setText(
+            "Local voice output uses Kokoro ONNX weights. Click Download to install them in Application Support, "
+            "or configure a cloud voice in Settings."
+        )
+        dialog.setWindowTitle("DecisionsAI - Local Voice")
+
     layout.addWidget(engine)
     bar = QProgressBar()
     layout.addWidget(bar)
+    layout.addStretch()
+
+    btn_row = QHBoxLayout()
+    later = QPushButton("Skip for now")
     start = QPushButton("Download selected engine")
-    later = QPushButton("Not now — continue without voice")
-    layout.addWidget(start)
-    layout.addWidget(later)
+    start.setObjectName("primaryBtn")
+    btn_row.addWidget(later)
+    btn_row.addStretch()
+    btn_row.addWidget(start)
+    layout.addLayout(btn_row)
+
     events = queue.Queue()
     cancel = threading.Event()
     dialog.rejected.connect(cancel.set)
     later.clicked.connect(dialog.reject)
     timer = QTimer(dialog)
+
     def consume():
         while not events.empty():
             kind, value = events.get_nowait()
             if kind == "progress":
                 done, total = value
-                bar.setValue(int(done * 100 / total))
-                label.setText(f"Downloading: {done / 1e6:.1f} / {total / 1e6:.1f} MB. Cancel leaves voice disabled.")
+                bar.setValue(int(done * 100 / max(1, total)))
+                label.setText(f"Downloading: {done / 1e6:.1f} / {total / 1e6:.1f} MB. Cancel leaves voice unchanged.")
             elif kind == "done":
                 timer.stop()
                 dialog.accept()
             elif kind == "error":
                 timer.stop()
-                label.setText("Download failed: " + value + "\nYou can retry or continue without voice.")
+                label.setText("Download failed: " + value + "\nYou can retry or skip for now.")
                 start.setEnabled(True)
                 engine.setEnabled(True)
+
     timer.timeout.connect(consume)
+
     def begin():
         cancel.clear()
         choice = engine.currentData()
         start.setEnabled(False)
         engine.setEnabled(False)
-        label.setText("Connecting to the model mirror…")
+        label.setText("Checking local caches and connecting...")
+
         def worker():
             try:
                 download_model(choice, lambda done, total: events.put(("progress", (done, total))), cancel)
                 events.put(("done", None))
             except Exception as exc:
                 events.put(("error", str(exc)))
+
         threading.Thread(target=worker, daemon=True, name="speech-model-download").start()
         timer.start(100)
+
     start.clicked.connect(begin)
-    # Installer smoke runs have an isolated HOME/data root and intentionally skip
-    # optional downloads. Real first launch never chooses or downloads silently.
     if os.environ.get("DECISIONSAI_SMOKE_TEST") == "1" and os.environ.get("DECISIONS_DATA_DIR"):
         QTimer.singleShot(100, dialog.reject)
     dialog.exec()
@@ -196,19 +326,22 @@ def choose_stt(*, force=False, media_only=False, voice_only=False):
 def install_speech_menu(app):
     from PyQt6.QtGui import QAction
     from PyQt6.QtWidgets import QMenuBar
+
     menu = QMenuBar(None)
     speech = menu.addMenu("Speech engine")
-    action = QAction("Choose / download Whisper or Vosk…", menu)
+    action = QAction("Choose / download speech recognition (Parakeet / Whisper / Vosk)...", menu)
+
     def configure():
         choose_stt(force=True)
         if selected_model():
             app.start_agent_session(skip_welcome=True)
+
     action.triggered.connect(configure)
     speech.addAction(action)
-    media = QAction("Download optional avatars and sounds…", menu)
+    media = QAction("Download optional avatars and sounds...", menu)
     media.triggered.connect(lambda: choose_stt(force=True, media_only=True))
     speech.addAction(media)
-    voice = QAction("Download optional Kokoro local voice…", menu)
+    voice = QAction("Download optional Kokoro local voice...", menu)
     voice.triggered.connect(lambda: choose_stt(force=True, voice_only=True))
     speech.addAction(voice)
     app._speech_menu = menu

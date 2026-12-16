@@ -43,6 +43,7 @@ class TurnActivationMixin:
                                   requested_chat_id: int | None = None):
         """Process text input from chat window. Unified for all providers."""
         self._cancelled = False
+        self._last_turn_failed = False
         self._active_chat_stream_id = None
         self._chat_stream_terminal_emitted = False
         self._interruption_cleanup_key = None

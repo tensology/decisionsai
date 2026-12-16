@@ -3,7 +3,7 @@
 // talks to a server, so it can be tested with stubs and can never spend by itself.
 import { esc } from './canvas-chrome.js?v=20261103-ifaces3';
 import { moveTab } from './documents.js?v=20261103-ifaces3';
-import { DEFAULT_END_HOLD } from './shot-timeline.js?v=20261214-p4';
+import { DEFAULT_END_HOLD } from './shot-timeline.js?v=20261215-3d1';
 
 const STEP = 5, DEFAULT_MAX = 300;
 const SHOT_TABS = [['frames', 'Frames'], ['direction', 'Direction'], ['references', 'References'], ['generation', 'Generation']];

@@ -188,7 +188,14 @@ def approve_workflow_draft(*, board_id: int, ticket_id: int, candidate_id: int, 
         project_id = event.project_id
         require_plan_prerequisites(ticket_id, project_id=project_id, board_id=board_id, session=db)
         ticket = db.get(KanbanTicket, ticket_id)
-        lane = db.get(KanbanLane, ticket.lane_id)
+        lane = db.get(KanbanLane, ticket.lane_id) if ticket else None
+        if lane is None:
+            raise DevelopmentThreadConflict("This ticket has no lane assigned.")
+        from distr.core.kanban.lifecycle import delivery_lane_transition_error
+
+        lane_error = delivery_lane_transition_error(lane.name, "In Progress")
+        if lane_error:
+            raise DevelopmentThreadConflict(lane_error)
         assigned_workflow_id = draft.get("workflow_id")
         root = bind_ticket_development_thread(db, ticket, project_id=project_id, board_id=board_id,
                                               lane_name=lane.name, approved_workflow_id=assigned_workflow_id)

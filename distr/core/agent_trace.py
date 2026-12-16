@@ -45,6 +45,7 @@ def record_agent_trace(
     git_status_before: str = "",
     git_status_after: str = "",
     visual_receipts: list[dict[str, Any]] | None = None,
+    action_timings: list[dict[str, Any]] | None = None,
     project_id: int | None = None,
     project_name: str = "",
     execution_session_id: int | None = None,
@@ -76,6 +77,7 @@ def record_agent_trace(
         "git_status_before": git_status_before[:2000],
         "git_status_after": git_status_after[:2000],
         "visual_receipts": list(visual_receipts or []),
+        "action_timings": list(action_timings or []),
     }
     try:
         path = trace_log_path(folder)

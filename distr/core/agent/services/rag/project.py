@@ -463,6 +463,34 @@ def deactivate_project(project_id: int) -> Dict[str, Any]:
         session.close()
 
 
+def deactivate_all_projects() -> Dict[str, Any]:
+    """Deactivate every active project and board and clear in-memory RAG state."""
+    global _active_project_id
+    from distr.core.db import get_session
+    from distr.core.kanban.scope import clear_active_scope
+
+    try:
+        with get_session() as session:
+            projects_deactivated, boards_deactivated = clear_active_scope(session)
+            session.commit()
+        _active_project_id = None
+        _project_rag_services.clear()
+        if projects_deactivated or boards_deactivated:
+            logger.info(
+                "Deactivated %s project(s) and %s board(s)",
+                projects_deactivated,
+                boards_deactivated,
+            )
+        return {
+            "success": True,
+            "projects_deactivated": projects_deactivated,
+            "boards_deactivated": boards_deactivated,
+        }
+    except Exception as e:
+        logger.error("Error deactivating all projects: %s", e, exc_info=True)
+        return {"success": False, "error": str(e)}
+
+
 def get_active_project() -> Optional[Dict[str, Any]]:
     """
     Get the currently active project.
@@ -621,6 +649,9 @@ def get_active_project_context() -> Optional[str]:
             "- Route work per the CRITICAL section above: repo/product changes go through tickets or self_update "
             "when applicable; simple explicit file-only requests can use file tools when the user asked for a file, "
             "not a ticket.\n"
+            "- If the user asks for an unrelated open-ended write-up or says 'it's not for a project' / "
+            "'deactivate the project', do not force it into the active project; call deactivate_project when asked "
+            "to leave project mode and answer directly.\n"
         )
 
         return "\n".join(context_parts)

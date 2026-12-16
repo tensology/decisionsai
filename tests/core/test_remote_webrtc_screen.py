@@ -25,7 +25,7 @@ def _load(name, path):
 webrtc_screen = _load("webrtc_screen_test", _TG_DIR / "webrtc_screen.py")
 
 _fake_tg_pkg = types.ModuleType("distr.core.integrations.telegram")
-_fake_tg_pkg.__path__ = []
+_fake_tg_pkg.__path__ = [str(_TG_DIR)]
 _fake_tg_utils = types.ModuleType("distr.core.integrations.telegram.utils")
 _fake_tg_utils.hash_channel_id = lambda value: f"hash_{value}"
 _fake_tg_utils.relay_internal_token = lambda: "test-token"
@@ -395,7 +395,7 @@ def test_offer_is_answered_on_fast_path_without_input_lock():
     server.answer.assert_called_once_with("offer-sdp", "offer", {"x": 1920, "y": 0, "width": 1512, "height": 982}, "abc", ice_servers=None)
     assert host.responses == [{
         "type": "remote_control_response", "command": "webrtc_offer", "request_id": "r1",
-        "data": {"sdp": "answer-sdp", "type": "answer", "width": 1512, "height": 982},
+        "data": {"sdp": "answer-sdp", "type": "answer", "width": 1512, "height": 982, "screen_number": 2, "all_screens": False},
     }]
 
 
@@ -472,6 +472,10 @@ class _FakeQuartz(types.ModuleType):
                  "kCGEventOtherMouseDragged", "kCGEventMouseMoved", "kCGHIDEventTap", "kCGMouseEventClickState", "kCGScrollEventUnitPixel")
         for name in names:
             setattr(self, name, name)
+        self.kCGEventFlagMaskCommand = 1 << 20
+        self.kCGEventFlagMaskControl = 1 << 18
+        self.kCGEventFlagMaskAlternate = 1 << 19
+        self.kCGEventFlagMaskShift = 1 << 17
         self.location = types.SimpleNamespace(x=100.0, y=200.0)
 
     def CGEventCreate(self, _source):
@@ -488,6 +492,12 @@ class _FakeQuartz(types.ModuleType):
 
     def CGEventCreateScrollWheelEvent(self, _source, unit, count, dy, dx):
         return {"kind": "scroll", "unit": unit, "dy": dy, "dx": dx}
+
+    def CGEventCreateKeyboardEvent(self, _source, keycode, is_down):
+        return {"kind": "key", "keycode": keycode, "is_down": bool(is_down), "flags": 0}
+
+    def CGEventSetFlags(self, event, flags):
+        event["flags"] = flags
 
     def CGEventPost(self, _tap, event):
         self.posted.append(event)
@@ -796,3 +806,423 @@ def test_instant_move_posts_quartz_mouse_moved(monkeypatch):
     assert quartz.posted[1]["point"] == (-100, 10)
     # Instant Quartz path must not also call pyautogui (the hitch at display seams).
     remote_control.pyautogui.moveTo.assert_not_called()
+
+
+def test_publish_whip_creates_answer_and_tears_down_on_close(monkeypatch):
+    from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+
+    posted = []
+    deleted = []
+    monkeypatch.setattr(webrtc_screen, "screen_capture_allowed", lambda: True)
+
+    async def fake_whip_exchange(offer_sdp):
+        peer = RTCPeerConnection(configuration=RTCConfiguration(iceServers=[]))
+        await peer.setRemoteDescription(RTCSessionDescription(sdp=offer_sdp, type="offer"))
+        answer = await peer.createAnswer()
+        await peer.setLocalDescription(answer)
+        answer_sdp = peer.localDescription.sdp
+        await peer.close()
+        return answer_sdp
+
+    def fake_post(url, data=None, headers=None, timeout=15):
+        posted.append((url, data.decode("utf-8"), dict(headers or {})))
+        answer_sdp = asyncio.run(fake_whip_exchange(data.decode("utf-8")))
+        return types.SimpleNamespace(
+            status_code=201,
+            text=answer_sdp,
+            headers={"Location": "/api/remote/sfu/whip?channel=chan1"},
+        )
+
+    def fake_delete(url, headers=None, timeout=3):
+        deleted.append((url, dict(headers or {})))
+        return types.SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr("requests.post", fake_post)
+    monkeypatch.setattr("requests.delete", fake_delete)
+
+    server = webrtc_screen.WebRTCScreenServer(Mock(), grabber_factory=_SyntheticGrabber, stun_urls=[])
+    res = server.publish_whip(
+        "https://decisions.tensology.com/api/remote/sfu/whip?channel=chan1",
+        {"X-Decisions-SFU-Token": "tok-1"},
+        {"width": 1280, "height": 800},
+        "sfu_chan1",
+    )
+    assert res["transport"] == "sfu"
+    assert res["sdp"] is True
+    assert res["width"] == 1280 and res["height"] == 800
+    assert len(posted) == 1
+    assert posted[0][2]["X-Decisions-SFU-Token"] == "tok-1"
+    assert server.close("sfu_chan1") is True
+    assert len(deleted) == 1
+    assert "channel=chan1" in deleted[0][0]
+
+
+def test_dispatch_webrtc_sfu_start_and_stop(monkeypatch):
+    host = _Host()
+    host._get_screens_list = lambda: [
+        {"screen_number": 1, "geometry": {"x": 0, "y": 0, "width": 1280, "height": 800}},
+    ]
+    fake_server = Mock()
+    fake_server.publish_whip.return_value = {"success": True, "transport": "sfu", "sdp": True}
+    fake_server.close.return_value = True
+    monkeypatch.setattr(host, "_webrtc_screen_server", lambda: fake_server)
+
+    host._dispatch_webrtc({
+        "command": "webrtc_sfu_start",
+        "request_id": "req-sfu-1",
+        "data": {
+            "whip_url": "https://decisions.tensology.com/api/remote/sfu/whip?channel=c1",
+            "sfu_token": "jwt-sfu",
+            "session_id": "sfu_c1",
+            "screen_number": 1,
+            "quality": "balanced",
+            "fps": 15,
+        },
+    })
+    assert host.responses[-1]["data"] == {"success": True, "transport": "sfu", "sdp": True, "screen_number": 1, "all_screens": False}
+    fake_server.publish_whip.assert_called_once()
+    assert fake_server.publish_whip.call_args.args[1] == {"X-Decisions-SFU-Token": "jwt-sfu"}
+
+    host._dispatch_webrtc({
+        "command": "webrtc_sfu_stop",
+        "request_id": "req-sfu-2",
+        "data": {"session_id": "sfu_c1"},
+    })
+    fake_server.close.assert_called_once_with("sfu_c1")
+    assert host.responses[-1]["data"] == {"success": True, "closed": True}
+
+
+def test_relay_scroll_and_right_click_mouse_commands(monkeypatch):
+    from distr.core.integrations.telegram import remote_control_commands_mixin as rcm
+
+    quartz = _FakeQuartz()
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setattr(rcm, "pyautogui", Mock())
+    monkeypatch.setattr(rcm.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(remote_control.platform, "system", lambda: "Darwin")
+
+    host = _Host()
+    host._get_screens_list = lambda: [
+        {"screen_number": 1, "geometry": {"x": 0, "y": 0, "width": 1280, "height": 800}},
+    ]
+
+    host._handle_remote_control_command({
+        "command": "mouse_down",
+        "request_id": "m1",
+        "data": {"x": 200, "y": 300, "screen_number": 1, "button": "right", "instant": True},
+    })
+    host._handle_remote_control_command({
+        "command": "mouse_up",
+        "request_id": "m2",
+        "data": {"button": "right"},
+    })
+    host._handle_remote_control_command({
+        "command": "scroll",
+        "request_id": "m3",
+        "data": {"dx": 4, "dy": -32},
+    })
+
+    kinds = [e["kind"] for e in quartz.posted]
+    assert kinds == [
+        "kCGEventMouseMoved",
+        "kCGEventRightMouseDown",
+        "kCGEventRightMouseUp",
+        "scroll",
+    ]
+    assert (quartz.posted[3]["dy"], quartz.posted[3]["dx"]) == (-32, 4)
+
+
+def test_darwin_keys_use_quartz_without_osascript(monkeypatch):
+    from distr.core.integrations.telegram import remote_control_input_mixin as rim
+
+    quartz = _FakeQuartz()
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setattr(rim, "pyautogui", Mock())
+    monkeypatch.setattr(rim.platform, "system", lambda: "Darwin")
+    sub_mock = Mock(side_effect=AssertionError("osascript subprocess should not be called"))
+    monkeypatch.setattr(rim.subprocess, "run", sub_mock)
+
+    host = _Host()
+    assert host._press_key("enter", take_screenshot=False) is True
+    assert host._press_key("up", take_screenshot=False) is True
+    assert host._press_key_combination(["command", "v"], take_screenshot=False) is True
+    assert host._press_key_combination(["shift", "enter"], take_screenshot=False) is True
+
+    key_events = [(e["keycode"], e["is_down"], e["flags"]) for e in quartz.posted]
+    assert key_events == [
+        (36, True, 0), (36, False, 0),
+        (126, True, 0), (126, False, 0),
+        (9, True, quartz.kCGEventFlagMaskCommand), (9, False, quartz.kCGEventFlagMaskCommand),
+        (36, True, quartz.kCGEventFlagMaskShift), (36, False, quartz.kCGEventFlagMaskShift),
+    ]
+    sub_mock.assert_not_called()
+
+
+def test_clipboard_sync_commands_and_no_ack_coalescing(monkeypatch):
+    from distr.core.integrations.telegram import remote_control_commands_mixin as rcm
+    from distr.core.integrations.telegram import remote_control_input_mixin as rim
+
+    quartz = _FakeQuartz()
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setattr(rcm.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(rim.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(rim, "pyautogui", Mock())
+    clipboard_box = {"text": "initial"}
+    monkeypatch.setattr(_Host, "_get_remote_clipboard_text", lambda self: clipboard_box["text"])
+    monkeypatch.setattr(_Host, "_set_remote_clipboard_text", lambda self, t: clipboard_box.update({"text": t}) or True)
+
+    host = _Host()
+    host._get_screens_list = lambda: [
+        {"screen_number": 1, "geometry": {"x": 0, "y": 0, "width": 1280, "height": 800}},
+    ]
+    host._handle_remote_control_command({
+        "command": "set_clipboard",
+        "request_id": "c1",
+        "data": {"text": "copied from omarchy"},
+    })
+    assert clipboard_box["text"] == "copied from omarchy"
+    assert host.responses[-1]["data"] == {"success": True}
+
+    clipboard_box["text"] = "copied on mac"
+    host._handle_remote_control_command({
+        "command": "get_clipboard",
+        "request_id": "c2",
+        "data": {},
+    })
+    assert host.responses[-1]["data"] == {"success": True, "clipboard_text": "copied on mac"}
+
+    host._handle_remote_control_command({
+        "command": "key_copy",
+        "request_id": "c3",
+        "data": {"sync_clipboard": True, "take_screenshot": False},
+    })
+    assert host.responses[-1]["data"] == {"success": True, "clipboard_text": "copied on mac"}
+
+    before = len(host.responses)
+    host._handle_remote_control_command({
+        "command": "mouse_move",
+        "request_id": "mm1",
+        "data": {"x": 50, "y": 60, "screen_number": 1, "instant": True, "no_ack": True},
+    })
+    assert len(host.responses) == before
+
+    # Worker coalesces rapid mouse_move bursts cleanly and executes click afterwards.
+    executed = []
+    done = threading.Event()
+    monkeypatch.setattr(host, "_handle_remote_control_command", lambda d: (
+        executed.append((d["command"], d.get("data", {}).get("x"))),
+        done.set() if d["command"] == "mouse_down" else None,
+    ))
+    for x in (10, 20, 30, 40):
+        host._enqueue_fast_input({"command": "mouse_move", "data": {"x": x, "y": 10}})
+    host._enqueue_fast_input({"command": "mouse_down", "data": {"x": 40, "y": 10}})
+    assert done.wait(timeout=2.0)
+    assert executed[-1] == ("mouse_down", 40)
+    moves = [x for cmd, x in executed if cmd == "mouse_move"]
+    assert moves and moves[-1] == 40
+
+
+def test_switch_screen_swaps_grabber_in_place():
+    made = []
+
+    def make_grabber(geo, displays=None):
+        g = _SyntheticGrabber(geo)
+        g.geometry = dict(geo)
+        g.displays = displays
+        g.max_sizes = []
+        g.local_cursors = []
+        g.set_max_size = lambda w, h: g.max_sizes.append((w, h))
+        g.set_local_cursor = lambda enabled: g.local_cursors.append(bool(enabled))
+        g.pointer_position = lambda: {"x": geo["x"] + 15, "y": geo["y"] + 25}
+        made.append(g)
+        return g
+
+    server = webrtc_screen.WebRTCScreenServer(lambda _msg: None, grabber_factory=make_grabber)
+    track = webrtc_screen._make_track(make_grabber({"x": 0, "y": 0, "width": 1280, "height": 800}), server._executor)
+    server._active_quality = "balanced"
+    server._active_local_cursor = True
+    server._session = ("s1", Mock(), Mock(), track, None)
+
+    res = server.switch_screen({"x": 1280, "y": 0, "width": 1920, "height": 1080})
+    assert res["switched"] is True
+    assert res["width"] == 1920 and res["height"] == 1080
+    assert res["pointer"] == {"x": 1295, "y": 25}
+    assert track.current_grabber is made[-1]
+    assert made[-1].local_cursors == [True]
+    assert made[-1].max_sizes == [webrtc_screen.quality_preset("balanced")["max_width"] and (
+        webrtc_screen.quality_preset("balanced")["max_width"],
+        webrtc_screen.quality_preset("balanced")["max_height"],
+    )]
+
+
+def test_set_active_screen_command_switches_and_warps_pointer():
+    fake_server = Mock()
+    fake_server.switch_screen.return_value = {"switched": True, "width": 1512, "height": 982, "pointer": {"x": 200, "y": 200}}
+    host = _host_with_server(fake_server)
+    moved = []
+    host._move_mouse_to = lambda x, y, screen_number, instant=False: moved.append((x, y, screen_number, instant))
+
+    host._handle_remote_control_command({
+        "command": "set_active_screen",
+        "request_id": "sw1",
+        "data": {"screen_number": 2, "all_screens": False},
+    })
+    fake_server.switch_screen.assert_called_once_with(
+        {"x": 1920, "y": 0, "width": 1512, "height": 982},
+        displays=None,
+        quality=None,
+    )
+    assert moved == [(1920 + 1512 // 2, 982 // 2, 2, True)]
+    assert host.responses[-1]["data"]["screen_number"] == 2
+    assert host.responses[-1]["data"]["all_screens"] is False
+
+
+def test_desktop_pointer_move_emits_sync_and_switches_screen(monkeypatch):
+    fake_server = Mock()
+    fake_server.switch_screen.return_value = {"switched": True, "width": 1512, "height": 982}
+    host = _host_with_server(fake_server)
+    host._active_remote_screen = {"screen_number": 1, "all_screens": False}
+    host._last_remote_input_ts = 0.0
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(remote_control.time, "monotonic", lambda: clock["now"])
+
+    # Physical desktop mouse moves onto Screen 2 -> emits pointer sync immediately
+    host._on_webrtc_pointer_frame({"x": 2100, "y": 300})
+    pointer_msgs = [m for m in host.responses if m.get("type") == "remote_pointer_sync"]
+    assert len(pointer_msgs) == 1
+    assert pointer_msgs[0]["screen_number"] == 2
+
+    # 300ms later still on Screen 2 -> switches stream in-place and notifies viewers
+    clock["now"] = 100.3
+    host._desktop_switch_inflight = True
+    host._switch_screen_from_desktop({"screen_number": 2, "geometry": {"x": 1920, "y": 0, "width": 1512, "height": 982}})
+    screen_msgs = [m for m in host.responses if m.get("type") == "remote_screen_state"]
+    assert len(screen_msgs) == 1
+    assert screen_msgs[0] == {
+        "type": "remote_screen_state",
+        "screen_number": 2,
+        "all_screens": False,
+        "source": "desktop",
+    }
+    assert host._active_remote_screen == {"screen_number": 2, "all_screens": False}
+
+
+def test_explicit_left_and_right_click_enforcement_and_flag_clearing(monkeypatch):
+    from distr.core.integrations.telegram import remote_control_commands_mixin as rcm
+    from distr.core.integrations.telegram import remote_control_input_mixin as rim
+    from distr.core.integrations.telegram import remote_control_screen_mixin as rsm
+
+    quartz = _FakeQuartz()
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    for mod in (remote_control, rcm, rim, rsm):
+        monkeypatch.setattr(mod, "pyautogui", Mock())
+        monkeypatch.setattr(mod.platform, "system", lambda: "Darwin")
+
+    host = _Host()
+    host._get_screens_list = lambda: [
+        {"screen_number": 1, "geometry": {"x": 0, "y": 0, "width": 1280, "height": 800}},
+    ]
+
+    # Simulate a Ctrl combo (which posts Control flags) followed by a left click:
+    # the left click must clear modifier flags so macOS cannot turn it into a right click.
+    assert host._press_key_combination(["ctrl", "c"], take_screenshot=False) is True
+    quartz.posted.clear()
+
+    host._apply_webrtc_input({"command": "mouse_down", "x": 150, "y": 250, "screen_number": 1, "button": "left"})
+    host._apply_webrtc_input({"command": "mouse_up", "x": 150, "y": 250, "screen_number": 1, "button": "left"})
+
+    assert [(e["kind"], e["button"], e["flags"]) for e in quartz.posted] == [
+        ("kCGEventMouseMoved", 0, 0),
+        ("kCGEventLeftMouseDown", "kCGMouseButtonLeft", 0),
+        ("kCGEventLeftMouseDragged", "kCGMouseButtonLeft", 0),
+        ("kCGEventLeftMouseUp", "kCGMouseButtonLeft", 0),
+    ]
+
+    # Explicit right click posts kCGEventRightMouseDown/Up with flags=0.
+    quartz.posted.clear()
+    host._apply_webrtc_input({"command": "mouse_down", "x": 300, "y": 400, "screen_number": 1, "button": "right"})
+    host._apply_webrtc_input({"command": "mouse_up", "x": 300, "y": 400, "screen_number": 1, "button": "right"})
+
+    assert [(e["kind"], e["button"], e["flags"]) for e in quartz.posted] == [
+        ("kCGEventMouseMoved", 0, 0),
+        ("kCGEventRightMouseDown", "kCGMouseButtonRight", 0),
+        ("kCGEventRightMouseDragged", "kCGMouseButtonRight", 0),
+        ("kCGEventRightMouseUp", "kCGMouseButtonRight", 0),
+    ]
+
+    # If a right mouse_down loses its mouse_up, the next left mouse_down must release
+    # 'right' first (without dragging right) and then press 'left'.
+    quartz.posted.clear()
+    host._apply_webrtc_input({"command": "mouse_down", "x": 200, "y": 200, "screen_number": 1, "button": "right"})
+    quartz.posted.clear()
+    host._apply_webrtc_input({"command": "mouse_down", "x": 500, "y": 500, "screen_number": 1, "button": "left"})
+
+    assert [(e["kind"], e["button"], e["flags"]) for e in quartz.posted] == [
+        ("kCGEventRightMouseUp", "kCGMouseButtonRight", 0),
+        ("kCGEventMouseMoved", 0, 0),
+        ("kCGEventLeftMouseDown", "kCGMouseButtonLeft", 0),
+    ]
+    assert host._webrtc_button_held == "left"
+
+
+def test_relay_left_right_click_and_button_normalization(monkeypatch):
+    from distr.core.integrations.telegram import remote_control_commands_mixin as rcm
+    from distr.core.integrations.telegram import remote_control_input_mixin as rim
+    from distr.core.integrations.telegram import remote_control_screen_mixin as rsm
+
+    quartz = _FakeQuartz()
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    for mod in (remote_control, rcm, rim, rsm):
+        monkeypatch.setattr(mod, "pyautogui", Mock())
+        monkeypatch.setattr(mod.platform, "system", lambda: "Darwin")
+
+    host = _Host()
+    host._get_screens_list = lambda: [
+        {"screen_number": 1, "geometry": {"x": 0, "y": 0, "width": 1280, "height": 800}},
+    ]
+
+    assert host._normalize_mouse_button("left") == "left"
+    assert host._normalize_mouse_button("RIGHT") == "right"
+    assert host._normalize_mouse_button("middle") == "middle"
+    assert host._normalize_mouse_button("bogus") == "left"
+    assert host._normalize_mouse_button(None) == "left"
+
+    # Relay right_click + left_click + unknown button on mouse_down
+    host._handle_remote_control_command({
+        "command": "left_click",
+        "request_id": "lc1",
+        "data": {"take_screenshot": False},
+    })
+    host._handle_remote_control_command({
+        "command": "right_click",
+        "request_id": "rc1",
+        "data": {"take_screenshot": False},
+    })
+    host._handle_remote_control_command({
+        "command": "mouse_down",
+        "request_id": "md1",
+        "data": {"x": 20, "y": 30, "screen_number": 1, "button": "right", "instant": True},
+    })
+    host._handle_remote_control_command({
+        "command": "mouse_down",
+        "request_id": "md2",
+        "data": {"x": 40, "y": 50, "screen_number": 1, "button": "unexpected", "instant": True},
+    })
+
+    assert [(e["kind"], e["button"], e["flags"]) for e in quartz.posted] == [
+        ("kCGEventLeftMouseDown", "kCGMouseButtonLeft", 0),
+        ("kCGEventLeftMouseUp", "kCGMouseButtonLeft", 0),
+        ("kCGEventRightMouseDown", "kCGMouseButtonRight", 0),
+        ("kCGEventRightMouseUp", "kCGMouseButtonRight", 0),
+        ("kCGEventMouseMoved", 0, 0),
+        ("kCGEventRightMouseDown", "kCGMouseButtonRight", 0),
+        ("kCGEventRightMouseUp", "kCGMouseButtonRight", 0),
+        ("kCGEventMouseMoved", 0, 0),
+        ("kCGEventLeftMouseDown", "kCGMouseButtonLeft", 0),
+    ]
+    assert host._webrtc_button_held == "left"
+
+
+
+

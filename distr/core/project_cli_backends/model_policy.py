@@ -398,7 +398,7 @@ def select_checker_model(flags, diff_lines=0, *, high_risk_path=False, worker_pr
     elif worker != "openai":
         route = {"backend": "pi", "model_provider": "openai", "model": "gpt-5.2"}
     else:
-        route = {"backend": "pi", "model_provider": "anthropic", "model": "claude-sonnet-4-5"}
+        route = {"backend": "pi", "model_provider": "anthropic", "model": "claude-sonnet-5-5"}
     if scope is not None:
         route["scope_evidence"] = scope
     return route

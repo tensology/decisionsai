@@ -132,7 +132,7 @@ export function openDrawer({ title, opener = document.activeElement, html = '', 
         ${html}
     </aside>`;
     const drawer = backdrop.querySelector('.plan-drawer');
-    const focusables = () => [...drawer.querySelectorAll('button:not([disabled]), textarea, input:not([disabled]), select:not([disabled]), [tabindex="0"]')].filter((n) => !n.closest('[hidden]'));
+    const focusables = () => [...drawer.querySelectorAll('a[href], summary, button:not([disabled]), textarea, input:not([disabled]), select:not([disabled]), [tabindex="0"]')].filter((n) => !n.closest('[hidden]') && n.tabIndex >= 0 && n.getClientRects().length > 0);
     let closed = false;
     const close = () => {
         if (closed) return;

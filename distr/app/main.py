@@ -1482,6 +1482,12 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         """Initialize the application and start the agent session"""
         # Devices should already be selected at this point (done in _start_post_eula_initialization)
         logger.info("Initializing application: loading models and starting agent session")
+        try:
+            from distr.core.agent.services.rag.project import deactivate_all_projects
+
+            deactivate_all_projects()
+        except Exception as e:
+            logger.warning("Startup project deactivation skipped: %s", e)
         self._ensure_default_chat()
         thread_pool = QThreadPool.globalInstance()
         thread_pool.waitForDone()

@@ -177,6 +177,7 @@ func addDesktopHandlers(m map[string]ToolHandler) {
 	m["list_windows"] = handleListWindows
 	m["get_window_tree"] = handleGetWindowTree
 	m["click_element"] = handleClickElement
+	m["act_element_background"] = handleActElementBackground
 	m["move_mouse"] = handleMoveMouse
 	m["type_text"] = handleTypeText
 	m["press_keys"] = handlePressKeys
@@ -426,18 +427,131 @@ JSON.stringify({window_title: title, pid: %d, element_count: elements.length, el
 		return nil, fmt.Errorf("parse tree: %w", err)
 	}
 
-	// Cache elements for click_element
+	// Normalize, scrub zero-width/password fields, order top-layer dialogs/menus first, and cache with table_id
 	if elems, ok := tree["elements"].([]any); ok {
-		elementCache.mu.Lock()
-		elementCache.elements = make([]map[string]any, 0, len(elems))
+		rawMaps := make([]map[string]any, 0, len(elems))
 		for _, e := range elems {
 			if m, ok := e.(map[string]any); ok {
-				elementCache.elements = append(elementCache.elements, m)
+				rawMaps = append(rawMaps, m)
 			}
 		}
+		normalized := normalizeAXTable(rawMaps, 0, 0)
+		elementCache.mu.Lock()
+		elementCache.seq++
+		tableID := fmt.Sprintf("tbl_%d_%d", pid, elementCache.seq)
+		elementCache.tableID = tableID
+		elementCache.pid = pid
+		elementCache.elements = normalized
 		elementCache.mu.Unlock()
+
+		tree["table_id"] = tableID
+		tree["elements"] = normalized
+		tree["element_count"] = len(normalized)
 	}
 	return tree, nil
+}
+
+// ── act_element_background (Accessibility press/focus/type without moving cursor) ──
+
+func handleActElementBackground(params map[string]any) (any, error) {
+	op := stringOrDefault(params["op"], "press")
+	tableID, _ := params["table_id"].(string)
+	n := toInt(params["n"])
+	id := toInt(params["element_id"])
+	if n >= 1 {
+		id = n - 1
+	}
+
+	elementCache.mu.Lock()
+	if tableID != "" && elementCache.tableID != "" && tableID != elementCache.tableID {
+		curID := elementCache.tableID
+		elementCache.mu.Unlock()
+		return nil, fmt.Errorf("stale_target: table_id %q superseded by %q", tableID, curID)
+	}
+	var cached map[string]any
+	targetPID := elementCache.pid
+	if id >= 0 && id < len(elementCache.elements) {
+		cached = elementCache.elements[id]
+	}
+	elementCache.mu.Unlock()
+
+	if cached == nil {
+		return nil, fmt.Errorf("element #%d not in cache - call get_window_tree first", id+1)
+	}
+	if p := toInt(params["pid"]); p > 0 {
+		targetPID = p
+	}
+	if liveMap, ok := params["live_element"].(map[string]any); ok {
+		if err := verifyElementNotStale(cached, liveMap, 24); err != nil {
+			return nil, err
+		}
+	}
+
+	wantName := primaryElementName(cached)
+	wantRole, _ := cached["role"].(string)
+	rect, _ := cached["rect"].(map[string]any)
+	wantCX := toInt(rect["x"]) + toInt(rect["w"])/2
+	wantCY := toInt(rect["y"]) + toInt(rect["h"])/2
+	typedText, _ := params["text"].(string)
+
+	js := fmt.Sprintf(`
+var se = Application('System Events');
+var procs = se.processes.whose({unixId: %d});
+if (procs.length === 0) {
+  JSON.stringify({ok: false, error: 'stale_target: target process exited'});
+} else {
+  var proc = procs[0];
+  var best = null;
+  function scan(el, d) {
+    if (d > 4 || best !== null) return;
+    try {
+      var r = String(el.role() || '');
+      var nm = '';
+      try { nm = String(el.name() || ''); } catch(e) {}
+      var p = el.position(), s = el.size();
+      var cx = p[0] + Math.floor(s[0]/2), cy = p[1] + Math.floor(s[1]/2);
+      if (r === %q && Math.abs(cx - %d) <= 24 && Math.abs(cy - %d) <= 24) {
+        if (%q === '' || nm.indexOf(%q) !== -1) { best = el; return; }
+      }
+      var ch = el.uiElements();
+      for (var i = 0; i < ch.length && i < 60; i++) scan(ch[i], d + 1);
+    } catch(e) {}
+  }
+  var wins = proc.windows();
+  for (var w = 0; w < wins.length && best === null; w++) scan(wins[w], 0);
+  if (!best) {
+    JSON.stringify({ok: false, error: 'stale_target: element moved or changed before background action'});
+  } else {
+    var op = %q;
+    try {
+      if (op === 'focus') {
+        best.focused = true;
+      } else if (op === 'type') {
+        best.focused = true;
+        best.value = %q;
+      } else {
+        best.click();
+      }
+      JSON.stringify({ok: true, op: op, pid: %d});
+    } catch(e) {
+      JSON.stringify({ok: false, error: String(e)});
+    }
+  }
+}`, targetPID, wantRole, wantCX, wantCY, wantName, wantName, op, typedText, targetPID)
+
+	out, err := runOsascriptJS(js, 8*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("act_element_background: %w", err)
+	}
+	var res map[string]any
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return nil, fmt.Errorf("parse act_element_background: %w", err)
+	}
+	if ok, _ := res["ok"].(bool); !ok {
+		errMsg, _ := res["error"].(string)
+		return nil, fmt.Errorf("%s", errMsg)
+	}
+	return res, nil
 }
 
 // ── click_element ─────────────────────────────────────────────────────────────

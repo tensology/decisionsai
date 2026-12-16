@@ -136,6 +136,56 @@ _REQUEST_WORK_RE = re.compile(
     r"you\s+should|you\s+need\s+to|just)\b.{0,40}?\b(?:" + _WORK_VERB + r")\b",
     re.I,
 )
+_NON_PROJECT_RE = re.compile(
+    r"\b(?:"
+    r"not\s+for\s+(?:(?:a|any|the)\s+)?projects?"
+    r"|not\s+(?:a|an)\s+project"
+    r"|outside\s+(?:of\s+)?(?:(?:a|any|the)\s+)?projects?"
+    r"|no\s+project(?:\s+(?:needed|required|involved))?"
+    r"|open[\s-]+ended"
+    r"|deactivate\s+(?:the\s+|this\s+|current\s+)?project"
+    r"|turn\s+off\s+(?:the\s+|this\s+)?project"
+    r"|stop\s+working\s+on\s+(?:the\s+|this\s+)?project"
+    r")\b",
+    re.I,
+)
+_PROSE_WRITE_RE = re.compile(
+    r"\b(?:"
+    r"do\s+a\s+write[\s-]?up"
+    r"|write[\s-]?up"
+    r"|write\s+(?:me\s+)?(?:a\s+|an\s+|the\s+|some\s+)?(?:paragraph|summary|breakdown|article|essay|post|email|letter|message|reply|note|notes|list|overview|explainer|explanation|story|draft|bio|caption|blurb|description|response|answer|text)"
+    r"|just\s+write\s+(?:it|that|this|the|a|an|some)"
+    r"|go\s+ahead\s+and\s+write"
+    r"|respond\s+in\s+text"
+    r"|give\s+me\s+(?:a\s+|the\s+)?(?:write[\s-]?up|paragraph|breakdown|summary)"
+    r")\b",
+    re.I,
+)
+_ENGINEERING_WORK_RE = re.compile(
+    r"\b(?:fix|repair|patch|implement|refactor|debug|troubleshoot|deploy|migrate|redesign|ship)\b",
+    re.I,
+)
+_PROJECT_WORK_OBJECT_RE = re.compile(
+    r"\b(?:project|repo|repository|codebase|code|docs?|documentation|readme|page|pages|site|website|"
+    r"app|application|button|heading|header|footer|menu|navbar|sidebar|modal|form|login|sign[\s-]?in|"
+    r"checkout|captcha|profile|account\s+area|dark\s+mode|theme|css|html|ui|ux|layout|component|"
+    r"endpoint|api|route|database|db|migration|schema|query|redis|server|worker|service|module|"
+    r"script|function|class|test|tests|spec|build|branch|commit|pr|pull\s+request|production|"
+    r"staging|deployment|pipeline|workflow|kanban|board|ticket|terminal|cli|plugin|skill|import|"
+    r"validation|banner|registration|calendar|voucher)\b",
+    re.I,
+)
+_GENERIC_PARTIAL_WORDS = frozenset({"decision", "decisions", "trading", "auction"})
+
+
+def _has_high_confidence_project_name(text: str) -> bool:
+    try:
+        from distr.core.project_routing import detect_high_confidence_project_mention
+
+        with get_session() as session:
+            return detect_high_confidence_project_mention(session, text, min_confidence=0.90) is not None
+    except Exception:
+        return False
 
 
 def _has_strong_work_signal(value: str) -> bool:
@@ -649,7 +699,10 @@ def _named_projects(text: str, projects: list) -> list:
         joined = "".join(name)
         if joined in grams or set(name) <= set(words):
             full.append((len(name), row))
-        elif len(joined) > 6 and any(len(g) >= 6 and joined.startswith(g) for g in grams):
+        elif len(joined) > 6 and any(
+            len(g) >= 6 and g not in _GENERIC_PARTIAL_WORDS and joined.startswith(g)
+            for g in grams
+        ):
             partial.append(row)
     if full:
         best = max(size for size, _row in full)
@@ -728,6 +781,17 @@ class OrchestratorIntakeService:
                 "Text explicitly disclaims a request; keep it conversational",
             )
         if (
+            _NON_PROJECT_RE.search(value)
+            and not _EXECUTE_RE.search(value)
+            and not _TICKET_RE.search(value)
+            and not _UPDATE_RE.search(value)
+            and not _STEER_RE.search(value)
+        ):
+            return WorkIntakeDecision(
+                WorkIntakeAction.ANSWER_DIRECTLY,
+                "Explicit non-project or open-ended request; keep it conversational",
+            )
+        if (
             _HYPOTHETICAL_RE.search(value)
             and not _has_strong_work_signal(value)
             and not _EXECUTE_RE.search(value)
@@ -800,6 +864,16 @@ class OrchestratorIntakeService:
                     "What specifically should I change in this project, and what result should I verify?"
                 ),
             )
+        if (
+            _PROSE_WRITE_RE.search(value)
+            and not _ENGINEERING_WORK_RE.search(value)
+            and not _WORK_INTENT_ANY_RE.search(value)
+            and not _PROJECT_WORK_OBJECT_RE.search(value)
+        ):
+            return WorkIntakeDecision(
+                WorkIntakeAction.ANSWER_DIRECTLY,
+                "Open-ended prose write-up request; keep it conversational",
+            )
         if project_scope and work_intent and not casual:
             if _is_lightweight_project_change(value):
                 return WorkIntakeDecision(
@@ -818,8 +892,14 @@ class OrchestratorIntakeService:
             )
         # Chat / oracle / voice front door: actionable work intent without an
         # explicit "create ticket" phrase still becomes durable work via intake.
-        # Keep casual chat and questions with the conversational agent.
-        if not casual and work_intent and not _has_unresolved_reference(intake):
+        # Keep casual chat, general write-ups, and non-project questions with the conversational agent.
+        has_work_anchor = bool(
+            _ENGINEERING_WORK_RE.search(value)
+            or _WORK_INTENT_ANY_RE.search(value)
+            or _PROJECT_WORK_OBJECT_RE.search(value)
+            or _has_high_confidence_project_name(value)
+        )
+        if not casual and work_intent and has_work_anchor and not _has_unresolved_reference(intake):
             if _is_lightweight_project_change(value):
                 return WorkIntakeDecision(
                     WorkIntakeAction.CREATE_TICKET,

@@ -165,6 +165,8 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             r"\b(reload|refresh)\b.{0,40}\b(brave(?:\s+browser)?|google\s+chrome|chrome|safari|firefox)\b",
             r"\b(brave(?:\s+browser)?|google\s+chrome|chrome|safari|firefox)\b.{0,40}\b(reload|refresh)\b",
+            r"\b(?:spotify|apple\s+music)\b",
+            r"\b(?:turn\s+(?:(?:the\s+)?volume\s+)?(?:up|down)|volume\s+(?:up|down)|(?:un)?mute)\b",
         ),
     ),
     (
@@ -172,6 +174,12 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             r"\b(ask|tell|message|ping|check\s+with|consult|delegate\s+(?:this\s+|it\s+)?to|hand\s+(?:this|it)\s+(?:over\s+)?to)\b.{0,60}\b(?:the\s+)?(?:other\s+)?agents?\b",
             r"(?:^|\s)@[a-z][\w-]+",
+        ),
+    ),
+    (
+        "delegate_to_development",
+        (
+            r"\b(delegate|send|hand\s*(?:off|over)|route|spin\s+up|start)\b.{0,60}\b(development\s+thread|dev\s+thread|coding\s+thread|development|subagents?)\b",
         ),
     ),
     (
@@ -275,7 +283,10 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             r"\bmerge\b.{0,60}\b(tickets?|cards?|issues?)\b",
             r"\b(tickets?|cards?|issues?)\b.{0,60}\bmerge\b",
             r"\bcreate_ticket\b",
-            r"\b(list_tickets|move_ticket|delete_ticket|update_ticket|get_ticket)\b",
+            r"\b(list_tickets|list_boards|list_jira_tickets|list_trello_tickets|list_external_tickets|get_active_board|open_board|move_ticket|delete_ticket|update_ticket|get_ticket)\b",
+            r"\b(?:list|show|read|get|fetch|check|view|display|summarize|summarise)\b.{0,60}\b(?:all\s+)?(?:the\s+)?(?:(?:jira|trello|local|kanban|open|active|fetched)\s+)*(?:tickets?|cards?|issues?|boards?)\b",
+            r"\b(?:jira|trello)\b.{0,40}\b(?:tickets?|cards?|issues?|boards?|backlog)\b",
+            r"\b(?:tickets?|cards?|issues?|boards?)\b.{0,40}\b(?:jira|trello)\b",
             r"\bwhats\s*app\b.+\b(sync|latest|activity|overview|contacts?|chats?|messages?|thread|context|snapshot|ticket|reply|send)\b",
             r"\b(sync|latest|activity|overview|list|show|read|open|snapshot|create|make|draft|reply|send)\b.+\bwhats\s*app\b",
             r"\b(groups?|chats?|threads?)\b.+\b(messages?|photos?|screenshots?|voice\s+notes?)\b",
@@ -389,6 +400,21 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             r"\b(?:press|hit|tap)\s+(?:the\s+)?(?:space\s*bar|spacebar|space|enter|return|tab|escape|esc|backspace|delete|up|down|left|right|page\s+up|page\s+down|home|end|[a-z0-9])\b",
             r"^(?:space\s*bar|spacebar|space|enter|return|tab|escape|esc|backspace|delete|up|down|left|right|home|end)\.?$",
+        ),
+    ),
+    (
+        "type_text",
+        (
+            r'\b(?:type|dictate)\s+(?:out\s+)?(?:["\'\u201c<]|from\s+(?:the\s+|my\s+)?clipboard\b|(?:it|that|this)\s+out\b)',
+            r"\b(?:type|dictate)\s+out\s+(?:a|an|the)\s+(?:prompt|reply|message|response|note|draft|text)\b",
+            r"(?:^|\b(?:and|then)\s+)(?:please\s+)?(?:type|dictate)\s+(?!of\b|your\b|a\s|an\s)\S+",
+        ),
+    ),
+    (
+        "text_editing",
+        (
+            r"\b(?:copy|cut)\s+(?:this|that|it|the\s+selection)\b",
+            r"(?:^|\b(?:and|then)\s+)(?:please\s+)?(?:paste|select\s+all|undo|redo)\b",
         ),
     ),
     (
@@ -629,11 +655,11 @@ def _addresses_known_agent(raw: str) -> bool:
     return False
 
 
-_FOLLOW_UP_LEAD = r"^(?:(?:so|then|okay|ok|yes|yeah|yep|sure)[,.]?\s+)*"
+_FOLLOW_UP_LEAD = r"^(?:(?:so|then|okay|ok|yes|yeah|yep|ya|yah|ja|sure)[,.]?\s+)*"
 
 _WORKFLOW_FOLLOW_UP_PATTERNS: tuple[str, ...] = (
-    r"^(?:yes|yeah|yep|sure|okay|ok)[.!?]?$",
-    r"^(?:yes|yeah|yep|sure|okay|ok)[,.]?\s+(?:please\s+)?(?:can|could|will)\s+you(?:\s+please)?[.!?]?$",
+    r"^(?:yes|yeah|yep|ya|yah|ja|sure|okay|ok)[.!?]?$",
+    r"^(?:yes|yeah|yep|ya|yah|ja|sure|okay|ok)[,.]?\s+(?:please\s+)?(?:can|could|will)\s+you(?:\s+please)?[.!?]?$",
     r"^(?:please\s+)?(?:can|could|will)\s+you(?:\s+please)?[.!?]?$",
     _FOLLOW_UP_LEAD + r"(?:please\s+)?(?:try|retry)(?:\s+it|\s+that)?\s+again[.!?]?$",
     _FOLLOW_UP_LEAD + r"(?:please\s+)?do\s+(?:it|that)(?:\s+again)?[.!?]?$",

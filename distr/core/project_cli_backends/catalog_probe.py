@@ -27,7 +27,17 @@ from distr.core.project_cli_backends.models_catalog import (
 from distr.core.project_cli_backends.registry import _cursor_api_key
 
 
-CLI_BACKEND_IDS = ("codex", "claude_code", "opencode", "cursor", "cline", "pi")
+CLI_BACKEND_IDS = (
+    "codex",
+    "claude_code",
+    "opencode",
+    "cursor",
+    "cline",
+    "pi",
+    "antigravity",
+    "warp",
+    "hermes_agent",
+)
 VERIFIED_MODEL_SOURCES = {
     "anthropic-api",
     "codex-app-server",
@@ -413,6 +423,28 @@ def models_for_cli_backend(backend_id: str, settings: dict | None = None) -> dic
         )
     elif backend_id == "opencode":
         models, source, message = opencode_models(settings)
+    elif backend_id == "antigravity":
+        models, source, message = (
+            [
+                {"id": "auto", "name": "Auto", "provider": "antigravity", "backend_id": backend_id},
+                {"id": "gemini-4-neon", "name": "Gemini 4 Neon", "provider": "google", "backend_id": backend_id},
+                {"id": "gemini-4-carbon", "name": "Gemini 4 Carbon", "provider": "google", "backend_id": backend_id},
+            ],
+            "antigravity-config",
+            "Default model comes from agy CLI configuration; override per task with --model.",
+        )
+    elif backend_id == "warp":
+        models, source, message = (
+            [{"id": "auto", "name": "Auto", "provider": "warp", "backend_id": backend_id}],
+            "warp-config",
+            "Default model comes from Warp Oz; override per task with --model.",
+        )
+    elif backend_id == "hermes_agent":
+        models, source, message = (
+            [{"id": "auto", "name": "Auto", "provider": "hermes_agent", "backend_id": backend_id}],
+            "hermes-config",
+            "Default model comes from hermes setup; override per task with --model.",
+        )
     else:
         models, source, message = pi_cli_models(settings), "pi-models", ""
     for model in models:
@@ -468,7 +500,7 @@ def backend_capability_contract(backend_id: str) -> list[dict[str, Any]]:
         return [
             {"id": "model", "label": "Model alias", "source": "verified-alias-or-api", "values": ["default", "sonnet", "opus", "haiku", "sonnet[1m]", "opusplan"]},
         ]
-    if backend_id in {"cursor", "opencode", "cline", "pi"}:
+    if backend_id in {"cursor", "opencode", "cline", "pi", "antigravity", "warp", "hermes_agent"}:
         return [
             {"id": "model", "label": "Model", "source": "verified-when-cli-or-provider-reports", "values": []},
         ]
@@ -490,6 +522,12 @@ def backend_probe_commands(backend_id: str, executable_path: str | None) -> list
         return [[executable, "--version"], [executable, "--help"]]
     if backend_id == "pi":
         return [[executable, "--version"]]
+    if backend_id == "antigravity":
+        return [[executable, "--version"], [executable, "--help"]]
+    if backend_id == "warp":
+        return [[executable, "--version"], [executable, "agent", "--help"]]
+    if backend_id == "hermes_agent":
+        return [[executable, "--version"], [executable, "chat", "--help"]]
     return [[executable, "--help"]]
 
 

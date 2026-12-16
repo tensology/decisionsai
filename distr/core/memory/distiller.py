@@ -60,17 +60,17 @@ def _litellm_model(provider: str, model: str, settings: dict) -> str:
         os.environ.setdefault("OLLAMA_API_BASE", base)
         return f"ollama/{model}" if model else "ollama/llama3.2"
     if p == "openai":
-        return model or "gpt-4o-mini"
+        return model or "gpt-6.1-luna"
     if p == "anthropic":
-        return model or "claude-3-5-sonnet-20241022"
+        return model or "claude-sonnet-5-5"
     if p == "groq":
-        return f"groq/{model}" if model else "groq/llama-3.1-70b-versatile"
+        return f"groq/{model}" if model else "groq/qwen/qwen3.8-27b"
     if p == "openrouter":
-        return f"openrouter/{model}" if model else "openrouter/openai/gpt-4o-mini"
+        return f"openrouter/{model}" if model else "openrouter/openai/gpt-6.1-luna"
     if p in ("kilocode", "kilo"):
         return model or "kilocode/kilocode"
     if p == "gemini":
-        return f"gemini/{model}" if model else "gemini/gemini-2.5-flash"
+        return f"gemini/{model}" if model else "gemini/gemini-3.8-flash"
     return f"ollama/{model}" if model else "ollama/llama3.2"
 
 

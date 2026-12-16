@@ -120,6 +120,22 @@ def set_active_board(
     return (project, board)
 
 
+def clear_active_scope(session: Any) -> tuple[int, int]:
+    """Deactivate all active projects and boards in the same transaction."""
+    projects_cleared = (
+        session.query(Project)
+        .filter(Project.in_use == True)  # noqa: E712
+        .update({Project.in_use: False}, synchronize_session=False)
+    )
+    boards_cleared = (
+        session.query(KanbanBoard)
+        .filter(KanbanBoard.in_use == True)  # noqa: E712
+        .update({KanbanBoard.in_use: False}, synchronize_session=False)
+    )
+    session.flush()
+    return (int(projects_cleared or 0), int(boards_cleared or 0))
+
+
 def reconcile_active_scope(
     session: Any,
 ) -> tuple[Optional[Project], Optional[KanbanBoard]]:

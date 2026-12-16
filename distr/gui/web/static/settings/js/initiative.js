@@ -161,13 +161,16 @@
 
     function paintHealthDot(dot, labelEl, state, detail) {
         dot.title = detail || '';
-        dot.classList.remove('bg-green-500', 'bg-yellow-400', 'bg-red-500', 'bg-gray-500');
+        dot.classList.remove('bg-green-500', 'bg-sky-400', 'bg-yellow-400', 'bg-red-500', 'bg-gray-500');
         if (state === 'green') {
             dot.classList.add('bg-green-500');
             labelEl.textContent = 'Healthy';
+        } else if (state === 'running') {
+            dot.classList.add('bg-sky-400');
+            labelEl.textContent = detail || 'Running cycle...';
         } else if (state === 'yellow') {
             dot.classList.add('bg-yellow-400');
-            labelEl.textContent = detail || 'Busy or degraded';
+            labelEl.textContent = detail || 'Degraded';
         } else if (state === 'red') {
             dot.classList.add('bg-red-500');
             labelEl.textContent = detail || 'Failing repeatedly';
@@ -192,8 +195,8 @@
                 paintHealthDot(dot, label, 'red', lastErr);
                 return;
             }
-            if (running) {
-                paintHealthDot(dot, label, 'yellow', 'A cycle is in progress');
+            if (running && cf === 0) {
+                paintHealthDot(dot, label, 'running', 'Running cycle...');
                 return;
             }
             if (cf > 0 || lastErr) {
@@ -204,7 +207,7 @@
                 paintHealthDot(dot, label, 'green', '');
                 return;
             }
-            paintHealthDot(dot, label, 'idle', 'No cycles yet — open the desktop app with Initiative enabled');
+            paintHealthDot(dot, label, 'idle', 'No cycles yet - open the desktop app with Initiative enabled');
         }).catch(function() {
             var dot = document.getElementById('initiative-health-dot');
             var label = document.getElementById('initiative-health-label');
@@ -293,8 +296,13 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
         }).then(function(r) {
-            if (r.ok) showNotification('Initiative settings saved', 'success');
-            else showNotification('Failed to save', 'error');
+            return r.json().catch(function() { return {}; }).then(function(data) {
+                if (r.ok && data.success !== false) {
+                    showNotification('Initiative settings saved', 'success');
+                } else {
+                    showNotification((data && data.error) || 'Failed to save', 'error');
+                }
+            });
         }).catch(function() { showNotification('Failed to save', 'error'); });
     };
 
@@ -352,53 +360,6 @@
         div.textContent = str || '';
         return div.innerHTML;
     }
-
-    window.approveDraft = function(id) {
-        fetch('/api/initiative/drafts/' + id + '/approve', { method: 'POST' })
-        .then(function(r) {
-            if (r.ok) {
-                showNotification('Action approved', 'success');
-                updateDraftNavBadge(0);
-            } else {
-                showNotification('Failed to approve', 'error');
-            }
-        }).catch(function() { showNotification('Failed to approve', 'error'); });
-    };
-
-    window.rejectDraft = function(id) {
-        fetch('/api/initiative/drafts/' + id + '/reject', { method: 'POST' })
-        .then(function(r) {
-            if (r.ok) {
-                showNotification('Action rejected', 'success');
-                updateDraftNavBadge(0);
-            } else {
-                showNotification('Failed to reject', 'error');
-            }
-        }).catch(function() { showNotification('Failed to reject', 'error'); });
-    };
-
-    window.rejectAllDrafts = function() {
-        var btn = document.getElementById('initiative-reject-all-drafts');
-        if (btn && btn.disabled) return;
-        if (btn) btn.disabled = true;
-
-        fetch('/api/initiative/drafts/reject-all', { method: 'POST' })
-        .then(function(r) {
-            return r.json().catch(function() { return {}; }).then(function(data) {
-                if (r.ok) {
-                    var removed = typeof data.removed === 'number' ? data.removed : 0;
-                    showNotification(removed > 0 ? ('Rejected ' + removed + ' pending action' + (removed === 1 ? '' : 's')) : 'No pending actions to reject', 'success');
-                    updateDraftNavBadge(0);
-                } else {
-                    showNotification('Failed to reject pending actions', 'error');
-                }
-            });
-        }).catch(function() {
-            showNotification('Failed to reject pending actions', 'error');
-        }).finally(function() {
-            if (btn) btn.disabled = false;
-        });
-    };
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);

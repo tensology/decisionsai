@@ -89,20 +89,33 @@ def set_clipboard_content(text: str) -> bool:
         payload = text if text is not None else ""
 
         if system == "Darwin":
-            result = subprocess.run(["pbcopy"], input=payload, text=True, timeout=1)
+            result = subprocess.run(
+                ["pbcopy"],
+                input=payload,
+                text=True,
+                encoding="utf-8",
+                timeout=3,
+            )
             return result.returncode == 0
         if system == "Windows":
             result = subprocess.run(
                 ["powershell", "-command", "Set-Clipboard"],
                 input=payload,
                 text=True,
-                timeout=1,
+                encoding="utf-8",
+                timeout=3,
             )
             return result.returncode == 0
 
         for cmd in (["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
             try:
-                result = subprocess.run(cmd, input=payload, text=True, timeout=1)
+                result = subprocess.run(
+                    cmd,
+                    input=payload,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=3,
+                )
                 if result.returncode == 0:
                     return True
             except Exception:
@@ -424,13 +437,42 @@ def get_selected_text_for_reading() -> str | None:
         restore_pasteboard(snapshot)
 
 
+_BARE_CLIPBOARD_COMMAND_RE = re.compile(
+    r"(?is)^(?:(?:can|could|would|will)\s+you\s+|please\s+|no,?\s*(?:but\s+)?)?"
+    r"(?:set|write|put|copy|save|place|draft|build|generate|make)\s+"
+    r"(?:(?:it|that|this|that\s+prompt|the\s+prompt|that\s+ticket|the\s+ticket)\s+)?"
+    r"(?:(?:into|onto|to|in)\s+(?:a\s+prompt\s+(?:in|into|onto|to)\s+)?)?"
+    r"(?:my\s+|the\s+)?clipboard(?:\s+now)?[.!?]*$"
+    r"|^(?:set|write|put|copy)\s+(?:my\s+|the\s+)?clipboard[.!?]*$"
+)
+
+
+def _looks_like_clipboard_command_only(text: str, last_user_message: str = "") -> bool:
+    """Return True when ``text`` is just a clipboard command with no payload."""
+    clean = str(text or "").strip()
+    if not clean:
+        return True
+    if last_user_message:
+        try:
+            from distr.core.agent.services.llm.tool_execution_policy import (
+                _latest_user_instruction,
+            )
+
+            latest = _latest_user_instruction(last_user_message).strip()
+        except Exception:
+            latest = str(last_user_message).strip()
+        if latest and clean.lower() == latest.lower():
+            return True
+    return bool(_BARE_CLIPBOARD_COMMAND_RE.match(clean))
+
+
 class ClipboardActionTool(BaseTool):
     """Tool for clipboard-based actions: explain, elaborate, inspect, read aloud."""
     
     name: str = "clipboard_action"
     description: str = """EXECUTE clipboard actions: explain, elaborate, get clipboard content, read aloud, or write text into the clipboard.
     
-    CRITICAL: This tool is ONLY for "explain this", "elaborate this", and "get clipboard" - NOT for copy/cut/paste.
+    CRITICAL: This tool is ONLY for "explain this", "elaborate this", "get clipboard", "read from clipboard", and writing generated text to the clipboard - NOT for copy/cut/paste hotkeys.
     For "copy this", "cut this", "paste" → Use text_editing tool instead.
     
     DO NOT call this tool for copy/cut/paste operations - use text_editing tool.
@@ -438,6 +480,8 @@ class ClipboardActionTool(BaseTool):
     Clipboard intent distinction:
     - "read it out loud", "read this", "read from clipboard" means speak the clipboard/selection aloud.
     - "read/check/look at/load the clipboard so we can talk about it" means consume the clipboard into chat context with action="get"; do NOT read the whole clipboard aloud.
+    - For action="set" or action="write": pass the exact, standalone, ready-to-paste text (prompt, ticket, code, etc.) in `content` — never conversational speech or preamble.
+    - Execute clipboard writes immediately in the same turn; do not call `update_steps` or tell the user to wait.
 
     When user says "explain this", "elaborate this", "what's in the clipboard", "get the clipboard", "show clipboard", "set clipboard to ...", or "write ... to clipboard" - YOU MUST CALL THIS TOOL IMMEDIATELY.
     DO NOT explain what the tool does. DO NOT describe the tool. DO NOT ask questions. JUST CALL IT.
@@ -484,6 +528,7 @@ class ClipboardActionTool(BaseTool):
     def _run(self, action: str = "", text: str = "", **kwargs) -> str:
         """Execute clipboard-based action."""
         try:
+            explicit_action = bool(str(action or "").strip())
             # Extract action from text if not provided
             # Also check if action is empty but we have a user request - try to infer from the last user message
             if not action:
@@ -559,9 +604,23 @@ class ClipboardActionTool(BaseTool):
                 return save_selection_snippet()
 
             if action in ("set", "write"):
-                content = kwargs.get("content") or kwargs.get("clipboard_text") or kwargs.get("value") or ""
+                content = next(
+                    (
+                        kwargs.get(key)
+                        for key in ("content", "clipboard_text", "value", "prompt", "body", "message")
+                        if kwargs.get(key) not in (None, "")
+                    ),
+                    "",
+                )
                 if not content and text:
                     content = self._extract_set_content(text)
+                if (
+                    not content
+                    and explicit_action
+                    and str(text or "").strip()
+                    and not _looks_like_clipboard_command_only(text, kwargs.get("last_user_message", ""))
+                ):
+                    content = str(text)
                 if content is None or content == "":
                     return "Error: No clipboard text provided. Say 'set clipboard to ...' or pass content."
                 if not set_clipboard_content(str(content)):
@@ -753,7 +812,7 @@ class ClipboardActionTool(BaseTool):
         # Execute _run to determine action and get data
         logger.info(f"ClipboardActionTool._arun called with action='{action}', text='{text[:50] if text else ''}'")
         
-        result = self._run(action=action, text=text)
+        result = self._run(action=action, text=text, **kwargs)
         logger.info(f"ClipboardActionTool._run returned: {str(result)[:100]}")
         
         # If _run returned a READ_ACTION marker, execute the async read handler

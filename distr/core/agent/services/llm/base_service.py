@@ -523,6 +523,7 @@ class BaseLLMService(LLMSharedMixin, LLMService):
                     post(notice)
                 return ""
 
+        self._last_turn_failed = True
         msg = notice or format_model_error(
             exc,
             provider=self._get_provider_name(),

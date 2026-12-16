@@ -409,3 +409,185 @@ def test_session_failover_handler_persists_chat_model_and_replays(monkeypatch):
     assert replays[0][0] == "Tell me a story."
     assert replays[0][1]["skip_user_persist"] is True
     assert fake.llm_service._failover_tried == [("Ollama", "kimi-k3:cloud")]
+
+
+def test_openai_429_credit_balance_exhausted_classifies_as_credits():
+    class Fake429(Exception):
+        status_code = 429
+
+    err = Fake429(
+        "Error code: 429 - {'error': {'message': 'You have no credits remaining.', "
+        "'type': 'insufficient_quota', 'code': 'credit_balance_exhausted'}}"
+    )
+    assert pf.classify_provider_error(err) == "credits"
+
+
+def test_failover_never_bounces_back_to_already_tried_provider():
+    settings = {
+        **KEYED_SETTINGS,
+        "coding_llm_provider": "openai",
+        "coding_llm_model": "gpt-4.1-mini",
+    }
+    candidates = pf.failover_candidates(
+        "openrouter",
+        "deepseek/deepseek-v4.1-flash",
+        settings,
+        tried=[("openai", "gpt-5.4-mini")],
+    )
+    assert all(c.provider != "openai" for c in candidates)
+
+
+def test_openrouter_compatibility_kwargs_caps_max_tokens(monkeypatch):
+    from distr.core.agent.services.llm.providers.openrouter import OpenRouterLLMService
+
+    svc = OpenRouterLLMService.__new__(OpenRouterLLMService)
+    monkeypatch.delenv("DECISIONSAI_OPENROUTER_MAX_TOKENS", raising=False)
+    assert svc._chat_completion_compatibility_kwargs(None) == {"max_tokens": 4096}
+    monkeypatch.setenv("DECISIONSAI_OPENROUTER_MAX_TOKENS", "2048")
+    assert svc._chat_completion_compatibility_kwargs(None) == {"max_tokens": 2048}
+
+
+def test_session_failover_persists_chat_only_when_replay_succeeds(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from distr.core.db import Base, Chat
+    from distr.core.agent import session as session_mod
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'failover.db'}")
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine)
+
+    @contextmanager
+    def _session():
+        s = SessionLocal()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    monkeypatch.setattr("distr.core.db.get_session", _session)
+
+    with _session() as s:
+        s.add(Chat(id=2565, title="Main", provider="openrouter", model_name="deepseek/deepseek-v4.1-flash"))
+        s.commit()
+
+    class FailingService:
+        async def process_chat_input(self, text, **kwargs):
+            self._last_turn_failed = True
+
+    class SucceedingService:
+        async def process_chat_input(self, text, **kwargs):
+            self._last_turn_failed = False
+
+    fake = SimpleNamespace(logger=SimpleNamespace(warning=lambda *a, **k: None, error=lambda *a, **k: None))
+    fake.llm_service = FailingService()
+    fake._hot_swap_llm_service = lambda provider, model, chat_id: None
+
+    async def run_fail():
+        session_mod.AgentSession._on_provider_failover(
+            fake, target=pf.FailoverTarget("kilocode", "openai/gpt-4o-mini"),
+            text="hi", chat_id=2565, notice="n", tried=[("openrouter", "deepseek/deepseek-v4.1-flash")],
+        )
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run_fail())
+    with _session() as s:
+        row = s.get(Chat, 2565)
+        assert row.provider == "openrouter"
+        assert row.model_name == "deepseek/deepseek-v4.1-flash"
+
+    fake.llm_service = SucceedingService()
+
+    async def run_ok():
+        session_mod.AgentSession._on_provider_failover(
+            fake, target=pf.FailoverTarget("nvidia", "meta/llama-3.1-70b-instruct"),
+            text="hi", chat_id=2565, notice="n", tried=[("openrouter", "deepseek/deepseek-v4.1-flash")],
+        )
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run_ok())
+    with _session() as s:
+        row = s.get(Chat, 2565)
+        assert row.provider == "nvidia"
+        assert row.model_name == "meta/llama-3.1-70b-instruct"
+
+
+def test_backup_auth_401_advances_failover_only_during_replay(monkeypatch):
+    class Fake401(Exception):
+        status_code = 401
+
+    settings = {
+        **KEYED_SETTINGS,
+        "coding_llm_provider": "nvidia",
+        "coding_llm_model": "meta/llama-3.1-70b-instruct",
+    }
+    monkeypatch.setattr(pf, "_load_settings", lambda: settings)
+
+    err = Fake401("Error code: 401 - {'error': {'code': 'INVALID_TOKEN'}}")
+
+    # Primary provider auth error must surface directly instead of failing over.
+    primary = _chat_service("openai/gpt-4o-mini", "KiloCodeLLMService")
+    primary._provider_failover_handler = lambda **kw: True
+    shown = asyncio.run(primary._surface_model_error(err))
+    assert "authentication failed" in shown.lower()
+
+    # Inside a failover replay (_failover_tried non-empty), a 401 backup advances to next candidate.
+    backup = _chat_service("openai/gpt-4o-mini", "KiloCodeLLMService")
+    backup._failover_tried = [("openai", "gpt-5.4-mini"), ("openrouter", "deepseek/deepseek-v4.1-flash")]
+    handed = {}
+    backup._provider_failover_handler = lambda **kw: handed.update(kw) or True
+    shown_backup = asyncio.run(backup._surface_model_error(err))
+    assert shown_backup == ""
+    assert handed["target"].provider == "nvidia"
+
+
+def test_disabled_provider_flag_blocks_failover_even_with_saved_key():
+    settings = {
+        **KEYED_SETTINGS,
+        "kilo_enabled": 0,
+        "openai_enabled": 0,
+        "nvidia_enabled": 1,
+        "coding_llm_provider": "nvidia",
+        "coding_llm_model": "meta/llama-3.1-70b-instruct",
+    }
+    candidates = pf.failover_candidates("openrouter", "deepseek/deepseek-v4.1-flash", settings)
+    providers = [c.provider for c in candidates]
+    assert "kilocode" not in providers
+    assert "openai" not in providers
+    assert providers == ["nvidia"]
+
+
+def test_kilocode_not_in_default_failover_order():
+    assert all(item["provider"] != "kilocode" for item in pf.DEFAULT_FAILOVER_ORDER)
+
+
+def test_credits_failover_sends_rate_limited_telegram_alert():
+    sent = []
+    ok1 = pf.notify_provider_credits_telegram(
+        "openrouter",
+        "deepseek/deepseek-v4.1-flash",
+        REAL_402,
+        None,
+        sender=lambda msg: sent.append(msg) or True,
+    )
+    ok2 = pf.notify_provider_credits_telegram(
+        "openrouter",
+        "deepseek/deepseek-v4.1-flash",
+        REAL_402,
+        None,
+        sender=lambda msg: sent.append(msg) or True,
+    )
+    ok3 = pf.notify_provider_credits_telegram(
+        "openrouter",
+        "deepseek/deepseek-v4.1-flash",
+        REAL_DNS,
+        None,
+        sender=lambda msg: sent.append(msg) or True,
+    )
+    assert ok1 is True
+    assert ok2 is False
+    assert ok3 is False
+    assert len(sent) == 1
+    assert "OpenRouter (deepseek/deepseek-v4.1-flash) is out of credits." in sent[0]
+    assert "top up your OpenRouter balance" in sent[0]

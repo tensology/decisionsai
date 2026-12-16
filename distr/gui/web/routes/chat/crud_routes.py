@@ -70,6 +70,22 @@ from distr.gui.web.routes.chat.timeline import (
 
 def _voice_model_to_display_name(*args, **kwargs):
     return chat_attr("_voice_model_to_display_name", _default_voice_model_to_display_name)(*args, **kwargs)
+
+
+def _sync_agent_profile_from_chat(session, chat: Chat, *, force: bool = False) -> None:
+    """Keep the owning ChatAgent's model/voice aligned with its main conversation."""
+    from distr.core.chat_agents import agent_for_conversation
+
+    owner = agent_for_conversation(session, chat.id)
+    if owner is None or (owner.main_chat_id is not None and int(owner.main_chat_id) != int(chat.id)):
+        return
+    if owner.main_chat_id is None:
+        owner.main_chat_id = chat.id
+    for field in ("provider", "model_name", "voice_provider", "voice_model"):
+        chat_val = getattr(chat, field, None)
+        if force or (not (getattr(owner, field, None) or "").strip() and (chat_val or "").strip()):
+            setattr(owner, field, chat_val)
+
 from distr.gui.web.routes.chat.usage_compaction import (
     _chat_header_stats_payload,
     _context_stats,
@@ -229,8 +245,11 @@ def register_crud_routes(router: APIRouter) -> None:
                         root_chat.voice_provider = voice_provider
                     if not (root_chat.voice_model or "").strip():
                         root_chat.voice_model = voice_model_raw
+                    _sync_agent_profile_from_chat(session, root_chat)
                     root_chat.modified_date = datetime.utcnow()
                     session.commit()
+                else:
+                    _sync_agent_profile_from_chat(session, root_chat)
                 voice_model_display = _voice_model_to_display_name(
                     voice_provider, voice_model_raw, settings
                 )
@@ -281,6 +300,9 @@ def register_crud_routes(router: APIRouter) -> None:
                         t for t in (turn_state.get("turns") or [])
                         if t.get("turn_id") is not None and int(t["turn_id"]) in visible_row_ids
                     ]
+                from distr.core.turn_runtime.thread_steps import extract_thread_steps_state
+
+                steps_state = extract_thread_steps_state(_safe_json_obj(root_chat.params))
                 return JSONResponse(
                     {
                         "id": root_chat.id,
@@ -310,9 +332,9 @@ def register_crud_routes(router: APIRouter) -> None:
                         "development_board_ticket_key": development.get("board_ticket_key"),
                         "development_board_ticket_title": development.get("board_ticket_title"),
                         "development_board_ticket_lane": development.get("board_ticket_lane"),
-                        "development_steps": list(development.get("steps") or []) if isinstance(development.get("steps"), list) else [],
-                        "development_steps_focus": str(development.get("steps_focus") or ""),
-                        "development_steps_started_at": development.get("steps_started_at"),
+                        "development_steps": steps_state["steps"],
+                        "development_steps_focus": steps_state["focus"],
+                        "development_steps_started_at": steps_state["started_at"],
                         "pinned": bool(development.get("pinned")),
                         "permission_profile": development.get("permission_profile") or {},
                         "remote_continuation": bool(development.get("remote_continuation")),
@@ -560,10 +582,28 @@ def register_crud_routes(router: APIRouter) -> None:
     @router.patch("/chats/{chat_id}", include_in_schema=False)
     @router.patch("/agent-conversations/{chat_id}", include_in_schema=False)
     @router.patch("/agents/{chat_id}", summary="Update an agent")
-    async def update_chat(chat_id: int, request_data: UpdateChatRequest):
+    async def update_chat(chat_id: int, request_data: UpdateChatRequest, request: Request):
         """Update a chat. Persist title and thread settings (provider, model_name, voice)
         so the chat row is the source of truth. Also update global settings defaults so the
         next new chat pre-selects these choices."""
+        if (
+            request.url.path.rstrip("/").endswith(f"/agents/{chat_id}")
+            and (request_data.name is not None or request_data.role is not None)
+        ):
+            from distr.core import agent_groups as ag
+
+            try:
+                updated_agent = await asyncio.to_thread(
+                    ag.update_agent,
+                    chat_id,
+                    name=request_data.name,
+                    role=request_data.role,
+                )
+                return JSONResponse({"agent": updated_agent})
+            except ag.GroupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         try:
             response_payload: Dict[str, Any]
             previous_settings: Dict[str, Optional[str]] = {}
@@ -665,6 +705,8 @@ def register_crud_routes(router: APIRouter) -> None:
                         settings_fields_touched = True
 
                 if updated:
+                    if settings_fields_touched:
+                        _sync_agent_profile_from_chat(session, chat, force=True)
                     chat.modified_date = datetime.utcnow()
                     session.commit()
 

@@ -50,12 +50,22 @@ PROVIDER_LABELS = {
     "ollama": "Ollama",
 }
 
-# Sensible default order. Entries are used only when the provider is keyed;
-# a ``None`` model means "the model already configured for that provider".
+PROVIDER_ENABLED_KEYS: dict[str, str] = {
+    "openrouter": "openrouter_enabled",
+    "openai": "openai_enabled",
+    "anthropic": "anthropic_enabled",
+    "groq": "groq_enabled",
+    "kilocode": "kilo_enabled",
+    "gemini": "gemini_enabled",
+    "nvidia": "nvidia_enabled",
+    "ollama": "ollama_enabled",
+}
+
+# Sensible default order. Entries are used only when the provider is keyed and
+# enabled; a ``None`` model means "the model already configured for that provider".
 DEFAULT_FAILOVER_ORDER: tuple[dict[str, Any], ...] = (
     {"provider": "openrouter", "model": None},
     {"provider": "openai", "model": None},
-    {"provider": "kilocode", "model": None},
     {"provider": "nvidia", "model": None},
     {"provider": "groq", "model": None},
     {"provider": "gemini", "model": None},
@@ -132,6 +142,8 @@ _CATEGORY_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "insufficient credit",
         "insufficient_quota",
         "credit balance",
+        "credit_balance_exhausted",
+        "no credits remaining",
         "out of credits",
         "exceeded your current quota",
     )),
@@ -217,6 +229,10 @@ def classify_provider_error(error: BaseException | str | None) -> str | None:
     if status == 402:
         return "credits"
     if status == 429:
+        for cat in ("credits", "quota"):
+            patterns = next((p for c, p in _CATEGORY_PATTERNS if c == cat), ())
+            if any(pattern in lowered for pattern in patterns):
+                return cat
         return "rate_limit"
     if isinstance(status, int) and status in {502, 503, 504}:
         return "connection"
@@ -290,6 +306,13 @@ def provider_is_keyed(provider: str, settings: dict[str, Any] | None) -> bool:
     norm = normalize_provider(provider)
     if norm not in PROVIDER_KEYS:
         return False
+    enabled_col = PROVIDER_ENABLED_KEYS.get(norm)
+    if isinstance(settings, dict) and enabled_col and enabled_col in settings:
+        raw_enabled = settings.get(enabled_col)
+        if raw_enabled is None or raw_enabled is False or raw_enabled == 0:
+            return False
+        if isinstance(raw_enabled, str) and raw_enabled.strip().lower() in {"", "0", "false", "no", "off"}:
+            return False
     column = PROVIDER_KEYS[norm]
     if column is None:
         return True
@@ -339,6 +362,7 @@ def failover_candidates(
     hints = [str(failed_model or "")] + [str(m or "") for _p, m in tried]
     tried_set = {(normalize_provider(p), str(m or "").strip().lower()) for p, m in tried}
     tried_set.add((failed_norm, str(failed_model or "").strip().lower()))
+    failed_providers = {failed_norm} | {normalize_provider(p) for p, _m in tried if str(p or "").strip()}
     configured = configured_models(settings)
     out: list[FailoverTarget] = []
 
@@ -347,8 +371,8 @@ def failover_candidates(
         key = (norm, str(model or "").strip().lower())
         if not model or key in tried_set:
             return
-        if norm == failed_norm and not model_only:
-            return  # the provider itself is down: never "fail over" to it
+        if not model_only and norm in failed_providers:
+            return  # provider already failed in this chain: never bounce back to it
         if norm == "ollama" and str(model).endswith(":cloud"):
             return  # Ollama cloud shares the failed account/credits path
         if not is_chat_capable_model(model) or not provider_is_keyed(norm, settings):
@@ -387,10 +411,10 @@ def failover_candidates(
 # Small, inexpensive chat models tried in order when a provider has no model
 # configured. Only ids present in that provider's cached catalog are used.
 PREFERRED_BACKUP_MODELS: dict[str, tuple[str, ...]] = {
-    "openai": ("gpt-5.4-mini", "gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini"),
-    "anthropic": ("claude-haiku-4-5", "claude-3-5-haiku-latest"),
-    "gemini": ("gemini-2.5-flash", "gemini-2.0-flash"),
-    "groq": ("llama-3.3-70b-versatile",),
+    "openai": ("gpt-6.1-luna", "gpt-5.4-mini", "gpt-5.4-nano"),
+    "anthropic": ("claude-haiku-4-5", "claude-sonnet-5-5"),
+    "gemini": ("gemini-3.8-flash", "gemini-3.5-flash-lite"),
+    "groq": ("qwen/qwen3.8-27b", "llama-3.3-70b-versatile"),
 }
 
 
@@ -493,10 +517,64 @@ def provider_down_notice(
     source = f"{provider_label(provider)} ({model})" if model else provider_label(provider)
     if target is not None:
         return f"{source} {what}, so I switched to {target.label} and carried on."
+    if category == "credits":
+        return (
+            f"{source} {what}. "
+            f"Please top up your {provider_label(provider)} balance or pick another model in Settings → LLMs."
+        )
     return (
         f"{source} {what}, and no other configured provider with a key is available. "
         "Add credits or pick another model in Settings → LLMs."
     )
+
+
+def _send_credit_alert_telegram(text: str) -> bool:
+    try:
+        from distr.core.initiative.outcome_flow import send_telegram
+
+        if send_telegram(text, require_toggle=False):
+            return True
+    except Exception:
+        logger.debug("outcome_flow.send_telegram unavailable for credit alert", exc_info=True)
+    try:
+        from distr.core.mempalace.selfimprove.review import _default_notify
+
+        return bool(_default_notify(text, {}))
+    except Exception:
+        logger.debug("Relay fallback unavailable for credit alert", exc_info=True)
+    return False
+
+
+def notify_provider_credits_telegram(
+    provider: str,
+    model: str,
+    error: Any,
+    target: FailoverTarget | None = None,
+    *,
+    sender=None,
+) -> bool:
+    """Send a rate-limited Telegram top-up alert when a provider fails for empty credits."""
+    if classify_provider_error(error) != "credits":
+        return False
+    if sender is None and os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    if not should_emit_notice(provider, "credits_telegram"):
+        return False
+    label = provider_label(provider)
+    suffix = f" ({model})" if str(model or "").strip() else ""
+    if target is None:
+        text = f"{label}{suffix} is out of credits. Please top up your {label} balance so DecisionsAI can continue."
+    else:
+        text = f"{label}{suffix} is out of credits (switched to {target.label}). Please top up your {label} balance."
+    if sender is not None:
+        return bool(sender(text))
+    threading.Thread(
+        target=_send_credit_alert_telegram,
+        args=(text,),
+        name="provider-credit-telegram",
+        daemon=True,
+    ).start()
+    return True
 
 
 def should_emit_notice(provider: str, category: str | None, *, now: float | None = None) -> bool:
@@ -525,3 +603,7 @@ def log_failover(route: str, provider: str, model: str, error: Any, target: Fail
         classify_provider_error(error),
         target.label if target else "no keyed fallback",
     )
+    try:
+        notify_provider_credits_telegram(provider, model, error, target)
+    except Exception:
+        logger.debug("Provider credit Telegram alert failed", exc_info=True)

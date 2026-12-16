@@ -268,7 +268,10 @@ class DevelopmentOverviewTool(BaseTool):
 
 
 class MessageAgentInput(BaseModel):
-    agent: str = Field(default="", description="The other agent's name (or id). Required for a single message.")
+    agent: str = Field(
+        default="",
+        description="The other agent's name (or id). Optional or 'all' when posting to a shared group_id.",
+    )
     message: str = Field(default="", description="What to say or ask. Required for a single message.")
     group_id: Optional[int] = Field(
         default=None,
@@ -337,7 +340,171 @@ class MessageAgentTool(BaseTool):
             return str(exc)
         if result["error"]:
             return f"{result['agent_name']} could not reply: {result['reply']}"
+        all_replies = result.get("all_replies") or []
+        if len(all_replies) > 1:
+            if not str(agent or "").strip() or str(agent or "").strip().lower() in {"all", "everyone", "group", "@all", "@everyone"}:
+                return "\n".join(
+                    f"- {r['agent_name']} {'could not reply' if r.get('error') else 'replied'}: {r['content']}"
+                    for r in all_replies
+                )
+            lines = [f"{result['agent_name']} replied: {result['reply']}"]
+            for extra in all_replies:
+                if int(extra.get("agent_id") or 0) == int(result.get("agent_id") or 0) and extra.get("content") == result.get("reply"):
+                    continue
+                lines.append(
+                    f"- {extra['agent_name']} {'could not reply' if extra.get('error') else 'also replied'}: {extra['content']}"
+                )
+            return "\n".join(lines)
         return f"{result['agent_name']} replied: {result['reply']}"
+
+
+class DelegateToDevelopmentInput(BaseModel):
+    prompt: str = Field(description="Complete task instruction for Development.")
+    project: str = Field(
+        default="",
+        description="Optional target project ID or name. If omitted, inferred from the prompt.",
+    )
+    autonomy_level: str = Field(
+        default="orchestrate",
+        description="Development run mode: 'orchestrate' (default), 'full', 'plan', or 'goal'.",
+    )
+    thread_id: Optional[int] = Field(
+        default=None,
+        description="Optional existing Development thread ID to continue.",
+    )
+
+
+def delegate_to_development_work(
+    prompt: str,
+    *,
+    project: str = "",
+    autonomy_level: str = "orchestrate",
+    thread_id: Optional[int] = None,
+    _send: Any = None,
+) -> dict[str, Any]:
+    """Create or continue a Development thread and dispatch work into it."""
+    clean_prompt = str(prompt or "").strip()
+    if not clean_prompt:
+        return {"ok": False, "error": "A non-empty prompt is required to delegate to Development."}
+
+    from distr.core.db import Chat, get_session
+    from distr.core.db.projects import Project
+    from distr.core.laya_submissions import classify, load_project_candidates
+    from distr.core.workflow.development_control import update_thread_controls
+    from distr.core.workflow.development_threads import (
+        development_thread_metadata,
+        ensure_development_thread,
+        normalize_autonomy_level,
+    )
+    from distr.core.workflow.oracle_thread_handoff import send_instruction_to_thread
+
+    mode = normalize_autonomy_level(autonomy_level) or "orchestrate"
+    if mode not in {"orchestrate", "full", "plan", "goal"}:
+        mode = "orchestrate"
+
+    resolved_project_id: Optional[int] = None
+    resolved_project_name = ""
+    tid = int(thread_id) if thread_id is not None else None
+
+    with get_session() as db:
+        if tid is not None:
+            chat = db.get(Chat, tid)
+            meta = development_thread_metadata(chat) if chat and chat.parent_id is None else {}
+            if not meta:
+                return {"ok": False, "error": f"Development thread {tid} not found."}
+            resolved_project_id = int(chat.project_id) if chat.project_id is not None else None
+            if resolved_project_id is not None:
+                proj_obj = db.get(Project, resolved_project_id)
+                resolved_project_name = str(getattr(proj_obj, "name", "") or "")
+        else:
+            raw_proj = str(project or "").strip()
+            active_projects = db.query(Project).filter(Project.deleted_at.is_(None)).all()
+            chosen: Optional[Project] = None
+            if raw_proj:
+                if raw_proj.isdigit():
+                    chosen = next((p for p in active_projects if int(p.id) == int(raw_proj)), None)
+                if chosen is None:
+                    lowered = raw_proj.lower()
+                    chosen = next((p for p in active_projects if str(p.name or "").strip().lower() == lowered), None)
+                if chosen is None:
+                    lowered = raw_proj.lower()
+                    chosen = next((p for p in active_projects if lowered in str(p.name or "").strip().lower()), None)
+                if chosen is None:
+                    return {"ok": False, "error": f"No active project matched {raw_proj!r}."}
+                resolved_project_id = int(chosen.id)
+                resolved_project_name = str(chosen.name or "")
+            else:
+                candidates = load_project_candidates(db)
+                if candidates:
+                    route = classify(clean_prompt, candidates)
+                    resolved_project_id = route.project_id
+                    resolved_project_name = str(route.project_name or "")
+            if resolved_project_id is None:
+                return {
+                    "ok": False,
+                    "error": "Could not identify a target project for this task. Specify `project` by name or ID.",
+                }
+
+    if tid is None:
+        title = clean_prompt.splitlines()[0][:72] or "Delegated Development Task"
+        tid = ensure_development_thread(
+            title=title,
+            project_id=resolved_project_id,
+            starting_question=None,
+            source_type="prompt",
+        )
+
+    update_thread_controls(int(tid), autonomy_level=mode)
+    sender = _send or send_instruction_to_thread
+    dispatch = sender(int(tid), clean_prompt) or {}
+    if dispatch.get("error"):
+        return {
+            "ok": False,
+            "thread_id": int(tid),
+            "project_name": resolved_project_name,
+            "autonomy_level": mode,
+            "error": str(dispatch["error"]),
+        }
+    return {
+        "ok": True,
+        "thread_id": int(tid),
+        "project_id": resolved_project_id,
+        "project_name": resolved_project_name,
+        "autonomy_level": mode,
+        "started": bool(dispatch.get("started", True)),
+        "url": f"/development?chat_id={int(tid)}",
+    }
+
+
+class DelegateToDevelopmentTool(BaseTool):
+    name: str = "delegate_to_development"
+    description: str = (
+        "Delegate a coding, debugging, review, or multi-step software task into a durable Development thread "
+        "(defaulting to Thread Orchestrator Mode so coding subagents coordinate the work). Returns the thread ID and /development?chat_id=... link."
+    )
+    args_schema: type[BaseModel] = DelegateToDevelopmentInput
+
+    def _run(
+        self,
+        prompt: str,
+        project: str = "",
+        autonomy_level: str = "orchestrate",
+        thread_id: Optional[int] = None,
+        **_: Any,
+    ) -> str:
+        res = delegate_to_development_work(
+            prompt,
+            project=project,
+            autonomy_level=autonomy_level,
+            thread_id=thread_id,
+        )
+        if not res.get("ok"):
+            return f"Development delegation error: {res.get('error') or 'unknown error'}"
+        proj_label = res.get("project_name") or f"project {res.get('project_id')}"
+        return (
+            f"Delegated to Development thread {res['thread_id']} ({proj_label}, mode={res['autonomy_level']}). "
+            f"Open: {res['url']}"
+        )
 
 
 # ---------------------------------------------------------------------------
