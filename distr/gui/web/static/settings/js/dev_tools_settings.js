@@ -13,13 +13,18 @@
         });
     }
     function modal(title) {
+        if (window.DecisionsUI && typeof window.DecisionsUI.openModal === 'function') {
+            return window.DecisionsUI.openModal({ id: 'dev-tools-modal', title: title, size: 'md' }).body;
+        }
         var old = document.getElementById('dev-tools-modal'); if (old) old.remove();
         var wrap = document.createElement('div');
         wrap.id = 'dev-tools-modal';
-        wrap.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);padding:1rem';
-        wrap.innerHTML = '<div class="w-full max-w-2xl rounded-xl border border-[#565869] bg-[#1a1f3a] p-6 shadow-xl" style="max-height:85vh;overflow-y:auto" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
-            '<div class="mb-4 flex items-center justify-between"><h3 class="text-lg font-semibold text-white">' + esc(title) + '</h3><button type="button" data-close class="' + BTN + '">Close</button></div><div data-body></div></div>';
-        wrap.addEventListener('click', function (e) { if (e.target === wrap || e.target.hasAttribute('data-close')) wrap.remove(); });
+        wrap.className = 'dui-modal';
+        wrap.innerHTML = '<div class="dui-modal__backdrop" data-close></div>' +
+            '<div class="dui-modal__dialog dui-modal__dialog--md" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+            '<header class="dui-modal__header"><div class="dui-modal__header-left"><h3 class="dui-modal__title">' + esc(title) + '</h3></div>' +
+            '<button type="button" data-close class="dui-modal__close" aria-label="Close" title="Close">&times;</button></header><div class="dui-modal__body" data-body></div></div>';
+        wrap.addEventListener('click', function (e) { if (e.target.hasAttribute('data-close')) wrap.remove(); });
         document.body.appendChild(wrap);
         return wrap.querySelector('[data-body]');
     }

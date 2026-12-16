@@ -109,19 +109,18 @@
         </div>
     </div>
 
-    <div id="advanced-skill-modal" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 hidden" role="dialog" aria-modal="true">
-        <div class="bg-[#1a1f3a] border border-white/20 rounded-lg w-full max-w-3xl max-h-[85vh] flex flex-col shadow-xl">
-            <div class="flex items-start justify-between p-6 border-b border-white/20">
+    <div id="advanced-skill-modal" class="dui-modal hidden" aria-hidden="true">
+        <div class="dui-modal__backdrop" onclick="document.getElementById('advanced-skill-modal-close')?.click()"></div>
+        <div class="dui-modal__dialog dui-modal__dialog--lg" role="dialog" aria-modal="true" aria-labelledby="advanced-skill-modal-title">
+            <header class="dui-modal__header">
                 <div class="min-w-0 flex-1">
-                    <h3 class="text-lg font-semibold text-white" id="advanced-skill-modal-title"></h3>
-                    <p id="advanced-skill-modal-description" class="text-sm text-[#fb923c] mt-1 leading-relaxed"></p>
+                    <h3 class="dui-modal__title" id="advanced-skill-modal-title"></h3>
+                    <p id="advanced-skill-modal-description" class="text-xs text-[#fb923c] mt-1 leading-relaxed"></p>
                 </div>
-                <button type="button" id="advanced-skill-modal-close" class="p-2 rounded-md text-gray-400 hover:text-white hover:bg-white/10 transition-colors flex-shrink-0 ml-4">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-            </div>
-            <div class="flex-1 overflow-y-auto p-6">
-                <pre id="advanced-skill-modal-content" class="text-sm text-gray-300 whitespace-pre-wrap font-[inherit] leading-relaxed"></pre>
+                <button type="button" id="advanced-skill-modal-close" class="dui-modal__close" aria-label="Close" title="Close">&times;</button>
+            </header>
+            <div class="dui-modal__body">
+                <pre id="advanced-skill-modal-content" class="dui-markdown text-sm text-gray-300 whitespace-pre-wrap font-[inherit] leading-relaxed"></pre>
             </div>
         </div>
     </div>
