@@ -30,24 +30,36 @@
     var BTN_DANGER = 'px-3 py-1.5 rounded-md text-xs font-medium bg-[#7f1d1d] border border-[#b91c1c] text-white hover:bg-[#991b1b] transition-colors';
 
     function openModal(id, title, bodyHtml) {
+        if (window.DecisionsUI && typeof window.DecisionsUI.openModal === 'function') {
+            return window.DecisionsUI.openModal({
+                id: id,
+                title: title,
+                size: 'lg',
+                bodyHtml: bodyHtml,
+            }).body;
+        }
         closeModal(id);
         var wrap = document.createElement('div');
         wrap.id = id;
-        // Inline styles: the compiled Tailwind lacks z-[1000]; app nav is z-index 50.
-        wrap.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);padding:1rem';
+        wrap.className = 'dui-modal';
         wrap.innerHTML =
-            '<div class="w-full max-w-3xl rounded-xl border border-[#565869] bg-[#1a1f3a] p-6 shadow-xl" style="display:flex;flex-direction:column;max-height:85vh;overflow:hidden;position:relative" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
-            '<div class="mb-4 flex items-center justify-between gap-4" style="flex:0 0 auto"><h3 class="text-lg font-semibold text-white">' + esc(title) + '</h3>' +
-            '<button type="button" data-close class="' + BTN + '" aria-label="Close">Close</button></div>' +
-            '<div data-body style="flex:1 1 auto;min-height:0;overflow-y:auto;max-height:calc(85vh - 7rem)">' + bodyHtml + '</div></div>';
-        wrap.addEventListener('click', function (e) { if (e.target === wrap || e.target.hasAttribute('data-close')) closeModal(id); });
-        document.addEventListener('keydown', function onKey(e) {
-            if (e.key === 'Escape') { closeModal(id); document.removeEventListener('keydown', onKey); }
-        });
+            '<div class="dui-modal__backdrop" data-close></div>' +
+            '<div class="dui-modal__dialog dui-modal__dialog--lg" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+            '<header class="dui-modal__header"><div class="dui-modal__header-left"><h3 class="dui-modal__title">' + esc(title) + '</h3></div>' +
+            '<button type="button" data-close class="dui-modal__close" aria-label="Close" title="Close">&times;</button></header>' +
+            '<div class="dui-modal__body" data-body>' + bodyHtml + '</div></div>';
+        wrap.addEventListener('click', function (e) { if (e.target.hasAttribute('data-close')) closeModal(id); });
         document.body.appendChild(wrap);
         return wrap.querySelector('[data-body]');
     }
-    function closeModal(id) { var el = document.getElementById(id); if (el) el.remove(); }
+    function closeModal(id) {
+        if (window.DecisionsUI && typeof window.DecisionsUI.closeModal === 'function') {
+            window.DecisionsUI.closeModal(id);
+            return;
+        }
+        var el = document.getElementById(id);
+        if (el) el.remove();
+    }
 
     // ------------------------------------------------------------ local commands modal
     function renderLocalCommands(body) {

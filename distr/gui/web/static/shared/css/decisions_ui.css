@@ -1,0 +1,399 @@
+/* ==========================================================================
+   DecisionsUI — Shared Base Component Library
+   Single source of truth for tokens, modals, close buttons, inputs,
+   dropdowns, buttons, tables, and markdown across the entire platform.
+   ========================================================================== */
+
+:root {
+    --dui-font-sans: 'Quicksand', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --dui-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    --dui-bg: #0a0f26;
+    --dui-surface: #11183c;
+    --dui-surface-header: #0d1332;
+    --dui-surface-subtle: #0f1638;
+    --dui-surface-input: #0b1029;
+    --dui-surface-select: #131c45;
+
+    --dui-border: rgba(255, 255, 255, 0.14);
+    --dui-border-subtle: rgba(255, 255, 255, 0.08);
+    --dui-border-strong: rgba(255, 255, 255, 0.22);
+
+    --dui-text: #f8fafc;
+    --dui-text-body: #ececf1;
+    --dui-text-secondary: #cbd5e1;
+    --dui-text-muted: #94a3b8;
+
+    --dui-accent: #f97316;
+    --dui-accent-hover: #ea580c;
+    --dui-accent-soft: rgba(249, 115, 22, 0.16);
+    --dui-accent-border: rgba(249, 115, 22, 0.5);
+
+    --dui-success: #4ade80;
+    --dui-warning: #fbbf24;
+    --dui-danger: #ef4444;
+    --dui-danger-bg: #7f1d1d;
+    --dui-danger-border: #b91c1c;
+
+    --dui-radius-sm: 6px;
+    --dui-radius-md: 8px;
+    --dui-radius-lg: 12px;
+    --dui-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.58);
+}
+
+/* --------------------------------------------------------------------------
+   Shared Modal System (.dui-modal + standardized close button)
+   -------------------------------------------------------------------------- */
+.dui-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 9600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    font-family: var(--dui-font-sans);
+}
+.dui-modal.hidden { display: none !important; }
+
+.dui-modal__backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(5, 9, 26, 0.78);
+    backdrop-filter: blur(4px);
+}
+
+.dui-modal__dialog {
+    position: relative;
+    z-index: 1;
+    width: min(720px, 100%);
+    max-height: min(88vh, 860px);
+    display: flex;
+    flex-direction: column;
+    background: var(--dui-surface);
+    border: 1px solid var(--dui-border);
+    border-radius: var(--dui-radius-lg);
+    box-shadow: var(--dui-shadow-modal);
+    color: var(--dui-text-body);
+    overflow: hidden;
+    font-size: 13px;
+}
+.dui-modal__dialog--sm { width: min(460px, 100%); }
+.dui-modal__dialog--md { width: min(720px, 100%); }
+.dui-modal__dialog--lg { width: min(920px, 100%); }
+.dui-modal__dialog--xl { width: min(1120px, 100%); }
+
+.dui-modal__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--dui-border-subtle);
+    background: var(--dui-surface-header);
+    flex-shrink: 0;
+}
+.dui-modal__header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+.dui-modal__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--dui-text);
+    line-height: 1.3;
+}
+.dui-modal__badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--dui-accent-soft);
+    border: 1px solid var(--dui-accent-border);
+    color: #fdba74;
+    white-space: nowrap;
+}
+
+/* Single standardized close button across all modals */
+.dui-modal__close,
+.llm-bm-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: var(--dui-radius-sm);
+    border: 1px solid var(--dui-border);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--dui-text-secondary);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: border-color 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
+}
+.dui-modal__close:hover,
+.llm-bm-close:hover {
+    border-color: var(--dui-accent);
+    background: var(--dui-accent-soft);
+    color: #ffffff;
+}
+.dui-modal__close:focus-visible,
+.llm-bm-close:focus-visible {
+    outline: 2px solid var(--dui-accent);
+    outline-offset: 2px;
+}
+
+.dui-modal__toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--dui-border-subtle);
+    background: var(--dui-surface-subtle);
+    flex-shrink: 0;
+}
+.dui-modal__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 18px;
+}
+.dui-modal__footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--dui-border-subtle);
+    background: var(--dui-surface-header);
+    flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Standardized Inputs, Dropdowns & Textareas
+   -------------------------------------------------------------------------- */
+.dui-input,
+.dui-select,
+.dui-textarea {
+    font-family: var(--dui-font-sans);
+    font-size: 13px;
+    color: var(--dui-text);
+    background: var(--dui-surface-input);
+    border: 1px solid var(--dui-border);
+    border-radius: var(--dui-radius-sm);
+    padding: 7px 11px;
+    transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+.dui-input,
+.dui-select { height: 34px; }
+.dui-select {
+    background-color: var(--dui-surface-select);
+    padding-right: 28px;
+    cursor: pointer;
+}
+.dui-textarea {
+    min-height: 84px;
+    resize: vertical;
+    line-height: 1.45;
+}
+.dui-input::placeholder,
+.dui-textarea::placeholder { color: var(--dui-text-muted); }
+.dui-input:hover,
+.dui-select:hover,
+.dui-textarea:hover { border-color: var(--dui-border-strong); }
+.dui-input:focus,
+.dui-select:focus,
+.dui-textarea:focus {
+    outline: none;
+    border-color: var(--dui-accent);
+    box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.22);
+}
+.dui-input:disabled,
+.dui-select:disabled,
+.dui-textarea:disabled { opacity: 0.55; cursor: not-allowed; }
+
+@media (max-width: 640px) {
+    .dui-input,
+    .dui-select,
+    .dui-textarea { font-size: 16px; min-height: 40px; }
+}
+
+/* --------------------------------------------------------------------------
+   Standardized Buttons
+   -------------------------------------------------------------------------- */
+.dui-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 14px;
+    border-radius: var(--dui-radius-sm);
+    font-family: var(--dui-font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid transparent;
+    white-space: nowrap;
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+.dui-btn:focus-visible { outline: 2px solid var(--dui-accent); outline-offset: 2px; }
+.dui-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.dui-btn--primary {
+    background: var(--dui-accent);
+    border-color: var(--dui-accent);
+    color: #ffffff;
+}
+.dui-btn--primary:hover:not(:disabled) {
+    background: var(--dui-accent-hover);
+    border-color: var(--dui-accent-hover);
+}
+
+.dui-btn--secondary {
+    background: var(--dui-surface-input);
+    border-color: var(--dui-border);
+    color: var(--dui-text-body);
+}
+.dui-btn--secondary:hover:not(:disabled) {
+    border-color: var(--dui-accent);
+    color: #ffffff;
+}
+
+.dui-btn--danger {
+    background: var(--dui-danger-bg);
+    border-color: var(--dui-danger-border);
+    color: #ffffff;
+}
+.dui-btn--danger:hover:not(:disabled) { background: #991b1b; }
+
+.dui-btn--ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--dui-text-secondary);
+}
+.dui-btn--ghost:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.07);
+    color: #ffffff;
+}
+
+/* --------------------------------------------------------------------------
+   Standardized Tables (.dui-table)
+   -------------------------------------------------------------------------- */
+.dui-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--dui-border-subtle);
+    border-radius: var(--dui-radius-md);
+    background: var(--dui-bg);
+}
+.dui-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+.dui-table th,
+.dui-table td {
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.dui-table th {
+    position: sticky;
+    top: 0;
+    background: #0e1536;
+    color: var(--dui-text-muted);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.dui-table tbody tr:hover { background: rgba(249, 115, 22, 0.08); }
+
+/* --------------------------------------------------------------------------
+   Standardized Markdown Prose (.dui-markdown)
+   -------------------------------------------------------------------------- */
+.dui-markdown {
+    font-family: var(--dui-font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--dui-text-body);
+}
+.dui-markdown h1, .dui-markdown h2, .dui-markdown h3, .dui-markdown h4 {
+    color: var(--dui-text);
+    font-weight: 700;
+    line-height: 1.3;
+    margin: 1em 0 0.45em;
+}
+.dui-markdown h1 { font-size: 1.25em; }
+.dui-markdown h2 { font-size: 1.12em; }
+.dui-markdown h3 { font-size: 1.02em; }
+.dui-markdown p { margin: 0.5em 0; }
+.dui-markdown a { color: #fb923c; text-decoration: underline; text-underline-offset: 2px; }
+.dui-markdown a:hover { color: #fdba74; }
+.dui-markdown code {
+    font-family: var(--dui-font-mono);
+    font-size: 0.88em;
+    background: rgba(255, 255, 255, 0.08);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #f8fafc;
+}
+.dui-markdown pre {
+    font-family: var(--dui-font-mono);
+    font-size: 12px;
+    background: var(--dui-bg);
+    border: 1px solid var(--dui-border-subtle);
+    border-radius: var(--dui-radius-md);
+    padding: 10px 12px;
+    overflow-x: auto;
+    margin: 0.65em 0;
+}
+.dui-markdown pre code { background: transparent; padding: 0; }
+.dui-markdown ul, .dui-markdown ol { padding-left: 1.4em; margin: 0.5em 0; }
+.dui-markdown li { margin: 0.25em 0; }
+.dui-markdown blockquote {
+    border-left: 3px solid var(--dui-accent);
+    margin: 0.65em 0;
+    padding: 4px 12px;
+    color: var(--dui-text-secondary);
+    background: rgba(249, 115, 22, 0.06);
+    border-radius: 0 var(--dui-radius-sm) var(--dui-radius-sm) 0;
+}
+.dui-markdown table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    margin: 0.65em 0;
+}
+.dui-markdown th, .dui-markdown td {
+    border: 1px solid var(--dui-border-subtle);
+    padding: 6px 9px;
+    text-align: left;
+}
+.dui-markdown th {
+    background: #0e1536;
+    color: var(--dui-text-muted);
+    font-weight: 700;
+}
+
+/* --------------------------------------------------------------------------
+   Spinner Utility
+   -------------------------------------------------------------------------- */
+.dui-spinner {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    border: 2px solid rgba(249, 115, 22, 0.25);
+    border-top-color: var(--dui-accent);
+    animation: dui-spin 0.8s linear infinite;
+    flex-shrink: 0;
+}
+@keyframes dui-spin { to { transform: rotate(360deg); } }
