@@ -198,3 +198,68 @@ def test_all_provider_fetchers_emit_modality_and_pricing_metadata():
     assert "image" in ge[0]["input_modalities"]
 
 
+def test_benchmark_multi_metric_merge_and_use_cases():
+    """Verify 7-col AA parsing, Onyx benchmark surfacing, blended price auto-compute, and 8 use cases."""
+    from distr.core.services import llm_benchmark_service as lbs
+
+    merged = lbs._merge_rows({
+        "onyx": [
+            lbs._source_metric(
+                source_id="onyx",
+                source_label="Onyx",
+                source_url=lbs.ONYX_URL,
+                detail_url=lbs.ONYX_URL,
+                model_name="Claude Sonnet 5",
+                provider="Anthropic",
+                rank=1,
+                performance_raw=95.0,
+                value_raw=20.0,
+                metrics={
+                    "input_price_per_1m": 3.0,
+                    "output_price_per_1m": 15.0,
+                    "SWE-bench Verified": 76.4,
+                    "Chatbot Arena": 1410.0,
+                    "GPQA Diamond": 78.2,
+                    "LiveCodeBench": 68.0,
+                    "context_window": 200000,
+                    "context_window_label": "200K",
+                },
+            )
+        ],
+        "artificial_analysis": [
+            lbs._source_metric(
+                source_id="artificial_analysis",
+                source_label="Artificial Analysis",
+                source_url=lbs.ARTIFICIAL_ANALYSIS_URL,
+                detail_url=lbs.ARTIFICIAL_ANALYSIS_URL,
+                model_name="Claude Sonnet 5",
+                provider="Anthropic",
+                rank=1,
+                performance_raw=64.0,
+                value_raw=10.0,
+                metrics={
+                    "intelligence_index": 64.0,
+                    "latency_first_chunk_s": 1.4,
+                    "cost_per_task_usd": 4.2,
+                    "time_per_task_min": 3.5,
+                },
+            )
+        ],
+    })
+    assert len(merged) == 1
+    m = merged[0]["metrics"]
+    assert m["blended_price_per_1m"] == 6.0  # (3*3 + 15) / 4
+    assert m["swe_bench_verified"] == 76.4
+    assert m["chatbot_arena"] == 1410.0
+    assert m["gpqa_diamond"] == 78.2
+    assert m["latency_first_chunk_s"] == 1.4
+    assert m["cost_per_attempt_usd"] == 4.2
+
+    use_cases = lbs.build_use_case_recommendations(merged)
+    ids = [u["id"] for u in use_cases]
+    assert ids == ["conversational", "coding", "computer_use", "vision", "budget", "stt", "tts", "media"]
+    assert any(p["label"] == "Parakeet v3 (Local ONNX)" for u in use_cases if u["id"] == "stt" for p in u["picks"])
+    assert any(p["label"] == "Kokoro (Local Neural TTS)" for u in use_cases if u["id"] == "tts" for p in u["picks"])
+
+
+

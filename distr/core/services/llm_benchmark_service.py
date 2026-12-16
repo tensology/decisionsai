@@ -318,27 +318,98 @@ def _fetch_terminal_bench_rows() -> list[dict[str, Any]]:
     return rows
 
 
+_AA_CREATOR_PREFIXES = (
+    "Anthropic",
+    "OpenAI",
+    "Google",
+    "DeepSeek",
+    "Meta",
+    "Mistral",
+    "xAI",
+    "Alibaba",
+    "Qwen",
+    "NVIDIA",
+    "Cohere",
+    "MiniMax",
+    "Moonshot",
+    "Zhipu",
+    "GLM",
+    "Amazon",
+    "Microsoft",
+    "Perplexity",
+    "Xiaomi",
+    "ByteDance",
+)
+
+
+def _split_leading_provider(value: str) -> tuple[str, str]:
+    text = (value or "").strip()
+    for prov in sorted(_AA_CREATOR_PREFIXES, key=len, reverse=True):
+        prefix = f"{prov} "
+        if text.lower().startswith(prefix.lower()):
+            return text[len(prefix):].strip(), prov
+    return text, ""
+
+
 def _fetch_artificial_analysis_rows() -> list[dict[str, Any]]:
     rows = _parse_table_rows(_http_get(ARTIFICIAL_ANALYSIS_URL))
     if len(rows) < 3:
         return []
+    subheaders = [cell["text"].strip().lower() for cell in rows[1]]
     data_rows = rows[2:]
+
+    def _find_col(*needles: str) -> int | None:
+        for idx, hdr in enumerate(subheaders):
+            for needle in needles:
+                if needle in hdr:
+                    return idx
+        return None
+
+    col_model = _find_col("model") if _find_col("model") is not None else 0
+    col_intel = _find_col("intelligence")
+    col_cost_task = _find_col("cost per task")
+    col_blended = _find_col("blended", "price", "usd/1m")
+    if col_blended == col_cost_task:
+        col_blended = None
+    col_time_task = _find_col("time per task")
+    col_speed = _find_col("tokens/s", "output speed", "tok/s")
+    col_latency = _find_col("first answer", "first chunk", "latency", "ttft")
+    col_ctx = _find_col("context")
+    col_creator = _find_col("creator", "provider")
+
     parsed = []
     for index, row in enumerate(data_rows, start=1):
-        if len(row) < 8:
+        if len(row) < 5 or col_model >= len(row):
             continue
-        model_name = row[0]["text"]
-        if not model_name:
+        raw_model = row[col_model]["text"]
+        if not raw_model:
             continue
-        provider = " ".join(dict.fromkeys((row[2]["text"] or "").split()))
-        intelligence = _parse_float(row[3]["text"])
-        blended_price = _parse_money(row[4]["text"])
-        speed_tps = _parse_float(row[5]["text"])
-        latency_s = _parse_float(row[6]["text"])
-        response_s = _parse_float(row[7]["text"])
+        provider = ""
+        if col_creator is not None and col_creator < len(row):
+            provider = " ".join(dict.fromkeys((row[col_creator]["text"] or "").split()))
+        model_name, lead_prov = _split_leading_provider(raw_model)
+        if not provider and lead_prov:
+            provider = lead_prov
+        elif not model_name:
+            model_name = raw_model
+
+        def _cell_text(col_idx: int | None) -> str:
+            if col_idx is None or col_idx >= len(row):
+                return ""
+            return row[col_idx]["text"] or ""
+
+        intelligence = _parse_float(_cell_text(col_intel))
+        blended_price = _parse_money(_cell_text(col_blended))
+        cost_per_task = _parse_money(_cell_text(col_cost_task))
+        speed_tps = _parse_float(_cell_text(col_speed))
+        time_per_task_min = _parse_float(_cell_text(col_time_task))
+        latency_s = _parse_float(_cell_text(col_latency))
+        ctx_label = _cell_text(col_ctx)
         detail_url = None
-        if len(row) > 8 and row[8].get("hrefs"):
-            detail_url = urljoin(ARTIFICIAL_ANALYSIS_URL, row[8]["hrefs"][0])
+        if row[-1].get("hrefs"):
+            detail_url = urljoin(ARTIFICIAL_ANALYSIS_URL, row[-1]["hrefs"][0])
+
+        cost_denom = blended_price if (blended_price and blended_price > 0) else (cost_per_task if (cost_per_task and cost_per_task > 0) else None)
         parsed.append(
             _source_metric(
                 source_id="artificial_analysis",
@@ -349,16 +420,17 @@ def _fetch_artificial_analysis_rows() -> list[dict[str, Any]]:
                 provider=provider,
                 rank=index,
                 performance_raw=intelligence,
-                value_raw=(intelligence / blended_price) if intelligence and blended_price else None,
+                value_raw=(intelligence / cost_denom) if intelligence and cost_denom else None,
                 metrics={
-                    "context_window": _parse_context_tokens(row[1]["text"]),
-                    "context_window_label": row[1]["text"] or "",
+                    "context_window": _parse_context_tokens(ctx_label),
+                    "context_window_label": ctx_label,
                     "creator": provider,
                     "intelligence_index": intelligence,
                     "blended_price_per_1m": blended_price,
+                    "cost_per_task_usd": cost_per_task,
                     "output_speed_tps": speed_tps,
+                    "time_per_task_min": time_per_task_min,
                     "latency_first_chunk_s": latency_s,
-                    "end_to_end_response_s": response_s,
                 },
             )
         )
@@ -385,7 +457,8 @@ def _fetch_kilo_rows() -> list[dict[str, Any]]:
         model_name = raw_model
         if ":" in raw_model:
             left, right = raw_model.split(":", 1)
-            provider = re.sub(r"\s+logo\b", "", left, flags=re.I).strip()
+            cleaned_prov = re.sub(r"\s+logo\b", "", left, flags=re.I).strip()
+            provider = " ".join(dict.fromkeys(cleaned_prov.split()))
             model_name = _dedupe_repeated_tail(right.strip())
         detail_url = row[1]["hrefs"][0] if row[1].get("hrefs") else None
         completion = _parse_percent(row[2]["text"])
@@ -429,7 +502,8 @@ _KNOWN_PROVIDERS = [
 
 
 def _split_model_provider(value: str) -> tuple[str, str]:
-    text = (value or "").strip()
+    text = re.sub(r"\s*\(\$\$*\)\s*", " ", (value or "")).strip()
+    text = re.sub(r"\s+", " ", text)
     for provider in sorted(_KNOWN_PROVIDERS, key=len, reverse=True):
         suffix = f" {provider}"
         if text.endswith(suffix):
@@ -529,18 +603,36 @@ def _merge_rows(source_rows: dict[str, list[dict[str, Any]]]) -> list[dict[str, 
         source_items = merged["sources"]
         performance_scores = [float(item["performance_score"]) for item in source_items if item.get("performance_score") is not None]
         value_scores = [float(item["value_score"]) for item in source_items if item.get("value_score") is not None]
+        inp_price = _best_metric(source_items, "input_price_per_1m")
+        out_price = _best_metric(source_items, "output_price_per_1m")
+        blended_price = _best_metric(source_items, "blended_price_per_1m")
+        if blended_price is None and isinstance(inp_price, (int, float)) and isinstance(out_price, (int, float)):
+            blended_price = round((3.0 * float(inp_price) + float(out_price)) / 4.0, 4)
+        elif blended_price is None and isinstance(inp_price, (int, float)):
+            blended_price = round(float(inp_price), 4)
+        cost_per_attempt = _best_metric(source_items, "cost_per_attempt_usd")
+        cost_per_task = _best_metric(source_items, "cost_per_task_usd")
         metrics = {
             "context_window": max([v for v in (_best_metric(source_items, "context_window"),) if isinstance(v, int)], default=None),
             "context_window_label": _best_metric(source_items, "context_window_label"),
-            "blended_price_per_1m": _best_metric(source_items, "blended_price_per_1m"),
-            "input_price_per_1m": _best_metric(source_items, "input_price_per_1m"),
-            "output_price_per_1m": _best_metric(source_items, "output_price_per_1m"),
+            "blended_price_per_1m": blended_price,
+            "input_price_per_1m": inp_price,
+            "output_price_per_1m": out_price,
             "output_speed_tps": _best_metric(source_items, "output_speed_tps"),
             "latency_first_chunk_s": _best_metric(source_items, "latency_first_chunk_s"),
             "end_to_end_response_s": _best_metric(source_items, "end_to_end_response_s"),
-            "cost_per_attempt_usd": _best_metric(source_items, "cost_per_attempt_usd"),
+            "time_per_task_min": _best_metric(source_items, "time_per_task_min"),
+            "cost_per_attempt_usd": cost_per_attempt if cost_per_attempt is not None else cost_per_task,
+            "cost_per_task_usd": cost_per_task,
             "completion_percent": _best_metric(source_items, "completion_percent"),
             "intelligence_index": _best_metric(source_items, "intelligence_index"),
+            "swe_bench_verified": _best_metric(source_items, "SWE-bench Verified"),
+            "chatbot_arena": _best_metric(source_items, "Chatbot Arena"),
+            "gpqa_diamond": _best_metric(source_items, "GPQA Diamond"),
+            "livecodebench": _best_metric(source_items, "LiveCodeBench"),
+            "mmlu_pro": _best_metric(source_items, "MMLU-Pro"),
+            "ifeval": _best_metric(source_items, "IFEval"),
+            "humaneval": _best_metric(source_items, "HumanEval"),
         }
         last_dates = [
             str(item.get("metrics", {}).get("latest_date") or "")
@@ -810,17 +902,47 @@ METRIC_GLOSSARY: dict[str, dict[str, str]] = {
     "performance_score": {
         "label": "Quality",
         "short": "Composite 0-100 independent benchmark score",
-        "detail": "Weighted blend of Terminal-Bench 2.1, Artificial Analysis Intelligence Index, Kilo coding completion, Onyx, and OpenWebUI leaderboards.",
+        "detail": "Weighted blend of Artificial Analysis Intelligence Index, Kilo coding completion, Onyx, and Terminal-Bench leaderboards.",
     },
     "value_score": {
         "label": "Value",
         "short": "Quality per dollar (higher = better efficiency)",
-        "detail": "Rewards high independent quality scores at lower blended token cost per 1M tokens.",
+        "detail": "Rewards high independent quality scores at lower blended token or per-task cost.",
     },
     "completion_percent": {
         "label": "Kilo %",
         "short": "Real coding task completion rate (Kilo Leaderboard)",
         "detail": "Percentage of real-world multi-file coding tasks completed end-to-end on the Kilo Leaderboard.",
+    },
+    "swe_bench_verified": {
+        "label": "SWE-bench",
+        "short": "Real GitHub issue resolution rate (%)",
+        "detail": "Percentage of verified real-world software engineering pull requests solved autonomously.",
+    },
+    "chatbot_arena": {
+        "label": "Arena Elo",
+        "short": "Human preference Elo rating (Chatbot Arena)",
+        "detail": "Blind head-to-head human preference rating for general instruction, writing, and conversation.",
+    },
+    "gpqa_diamond": {
+        "label": "GPQA",
+        "short": "Graduate-level science & reasoning accuracy (%)",
+        "detail": "Hard multi-step reasoning benchmark testing PhD-level problem solving without easy lookup.",
+    },
+    "livecodebench": {
+        "label": "LiveCode",
+        "short": "Contamination-free coding benchmark (%)",
+        "detail": "Fresh algorithmic and code-generation tasks published after model training cutoffs.",
+    },
+    "mmlu_pro": {
+        "label": "MMLU-Pro",
+        "short": "Broad knowledge & reasoning accuracy (%)",
+        "detail": "10-choice multi-domain exam covering STEM, law, business, and general knowledge.",
+    },
+    "ifeval": {
+        "label": "IFEval",
+        "short": "Strict instruction-following accuracy (%)",
+        "detail": "Measures how faithfully a model obeys formatting, length, and constraint instructions.",
     },
     "intelligence_index": {
         "label": "AA Index",
@@ -832,10 +954,25 @@ METRIC_GLOSSARY: dict[str, dict[str, str]] = {
         "short": "3:1 input/output blended USD per 1M tokens",
         "detail": "Standard 3:1 input-to-output weighted price per million tokens for apples-to-apples cost comparison.",
     },
+    "cost_per_attempt_usd": {
+        "label": "Cost / Task",
+        "short": "Average USD cost per full benchmark task",
+        "detail": "Total dollar cost across all reasoning and tool tokens needed to finish one complex task.",
+    },
     "output_speed_tps": {
         "label": "Speed (t/s)",
         "short": "Median output tokens per second",
         "detail": "Higher tokens/second means faster interactive replies and shorter tool-call waits.",
+    },
+    "latency_first_chunk_s": {
+        "label": "First Token (s)",
+        "short": "Seconds until first answer token (lower = faster)",
+        "detail": "Time-to-first-answer-token on Artificial Analysis; lower feels snappier for chat and Computer Use.",
+    },
+    "time_per_task_min": {
+        "label": "Task Time (m)",
+        "short": "Minutes to complete a full benchmark task (lower = faster)",
+        "detail": "End-to-end wall-clock minutes on Artificial Analysis benchmark tasks, including thinking time.",
     },
     "context_window": {
         "label": "Context",
@@ -964,6 +1101,207 @@ def build_cross_provider_pricing(model_query: str) -> list[dict[str, Any]]:
     return quotes
 
 
+def _is_vision_capable_name(label: str) -> bool:
+    low = (label or "").lower()
+    if any(tok in low for tok in ("claude", "gpt-4o", "gpt-5", "gpt-6", "gemini", "qwen3-vl", "qwen2.5-vl", "llama 4", "llama-4", "pixtral", "grok-4", "grok 4", "astra", "fable")):
+        return True
+    return False
+
+
+def build_use_case_recommendations(leaderboard: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build real, metric-backed model recommendations per Decisions AI use case."""
+    rows = leaderboard or []
+
+    def _fmt_pick(row: dict[str, Any], badge: str, metric_note: str) -> dict[str, Any]:
+        return {
+            "id": row.get("id") or "",
+            "label": row.get("label") or row.get("model_name") or "",
+            "provider": row.get("provider") or "",
+            "badge": badge,
+            "metric": metric_note,
+            "comparable": True,
+        }
+
+    # 1. Conversational & General Instruction (Arena Elo + Quality + IFEval)
+    conv_pool = sorted(
+        [r for r in rows if (r.get("metrics") or {}).get("chatbot_arena") or r.get("performance_score")],
+        key=lambda r: (
+            1 if (r.get("metrics") or {}).get("chatbot_arena") else 0,
+            float((r.get("metrics") or {}).get("chatbot_arena") or 0),
+            float(r.get("performance_score") or 0),
+        ),
+        reverse=True,
+    )
+    conv_picks = []
+    for idx, r in enumerate(conv_pool[:3]):
+        m = r.get("metrics") or {}
+        parts = []
+        if m.get("chatbot_arena"):
+            parts.append(f"Arena {int(round(float(m['chatbot_arena'])))} Elo")
+        if r.get("performance_score") is not None:
+            parts.append(f"Quality {r['performance_score']}")
+        if m.get("blended_price_per_1m") is not None:
+            parts.append(f"${float(m['blended_price_per_1m']):.2f}/1M")
+        conv_picks.append(_fmt_pick(r, ["Top overall", "Runner-up", "Strong alternative"][idx], " · ".join(parts) or "Top ranked"))
+
+    # 2. Coding & Development Agents (Kilo % + SWE-bench + LiveCodeBench)
+    code_pool = sorted(
+        [r for r in rows if (r.get("metrics") or {}).get("completion_percent") or (r.get("metrics") or {}).get("swe_bench_verified")],
+        key=lambda r: (
+            float((r.get("metrics") or {}).get("completion_percent") or 0) * 1.15
+            + float((r.get("metrics") or {}).get("swe_bench_verified") or 0)
+            + float((r.get("metrics") or {}).get("livecodebench") or 0) * 0.3
+        ),
+        reverse=True,
+    )
+    code_picks = []
+    for idx, r in enumerate(code_pool[:3]):
+        m = r.get("metrics") or {}
+        parts = []
+        if m.get("completion_percent") is not None:
+            parts.append(f"Kilo {float(m['completion_percent']):.1f}%")
+        if m.get("swe_bench_verified") is not None:
+            parts.append(f"SWE-bench {float(m['swe_bench_verified']):.1f}%")
+        if m.get("cost_per_attempt_usd") is not None:
+            parts.append(f"${float(m['cost_per_attempt_usd']):.2f}/task")
+        code_picks.append(_fmt_pick(r, ["Top coder", "High reliability", "Strong coder"][idx], " · ".join(parts) or "Top coding benchmark"))
+
+    # 3. Computer Use (Vision-capable + high quality + responsive)
+    cu_pool = sorted(
+        [r for r in rows if _is_vision_capable_name(str(r.get("label") or "")) and (r.get("performance_score") or 0) > 0],
+        key=lambda r: (
+            float(r.get("performance_score") or 0)
+            + (12.0 if "claude" in str(r.get("label") or "").lower() else 0.0)
+            + (6.0 if "sonnet" in str(r.get("label") or "").lower() else 0.0)
+            - (min(float((r.get("metrics") or {}).get("latency_first_chunk_s") or 10.0), 120.0) * 0.15)
+        ),
+        reverse=True,
+    )
+    cu_picks = []
+    for idx, r in enumerate(cu_pool[:3]):
+        m = r.get("metrics") or {}
+        parts = []
+        if r.get("performance_score") is not None:
+            parts.append(f"Quality {r['performance_score']}")
+        if m.get("latency_first_chunk_s") is not None:
+            parts.append(f"{float(m['latency_first_chunk_s']):.1f}s first token")
+        if m.get("blended_price_per_1m") is not None:
+            parts.append(f"${float(m['blended_price_per_1m']):.2f}/1M")
+        cu_picks.append(_fmt_pick(r, ["Recommended", "Fast vision UI", "High accuracy"][idx], " · ".join(parts) or "Vision-capable"))
+
+    # 4. Vision & Multimodal Review (Vision-capable + GPQA + Quality)
+    vis_pool = sorted(
+        [r for r in rows if _is_vision_capable_name(str(r.get("label") or ""))],
+        key=lambda r: (
+            float((r.get("metrics") or {}).get("gpqa_diamond") or 0) * 0.6
+            + float(r.get("performance_score") or 0)
+        ),
+        reverse=True,
+    )
+    vis_picks = []
+    for idx, r in enumerate(vis_pool[:3]):
+        m = r.get("metrics") or {}
+        parts = []
+        if r.get("performance_score") is not None:
+            parts.append(f"Quality {r['performance_score']}")
+        if m.get("gpqa_diamond") is not None:
+            parts.append(f"GPQA {float(m['gpqa_diamond']):.1f}%")
+        if m.get("context_window_label"):
+            parts.append(f"{m['context_window_label']} ctx")
+        vis_picks.append(_fmt_pick(r, ["Best reasoning", "Large context", "Balanced"][idx], " · ".join(parts) or "Multimodal"))
+
+    # 5. Fast & Low-Cost Workhorse (High Value + Low Cost/Latency)
+    budget_pool = sorted(
+        [
+            r for r in rows
+            if (r.get("value_score") or 0) > 0
+            or ((r.get("metrics") or {}).get("blended_price_per_1m") is not None and float((r.get("metrics") or {}).get("blended_price_per_1m")) <= 2.5)
+        ],
+        key=lambda r: (
+            float(r.get("value_score") or 0) * 1.2
+            + float(r.get("performance_score") or 0) * 0.4
+            - (min(float((r.get("metrics") or {}).get("latency_first_chunk_s") or 5.0), 60.0) * 0.25)
+        ),
+        reverse=True,
+    )
+    budget_picks = []
+    for idx, r in enumerate(budget_pool[:3]):
+        m = r.get("metrics") or {}
+        parts = []
+        if r.get("value_score") is not None:
+            parts.append(f"Value {r['value_score']}")
+        if m.get("blended_price_per_1m") is not None:
+            parts.append(f"${float(m['blended_price_per_1m']):.2f}/1M")
+        elif m.get("cost_per_attempt_usd") is not None:
+            parts.append(f"${float(m['cost_per_attempt_usd']):.2f}/task")
+        if m.get("latency_first_chunk_s") is not None:
+            parts.append(f"{float(m['latency_first_chunk_s']):.1f}s TTFT")
+        budget_picks.append(_fmt_pick(r, ["Best value", "Fast workhorse", "Low cost"][idx], " · ".join(parts) or "High value"))
+
+    return [
+        {
+            "id": "conversational",
+            "title": "Conversational & General Instruction",
+            "subtitle": "Ranked by human preference (Chatbot Arena Elo), instruction following, and overall quality.",
+            "picks": conv_picks,
+        },
+        {
+            "id": "coding",
+            "title": "Coding & Development Agents",
+            "subtitle": "Ranked by Kilo multi-file task completion, SWE-bench Verified, and LiveCodeBench.",
+            "picks": code_picks,
+        },
+        {
+            "id": "computer_use",
+            "title": "Computer Use (Screen & UI Control)",
+            "subtitle": "Vision-capable models for screenshot fallback; Decisions AI uses the macOS accessibility tree first at zero cost.",
+            "picks": cu_picks,
+        },
+        {
+            "id": "vision",
+            "title": "Vision & Multimodal Review",
+            "subtitle": "Best for inspecting screenshots, PDFs, diagrams, and UI layouts.",
+            "picks": vis_picks,
+        },
+        {
+            "id": "budget",
+            "title": "Fast & Low-Cost Workhorse",
+            "subtitle": "Best quality-per-dollar and low first-token wait for high-volume tasks and background agents.",
+            "picks": budget_picks,
+        },
+        {
+            "id": "stt",
+            "title": "Speech-to-Text (STT)",
+            "subtitle": "Real transcription engines built into Decisions AI (Settings -> LLMs -> Speech to Text).",
+            "picks": [
+                {"id": "parakeet-v3-onnx", "label": "Parakeet v3 (Local ONNX)", "provider": "local", "badge": "Recommended", "metric": "Free · Private · Streaming local ONNX", "comparable": False},
+                {"id": "faster-whisper", "label": "Faster-Whisper (Local)", "provider": "local", "badge": "Multilingual", "metric": "Free · Offline 90+ languages", "comparable": False},
+                {"id": "whisper-cloud", "label": "Groq / OpenAI Whisper", "provider": "groq", "badge": "Cloud fallback", "metric": "Fast cloud API · Requires vendor key", "comparable": False},
+            ],
+        },
+        {
+            "id": "tts",
+            "title": "Text-to-Speech (TTS)",
+            "subtitle": "Voice synthesis engines built into Decisions AI (Settings -> General & Audio).",
+            "picks": [
+                {"id": "kokoro-local", "label": "Kokoro (Local Neural TTS)", "provider": "local", "badge": "Recommended", "metric": "Free · Private · Instant local playback", "comparable": False},
+                {"id": "elevenlabs", "label": "ElevenLabs (Cloud)", "provider": "elevenlabs", "badge": "Best voices", "metric": "Expressive & cloned voices · Per-char billing", "comparable": False},
+                {"id": "openai-tts", "label": "OpenAI TTS (Cloud)", "provider": "openai", "badge": "Simple cloud", "metric": "Consistent neural voices · Low API cost", "comparable": False},
+            ],
+        },
+        {
+            "id": "media",
+            "title": "Image & Video Generation",
+            "subtitle": "Dynamic media providers wired directly into Decisions AI's Image & Video tools.",
+            "picks": [
+                {"id": "kie-media", "label": "Kie.ai (44 Image + 39 Video)", "provider": "kie", "badge": "Widest catalog", "metric": "Seedance, Kling, Veo, Flux, Nano Banana via 1 key", "comparable": False},
+                {"id": "openai-image", "label": "OpenAI (gpt-image-1)", "provider": "openai", "badge": "Text in images", "metric": "Strong typography & prompt adherence", "comparable": False},
+                {"id": "pixazo-media", "label": "Pixazo & OpenRouter", "provider": "pixazo", "badge": "Curated / Multi", "metric": "Pixazo Flux/Kling/Veo or OpenRouter image models", "comparable": False},
+            ],
+        },
+    ]
+
+
 def build_llm_benchmark_payload(
     *,
     llm_type: str,
@@ -971,7 +1309,7 @@ def build_llm_benchmark_payload(
     model: str,
     compare_model: str = "",
     sort: str = "performance",
-    limit: int = 40,
+    limit: int = 60,
 ) -> dict[str, Any]:
     cache = _read_benchmark_cache()
     cache_missing = not cache or not isinstance(cache.get("leaderboard"), list)
@@ -996,22 +1334,40 @@ def build_llm_benchmark_payload(
     comparison = _profile_from_row(comparison_row, llm_type=llm_type) if comparison_row else _fallback_profile(compare_model or "Comparison model", "", llm_type)
 
     sort_norm = str(sort or "performance").strip().lower()
-    if sort_norm not in {"performance", "value", "price", "speed", "completion"}:
+    valid_sorts = {"performance", "value", "price", "speed", "latency", "completion", "swe_bench", "arena", "gpqa", "context"}
+    if sort_norm not in valid_sorts:
         sort_norm = "performance"
 
     leaderboard = [_profile_from_row(row, llm_type=llm_type) for row in rows]
+    use_cases = build_use_case_recommendations(leaderboard)
+
     if sort_norm == "value":
         leaderboard.sort(key=lambda r: (float(r.get("value_score") or 0.0), float(r.get("performance_score") or 0.0)), reverse=True)
     elif sort_norm == "price":
         def _price_key(r: dict[str, Any]) -> tuple[int, float]:
             m = r.get("metrics") or {}
             p = m.get("blended_price_per_1m")
+            if not isinstance(p, (int, float)):
+                p = m.get("cost_per_attempt_usd")
             return (0, float(p)) if isinstance(p, (int, float)) else (1, 999999.0)
         leaderboard.sort(key=_price_key)
     elif sort_norm == "speed":
         leaderboard.sort(key=lambda r: float((r.get("metrics") or {}).get("output_speed_tps") or 0.0), reverse=True)
+    elif sort_norm == "latency":
+        def _lat_key(r: dict[str, Any]) -> tuple[int, float]:
+            v = (r.get("metrics") or {}).get("latency_first_chunk_s")
+            return (0, float(v)) if isinstance(v, (int, float)) and v > 0 else (1, 999999.0)
+        leaderboard.sort(key=_lat_key)
     elif sort_norm == "completion":
         leaderboard.sort(key=lambda r: float((r.get("metrics") or {}).get("completion_percent") or 0.0), reverse=True)
+    elif sort_norm == "swe_bench":
+        leaderboard.sort(key=lambda r: float((r.get("metrics") or {}).get("swe_bench_verified") or 0.0), reverse=True)
+    elif sort_norm == "arena":
+        leaderboard.sort(key=lambda r: float((r.get("metrics") or {}).get("chatbot_arena") or 0.0), reverse=True)
+    elif sort_norm == "gpqa":
+        leaderboard.sort(key=lambda r: float((r.get("metrics") or {}).get("gpqa_diamond") or 0.0), reverse=True)
+    elif sort_norm == "context":
+        leaderboard.sort(key=lambda r: int((r.get("metrics") or {}).get("context_window") or 0), reverse=True)
     else:
         leaderboard.sort(
             key=lambda r: (
@@ -1030,7 +1386,8 @@ def build_llm_benchmark_payload(
         "sort": sort_norm,
         "selected_model": selected,
         "comparison_model": comparison,
-        "leaderboard": leaderboard[: max(int(limit or 40), 1)],
+        "leaderboard": leaderboard[: max(int(limit or 60), 1)],
+        "use_cases": use_cases,
         "glossary": METRIC_GLOSSARY,
         "source": {
             "id": "multi_source",
