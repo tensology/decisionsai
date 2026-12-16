@@ -43,11 +43,40 @@ def _is_available_model_entry(model) -> bool:
 
 
 def _catalog_cache_key(provider_key: str, llm_type: str) -> str:
-    """Model-catalog cache key. Pixazo's catalog is fetched per modality (image/video),
-    so it must not share one cache file across Image and Video Generation."""
-    if provider_key == "pixazo" and llm_type in {"image", "video"}:
-        return f"pixazo_{llm_type}"
+    """Model-catalog cache key. Media providers are fetched per modality (image/video),
+    so they must not share one cache file across Image and Video Generation."""
+    if provider_key in {"pixazo", "kie"} and llm_type in {"image", "video"}:
+        return f"{provider_key}_{llm_type}"
     return provider_key
+
+
+_CLOUD_ONLY_MODEL_PREFIXES = (
+    "gpt-",
+    "o1-",
+    "o3-",
+    "o4-",
+    "o5-",
+    "astra",
+    "claude-",
+    "gemini-",
+    "openai/",
+    "anthropic/",
+    "google/",
+    "deepseek/",
+    "x-ai/",
+    "mistralai/",
+)
+
+
+def _sanitize_provider_model_pair(provider: str, model: str) -> tuple[str, str]:
+    """Prevent disabled providers or Ollama from retaining foreign cloud model IDs."""
+    prov = (provider or "").strip().lower()
+    mod = (model or "").strip()
+    if not prov:
+        return "", ""
+    if prov == "ollama" and mod.lower().startswith(_CLOUD_ONLY_MODEL_PREFIXES):
+        return prov, ""
+    return prov, mod
 
 
 def _supports_llm_type(model, llm_type: str, provider_key: str) -> bool:
@@ -137,7 +166,7 @@ def register_routes(router, templates):
         "whisper_onnx_turbo": "Whisper Turbo (Local ONNX)",
         "vosk": "Vosk (Local & Offline)",
         "whisper": "Whisper.cpp (Local & Offline)",
-        "assemblyai": "AssemblyAI (universal-3-5-pro)",
+        "assemblyai": "AssemblyAI (assemblyai-stt-3.7)",
         "openai_gpt-transcribe": "OpenAI (gpt-transcribe + gpt-live-transcribe)",
         "openai_gpt-4o-transcribe": "OpenAI (gpt-4o-transcribe + gpt-live-transcribe)",
         "openai_gpt-4o-mini-transcribe": "OpenAI (gpt-4o-mini-transcribe + gpt-live-transcribe)",
@@ -259,6 +288,19 @@ def register_routes(router, templates):
 
         from distr.core.project_cli_backends import normalize_route_backend_id
 
+        _vis_prov, _vis_mod = _sanitize_provider_model_pair(
+            _provider(settings.get("vision_llm_provider")),
+            _model(settings.get("vision_llm_model"), "vision"),
+        )
+        _vid_prov, _vid_mod = _sanitize_provider_model_pair(
+            (settings.get("video_llm_provider") or "").strip().lower(),
+            (settings.get("video_llm_model") or "").strip(),
+        )
+        _cu_prov, _cu_mod = _sanitize_provider_model_pair(
+            (settings.get("computer_use_provider") or "").strip().lower(),
+            (settings.get("computer_use_model") or "").strip(),
+        )
+
         return JSONResponse({
             "stt_model": _stt_short,
             "stt_options": _stt_options,
@@ -267,14 +309,14 @@ def register_routes(router, templates):
             "conversational_model": _model(settings.get("conversational_llm_model"), "conversational"),
             "coding_provider": _provider(settings.get("coding_llm_provider")),
             "coding_model": _model(settings.get("coding_llm_model"), "coding"),
-            "vision_provider": _provider(settings.get("vision_llm_provider")),
-            "vision_model": _model(settings.get("vision_llm_model"), "vision"),
+            "vision_provider": _vis_prov,
+            "vision_model": _vis_mod,
             "image_provider": _provider(settings.get("image_llm_provider")),
             "image_model": _model(settings.get("image_llm_model"), "image"),
-            "video_provider": _provider(settings.get("video_llm_provider")),
-            "video_model": _model(settings.get("video_llm_model"), "video"),
-            "computer_use_provider": (settings.get("computer_use_provider") or "").strip().lower() or "",
-            "computer_use_model": (settings.get("computer_use_model") or "").strip(),
+            "video_provider": _vid_prov,
+            "video_model": _vid_mod,
+            "computer_use_provider": _cu_prov,
+            "computer_use_model": _cu_mod,
             "project_cli_low_backend": normalize_route_backend_id(settings.get("project_cli_low_backend") or "cursor"),
             "project_cli_low_model": (settings.get("project_cli_low_model") or "auto").strip(),
             "project_cli_medium_backend": normalize_route_backend_id(settings.get("project_cli_medium_backend") or "codex"),
@@ -383,16 +425,21 @@ def register_routes(router, templates):
             settings["agent_provider"] = settings["conversational_llm_provider"]
             settings["agent_model"] = settings["conversational_llm_model"]
             strip_realtime_from_settings_models(settings)
-        settings["coding_llm_provider"] = (settings_data.coding_provider or "ollama").strip()
-        settings["coding_llm_model"] = (settings_data.coding_model or "").strip()
-        settings["vision_llm_provider"] = (settings_data.vision_provider or "ollama").strip()
-        settings["vision_llm_model"] = (settings_data.vision_model or "").strip()
-        settings["image_llm_provider"] = (settings_data.image_provider or "ollama").strip()
-        settings["image_llm_model"] = (settings_data.image_model or "").strip()
-        settings["video_llm_provider"] = (settings_data.video_provider or "").strip()
-        settings["video_llm_model"] = (settings_data.video_model or "").strip()
-        settings["computer_use_provider"] = (settings_data.computer_use_provider or "").strip()
-        settings["computer_use_model"] = (settings_data.computer_use_model or "").strip()
+        coding_p, coding_m = _sanitize_provider_model_pair(settings_data.coding_provider or "ollama", settings_data.coding_model or "")
+        vision_p, vision_m = _sanitize_provider_model_pair(settings_data.vision_provider or "ollama", settings_data.vision_model or "")
+        image_p, image_m = _sanitize_provider_model_pair(settings_data.image_provider or "ollama", settings_data.image_model or "")
+        video_p, video_m = _sanitize_provider_model_pair(settings_data.video_provider or "", settings_data.video_model or "")
+        cu_p, cu_m = _sanitize_provider_model_pair(settings_data.computer_use_provider or "", settings_data.computer_use_model or "")
+        settings["coding_llm_provider"] = coding_p
+        settings["coding_llm_model"] = coding_m
+        settings["vision_llm_provider"] = vision_p
+        settings["vision_llm_model"] = vision_m
+        settings["image_llm_provider"] = image_p
+        settings["image_llm_model"] = image_m
+        settings["video_llm_provider"] = video_p
+        settings["video_llm_model"] = video_m
+        settings["computer_use_provider"] = cu_p
+        settings["computer_use_model"] = cu_m
         # Complexity routing is edited only in Workflows > Complexity routing.
         from distr.core.laya_runtime import set_mode
         set_mode(settings_data.laya_mode)
@@ -404,16 +451,20 @@ def register_routes(router, templates):
         from distr.core.services.settings_service import (
             notify_conversational_llm_saved_for_running_agent,
             notify_stt_model_saved_for_running_agent,
+            notify_tool_settings_refreshed_for_running_agent,
         )
 
         notify_stt_model_saved_for_running_agent(settings.get("transcription_model") or "")
 
-        # Hot-swap / recalibrate the live agent when *any* LLMs-tab field changed — not only
-        # conversational provider/model. Vision/coding/kanban/etc. are read from DB in many
-        # tools, but the main session.settings and pipeline still need a refresh so the
-        # orchestrator matches what the user just saved.
+        # Always refresh live tool/modality settings (Vision, Coding, Image, Video, Computer Use)
+        # in the running agent subprocess without overriding an active agent's own chat model.
         _fp_after = _agent_llm_settings_fingerprint(settings)
         if _fp_before != _fp_after or s2s_selected:
+            notify_tool_settings_refreshed_for_running_agent()
+
+            # Conversational settings are defaults for new agents; do NOT hijack an active
+            # agent that already has its own model configured. Only hot-swap if S2S was
+            # explicitly selected on the loaded chat or the active chat has no custom model.
             from distr.core.chat import ChatService
             chat_id = ChatService.get_current_chat_id()
             if s2s_selected:
@@ -422,12 +473,23 @@ def register_routes(router, templates):
                     conv_model,
                     chat_id,
                 )
-            else:
-                notify_conversational_llm_saved_for_running_agent(
-                    (settings.get("conversational_llm_provider") or "ollama").strip(),
-                    (settings.get("conversational_llm_model") or "").strip(),
-                    chat_id,
-                )
+            elif _fp_before[:2] != _fp_after[:2]:
+                chat_has_custom_model = False
+                if chat_id:
+                    try:
+                        from distr.core.db import get_session, Chat
+                        with get_session() as db:
+                            chat = db.get(Chat, int(chat_id))
+                            if chat and (chat.model_name or "").strip():
+                                chat_has_custom_model = True
+                    except Exception:
+                        pass
+                if not chat_has_custom_model:
+                    notify_conversational_llm_saved_for_running_agent(
+                        (settings.get("conversational_llm_provider") or "ollama").strip(),
+                        (settings.get("conversational_llm_model") or "").strip(),
+                        chat_id,
+                    )
 
         return JSONResponse({"success": True, "message": "LLMs settings saved"})
 
@@ -578,6 +640,13 @@ def register_routes(router, templates):
                 "Connected" if thirdparty_llm_provider_ready(settings, "pixazo_enabled", "pixazo_key") else "Key missing",
                 "Media provider",
             ),
+            (
+                "kie",
+                "Kie.ai",
+                thirdparty_llm_provider_ready(settings, "kie_enabled", "kie_key"),
+                "Connected" if thirdparty_llm_provider_ready(settings, "kie_enabled", "kie_key") else "Key missing",
+                "Media provider (Kling, Veo, Nano Banana)",
+            ),
         ]
         providers = [
             {
@@ -595,7 +664,7 @@ def register_routes(router, templates):
     @router.get("/llms/available-media-providers")
     @route_handler("get available media providers", fallback={"providers": []})
     async def get_available_media_providers():
-        """Return media-only providers (Pixazo) when configured."""
+        """Return media-only providers (Pixazo, Kie.ai) when configured."""
         from distr.core.services.settings_service import thirdparty_llm_provider_ready
         from distr.core.settings import load_settings_from_db
 
@@ -603,6 +672,8 @@ def register_routes(router, templates):
         providers = []
         if thirdparty_llm_provider_ready(settings, "pixazo_enabled", "pixazo_key"):
             providers.append({"id": "pixazo", "name": "Pixazo"})
+        if thirdparty_llm_provider_ready(settings, "kie_enabled", "kie_key"):
+            providers.append({"id": "kie", "name": "Kie.ai"})
         return JSONResponse({"providers": providers})
 
     @router.get("/llms/models")
@@ -670,6 +741,36 @@ def register_routes(router, templates):
                 if api_key:
                     media_type = "image" if type == "image" else "video" if type == "video" else None
                     return (lambda: get_pixazo_models(media_type), normalize_auth_fingerprint(api_key))
+            if provider_key == "kie" and settings.get("kie_enabled"):
+                api_key = (settings.get("kie_key") or "").strip()
+                if api_key:
+                    def _kie_models():
+                        if type == "image":
+                            from distr.core.planning.frame_regen import FRAME_MODEL_CATALOG as FRAME_MODELS
+                            return [
+                                {
+                                    "id": m["model"],
+                                    "name": m["name"],
+                                    "input_modalities": ["text", "image"],
+                                    "output_modalities": ["image"],
+                                }
+                                for m in FRAME_MODELS
+                                if m.get("provider") == "kie"
+                            ]
+                        if type == "video":
+                            from distr.core.planning.gen_models import GEN_MODEL_CATALOG
+                            return [
+                                {
+                                    "id": m["id"].replace("kie:", "", 1),
+                                    "name": m["name"],
+                                    "input_modalities": ["text", "image"],
+                                    "output_modalities": ["video"],
+                                }
+                                for m in GEN_MODEL_CATALOG
+                                if m.get("provider") == "kie" and m.get("kind") == "video"
+                            ]
+                        return []
+                    return (_kie_models, normalize_auth_fingerprint(api_key))
             return (None, None)
 
         fetcher, auth_fingerprint = _provider_fetcher_and_fingerprint()
@@ -691,9 +792,9 @@ def register_routes(router, templates):
                 return isinstance(m, dict)
 
             filtered = [m for m in models if _supports_llm_type(m, type, provider_key)]
-            # Media types are strict: never fall back to the unfiltered list
-            # (that is how image models leaked into Video Generation).
-            if type in {"image", "video", "planning"}:
+            # Modality-specific types are strict: never fall back to the unfiltered list
+            # (that is how non-vision or image models leaked into the wrong tabs).
+            if type in {"image", "video", "vision", "planning"}:
                 models = filtered
             elif filtered:
                 models = filtered
@@ -720,6 +821,8 @@ def register_routes(router, templates):
             )
 
         payload = {"models": models}
+        if not models and provider_key:
+            payload["empty_reason"] = "missing_key" if fetcher is None else "no_matching_models"
         if provider_key == "openrouter" and type not in {"image", "video"}:
             from distr.gui.utils.get_openrouter_models import RECOMMENDED_OPENROUTER_MODEL
 

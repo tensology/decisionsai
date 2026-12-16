@@ -573,6 +573,11 @@ class SignalBridgeMixin:
             })
         signal_manager.voice_hot_reload.connect(on_voice_hot_reload)
         logger.info("Connected voice_hot_reload signal to hot_swap_tts command")
+
+        def on_tool_settings_refreshed():
+            logger.info("App received tool_settings_refreshed — refreshing live agent tool settings")
+            self._send_command_to_agent('refresh_tool_settings', {})
+        signal_manager.tool_settings_refreshed.connect(on_tool_settings_refreshed)
         
         # Speak text directly signal - send text to agent for TTS
         def on_speak_text_directly(text):

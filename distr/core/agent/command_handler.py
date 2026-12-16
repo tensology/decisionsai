@@ -234,6 +234,17 @@ def _cmd_hot_swap_llm(session, params):
         session._hot_swap_tts_service(vp, vm)
 
 
+def _cmd_refresh_tool_settings(session, params):
+    """Reload tool/modality settings (Vision, Coding, Image, Video, Computer Use) into live session without changing the active agent's conversational model."""
+    from distr.core.settings import load_settings_from_db
+    fresh = load_settings_from_db()
+    if isinstance(fresh, dict):
+        session.settings.update(fresh)
+        if getattr(session, "llm_service", None) is not None and hasattr(session.llm_service, "settings") and isinstance(session.llm_service.settings, dict):
+            session.llm_service.settings.update(fresh)
+        session.logger.info("Refreshed live tool/modality settings from DB without overriding active agent model")
+
+
 def _cmd_hot_swap_tts(session, params):
     vp = params.get('voice_provider', '')
     vm = params.get('voice_model', '')
@@ -2252,6 +2263,7 @@ _COMMAND_MAP = {
     'hot_swap_llm': _cmd_hot_swap_llm,
     'hot_swap_tts': _cmd_hot_swap_tts,
     'update_stt_model': _cmd_update_stt_model,
+    'refresh_tool_settings': _cmd_refresh_tool_settings,
     # Audio
     'update_audio_devices': _cmd_update_audio_devices,
     'set_playback_speed': _cmd_set_playback_speed,
