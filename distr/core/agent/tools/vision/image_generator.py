@@ -569,6 +569,27 @@ class ImageGeneratorTool(BaseTool):
             self._last_error = str(e)
             return None
 
+    def _generate_with_kie(self, prompt: str, model: str, style: Optional[str] = None) -> Optional[str]:
+        """Generate image using any configured Kie.ai image model."""
+        try:
+            import requests
+            from distr.core.third_party_keys import kie_api_key
+            from distr.gui.utils.get_kie_models import kie_generate_media_url
+
+            api_key = kie_api_key()
+            if not api_key:
+                self._last_error = "Kie.ai API key not configured. Add it in Settings -> Third Party Vendors."
+                return None
+            enhanced = f"{prompt}, {style} style" if style else prompt
+            url = kie_generate_media_url(api_key, model, enhanced, kind="image", timeout_sec=240)
+            resp = requests.get(url, timeout=120)
+            resp.raise_for_status()
+            return base64.b64encode(resp.content).decode("utf-8")
+        except Exception as e:
+            logger.error("Error generating image with Kie.ai: %s", e)
+            self._last_error = str(e)
+            return None
+
     def _run(self, prompt: str = "", output_path: Optional[str] = None, reference_images: Optional[str] = None, style: Optional[str] = None, **kwargs) -> str:
         """
         Generate an image based on the prompt.
@@ -641,10 +662,12 @@ class ImageGeneratorTool(BaseTool):
             if valid_ref_images:
                 return "Error: Pixazo image-to-image is not wired in image_generator yet. Use MCP pixazo-media or a text-only prompt."
             image_b64 = self._generate_with_pixazo(prompt, image_model, style)
+        elif provider_key == "kie":
+            image_b64 = self._generate_with_kie(prompt, image_model, style)
         elif provider_key == "anthropic":
-            return "Error: Anthropic doesn't support image generation. Anthropic only supports vision (image analysis), not image creation. Please use OpenAI, Ollama, OpenRouter, or Pixazo for image generation."
+            return "Error: Anthropic doesn't support image generation. Anthropic only supports vision (image analysis), not image creation. Please use OpenAI, Ollama, OpenRouter, Pixazo, or Kie.ai for image generation."
         else:
-            return f"Error: Unsupported image generation provider: {image_provider}. Supported providers: OpenAI, Ollama, OpenRouter, Pixazo."
+            return f"Error: Unsupported image generation provider: {image_provider}. Supported providers: OpenAI, Ollama, OpenRouter, Pixazo, Kie.ai."
         
         if not image_b64:
             # Log detailed error for debugging

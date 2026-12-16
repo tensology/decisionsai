@@ -75,20 +75,27 @@ class VideoGeneratorTool(BaseTool):
                 final_path = os.path.join(folder, f"{safe}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4")
 
             if provider == "kie":
+                import requests as _req
                 from distr.core.third_party_keys import kie_api_key
-                from distr.core.planning.gen_models import generate_video_to_file
+                from distr.gui.utils.get_kie_models import kie_generate_media_url
 
                 api_key = kie_api_key()
                 if not api_key:
                     return "Error: Kie.ai API key not configured. Add it in Settings → Third Party Vendors."
-                model_id = model if model.startswith("kie:") else f"kie:{model}"
-                out = generate_video_to_file(
-                    model_id=model_id,
-                    prompt=prompt.strip(),
-                    out_path=Path(final_path),
-                    duration_s=duration_sec,
+                video_url = kie_generate_media_url(
+                    api_key,
+                    model,
+                    prompt.strip(),
+                    kind="video",
+                    duration_sec=duration_sec,
+                    timeout_sec=600,
                 )
-                return f"Video saved to: {out}\n\nPrompt: {prompt.strip()}"
+                vresp = _req.get(video_url, timeout=300)
+                vresp.raise_for_status()
+                Path(final_path).parent.mkdir(parents=True, exist_ok=True)
+                with open(final_path, "wb") as fh:
+                    fh.write(vresp.content)
+                return f"Video saved to: {final_path}\n\nPrompt: {prompt.strip()}"
 
             from distr.core.third_party_keys import pixazo_api_key
             from distr.core.pixazo_client import download_url_to_bytes, pixazo_generate_media_urls

@@ -7,7 +7,7 @@
 (function () {
     'use strict';
 
-    var IMAGE_CAPABLE_PROVIDERS = { ollama: 1, openai: 1, openrouter: 1, gemini: 1, pixazo: 1, kie: 1 };
+    var IMAGE_CAPABLE_PROVIDERS = { ollama: 1, openai: 1, openrouter: 1, pixazo: 1, kie: 1 };
     var OPTIONAL_TYPES = { workflow: 1, computer_use: 1, video: 1 };
     var EMPTY_LABELS = {
         workflow: 'Inherit from Coding',
