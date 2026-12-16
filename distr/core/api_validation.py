@@ -605,6 +605,7 @@ def validate_provider(provider: str, key: str) -> tuple[bool, str]:
         "assemblyai": validate_assemblyai,
         "openrouter": validate_openrouter,
         "groq": validate_groq,
+        "kilo": validate_kilocode,
         "kilocode": validate_kilocode,
         "gemini": validate_gemini,
         "nvidia": validate_nvidia,

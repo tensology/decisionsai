@@ -38,12 +38,18 @@
 </div>
 
 <div class="space-y-4 mb-6">
-    <div class="flex items-center justify-between gap-3">
+    <div class="flex items-center justify-between gap-3 flex-wrap">
         <p id="mcp-import-status" class="text-xs text-[#fcd9bd]"></p>
-        <button type="button" id="mcp-view-local-commands"
-                class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#f97316] hover:text-white transition-colors">
-            View local commands
-        </button>
+        <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" id="mcp-open-server-mode"
+                    class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#f97316] hover:text-white transition-colors">
+                Decisions MCP server
+            </button>
+            <button type="button" id="mcp-view-local-commands"
+                    class="shrink-0 px-3 py-1.5 rounded-md text-sm font-medium bg-[#0d1117] border border-[#565869] text-[#ececf1] hover:border-[#f97316] hover:text-white transition-colors">
+                View local commands
+            </button>
+        </div>
     </div>
     <div id="mcp-servers-mount" class="space-y-4"></div>
 </div>
