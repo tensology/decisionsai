@@ -145,8 +145,12 @@ def tools_status(settings: Optional[dict[str, Any]] = None) -> dict[str, Any]:
                            "configured": bool((s.get("video_llm_model") or "").strip()) and vid_key_ok,
                            "pixazo_key_present": pixazo,
                            "kie_key_present": kie},
-        "computer_use": {"provider": s.get("computer_use_provider") or "", "model": s.get("computer_use_model") or "",
-                         "configured": False, "enabled": False, "reason": "disabled by design (scaffold only)"},
+        "computer_use": {
+            "provider": s.get("computer_use_provider") or "",
+            "model": s.get("computer_use_model") or "",
+            "configured": bool((s.get("computer_use_provider") or "").strip() and (s.get("computer_use_model") or "").strip()),
+            "mode": "vision_assisted" if ((s.get("computer_use_provider") or "").strip() and (s.get("computer_use_model") or "").strip()) else "accessibility_tree_only",
+        },
     }
 
 
