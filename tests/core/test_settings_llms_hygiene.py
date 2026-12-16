@@ -153,3 +153,48 @@ def test_cross_provider_pricing_and_benchmark_glossary(tmp_path):
     assert "performance_score" in lbs.METRIC_GLOSSARY
     assert "completion_percent" in lbs.METRIC_GLOSSARY
 
+
+def test_all_provider_fetchers_emit_modality_and_pricing_metadata():
+    from unittest.mock import MagicMock
+    from distr.gui.utils import get_ollama_models as gom
+
+    def _mock_resp(payload):
+        m = MagicMock()
+        m.status_code = 200
+        m.json.return_value = payload
+        return m
+
+    # OpenAI: includes gpt-image-2 for image gen AND marks gpt-6.2-sol as vision-capable
+    with patch("requests.get", return_value=_mock_resp({"data": [{"id": "gpt-6.2-sol"}, {"id": "gpt-image-2"}]})):
+        oa = {m["id"]: m for m in gom.get_openai_models("sk-test")}
+    assert "image" in oa["gpt-6.2-sol"]["input_modalities"]
+    assert "image" in oa["gpt-image-2"]["output_modalities"]
+
+    # Anthropic: marks Claude 5 as vision-capable and sorts first
+    with patch("requests.get", return_value=_mock_resp({"data": [{"id": "claude-sonnet-5-5"}, {"id": "claude-haiku-4-5"}]})):
+        an = gom.get_anthropic_models("ant-test")
+    assert an[0]["id"] == "claude-sonnet-5-5"
+    assert "image" in an[0]["input_modalities"]
+
+    # Groq & NVIDIA: tag vision models accurately
+    with patch("requests.get", return_value=_mock_resp({"data": [{"id": "meta-llama/llama-4-maverick-17b"}, {"id": "llama-3.3-70b-versatile"}]})):
+        gr = {m["id"]: m for m in gom.get_groq_models("gsk-test")}
+    assert "image" in gr["meta-llama/llama-4-maverick-17b"]["input_modalities"]
+    assert "image" not in gr["llama-3.3-70b-versatile"]["input_modalities"]
+
+    with patch("requests.get", return_value=_mock_resp({"data": [{"id": "nvidia/neva-22b"}, {"id": "meta/llama-3.3-70b-instruct"}]})):
+        nv = {m["id"]: m for m in gom.get_nvidia_models("nv-test")}
+    assert "image" in nv["nvidia/neva-22b"]["input_modalities"]
+    assert "image" not in nv["meta/llama-3.3-70b-instruct"]["input_modalities"]
+
+    # Kilo: preserves pricing dict for cross-provider cost comparison
+    with patch("requests.get", return_value=_mock_resp({"data": [{"id": "deepseek/deepseek-v4.1-flash", "pricing": {"prompt": "0.0000004", "completion": "0.0000006"}, "supported_parameters": ["tools"], "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}}]})):
+        ki = gom.get_kilo_models("kilo-test")
+    assert ki[0]["pricing"]["prompt"] == "0.0000004"
+
+    # Gemini: marks vision-capable
+    with patch("requests.get", return_value=_mock_resp({"data": [{"id": "models/gemini-3.8-flash"}]})):
+        ge = gom.get_gemini_models("gem-test")
+    assert "image" in ge[0]["input_modalities"]
+
+

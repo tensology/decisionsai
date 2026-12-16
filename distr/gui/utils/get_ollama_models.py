@@ -56,8 +56,15 @@ def get_openai_models(api_key: str):
                     chat_models.append(model_id)
                     continue
 
+                # Keep OpenAI image generation models so Image Generation tab has them
+                ml_id = model_id.lower()
+                if ml_id.startswith("gpt-image-") or ml_id in {"dall-e-3", "dall-e-2"}:
+                    if not date_pattern.search(model_id):
+                        chat_models.append(model_id)
+                    continue
+
                 # Skip non-chat models
-                if any(x in model_id for x in [
+                if any(x in ml_id for x in [
                     'embed', 'whisper', 'tts', 'dall-e', 'davinci', 'babbage',
                     'instruct', 'realtime', 'audio', 'moderation', 'search',
                     'similarity', 'code-', 'text-', 'curie', 'ada',
@@ -76,24 +83,28 @@ def get_openai_models(api_key: str):
 
                 chat_models.append(model_id)
 
-            # Sort: frontier GPT-5.x first, then o-series, then gpt-4o / gpt-4 / gpt-3.5
+            # Sort: frontier GPT-6/Astra/O5 first, then GPT-5.x, then o-series, then gpt-4o / gpt-4
             def sort_key(m):
                 ml = m.lower()
-                if ml.startswith('gpt-5.6') or ml.startswith('gpt-5'):
+                if ml.startswith(('gpt-6', 'astra', 'o5')):
                     return (0, m)
-                if m.startswith('o4'):
+                if ml.startswith('gpt-5'):
                     return (1, m)
-                elif m.startswith('o3'):
+                if ml.startswith('o4'):
                     return (2, m)
-                elif m.startswith('o1'):
+                elif ml.startswith('o3'):
                     return (3, m)
-                elif 'gpt-4o' in m:
+                elif ml.startswith('o1'):
                     return (4, m)
-                elif 'gpt-4' in m:
+                elif 'gpt-4o' in ml or 'gpt-4.1' in ml:
                     return (5, m)
-                elif 'gpt-3.5' in m:
+                elif ml.startswith(('gpt-image-', 'dall-e-')):
                     return (6, m)
-                return (7, m)
+                elif 'gpt-4' in ml:
+                    return (7, m)
+                elif 'gpt-3.5' in ml:
+                    return (8, m)
+                return (9, m)
 
             chat_models.sort(key=sort_key)
 
@@ -106,10 +117,16 @@ def get_openai_models(api_key: str):
 
             models = []
             for model_id in chat_models:
+                ml = model_id.lower()
                 display_name = _format_openai_model_name(model_id)
+                is_img_gen = ml.startswith(('gpt-image-', 'dall-e-'))
+                is_vision = ml.startswith(('gpt-6', 'gpt-5', 'gpt-4o', 'gpt-4.1', 'o4', 'o5', 'astra')) or 'vision' in ml
                 models.append({
                     'id': model_id,
-                    'name': display_name
+                    'name': display_name,
+                    'supports_tools': not is_img_gen,
+                    'input_modalities': ['text', 'image'] if (is_vision or is_img_gen) else ['text'],
+                    'output_modalities': ['image'] if is_img_gen else ['text'],
                 })
 
             logger.info(f"Found {len(models)} OpenAI chat models (filtered from {len(all_models)} total)")
@@ -224,14 +241,16 @@ def get_anthropic_models(api_key: str):
             for family, (model_id, date_str, display_name) in family_map.items():
                 models.append({
                     'id': model_id,
-                    'name': display_name
+                    'name': display_name,
+                    'supports_tools': True,
+                    'input_modalities': ['text', 'image'],
+                    'output_modalities': ['text'],
                 })
 
-            # Sort: newest families first (4.x > 3.5 > 3), opus > sonnet > haiku
+            # Sort: newest families first (5.x > 4.x > 3.5 > 3), opus > sonnet > haiku
             def sort_key(m):
                 mid = m['id']
-                # Claude 4.x family
-                if 'claude-opus-4' in mid or 'claude-sonnet-4' in mid or 'claude-haiku-4' in mid:
+                if 'claude-opus-5' in mid or 'claude-sonnet-5' in mid or 'claude-haiku-5' in mid:
                     if 'opus' in mid:
                         return (0, mid)
                     elif 'sonnet' in mid:
@@ -239,6 +258,15 @@ def get_anthropic_models(api_key: str):
                     elif 'haiku' in mid:
                         return (2, mid)
                     return (3, mid)
+                # Claude 4.x family
+                if 'claude-opus-4' in mid or 'claude-sonnet-4' in mid or 'claude-haiku-4' in mid:
+                    if 'opus' in mid:
+                        return (4, mid)
+                    elif 'sonnet' in mid:
+                        return (5, mid)
+                    elif 'haiku' in mid:
+                        return (6, mid)
+                    return (7, mid)
                 # Claude 3.5 family
                 elif 'claude-3-5' in mid or 'claude-3.5' in mid:
                     if 'sonnet' in mid:
@@ -379,11 +407,16 @@ def get_groq_models(api_key: str):
 
             models = []
             for model_id in chat_models:
+                ml = model_id.lower()
+                is_vision = any(tok in ml for tok in ('llama-4', 'maverick', 'scout', 'vision', '-vl', 'pixtral', 'llava'))
                 display_name = f"{_format_groq_model_name(model_id)} (free)"
                 models.append({
                     'id': model_id,
                     'name': display_name,
-                    'is_free': True
+                    'is_free': True,
+                    'supports_tools': True,
+                    'input_modalities': ['text', 'image'] if is_vision else ['text'],
+                    'output_modalities': ['text'],
                 })
 
             logger.info(f"Found {len(models)} Groq chat models (filtered from {len(all_models)} total)")
@@ -468,10 +501,15 @@ def get_nvidia_models(api_key: str):
 
         models = []
         for model_id in chat_models:
+            ml = model_id.lower()
+            is_vision = any(tok in ml for tok in ('-vl', '_vl', 'vision', 'vlm', 'neva', 'llama-4', 'gemma-3', 'gemma-4', 'pixtral', 'llava', 'vila'))
             models.append({
                 "id": model_id,
                 "name": f"{_format_nvidia_model_name(model_id)} (free)",
                 "is_free": True,
+                "supports_tools": True,
+                "input_modalities": ["text", "image"] if is_vision else ["text"],
+                "output_modalities": ["text"],
             })
 
         logger.info(
@@ -560,6 +598,7 @@ def get_kilo_models(api_key: str):
                     'supports_tools': supports_tools,
                     'input_modalities': input_modalities,
                     'output_modalities': output_modalities,
+                    'pricing': {'prompt': prompt_cost, 'completion': completion_cost},
                 })
 
             # Sort: free first, then tool-supporting, then alphabetical
@@ -659,7 +698,10 @@ def get_gemini_models(api_key: str):
                 display_name = _format_gemini_model_name(model_id)
                 models.append({
                     'id': model_id,
-                    'name': display_name
+                    'name': display_name,
+                    'supports_tools': True,
+                    'input_modalities': ['text', 'image'],
+                    'output_modalities': ['text'],
                 })
 
             logger.info(f"Found {len(models)} Gemini models (filtered from {len(all_models)} total)")
