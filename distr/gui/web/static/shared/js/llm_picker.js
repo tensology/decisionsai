@@ -45,7 +45,7 @@
         if (document.querySelector('link[href*="llm_picker.css"]')) return;
         var link = document.createElement('link');
         link.rel = 'stylesheet';
-        link.href = '/static/shared/css/llm_picker.css?v=20261216';
+        link.href = '/static/shared/css/llm_picker.css?v=20261216b';
         document.head.appendChild(link);
     }
 
@@ -219,6 +219,25 @@
         return n > 0 ? Math.round(n) + ' t/s' : '-';
     }
 
+    function fmtLatency(val) {
+        if (val == null || val === '' || isNaN(Number(val))) return '-';
+        var n = Number(val);
+        if (n <= 0) return '-';
+        return n < 10 ? n.toFixed(1) + 's' : Math.round(n) + 's';
+    }
+
+    function fmtTaskCost(val) {
+        if (val == null || val === '' || isNaN(Number(val))) return '-';
+        var n = Number(val);
+        if (n === 0) return 'Free';
+        return n < 1 ? '$' + n.toFixed(3) : '$' + n.toFixed(2);
+    }
+
+    function fmtInt(val) {
+        if (val == null || val === '' || isNaN(Number(val))) return '-';
+        return String(Math.round(Number(val)));
+    }
+
     function fmtPct(val) {
         if (val == null || val === '') return '-';
         var n = Number(val);
@@ -264,9 +283,9 @@
                 if (modalState.payload) renderModal(modalState.payload);
                 return;
             }
-            var yBtn = ev.target.closest('[data-bm-yaxis]');
-            if (yBtn && modalState) {
-                modalState.yAxis = yBtn.getAttribute('data-bm-yaxis') || 'performance';
+            var chartBtn = ev.target.closest('[data-bm-chart]');
+            if (chartBtn && modalState) {
+                modalState.chartMode = chartBtn.getAttribute('data-bm-chart') || 'cost_quality';
                 if (modalState.payload) renderModal(modalState.payload);
                 return;
             }
@@ -279,7 +298,7 @@
                     compareModel: modalState.compareModel,
                     sort: sortBtn.getAttribute('data-bm-sort'),
                     tab: modalState.tab,
-                    yAxis: modalState.yAxis,
+                    chartMode: modalState.chartMode,
                 });
                 return;
             }
@@ -297,8 +316,13 @@
                     compareModel: cm,
                     sort: modalState.sort,
                     tab: 'compare',
-                    yAxis: modalState.yAxis,
+                    chartMode: modalState.chartMode,
                 });
+            }
+        });
+        document.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Escape' && !el.classList.contains('hidden')) {
+                closeBenchmarkModal();
             }
         });
         return el;
@@ -309,12 +333,17 @@
         if (!el) return;
         el.classList.add('hidden');
         el.setAttribute('aria-hidden', 'true');
+        document.body.style.overflow = '';
     }
 
-    function computeParetoFrontier(points) {
-        // Points sorted by x (cost ascending); frontier keeps points with strictly higher y (score)
+    function computeParetoFrontier(points, xLowerIsBetter) {
+        // If xLowerIsBetter: sort x ascending, keep points with strictly higher y.
+        // If xHigherIsBetter (e.g. Reasoning vs Coding): sort x descending, keep points with strictly higher y.
         var sorted = points.slice().sort(function (a, b) {
-            return a.xVal !== b.xVal ? a.xVal - b.xVal : b.yVal - a.yVal;
+            if (xLowerIsBetter) {
+                return a.xVal !== b.xVal ? a.xVal - b.xVal : b.yVal - a.yVal;
+            }
+            return a.xVal !== b.xVal ? b.xVal - a.xVal : b.yVal - a.yVal;
         });
         var frontier = [];
         var bestY = -Infinity;
@@ -324,49 +353,115 @@
                 bestY = pt.yVal;
             }
         });
+        if (!xLowerIsBetter) frontier.reverse();
         return frontier;
     }
 
-    function buildScatterChartHtml(rows, yAxis, searchTerm) {
-        var yConfig = {
-            performance: { label: 'Independent Quality Score (0-100)', get: function (r) { return r.performance_score; } },
-            completion: { label: 'Kilo Coding Completion (%)', get: function (r) { return (r.metrics || {}).completion_percent; } },
-            speed: { label: 'Output Speed (tokens/sec)', get: function (r) { return (r.metrics || {}).output_speed_tps; } },
-        };
-        var cfg = yConfig[yAxis] || yConfig.performance;
+    var CHART_CONFIGS = {
+        cost_quality: {
+            title: 'Cost vs Quality',
+            hint: 'Top-left = highest independent quality at lowest token cost',
+            xLabel: 'Blended Cost (USD per 1M tokens, log scale - left is cheaper)',
+            yLabel: 'Independent Quality Score (0-100)',
+            xLog: true,
+            xLowerIsBetter: true,
+            xTicks: [0.1, 0.5, 1, 3, 10, 30],
+            fmtXTick: function (t) { return '$' + t; },
+            getX: function (r) { return (r.metrics || {}).blended_price_per_1m; },
+            getY: function (r) { return r.performance_score; },
+        },
+        cost_completion: {
+            title: 'Cost vs Completion',
+            hint: 'Top-left = highest real coding completion at lowest task cost',
+            xLabel: 'Cost per Task (USD, log scale - left is cheaper)',
+            yLabel: 'Coding Completion (Kilo % / SWE-bench %)',
+            xLog: true,
+            xLowerIsBetter: true,
+            xTicks: [0.2, 1, 3, 10, 30, 100],
+            fmtXTick: function (t) { return '$' + t; },
+            getX: function (r) {
+                var m = r.metrics || {};
+                return m.cost_per_attempt_usd != null ? m.cost_per_attempt_usd : m.blended_price_per_1m;
+            },
+            getY: function (r) {
+                var m = r.metrics || {};
+                return m.completion_percent != null ? m.completion_percent : m.swe_bench_verified;
+            },
+        },
+        perf_speed: {
+            title: 'Performance vs Speed',
+            hint: 'Top-left = highest quality with fastest first-token response',
+            xLabel: 'First Answer Token Latency (seconds, log scale - left is faster)',
+            yLabel: 'Quality / AA Intelligence Score',
+            xLog: true,
+            xLowerIsBetter: true,
+            xTicks: [0.5, 1, 3, 10, 30, 100, 300],
+            fmtXTick: function (t) { return t + 's'; },
+            getX: function (r) { return (r.metrics || {}).latency_first_chunk_s; },
+            getY: function (r) {
+                var m = r.metrics || {};
+                return m.intelligence_index != null ? m.intelligence_index : r.performance_score;
+            },
+        },
+        coding_reasoning: {
+            title: 'Reasoning vs Coding',
+            hint: 'Top-right = strongest at both hard science reasoning and real-world coding',
+            xLabel: 'GPQA Diamond Reasoning (%) - right is stronger',
+            yLabel: 'Coding (SWE-bench / LiveCodeBench %)',
+            xLog: false,
+            xLowerIsBetter: false,
+            xTicks: null,
+            fmtXTick: function (t) { return Math.round(t) + '%'; },
+            getX: function (r) { return (r.metrics || {}).gpqa_diamond; },
+            getY: function (r) {
+                var m = r.metrics || {};
+                return m.swe_bench_verified != null ? m.swe_bench_verified : m.livecodebench;
+            },
+        },
+    };
+
+    function buildScatterChartHtml(rows, chartMode, searchTerm) {
+        var cfg = CHART_CONFIGS[chartMode] || CHART_CONFIGS.cost_quality;
         var filtered = (rows || []).filter(function (r) {
             if (searchTerm) {
                 var hay = ((r.label || '') + ' ' + (r.provider || '') + ' ' + (r.id || '')).toLowerCase();
                 if (hay.indexOf(searchTerm) < 0) return false;
             }
-            var yv = Number(cfg.get(r));
-            var xv = (r.metrics || {}).blended_price_per_1m;
-            return !isNaN(yv) && yv > 0 && xv != null && !isNaN(Number(xv));
+            var xv = cfg.getX(r);
+            var yv = cfg.getY(r);
+            return xv != null && yv != null && !isNaN(Number(xv)) && !isNaN(Number(yv)) && Number(xv) > 0 && Number(yv) > 0;
         });
 
         if (!filtered.length) {
-            return '<div class="llm-bm-chart-wrap"><p style="color:#94a3b8;margin:24px 0;text-align:center;">No models with both cost and ' + esc(cfg.label) + ' data match the current filter.</p></div>';
+            return '<div class="llm-bm-chart-wrap"><p style="color:#94a3b8;margin:24px 0;text-align:center;">No models with data for ' + esc(cfg.title) + ' match the current filter.</p></div>';
         }
 
         var W = 980, H = 330, padL = 56, padR = 26, padT = 22, padB = 42;
         var plotW = W - padL - padR;
         var plotH = H - padT - padB;
 
-        var yVals = filtered.map(function (r) { return Number(cfg.get(r)); });
-        var minY = Math.max(0, Math.floor(Math.min.apply(null, yVals) * 0.92));
-        var maxY = Math.ceil(Math.max.apply(null, yVals) * 1.04) || 100;
+        var xVals = filtered.map(function (r) { return Number(cfg.getX(r)); });
+        var yVals = filtered.map(function (r) { return Number(cfg.getY(r)); });
+        var minY = Math.max(0, Math.floor(Math.min.apply(null, yVals) * 0.9));
+        var maxY = Math.ceil(Math.max.apply(null, yVals) * 1.05) || 100;
         if (maxY <= minY) maxY = minY + 10;
 
-        // Log scale X for blended cost ($0.05 to maxPrice)
-        var maxX = Math.max.apply(null, filtered.map(function (r) { return Number((r.metrics || {}).blended_price_per_1m || 0); }).concat([20]));
-        var minLog = Math.log10(0.05);
-        var maxLog = Math.log10(Math.max(maxX * 1.15, 1));
+        var minX = Math.min.apply(null, xVals);
+        var maxX = Math.max.apply(null, xVals);
+        var minLog = Math.log10(Math.max(minX * 0.75, 0.05));
+        var maxLog = Math.log10(Math.max(maxX * 1.2, 1));
+        var linMinX = Math.max(0, Math.floor(minX * 0.92));
+        var linMaxX = Math.ceil(maxX * 1.05);
+        if (linMaxX <= linMinX) linMaxX = linMinX + 10;
 
-        function mapX(price) {
-            var p = Number(price || 0);
-            if (p <= 0.05) return padL + 8;
-            var frac = (Math.log10(p) - minLog) / (maxLog - minLog);
-            return padL + Math.max(0, Math.min(1, frac)) * plotW;
+        function mapX(val) {
+            var v = Number(val || 0);
+            if (cfg.xLog) {
+                var frac = (Math.log10(Math.max(v, 0.05)) - minLog) / Math.max(0.001, maxLog - minLog);
+                return padL + Math.max(0, Math.min(1, frac)) * plotW;
+            }
+            var lfrac = (v - linMinX) / Math.max(0.001, linMaxX - linMinX);
+            return padL + Math.max(0, Math.min(1, lfrac)) * plotW;
         }
         function mapY(val) {
             var frac = (Number(val) - minY) / (maxY - minY);
@@ -374,9 +469,8 @@
         }
 
         var points = filtered.map(function (r, idx) {
-            var m = r.metrics || {};
-            var xv = Number(m.blended_price_per_1m || 0);
-            var yv = Number(cfg.get(r));
+            var xv = Number(cfg.getX(r));
+            var yv = Number(cfg.getY(r));
             return {
                 idx: idx,
                 row: r,
@@ -388,11 +482,10 @@
             };
         });
 
-        var frontier = computeParetoFrontier(points);
+        var frontier = computeParetoFrontier(points, cfg.xLowerIsBetter);
         var frontierIds = {};
         frontier.forEach(function (p) { frontierIds[p.row.id] = 1; });
 
-        // Grid lines
         var gridHtml = '';
         for (var g = 0; g <= 4; g++) {
             var gyVal = minY + ((maxY - minY) * g) / 4;
@@ -400,14 +493,20 @@
             gridHtml += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3,4"/>';
             gridHtml += '<text x="' + (padL - 8) + '" y="' + (gy + 4).toFixed(1) + '" text-anchor="end" fill="#94a3b8" font-size="10">' + Math.round(gyVal) + '</text>';
         }
-        [0.1, 0.5, 1, 3, 10, 30].forEach(function (tick) {
-            if (tick > maxX * 1.3) return;
+        var ticks = cfg.xTicks;
+        if (!ticks) {
+            ticks = [];
+            for (var tx = 0; tx <= 4; tx++) {
+                ticks.push(linMinX + ((linMaxX - linMinX) * tx) / 4);
+            }
+        }
+        ticks.forEach(function (tick) {
+            if (cfg.xLog && (tick < minX * 0.65 || tick > maxX * 1.35)) return;
             var gx = mapX(tick);
             gridHtml += '<line x1="' + gx.toFixed(1) + '" y1="' + padT + '" x2="' + gx.toFixed(1) + '" y2="' + (H - padB) + '" stroke="rgba(255,255,255,0.06)"/>';
-            gridHtml += '<text x="' + gx.toFixed(1) + '" y="' + (H - padB + 16) + '" text-anchor="middle" fill="#94a3b8" font-size="10">$' + tick + '</text>';
+            gridHtml += '<text x="' + gx.toFixed(1) + '" y="' + (H - padB + 16) + '" text-anchor="middle" fill="#94a3b8" font-size="10">' + esc(cfg.fmtXTick(tick)) + '</text>';
         });
 
-        // Pareto frontier path
         var frontierPath = '';
         if (frontier.length >= 2) {
             var d = frontier.map(function (p, i) {
@@ -416,27 +515,39 @@
             frontierPath = '<path d="' + d + '" fill="none" stroke="#f97316" stroke-width="1.8" stroke-dasharray="5,4" opacity="0.85"/>';
         }
 
-        // Dots & frontier labels
+        // Track placed frontier label boxes to prevent overlap
+        var placedLabels = [];
         var dotsHtml = points.map(function (p) {
             var isF = !!frontierIds[p.row.id];
-            var rad = isF ? 6.5 : 4.8;
+            var rad = isF ? 6.2 : 4.6;
             var m = p.row.metrics || {};
-            var nearRight = p.cx > (W - 170);
-            var labelX = nearRight ? (p.cx - 10).toFixed(1) : (p.cx + 9).toFixed(1);
-            var labelAnchor = nearRight ? ' text-anchor="end"' : '';
-            var labelHtml = isF
-                ? '<text x="' + labelX + '" y="' + (p.cy + 3).toFixed(1) + '"' + labelAnchor + ' fill="#f8fafc" font-size="10" font-weight="600">' + esc((p.row.label || p.row.id || '').slice(0, 24)) + '</text>'
-                : '';
+            var labelHtml = '';
+            if (isF) {
+                var nearRight = p.cx > (W - 180);
+                var lx = nearRight ? (p.cx - 10) : (p.cx + 9);
+                var ly = p.cy + 3;
+                var collides = placedLabels.some(function (box) {
+                    return Math.abs(box.y - ly) < 13 && Math.abs(box.x - lx) < 135;
+                });
+                if (!collides) {
+                    placedLabels.push({ x: lx, y: ly });
+                    var labelAnchor = nearRight ? ' text-anchor="end"' : '';
+                    labelHtml = '<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '"' + labelAnchor + ' fill="#f8fafc" font-size="10" font-weight="600">' + esc((p.row.label || p.row.id || '').slice(0, 24)) + '</text>';
+                }
+            }
             return '<g class="llm-bm-dot-group" style="cursor:pointer" ' +
                 'data-bm-compare-model="' + esc(p.row.id || '') + '" ' +
                 'data-bm-compare-provider="' + esc(p.row.provider || '') + '" ' +
                 'data-tip-name="' + esc(p.row.label || p.row.id || '') + '" ' +
-                'data-tip-prov="' + esc(p.row.provider || '') + '" ' +
                 'data-tip-perf="' + esc(p.row.performance_score != null ? p.row.performance_score : '-') + '" ' +
                 'data-tip-val="' + esc(p.row.value_score != null ? p.row.value_score : '-') + '" ' +
-                'data-tip-price="' + esc(fmtPrice(m.blended_price_per_1m)) + '" ' +
                 'data-tip-kilo="' + esc(fmtPct(m.completion_percent)) + '" ' +
-                'data-tip-speed="' + esc(fmtSpeed(m.output_speed_tps)) + '" ' +
+                'data-tip-swe="' + esc(fmtPct(m.swe_bench_verified)) + '" ' +
+                'data-tip-arena="' + esc(fmtInt(m.chatbot_arena)) + '" ' +
+                'data-tip-gpqa="' + esc(fmtPct(m.gpqa_diamond)) + '" ' +
+                'data-tip-price="' + esc(fmtPrice(m.blended_price_per_1m)) + '" ' +
+                'data-tip-taskcost="' + esc(fmtTaskCost(m.cost_per_attempt_usd)) + '" ' +
+                'data-tip-lat="' + esc(fmtLatency(m.latency_first_chunk_s)) + '" ' +
                 'data-tip-ctx="' + esc(fmtContext(m.context_window)) + '">' +
                 '<circle cx="' + p.cx.toFixed(1) + '" cy="' + p.cy.toFixed(1) + '" r="' + rad + '" fill="' + p.color + '" stroke="' + (isF ? '#fff' : '#0a0f26') + '" stroke-width="' + (isF ? '1.6' : '1') + '" opacity="0.92"/>' +
                 labelHtml +
@@ -448,18 +559,18 @@
             gridHtml +
             frontierPath +
             dotsHtml +
-            '<text x="' + (padL + plotW / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="600">Blended Cost (USD per 1M tokens, log scale - left is cheaper)</text>' +
-            '<text x="14" y="' + (padT + plotH / 2) + '" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="600" transform="rotate(-90 14 ' + (padT + plotH / 2) + ')">' + esc(cfg.label) + '</text>' +
+            '<text x="' + (padL + plotW / 2) + '" y="' + (H - 6) + '" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="600">' + esc(cfg.xLabel) + '</text>' +
+            '<text x="14" y="' + (padT + plotH / 2) + '" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="600" transform="rotate(-90 14 ' + (padT + plotH / 2) + ')">' + esc(cfg.yLabel) + '</text>' +
             '</svg>' +
             '<div class="llm-bm-tooltip" id="llm_bm_chart_tooltip"></div>' +
             '<div class="llm-bm-chart-legend">' +
-            '<span class="llm-bm-legend-item"><span style="display:inline-block;width:16px;border-top:2px dashed #f97316"></span> Best quality-per-dollar frontier</span>' +
+            '<span class="llm-bm-legend-item"><span style="display:inline-block;width:16px;border-top:2px dashed #f97316"></span> Frontier (' + frontier.length + ' of ' + points.length + ' models)</span>' +
             '<span class="llm-bm-legend-item"><span class="llm-bm-legend-dot" style="background:#38bdf8"></span> OpenAI</span>' +
             '<span class="llm-bm-legend-item"><span class="llm-bm-legend-dot" style="background:#fb923c"></span> Anthropic</span>' +
             '<span class="llm-bm-legend-item"><span class="llm-bm-legend-dot" style="background:#4ade80"></span> Google Gemini</span>' +
             '<span class="llm-bm-legend-item"><span class="llm-bm-legend-dot" style="background:#a78bfa"></span> DeepSeek</span>' +
-            '<span class="llm-bm-legend-item"><span class="llm-bm-legend-dot" style="background:#facc15"></span> Kilo / OpenRouter</span>' +
-            '<span style="margin-left:auto;color:#64748b">Click any dot to compare &amp; inspect cross-provider pricing</span>' +
+            '<span class="llm-bm-legend-item"><span class="llm-bm-legend-dot" style="background:#f87171"></span> xAI / Meta</span>' +
+            '<span style="margin-left:auto;color:#64748b">Click any dot to compare &amp; check vendor pricing</span>' +
             '</div>' +
             '</div>';
     }
@@ -493,11 +604,15 @@
             { k: 'performance_score', label: 'Quality', val: profile.performance_score != null ? profile.performance_score : '-' },
             { k: 'value_score', label: 'Value', val: profile.value_score != null ? profile.value_score : '-' },
             { k: 'completion_percent', label: 'Kilo Coding %', val: fmtPct(m.completion_percent) },
+            { k: 'swe_bench_verified', label: 'SWE-bench', val: fmtPct(m.swe_bench_verified) },
+            { k: 'chatbot_arena', label: 'Arena Elo', val: fmtInt(m.chatbot_arena) },
+            { k: 'gpqa_diamond', label: 'GPQA', val: fmtPct(m.gpqa_diamond) },
             { k: 'intelligence_index', label: 'AA Index', val: m.intelligence_index != null ? m.intelligence_index : '-' },
             { k: 'blended_price_per_1m', label: 'Blended $/1M', val: fmtPrice(m.blended_price_per_1m != null ? m.blended_price_per_1m : p.blended_per_1m) },
-            { k: 'output_speed_tps', label: 'Speed', val: fmtSpeed(m.output_speed_tps) },
+            { k: 'cost_per_attempt_usd', label: 'Cost / Task', val: fmtTaskCost(m.cost_per_attempt_usd) },
+            { k: 'latency_first_chunk_s', label: 'First Token', val: fmtLatency(m.latency_first_chunk_s) },
             { k: 'context_window', label: 'Context', val: fmtContext(profile.context_window || m.context_window) },
-            { k: 'cost_per_attempt_usd', label: 'Cost / Task', val: m.cost_per_attempt_usd != null ? '$' + Number(m.cost_per_attempt_usd).toFixed(3) : '-' },
+            { k: 'livecodebench', label: 'LiveCode', val: fmtPct(m.livecodebench) },
         ];
         var statsHtml = stats.map(function (st) {
             var tip = (glossary && glossary[st.k] && glossary[st.k].detail) || '';
@@ -521,21 +636,68 @@
             '</article>';
     }
 
+    function renderUseCasesGrid(useCases, activeType, searchTerm) {
+        var list = (useCases || []).filter(function (uc) {
+            if (!searchTerm) return true;
+            var hay = ((uc.title || '') + ' ' + (uc.subtitle || '') + ' ' + (uc.picks || []).map(function (p) { return (p.label || '') + ' ' + (p.metric || ''); }).join(' ')).toLowerCase();
+            return hay.indexOf(searchTerm) >= 0;
+        });
+        if (!list.length) {
+            return '<p style="color:#94a3b8;text-align:center;margin:24px 0;">No use cases match the current filter.</p>';
+        }
+        var typeMap = {
+            conversational: 'conversational',
+            coding: 'coding',
+            workflow: 'coding',
+            computer_use: 'computer_use',
+            vision: 'vision',
+            speech_to_text: 'stt',
+            image: 'media',
+            video: 'media',
+        };
+        var highlightId = typeMap[String(activeType || '').toLowerCase()] || '';
+        return '<div class="llm-bm-usecase-grid">' + list.map(function (uc) {
+            var isCur = uc.id === highlightId;
+            var picksHtml = (uc.picks || []).map(function (pk, idx) {
+                var badgeCls = idx === 0 ? 'llm-bm-pick__badge llm-bm-pick__badge--top' : 'llm-bm-pick__badge';
+                var inner =
+                    '<div class="llm-bm-pick__main">' +
+                    '<div class="llm-bm-pick__name">' + esc(pk.label || '') + '</div>' +
+                    '<div class="llm-bm-pick__metric">' + esc(pk.metric || '') + '</div>' +
+                    '</div>' +
+                    '<span class="' + badgeCls + '">' + esc(pk.badge || '') + '</span>';
+                if (pk.comparable && pk.id) {
+                    return '<button type="button" class="llm-bm-pick llm-bm-pick--btn" data-bm-compare-model="' + esc(pk.id) + '" data-bm-compare-provider="' + esc(pk.provider || '') + '">' + inner + '</button>';
+                }
+                return '<div class="llm-bm-pick">' + inner + '</div>';
+            }).join('');
+            return '<article class="llm-bm-usecase-card' + (isCur ? ' is-current' : '') + '">' +
+                '<div class="llm-bm-usecase-card__head">' +
+                '<h4 class="llm-bm-usecase-card__title">' + esc(uc.title || '') + '</h4>' +
+                (isCur ? '<span class="llm-bm-badge">Current tab</span>' : '') +
+                '</div>' +
+                '<p class="llm-bm-usecase-card__sub">' + esc(uc.subtitle || '') + '</p>' +
+                '<div class="llm-bm-pick-list">' + picksHtml + '</div>' +
+                '</article>';
+        }).join('') + '</div>';
+    }
+
     function renderModal(payload) {
         var modal = ensureModalDom();
         var content = document.getElementById('llm_benchmark_modal_content');
         if (!content) return;
 
         var activeTab = (modalState && modalState.tab) || 'chart';
-        var yAxis = (modalState && modalState.yAxis) || 'performance';
+        var chartMode = (modalState && modalState.chartMode) || 'cost_quality';
         var sort = payload.sort || 'performance';
         var searchTerm = ((modalState && modalState.search) || '').trim().toLowerCase();
         var glossary = payload.glossary || {};
         var rows = payload.leaderboard || [];
+        var cfg = CHART_CONFIGS[chartMode] || CHART_CONFIGS.cost_quality;
 
         if (payload.refreshing && !rows.length) {
             content.innerHTML =
-                '<header class="llm-bm-header"><div class="llm-bm-header__left"><h3 class="llm-bm-title">LLM Leaderboard &amp; Cost Comparison</h3></div><button type="button" class="llm-bm-close" data-bm-close="1">&times;</button></header>' +
+                '<header class="llm-bm-header"><div class="llm-bm-header__left"><h3 class="llm-bm-title">LLM Leaderboard &amp; Model Guide</h3></div><button type="button" class="llm-bm-close" data-bm-close="1" aria-label="Close">&times;</button></header>' +
                 '<div class="llm-bm-loading"><div class="llm-bm-spinner"></div><div>Fetching fresh independent benchmark data from sources...</div></div>';
             return;
         }
@@ -557,8 +719,11 @@
                 '<td class="llm-bm-model-cell"><div class="llm-bm-model-title">' + esc(row.label || row.id || '') + '</div>' + (srcs ? '<div class="llm-bm-source-tags">' + srcs + '</div>' : '') + '</td>' +
                 '<td class="llm-bm-num llm-bm-score-hi">' + esc(row.performance_score != null ? row.performance_score : '-') + '</td>' +
                 '<td class="llm-bm-num">' + esc(fmtPct(m.completion_percent)) + '</td>' +
+                '<td class="llm-bm-num">' + esc(fmtPct(m.swe_bench_verified)) + '</td>' +
+                '<td class="llm-bm-num">' + esc(fmtInt(m.chatbot_arena)) + '</td>' +
                 '<td class="llm-bm-num ' + (m.blended_price_per_1m === 0 ? 'llm-bm-price-free' : '') + '">' + esc(fmtPrice(m.blended_price_per_1m)) + '</td>' +
-                '<td class="llm-bm-num">' + esc(fmtSpeed(m.output_speed_tps)) + '</td>' +
+                '<td class="llm-bm-num">' + esc(fmtTaskCost(m.cost_per_attempt_usd)) + '</td>' +
+                '<td class="llm-bm-num">' + esc(fmtLatency(m.latency_first_chunk_s)) + '</td>' +
                 '<td class="llm-bm-num">' + esc(fmtContext(m.context_window)) + '</td>' +
                 '<td class="llm-bm-num">' + esc(row.value_score != null ? row.value_score : '-') + '</td>' +
                 '</tr>';
@@ -577,19 +742,20 @@
         content.innerHTML =
             '<header class="llm-bm-header">' +
             '<div class="llm-bm-header__left">' +
-            '<h3 class="llm-bm-title">LLM Leaderboard &amp; Cost Comparison</h3>' +
-            '<span class="llm-bm-badge">' + esc(payload.type || 'conversational') + '</span>' +
+            '<h3 class="llm-bm-title">LLM Leaderboard &amp; Model Guide</h3>' +
+            '<span class="llm-bm-badge">' + esc(String(payload.type || 'conversational').replace(/_/g, ' ')) + '</span>' +
             '</div>' +
             '<button type="button" class="llm-bm-close" data-bm-close="1" aria-label="Close">&times;</button>' +
             '</header>' +
             '<div class="llm-bm-tabs">' +
             '<div class="llm-bm-tab-group">' +
-            '<button type="button" class="llm-bm-tab' + (activeTab === 'chart' ? ' is-active' : '') + '" data-bm-tab="chart">Cost vs Quality Chart</button>' +
+            '<button type="button" class="llm-bm-tab' + (activeTab === 'chart' ? ' is-active' : '') + '" data-bm-tab="chart">Charts</button>' +
             '<button type="button" class="llm-bm-tab' + (activeTab === 'leaderboard' ? ' is-active' : '') + '" data-bm-tab="leaderboard">Leaderboard (' + filteredRows.length + ')</button>' +
-            '<button type="button" class="llm-bm-tab' + (activeTab === 'compare' ? ' is-active' : '') + '" data-bm-tab="compare">Compare &amp; Vendor Pricing</button>' +
+            '<button type="button" class="llm-bm-tab' + (activeTab === 'use_cases' ? ' is-active' : '') + '" data-bm-tab="use_cases">Best by Use Case</button>' +
+            '<button type="button" class="llm-bm-tab' + (activeTab === 'compare' ? ' is-active' : '') + '" data-bm-tab="compare">Compare &amp; Pricing</button>' +
             '</div>' +
             '<div class="llm-bm-filters">' +
-            '<input type="search" id="llm_bm_search_input" class="llm-bm-search" placeholder="Filter models or vendors..." value="' + esc(searchTerm) + '">' +
+            '<input type="search" id="llm_bm_search_input" class="llm-bm-search" aria-label="Filter models or vendors" placeholder="Filter models or vendors..." value="' + esc(searchTerm) + '">' +
             '</div>' +
             '</div>' +
             '<div class="llm-bm-body">' +
@@ -597,24 +763,31 @@
             '<section class="llm-bm-panel' + (activeTab === 'chart' ? ' is-active' : '') + '">' +
             '<div class="llm-bm-chart-toolbar">' +
             '<div class="llm-bm-metric-pills">' +
-            '<button type="button" class="llm-bm-pill' + (yAxis === 'performance' ? ' is-active' : '') + '" data-bm-yaxis="performance">Quality vs Cost</button>' +
-            '<button type="button" class="llm-bm-pill' + (yAxis === 'completion' ? ' is-active' : '') + '" data-bm-yaxis="completion">Kilo Coding % vs Cost</button>' +
-            '<button type="button" class="llm-bm-pill' + (yAxis === 'speed' ? ' is-active' : '') + '" data-bm-yaxis="speed">Speed (t/s) vs Cost</button>' +
+            '<button type="button" class="llm-bm-pill' + (chartMode === 'cost_quality' ? ' is-active' : '') + '" data-bm-chart="cost_quality">Cost vs Quality</button>' +
+            '<button type="button" class="llm-bm-pill' + (chartMode === 'cost_completion' ? ' is-active' : '') + '" data-bm-chart="cost_completion">Cost vs Completion</button>' +
+            '<button type="button" class="llm-bm-pill' + (chartMode === 'perf_speed' ? ' is-active' : '') + '" data-bm-chart="perf_speed">Performance vs Speed</button>' +
+            '<button type="button" class="llm-bm-pill' + (chartMode === 'coding_reasoning' ? ' is-active' : '') + '" data-bm-chart="coding_reasoning">Reasoning vs Coding</button>' +
             '</div>' +
-            '<span style="font-size:11px;color:#94a3b8;">Top-left = highest quality at lowest cost</span>' +
+            '<span style="font-size:11px;color:#94a3b8;">' + esc(cfg.hint) + '</span>' +
             '</div>' +
-            buildScatterChartHtml(rows, yAxis, searchTerm) +
+            buildScatterChartHtml(rows, chartMode, searchTerm) +
             '</section>' +
             '<section class="llm-bm-panel' + (activeTab === 'leaderboard' ? ' is-active' : '') + '">' +
             '<div class="llm-bm-table-wrap"><table class="llm-bm-table"><thead><tr>' +
             '<th>#</th><th>Model &amp; Sources</th>' +
             thSort('performance', 'Quality', 'performance_score') +
             thSort('completion', 'Kilo %', 'completion_percent') +
+            thSort('swe_bench', 'SWE-bench', 'swe_bench_verified') +
+            thSort('arena', 'Arena Elo', 'chatbot_arena') +
             thSort('price', 'Blended $/1M', 'blended_price_per_1m') +
-            thSort('speed', 'Speed', 'output_speed_tps') +
-            '<th>Context<span class="llm-bm-help" title="' + esc((glossary.context_window && glossary.context_window.detail) || '') + '">?</span></th>' +
+            '<th>Cost/Task<span class="llm-bm-help" title="' + esc((glossary.cost_per_attempt_usd && glossary.cost_per_attempt_usd.detail) || '') + '">?</span></th>' +
+            thSort('latency', 'First Token', 'latency_first_chunk_s') +
+            thSort('context', 'Context', 'context_window') +
             thSort('value', 'Value', 'value_score') +
             '</tr></thead><tbody>' + tableRowsHtml + '</tbody></table></div>' +
+            '</section>' +
+            '<section class="llm-bm-panel' + (activeTab === 'use_cases' ? ' is-active' : '') + '">' +
+            renderUseCasesGrid(payload.use_cases || [], payload.type, searchTerm) +
             '</section>' +
             '<section class="llm-bm-panel' + (activeTab === 'compare' ? ' is-active' : '') + '">' +
             '<div class="llm-bm-compare-grid">' +
@@ -626,8 +799,8 @@
 
         modal.classList.remove('hidden');
         modal.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
 
-        // Wire live search input
         var searchInput = document.getElementById('llm_bm_search_input');
         if (searchInput) {
             searchInput.addEventListener('input', function () {
@@ -639,7 +812,6 @@
             });
         }
 
-        // Wire hover tooltip on scatter chart dots
         var tipEl = document.getElementById('llm_bm_chart_tooltip');
         var wrapEl = content.querySelector('.llm-bm-chart-wrap');
         if (tipEl && wrapEl) {
@@ -648,17 +820,21 @@
                     tipEl.innerHTML =
                         '<div class="llm-bm-tooltip__name">' + esc(g.getAttribute('data-tip-name')) + '</div>' +
                         '<div class="llm-bm-tooltip__grid">' +
-                        '<span>Quality score</span><strong>' + esc(g.getAttribute('data-tip-perf')) + '</strong>' +
-                        '<span>Value score</span><strong>' + esc(g.getAttribute('data-tip-val')) + '</strong>' +
+                        '<span>Quality</span><strong>' + esc(g.getAttribute('data-tip-perf')) + '</strong>' +
+                        '<span>Value</span><strong>' + esc(g.getAttribute('data-tip-val')) + '</strong>' +
                         '<span>Kilo Coding %</span><strong>' + esc(g.getAttribute('data-tip-kilo')) + '</strong>' +
+                        '<span>SWE-bench</span><strong>' + esc(g.getAttribute('data-tip-swe')) + '</strong>' +
+                        '<span>Arena Elo</span><strong>' + esc(g.getAttribute('data-tip-arena')) + '</strong>' +
+                        '<span>GPQA</span><strong>' + esc(g.getAttribute('data-tip-gpqa')) + '</strong>' +
                         '<span>Blended $/1M</span><strong>' + esc(g.getAttribute('data-tip-price')) + '</strong>' +
-                        '<span>Speed</span><strong>' + esc(g.getAttribute('data-tip-speed')) + '</strong>' +
+                        '<span>Cost / Task</span><strong>' + esc(g.getAttribute('data-tip-taskcost')) + '</strong>' +
+                        '<span>First Token</span><strong>' + esc(g.getAttribute('data-tip-lat')) + '</strong>' +
                         '<span>Context</span><strong>' + esc(g.getAttribute('data-tip-ctx')) + '</strong>' +
                         '</div>';
                     tipEl.style.display = 'block';
                     var rect = wrapEl.getBoundingClientRect();
-                    var left = Math.min(rect.width - 240, Math.max(8, ev.clientX - rect.left + 14));
-                    var top = Math.min(rect.height - 140, Math.max(8, ev.clientY - rect.top - 10));
+                    var left = Math.min(rect.width - 250, Math.max(8, ev.clientX - rect.left + 14));
+                    var top = Math.min(rect.height - 190, Math.max(8, ev.clientY - rect.top - 10));
                     tipEl.style.left = left + 'px';
                     tipEl.style.top = top + 'px';
                 });
@@ -681,7 +857,7 @@
         var compareModel = opts.compareModel || '';
         var sort = opts.sort || (modalState && modalState.type === type ? modalState.sort : 'performance');
         var tab = opts.tab || (modalState && modalState.type === type ? modalState.tab : 'chart');
-        var yAxis = opts.yAxis || (modalState && modalState.yAxis) || 'performance';
+        var chartMode = opts.chartMode || (modalState && modalState.chartMode) || 'cost_quality';
 
         modalState = {
             type: type || 'conversational',
@@ -691,14 +867,15 @@
             compareModel: compareModel,
             sort: sort,
             tab: tab,
-            yAxis: yAxis,
+            chartMode: chartMode,
             search: (modalState && modalState.search) || '',
             payload: null,
         };
         modal.classList.remove('hidden');
         modal.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
         content.innerHTML =
-            '<header class="llm-bm-header"><div class="llm-bm-header__left"><h3 class="llm-bm-title">LLM Leaderboard &amp; Cost Comparison</h3></div><button type="button" class="llm-bm-close" data-bm-close="1">&times;</button></header>' +
+            '<header class="llm-bm-header"><div class="llm-bm-header__left"><h3 class="llm-bm-title">LLM Leaderboard &amp; Model Guide</h3></div><button type="button" class="llm-bm-close" data-bm-close="1" aria-label="Close">&times;</button></header>' +
             '<div class="llm-bm-loading"><div class="llm-bm-spinner"></div><div>Loading independent benchmarks &amp; cross-provider pricing...</div></div>';
 
         try {
@@ -708,7 +885,7 @@
                 '&model=' + encodeURIComponent(model || '') +
                 '&compare_model=' + encodeURIComponent(compareModel || '') +
                 '&sort=' + encodeURIComponent(sort) +
-                '&limit=60'
+                '&limit=160'
             );
             if (!res.ok) throw new Error('HTTP ' + res.status);
             var payload = await res.json();
@@ -717,7 +894,7 @@
         } catch (err) {
             console.error('Error loading benchmark modal:', err);
             content.innerHTML =
-                '<header class="llm-bm-header"><div class="llm-bm-header__left"><h3 class="llm-bm-title">LLM Leaderboard &amp; Cost Comparison</h3></div><button type="button" class="llm-bm-close" data-bm-close="1">&times;</button></header>' +
+                '<header class="llm-bm-header"><div class="llm-bm-header__left"><h3 class="llm-bm-title">LLM Leaderboard &amp; Model Guide</h3></div><button type="button" class="llm-bm-close" data-bm-close="1" aria-label="Close">&times;</button></header>' +
                 '<div class="llm-bm-loading" style="color:#f87171;">Failed to load benchmark data: ' + esc(err.message) + '</div>';
         }
     }

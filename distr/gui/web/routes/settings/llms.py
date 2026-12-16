@@ -1092,44 +1092,19 @@ def register_routes(router, templates):
         model: str = "",
         compare_model: str = "",
         sort: str = "performance",
-        limit: int = 40,
+        limit: int = 160,
     ):
         from distr.core.services.llm_benchmark_service import build_llm_benchmark_payload
-        from distr.gui.web.pagination import clamp_limit
 
+        safe_limit = min(max(int(limit or 160), 1), 250)
         payload = build_llm_benchmark_payload(
             llm_type=type,
             provider=provider,
             model=model,
             compare_model=compare_model,
             sort=sort,
-            limit=clamp_limit(limit, default=40),
+            limit=safe_limit,
         )
-        if type == "computer_use" and models:
-            _cu_rec = {
-                "openrouter": "anthropic/claude-sonnet-5.5",
-                "anthropic": "claude-sonnet-5-5",
-                "openai": "gpt-6.2-sol",
-                "gemini": "gemini-3.8-flash",
-                "ollama": "qwen3-vl:2b",
-            }.get(provider_key, "")
-            if _cu_rec:
-                cu_rec_rows, cu_other_rows = [], []
-                for m in models:
-                    mid = (m.get("id") if isinstance(m, dict) else str(m or "")).strip()
-                    if mid == _cu_rec:
-                        if isinstance(m, dict):
-                            m["recommended"] = True
-                            cur_name = str(m.get("name") or mid)
-                            if "(recommended)" not in cur_name.lower():
-                                m["name"] = f"{cur_name} (Recommended)"
-                        cu_rec_rows.append(m)
-                    else:
-                        cu_other_rows.append(m)
-                if cu_rec_rows:
-                    models = cu_rec_rows + cu_other_rows
-                    payload["models"] = models
-                payload["recommended_model"] = {"id": _cu_rec, "provider": provider_key}
         return JSONResponse(payload)
 
     @router.post("/llms/recommendations/refresh")
