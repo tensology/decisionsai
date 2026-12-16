@@ -36,50 +36,17 @@ let activeLlmSubtab = new URLSearchParams(window.location.search).get('llm') ===
     ? 'workflow'
     : 'speech';
 
-// Populate provider dropdowns from available providers (Third-Party configured only)
+// Populate provider dropdowns via shared DecisionsLLMPicker (Third-Party configured only)
 async function populateProviderDropdowns() {
     try {
-        const [llmRes, mediaRes] = await Promise.all([
-            fetch('/api/llms/available-providers'),
-            fetch('/api/llms/available-media-providers'),
-        ]);
-        const llmData = llmRes.ok ? await llmRes.json() : { providers: [] };
-        const mediaData = mediaRes.ok ? await mediaRes.json() : { providers: [] };
-        const baseProviders = llmData.providers || [];
-        const mediaProviders = mediaData.providers || [];
-        const llmTypes = LLM_TYPES;
-        const optionalTypes = ['workflow', 'computer_use', 'video'];
-        const emptyLabels = {
-            'workflow': 'Inherit from Coding',
-            'computer_use': 'Disabled (accessibility tree only)',
-            'video': 'Disabled',
-        };
-        const imageCapableIds = new Set(['ollama', 'openai', 'openrouter', 'gemini', 'pixazo', 'kie']);
-        for (const type of llmTypes) {
-            const sel = document.getElementById(`${type}_provider`);
-            if (!sel) continue;
-            let providers = baseProviders;
-            if (type === 'image') {
-                const seen = new Set();
-                providers = baseProviders.concat(mediaProviders).filter(p => {
-                    const pid = String((p && p.id) || '').toLowerCase();
-                    if (!imageCapableIds.has(pid) || seen.has(pid)) return false;
-                    seen.add(pid);
-                    return true;
-                });
-            } else if (type === 'video') {
-                providers = mediaProviders.length ? mediaProviders : [];
+        if (window.DecisionsLLMPicker) {
+            for (const type of LLM_TYPES) {
+                const sel = document.getElementById(`${type}_provider`);
+                if (!sel) continue;
+                const providers = await window.DecisionsLLMPicker.fetchAvailableProviders(type);
+                window.DecisionsLLMPicker.populateProviderSelect(sel, providers, { type });
             }
-            let html = '';
-            if (optionalTypes.includes(type)) {
-                html += `<option value="">${escapeHtml(emptyLabels[type] || 'Inherit')}</option>`;
-            }
-            if (providers.length) {
-                html += providers.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
-            } else if (!optionalTypes.includes(type)) {
-                html = '<option value="ollama">Ollama</option>';
-            }
-            sel.innerHTML = html;
+            return;
         }
     } catch (e) {
         console.error('Error loading available providers:', e);
@@ -428,6 +395,7 @@ async function loadLLMsSettings(opts) {
     try {
         if (opts.forceModelReload) {
             llmModelRequestCache.clear();
+            if (window.DecisionsLLMPicker) window.DecisionsLLMPicker.flushCache();
             projectCliModelRequestCache.clear();
             projectCliBackendsRequest = null;
             const { reloadBtn } = _getLLMActionButtons();
@@ -1668,7 +1636,12 @@ if (document.readyState === 'loading') {
 window.loadLLMsSettings = loadLLMsSettings;
 window.reloadLLMsSettings = reloadLLMsSettings;
 window.refreshS2sLocksUi = refreshS2sLocksUi;
-window.openLLMBenchmarkModal = openBenchmarkModal;
+window.openLLMBenchmarkModal = function (type, opts) {
+    if (window.DecisionsLLMPicker && typeof window.DecisionsLLMPicker.openBenchmarkModal === 'function') {
+        return window.DecisionsLLMPicker.openBenchmarkModal(type, opts);
+    }
+    return openBenchmarkModal(type, opts);
+};
 
 // Auto-refresh provider dropdowns when third-party keys are saved (same page)
 window.addEventListener('thirdparty-providers-changed', function() {
@@ -1695,6 +1668,9 @@ window.addEventListener('pageshow', function (ev) {
 });
 
 window.addEventListener('open-llm-benchmark', function (event) {
+    if (window.DecisionsLLMPicker && typeof window.DecisionsLLMPicker.openBenchmarkModal === 'function') {
+        return; // handled centrally by shared llm_picker.js
+    }
     const type = event && event.detail ? event.detail.type : '';
     if (!type) return;
     openBenchmarkModal(type, {

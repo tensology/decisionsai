@@ -115,3 +115,30 @@ def test_refresh_tool_settings_updates_live_session_without_hijacking_agent_mode
     assert session.settings["vision_llm_model"] == "google/gemini-3.8-flash"
     assert session.llm_service.settings["vision_llm_model"] == "google/gemini-3.8-flash"
     assert session.llm_service._model_name == "custom-agent-model"
+
+
+def test_cross_provider_pricing_and_benchmark_glossary(tmp_path):
+    import json
+    from distr.core.services import llm_benchmark_service as lbs
+
+    # Seed two cached vendor catalogs with a deliberate price discrepancy (OpenRouter vs Kilo)
+    (tmp_path / "openrouter.json").write_text(json.dumps({
+        "models": [{"id": "deepseek/deepseek-v4.1-flash", "pricing": {"prompt": 0.00000028, "completion": 0.00000042}}]
+    }), encoding="utf-8")
+    (tmp_path / "kilocode.json").write_text(json.dumps({
+        "models": [{"id": "deepseek/deepseek-v4.1-flash", "pricing": {"prompt": 0.00000040, "completion": 0.00000060}}]
+    }), encoding="utf-8")
+    (tmp_path / "ollama.json").write_text(json.dumps({
+        "models": [{"id": "deepseek-v4.1-flash:cloud"}]
+    }), encoding="utf-8")
+
+    with patch("distr.core.services.model_catalog_cache.MODEL_CATALOG_CACHE_DIR", str(tmp_path)):
+        quotes = lbs.build_cross_provider_pricing("deepseek/deepseek-v4.1-flash")
+
+    by_prov = {q["provider"]: q for q in quotes}
+    assert "openrouter" in by_prov and "kilocode" in by_prov
+    assert by_prov["openrouter"]["delta_label"] == "Cheapest paid"
+    assert by_prov["kilocode"]["markup_pct"] > 30.0
+    assert "performance_score" in lbs.METRIC_GLOSSARY
+    assert "completion_percent" in lbs.METRIC_GLOSSARY
+

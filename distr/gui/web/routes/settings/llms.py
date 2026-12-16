@@ -1034,6 +1034,8 @@ def register_routes(router, templates):
             profile["pricing"]["input_per_1m"] = benchmark_metrics.get("input_price_per_1m")
         if benchmark_metrics.get("output_price_per_1m") is not None:
             profile["pricing"]["output_per_1m"] = benchmark_metrics.get("output_price_per_1m")
+        from distr.core.services.llm_benchmark_service import build_cross_provider_pricing
+        profile["provider_prices"] = build_cross_provider_pricing(model_name or profile.get("model_label") or "")
         return JSONResponse({"profile": profile})
 
     @router.post("/llms/vision/validate")
