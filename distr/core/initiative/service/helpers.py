@@ -438,6 +438,35 @@ def build_initiative_boundaries(settings: dict) -> dict:
     }
 
 
+def _seed_active_chat_with_thought(item: dict) -> None:
+    """Seed the active conversational chat with a spoken initiative thought.
+
+    Best-effort and fail-silent: lets the user immediately reply aloud ("tell me
+    more about that") with the research context already in the thread.
+    """
+    try:
+        from distr.core.initiative.service import get_initiative_service
+
+        svc = get_initiative_service()
+        chat_mgr = getattr(svc, "chat_manager", None) if svc is not None else None
+        if chat_mgr is None:
+            return
+        current_chat = chat_mgr.get_current_chat()
+        if not current_chat:
+            return
+        text = str(item.get("text") or "").strip()
+        if not text:
+            return
+        rubric = item.get("rubric") if isinstance(item.get("rubric"), dict) else {}
+        sources = [str(u).strip() for u in (rubric.get("sources") or []) if str(u).strip()]
+        note = text
+        if sources:
+            note = f"{text}\n\nSources: " + ", ".join(sources[:3])
+        chat_mgr.add_assistant_message(current_chat, note)
+    except Exception:
+        logger.debug("Initiative: could not seed active chat with spoken thought", exc_info=True)
+
+
 def _deliver_suggestion(item: dict, settings: dict, *, interrupt: bool) -> str:
     """Show a suggestion in the assistant panel; speak it only when interrupting.
 
@@ -460,7 +489,7 @@ def _deliver_suggestion(item: dict, settings: dict, *, interrupt: bool) -> str:
         "pinned": False,
         "kind": kind,
         "text": str(item.get("text") or "")[:300],
-        "why": "noticed while you were working",
+        "why": "noticed while you were working" if kind != "research-lead" else "researched quietly in the background",
         "created": now.astimezone().isoformat(timespec="minutes"),
         "created_ts": ts,
     }
@@ -471,7 +500,10 @@ def _deliver_suggestion(item: dict, settings: dict, *, interrupt: bool) -> str:
         choice = channel_select.Choice("in_app", float(item.get("confidence") or 0), False, None,
                                        ["quiet by default"])
     try:
-        return channel_select.place([nudge], choice, settings, now=now, level="suggest")
+        placed = channel_select.place([nudge], choice, settings, now=now, level="suggest")
+        if interrupt and placed == "spoken":
+            _seed_active_chat_with_thought(item)
+        return placed
     except Exception:
         logger.warning("Initiative: could not place ambient suggestion", exc_info=True)
         return ""
@@ -513,16 +545,29 @@ def _maybe_suggest_from_desktop_awareness(settings: dict) -> None:
     except Exception:
         logger.debug("Initiative: visual context skipped", exc_info=True)
 
+    default_budget = 15 if level == "own" else 6
     try:
-        budget = max(0, int(settings.get("initiative_suggestion_budget_per_day", 6)))
+        budget = max(0, int(settings.get("initiative_suggestion_budget_per_day", default_budget)))
     except (TypeError, ValueError):
-        budget = 6
+        budget = default_budget
     used_today = store.count_since(time.time() - 86400.0)
     budget_remaining = max(0, budget - used_today)
+    default_threshold = 0.60 if level == "own" else 0.85
     try:
-        threshold = float(settings.get("initiative_interrupt_threshold", 0.85))
+        threshold = float(settings.get("initiative_interrupt_threshold", default_threshold))
     except (TypeError, ValueError):
-        threshold = 0.85
+        threshold = default_threshold
+
+    # Enrich the digest with compact personal/project context so the assessor
+    # knows who the owner is and what they are pursuing, not just window titles.
+    try:
+        from distr.core.initiative.context import ContextAssembler
+
+        ctx_summary = ContextAssembler().build_compact_owner_context(max_chars=600)
+        if ctx_summary:
+            digest = f"OWNER CONTEXT:\n{ctx_summary}\n\nCURRENT ACTIVITY:\n{digest}"
+    except Exception:
+        pass
 
     # Muted kinds go into the prompt AND are checked again below: the model is told
     # to avoid them, but a near-synonym kind must not sneak past on wording alone.
@@ -546,16 +591,20 @@ def _maybe_suggest_from_desktop_awareness(settings: dict) -> None:
     # not repeated inside the window even if the assessor words it differently.
     from distr.core.initiative.notice_dedup import should_post
 
+    dedup_window_s = 4 * 60 * 60 if level == "own" else 24 * 60 * 60
+
     def known(key: str) -> bool:
-        return not should_post(key, fingerprint=key, window_sec=24 * 60 * 60)
+        return not should_post(key, fingerprint=key, window_sec=dedup_window_s)
 
-    from distr.core.initiative.suggestion_gate import gate
+    from distr.core.initiative.suggestion_gate import MIN_SPEAK_CONFIDENCE, gate
 
+    min_speak = 0.35 if level == "own" else MIN_SPEAK_CONFIDENCE
     inbox, interrupts = gate(
         [assessment],
         interrupt_threshold=threshold,
         budget_remaining=budget_remaining,
         seen=known,
+        min_speak=min_speak,
     )
     if not inbox:
         return

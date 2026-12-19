@@ -21,6 +21,7 @@ import threading
 import time
 from typing import Callable
 
+from .acting_lease import desktop_acting_lease
 from .commands import Command, ExecutionMode
 
 RETURN_KEYS: frozenset[str] = frozenset({"return", "enter", "kp_enter"})
@@ -128,8 +129,10 @@ class EscTwiceKillSwitch:
                 self.tripped_reason = f"user_keyboard_takeover:{norm or 'key'}"
                 callback_reason = self.tripped_reason
 
-        if callback_reason and self._on_trip is not None:
-            self._on_trip(callback_reason)
+        if callback_reason:
+            desktop_acting_lease.force_release(reason=callback_reason)
+            if self._on_trip is not None:
+                self._on_trip(callback_reason)
         return callback_reason is not None
 
     def on_pointer_activity(
@@ -157,6 +160,8 @@ class EscTwiceKillSwitch:
                 self.tripped_reason = "user_mouse_click_takeover" if clicked else "user_mouse_move_takeover"
                 callback_reason = self.tripped_reason
 
-        if callback_reason and self._on_trip is not None:
-            self._on_trip(callback_reason)
+        if callback_reason:
+            desktop_acting_lease.force_release(reason=callback_reason)
+            if self._on_trip is not None:
+                self._on_trip(callback_reason)
         return callback_reason is not None

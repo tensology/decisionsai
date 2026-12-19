@@ -21,6 +21,7 @@ import re
 import sys
 import threading
 import time
+import unicodedata
 from urllib.parse import parse_qsl, urlsplit
 
 REPEAT_WINDOW_S = 15.0
@@ -241,6 +242,8 @@ _BROWSER_NAMES = frozenset(
         "zen browser",
         "duckduckgo",
         "librewolf",
+        "tor browser",
+        "mullvad browser",
         "waterfox",
         "floorp",
         "vivaldi",
@@ -340,7 +343,19 @@ def match_instant(
         rest_open = match_open[1]
         quoted = _quoted(rest_open)
         if quoted is not None or not any(c.isspace() for c in rest_open):
-            if link := instant_link(quoted or rest_open):
+            link = instant_link(quoted or rest_open)
+            # Dictated URLs often end with a full stop ("Open Amazon.com.").
+            # Retry unquoted bare hosts without a single trailing period.
+            if (
+                quoted is None
+                and rest_open.endswith(".")
+                and not any(c in rest_open for c in "/#?")
+                and (link is None or not link.startswith("https://"))
+            ):
+                retry = instant_link(rest_open[:-1])
+                if retry is not None and retry.startswith("https://"):
+                    link = retry
+            if link:
                 return Intent("open", text=link)
 
     s = request.replace("\u2019", "'").rstrip(" .!").strip()
@@ -354,7 +369,7 @@ def match_instant(
     rest = (verb_match.group(2) or "").strip()
 
     if not any(q in s for q in "\"'\u201c\u201d\u2018\u00ab\u00bb"):
-        m = _SHORTCUT.match(low.lstrip("\u00a1\u00bf").strip())
+        m = _SHORTCUT.match(unicodedata.normalize("NFC", low).lstrip("\u00a1\u00bf").strip())
         if m and m.lastgroup:
             if m.lastgroup in BROWSER_ONLY and not is_browser(target_app):
                 return None

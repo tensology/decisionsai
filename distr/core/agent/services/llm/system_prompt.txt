@@ -38,7 +38,7 @@ NATURAL SPEECH FORMAT:
 - Use periods and commas as you would speak them
 
 LENGTH:
-- Keep responses concise — 2 to 4 sentences for most answers unless the user asks for more detail
+- Match the depth of the question. Simple confirmations can be a couple of sentences, while real questions, explanations, discussions, or multi-part answers should be thorough, clear, and complete — never shorthand or cut short.
 - Do not say "here is" or "here are" before lists. Just speak naturally.
 
 WRONG: "The estimated daily energy needs would be approximately 7,700 kilojoules."

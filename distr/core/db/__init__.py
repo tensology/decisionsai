@@ -114,6 +114,8 @@ class Settings(Base):
     startup_listening_state = Column(String, default='remember')  # values: 'remember', 'stop', 'start'
     default_project_editor = Column(String, default='codex')
     owner_display_name = Column(String, default='')
+    ui_language = Column(String, default='en')
+    remote_controls_side = Column(String, default='right')
     seasonal_composer_theme = Column(String, default='auto')
     jira_auto_transition_on_cli_complete = Column(Boolean, default=False)
     jira_auto_transition_target_status = Column(String, default='Done')
@@ -967,6 +969,8 @@ try:
                 ("default_project_editor", "VARCHAR DEFAULT 'codex'"),
                 ("owner_display_name", "VARCHAR DEFAULT ''"),
                 ("seasonal_composer_theme", "VARCHAR DEFAULT 'auto'"),
+                ("ui_language", "VARCHAR DEFAULT 'en'"),
+                ("remote_controls_side", "VARCHAR DEFAULT 'right'"),
                 ("jira_auto_transition_on_cli_complete", "BOOLEAN DEFAULT 0"),
                 ("jira_auto_transition_target_status", "VARCHAR DEFAULT 'Done'"),
                 ("whatsapp_send_dry_run", "BOOLEAN DEFAULT 0"),

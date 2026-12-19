@@ -3,7 +3,7 @@
 // talks to a server, so it can be tested with stubs and can never spend by itself.
 import { esc } from './canvas-chrome.js?v=20261103-ifaces3';
 import { moveTab } from './documents.js?v=20261103-ifaces3';
-import { DEFAULT_END_HOLD } from './shot-timeline.js?v=20261215-3d1';
+import { DEFAULT_END_HOLD } from './shot-timeline.js?v=20261216-cutroom1';
 
 const STEP = 5, DEFAULT_MAX = 300;
 const SHOT_TABS = [['frames', 'Frames'], ['direction', 'Direction'], ['references', 'References'], ['generation', 'Generation']];
@@ -98,6 +98,14 @@ export function openShotModal(ctx) {
             </section>
             <section class="plan-shot-modal-panel" role="tabpanel" id="shot-panel-direction" aria-labelledby="shot-tab-direction" data-shot-panel="direction" hidden>
                 <label>Caption<input type="text" name="caption" maxlength="80" value="${esc(caption)}" autocomplete="off"></label>
+                <label>Content type
+                    <select name="content_type" aria-label="Content type">
+                        <option value=""${!stored.content_type ? ' selected' : ''}>Infer from the shot</option>
+                        <option value="presentation"${stored.content_type === 'presentation' ? ' selected' : ''}>Presentation / 2D</option>
+                        <option value="intro_3d"${stored.content_type === 'intro_3d' ? ' selected' : ''}>3D intro</option>
+                        <option value="hybrid"${stored.content_type === 'hybrid' ? ' selected' : ''}>Hybrid</option>
+                    </select>
+                </label>
                 <label>Prompt &amp; shot direction<textarea name="note" rows="5" maxlength="2000" placeholder="Describe the shot and what you want to change…">${esc(stored.note || '')}</textarea></label>
                 <div class="plan-shot-modal-times">
                     ${timeSelect('start_s', 'Start time', timing.start_s)}
@@ -372,7 +380,7 @@ export function openShotModal(ctx) {
         if (!durationInput.validity.valid) return { error: 'Enter a positive duration.', field: durationInput };
         if (!holdInput.validity.valid) return { error: 'Enter 0% to 95%, or leave it blank for Auto.', field: holdInput };
         return { values: {
-            caption, note: form.elements.note.value.trim(), start_s: start, end_s: end,
+            caption, note: form.elements.note.value.trim(), content_type: form.elements.content_type.value, start_s: start, end_s: end,
             start_frame: form.elements.start_frame.value, mid_frame: form.elements.mid_frame.value, end_frame: form.elements.end_frame.value,
             end_hold: holdInput.value === '' ? null : holdInput.valueAsNumber / 100,
             model: form.elements.model.value, refs: [...refs], target: form.elements.target.value,

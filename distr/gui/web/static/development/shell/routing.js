@@ -72,12 +72,16 @@ export function developmentRoute(developmentModePaths) {
         const boardKey = `${parts[2]}:${parts[3]}`;
         const view = parts[4] || '';
         const boardPath = developmentBoardPath(boardKey, view);
+        const cutroom = view === 'plan' && query.get('cutroom') === '1';
+        let path = ticketId ? `${boardPath}?ticket_id=${ticketId}` : boardPath;
+        if (cutroom) path += `${path.includes('?') ? '&' : '?'}cutroom=1`;
         return {
             kind: 'board',
             boardKey,
             view,
             ticketId,
-            path: ticketId ? `${boardPath}?ticket_id=${ticketId}` : boardPath
+            cutroom,
+            path
         };
     }
     const mode =

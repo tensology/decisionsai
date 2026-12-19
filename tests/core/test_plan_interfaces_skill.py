@@ -1,6 +1,18 @@
 from pathlib import Path
 
-from distr.core.planning.conversation import _interfaces_skill_text, _planning_images
+from distr.core.planning.conversation import (
+    _cutroom_styles_skill_text,
+    _interfaces_skill_text,
+    _planning_images,
+)
+
+
+def test_cutroom_styles_skill_is_bundled_and_readable():
+    text = _cutroom_styles_skill_text()
+    assert "gallery-daylight" in text
+    assert "blender_previz_runner.py" in text
+    assert "patch_cutroom_layers" in text
+    assert Path("skills/cutroom-video-styles/SKILL.md").is_file()
 
 
 def test_interfaces_skill_covers_flow_spacing_and_planning_images():

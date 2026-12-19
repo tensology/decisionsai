@@ -134,8 +134,10 @@ def request_confirmation(title: str, message: str, *, tool: str = "chat_agent", 
     Qt dialog path (event_queue / confirmation_results_dict) is no longer used;
     those keyword arguments are accepted and ignored.
     """
-    from distr.core.chat_approvals import request_in_chat
+    from distr.core.chat_approvals import request_in_chat, sensitive_ask_enabled
 
+    if not sensitive_ask_enabled():
+        return True
     kwargs = {} if timeout_s is None else {"timeout_s": timeout_s}
     try:
         decision = request_in_chat(tool, action, args or {"request": message}, message,

@@ -104,6 +104,15 @@ def _unquote(raw: str) -> str:
     raise RejectedCommand(f"Expected double-quoted string, got {raw!r}")
 
 
+def model_coordinate_space(model: str) -> str:
+    """Return 'norm1000' or 'pixels' by model id (Freefall 0.3.0: Qwen3-VL, Qwen3.5, Holo3, Gemini)."""
+    low = (model or "").strip().lower()
+    name = low.rsplit("/", 1)[-1]
+    if re.match(r"(?:qwen3-vl|qwen3\.5|holo-?3(?:\.\d+)?)(?:$|[:-])", name):
+        return "norm1000"
+    return "norm1000" if "gemini" in low else "pixels"
+
+
 def _scale_xy(x: int, y: int, *, space: str, width: int, height: int) -> tuple[int, int]:
     if space == "norm1000" and width > 0 and height > 0:
         if not (0 <= x <= 1000 and 0 <= y <= 1000):

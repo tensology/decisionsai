@@ -55,3 +55,23 @@ def test_external_comm_stays_approve_with_default_notify_floor():
     settings = {"initiative_default_tier": PermissionTier.NOTIFY}
     eff = effective_permission_tier("external_comms", boundaries, settings)
     assert eff == PermissionTier.APPROVE
+
+
+def test_own_posture_lowers_allowed_work_actions_to_notify_but_keeps_comms_gated():
+    boundaries = {
+        "initiative_allow_routine_tasks": True,
+        "initiative_allow_workflow_start": True,
+        "initiative_allow_project_cli": True,
+        "initiative_allow_ticket_lane_moves": True,
+        "initiative_ask_file_changes": False,
+        "initiative_ask_external_comms": True,
+        "initiative_ask_sensitive": True,
+    }
+    settings = {"initiative_level": "own"}
+    assert effective_permission_tier("routine_task", boundaries, settings) == PermissionTier.NOTIFY
+    assert effective_permission_tier("workflow_start", boundaries, settings) == PermissionTier.NOTIFY
+    assert effective_permission_tier("project_cli_task", boundaries, settings) == PermissionTier.NOTIFY
+    assert effective_permission_tier("ticket_lane_move", boundaries, settings) == PermissionTier.NOTIFY
+    assert effective_permission_tier("file_change", boundaries, settings) == PermissionTier.NOTIFY
+    assert effective_permission_tier("external_comms", boundaries, settings) == PermissionTier.ESCALATE
+    assert effective_permission_tier("sensitive", boundaries, settings) == PermissionTier.ESCALATE

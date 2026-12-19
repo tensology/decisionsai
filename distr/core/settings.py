@@ -54,6 +54,8 @@ DEFAULT_SETTINGS = {
     'load_on_startup': True,
     'default_project_editor': 'codex',
     'owner_display_name': '',
+    'ui_language': 'en',
+    'remote_controls_side': 'right',
     'seasonal_composer_theme': 'auto',
     'always_confirm_file_operations': True,
     'restore_position': True,

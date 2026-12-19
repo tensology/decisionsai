@@ -555,6 +555,15 @@ class ContextPromptMixin:
                 f"{persona}\n\n{owner_block}\n\n{template}" if persona else f"{owner_block}\n\n{template}"
             )
 
+        try:
+            from distr.core.i18n import llm_language_instruction
+
+            lang_block = llm_language_instruction()
+        except Exception:
+            lang_block = ""
+        if lang_block:
+            static_prefix = f"{static_prefix}\n\n{lang_block}"
+
         dynamic_parts = []
         if include_live_context:
             try:

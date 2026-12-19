@@ -13,6 +13,13 @@ from pathlib import Path
 from threading import Lock, Thread
 from typing import Any
 
+from distr.core.planning.cutroom_continuity import (
+    assign_beats_to_segments,
+    build_sequence_continuity_state,
+    compile_continuity_prompt,
+    slice_previz_segment,
+    validate_segment_continuity,
+)
 from distr.core.planning.frame_regen import _resolve_reference_files, _safe_screen_key
 from distr.core.planning.gen_models import (
     GEN_MODEL_CATALOG,
@@ -200,6 +207,48 @@ def _render_overlay_png(text: str, out_png: Path, *, width: int = 1280, height: 
     return out_png
 
 
+def _join_video_chain(labels: list[str], durations: list[float], joins: list[float] | None) -> list[str]:
+    """Chain shot videos. joins[i] is the fade into labels[i]. Zero stays a hard cut."""
+    if len(labels) <= 1:
+        return [f"{labels[0]}copy[vbase]"] if labels else []
+    fades = list(joins or [])
+    parts: list[str] = []
+    current = labels[0]
+    acc = float(durations[0])
+    for i in range(1, len(labels)):
+        fade = 0.0
+        if i < len(fades):
+            try:
+                fade = max(0.0, float(fades[i] or 0))
+            except (TypeError, ValueError):
+                fade = 0.0
+        fade = min(fade, float(durations[i - 1]) * 0.45, float(durations[i]) * 0.45)
+        tag = f"[vj{i}]"
+        if fade >= 0.04:
+            offset = max(0.0, acc - fade)
+            parts.append(f"{current}{labels[i]}xfade=transition=fade:duration={fade:.3f}:offset={offset:.3f}{tag}")
+            acc = acc + float(durations[i]) - fade
+        else:
+            parts.append(f"{current}{labels[i]}concat=n=2:v=1:a=0{tag}")
+            acc += float(durations[i])
+        current = tag
+    parts.append(f"{current}copy[vbase]")
+    return parts
+
+
+def _probe_dimensions(ffprobe: str, path: Path) -> tuple[int, int]:
+    try:
+        out = subprocess.check_output(
+            [ffprobe, "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", str(path)],
+            text=True, timeout=15,
+        ).strip()
+        w, h = out.split("x", 1)
+        return int(w), int(h)
+    except Exception:
+        return 1280, 720
+
+
 def _assemble_segments(
     segments: list[tuple[Path, float]],
     destination: Path,
@@ -210,8 +259,10 @@ def _assemble_segments(
     *,
     audio_layers: list[dict[str, Any]] | None = None,
     text_layers: list[dict[str, Any]] | None = None,
+    composited_deliverables: list[dict[str, Any]] | None = None,
     burn_overlays: bool = False,
     duck_audio: bool = True,
+    joins: list[float] | None = None,
 ) -> list[str]:
     """Assemble 1+ raw MP4 segments, closing hold, text overlays, and hardened multi-track audio."""
     ffmpeg = shutil.which("ffmpeg")
@@ -222,7 +273,9 @@ def _assemble_segments(
         raise ValueError("No video segments provided for assembly.")
 
     warnings: list[str] = []
-    fit = "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
+    src_w, src_h = _probe_dimensions(ffprobe, segments[0][0]) if Path(segments[0][0]).is_file() else (1280, 720)
+    out_w, out_h = (1920, 1080) if (src_w >= 1900 or src_h >= 1060) else (1280, 720)
+    fit = f"scale={out_w}:{out_h}:force_original_aspect_ratio=decrease,pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p"
     cmd: list[str] = [ffmpeg, "-y", "-v", "error"]
     filter_parts: list[str] = []
     v_labels: list[str] = []
@@ -266,7 +319,10 @@ def _assemble_segments(
     if len(v_labels) == 1:
         filter_parts.append(f"{v_labels[0]}copy[vbase]")
     else:
-        filter_parts.append(f"{''.join(v_labels)}concat=n={len(v_labels)}:v=1:a=0[vbase]")
+        durations = [max(0.1, float(seg_dur)) for _, seg_dur in segments]
+        if has_closing:
+            durations.append(max(0.1, float(duration) - float(closing_at)))
+        filter_parts.extend(_join_video_chain(v_labels, durations, joins))
 
     overlay_dir = destination.parent / "_overlays_tmp"
     current_v = "vbase"
@@ -289,6 +345,32 @@ def _assemble_segments(
             )
             current_v = nxt_v
             input_idx += 1
+
+    # Composite exact post-production deliverables (e.g. official logo PNG) so models never generate them
+    for didx, deliv in enumerate(composited_deliverables or []):
+        asset_raw = str(deliv.get("asset_path") or "").strip()
+        if not asset_raw:
+            continue
+        asset_path = Path(asset_raw)
+        if not asset_path.is_file():
+            continue
+        s_t = max(0.0, float(deliv.get("start_s") or 0.0))
+        e_t = min(float(duration), max(s_t + 0.05, float(deliv.get("end_s") or duration)))
+        w_pct = max(5.0, min(100.0, float(deliv.get("width_pct") if deliv.get("width_pct") is not None else 40.0)))
+        target_w = max(16, int(round(out_w * w_pct / 100.0)))
+        x_pct = float(deliv.get("x") if deliv.get("x") is not None else 50.0)
+        y_pct = float(deliv.get("y") if deliv.get("y") is not None else 50.0)
+        x_expr = f"(main_w*{x_pct / 100.0:.4f}-overlay_w/2)"
+        y_expr = f"(main_h*{y_pct / 100.0:.4f}-overlay_h/2)"
+        cmd += ["-loop", "1", "-i", str(asset_path)]
+        scaled_tag = f"deliv_s{didx}"
+        nxt_v = f"vdeliv{didx}"
+        filter_parts.append(f"[{input_idx}:v]scale={target_w}:-1:flags=lanczos,format=rgba[{scaled_tag}]")
+        filter_parts.append(
+            f"[{current_v}][{scaled_tag}]overlay=x={x_expr}:y={y_expr}:shortest=1:enable='between(t,{s_t:.3f},{e_t:.3f})'[{nxt_v}]"
+        )
+        current_v = nxt_v
+        input_idx += 1
 
     filter_parts.append(f"[{current_v}]format=yuv420p[v]")
 
@@ -329,12 +411,12 @@ def _assemble_segments(
             filter_parts.append(f"[{in_idx}:a]{','.join(chain)}[a{idx}]")
 
         if len(audio_tracks) == 1:
-            filter_parts.append(f"[a0]apad,alimiter=limit=0.95,afade=t=out:st={fade_start:.3f}:d=0.05[aout]")
+            filter_parts.append(f"[a0]apad,alimiter=limit=0.95:latency=1,afade=t=out:st={fade_start:.3f}:d=0.05[aout]")
         else:
             inputs = "".join(f"[a{i}]" for i in range(len(audio_tracks)))
             filter_parts.append(
                 f"{inputs}amix=inputs={len(audio_tracks)}:duration=longest:dropout_transition=0:normalize=0,"
-                f"apad,alimiter=limit=0.95,afade=t=out:st={fade_start:.3f}:d=0.05[aout]"
+                f"apad,alimiter=limit=0.95:latency=1,afade=t=out:st={fade_start:.3f}:d=0.05[aout]"
             )
         audio_map = ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
 
@@ -431,8 +513,14 @@ def plan_render_segments(
     film_bible_text: str = "",
     setup_notes: str = "",
     previz_spec: dict[str, Any] | None = None,
+    character_sheet: dict[str, Any] | None = None,
+    audio_cues: list[dict[str, Any]] | None = None,
+    composited_deliverables: list[dict[str, Any]] | None = None,
+    text_layers: list[dict[str, Any]] | None = None,
+    strict_continuity: bool = True,
+    allow_transition_effects: bool = False,
 ) -> dict[str, Any]:
-    """Partition any-length storyboard into model-sized segments with continuous frame chaining & concise briefs."""
+    """Partition any-length storyboard into model-sized segments with persistent continuity state."""
     spec = next((row for row in GEN_MODEL_CATALOG if row["id"] == model_id and row["kind"] == "video"), None)
     if not spec:
         raise ValueError("Choose a supported video model.")
@@ -443,18 +531,6 @@ def plan_render_segments(
     active_end = float(closing_at_s) if (closing_frame and closing_at_s is not None and 0 < float(closing_at_s) < float(duration_s)) else float(duration_s)
     cfg = _load_settings()
     available = bool(_api_key(spec["setting_key"], cfg))
-
-    # Build camera map per shot from latest Blender previz spec if available
-    camera_map: dict[str, str] = {}
-    for pshot in (previz_spec or {}).get("shots") or []:
-        skey = str(pshot.get("shot_key") or "").strip()
-        if skey:
-            move = str(pshot.get("camera_move") or "static").replace("_", " ")
-            lens = int(round(float(pshot.get("lens_mm") or 35)))
-            targ = str(pshot.get("target_object") or "").strip()
-            camera_map[skey] = f"{move}, {lens}mm" + (f" -> {targ}" if targ else "")
-
-    bible_summary = re.sub(r"\s+", " ", str(film_bible_text or "").split("## References")[0].replace("#", "")).strip()[:320]
 
     # Normalize shot spans inside [0, active_end]
     norm_shots: list[dict[str, Any]] = []
@@ -467,31 +543,52 @@ def plan_render_segments(
     if not norm_shots:
         norm_shots = [{**shots[0], "start_s": 0.0, "end_s": active_end}]
 
+    # Build authoritative sequence continuity state (character sheet, prop states, Blender constraints, beat sheet)
+    continuity_state = build_sequence_continuity_state(
+        norm_shots,
+        duration_s=duration_s,
+        film_bible_text=film_bible_text,
+        setup_notes=setup_notes,
+        previz_spec=previz_spec,
+        character_sheet=character_sheet,
+        audio_cues=audio_cues,
+        closing_frame=closing_frame,
+        closing_at_s=closing_at_s,
+        text_layers=text_layers,
+        composited_deliverables=composited_deliverables,
+    )
+
     # Greedy bin-packing on shot boundaries so cuts stay clean
     windows: list[tuple[float, float]] = []
-    win_start = 0.0
-    i = 0
-    while win_start < active_end - 1e-4:
-        win_limit = min(active_end, win_start + max_seg)
-        candidate_end = None
-        while i < len(norm_shots):
-            sh_end = norm_shots[i]["end_s"]
-            if sh_end <= win_limit + 1e-4:
-                candidate_end = sh_end
-                i += 1
-            else:
-                break
-        if candidate_end is None or candidate_end <= win_start + 0.2:
-            candidate_end = win_limit
-        windows.append((round(win_start, 3), round(candidate_end, 3)))
-        win_start = candidate_end
+    if spec.get("accepts_video") and active_end <= max_seg + 0.25:
+        windows = [(0.0, round(active_end, 3))]
+    else:
+        win_start = 0.0
+        i = 0
+        while win_start < active_end - 1e-4:
+            win_limit = min(active_end, win_start + max_seg)
+            candidate_end = None
+            while i < len(norm_shots):
+                sh_end = norm_shots[i]["end_s"]
+                if sh_end <= win_limit + 1e-4:
+                    candidate_end = sh_end
+                    i += 1
+                else:
+                    break
+            if candidate_end is None or candidate_end <= win_start + 0.2:
+                candidate_end = win_limit
+            windows.append((round(win_start, 3), round(candidate_end, 3)))
+            win_start = candidate_end
 
-    # Snap very short trailing sliver onto closing or expand to valid minimum if needed
+    segment_contexts = assign_beats_to_segments(continuity_state, windows)
+    char_ref_screens = list((continuity_state.get("character_sheet") or {}).get("reference_screens") or [])
+
     segments: list[dict[str, Any]] = []
     for seg_idx, (w0, w1) in enumerate(windows):
         seg_shots = [sh for sh in norm_shots if sh["end_s"] > w0 + 1e-4 and sh["start_s"] < w1 - 1e-4]
         if not seg_shots:
             seg_shots = [norm_shots[-1]]
+        seg_ctx = segment_contexts[seg_idx]
 
         # Collect existing reference frame keys in this segment
         explicit_start = next((sh.get("start_frame") for sh in seg_shots if sh.get("start_frame")), None) or next(
@@ -501,37 +598,71 @@ def plan_render_segments(
 
         refs: list[str] = []
         if spec["max_images"] >= 1:
-            if seg_idx > 0 and chain_frames:
+            if spec["max_images"] > 2:
+                # Multi-reference models: preserve __chain_prev__ on seg_idx > 0 AND canonical character sheet refs
+                seen_refs: set[str] = set()
+                if seg_idx > 0 and chain_frames:
+                    refs.append("__chain_prev__")
+                    seen_refs.add("__chain_prev__")
+                for crk in char_ref_screens:
+                    if crk not in seen_refs and len(refs) < spec["max_images"]:
+                        seen_refs.add(crk)
+                        refs.append(crk)
+                for sh in seg_shots:
+                    for rk in (sh.get("start_frame"), sh.get("mid_frame"), sh.get("end_frame")):
+                        if rk and str(rk) not in seen_refs:
+                            seen_refs.add(str(rk))
+                            refs.append(str(rk))
+                            if len(refs) >= spec["max_images"]:
+                                break
+                    if len(refs) >= spec["max_images"]:
+                        break
+            elif seg_idx > 0 and chain_frames:
                 refs.append("__chain_prev__")
-                if spec["max_images"] >= 2 and explicit_end:
-                    refs.append(str(explicit_end))
+                if spec["max_images"] >= 2:
+                    if explicit_end:
+                        refs.append(str(explicit_end))
+                    elif char_ref_screens:
+                        refs.append(str(char_ref_screens[0]))
             else:
                 if explicit_start:
                     refs.append(str(explicit_start))
-                if spec["max_images"] >= 2 and explicit_end and explicit_end != explicit_start:
+                elif char_ref_screens:
+                    refs.append(str(char_ref_screens[0]))
+                if spec["max_images"] >= 2 and explicit_end and explicit_end != (refs[0] if refs else None):
                     refs.append(str(explicit_end))
 
-        prompt = _compile_segment_prompt(
+        prompt = compile_continuity_prompt(
+            seg_ctx,
+            continuity_state,
             seg_index=seg_idx,
             seg_count=len(windows),
             start_s=w0,
             end_s=w1,
-            shots_in_seg=seg_shots,
-            bible_summary=bible_summary,
-            setup_notes=setup_notes,
-            camera_map=camera_map,
             burn_overlays=burn_overlays,
             has_closing_plate=bool(closing_frame and seg_idx == len(windows) - 1),
         )
+        # Never hide mismatched motion behind crossfades on chained continuous joins; only inspect opening shot
+        fade_in = 0.0
+        join_type = str(seg_ctx.get("join_type") or "continuous").lower()
+        if seg_idx and (allow_transition_effects or (not chain_frames and join_type != "continuous")):
+            try:
+                fade_in = max(0.0, float(seg_shots[0].get("fade_in") or 0))
+            except (TypeError, ValueError):
+                fade_in = 0.0
         segments.append({
             "index": seg_idx,
             "start_s": w0,
             "end_s": w1,
             "duration_s": round(max(0.2, w1 - w0), 3),
+            "fade_in": round(fade_in, 3),
+            "join_policy": "transition_effect" if fade_in >= 0.04 else ("frame_matched_cut" if (seg_idx and chain_frames) else "hard_cut"),
             "shots": [sh.get("caption") or sh.get("shot_key") for sh in seg_shots],
             "shot_keys": [sh.get("shot_key") for sh in seg_shots],
             "reference_screens": refs,
             "prompt": prompt,
+            "continuity": seg_ctx,
+            "continuity_evidence": None,
             "status": "pending",
             "provider_task_id": None,
             "error": "",
@@ -541,6 +672,11 @@ def plan_render_segments(
     est_cost = round(float(unit_cost) * len(segments), 3) if unit_cost is not None else None
     cost_label = f"~${est_cost:.2f} ({len(segments)} x {spec['cost_label']})" if est_cost is not None else f"{len(segments)} segments"
 
+    previz_ver = None
+    if spec.get("accepts_video"):
+        from distr.core.planning.blender_previz import latest_previz
+        previz_ver = (previz_spec or {}).get("version") or (latest_previz(planning_dir, board_id) or {}).get("version")
+
     return {
         "board_id": int(board_id),
         "model_id": spec["id"],
@@ -548,6 +684,8 @@ def plan_render_segments(
         "model_max_duration_s": spec["duration_s"],
         "max_images_per_segment": spec["max_images"],
         "min_images_per_segment": spec["min_images"],
+        "accepts_video": bool(spec.get("accepts_video")),
+        "previz_version": previz_ver,
         "available": available,
         "duration_s": round(float(duration_s), 3),
         "active_motion_end": round(active_end, 3),
@@ -556,6 +694,10 @@ def plan_render_segments(
         "chain_frames": bool(chain_frames),
         "burn_overlays": bool(burn_overlays),
         "duck_audio": bool(duck_audio),
+        "strict_continuity": bool(strict_continuity),
+        "allow_transition_effects": bool(allow_transition_effects),
+        "continuity_state": continuity_state,
+        "composited_deliverables": continuity_state.get("composited_deliverables") or [],
         "segment_count": len(segments),
         "estimated_cost_usd": est_cost,
         "cost_label": cost_label,
@@ -630,11 +772,37 @@ def _run_job_worker(
 
             try:
                 task_id = seg.get("provider_task_id")
+                previz_slice_path: Path | None = None
+                if spec.get("accepts_video"):
+                    from distr.core.planning.blender_previz import get_previz_media, latest_previz
+                    pver = job.get("previz_version") or (latest_previz(pdir, board_id) or {}).get("version")
+                    if not pver:
+                        raise ValueError(f"{spec['name']} requires a rendered Blender pre-vis for board {board_id}.")
+                    full_previz = get_previz_media(pdir, board_id, str(pver), "video")[0]
+                    if len(job["segments"]) > 1:
+                        previz_slice_path = vdir / f"seg-{seg_idx:02d}-previz.mp4"
+                        if not previz_slice_path.is_file():
+                            slice_previz_segment(
+                                full_previz,
+                                previz_slice_path,
+                                start_s=float(seg.get("start_s") or 0.0),
+                                end_s=float(seg.get("end_s") or 0.0),
+                            )
+                    else:
+                        previz_slice_path = full_previz
+
                 if not task_id:
                     img_paths = _resolve_segment_images(pdir, vdir, seg)
                     if len(img_paths) < spec["min_images"]:
                         raise ValueError(f"{spec['name']} requires at least {spec['min_images']} reference image for segment {seg_idx + 1}.")
-                    submitted = submit_video_task(model_id=model_id, prompt=seg["prompt"], image_paths=img_paths)
+                    submit_kwargs: dict[str, Any] = {
+                        "model_id": model_id,
+                        "prompt": seg["prompt"],
+                        "image_paths": img_paths,
+                    }
+                    if previz_slice_path is not None:
+                        submit_kwargs["video_paths"] = [previz_slice_path]
+                    submitted = submit_video_task(**submit_kwargs)
                     task_id = submitted["task_id"]
                     seg["provider_task_id"] = task_id
                     _write_json_atomic(job_path, job)
@@ -661,6 +829,28 @@ def _run_job_worker(
                 if not blob:
                     raise RuntimeError(f"Provider returned empty video for segment {seg_idx + 1}.")
                 seg_mp4.write_bytes(blob)
+
+                # Post-generation continuity gate: validate BEFORE accepting into the timeline
+                prev_last = (vdir / f"seg-{seg_idx - 1:02d}-last.png") if seg_idx > 0 else None
+                strict_gate = bool(job.get("strict_continuity", True))
+                evidence = validate_segment_continuity(
+                    seg_mp4,
+                    segment_plan=seg,
+                    prev_last_frame=prev_last if (prev_last and prev_last.is_file()) else None,
+                    previz_slice_mp4=previz_slice_path if (previz_slice_path and previz_slice_path.is_file()) else None,
+                    strict=strict_gate,
+                )
+                seg["continuity_evidence"] = evidence
+                _write_json_atomic(vdir / f"seg-{seg_idx:02d}-evidence.json", evidence)
+                if not evidence["accepted"]:
+                    reason = "; ".join(evidence.get("failures") or ["Continuity validation failed."])
+                    seg["status"] = "rejected"
+                    seg["error"] = reason
+                    job["status"] = "failed"
+                    job["error"] = f"Segment {seg_idx + 1} rejected by continuity gate: {reason}"
+                    _write_json_atomic(job_path, job)
+                    return
+
                 if seg_idx < len(job["segments"]) - 1:
                     # Sample the exact frame where `_assemble_segments` will trim this segment so N+1 chains cleanly.
                     target_cut_s = float(seg.get("duration_s") or 0.0) or None
@@ -690,8 +880,10 @@ def _run_job_worker(
             job.get("closing_at_s"),
             audio_layers=valid_layers,
             text_layers=text_layers,
+            composited_deliverables=job.get("composited_deliverables") or [],
             burn_overlays=bool(job.get("burn_overlays")),
             duck_audio=bool(job.get("duck_audio", True)),
+            joins=[float(s.get("fade_in") or 0) for s in job["segments"]],
         )
         job["warnings"] = warnings
         job["status"] = "completed"
@@ -752,6 +944,7 @@ def start_final_render_job(
         "warnings": [],
         "model_id": plan["model_id"],
         "model_name": plan["model_name"],
+        "previz_version": plan.get("previz_version"),
         "duration_s": plan["duration_s"],
         "active_motion_end": plan["active_motion_end"],
         "closing_frame": plan.get("closing_frame"),
@@ -759,6 +952,10 @@ def start_final_render_job(
         "chain_frames": bool(plan.get("chain_frames", True)),
         "burn_overlays": bool(plan.get("burn_overlays", False)),
         "duck_audio": bool(plan.get("duck_audio", True)),
+        "strict_continuity": bool(plan.get("strict_continuity", True)),
+        "allow_transition_effects": bool(plan.get("allow_transition_effects", False)),
+        "continuity_state": plan.get("continuity_state"),
+        "composited_deliverables": plan.get("composited_deliverables") or [],
         "has_audio": bool(audio or valid_layers),
         "audio_layer_count": len(valid_layers),
         "estimated_cost_usd": plan.get("estimated_cost_usd"),
@@ -888,8 +1085,10 @@ def reassemble_final_render(
         use_closing_at,
         audio_layers=valid_layers,
         text_layers=list(text_layers or []),
+        composited_deliverables=src_job.get("composited_deliverables") or [],
         burn_overlays=use_overlays,
         duck_audio=use_duck,
+        joins=[float(seg.get("fade_in") or 0) for seg in (src_job.get("segments") or [])],
     )
 
     new_job = {

@@ -571,3 +571,41 @@ class ContextAssembler:
                         "result": (st.result or "")[:200],
                     })
             return result[:15]
+
+    def build_compact_owner_context(self, max_chars: int = 600) -> str:
+        """Return a short personal/project context blurb for the ambient assessor."""
+        parts: list[str] = []
+        try:
+            from distr.core.settings import load_settings_from_db
+
+            settings = load_settings_from_db() or {}
+            active_proj = str(settings.get("active_project_name") or "").strip()
+            if active_proj:
+                parts.append(f"Active project: {active_proj}")
+        except Exception:
+            pass
+        try:
+            mem = self._fetch_memory_snippets()
+            if isinstance(mem, dict):
+                user_bio = str(mem.get("user") or "").strip()
+                long_term = str(mem.get("long_term") or "").strip()
+                if user_bio:
+                    parts.append("Profile: " + " ".join(user_bio.split())[:240])
+                if long_term:
+                    parts.append("Recent focus: " + " ".join(long_term.split())[:260])
+        except Exception:
+            pass
+        try:
+            from distr.core.agent_groups import list_agents
+
+            specialists = [
+                f"{a['name']} ({' '.join(str(a.get('role') or '').split())[:50]})"
+                for a in (list_agents() or [])
+                if isinstance(a, dict) and not a.get("is_orchestrator") and str(a.get("role") or "").strip()
+            ]
+            if specialists:
+                parts.append("Available specialists: " + ", ".join(specialists[:6]))
+        except Exception:
+            pass
+        text = "\n".join(parts).strip()
+        return text[:max_chars] if text else ""

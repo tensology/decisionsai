@@ -377,7 +377,17 @@ def create_app() -> FastAPI:
 
     def _template_context(request: Request, base_path: str) -> dict:
         # Starlette 1.0+: request is passed as first arg to TemplateResponse, not in context
+        from distr.core.i18n import (
+            get_catalog,
+            get_remote_controls_side,
+            resolve_request_language,
+            translate as i18n_translate,
+        )
         from distr.core.workflow.development_control import DEVELOPMENT_TIMER_MENU
+
+        ui_lang = resolve_request_language(request)
+        i18n_catalog = get_catalog(ui_lang)
+        i18n_catalog["remote_controls_side"] = get_remote_controls_side()
 
         return {
             "base_path": base_path,
@@ -388,6 +398,12 @@ def create_app() -> FastAPI:
             # cache-buster on the file's mtime so edits are actually picked up.
             "chat_js_mtime": _static_mtime_token("chat/js/chat.js"),
             "development_timer_menu": DEVELOPMENT_TIMER_MENU,
+            "ui_lang": ui_lang,
+            "ui_dir": i18n_catalog["dir"],
+            "remote_controls_side": i18n_catalog["remote_controls_side"],
+            "supported_languages": i18n_catalog["languages"],
+            "i18n_catalog": i18n_catalog,
+            "t": lambda key, default=None, **kw: i18n_translate(key, lang=ui_lang, default=default, **kw),
         }
 
     @app.post("/api/harness/events")
@@ -421,6 +437,14 @@ def create_app() -> FastAPI:
         logger.info("Settings API routes mounted at /api")
     except Exception as e:
         logger.error("Failed to load Settings routes: %s", e, exc_info=True)
+
+    try:
+        from distr.gui.web.routes.routines import create_routines_router
+
+        app.include_router(create_routines_router(), prefix="/api")
+        logger.info("Desktop Routines API routes mounted at /api/routines")
+    except Exception as e:
+        logger.error("Failed to load Desktop Routines routes: %s", e, exc_info=True)
 
     # --- Page templates ---
     # Root templates dir contains base.html + components/ (shared layout).

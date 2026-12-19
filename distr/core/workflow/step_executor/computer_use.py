@@ -82,8 +82,13 @@ If you need to move, resize, or snap a window:
 If you need to wait for a UI element:
   {{"type":"wait","name":"Save","timeout":10000,"description":"wait for Save"}}
 
-If you need to click something:
+If you need to click, double-click, or right-click something:
   {{"type":"click","description":"what you're clicking","norm_x":0.5,"norm_y":0.3}}
+  {{"type":"double_click","description":"open item","norm_x":0.5,"norm_y":0.3}}
+  {{"type":"right_click","description":"open context menu","norm_x":0.5,"norm_y":0.3}}
+
+If you need to drag (draw on canvas, scrub timeline, move element):
+  {{"type":"drag","from_norm_x":0.2,"from_norm_y":0.5,"to_norm_x":0.6,"to_norm_y":0.5,"description":"drag from A to B"}}
 
 If you need to type text:
   {{"type":"type","text":"the text to type","description":"typing into X"}}
@@ -93,6 +98,13 @@ If you need to press keys:
 
 If you need to scroll:
   {{"type":"scroll","direction":"down","norm_x":0.5,"norm_y":0.5,"description":"scrolling the list"}}
+
+If you want to draw a live transparent annotation on screen (label, box, arrow, checklist) or clear annotations:
+  {{"type":"annotate","kind":"label","text":"Top match","norm_x":0.5,"norm_y":0.2,"color":"cyan","description":"label match"}}
+  {{"type":"clear_annotations","description":"clear screen overlays"}}
+
+If multiple obvious micro-actions can be executed safely in sequence without waiting for a new screenshot (up to 6):
+  {{"type":"batch","description":"click field, type text, press enter","actions":[{{"type":"click","norm_x":0.4,"norm_y":0.2}},{{"type":"type","text":"hello"}},{{"type":"keys","keys":"return"}}]}}
 
 If the goal is fully achieved:
   {{"type":"finished","reason":"brief description of what was accomplished"}}
@@ -122,7 +134,7 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
         if not goal:
             return {"output": "No goal provided for computer_use step.", "passed": False}
 
-        max_iter = min(int(config.get("max_iterations", 8)), 15)
+        max_iter = min(int(config.get("max_iterations", 25)), 50)
         stuck_threshold = int(config.get("stuck_threshold", 3))
         escalate = bool(config.get("escalate_on_ambiguity", True))
         resize_w = int(config.get("screenshot_resize_width", 1280))
@@ -136,6 +148,56 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
         execution_id = f"run:{run_id}" if run_id is not None else f"chat:{chat_id}/turn:{turn_id}"
 
         logger.info("ComputerUse[%s]: starting — goal=%r max_iter=%d", execution_id, goal[:80], max_iter)
+
+        from distr.core.agent.tools.input.computer_use_live import (
+            consume_steering_instructions,
+            mark_computer_use_active,
+        )
+
+        mark_computer_use_active(execution_id, True)
+        try:
+            return self._run_computer_use_inner(
+                step_data=step_data,
+                config=config,
+                run_id=run_id,
+                goal=goal,
+                max_iter=max_iter,
+                stuck_threshold=stuck_threshold,
+                escalate=escalate,
+                resize_w=resize_w,
+                iteration_log=iteration_log,
+                consecutive_stuck=consecutive_stuck,
+                repeated_action_result_count=repeated_action_result_count,
+                previous_action_result_fingerprint=previous_action_result_fingerprint,
+                chat_id=chat_id,
+                turn_id=turn_id,
+                execution_id=execution_id,
+                consume_steering=consume_steering_instructions,
+            )
+        finally:
+            mark_computer_use_active(execution_id, False)
+
+    def _run_computer_use_inner(
+        self,
+        *,
+        step_data: Dict[str, Any],
+        config: dict,
+        run_id: Optional[int],
+        goal: str,
+        max_iter: int,
+        stuck_threshold: int,
+        escalate: bool,
+        resize_w: int,
+        iteration_log: List[Dict[str, Any]],
+        consecutive_stuck: int,
+        repeated_action_result_count: int,
+        previous_action_result_fingerprint: str,
+        chat_id: Any,
+        turn_id: Any,
+        execution_id: str,
+        consume_steering,
+    ) -> Dict[str, Any]:
+        active_goal = goal
 
         # Optional zero-LLM instant desktop command short-circuit (<2 ms) after first cancellation check
         if config.get("enable_instant_commands"):
@@ -163,13 +225,20 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
                     "passed": False,
                 }
 
+            # Drain any live mid-run voice/chat steering instructions.
+            steering_notes = consume_steering()
+            if steering_notes:
+                joined = "; ".join(steering_notes)
+                active_goal = f"{active_goal}\nLive user update: {joined}"
+                iteration_log.append({"i": i + 1, "type": "user_steering", "description": joined, "result": "applied"})
+
             # ── 1. Capture + resize screenshot ──────────────────────────────
             screenshot_b64 = self._cu_capture_screenshot(resize_w)
             if not screenshot_b64:
                 return {"output": "Failed to capture screenshot — is the sidecar running?", "passed": False}
 
             # ── 2. Ask vision model what to do next ─────────────────────────
-            action = self._cu_decide_action(goal, screenshot_b64, iteration_log, i)
+            action = self._cu_decide_action(active_goal, screenshot_b64, iteration_log, i)
 
             action_type = action.get("type", "unknown")
             logger.info("ComputerUse[%s]: iter %d action=%s desc=%r",
@@ -773,13 +842,71 @@ IMPORTANT: norm_x and norm_y are 0.0–1.0 fractions of screen width/height.\
                     return f"Found {result.get('match_count', 0)} element(s) matching {action.get('name')!r}"
                 return f"Element not found: {action.get('name')!r}"
 
-            elif action_type == "click":
+            elif action_type in ("click", "double_click", "right_click"):
+                nx = float(action.get("norm_x", 0.5))
+                ny = float(action.get("norm_y", 0.5))
                 result = call_sidecar_tool("click_at", {
-                    "norm_x": action.get("norm_x", 0.5),
-                    "norm_y": action.get("norm_y", 0.5),
-                    "action": "click",
+                    "norm_x": nx,
+                    "norm_y": ny,
+                    "action": action_type,
                 }, timeout=10)
-                return f"Clicked at ({action.get('norm_x'):.2f}, {action.get('norm_y'):.2f}): {result.get('success', False)}"
+                return f"{action_type} at ({nx:.2f}, {ny:.2f}): {result.get('success', False)}"
+
+            elif action_type == "drag":
+                fx = float(action.get("from_norm_x", action.get("from_x", 0.5)))
+                fy = float(action.get("from_norm_y", action.get("from_y", 0.5)))
+                tx = float(action.get("to_norm_x", action.get("to_x", 0.5)))
+                ty = float(action.get("to_norm_y", action.get("to_y", 0.5)))
+                result = call_sidecar_tool("drag_to", {
+                    "from_norm_x": fx,
+                    "from_norm_y": fy,
+                    "to_norm_x": tx,
+                    "to_norm_y": ty,
+                }, timeout=15)
+                return f"Dragged ({fx:.2f},{fy:.2f}) -> ({tx:.2f},{ty:.2f}): {result.get('success', False)}"
+
+            elif action_type == "annotate":
+                from distr.core.agent.tools.input.computer_use_live import get_annotation_bus
+                try:
+                    from distr.gui.screen_overlay import ensure_screen_overlay
+                    ensure_screen_overlay()
+                except Exception:
+                    pass
+                entry = get_annotation_bus().add_annotation(
+                    kind=str(action.get("kind") or "label"),
+                    text=str(action.get("text") or ""),
+                    norm_x=action.get("norm_x", 0.5),
+                    norm_y=action.get("norm_y", 0.5),
+                    norm_w=action.get("norm_w", 0.15),
+                    norm_h=action.get("norm_h", 0.08),
+                    to_x=action.get("to_norm_x", action.get("to_x")),
+                    to_y=action.get("to_norm_y", action.get("to_y")),
+                    color=str(action.get("color") or "cyan"),
+                    font_size=int(action.get("font_size") or 16),
+                    items=action.get("items"),
+                    annotation_id=action.get("annotation_id"),
+                )
+                return f"Annotated screen ({entry['kind']} id={entry['id']}): {entry['text'][:60]}"
+
+            elif action_type == "clear_annotations":
+                from distr.core.agent.tools.input.computer_use_live import get_annotation_bus
+
+                removed = get_annotation_bus().clear_annotations(action.get("annotation_id"))
+                return f"Cleared {removed} screen annotation(s)."
+
+            elif action_type == "batch":
+                sub_actions = action.get("actions") or []
+                if not isinstance(sub_actions, list) or not sub_actions:
+                    return "Batch failed: no actions provided"
+                outcomes: List[str] = []
+                for sub in sub_actions[:6]:
+                    if not isinstance(sub, dict) or sub.get("type") in ("batch", "finished", "stuck"):
+                        continue
+                    res_str = self._cu_execute_action(sub)
+                    outcomes.append(res_str)
+                    if res_str.startswith(("Execution error:", "Unknown action")):
+                        break
+                return f"Batch ({len(outcomes)}/{min(len(sub_actions), 6)}): " + " | ".join(outcomes)
 
             elif action_type == "type":
                 result = call_sidecar_tool("type_clipboard", {

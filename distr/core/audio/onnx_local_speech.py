@@ -38,7 +38,14 @@ CHUNK = 1 << 20
 
 
 class LocalSpeechError(RuntimeError):
-    """User-facing error when a local ONNX speech model cannot run or download."""
+    """User-facing error when a local ONNX speech model cannot run or download.
+
+    ``detail`` holds the full reason for logs when ``message`` is a short UI line.
+    """
+
+    def __init__(self, message: str, detail: str | None = None):
+        super().__init__(message)
+        self.detail = detail or message
 
 
 @dataclass(frozen=True)
@@ -334,6 +341,15 @@ def problem(spec: str, root: Path | None = None) -> str | None:
             f"Speech model {canonical} is not downloaded yet. "
             "Download it in Speech engine settings or first-run setup."
         )
+    return None
+
+
+def downloaded(exclude: str = "", root: Path | None = None) -> str | None:
+    """Return another installed, runnable local speech model spec as a fallback."""
+    excluded = normalize_onnx_spec(exclude) if exclude else ""
+    for spec in MODELS:
+        if spec != excluded and problem(spec, root=root) is None:
+            return spec
     return None
 
 

@@ -875,8 +875,86 @@ def _spoken_status_notice(text: str) -> str:
     return ""
 
 
-def voice_friendly_text(text: str) -> str:
-    """Shape text for spoken delivery — short, human, no chat-only instructions."""
+_SPOKEN_TICKET_KEY_RE = re.compile(
+    r"(?:\(\s*)?(?:\b(?:ticket|issue|card|task|bug|story|pr|mr)\s+)?"
+    r"(?:\b[A-Z]{2,8}-\d+\b|#\d{2,6}\b)(?:\s*\))?:?",
+    re.IGNORECASE,
+)
+_SPOKEN_ID_REF_RE = re.compile(
+    r"(?:\(\s*)?\b(?:ticket|thread|run|session|step|job|chat|board|project|id|commit|hash)\s*"
+    r"(?:#|id\s*[:=]?|:)\s*[a-z0-9_-]{2,40}\b(?:\s*\))?",
+    re.IGNORECASE,
+)
+_SPOKEN_FILE_PATH_RE = re.compile(
+    r"(?:`[^`]+`|(?:~|/|(?:\b[a-zA-Z0-9_-]+/){2,})[a-zA-Z0-9_./-]+\.[a-zA-Z0-9]{1,8})"
+)
+_SPOKEN_EMPTY_PARENS_RE = re.compile(r"\(\s*[,;:/-]*\s*\)")
+_MAX_SPOKEN_SENTENCES = 4
+_MAX_SPOKEN_CHARS = 420
+_PROACTIVE_CONCISE_KINDS = frozenset({
+    "execution_terminal",
+    "workflow_terminal",
+    "idle_nudge",
+    "status_update",
+    "workflow_status",
+})
+
+
+def _humanize_spoken_body(text: str, *, concise: bool = False) -> str:
+    """Strip ticket IDs, hashes, and paths for natural TTS.
+
+    Only applies the sentence/character cap when ``concise=True`` (for proactive
+    background status/initiative notices). Direct conversational replies are
+    never truncated.
+    """
+    clean = str(text or "").strip()
+    if not clean:
+        return ""
+    stripped = _SPOKEN_ID_REF_RE.sub("", clean)
+    stripped = _SPOKEN_TICKET_KEY_RE.sub("", stripped)
+    stripped = _SPOKEN_FILE_PATH_RE.sub("", stripped)
+    stripped = _SPOKEN_EMPTY_PARENS_RE.sub("", stripped)
+    if stripped != clean:
+        clean = stripped
+        # Clean up punctuation artifacts left by stripped references.
+        clean = re.sub(r"\s+([.,!?;:])", r"\1", clean)
+        clean = re.sub(r"(?:^|\s)[:;,-]+\s+", " ", clean)
+        clean = re.sub(r"\s{2,}", " ", clean).strip(" ,;:-")
+    else:
+        clean = re.sub(r"\s{2,}", " ", clean).strip()
+    if not clean:
+        return ""
+
+    if not concise:
+        if not clean.endswith((".", "!", "?")):
+            clean += "."
+        return clean
+
+    # Keep proactive background notices crisp and explanatory (up to 4 complete sentences / ~420 chars).
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", clean) if s.strip()]
+    kept: list[str] = []
+    total_len = 0
+    for sentence in sentences:
+        if len(kept) >= _MAX_SPOKEN_SENTENCES:
+            break
+        projected = total_len + len(sentence) + (1 if kept else 0)
+        if kept and projected > _MAX_SPOKEN_CHARS:
+            break
+        kept.append(sentence)
+        total_len = projected
+
+    result = " ".join(kept).strip()
+    if result and not result.endswith((".", "!", "?")):
+        result += "."
+    return result
+
+
+def voice_friendly_text(text: str, *, concise: bool = False) -> str:
+    """Shape text for spoken delivery — natural, human, no chat-only instructions.
+
+    Direct conversational replies keep their full length (``concise=False``).
+    Pass ``concise=True`` only for proactive background status/initiative alerts.
+    """
     clean = sanitize_engagement_text(text)
     if not clean:
         return ""
@@ -884,7 +962,7 @@ def voice_friendly_text(text: str) -> str:
 
     notice = _spoken_execution_notice(clean) or _spoken_status_notice(clean)
     if notice:
-        return spoken_progress(notice)
+        return spoken_progress(_humanize_spoken_body(notice, concise=concise))
     clean = re.sub(
         r"\s*reply continue, retry, skip, or add instructions\.?",
         "",
@@ -920,9 +998,7 @@ def voice_friendly_text(text: str) -> str:
         updated = re.sub(pattern, repl, clean, flags=re.IGNORECASE).strip()
         if updated != clean:
             clean = updated
-    clean = re.sub(r"\s{2,}", " ", clean).strip(" .")
-    if clean and not clean.endswith((".", "!", "?")):
-        clean += "."
+    clean = _humanize_spoken_body(clean, concise=concise)
     return spoken_progress(clean)
 
 
@@ -1039,8 +1115,13 @@ class HumanEngagementService:
         body = sanitize_engagement_text(intent.body, preserve_links=preserve_links)
         from distr.core.agent.services.llm.text_utils import clean_text_for_tts
 
+        concise_voice = (
+            intent.source == "initiative"
+            or intent.kind in _PROACTIVE_CONCISE_KINDS
+        )
         voice_body = voice_friendly_text(
-            clean_text_for_tts(intent.voice_body or intent.body, spoken_prose=True)
+            clean_text_for_tts(intent.voice_body or intent.body, spoken_prose=True),
+            concise=concise_voice,
         )
         had_attachment_request = bool(intent.attachments)
         usable_attachments = [a for a in intent.attachments if a.usable()]

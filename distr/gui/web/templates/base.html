@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ ui_lang or 'en' }}" dir="{{ ui_dir or 'ltr' }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -65,23 +65,23 @@
                     <div class="primary-nav flex flex-wrap items-center gap-1">
                         <a href="/agents/" aria-label="Agents" class="nav-tab px-3 py-2 rounded-md text-sm font-medium text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors flex items-center gap-1.5">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 21l1.395-4.116C3.507 15.23 3 13.66 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
-                            <span class="nav-tab-label">Agents</span>
+                            <span class="nav-tab-label" data-i18n="nav.agents">{{ t('nav.agents', 'Agents') if t is defined else 'Agents' }}</span>
                         </a>
-                        <a href="/actions/" aria-label="Actions" class="nav-tab px-3 py-2 rounded-md text-sm font-medium text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors flex items-center gap-1.5">
+                        <a href="/actions/" aria-label="Actions" data-i18n-aria-label="nav.actions" class="nav-tab px-3 py-2 rounded-md text-sm font-medium text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors flex items-center gap-1.5">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-                            <span class="nav-tab-label">Actions</span>
+                            <span class="nav-tab-label" data-i18n="nav.actions">{{ t('nav.actions', 'Actions') if t is defined else 'Actions' }}</span>
                         </a>
-                        <a href="/snippets/" aria-label="Snippets" class="nav-tab px-3 py-2 rounded-md text-sm font-medium text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors flex items-center gap-1.5">
+                        <a href="/snippets/" aria-label="Snippets" data-i18n-aria-label="nav.snippets" class="nav-tab px-3 py-2 rounded-md text-sm font-medium text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors flex items-center gap-1.5">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h8M8 11h8M8 15h5M6 3h12a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2z"/></svg>
-                            <span class="nav-tab-label">Snippets</span>
+                            <span class="nav-tab-label" data-i18n="nav.snippets">{{ t('nav.snippets', 'Snippets') if t is defined else 'Snippets' }}</span>
                         </a>
-                        <a href="/development/" aria-label="Development" class="nav-tab px-3 py-2 rounded-md text-sm font-medium text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors flex items-center gap-1.5">
+                        <a href="/development/" aria-label="Development" data-i18n-aria-label="nav.development" class="nav-tab px-3 py-2 rounded-md text-sm font-medium text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors flex items-center gap-1.5">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                            <span class="nav-tab-label">Development</span>
+                            <span class="nav-tab-label" data-i18n="nav.development">{{ t('nav.development', 'Development') if t is defined else 'Development' }}</span>
                         </a>
-                        <a href="/development/calendar/" aria-label="Calendar" class="nav-tab px-3 py-2 rounded-md text-sm font-medium text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors flex items-center gap-1.5">
+                        <a href="/development/calendar/" aria-label="Calendar" data-i18n-aria-label="nav.calendar" class="nav-tab px-3 py-2 rounded-md text-sm font-medium text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors flex items-center gap-1.5">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-                            <span class="nav-tab-label">Calendar</span>
+                            <span class="nav-tab-label" data-i18n="nav.calendar">{{ t('nav.calendar', 'Calendar') if t is defined else 'Calendar' }}</span>
                         </a>
                     </div>
                 </div>
@@ -177,6 +177,8 @@
       }
     })();
     </script>
+    <script>window.__DECISIONS_I18N__ = {{ (i18n_catalog if i18n_catalog is defined else {}) | tojson }};</script>
+    <script src="/static/shared/js/i18n.js?v={{ static_v('shared/js/i18n.js') }}"></script>
     <script src="/static/shared/js/decisions_ui.js?v={{ static_v('shared/js/decisions_ui.js') }}"></script>
     <script src="/static/shared/js/events_stream.js"></script>
     <script src="/static/shared/js/laya_thread_live.js?v=20261022-layalive"></script>

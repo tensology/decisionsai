@@ -154,6 +154,19 @@ See `examples/` for four complete sample outputs:
 - `tiktok-reel-30s-coffee.md` — Coffee shop opening TikTok
 - (more examples to be added)
 
+## Continuity-Critical Scenes (Blender Blockout + Reference Sheets)
+
+When consecutive beats share the same character, environment, or continuous VFX/motion (such as brand intros, commercials, or narrative scenes up to 15s-30s):
+
+1. **Do NOT split into independent 5s clips.** Independent generations reset lighting, camera height, character face/fur, and VFX physics, causing vanishing effects and duplicated expressions.
+2. **Build one continuous 3D Blender blockout (`@vid1`)** at an exact whole-second duration using color-coded proxy shapes and one animated camera. Iterate on camera feel, lens focal length, and beat timing in Blender at `$0` before generating any video.
+3. **Create multi-view reference sheets (`@character`, `@prop`, `@stage`)** instead of isolated single-frame scene stills, and get director sign-off on `@vid1` + reference sheets before spending credits.
+4. **Use a single video-conditioned pass (Seedance 2.5 Draft 480p -> Final 1080p)** with a hyper-explicit master prompt containing:
+   - A **CRITICAL Blockout Contract** (follow `@vid1` exactly for camera, framing, subject path/facing, and timing; never copy primitive shapes, stripes, or grey geometry).
+   - A **Color-to-Asset Proxy Legend** mapping every proxy in `@vid1` to its `@reference` asset.
+   - An **Expression & VFX Continuity State Table** ensuring every reaction happens once on its exact cue and every active effect carries cleanly across beats.
+5. **Add logos and UI overlays in post** (HyperFrames / Cutroom) rather than letting the video model warp text.
+
 ## References
 
 - `references/shot-types.md` — Cinematography vocabulary (ECU, CU, MS, WS, OTS, POV, angles)

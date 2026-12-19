@@ -481,6 +481,12 @@ class OpenAIWhisperSTTService(BaseSTTService):
                         "model": self.model,
                         "file": ("audio.wav", wav_buffer.read(), "audio/wav"),
                     }
+                    try:
+                        from distr.core.i18n import get_stt_language_code
+
+                        create_kwargs["language"] = get_stt_language_code()
+                    except Exception:
+                        pass
                     prompt = getattr(self, "_transcription_prompt", None)
                     if prompt:
                         create_kwargs["prompt"] = prompt

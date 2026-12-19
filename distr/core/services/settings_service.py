@@ -315,6 +315,71 @@ def save_general_settings(data) -> None:
     except Exception as e:
         logger.warning("Failed to update autostart setting: %s", e)
 
+    if (
+        previous_settings.get("ui_language") != settings.get("ui_language")
+        or previous_settings.get("remote_controls_side") != settings.get("remote_controls_side")
+    ):
+        _broadcast_ui_preferences(
+            ui_language=settings.get("ui_language", "en"),
+            remote_controls_side=settings.get("remote_controls_side", "right"),
+        )
+
+
+def _broadcast_ui_preferences(*, ui_language: str, remote_controls_side: str) -> None:
+    """Broadcast UI language and remote controls side to local WS and paired remote app."""
+    try:
+        from distr.core.i18n import get_ui_direction, normalize_language, normalize_remote_controls_side
+        from distr.core.integrations.telegram import remote_chat_events
+
+        lang = normalize_language(ui_language)
+        side = normalize_remote_controls_side(remote_controls_side)
+        payload = {
+            "type": "settings_updated",
+            "ui_language": lang,
+            "ui_direction": get_ui_direction(lang),
+            "remote_controls_side": side,
+        }
+        remote_chat_events.forward_topic_event("settings", payload)
+        try:
+            import asyncio
+            from distr.gui.web.routes.chat.ws_hub import broadcast_topic_event
+
+            loop = asyncio.get_running_loop()
+            loop.create_task(broadcast_topic_event("settings", payload))
+        except RuntimeError:
+            pass
+    except Exception as exc:
+        logger.debug("UI preferences broadcast skipped: %s", exc)
+
+
+def update_ui_preferences(
+    *,
+    ui_language: Optional[str] = None,
+    remote_controls_side: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Persist UI language and/or remote controls side and broadcast in real time."""
+    from distr.core.i18n import (
+        get_ui_direction,
+        normalize_language,
+        normalize_remote_controls_side,
+    )
+
+    settings = load_settings_from_db()
+    if ui_language is not None:
+        settings["ui_language"] = normalize_language(ui_language)
+    if remote_controls_side is not None:
+        settings["remote_controls_side"] = normalize_remote_controls_side(remote_controls_side)
+    save_settings_to_db(settings)
+
+    lang = normalize_language(settings.get("ui_language"))
+    side = normalize_remote_controls_side(settings.get("remote_controls_side"))
+    _broadcast_ui_preferences(ui_language=lang, remote_controls_side=side)
+    return {
+        "ui_language": lang,
+        "ui_direction": get_ui_direction(lang),
+        "remote_controls_side": side,
+    }
+
 
 def save_shortcut_settings(data) -> Dict[str, Any]:
     """Persist shortcut-related settings with validation."""

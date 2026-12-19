@@ -21,7 +21,7 @@ def test_chat_computer_use_tool_calls_autonomous_loop(monkeypatch):
         {"goal": "Open Settings, select Audio, and verify the device"}
     )
     assert result == "Goal complete"
-    assert seen["max_iterations"] == 15
+    assert seen["max_iterations"] == 25
     assert seen["_chat_id"] == 42
 
 

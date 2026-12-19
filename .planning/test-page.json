@@ -1,0 +1,87 @@
+{
+  "captured_at": "2026-12-11T09:24:02.615828+00:00",
+  "controls": {
+    "buttons": [],
+    "fields": [],
+    "forms": [],
+    "framework": "",
+    "links": [],
+    "nav": {
+      "content_type": "text/html",
+      "final": "/board/test",
+      "gate": "",
+      "redirected": false,
+      "redirects": [],
+      "requested": "/board/test",
+      "status": 200
+    },
+    "refresh": "",
+    "title": "Board Test"
+  },
+  "cues": {
+    "headings": [
+      "Board Server Test"
+    ],
+    "observed": true
+  },
+  "layout": {
+    "captured_at": "2026-12-11T09:24:02.615828+00:00",
+    "ph": 900,
+    "phone": true,
+    "vw": 1440
+  },
+  "layouts": {
+    "150": [
+      "screen \"Page\" device=desktop route=\"/board/test\" layout=v2 vw=1440 ph=900 bg=white note=\"No layout to show: this address returned a bare error or data reply instead of a page.\"",
+      "  box h=320 w=60% mar=\"48 auto 0 auto\" fill=light line=trbl radius=8 approx=true"
+    ],
+    "20": [
+      "screen \"Page\" device=desktop route=\"/board/test\" layout=v2 vw=1440 ph=900 bg=white note=\"No layout to show: this address returned a bare error or data reply instead of a page.\"",
+      "  box h=320 w=60% mar=\"48 auto 0 auto\" fill=light line=trbl radius=8 approx=true"
+    ],
+    "300": [
+      "screen \"Page\" device=desktop route=\"/board/test\" layout=v2 vw=1440 ph=900 bg=white note=\"No layout to show: this address returned a bare error or data reply instead of a page.\"",
+      "  box h=320 w=60% mar=\"48 auto 0 auto\" fill=light line=trbl radius=8 approx=true"
+    ],
+    "40": [
+      "screen \"Page\" device=desktop route=\"/board/test\" layout=v2 vw=1440 ph=900 bg=white note=\"No layout to show: this address returned a bare error or data reply instead of a page.\"",
+      "  box h=320 w=60% mar=\"48 auto 0 auto\" fill=light line=trbl radius=8 approx=true"
+    ],
+    "80": [
+      "screen \"Page\" device=desktop route=\"/board/test\" layout=v2 vw=1440 ph=900 bg=white note=\"No layout to show: this address returned a bare error or data reply instead of a page.\"",
+      "  box h=320 w=60% mar=\"48 auto 0 auto\" fill=light line=trbl radius=8 approx=true"
+    ]
+  },
+  "screen_id": "test-page",
+  "style": {
+    "button": {},
+    "field": {},
+    "font": "sans-serif",
+    "gap": 0,
+    "headings": {
+      "h1": {
+        "color": "#3b82f6",
+        "family": "sans-serif",
+        "line": 38,
+        "size": 32,
+        "weight": 700
+      }
+    },
+    "label": "",
+    "link": {},
+    "page_bg": "#1a1f3a",
+    "paragraph": {
+      "color": "#ffffff",
+      "family": "sans-serif",
+      "line": 19,
+      "size": 16,
+      "weight": 400
+    },
+    "radius": 0,
+    "size": 16,
+    "surfaces": [],
+    "text": "#ffffff"
+  },
+  "url": "http://127.0.0.1:8765/board/test",
+  "wire_hash": ""
+}

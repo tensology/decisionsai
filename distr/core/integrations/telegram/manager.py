@@ -1516,6 +1516,14 @@ class TelegramWebSocketManager(
                         self.chat_id = new_chat_id
                         self._chat_id_confirmed = True
                         self._update_stored_connection_data(chat_id=self.chat_id)
+                remote_nonce = str(data.get("remote_channel_nonce") or "").strip()
+                if remote_nonce:
+                    from distr.core.integrations.telegram.utils import set_remote_channel_nonce
+
+                    if self.chat_id:
+                        set_remote_channel_nonce(self.chat_id, remote_nonce)
+                    if getattr(self, "telegram_user_id", None):
+                        set_remote_channel_nonce(self.telegram_user_id, remote_nonce)
             elif msg_type == "chat_id_update":
                 chat_id = data.get("chat_id")
                 if chat_id:

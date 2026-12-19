@@ -1728,32 +1728,228 @@ class GoogleWorkspaceConnector:
         max_results: int = 10,
         single_events: bool = True,
         query: Optional[str] = None,
+        summary_contains: Optional[str] = None,
+        summary_prefix: Optional[str] = None,
     ) -> Optional[List[Dict[str, Any]]]:
-        """Get calendar events"""
+        """Get calendar events with automatic pagination and optional summary filters."""
         if not self._ensure_valid_token():
             return None
-        
+
+        target_limit = max(1, min(int(max_results or 10), 2500))
+        contains_needle = str(summary_contains or "").strip().lower()
+        prefix_needle = str(summary_prefix or "").strip().lower()
+        has_client_filter = bool(contains_needle or prefix_needle)
+
         url = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
-        params: Dict[str, Any] = {
-            'maxResults': max_results,
+        base_params: Dict[str, Any] = {
             'singleEvents': bool(single_events),
         }
         if single_events:
-            params['orderBy'] = 'startTime'
-        
+            base_params['orderBy'] = 'startTime'
+
         if time_min:
-            params['timeMin'] = _calendar_query_time(time_min)
+            base_params['timeMin'] = _calendar_query_time(time_min)
         if time_max:
-            params['timeMax'] = _calendar_query_time(time_max)
+            base_params['timeMax'] = _calendar_query_time(time_max)
         if query and str(query).strip():
-            params['q'] = str(query).strip()
-        
-        result = self._make_request('GET', url, params=params)
-        
-        if result is None:
-            return None  # API error (e.g., not enabled)
-        
-        return result.get('items', [])
+            base_params['q'] = str(query).strip()
+
+        collected: List[Dict[str, Any]] = []
+        page_token: Optional[str] = None
+        max_pages = 20
+
+        for page_num in range(max_pages):
+            remaining = target_limit - len(collected)
+            if remaining <= 0:
+                break
+            page_params = dict(base_params)
+            page_params['maxResults'] = 250 if has_client_filter else min(250, remaining)
+            if page_token:
+                page_params['pageToken'] = page_token
+
+            result = self._make_request('GET', url, params=page_params)
+            if result is None:
+                if page_num == 0:
+                    return None  # API error (e.g., not enabled)
+                break
+
+            items = result.get('items', []) or []
+            for ev in items:
+                if has_client_filter:
+                    summary_low = str(ev.get('summary') or '').strip().lower()
+                    if prefix_needle and not summary_low.startswith(prefix_needle):
+                        continue
+                    if contains_needle and contains_needle not in summary_low:
+                        continue
+                collected.append(ev)
+                if len(collected) >= target_limit:
+                    break
+
+            page_token = result.get('nextPageToken')
+            if not page_token or len(collected) >= target_limit:
+                break
+
+        return collected
+
+    def delete_calendar_events_matching(
+        self,
+        *,
+        query: Optional[str] = None,
+        summary_contains: Optional[str] = None,
+        summary_prefix: Optional[str] = None,
+        time_min: Optional[datetime] = None,
+        time_max: Optional[datetime] = None,
+        single_events: bool = True,
+        delete_series: bool = False,
+        dry_run: bool = False,
+        max_events: int = 500,
+    ) -> Dict[str, Any]:
+        """Find and delete primary-calendar events matching an explicit filter.
+
+        Requires at least one non-empty filter (``query``, ``summary_contains``,
+        or ``summary_prefix``) so an unfiltered wipe is never possible.
+        """
+        q_clean = str(query or "").strip()
+        contains_clean = str(summary_contains or "").strip()
+        prefix_clean = str(summary_prefix or "").strip()
+
+        meaningful_filters = [
+            f for f in (q_clean, contains_clean, prefix_clean)
+            if len(f) >= 2 and f.lower() not in ("*", "all", "everything")
+        ]
+        if not meaningful_filters:
+            raise ValueError(
+                "At least one specific filter (query, summary_contains, or summary_prefix "
+                "with at least 2 characters) is required for delete_calendar_events_matching."
+            )
+
+        cap = max(1, min(int(max_events or 500), 1000))
+        api_query = q_clean or prefix_clean or contains_clean
+
+        matched = self.get_calendar_events(
+            time_min=time_min,
+            time_max=time_max,
+            max_results=cap + 1,
+            single_events=single_events,
+            query=api_query,
+            summary_contains=contains_clean or None,
+            summary_prefix=prefix_clean or None,
+        )
+        if matched is None:
+            raise RuntimeError(
+                str(getattr(self, "last_error", "") or "").strip()
+                or "Could not retrieve calendar events."
+            )
+
+        has_more = len(matched) > cap
+        matched = matched[:cap]
+
+        def _event_start(ev: Dict[str, Any]) -> str:
+            start_obj = ev.get("start") or {}
+            return str(start_obj.get("dateTime") or start_obj.get("date") or "")
+
+        starts = [s for s in (_event_start(ev) for ev in matched) if s]
+        first_start = min(starts) if starts else ""
+        last_start = max(starts) if starts else ""
+        samples = [
+            {
+                "id": str(ev.get("id") or ""),
+                "summary": str(ev.get("summary") or "No Title"),
+                "start": _event_start(ev),
+            }
+            for ev in matched[:10]
+        ]
+
+        # Resolve target IDs; deduplicate master IDs when delete_series=True.
+        target_ids: List[str] = []
+        seen_ids: set[str] = set()
+        for ev in matched:
+            raw_id = str(ev.get("id") or "").strip()
+            if not raw_id:
+                continue
+            target_id = raw_id
+            if delete_series:
+                rec_id = str(ev.get("recurringEventId") or "").strip()
+                if rec_id:
+                    target_id = rec_id
+                else:
+                    m = re.match(r"^(.+?)_\d{8}(?:T\d{6}Z)?$", raw_id)
+                    if m:
+                        target_id = m.group(1)
+            if target_id not in seen_ids:
+                seen_ids.add(target_id)
+                target_ids.append(target_id)
+
+        if dry_run or not target_ids:
+            return {
+                "dry_run": bool(dry_run),
+                "matched": len(matched),
+                "target_count": len(target_ids),
+                "deleted": 0,
+                "failed": 0,
+                "has_more": has_more,
+                "first_start": first_start,
+                "last_start": last_start,
+                "samples": samples,
+                "errors": [],
+            }
+
+        deleted_count = 0
+        failed_count = 0
+        errors: List[str] = []
+
+        import time
+
+        def _delete_with_backoff(tid: str) -> tuple[bool, str]:
+            max_attempts = 4
+            for attempt in range(max_attempts):
+                ok = (
+                    self.delete_calendar_event(tid, delete_series=True)
+                    if delete_series
+                    else self.delete_calendar_event(tid)
+                )
+                if ok:
+                    return True, ""
+                err = str(getattr(self, "last_error", "") or "").strip() or "delete failed"
+                err_low = err.lower()
+                if "410" in err_low or "resource has been deleted" in err_low or "404" in err_low:
+                    return True, ""
+                is_rate_limited = (
+                    "429" in err_low
+                    or "ratelimitexceeded" in err_low
+                    or "rate limit" in err_low
+                    or ("403" in err_low and "forbidden" in err_low)
+                )
+                if is_rate_limited and attempt + 1 < max_attempts:
+                    time.sleep(min(8.0, 1.0 * (2 ** attempt)))
+                    continue
+                return False, err
+            return False, "delete failed"
+
+        pace_seconds = 0.12 if len(target_ids) > 10 else 0.0
+        for idx, tid in enumerate(target_ids):
+            if pace_seconds and idx > 0:
+                time.sleep(pace_seconds)
+            ok, err = _delete_with_backoff(tid)
+            if ok:
+                deleted_count += 1
+            else:
+                failed_count += 1
+                if len(errors) < 10:
+                    errors.append(f"{tid}: {err}")
+
+        return {
+            "dry_run": False,
+            "matched": len(matched),
+            "target_count": len(target_ids),
+            "deleted": deleted_count,
+            "failed": failed_count,
+            "has_more": has_more,
+            "first_start": first_start,
+            "last_start": last_start,
+            "samples": samples,
+            "errors": errors,
+        }
     
     def get_schedule_tomorrow(self) -> Optional[List[Dict[str, Any]]]:
         """Get schedule for tomorrow"""

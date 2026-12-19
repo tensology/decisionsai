@@ -27,7 +27,7 @@ CHAT_EVENTS = frozenset({
     "message_added",
     "transcription_progress",
 })
-APP_TOPICS = frozenset({"time_entries", "approvals", "source_replies"})
+APP_TOPICS = frozenset({"time_entries", "approvals", "source_replies", "settings"})
 REMOTE_ACTIVE_WINDOW_SECONDS = 60.0
 TOKEN_FLUSH_SECONDS = 0.3
 MAX_CONTENT_CHARS = 4000
@@ -118,9 +118,11 @@ def forward_chat_event(payload: Dict[str, Any]) -> None:
 
 
 def forward_topic_event(topic: str, payload: Dict[str, Any]) -> None:
-    """Relay a topic event (e.g. ``time_entries``) so phone Reports can refresh live."""
+    """Relay a topic event (e.g. ``time_entries`` or ``settings``) so phone updates live."""
     try:
-        if topic not in APP_TOPICS or not _remote_recently_active():
+        if topic not in APP_TOPICS:
+            return
+        if topic != "settings" and not _remote_recently_active():
             return
         data = {k: v for k, v in (payload or {}).items() if isinstance(v, (str, int, float, bool)) or v is None}
         data["topic"] = topic

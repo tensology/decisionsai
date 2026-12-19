@@ -68,6 +68,27 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "min_images": 0, "max_images": 2, "setting_key": "kie_key", "duration_s": 8,
         "notes": "Text to video, or first frame / first + last frame from wired images.", "source": "https://kie.ai/veo-3-1",
     },
+    {
+        "id": "kie:wan/2-7-videoedit:720p", "provider": "kie", "kind": "video", "model": "wan/2-7-videoedit",
+        "name": "Kie.ai · Wan 2.7 VideoEdit (10 s, 720p, frame-locked pre-vis restyle)", "cost_usd": 0.80,
+        "cost_label": "$0.80 / 10 s frame-locked video edit (720p)", "resolution": "720p", "accepts_video": True,
+        "min_images": 0, "max_images": 1, "setting_key": "kie_key", "duration_s": 10,
+        "notes": "True frame-locked video editing conditioned on the board's Blender pre-vis + optional canonical character reference image.", "source": "https://kie.ai/wan-2-7",
+    },
+    {
+        "id": "kie:wan/2-7-videoedit:1080p", "provider": "kie", "kind": "video", "model": "wan/2-7-videoedit",
+        "name": "Kie.ai · Wan 2.7 VideoEdit (10 s, 1080p, frame-locked pre-vis restyle)", "cost_usd": 1.20,
+        "cost_label": "$1.20 / 10 s frame-locked video edit (1080p)", "resolution": "1080p", "accepts_video": True,
+        "min_images": 0, "max_images": 1, "setting_key": "kie_key", "duration_s": 10,
+        "notes": "True frame-locked 1080p video editing conditioned on the board's Blender pre-vis + optional canonical character reference image.", "source": "https://kie.ai/wan-2-7",
+    },
+    {
+        "id": "kie:kling-4.0/flash-reference-to-video:720p", "provider": "kie", "kind": "video", "model": "kling-4.0/flash-reference-to-video",
+        "name": "Kie.ai · Kling 4.0 Flash Reference-to-Video (10 s, 720p, pre-vis + up to 10 storyboard refs)", "cost_usd": 0.565,
+        "cost_label": "$0.565 / 10 s multi-ref video (720p)", "resolution": "720p", "accepts_video": True,
+        "min_images": 0, "max_images": 10, "setting_key": "kie_key", "duration_s": 10,
+        "notes": "Single-take 3-20 s video conditioned on @video_1 (pre-vis) plus up to 10 @image_1..@image_10 storyboard keyframes.", "source": "https://kie.ai/kling-4-0",
+    },
     # ---- Pixazo video ----
     {
         "id": "pixazo:seedance-2-5-flash/text-to-video", "provider": "pixazo", "kind": "video", "model": "seedance-2-5-flash",
@@ -199,8 +220,12 @@ def _data_uri(path: Path) -> str:
 
 
 def _kie_upload(api_key: str, path: Path) -> str:
+    mime = mimetypes.guess_type(path.name)[0] or "image/png"
+    prefix = "videos" if mime.startswith("video/") else "images"
+    timeout = 180 if mime.startswith("video/") else 60
     data = _kie_check(_http_json("POST", "https://kieai.redpandaai.co/api/file-base64-upload", _kie_headers(api_key),
-                                 {"base64Data": _data_uri(path), "uploadPath": f"images/decisions-genboard/{uuid4().hex}", "fileName": path.name}), "file upload")
+                                 {"base64Data": _data_uri(path), "uploadPath": f"{prefix}/decisions-genboard/{uuid4().hex}", "fileName": path.name},
+                                 timeout=timeout), "file upload")
     url = data.get("downloadUrl") or data.get("fileUrl")
     if not url:
         raise RuntimeError("Kie.ai file upload returned no URL.")
@@ -239,11 +264,41 @@ def _kie_wait(api_key: str, task_id: str, timeout_s: float = 900, poll_s: float 
     raise TimeoutError("Kie.ai video timed out.")
 
 
-def _kie_submit_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str) -> str:
+def _kie_submit_video(spec: dict[str, Any], prompt: str, images: list[Path], api_key: str, *, videos: list[Path] | None = None) -> str:
     urls = [_kie_upload(api_key, p) for p in images]
-    if spec["model"] == "veo-3-1":
-        inp: dict[str, Any] = {"prompt": prompt, "model": spec["tier"], "aspect_ratio": "16:9", "resolution": "720p",
-                               "generation_type": "FIRST_AND_LAST_FRAMES_2_VIDEO" if urls else "TEXT_2_VIDEO"}
+    if spec["model"] == "wan/2-7-videoedit":
+        video_urls = [_kie_upload(api_key, p) for p in (videos or [])]
+        if not video_urls:
+            raise ValueError(f"{spec['name']} requires a pre-vis video reference.")
+        inp: dict[str, Any] = {
+            "prompt": prompt[:1500],
+            "video_url": video_urls[0],
+            "resolution": str(spec.get("resolution") or "1080p"),
+            "aspect_ratio": "16:9",
+            "duration": 0,
+            "audio_setting": "origin",
+            "prompt_extend": False,
+            "watermark": False,
+            "nsfw_checker": False,
+        }
+        if urls:
+            inp["reference_image"] = urls[0]
+    elif spec["model"] == "kling-4.0/flash-reference-to-video":
+        video_urls = [_kie_upload(api_key, p) for p in (videos or [])]
+        inp = {
+            "prompt": prompt[:8000],
+            "duration": int(spec.get("duration_s") or 10),
+            "resolution": str(spec.get("resolution") or "720p"),
+            "aspect_ratio": "16:9",
+            "keep_original_sound": False,
+        }
+        if urls:
+            inp["image_urls"] = urls[:10]
+        if video_urls:
+            inp["video_urls"] = video_urls[:5]
+    elif spec["model"] == "veo-3-1":
+        inp = {"prompt": prompt, "model": spec["tier"], "aspect_ratio": "16:9", "resolution": "720p",
+               "generation_type": "FIRST_AND_LAST_FRAMES_2_VIDEO" if urls else "TEXT_2_VIDEO"}
         if urls:
             inp["image_urls"] = urls
     elif spec["model"] == "kling-2.6/image-to-video":
@@ -353,6 +408,7 @@ def submit_video_task(
     model_id: str,
     prompt: str,
     image_paths: list[Path],
+    video_paths: list[Path] | None = None,
     settings: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Create a provider video task without blocking on polling, returning provider + task_id."""
@@ -364,7 +420,7 @@ def submit_video_task(
     if not api_key:
         raise ValueError(f"{spec['name']} is not configured in DecisionsAI Settings.")
     if spec["provider"] == "kie":
-        task_id = _kie_submit_video(spec, prompt, image_paths, api_key)
+        task_id = _kie_submit_video(spec, prompt, image_paths, api_key, videos=video_paths)
     else:
         task_id = _pixazo_submit_video(spec, prompt, image_paths, api_key)
     return {"provider": spec["provider"], "task_id": task_id}

@@ -39,7 +39,7 @@ class BlenderPrevizRequest(BaseModel):
     scene_source: str = Field(default="auto", max_length=200)
     feedback: str = Field(default="", max_length=4000)
     parent_version: str | None = Field(default=None, max_length=16)
-    duration_s: float = Field(gt=0, le=120, allow_inf_nan=False)
+    duration_s: float = Field(gt=0, le=600, allow_inf_nan=False)
     shots: list[dict] = Field(min_length=1, max_length=64)
     spec_overrides: list[dict] | None = None
     board_context: str = Field(default="", max_length=12000)
@@ -56,7 +56,7 @@ class BlenderPrevizExportKeyframesRequest(BaseModel):
 
 class FinalRenderPlanRequest(BaseModel):
     model_id: str
-    duration_s: float = Field(gt=0, le=120, allow_inf_nan=False)
+    duration_s: float = Field(gt=0, le=600, allow_inf_nan=False)
     shots: list[dict] = Field(min_length=1, max_length=64)
     closing_frame: str | None = None
     closing_at_s: float | None = Field(default=None, gt=0, allow_inf_nan=False)
@@ -1616,10 +1616,11 @@ def register_routes(router, templates):
         from distr.core.planning.stencil_ops import load_plan_setup
 
         def run():
-            pdir, _ = _final_render_board(workspace_id, board_id)
+            pdir, board = _final_render_board(workspace_id, board_id)
             setup = load_plan_setup(pdir)
             bible = (read_film_bible(pdir) or {}).get("content") or ""
             previz = latest_previz(pdir, board_id)
+            text_layers = _resolve_board_text_layers(board.get("content") or "")
             return plan_render_segments(
                 pdir,
                 board_id=board_id,
@@ -1634,6 +1635,7 @@ def register_routes(router, templates):
                 film_bible_text=bible,
                 setup_notes=str(setup.get("notes") or ""),
                 previz_spec=(previz or {}).get("spec"),
+                text_layers=text_layers,
             )
 
         return await _plan_call(run)
@@ -1651,6 +1653,9 @@ def register_routes(router, templates):
             setup = load_plan_setup(pdir)
             bible = (read_film_bible(pdir) or {}).get("content") or ""
             previz = latest_previz(pdir, board_id)
+            content = board.get("content") or ""
+            audio_layers = _resolve_board_audio_layers(workspace_id, content, pdir)
+            text_layers = _resolve_board_text_layers(content)
             plan = plan_render_segments(
                 pdir,
                 board_id=board_id,
@@ -1665,12 +1670,10 @@ def register_routes(router, templates):
                 film_bible_text=bible,
                 setup_notes=str(setup.get("notes") or ""),
                 previz_spec=(previz or {}).get("spec"),
+                text_layers=text_layers,
             )
             attachment = (setup["assets"].get("audio") or {}).get("asset_id")
             audio, _ = asset_path(workspace_id, attachment) if attachment else (None, None)
-            content = board.get("content") or ""
-            audio_layers = _resolve_board_audio_layers(workspace_id, content, pdir)
-            text_layers = _resolve_board_text_layers(content)
             overrides = {int(k): v for k, v in (payload.prompt_overrides or {}).items() if str(k).isdigit()}
             return start_final_render_job(
                 pdir,

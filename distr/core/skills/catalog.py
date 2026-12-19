@@ -60,6 +60,7 @@ _TICKET_SKILL_HINTS: list[tuple[list[str], list[str]]] = [
     (["marketing", "landing page", "conversion rate", "conversion optimisation", "conversion optimization", "cro", "seo audit"],
      ["decisions-marketing-skills", "product-marketing"]),
     (["youtube", "yt-dlp", "subtitle", "transcript", "video brief"], ["decisions-yt-dlp", "video-editing"]),
+    (["cutroom", "blender", "hyperframe", "explainer video", "3d video", "video style", "video lighting", "storyboard"], ["cutroom-video-styles"]),
     (["gmail", "slack", "notion", "linear", "jira", "composio", "send email", "post to slack"], ["decisions-composio"]),
     (["aesthetic", "design system", "glassmorphism", "bento grid"], ["decisions-design-aesthetics"]),
     (["ship", "merge", "pull request", "pr "], ["finishing-a-development-branch"]),

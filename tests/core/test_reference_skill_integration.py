@@ -15,6 +15,7 @@ NEW_SKILLS = {
     "codebase-design",
     "domain-modeling",
     "architecture-deepening-review",
+    "cutroom-video-styles",
 }
 
 

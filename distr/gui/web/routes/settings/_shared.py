@@ -165,6 +165,8 @@ class GeneralSettings(BaseModel):
     load_on_startup: bool = True
     default_project_editor: str = Field(default="codex", pattern="^(codex|cursor)$")
     owner_display_name: str = Field(default="", max_length=80)
+    ui_language: str = Field(default="en", pattern="^(en|es|fr|ar)$")
+    remote_controls_side: str = Field(default="right", pattern="^(left|right)$")
     seasonal_composer_theme: str = Field(
         default="auto",
         pattern="^(auto|christmas|new_year|valentine|easter|spring|heritage|halloween|off)$",
@@ -435,3 +437,8 @@ class ContextItemCreate(BaseModel):
 class ContextItemUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = None
+
+
+class UiPreferencesUpdate(BaseModel):
+    ui_language: Optional[str] = Field(default=None, pattern="^(en|es|fr|ar)$")
+    remote_controls_side: Optional[str] = Field(default=None, pattern="^(left|right)$")

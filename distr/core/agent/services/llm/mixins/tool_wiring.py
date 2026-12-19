@@ -329,9 +329,13 @@ class ToolWiringMixin:
                         "use the 'google_workspace' tool directly. For repeating events use create_calendar_event or "
                         "update_calendar_event with recurrence (e.g. ['RRULE:FREQ=DAILY']) and native reminders (e.g. 10). "
                         "For several slots in one step use action='create_calendar_events_batch' with params.events. "
-                        "For deleting events use delete_calendar_event (with delete_series=true for a recurring series) "
-                        "or delete_calendar_events_batch with event_ids. Reads: get_calendar_event / get_calendar_events "
-                        "(supports query and single_events=false) / get_schedule_tomorrow / get_schedule_this_week. "
+                        "For deleting events use delete_calendar_event (with delete_series=true for a recurring series), "
+                        "delete_calendar_events_batch with known event_ids, or delete_calendar_events_matching "
+                        "(PREFERRED for removing many matching events like a multi-week protocol — pass summary_prefix, "
+                        "summary_contains, or query plus optional time_min/time_max and dry_run=true to preview without "
+                        "listing hundreds of IDs). Reads: get_calendar_event / get_calendar_events "
+                        "(supports query, summary_prefix, summary_contains, compact, and single_events=false) / "
+                        "get_schedule_tomorrow / get_schedule_this_week. "
                         "Tool is already in your active set."
                     )
                     log_request_tool_event(
@@ -355,9 +359,12 @@ class ToolWiringMixin:
                         "Tool 'google_workspace' is now available for Google Calendar and other Workspace APIs. "
                         "Use create_calendar_event / update_calendar_event with recurrence (e.g. ['RRULE:FREQ=DAILY']) "
                         "and reminders (e.g. 10). For multiple events use create_calendar_events_batch (events=[...]) "
-                        "or delete_calendar_events_batch (event_ids=[...]). For recurring series deletion pass "
-                        "delete_series=true to delete_calendar_event. Reads: get_calendar_event / get_calendar_events "
-                        "(supports query and single_events=false)."
+                        "or delete_calendar_events_batch (event_ids=[...]). For bulk-deleting many matching events "
+                        "(e.g. a multi-week protocol) use delete_calendar_events_matching with summary_prefix, "
+                        "summary_contains, or query (and optional time_min/time_max, dry_run=true) instead of copying "
+                        "hundreds of IDs. For recurring series deletion pass delete_series=true to delete_calendar_event. "
+                        "Reads: get_calendar_event / get_calendar_events (supports query, summary_prefix, "
+                        "summary_contains, compact, and single_events=false)."
                     )
                     log_request_tool_event(
                         query=qnorm,
