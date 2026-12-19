@@ -56,6 +56,12 @@ def test_policy_decision_operate_draft_below_18():
     assert r.policy_decision("operate") == PolicyDecision.DRAFT_AND_ASK
 
 
+def test_policy_decision_own_executes_at_14_and_drafts_at_10():
+    assert RubricScore(3, 3, 3, 3, 2).policy_decision("own") == PolicyDecision.EXECUTE
+    assert RubricScore(2, 2, 2, 2, 2).policy_decision("own") == PolicyDecision.DRAFT_AND_ASK
+    assert RubricScore(2, 2, 2, 2, 1).policy_decision("own") == PolicyDecision.SKIP
+
+
 def test_as_dict_roundtrip_keys():
     r = RubricScore(1, 2, 3, 4, 5)
     assert r.as_dict() == {

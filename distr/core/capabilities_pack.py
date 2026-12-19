@@ -55,6 +55,7 @@ LOCAL_HARNESS_SKILLS: tuple[str, ...] = (
     "decisions-computer-use",
     "decisions-browser-stack",
     "decisions-harness-stack",
+    "cutroom-video-styles",
 )
 
 # Craft + audit stay on the UI pre-chain. The rest are installed and explicit.

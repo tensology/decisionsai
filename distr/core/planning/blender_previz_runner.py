@@ -766,6 +766,25 @@ def _build_ai_3d_scene(spec: dict) -> None:
             _build_entity(ent, ent_col, fps, total_frames)
 
 
+def _pose_close(a, b, tol: float = 0.08) -> bool:
+    try:
+        return len(a) == len(b) and all(abs(float(x) - float(y)) <= tol for x, y in zip(a, b))
+    except (TypeError, ValueError):
+        return False
+
+
+def _linearize_keys(*objects) -> None:
+    """Pass-through beats should not ease to a stop on every key. ponytail: Blender 4 action.fcurves; skip if the API moved."""
+    try:
+        for obj in objects:
+            action = obj.animation_data.action if getattr(obj, "animation_data", None) else None
+            for curve in getattr(action, "fcurves", None) or []:
+                for key in curve.keyframe_points:
+                    key.interpolation = "LINEAR"
+    except Exception:
+        pass
+
+
 def _ensure_previz_camera(spec: dict) -> tuple[bpy.types.Object, bpy.types.Object, int]:
     scene = bpy.context.scene
     col = _ensure_collection("Previz_Rig", clear=True)
@@ -819,7 +838,10 @@ def _ensure_previz_camera(spec: dict) -> tuple[bpy.types.Object, bpy.types.Objec
         cam_data.lens = float(shot["lens_mm"])
         cam_data.keyframe_insert(data_path="lens", frame=start_f)
 
-        if end_f > start_f:
+        nxt = shots[idx + 1] if idx + 1 < len(shots) else None
+        passes_through = bool(nxt) and _pose_close(shot.get("cam_end"), nxt.get("cam_start")) and _pose_close(shot.get("target_end"), nxt.get("target_start"))
+        # A beat the next shot continues does not get an end key. That key was easing the move to a stop.
+        if end_f > start_f and not passes_through:
             cam.location = tuple(shot["cam_end"])
             cam.keyframe_insert(data_path="location", frame=end_f)
             target.location = tuple(shot["target_end"])
@@ -829,6 +851,7 @@ def _ensure_previz_camera(spec: dict) -> tuple[bpy.types.Object, bpy.types.Objec
 
         prev_end_f = end_f
 
+    _linearize_keys(cam, target, cam_data)
     scene.camera = cam
     return cam, target, max(total_frames, prev_end_f)
 

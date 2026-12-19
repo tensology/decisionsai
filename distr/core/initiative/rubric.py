@@ -64,7 +64,13 @@ class RubricScore:
 
         lv = (level or "").strip().lower()
         t = self.total
-        if t >= 18 and lv in ("operate", "own"):
+        if lv == "own":
+            if t >= 14:
+                return PolicyDecision.EXECUTE
+            if t >= 10:
+                return PolicyDecision.DRAFT_AND_ASK
+            return PolicyDecision.SKIP
+        if t >= 18 and lv == "operate":
             return PolicyDecision.EXECUTE
         if t >= 13:
             return PolicyDecision.DRAFT_AND_ASK

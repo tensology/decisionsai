@@ -326,6 +326,11 @@ export function openLayerEditor({
                     </details>
                 ` : ''}
                 ${kind === 'blender_3d' ? `
+                    <label>Content type
+                        <select name="content_type">
+                            ${[['hybrid', 'Hybrid'], ['presentation', 'Presentation / 2D'], ['intro_3d', '3D intro']].map(([v, l]) => `<option value="${v}"${(layer.content_type || 'hybrid') === v ? ' selected' : ''}>${l}</option>`).join('')}
+                        </select>
+                    </label>
                     <div class="plan-layer-grid-2">
                         <label>3D Entity / Scene
                             <select name="entity_kind">
@@ -647,6 +652,7 @@ export function openLayerEditor({
             next.in_offset = Math.max(0, Number(form.elements.in_offset.value) || 0);
             if (!next.composition_slug) { showErr('Select or create a HyperFrame composition.'); return; }
         } else if (kind === 'blender_3d') {
+            next.content_type = form.elements.content_type?.value || 'hybrid';
             next.entity_kind = form.elements.entity_kind?.value || 'device';
             next.camera_move = form.elements.camera_move?.value || 'orbit';
             next.lighting = form.elements.lighting?.value || 'studio';

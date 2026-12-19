@@ -58,6 +58,14 @@ from .helpers import (
 )
 
 logger = logging.getLogger("distr.core.initiative.service")
+_ACTIVE_INITIATIVE_SERVICE = None
+
+
+def get_initiative_service():
+    """Return the active InitiativeService singleton, if initialized."""
+    return _ACTIVE_INITIATIVE_SERVICE
+
+
 from .actions import InitiativeActionMixin
 from .cycles import InitiativeCycleMixin
 from .execution_nudges import InitiativeNudgeMixin
@@ -89,6 +97,8 @@ class InitiativeService(
     )
 
     def __init__(self, telegram_manager, chat_manager, event_queue=None):
+        global _ACTIVE_INITIATIVE_SERVICE
+        _ACTIVE_INITIATIVE_SERVICE = self
         self.telegram_manager = telegram_manager
         self.chat_manager = chat_manager
         self.event_queue = event_queue

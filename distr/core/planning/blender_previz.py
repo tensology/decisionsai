@@ -17,6 +17,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from distr.core.planning.beat_content import normalize_content_type, previs_mismatch
 from distr.core.planning.film_bible import read_film_bible
 from distr.core.planning.final_render import _assemble
 from distr.core.planning.frame_regen import _resolve_reference_files, _safe_screen_key, _write_thumb
@@ -182,7 +183,7 @@ def inspect_blend_scene(planning_dir: Path, board_id: int, blend_path: Path | No
     return manifest
 
 
-def _infer_camera_move(text: str, index: int) -> str:
+def _infer_camera_move(text: str, index: int, content_type: str = "hybrid") -> str:
     low = text.lower()
     if any(k in low for k in ("push in", "push-in", "dolly in", "zoom in", "tighter", "close up", "close-up", "approach")):
         return "push_in"
@@ -204,7 +205,11 @@ def _infer_camera_move(text: str, index: int) -> str:
         return "track_left"
     if any(k in low for k in ("track", "truck", "slide", "lateral")):
         return "track_right"
-    cycle = ("push_in", "orbit_right", "track_right", "pull_out", "crane_up", "orbit_left")
+    cycle = (
+        ("push_in", "track_right", "pull_out", "crane_up")
+        if content_type == "intro_3d"
+        else ("push_in", "orbit_right", "track_right", "pull_out", "crane_up", "orbit_left")
+    )
     return cycle[index % len(cycle)]
 
 
@@ -488,6 +493,7 @@ def _build_deterministic_blueprint(
     shots: list[dict[str, Any]],
     film_bible_text: str,
     duration_s: float,
+    allow_logo: bool = True,
 ) -> dict[str, Any]:
     """Construct a real 3D blocked scene blueprint from Film Bible & shot notes (never flat TV cards)."""
     all_text = f"{film_bible_text}\n" + "\n".join(f"{s.get('caption', '')} {s.get('note', '')}" for s in shots)
@@ -547,6 +553,7 @@ def _build_deterministic_blueprint(
             "visible_until_s": min(dur, shatter_span[1] + 0.5),
         })
 
+    has_both_hero_and_logo = bool(char_span and logo_span)
     if char_span:
         ears = "tall" if any(k in low for k in ("llama", "alpaca", "rabbit", "bunny", "fox", "deer")) else (
             "round" if any(k in low for k in ("bear", "mouse", "panda")) else "none"
@@ -555,8 +562,8 @@ def _build_deterministic_blueprint(
         entities.append({
             "name": "HeroCharacter",
             "kind": "character",
-            "location": [0.0, 0.0, 1.35],
-            "scale": [1.0, 1.0, 1.0],
+            "location": [-1.45, -0.2, 1.15] if has_both_hero_and_logo else [0.0, 0.0, 1.35],
+            "scale": [0.78, 0.78, 0.78] if has_both_hero_and_logo else [1.0, 1.0, 1.0],
             "color": [0.88, 0.58, 0.24] if is_gold else [0.78, 0.82, 0.88],
             "accent_color": [0.85, 0.36, 0.14],
             "material": "matte",
@@ -599,13 +606,13 @@ def _build_deterministic_blueprint(
             "visible_until_s": min(dur, bolt_span[1] + 0.25),
         })
 
-    if logo_span:
+    if logo_span and allow_logo:
         title_txt, accent_txt = _extract_title_from_text(film_bible_text, shots)
         entities.append({
             "name": "TitleLogo",
             "kind": "text_3d",
-            "location": [0.0, 0.0, 1.5],
-            "scale": [1.0, 1.0, 1.0],
+            "location": [0.55, 0.45, 1.55] if has_both_hero_and_logo else [0.0, 0.0, 1.5],
+            "scale": [0.50, 0.50, 0.50] if has_both_hero_and_logo else [0.62, 0.62, 0.62],
             "color": [0.95, 0.97, 1.0],
             "accent_color": [0.95, 0.42, 0.14],
             "material": "emissive",
@@ -615,6 +622,10 @@ def _build_deterministic_blueprint(
             "visible_from_s": logo_span[0],
             "visible_until_s": dur,
         })
+
+    if entities and min(float(e.get("visible_from_s") or 0.0) for e in entities) > 0.0:
+        earliest = min(entities, key=lambda e: float(e.get("visible_from_s") or 0.0))
+        earliest["visible_from_s"] = 0.0
 
     if not entities:
         entities = [
@@ -738,7 +749,12 @@ def build_deterministic_spec(
         bible_text = film_bible_text
         if not bible_text:
             bible_text = str((read_film_bible(planning_dir) or {}).get("content") or "")
-        blueprint = _build_deterministic_blueprint(normalized_inputs, bible_text, duration_s)
+        shot_types = [
+            normalize_content_type(s.get("content_type"), f"{s.get('caption', '')} {s.get('note', '')}")
+            for s in normalized_inputs
+        ]
+        allow_logo = not shot_types or any(kind != "intro_3d" for kind in shot_types)
+        blueprint = _build_deterministic_blueprint(normalized_inputs, bible_text, duration_s, allow_logo=allow_logo)
 
     specs: list[dict[str, Any]] = []
     entities = blueprint.get("entities") or []
@@ -754,8 +770,8 @@ def build_deterministic_spec(
         e_val = float(raw_shot["end_s"])
 
         combined_text = f"{caption} {note}"
-        move = _infer_camera_move(combined_text, idx)
-        lens_mm = 28.0 if move in {"pull_out", "crane_up"} else (50.0 if move in {"push_in", "orbit_left", "orbit_right"} else 35.0)
+        content_type = normalize_content_type(raw_shot.get("content_type"), combined_text)
+        move = _infer_camera_move(combined_text, idx, content_type)
 
         if scene_mode == "blend":
             matched = _match_target_object(combined_text, manifest)
@@ -768,7 +784,32 @@ def build_deterministic_spec(
             target_pt = list(matched_ent.get("location") or center) if matched_ent else list(center)
             dist = 5.4 if (matched_ent and matched_ent.get("kind") in {"waveform", "text_3d", "logo"}) else 4.8
 
+        mismatch = None
+        if content_type == "intro_3d" and target_name == "TitleLogo":
+            target_name = ""
+            target_pt = list(center)
+            if move in {"orbit_right", "orbit_left", "static"}:
+                move = "push_in"
+            mismatch = previs_mismatch(content_type, spins=True)
+        lens_mm = 28.0 if move in {"pull_out", "crane_up"} else (50.0 if move in {"push_in", "orbit_left", "orbit_right"} else 35.0)
         cam_start, cam_end, target_start, target_end = _compute_move_endpoints(move, target_pt, dist, 0.0)
+        join_instruction = str(raw_shot.get("join_instruction") or ("hard_cut" if idx == 0 else "continuous")).strip().lower()
+        motion_class = str(raw_shot.get("motion_class") or "").strip().lower()
+        # Preserve camera continuity across continuous joins instead of teleporting back to yaw=0
+        if (
+            idx > 0
+            and specs
+            and join_instruction == "continuous"
+            and motion_class != "new_scene"
+            and specs[-1].get("cam_end")
+            and specs[-1].get("target_end")
+        ):
+            prev_cam_end = list(specs[-1]["cam_end"])
+            prev_target_end = list(specs[-1]["target_end"])
+            delta_cam = [cam_end[j] - cam_start[j] for j in range(3)]
+            cam_start = prev_cam_end
+            cam_end = [round(prev_cam_end[j] + delta_cam[j], 3) for j in range(3)]
+            target_start = prev_target_end
         ref_keys = [str(k) for k in (raw_shot.get("ref_keys") or []) if k]
         ref_image = _resolve_shot_ref_image(planning_dir, safe_key, ref_keys)
 
@@ -779,6 +820,9 @@ def build_deterministic_spec(
             "caption": caption,
             "start_s": s_val,
             "end_s": e_val,
+            "content_type": content_type,
+            "join_instruction": join_instruction,
+            "previs_mismatch": mismatch,
             "camera_move": move,
             "lens_mm": lens_mm,
             "target_object": target_name,
@@ -1429,10 +1473,20 @@ def _annotate_flow_diagram(raw_png: Path, projection_path: Path, spec: dict[str,
             if not placed:
                 lx = max(10.0, min(w - tw - 10.0, cs[0] + 12.0))
                 ly = max(44.0, min(h - th - 46.0, cs[1] - th - 8.0))
-                for bx1, by1, bx2, by2 in placed_boxes:
-                    if not (lx + tw < bx1 or lx > bx2 or ly + th < by1 or ly > by2):
-                        ly = max(44.0, min(h - th - 46.0, by2 + 6.0))
+                for _ in range(16):
+                    hit = next((b for b in placed_boxes if not (lx + tw + 4 < b[0] or lx - 4 > b[2] or ly + th + 4 < b[1] or ly - 4 > b[3])), None)
+                    if not hit:
+                        break
+                    if hit[3] + 6.0 + th <= h - 46.0:
+                        ly = hit[3] + 6.0
+                    elif hit[1] - 6.0 - th >= 44.0:
+                        ly = hit[1] - 6.0 - th
+                    else:
+                        lx = max(10.0, min(w - tw - 10.0, lx - tw - 14.0 if lx > w / 2 else lx + tw + 14.0))
+                        break
             placed_boxes.append((lx, ly, lx + tw, ly + th))
+            if math.hypot((lx + tw / 2.0) - cs[0], (ly + th / 2.0) - cs[1]) > 42.0:
+                draw.line([cs, (lx + (0.0 if lx >= cs[0] else tw), ly + th / 2.0)], fill=(56, 189, 248, 120), width=1)
 
             draw.rounded_rectangle([lx, ly, lx + tw, ly + th], radius=5, fill=badge_bg, outline=badge_border, width=1)
             draw.text((lx + 7, ly + 5), label, fill=white, font=font)

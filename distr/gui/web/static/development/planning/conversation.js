@@ -19,13 +19,13 @@ import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=2026111
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta, updateFramesMeta } from './flow-meta.js?v=20261214-cutroom3';
 import { buildIfaceModel, focusIfaceJourney, layoutIface, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261213-affine-p2';
-import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261215-3d1';
-import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20261215-3d1';
+import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261216-cutroom1';
+import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20261216-cutroom1';
 import { openFinalRender } from './final-render.js?v=20261213-previz3d';
 import { openBlenderPreviz } from './blender-previz.js?v=20261213-previz3d';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
 import { createIfaceCanvas } from './iface-canvas.js?v=20261213-affine-p2';
-import { openShotModal as openShotModalView } from './shot-modal.js?v=20261215-elements2';
+import { openShotModal as openShotModalView } from './shot-modal.js?v=20261216-cutroom1';
 import { createGenerativeBoard, isGenerativeContent, isMainBoardContent, setBoardMain, readBoardDuration, setBoardDuration, readBoardMarkers, setBoardMarkers, readBoardLayers, setBoardLayers, readBoardOrder, readBoardTicket, sortStoryboards, readGraph, writeGraph, setBoardType, typeChangeNotes, NODE_KINDS, outputKey } from './generative-board.js?v=20261214-cutroom2';
 import { createVisualPlanEditor } from '../threads/composer/visual-plan-editor.js?v=20261207-plan-plus-menu2';
 import { mountPagePicker } from './page-picker.js?v=20261207-storyboard-audit';
@@ -2259,7 +2259,7 @@ export function createPlanConversation(host, root) {
         panel.querySelector('[data-cutroom-next-board]')?.addEventListener('click', () => {
             if (stepIdx >= 0 && stepIdx < stepOrder.length - 1) { session.viewedAsset = null; session.selection[session.tab] = stepOrder[stepIdx + 1]; renderArtifacts(session); }
         });
-        panel.querySelector('[data-plan-timeline]')?.addEventListener('click', () => { session.timelineOpen = !session.timelineOpen; renderArtifacts(session); });
+        panel.querySelector('[data-plan-timeline]')?.addEventListener('click', () => { session.timelineOpen = !session.timelineOpen; host.onCutroomView?.(session.timelineOpen); renderArtifacts(session); });
         panel.querySelectorAll('[data-view-asset]').forEach(button => {
             button.onclick = () => { session.viewedAsset = button.dataset.viewAsset; renderArtifacts(session); };
         });
@@ -3990,7 +3990,7 @@ export function createPlanConversation(host, root) {
             const refs = Array.isArray(values.refs) ? [...new Set(values.refs.map(String))].slice(0, 12) : null;
             const patch = { note: String(values.note || '').trim() || null, start_s: start, end_s: end, model: String(values.model || '').trim().slice(0, 120) || null };
             if (refs) patch.refs = refs;
-            for (const field of ['start_frame', 'mid_frame', 'end_frame', 'end_hold']) {
+            for (const field of ['start_frame', 'mid_frame', 'end_frame', 'end_hold', 'content_type', 'fade_in', 'fade_out', 'join']) {
                 if (Object.hasOwn(values, field)) patch[field] = values[field] ?? null;
             }
             const text = screen.attrs?.id
@@ -6029,6 +6029,10 @@ export function createPlanConversation(host, root) {
                     source_start: Number(settings.source_start) || 0,
                     muted: Boolean(settings.muted),
                     volume: settings.volume != null ? Number(settings.volume) : 1,
+                    content_type: settings.content_type || '',
+                    fade_in: Number(settings.fade_in) || 0,
+                    fade_out: Number(settings.fade_out) || 0,
+                    join: settings.join || 'cut',
                     mid_frame: settings.mid_frame, end_frame: settings.end_frame, end_hold: settings.end_hold, refs: settings.refs || [],
                 });
             }
@@ -6539,6 +6543,25 @@ export function createPlanConversation(host, root) {
                 if (auto && session.studioContext?.surface !== 'timeline_clip') return;
                 setStudioContext(session, 'timeline_clip', timelineClipFields(clip, index), () => tl.el.isConnected);
             },
+            onAskLayer: (layer) => {
+                const input = document.getElementById('plan-composer-input')
+                    || document.querySelector('.plan-composer textarea, .plan-composer input, #plan-prompt, [data-plan-composer-input]');
+                if (!input) return;
+                const name = layer.name || layer.kind || 'object';
+                if (!String(input.value || '').trim()) input.value = `Update the ${name}: `;
+                input.focus();
+            },
+            onShotJoin: (clip) => enqueueSave(async () => {
+                const item = boardById(clip.board);
+                const key = clip.node?.screenKey || clip.node?.key;
+                if (!item || !key) return;
+                const patch = {
+                    fade_in: Number(clip.fade_in) || 0,
+                    fade_out: Number(clip.fade_out) || 0,
+                    join: clip.join || 'cut',
+                };
+                await applyPageSource(session, item, updateNodeMeta(item.content || '', 'wire', { key, patch }).content, null, { render: false });
+            }).catch((e) => host.toast?.(e?.message || 'Could not save the shot fade.', 'error')),
             onSelectLayer: (layer, info) => {
                 const isStep = Boolean(info?.step);
                 setStudioContext(session, isStep ? 'timeline_step' : 'timeline_layer', {

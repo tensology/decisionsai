@@ -20,7 +20,11 @@ except ImportError:
 
 from PyQt6.QtCore import pyqtSlot
 
-from distr.core.integrations.telegram.utils import hash_channel_id
+from distr.core.integrations.telegram.utils import (
+    hash_channel_id,
+    relay_internal_token,
+    set_remote_channel_nonce,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +42,21 @@ class _DownloadedTelegramFile:
     mime_type: str
     caption: str
     received_at: float
+
+
+def _is_remote_reload_request(text: str) -> bool:
+    normalized = re.sub(r"\s+", " ", (text or "").lower().strip())
+    return bool(re.fullmatch(
+        r"(?:please )?(?:"
+        r"remote reload|reload remote|"
+        r"remote refresh|refresh remote|"
+        r"remote reset|reset remote|"
+        r"remote rotate|rotate remote|"
+        r"remote control reload|reload remote control|"
+        r"refresh remote link|new remote link|rotate remote link"
+        r")(?: please)?",
+        normalized,
+    ))
 
 
 def _is_remote_control_request(text: str) -> bool:
@@ -71,6 +90,66 @@ def _canonical_batch_source_message_id(message_ids) -> Optional[str]:
 
 class TelegramMessagesMixin:
     """Handles incoming Telegram messages, voice notes, files, and group tracking."""
+
+    def _rotate_remote_channel(
+        self,
+        chat_id,
+        telegram_user_id=None,
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Ask the relay to rotate the remote channel and expire the prior link immediately."""
+        import requests
+
+        server_url = str(getattr(self, "server_url", "") or "wss://decisions.tensology.com/ws/telegram")
+        base = server_url.split("/ws/")[0]
+        base = base.replace("wss://", "https://").replace("ws://", "http://").rstrip("/")
+        api_url = f"{base}/api/remote/channel/rotate"
+
+        relay_token = relay_internal_token()
+        headers = {"Content-Type": "application/json"}
+        if relay_token:
+            headers["X-Relay-Internal-Token"] = relay_token
+
+        payload: Dict[str, Any] = {"chat_id": chat_id}
+        if telegram_user_id is not None:
+            payload["telegram_user_id"] = telegram_user_id
+
+        try:
+            response = requests.post(api_url, json=payload, headers=headers, timeout=15)
+        except Exception as exc:
+            return None, str(exc)
+
+        if response.status_code != 200:
+            detail = ""
+            try:
+                body = response.json()
+                detail = str(body.get("detail") or body.get("error") or "").strip()
+            except Exception:
+                detail = (response.text or "").strip()[:200]
+            return None, f"HTTP {response.status_code}" + (f": {detail}" if detail else "")
+
+        try:
+            data = response.json()
+        except Exception as exc:
+            return None, f"Invalid relay response: {exc}"
+
+        new_nonce = str(data.get("nonce") or "").strip()
+        new_channel = str(data.get("channel") or "").strip()
+        if not new_nonce or not new_channel:
+            return None, "Relay did not return a rotated channel"
+
+        set_remote_channel_nonce(chat_id, new_nonce)
+        if telegram_user_id is not None:
+            set_remote_channel_nonce(telegram_user_id, new_nonce)
+
+        webrtc_server = getattr(self, "_webrtc_server", None)
+        if webrtc_server is not None:
+            try:
+                webrtc_server.close(None)
+            except Exception as exc:
+                logger.debug("WebRTC close during remote channel rotation failed cleanly: %s", exc)
+
+        remote_url = str(data.get("remote_url") or "").strip() or f"{base}/api/remote/?channel={new_channel}"
+        return remote_url, None
 
     def _handle_telegram_message(self, wrapper_data: Dict[str, Any]):
         """Logic extracted from old implementation to process inbound messages."""
@@ -416,9 +495,33 @@ class TelegramMessagesMixin:
         if media_handled and text and text == caption:
             return  # Caption already forwarded with the file
 
-        # Check for "remote control" command - send link instead of forwarding to agent
+        # Check for "remote reload" / "remote control" command - send link instead of forwarding to agent
         if text and not is_group_message:
             text_lower = text.lower().strip()
+
+            if _is_remote_reload_request(text_lower):
+                chat_id = self._get_chat_id() or getattr(self, "telegram_user_id", None)
+                if not chat_id:
+                    error_text = "⚠️ Cannot refresh remote control link: chat_id not available yet. Please try again in a moment."
+                    self.send_to_telegram(error_text)
+                    return
+                remote_url, err = self._rotate_remote_channel(
+                    chat_id,
+                    getattr(self, "telegram_user_id", None),
+                )
+                if remote_url:
+                    response_text = (
+                        f"🔄 Remote Control link refreshed (previous link expired immediately):\n{remote_url}\n\n"
+                        f"⚠️ Do not share this link. It grants full remote access to your machine "
+                        f"(mouse, keyboard, screen). The link expires at midnight UTC or on your next \"remote reload\"."
+                    )
+                    logger.info("Sending rotated remote control link")
+                    self.send_to_telegram(response_text)
+                else:
+                    error_text = f"⚠️ Could not refresh remote control link: {err or 'relay unavailable'}"
+                    logger.warning("Remote channel rotation failed: %s", err)
+                    self.send_to_telegram(error_text)
+                return
 
             if _is_remote_control_request(text_lower):
                 # Get chat_id for the remote control link

@@ -84,6 +84,7 @@ def inspect_timeline(content: str, *, project_folder: Path | None = None) -> dic
             "muted": bool(meta.get("muted", False)),
             "volume": float(meta.get("volume", 1.0)),
             "note": meta.get("note") or "",
+            **{k: meta[k] for k in ("start_frame", "mid_frame", "end_frame", "end_hold", "motion_class", "join_instruction") if k in meta},
         })
     shots.sort(key=lambda s: (s["order"], s["start_s"]))
     max_shot_end = max((s["end_s"] for s in shots), default=0.0)

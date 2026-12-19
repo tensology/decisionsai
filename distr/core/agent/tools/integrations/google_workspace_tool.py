@@ -202,7 +202,7 @@ class GoogleWorkspaceInput(BaseModel):
     """Input schema for Google Workspace tool."""
 
     action: str = Field(
-        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'trash_emails', 'mark_as_spam', 'archive_email', 'mark_as_read', 'spam_summary', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event', 'delete_calendar_events_batch', 'create_calendar_events_batch', 'get_calendar_event', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
+        description="The action to perform. Options: 'connection_status', 'check_inbox', 'find_and_read_email', 'read_email', 'get_email', 'get_email_thread', 'gmail_to_ticket', 'send_email', 'draft_email', 'list_drafts', 'get_draft', 'list_emails_by_type', 'reply_email', 'delete_email', 'trash_emails', 'mark_as_spam', 'archive_email', 'mark_as_read', 'spam_summary', 'download_email_attachment', 'download_email_attachments', 'list_drive_folders', 'list_drive_files', 'read_drive_file', 'upload_to_drive', 'read_pdf', 'create_calendar_event', 'update_calendar_event', 'delete_calendar_event', 'delete_calendar_events_batch', 'delete_calendar_events_matching', 'create_calendar_events_batch', 'get_calendar_event', 'get_calendar_events', 'get_schedule_tomorrow', 'get_schedule_this_week', 'create_doc_from_markdown'"
     )
     params: Optional[Dict[str, Any]] = Field(
         default=None,
@@ -284,14 +284,15 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         "- 'create_calendar_event': Create ONE event (params: summary, start_time, end_time, optional description, location, time_zone, recurrence, reminders). For repeating events, pass recurrence as an RFC 5545 rule list or string (e.g. [\"RRULE:FREQ=DAILY\"], \"RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR\", or \"daily\"). For advance alerts (e.g. 10 minutes prior), pass reminders (e.g. 10 for a 10-minute popup or [{\"method\": \"popup\", \"minutes\": 10}]) instead of creating a second reminder event.\n"
         "- 'update_calendar_event': Correct an existing event by the event_id returned from creation (params: event_id and any of summary, start_time, end_time, description, location, time_zone, recurrence, reminders). Pass recurrence=[] to remove recurrence. Use this for corrections; NEVER create a replacement event.\n"
         "- 'delete_calendar_event': Delete ONE event using its event_id (params: event_id, optional delete_series=true). For a recurring series, pass delete_series=true (or the master Recurring Event ID) to delete the entire series, or omit it with an instance ID to delete a single occurrence.\n"
-        "- 'delete_calendar_events_batch': Delete MANY events in ONE tool call (pass event_ids=[...] at top level or in params.event_ids; optional delete_series=true; max 500 per call).\n"
+        "- 'delete_calendar_events_batch': Delete a known list of event IDs in ONE tool call (pass event_ids=[...] at top level or in params.event_ids; optional delete_series=true; max 500 per call).\n"
+        "- 'delete_calendar_events_matching': PREFERRED for bulk-deleting many matching events (e.g. a multi-week protocol) WITHOUT listing or copying hundreds of event IDs. Requires at least one specific filter: summary_prefix (e.g. 'Protocol'), summary_contains, or query/q; optional time_min, time_max, single_events=true, delete_series=false, dry_run=true (preview count, date range, and samples before deleting), max_events (default 500, max 1000). Paginates automatically.\n"
         "- 'create_calendar_events_batch': Create MANY events in ONE tool call. "
         "You MUST include a non-empty JSON array named events (top-level next to action is best). "
         "Shape: {\"action\":\"create_calendar_events_batch\",\"events\":[{\"summary\":\"...\",\"start_time\":\"2026-05-05T08:00:00\",\"end_time\":\"2026-05-05T08:45:00\",\"description\":\"optional\",\"recurrence\":[\"RRULE:FREQ=DAILY\"],\"reminders\":10}, ...]}. "
         "Alternatively params.events with the same array. Max 500 per call; split by week if larger. "
         "REQUIRED for multi-day protocols — do not call batch without the events array, and do not stop after one single event.\n"
         "- 'get_calendar_event': Inspect ONE event by event_id (params: event_id) to verify exact recurrence, reminders, start/end, and status.\n"
-        "- 'get_calendar_events': Get events (params: optional time_min, time_max, max_results, query/q to search by text, single_events=true; set single_events=false to inspect master recurring events and their RRULEs)\n"
+        "- 'get_calendar_events': Get events with automatic pagination (params: optional time_min, time_max, max_results, query/q to search by text, summary_prefix, summary_contains, compact=true, single_events=true; set single_events=false to inspect master recurring events and their RRULEs)\n"
         "- 'get_schedule_tomorrow': Get tomorrow's schedule (no params)\n"
         "- 'get_schedule_this_week': Get this week's schedule (no params)\n"
         "\n"
@@ -543,6 +544,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
             'start_time', 'end_time', 'description', 'location', 'time_min',
             'time_zone', 'recurrence', 'rrule', 'reminders', 'reminder_minutes',
             'single_events', 'delete_series', 'scope', 'q',
+            'summary_contains', 'summary_prefix', 'dry_run', 'max_events', 'compact',
             'time_max', 'title', 'markdown_content', 'convert_to_google_doc',
             'events', 'calendar_events', 'calendarEvents',
             'attachment_id', 'filename', 'destination_dir',
@@ -1385,13 +1387,135 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 lines = [
                     f"Batch calendar delete: deleted {ok} event(s), failed {fail}, input ids {len(clean_ids)}."
                 ]
-                for r in rows:
-                    if r.get("deleted"):
-                        lines.append(f"  [{r['index']}] OK deleted id={r['event_id']}")
-                    else:
+                if len(rows) <= 30:
+                    for r in rows:
+                        if r.get("deleted"):
+                            lines.append(f"  [{r['index']}] OK deleted id={r['event_id']}")
+                        else:
+                            lines.append(
+                                f"  [{r['index']}] FAILED id={r['event_id']} — {r.get('error', 'unknown')}"
+                            )
+                else:
+                    failed_rows = [r for r in rows if not r.get("deleted")]
+                    for r in failed_rows[:10]:
                         lines.append(
                             f"  [{r['index']}] FAILED id={r['event_id']} — {r.get('error', 'unknown')}"
                         )
+                    if len(failed_rows) > 10:
+                        lines.append(f"  ... and {len(failed_rows) - 10} more failure(s).")
+                return "\n".join(lines)
+
+            elif action == 'delete_calendar_events_matching':
+                from datetime import datetime
+
+                query = params.get('query') or params.get('q')
+                summary_contains = params.get('summary_contains')
+                summary_prefix = params.get('summary_prefix')
+                time_min_str = params.get('time_min')
+                time_max_str = params.get('time_max')
+                max_events = max(1, min(int(params.get('max_events', 500) or 500), 1000))
+
+                time_min = None
+                time_max = None
+                if time_min_str:
+                    try:
+                        time_min = datetime.fromisoformat(str(time_min_str).replace("Z", "+00:00"))
+                    except (ValueError, TypeError):
+                        return "Error: Invalid time_min format"
+                if time_max_str:
+                    try:
+                        time_max = datetime.fromisoformat(str(time_max_str).replace("Z", "+00:00"))
+                    except (ValueError, TypeError):
+                        return "Error: Invalid time_max format"
+
+                raw_single_events = params.get('single_events', True)
+                if isinstance(raw_single_events, str):
+                    single_events = raw_single_events.strip().lower() not in ('false', '0', 'no')
+                else:
+                    single_events = bool(raw_single_events)
+
+                raw_delete_series = params.get('delete_series', False)
+                if raw_delete_series is None and isinstance(params.get('scope'), str):
+                    raw_delete_series = params.get('scope').strip().lower() in ('series', 'all', 'master', 'recurring')
+                delete_series = (
+                    raw_delete_series.strip().lower() in ('true', '1', 'yes')
+                    if isinstance(raw_delete_series, str)
+                    else bool(raw_delete_series)
+                )
+
+                raw_dry_run = params.get('dry_run', False)
+                dry_run = (
+                    raw_dry_run.strip().lower() in ('true', '1', 'yes')
+                    if isinstance(raw_dry_run, str)
+                    else bool(raw_dry_run)
+                )
+
+                try:
+                    summary_data = self.connector.delete_calendar_events_matching(
+                        query=str(query).strip() if query else None,
+                        summary_contains=str(summary_contains).strip() if summary_contains else None,
+                        summary_prefix=str(summary_prefix).strip() if summary_prefix else None,
+                        time_min=time_min,
+                        time_max=time_max,
+                        single_events=single_events,
+                        delete_series=delete_series,
+                        dry_run=dry_run,
+                        max_events=max_events,
+                    )
+                except (ValueError, RuntimeError) as exc:
+                    return f"Error: {exc}"
+
+                matched_count = int(summary_data.get("matched", 0))
+                if matched_count == 0:
+                    return "No matching calendar events found."
+
+                date_span = ""
+                if summary_data.get("first_start") and summary_data.get("last_start"):
+                    date_span = f" ({summary_data['first_start']} to {summary_data['last_start']})"
+
+                if dry_run:
+                    lines = [
+                        f"Dry run: matched {matched_count} calendar event(s){date_span}."
+                    ]
+                    if summary_data.get("target_count") != matched_count:
+                        lines.append(
+                            f"Unique delete targets (with delete_series={delete_series}): {summary_data['target_count']}."
+                        )
+                    samples = summary_data.get("samples") or []
+                    if samples:
+                        lines.append("Sample matches:")
+                        for s in samples[:10]:
+                            lines.append(f"  - {s.get('start', '')} | {s.get('summary', 'No Title')}")
+                    if summary_data.get("has_more"):
+                        lines.append(
+                            f"Note: more than {max_events} matching events exist in this range."
+                        )
+                    lines.append(
+                        "Call delete_calendar_events_matching with dry_run=false and the same filter to delete them."
+                    )
+                    return "\n".join(lines)
+
+                deleted_count = int(summary_data.get("deleted", 0))
+                failed_count = int(summary_data.get("failed", 0))
+                target_count = int(summary_data.get("target_count", matched_count))
+                lines = [
+                    f"Deleted {deleted_count} of {target_count} matching calendar event(s) "
+                    f"({failed_count} failed{'; ' + date_span.strip(' ()') if date_span else ''})."
+                ]
+                samples = summary_data.get("samples") or []
+                if samples:
+                    lines.append("Sample matched events:")
+                    for s in samples[:8]:
+                        lines.append(f"  - {s.get('start', '')} | {s.get('summary', 'No Title')}")
+                errs = summary_data.get("errors") or []
+                if errs:
+                    lines.append("Errors:")
+                    for err in errs[:5]:
+                        lines.append(f"  - {err}")
+                if summary_data.get("has_more"):
+                    lines.append(
+                        f"More matching events remain beyond max_events={max_events}; call delete_calendar_events_matching again to finish."
+                    )
                 return "\n".join(lines)
 
             elif action == 'create_calendar_events_batch':
@@ -1505,19 +1629,22 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 time_max_str = params.get('time_max')
                 max_results = params.get('max_results', 10)
                 query = params.get('query') or params.get('q')
+                summary_contains = params.get('summary_contains')
+                summary_prefix = params.get('summary_prefix')
+                raw_compact = params.get('compact')
                 
                 time_min = None
                 time_max = None
                 
                 if time_min_str:
                     try:
-                        time_min = datetime.fromisoformat(time_min_str)
+                        time_min = datetime.fromisoformat(str(time_min_str).replace("Z", "+00:00"))
                     except (ValueError, TypeError):
                         return "Error: Invalid time_min format"
                 
                 if time_max_str:
                     try:
-                        time_max = datetime.fromisoformat(time_max_str)
+                        time_max = datetime.fromisoformat(str(time_max_str).replace("Z", "+00:00"))
                     except (ValueError, TypeError):
                         return "Error: Invalid time_max format"
                 
@@ -1532,6 +1659,10 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     get_kwargs['single_events'] = False
                 if query and str(query).strip():
                     get_kwargs['query'] = str(query).strip()
+                if summary_contains and str(summary_contains).strip():
+                    get_kwargs['summary_contains'] = str(summary_contains).strip()
+                if summary_prefix and str(summary_prefix).strip():
+                    get_kwargs['summary_prefix'] = str(summary_prefix).strip()
 
                 events = self.connector.get_calendar_events(
                     time_min, time_max, max_results, **get_kwargs
@@ -1540,11 +1671,44 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                     return "Error: Could not retrieve calendar events. Please ensure Google Calendar API is enabled in Google Cloud Console at https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"
                 if not events:
                     return "No events found."
-                
-                result = f"Found {len(events)} event(s):\n\n"
-                for event in events:
-                    result += self._format_calendar_event(event) + "\n"
-                return result
+
+                if raw_compact is None:
+                    use_compact = len(events) > 25
+                elif isinstance(raw_compact, str):
+                    use_compact = raw_compact.strip().lower() in ('true', '1', 'yes')
+                else:
+                    use_compact = bool(raw_compact)
+
+                if not use_compact:
+                    result = f"Found {len(events)} event(s):\n\n"
+                    for event in events:
+                        result += self._format_calendar_event(event) + "\n"
+                    return result
+
+                def _compact_line(ev: Dict[str, Any]) -> str:
+                    start_obj = ev.get('start') or {}
+                    start_s = start_obj.get('dateTime', start_obj.get('date', ''))
+                    return f"- {start_s} | {ev.get('summary', 'No Title')} | id={ev.get('id', '')}"
+
+                starts = [
+                    (ev.get('start') or {}).get('dateTime') or (ev.get('start') or {}).get('date') or ''
+                    for ev in events
+                ]
+                starts = [s for s in starts if s]
+                span = f" ({min(starts)} to {max(starts)})" if starts else ""
+                lines = [f"Found {len(events)} event(s){span}:"]
+                if len(events) <= 50:
+                    lines.extend(_compact_line(ev) for ev in events)
+                else:
+                    lines.extend(_compact_line(ev) for ev in events[:25])
+                    lines.append(f"... ({len(events) - 35} more events omitted) ...")
+                    lines.extend(_compact_line(ev) for ev in events[-10:])
+                    lines.append(
+                        "Tip: To delete many matching events without listing every ID, use "
+                        "action='delete_calendar_events_matching' with summary_prefix, summary_contains, or query "
+                        "(and optional dry_run=true to preview)."
+                    )
+                return "\n".join(lines)
             
             elif action == 'get_schedule_tomorrow':
                 events = self.connector.get_schedule_tomorrow()
@@ -1585,7 +1749,7 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 return f"Document created successfully (ID: {doc_id}; URL: {doc_url})"
             
             else:
-                return f"Error: Unknown action '{action}'. Available actions: connection_status, check_inbox, find_and_read_email, read_email, get_email, get_email_thread, gmail_to_ticket, send_email, draft_email, list_drafts, get_draft, list_emails_by_type, reply_email, delete_email, trash_emails, mark_as_spam, archive_email, mark_as_read, spam_summary, download_email_attachment, download_email_attachments, list_drive_folders, list_drive_files, read_drive_file, upload_to_drive, read_pdf, create_calendar_event, update_calendar_event, delete_calendar_event, delete_calendar_events_batch, create_calendar_events_batch, get_calendar_event, get_calendar_events, get_schedule_tomorrow, get_schedule_this_week, create_doc_from_markdown"
+                return f"Error: Unknown action '{action}'. Available actions: connection_status, check_inbox, find_and_read_email, read_email, get_email, get_email_thread, gmail_to_ticket, send_email, draft_email, list_drafts, get_draft, list_emails_by_type, reply_email, delete_email, trash_emails, mark_as_spam, archive_email, mark_as_read, spam_summary, download_email_attachment, download_email_attachments, list_drive_folders, list_drive_files, read_drive_file, upload_to_drive, read_pdf, create_calendar_event, update_calendar_event, delete_calendar_event, delete_calendar_events_batch, delete_calendar_events_matching, create_calendar_events_batch, get_calendar_event, get_calendar_events, get_schedule_tomorrow, get_schedule_this_week, create_doc_from_markdown"
         
         except Exception as e:
             logger.error(f"Error executing Google Workspace action: {e}", exc_info=True)
@@ -1596,8 +1760,9 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
         action: Optional[str] = None,
         params: Optional[Dict[str, Any]] = None,
         events: Optional[Any] = None,
+        event_ids: Optional[Any] = None,
         **kwargs,
     ) -> str:
         """Async run method"""
         self._ensure_initialized()
-        return self._run(action, params, events, **kwargs)
+        return self._run(action, params, events, event_ids, **kwargs)

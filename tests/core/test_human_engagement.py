@@ -195,6 +195,38 @@ def test_voice_friendly_text_strips_meta_and_chat_instructions():
     assert voice_friendly_text("Daily plan finished. The summary is queued for voice.") == ""
 
 
+def test_voice_friendly_text_preserves_full_conversational_reply_and_caps_proactive_only():
+    from distr.core.human_engagement import voice_friendly_text
+
+    long_reply = (
+        "First point about what happened this morning. "
+        "Second point explaining why the consultancy framing works for Monday's call. "
+        "Third point on how to structure the diagnosis questions cleanly. "
+        "Fourth point about pricing by outcome instead of hours. "
+        "Fifth point wrapping up with a concrete next step so nothing gets cut off."
+    )
+    full_spoken = voice_friendly_text(long_reply)
+    assert "Fourth point" in full_spoken
+    assert "Fifth point" in full_spoken
+
+    noisy_proactive = (
+        "Ticket #473 (STK-412) on Storefront is ready after updating distr/core/billing/vouchers.py "
+        "in thread #4912 (commit: 862e155b). "
+        "The bounced birthday vouchers were fixed and verified. "
+        "Next up is the monthly reconciliation check. "
+        "Fourth explanatory sentence giving helpful context. "
+        "Fifth sentence with low-priority metadata that should stay out of a proactive voice alert."
+    )
+    spoken = voice_friendly_text(noisy_proactive, concise=True)
+    assert "#473" not in spoken
+    assert "STK-412" not in spoken
+    assert "4912" not in spoken
+    assert "862e155b" not in spoken
+    assert "vouchers.py" not in spoken
+    assert "Fifth sentence" not in spoken
+    assert "Storefront" in spoken
+
+
 def test_remote_control_link_is_preserved_and_sent_as_text():
     from distr.core.human_engagement import (
         EngagementIntent,

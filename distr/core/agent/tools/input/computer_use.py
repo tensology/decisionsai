@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 class ComputerUseInput(BaseModel):
     goal: str = Field(description="The complete visible desktop goal to accomplish")
-    max_iterations: int = Field(default=15, ge=1, le=25)
+    max_iterations: int = Field(default=25, ge=1, le=50)
     stuck_threshold: int = Field(default=3, ge=1, le=10)
     escalate_on_ambiguity: bool = Field(default=True)
     screenshot_resize_width: int = Field(default=1280, ge=320, le=4096)
@@ -19,11 +19,11 @@ class ComputerUseInput(BaseModel):
 class ComputerUseTool(BaseTool):
     name: str = "computer_use"
     description: str = (
-        "Autonomously complete a multi-step desktop task: move/focus/snap windows, open apps, "
-        "type into documents, click UI. Prefer this for any goal with more than one GUI step "
-        "(e.g. bring Terminal forward and put it on the left, then type). "
-        "For a single named-window op, use list_windows / focus_window / set_window_bounds / launch_app. "
-        "Use screenshot_analyzer only for a single locate, click, or screen description."
+        "Autonomously complete a multi-step desktop task across any app: move/focus/snap windows, "
+        "open apps, click/double-click/right-click/drag, type into documents, scrub timelines, "
+        "batch micro-actions for speed, and draw live screen annotations. Prefer this for any goal "
+        "with more than one GUI step (including non-project apps like Gmail, CapCut, Excalidraw, "
+        "Illustrator, Finder, or browsers). Supports live mid-run voice steering."
     )
     args_schema: type[BaseModel] = ComputerUseInput
 
@@ -34,7 +34,7 @@ class ComputerUseTool(BaseTool):
     def _run(
         self,
         goal: str,
-        max_iterations: int = 15,
+        max_iterations: int = 25,
         stuck_threshold: int = 3,
         escalate_on_ambiguity: bool = True,
         screenshot_resize_width: int = 1280,

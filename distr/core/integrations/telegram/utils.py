@@ -46,15 +46,41 @@ def remote_channel_secret() -> str:
     ).strip()
 
 
-def hash_channel_id(raw_channel_id) -> str:
+_remote_channel_nonces: dict[str, str] = {}
+
+
+def set_remote_channel_nonce(raw_channel_id, nonce: str | None) -> None:
+    """Store the active per-channel rotation nonce synced from the relay."""
+    if raw_channel_id is None or str(raw_channel_id).strip() == "":
+        return
+    key = str(raw_channel_id).strip()
+    clean = str(nonce or "").strip()
+    if clean:
+        _remote_channel_nonces[key] = clean
+    else:
+        _remote_channel_nonces.pop(key, None)
+
+
+def get_remote_channel_nonce(raw_channel_id) -> str:
+    """Return the active rotation nonce for a raw channel/chat ID, or ''."""
+    if raw_channel_id is None or str(raw_channel_id).strip() == "":
+        return ""
+    return _remote_channel_nonces.get(str(raw_channel_id).strip(), "")
+
+
+def hash_channel_id(raw_channel_id, nonce: str | None = None) -> str:
     """Derive a daily-rotating keyed channel ID from a raw channel/chat ID.
 
     Identical logic lives in the relay. The key prevents channel guessing,
-    while the UTC date keeps captured channel IDs short-lived.
+    while the UTC date keeps captured channel IDs short-lived. When a
+    per-user rotation nonce is active (via ``remote reload``), it is mixed in
+    so the previous link expires immediately.
     """
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     secret = remote_channel_secret()
     if not secret:
         # Local development fallback only; production should configure a shared secret.
         secret = "decisionsai-local-remote-channel"
-    return hmac.new(secret.encode(), f"{raw_channel_id}:{today}".encode(), hashlib.sha256).hexdigest()
+    effective_nonce = get_remote_channel_nonce(raw_channel_id) if nonce is None else str(nonce or "").strip()
+    message = f"{raw_channel_id}:{today}:{effective_nonce}" if effective_nonce else f"{raw_channel_id}:{today}"
+    return hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()

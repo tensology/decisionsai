@@ -81,9 +81,33 @@ def effective_permission_tier(
     effective_tier = max(configured_tier, boundary_minimum), then apply
     ``initiative_default_tier`` as an extra floor when the result is not SILENT.
 
-    SILENT is preserved so approved routine work can stay quiet (DESIGN §2.2).
+    Under ``own`` (Own outcomes), explicitly allowed work actions drop from
+    APPROVE to NOTIFY so the assistant can act and keep you posted without
+    blocking on an approval prompt for every step. External comms and sensitive
+    actions keep their strict floors.
     """
     settings = settings or {}
+    at = (action_type or "none").strip().lower()
+    level = str(settings.get("initiative_level") or "").strip().lower()
+
+    if level == "own" and settings.get(f"initiative_tier_{at}") is None:
+        own_allowed = {
+            "routine_task": bool(boundaries.get("initiative_allow_routine_tasks")),
+            "ticket_lane_move": bool(boundaries.get("initiative_allow_ticket_lane_moves")),
+            "workflow_start": bool(
+                boundaries.get("initiative_allow_routine_tasks")
+                and boundaries.get("initiative_allow_workflow_start")
+            ),
+            "project_cli_task": bool(
+                boundaries.get("initiative_allow_routine_tasks")
+                and boundaries.get("initiative_allow_project_cli")
+            ),
+            "development_thread_control": bool(boundaries.get("initiative_allow_routine_tasks")),
+            "file_change": not bool(boundaries.get("initiative_ask_file_changes", True)),
+        }
+        if own_allowed.get(at):
+            return PermissionTier.NOTIFY
+
     cfg = configured_tier_for_action(action_type, boundaries, settings)
     bmin = boundary_minimum_tier(action_type, boundaries)
     floor = max(cfg, bmin)

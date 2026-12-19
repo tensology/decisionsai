@@ -46,14 +46,47 @@ LINE_BREAKS: frozenset[str] = frozenset("\n\r\x03\x0b\x0c\x1c\x1d\x1e\x85\u2028\
 
 _SHELL = r"(?:(?:ba|z|da|k|a|c|tc|mk|ya)?sh|fish)\b"
 _FETCH = r"\b(?:curl|wget)\b"
-_WRAP = r"(?:env|command|exec|nohup|xargs|busybox|nice|setsid|time|stdbuf|timeout|sudo|doas|caffeinate|unbuffer)"
+_INTERP = r"(?:python[0-9.]*|perl[0-9.]*|ruby|node(?:js)?|php[0-9.]*|osascript)\b"
+_PS = r"(?:pwsh|powershell)(?:\.exe)?\b"
+_STDIN = r"(?:-|/dev/stdin|/dev/fd/0|/proc/self/fd/0)(?=\s|$|[;&|)])"
+_END = r"(?=\s*+(?:[;&|)#\r\n]|[0-9]*+>(?!=)|$))"
+_STDIN_INTERP = (
+    rf"{_INTERP}(?:\s++(?:-(?![a-z0-9]*[cemrp])[a-z0-9]++|--(?!eval|print|command)[\w-]++))*+"
+    rf"(?:(?:\s++--)?\s++{_STDIN}|{_END})"
+    rf"|{_PS}(?:\s++-(?!(?:c|command|commandwithargs|cwa|e|ec|encodedcommand|f|file)\b)\w++"
+    r"(?:\s++(?!-)[^\s;&|()<>]++)?)*+"
+    rf"(?:\s++(?:-(?:c|command|f|file)\s++)?{_STDIN}|{_END})"
+)
+_WRAP = (
+    r"(?:env|command|exec|nohup|xargs|busybox|nice|setsid|time|stdbuf|timeout|sudo|doas|"
+    r"caffeinate|unbuffer|arch|ionice|chrt|flock)"
+)
 _PIPE = r"(?<!\|)(?<!\|\s)\|(?!\|)&?"
 _PATH = r"[^\s|;&()<>`]*/"
-_TARGET = rf"[({{]?\s*(?:(?:{_PATH})?{_WRAP}\b[^|;&()\r\n]*?\s)?(?:(?:{_PATH})?{_SHELL}|\$\{{?SHELL\b)"
+_TARGET = (
+    r"(?:[({]\s*+)*+"
+    rf"(?:(?:(?:{_PATH})?{_WRAP}\b[^|;&()\r\n]*?\s)?"
+    rf"(?:(?:{_PATH})?{_SHELL}|[\"']?\$\{{?SHELL\b"
+    r"|(?:source|\.)\s++(?:/dev/stdin|/dev/fd/0|/proc/self/fd/0|-)(?=\s|$|[;&|)])"
+    rf"|\"[^\"\r\n]*/{_SHELL}\"|'[^'\r\n]*/{_SHELL}'"
+    rf"|(?:`|\$\()[^`)|;&\r\n]*?\b{_SHELL})"
+    rf"|(?:(?:{_PATH})?{_WRAP}\b(?:\s++(?:-[^\s]++|[0-9.]++|(?!-)[^\s/|;&()]*+/[^\s]*+))*\s++)?"
+    rf"(?:{_PATH})?[\w.-]*+(?:[?*]|\[[^\]\s/]++\])[\w.?*\[\]-]*+(?=\s|$|[;&|)]))"
+)
+_INTERP_TARGET = (
+    r"(?:[({]\s*+)*+"
+    rf"(?:(?:{_PATH})?{_WRAP}\b[^|;&()\r\n]*?\s)?(?:{_PATH})?(?:{_STDIN_INTERP})"
+)
 _OPEN = r"(?:\$\(|<\(|(?<![\w\]])=\(|`)"
 _STARTER = rf"(?:\b{_SHELL}|\beval\b|\bsource\b|(?:^|(?<=[\s;&|(]))\.(?=\s))"
+_INTERP_RUNS = rf"(?<!-)\b(?:{_INTERP}|{_PS})(?:\s++-[\w-]++)*+(?:\s++-(?=\s))?(?:\s*+(?:<<<|<)\s*+|\s++)[\"']?{_OPEN}[^)`]*?{_FETCH}"
 _BETWEEN = rf"(?:(?!{_OPEN}|{_STARTER})[^;&|\r\n]|(?:\$\(|<\(|(?<![\w\]])=\()[^)]*+\)|`[^`]*+`)*?"
-_REMOTE_SCRIPT = rf"{_FETCH}(?:(?!{_FETCH})[^\r\n])*?(?:{_PIPE}|>\()\s*+{_TARGET}|{_STARTER}{_BETWEEN}{_OPEN}[^)`]*?{_FETCH}"
+_REMOTE_SCRIPT = (
+    rf"{_FETCH}(?:(?!{_FETCH})[^\r\n])*?(?:{_PIPE}|>\()\s*+{_TARGET}"
+    rf"|{_STARTER}{_BETWEEN}{_OPEN}[^)`]*?{_FETCH}"
+    rf"|{_FETCH}\s++[^|\s](?:(?!{_FETCH})[^\r\n])*?(?:{_PIPE}|>\()\s*+{_INTERP_TARGET}"
+    rf"|{_INTERP_RUNS}"
+)
 
 DENY_TEXT_RE = re.compile(
     r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
@@ -61,9 +94,15 @@ DENY_TEXT_RE = re.compile(
     re.I | re.M,
 )
 
+_CARET_ESCAPE_RE = re.compile(r"\^(?=[^\r\n])")
+_ANSI_C_QUOTE_RE = re.compile(r"\$'((?:[^'\\]|\\.)*)'")
+
 WINDOWS_DENY_TEXT_RE = re.compile(
-    r"(?:\bformat(?:\.com|\.exe)?\s+[a-z]:|\bvssadmin(?:\.exe)?\s+delete\b|\breg(?:\.exe)?\s+delete\b|"
-    r"\b(?:powershell|pwsh)(?:\.exe)?\s+(?:-\w+\s+)*-e(?:nc(?:odedcommand)?)\s)",
+    r"(?:\bformat(?:\.com|\.exe)?\s+[a-z]:|\bvssadmin(?:\.exe)?\s+delete\b|\breg(?:\.exe)?\s+(?:delete|import|restore)\b|"
+    r"\b(?:powershell|pwsh)(?:\.exe)?\s+(?:-\w+\s+)*[-/–—―]e(?:c|n(?:c(?:o(?:d(?:ed?\w*)?)?)?)?)?(?=[\s'\",:])|"
+    r"\b(?:invoke-expression|iex)\s*\(|\b(?:invoke-expression|iex)(?=\s)|\[scriptblock\]::create\s*\(|"
+    r"\b(?:set|add)-mppreference\b[^;&|\r\n]*?\s[-–—―](?:exclusion\w*|d(?!e[bf])\w*(?!(?::|\s+)['\"]?(?:\$false|false|0)['\"]?(?=[\s;&|)]|$)))|"
+    r"(?:\bcmd(?:\.exe)?\s*/[a-z]\s+|\$env:\w+[\\/])\s*(?:del|erase|rd|rmdir|diskpart|shutdown|taskkill|bcdedit|remove-item)\b)",
     re.I,
 )
 
@@ -86,6 +125,8 @@ ALWAYS_CONFIRM_COMBOS: dict[str, list[set[str]]] = {
         {"shift", "forwarddelete"},
         {"shift", "delete"},
         {"control", "return"},
+        {"cmd", "r"},
+        {"cmd", "l"},
     ],
     "linux": [
         {"shift", "forwarddelete"},
@@ -111,12 +152,56 @@ def contains_line_break(text: str) -> bool:
     return any(ch in LINE_BREAKS for ch in (text or ""))
 
 
+def _decode_ansi_c_quotes(text: str) -> str:
+    """Decode bash/zsh $'...' strings and cut at NUL (Freefall 0.3.0 gate hardening)."""
+    if "$'" not in text:
+        return text
+
+    def _repl(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        out: list[str] = []
+        i = 0
+        while i < len(raw):
+            ch = raw[i]
+            if ch == "\\" and i + 1 < len(raw):
+                nxt = raw[i + 1]
+                if nxt == "x" and i + 3 < len(raw):
+                    try:
+                        val = int(raw[i + 2 : i + 4], 16)
+                        if val == 0:
+                            break
+                        out.append(chr(val))
+                        i += 4
+                        continue
+                    except ValueError:
+                        pass
+                elif nxt == "0":
+                    break
+                elif nxt == "n":
+                    out.append("\n")
+                elif nxt == "r":
+                    out.append("\r")
+                elif nxt == "t":
+                    out.append("\t")
+                else:
+                    out.append(nxt)
+                i += 2
+            else:
+                out.append(ch)
+                i += 1
+        return "".join(out)
+
+    return _ANSI_C_QUOTE_RE.sub(_repl, text)
+
+
 def contains_hard_deny_text(text: str, *, platform: str | None = None) -> str | None:
     if not text:
         return None
     cleaned = strip_unicode_format_chars(text)
-    joined = re.sub(r"\\[\r\n]+", "", cleaned)
-    for variant in dict.fromkeys((cleaned, joined)):
+    decoded = _decode_ansi_c_quotes(cleaned)
+    joined = re.sub(r"\\[\r\n]+", "", decoded)
+    caret_free = _CARET_ESCAPE_RE.sub("", joined) if "^" in joined else joined
+    for variant in dict.fromkeys((cleaned, decoded, joined, caret_free)):
         if DENY_TEXT_RE.search(variant):
             return "hard_deny_dangerous_command_text"
         if resolve_platform(platform) == "windows" and WINDOWS_DENY_TEXT_RE.search(variant):
@@ -220,6 +305,29 @@ def _target_floor_requires_confirm(target_element: Mapping[str, Any] | None) -> 
     return None
 
 
+_RETURN_CONFIRM_ROLES: frozenset[str] = frozenset(
+    {"axtextarea", "textarea", "text area", "textbox", "text box", "document"}
+)
+_RETURN_CONFIRM_CHAT_RE = re.compile(
+    r"\b(message|chat|reply|comment|post|compose|composer|whatsapp|telegram|slack|discord|terminal|shell)\b",
+    re.I,
+)
+
+
+def _return_in_chat_or_text_field(element: Mapping[str, Any] | None) -> bool:
+    """Return True when pressing bare Return on `element` could send a message or run a command."""
+    if not element:
+        return False
+    role = normalize_visible_text(str(element.get("role") or ""))
+    if role in ("axsearchfield", "searchfield", "search field"):
+        return False
+    if role in _RETURN_CONFIRM_ROLES:
+        return True
+    if role in SAFE_FAST_FIELD_ROLES:
+        return any(_RETURN_CONFIRM_CHAT_RE.search(lbl) for lbl in _element_all_labels(element))
+    return False
+
+
 class SafetyGate:
     """4-Tier computer-use safety gate shared by Oracle, Chat tools, and Workflow computer-use."""
 
@@ -289,6 +397,8 @@ class SafetyGate:
                 return self._finalize_confirm("close_or_quit_shortcut", force_even_without_confirmations=True)
             if keys_set in ALWAYS_CONFIRM_COMBOS.get(self.platform, []):
                 return self._finalize_confirm("always_confirm_destructive_or_send_shortcut")
+            if keys_set in ({"return"}, {"enter"}) and _return_in_chat_or_text_field(effective_target):
+                return self._finalize_confirm("return_in_focused_chat_or_text_field")
 
         if cmd.verb in ("type", "el_type"):
             text_val = str(cmd.args.get("text") or "")

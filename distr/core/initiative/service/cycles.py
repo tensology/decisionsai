@@ -68,6 +68,26 @@ class InitiativeCycleMixin:
         self._last_handoff_resume_fingerprint = None  # allow fresh proposal after next idle
         self._qt_bridge.reset_idle_timer_requested.emit()
         logger.debug("InitiativeService: idle timer reset requested (chat_id=%s)", chat_id)
+        try:
+            from distr.core.initiative.arrival import (
+                DEFAULT_AWAY_THRESHOLD_S,
+                maybe_run_arrival_checkin,
+                record_user_activity,
+            )
+
+            gap = record_user_activity()
+            if gap >= DEFAULT_AWAY_THRESHOLD_S:
+                def _run_arrival():
+                    try:
+                        from distr.core.utils import load_settings_from_db
+
+                        maybe_run_arrival_checkin(load_settings_from_db(), away_seconds=gap)
+                    except Exception:
+                        logger.debug("Initiative arrival check-in skipped", exc_info=True)
+
+                threading.Thread(target=_run_arrival, daemon=True, name="initiative-arrival").start()
+        except Exception:
+            logger.debug("Initiative arrival activity tracking skipped", exc_info=True)
 
     def _reset_idle_timer_on_qt(self) -> None:
         self._idle_timer.start(self.IDLE_TIMEOUT_MS)
@@ -189,6 +209,14 @@ class InitiativeCycleMixin:
             _svc()._maybe_suggest_from_desktop_awareness(settings)
         except Exception:
             logger.debug("ambient suggestion cycle skipped", exc_info=True)
+        # Quiet background curiosity & read-only web research: stores findings
+        # silently into suggestion_store without intrusive notifications.
+        try:
+            from distr.core.initiative.silent_research import maybe_run_silent_research
+
+            maybe_run_silent_research(settings)
+        except Exception:
+            logger.debug("silent background research skipped", exc_info=True)
         # Debug mode (default off): the platform watching its own friction and
         # filing notes about ITSELF. Not the project's planning folder.
         try:

@@ -609,6 +609,7 @@ def system_prompt(
         )
     lines.append(
         "If needed, you may emit a single tool line (with no extra text on that turn): "
+        "[[TOOL:web_search {\"query\": \"<search query>\"}]] to quietly look up current info on the web, "
         "[[TOOL:development_overview {}]] to inspect recent Development projects/threads, "
         "[[TOOL:read_snippet {}]] / [[TOOL:read_snippet {\"snippet_id\": 1}]] to read saved snippets, "
         "[[TOOL:calendar_list {}]] to check upcoming calendar blocks, "
@@ -621,6 +622,20 @@ def system_prompt(
             "[[TOOL:delegate_to_development {\"project\": \"<name>\", \"prompt\": \"<task>\", \"autonomy_level\": \"orchestrate\"}]] "
             "to hand off coding work into a Development thread."
         )
+    else:
+        lines.append(
+            "You may also emit [[TOOL:delegate_to_development {\"project\": \"<name>\", \"prompt\": \"<task>\", "
+            "\"autonomy_level\": \"supervised\"}]] under Standard Initiative (ask-first) or "
+            "\"autonomy_level\": \"orchestrate\" under Own outcomes when you have run permission."
+        )
+    try:
+        from distr.core.initiative.policy import migrate_initiative_level
+        from distr.core.settings import load_settings_from_db
+
+        level = migrate_initiative_level(str((load_settings_from_db() or {}).get("initiative_level") or "operate"))
+        lines.append(f"Current Initiative posture: {level} (respect its boundaries).")
+    except Exception:
+        pass
     memory = _memory_block(agent.id)
     if memory:
         lines += ["", memory]
@@ -780,6 +795,26 @@ def _execute_group_tool(
         return f"Invalid tool arguments for {name}: {args['_parse_error']}"
 
     try:
+        if name == "web_search":
+            refusal = denied(agent.id, "read")
+            if refusal:
+                return refusal
+            query = str(args.get("query") or args.get("q") or "").strip()
+            if not query:
+                return "Give a non-empty 'query' to search the web."
+            from distr.core.initiative.silent_research import _default_web_search
+
+            results = _default_web_search(query, max_results=5)
+            if not results:
+                return f"No web results found for: {query}"
+            lines_out = [f"Web results for '{query}':"]
+            for idx, r in enumerate(results[:5], 1):
+                title = r.get("title") or "Untitled"
+                href = r.get("href") or ""
+                body = r.get("body") or ""
+                lines_out.append(f"{idx}. {title} ({href})\n   {body}")
+            return "\n".join(lines_out)[:MAX_TOOL_RESULT_CHARS]
+
         if name == "development_overview":
             project_id, err = _safe_int_arg(args.get("project_id"), "project_id")
             if err:
@@ -841,15 +876,36 @@ def _execute_group_tool(
             return str(out)[:MAX_TOOL_RESULT_CHARS]
 
         if name == "delegate_to_development":
+            requested_mode = str(args.get("autonomy_level") or "orchestrate").strip().lower() or "orchestrate"
             if not is_orchestrator:
-                return "Permission denied: only the orchestrator agent may delegate work to Development."
+                from distr.core.initiative.policy import migrate_initiative_level
+                from distr.core.settings import load_settings_from_db
+
+                settings = load_settings_from_db() or {}
+                level = migrate_initiative_level(str(settings.get("initiative_level") or "operate"))
+                if level == "observe":
+                    return (
+                        "Permission denied: Initiative is set to Quiet; only the orchestrator agent may delegate work to Development."
+                    )
+                if level == "operate" and requested_mode != "supervised":
+                    return (
+                        "Permission denied: under Standard Initiative, specialist agents may only delegate to Development "
+                        "in supervised (ask-first) mode; switch Initiative to Own outcomes for autonomous delegation."
+                    )
+                refusal = denied(agent.id, "run")
+                if refusal:
+                    return refusal
             tid, err = _safe_int_arg(args.get("thread_id"), "thread_id")
             if err:
                 return err
+            raw_prompt = str(args.get("prompt") or "").strip()
+            if not is_orchestrator and raw_prompt:
+                role_label = (agent.role or "").strip().splitlines()[0][:80] if (agent.role or "").strip() else "specialist"
+                raw_prompt = f"[Delegated by {agent.name} ({role_label})]\n{raw_prompt}"
             res = delegate_to_development_work(
-                str(args.get("prompt") or ""),
+                raw_prompt,
                 project=str(args.get("project") or ""),
-                autonomy_level=str(args.get("autonomy_level") or "orchestrate"),
+                autonomy_level=requested_mode,
                 thread_id=tid,
             )
             if not res.get("ok"):

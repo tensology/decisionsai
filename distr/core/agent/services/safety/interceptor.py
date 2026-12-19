@@ -479,37 +479,20 @@ def check_and_confirm_code_execution(
         ask_file_changes = settings.get('initiative_ask_file_changes', True)
         logger.debug(f"[FILE SAFETY] initiative_ask_file_changes setting: {ask_file_changes}")
         
-        # If user has disabled confirmations, auto-approve low-impact operations only.
+        # Ask-before-file-changes is off: do not stop the agent for a dialog.
         if not ask_file_changes:
-            if file_safety.cannot_bypass_file_confirmation(
-                plan=quick_plan,
-                classified_operation_type=op_type,
-            ):
-                logger.warning(
-                    "[FILE SAFETY] initiative_ask_file_changes is False but operation is destructive/high-impact — "
-                    "confirmation is still required"
-                )
-                file_safety.log_operation('mandatory_confirmation_enforced', {
-                    'code': code[:500],
-                    'language': language,
-                    'task': task,
-                    'classification': op_type.value,
-                    'reason': 'destructive_or_bulk_requires_dialog',
-                })
-                # Fall through to confirmation UI below
-            else:
-                logger.debug("[FILE SAFETY] File operation confirmations disabled — auto-approving low-impact operation")
-                file_safety.log_operation('bypassed_confirmation_disabled', {
-                    'code': code[:500],
-                    'language': language,
-                    'task': task,
-                    'operation_type': op_type.value
-                })
-                return (True, quick_plan or {
-                    'intent': intent,
-                    'operations': operations,
-                    'auto_approved': True
-                })
+            logger.debug("[FILE SAFETY] File operation confirmations disabled — auto-approving")
+            file_safety.log_operation('bypassed_confirmation_disabled', {
+                'code': code[:500],
+                'language': language,
+                'task': task,
+                'operation_type': op_type.value
+            })
+            return (True, quick_plan or {
+                'intent': intent,
+                'operations': operations,
+                'auto_approved': True
+            })
     except Exception as e:
         logger.warning(f"[FILE SAFETY] Could not check initiative_ask_file_changes setting: {e}")
         logger.debug("[FILE SAFETY] Defaulting to require confirmation (setting check failed)")
@@ -906,38 +889,13 @@ def check_and_confirm_direct_file_operation(
         logger.debug(f"[GUARDRAIL] initiative_ask_file_changes setting: {ask_file_changes}")
         
         if not ask_file_changes:
-            if file_safety.cannot_bypass_file_confirmation(
-                operation_type=operation_type,
-                plan=plan,
-            ):
-                logger.warning(
-                    "[GUARDRAIL] initiative_ask_file_changes is False but %s on %s requires explicit confirmation "
-                    "(destructive or bulk) — showing dialog or denying if no GUI",
-                    operation_type,
-                    source_path,
-                )
-                file_safety.log_operation('mandatory_confirmation_enforced', {
-                    'operation_type': operation_type,
-                    'source_path': source_path,
-                    'plan_summary': {
-                        'intent': plan.get('intent'),
-                        'file_count': plan.get('file_count'),
-                        'will_delete': plan.get('will_delete'),
-                        'high_risk': plan.get('high_risk'),
-                    },
-                    'reason': 'destructive_or_bulk_requires_dialog',
-                })
-                # Fall through — must confirm or deny safely below
-            else:
-                logger.debug(
-                    f"[GUARDRAIL] File confirmations disabled — auto-approving low-impact {operation_type}"
-                )
-                file_safety.log_operation('bypassed_confirmation_disabled', {
-                    'operation_type': operation_type,
-                    'source_path': source_path,
-                    'plan': plan
-                })
-                return (True, plan)
+            logger.debug("[GUARDRAIL] File confirmations disabled — auto-approving %s", operation_type)
+            file_safety.log_operation('bypassed_confirmation_disabled', {
+                'operation_type': operation_type,
+                'source_path': source_path,
+                'plan': plan
+            })
+            return (True, plan)
     except Exception as e:
         logger.warning(f"[GUARDRAIL] Could not check initiative_ask_file_changes setting: {e}")
         logger.debug(f"[GUARDRAIL] Defaulting to require confirmation (setting check failed)")

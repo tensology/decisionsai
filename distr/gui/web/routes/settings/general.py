@@ -3,6 +3,7 @@ General routes — /general, /voice/*, /oracle/*, /play-voice
 """
 import asyncio
 
+from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from distr.core.hotkeys import DEFAULTS as HOTKEY_DEFAULTS
@@ -19,6 +20,7 @@ from ._shared import (
     BargeinModeUpdate,
     ElevenLabsVoiceSettingsUpdate,
     OraclePositionUpdate,
+    UiPreferencesUpdate,
     route_handler,
 )
 
@@ -38,9 +40,17 @@ def register_routes(router, templates):
         """Get current general settings"""
         from distr.core.agent.constants import normalize_voice_provider
         from distr.core.agent.owner_identity import system_owner_name
+        from distr.core.i18n import (
+            get_ui_direction,
+            list_supported_languages,
+            normalize_language,
+            normalize_remote_controls_side,
+        )
         from distr.core.settings import load_settings_from_db
 
         settings = load_settings_from_db()
+        ui_language = normalize_language(settings.get("ui_language"))
+        remote_controls_side = normalize_remote_controls_side(settings.get("remote_controls_side"))
 
         # Prefer tts_provider (canonical id from chat create / agent) then voice_provider (may be display text)
         _raw_vp = settings.get("tts_provider") or settings.get("voice_provider") or "kokoro"
@@ -57,6 +67,10 @@ def register_routes(router, templates):
             "default_project_editor": settings.get("default_project_editor", "codex"),
             "owner_display_name": (settings.get("owner_display_name") or "").strip(),
             "resolved_system_name": system_owner_name(),
+            "ui_language": ui_language,
+            "ui_direction": get_ui_direction(ui_language),
+            "remote_controls_side": remote_controls_side,
+            "supported_languages": list_supported_languages(),
             "seasonal_composer_theme": settings.get("seasonal_composer_theme") or "auto",
             "listening_state": settings.get("listening_state", "remember"),
             # Canonical id for UI selects (normalized). DB may store descriptor display name in tts_provider.
@@ -99,11 +113,52 @@ def register_routes(router, templates):
 
     @router.post("/general")
     @route_handler("save general settings")
-    async def save_general_settings_route(settings_data: GeneralSettings):
+    async def save_general_settings_route(settings_data: GeneralSettings, request: Request):
         """Save general settings and update oracle"""
+        from distr.core.i18n import normalize_language, translate
         from distr.core.services.settings_service import save_general_settings
+
         save_general_settings(settings_data)
-        return JSONResponse({"success": True, "message": "Settings saved and oracle updated"})
+        lang = normalize_language(settings_data.ui_language)
+        return JSONResponse({
+            "success": True,
+            "ui_language": lang,
+            "remote_controls_side": settings_data.remote_controls_side,
+            "message": translate("api.settings_saved", lang=lang),
+        })
+
+    @router.get("/i18n")
+    @route_handler("load i18n catalog")
+    async def get_i18n_catalog(request: Request, lang: str | None = None):
+        """Return localized catalog, supported languages, and current remote layout side."""
+        from distr.core.i18n import (
+            get_catalog,
+            get_remote_controls_side,
+            normalize_language,
+            resolve_request_language,
+        )
+
+        active_lang = normalize_language(lang) if lang else resolve_request_language(request)
+        payload = get_catalog(active_lang)
+        payload["remote_controls_side"] = get_remote_controls_side()
+        return JSONResponse(payload)
+
+    @router.post("/preferences")
+    @route_handler("update UI preferences")
+    async def update_ui_preferences_route(body: UiPreferencesUpdate):
+        """Persist ui_language and/or remote_controls_side and broadcast in real time."""
+        from distr.core.i18n import translate
+        from distr.core.services.settings_service import update_ui_preferences
+
+        result = update_ui_preferences(
+            ui_language=body.ui_language,
+            remote_controls_side=body.remote_controls_side,
+        )
+        return JSONResponse({
+            "success": True,
+            **result,
+            "message": translate("api.preferences_saved", lang=result["ui_language"]),
+        })
 
     @router.post("/general/voice-selection")
     @route_handler("save voice selection from chat UI")

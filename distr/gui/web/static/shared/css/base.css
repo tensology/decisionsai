@@ -845,3 +845,10 @@ textarea:focus-visible {
 time {
     font-variant-numeric: tabular-nums;
 }
+
+/* Keep code blocks and terminal snippets left-to-right when Arabic RTL is active */
+html[dir="rtl"] code,
+html[dir="rtl"] pre {
+    direction: ltr;
+    unicode-bidi: isolate;
+}

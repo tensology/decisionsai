@@ -199,7 +199,7 @@ def _spoken_text(texts: Iterable[str]) -> str:
     try:
         from distr.core.human_engagement import voice_friendly_text
 
-        return voice_friendly_text(body) or body
+        return voice_friendly_text(body, concise=True) or body
     except Exception:
         return body
 

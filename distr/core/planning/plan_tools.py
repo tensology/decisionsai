@@ -225,6 +225,35 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                          "access, links, screenshot). Does not create the ticket; pass the draft to plan_build_tickets to create it.",
                          "parameters": {"type": "object", "properties": {"route": {"type": "string"}, "reason": _REASON},
                                         "required": ["route", "reason"]}},
+    "cutroom_director": {
+        "description": "Local pre-vis evidence for visual pacing, comedy setup and payoff, rhythm, frame motion, accent offsets, and master audio sync. Review only. Defaults to latest board render. Use labeled zero-based cue frames.",
+        "parameters": {"type":"object", "properties":{
+            "item_id":{"type":"integer"}, "reason":_REASON,
+            "previz_version":{"type":"string"}, "audio":{"type":"string"},
+            "playhead_s":{"type":"number","minimum":0},
+            "cues":{"type":"array","maxItems":48,"items":{"type":"object","properties":{
+                "frame":{"type":"integer","minimum":0},"label":{"type":"string"}},"required":["frame","label"]}}},
+            "required":["item_id","reason"]}},
+    "cutroom_flow": {
+        "description": "Read-only flow review. Measure visual breaks, per-beat pacing, lighting, floor reflections and action against sync. Select video or previz_version. See project .planning/flow-judge/board-ID.json for shot rules.",
+        "parameters": {"type": "object", "properties": {
+            "item_id": {"type": "integer"}, "audio": {"type": "string"},
+            "video": {"type": "string"}, "previz_version": {"type": "string"},
+            "fps": {"type": "number"}, "reason": _REASON,
+            "compact": {"type": "boolean", "description": "Return findings and beat scores without long frame traces."}},
+            "required": ["item_id", "audio", "fps", "reason"]}},
+    "cutroom_sync": {
+        "description": "Read soundtrack peaks at storyboard cues, compare storyboard reference windows, check render audio lag and preview picture retiming. Media paths are relative to project media. Anchors pair output and source frame boundaries. Does not edit media.",
+        "parameters": {"type": "object", "properties": {
+            "item_id": {"type": "integer"}, "audio": {"type": "string"},
+            "video": {"type": "string"}, "previz_version": {"type": "string"},
+            "fps": {"type": "number"},
+            "envelope_start_frame": {"type": "integer", "minimum": 0,
+                                     "description": "Return up to 480 per-frame audio levels starting here for animation."},
+            "references": {"type": "array", "items": {"type": "string"},
+                           "description": "Optional ordered board image keys, identity first, full body second, then action cues. Returns hashes and dimensions without uploading."},
+            "anchors": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+            "reason": _REASON}, "required": ["item_id", "audio", "fps", "reason"]}},
     "cutroom_inspect": {"description": "Inspect a Cutroom storyboard timeline (all shots, layers, markers, total duration, and missing media).",
                         "parameters": {"type": "object", "properties": {"item_id": {"type": "integer"}, "reason": _REASON},
                                        "required": ["item_id", "reason"]}},
@@ -266,17 +295,26 @@ def plan_page_ticket(route: str, *, project_folder: Optional[str] = None, **_: A
     return _ok("plan_page_ticket", f"Draft ticket for {data['route']}: {data['title']}.", **data)
 
 
+def _cutroom_storyboard(workspace_id: int, item_id: int) -> dict[str, Any]:
+    from distr.core.planning import service
+
+    workspace = service.get_workspace(workspace_id) or {}
+    for item in workspace.get("items", []):
+        if (item.get("id") == item_id and item.get("item_type") == "wireframe"
+                and item.get("content_format") == "wire"
+                and "# decisions-board: generative" not in (item.get("content") or "")):
+            return item
+    raise LookupError(f"Storyboard item {item_id} not found in workspace #{workspace_id}.")
+
+
 def cutroom_inspect(item_id: int, *, project_folder: Optional[str] = None, **_: Any) -> dict[str, Any]:
     """Inspect a Cutroom storyboard timeline with full untruncated shots, layers, and markers."""
     from pathlib import Path
-    from distr.core.planning import service
     from distr.core.planning.cutroom_ops import inspect_timeline
 
     try:
         workspace_id = resolve_workspace(project_folder)
-        item = service.get_item(int(item_id))
-        if not item or int(item.get("workspace_id") or 0) != int(workspace_id):
-            raise LookupError(f"Storyboard item {item_id} not found in workspace #{workspace_id}.")
+        item = _cutroom_storyboard(workspace_id, int(item_id))
         pdir = Path(project_folder) if project_folder else None
         info = inspect_timeline(str(item.get("content") or ""), project_folder=pdir)
     except Exception as exc:
@@ -288,6 +326,112 @@ def cutroom_inspect(item_id: int, *, project_folder: Optional[str] = None, **_: 
         revision=item.get("revision_count"),
         **info,
     )
+
+
+def cutroom_sync(item_id: int, audio: str, fps: float, *, video=None, previz_version=None,
+                 anchors=None, references=None, envelope_start_frame=None, project_folder=None, **_) -> dict[str, Any]:
+    from distr.core.planning.blender_previz import get_previz_media
+    from distr.core.planning.cutroom_sync import analyze, motion_envelope, reference_bundle, reference_windows
+    from distr.core.planning.timeline_export import _safe_media_path
+
+    try:
+        board = cutroom_inspect(item_id, project_folder=project_folder)
+        if not board["ok"]:
+            raise ValueError(board["summary"])
+        root = Path(project_folder).resolve()
+        if video and previz_version:
+            raise ValueError("Choose a media file or a pre-vis version.")
+        master = _safe_media_path(root, audio)
+        render = _safe_media_path(root, video) if video else None
+        if previz_version:
+            render = get_previz_media(root / ".planning", int(item_id), previz_version, "video")[0]
+        if not master or (video and not render) or any(
+            path and not path.resolve().is_relative_to(root) for path in (render, master)
+        ):
+            raise ValueError("Media must exist inside this project.")
+        data = analyze(master, board["markers"], float(fps), render, anchors)
+        if envelope_start_frame is not None:
+            if type(envelope_start_frame) is not int or envelope_start_frame < 0:
+                raise ValueError("Use a nonnegative audio envelope frame.")
+            levels = motion_envelope(master, float(fps))
+            data["envelope"] = dict(start_frame=envelope_start_frame, total_frames=len(levels),
+                                    values=levels[envelope_start_frame:envelope_start_frame + 480])
+        if references:
+            data["references"] = reference_bundle(root / ".planning", board["shots"], references)
+        if render:
+            data["picture"] = reference_windows(render, root / ".planning", board["shots"])
+        return _ok("cutroom_sync", f"Measured {len(data['cues'])} storyboard cues.",
+                   revision=board["revision"], **data)
+    except Exception as exc:
+        return _fail("cutroom_sync", str(exc))
+
+
+def cutroom_director(item_id, *, previz_version=None, audio=None, playhead_s=0,
+                     cues=None, project_folder=None, **_):
+    from .cutroom_director import board_report
+    from .timeline_export import _safe_media_path
+    try:
+        root = Path(project_folder).resolve()
+        planning = (root / ".planning").resolve()
+        if not planning.is_relative_to(root):
+            raise ValueError("Planning folder escapes project.")
+        master = _safe_media_path(root, audio) if audio else None
+        if audio and (Path(audio).is_absolute() or not master or not master.is_relative_to(root)):
+            raise ValueError("Select project audio.")
+        board = cutroom_inspect(item_id, project_folder=project_folder)
+        if not board["ok"]:
+            raise ValueError(board["summary"])
+        data = board_report(planning, board, previz_version, master, float(playhead_s), cues)
+        return _ok("cutroom_director", f"Reviewed {data['version']} at frame {data['playhead_frame']}.",
+                   review_only=True, **data)
+    except Exception as exc:
+        return _fail("cutroom_director", str(exc))
+
+
+def cutroom_flow(item_id: int, audio: str, fps: float, *, video=None, previz_version=None,
+                 project_folder=None, compact=False, **_) -> dict[str, Any]:
+    import json
+    from distr.core.planning.blender_previz import get_previz_media
+    from distr.core.planning.cutroom_flow import judge
+    from distr.core.planning.timeline_export import _safe_media_path
+
+    try:
+        root = Path(project_folder).resolve()
+        planning = root / ".planning"
+        if not planning.resolve().is_relative_to(root):
+            raise ValueError("Planning folder escapes project.")
+        if bool(video) == bool(previz_version):
+            raise ValueError("Choose one video or pre-vis version.")
+        for path in (audio, video):
+            if path and (Path(path).is_absolute() or ".." in Path(path).parts):
+                raise ValueError("Expected a project media path.")
+        result = cutroom_sync(item_id, audio, fps, video=video, previz_version=previz_version,
+                              project_folder=project_folder)
+        if not result["ok"]:
+            raise ValueError(result["summary"])
+        board = cutroom_inspect(item_id, project_folder=project_folder)
+        if not board["ok"] or board["revision"] != result["revision"]:
+            raise ValueError("Storyboard changed during analysis.")
+        render = (get_previz_media(planning, int(item_id), previz_version, "video")[0]
+                  if previz_version else _safe_media_path(root, video))
+        rules_file = planning / "flow-judge" / f"board-{int(item_id)}.json"
+        if not rules_file.resolve().is_relative_to(root):
+            raise ValueError("Review rules escape project.")
+        rules = json.loads(rules_file.read_text()) if rules_file.exists() else {}
+        data = judge(render, _safe_media_path(root, audio), planning, board["shots"], result, rules)
+        if compact:
+            data.pop("frame_series")
+            data["sync"] = {key: result[key] for key in ("summary", "fps", "duration_s", "audio_check")}
+            for beat in data["beats"]:
+                evidence = beat.pop("evidence")
+                beat["audio"] = evidence["audio"]
+                if "action" in evidence:
+                    beat["action"] = {k: v for k, v in evidence["action"].items()
+                                      if k not in ("profile", "foot_band_dark_coverage", "weak_connection_frames")}
+        return _ok("cutroom_flow", f"Flow {data['flow_score']}, {len(data['breaks'])} findings.",
+                   item_id=item_id, revision=result["revision"], source=video or previz_version, **data)
+    except Exception as exc:
+        return _fail("cutroom_flow", str(exc))
 
 
 def cutroom_edit_ops(
@@ -306,9 +450,7 @@ def cutroom_edit_ops(
 
     try:
         workspace_id = resolve_workspace(project_folder)
-        item = service.get_item(int(item_id))
-        if not item or int(item.get("workspace_id") or 0) != int(workspace_id):
-            raise LookupError(f"Storyboard item {item_id} not found in workspace #{workspace_id}.")
+        item = _cutroom_storyboard(workspace_id, int(item_id))
         pdir = Path(project_folder) if project_folder else None
         diff = plan_cutroom_diff(str(item.get("content") or ""), list(ops or []), project_dir=pdir)
         if dry_run:
@@ -348,6 +490,9 @@ DISPATCH = {
     "plan_build_tickets": plan_build_tickets,
     "plan_blueprint": plan_blueprint,
     "plan_page_ticket": plan_page_ticket,
+    "cutroom_sync": cutroom_sync,
+    "cutroom_director": cutroom_director,
+    "cutroom_flow": cutroom_flow,
     "cutroom_inspect": cutroom_inspect,
     "cutroom_edit_ops": cutroom_edit_ops,
 }

@@ -18,6 +18,13 @@ from typing import Sequence
 
 from PIL import Image, ImageChops, ImageDraw
 
+from .secure_field_mask import (
+    extract_secure_field_rects,
+    is_secure_field_element,
+    mask_secure_fields,
+    verify_secure_fields_masked,
+)
+
 LIT_THRESHOLD = 24
 DEFAULT_LEAK_LIMIT = 0.005
 

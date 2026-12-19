@@ -856,6 +856,21 @@
     "tags": ["harness", "audit", "reference-adapted"]
   },
   {
+    "id": "cutroom-video-styles",
+    "name": "cutroom-video-styles",
+    "description": "Art direction, Blender 3D lighting/world presets, retention hooks, dual-aspect safe zones, and 132 visual style blueprints adapted from doorlessai/explainer-video for DecisionsAI Cutroom (HyperFrames, Blender 3D layers, Blender previz, and shot pipelines). Use when building or styling Cutroom videos, adding new Cutroom HyperFrame or 3D templates, or designing Blender lighting, camera blocking, and visual styles.",
+    "path": "cutroom-video-styles",
+    "source": "reference-adapted",
+    "provenance": {
+      "repo": "https://github.com/doorlessai/explainer-video",
+      "commit": "47369c4",
+      "adapted_from": "skills/explainer-video/SKILL.md"
+    },
+    "conflict_policy": "local_preferred",
+    "target_surfaces": ["codex", "claude", "cursor", "gemini", "cline", "pi"],
+    "tags": ["cutroom", "video", "blender", "hyperframes", "reference-adapted"]
+  },
+  {
     "id": "decisions-harness-optimize",
     "name": "decisions-harness-optimize",
     "description": "Use after a verified Decisions harness audit when the user asks to apply safe fixes to harness drift, dead references, stale projected skills, duplicate routing, bloated state files, or invalid local config.",

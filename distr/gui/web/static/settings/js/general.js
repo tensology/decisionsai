@@ -98,6 +98,24 @@ async function loadGeneralSettings() {
         const seasonalSelect = document.getElementById('seasonal_composer_theme');
         if (seasonalSelect) seasonalSelect.value = settings.seasonal_composer_theme || 'auto';
 
+        const uiLangSelect = document.getElementById('ui_language');
+        if (uiLangSelect) {
+            uiLangSelect.value = settings.ui_language || 'en';
+        }
+        const remoteSideToggle = document.getElementById('remote_controls_side_right');
+        const remoteSideBadge = document.getElementById('remote_controls_side_badge');
+        const resolvedRemoteSide = settings.remote_controls_side === 'left' ? 'left' : 'right';
+        if (remoteSideToggle) {
+            remoteSideToggle.checked = resolvedRemoteSide === 'right';
+        }
+        if (remoteSideBadge) {
+            const t = window.DecisionsI18n ? window.DecisionsI18n.t : (_k, f) => f;
+            remoteSideBadge.textContent = resolvedRemoteSide === 'right'
+                ? t('settings.remote_side.right', 'Right')
+                : t('settings.remote_side.left', 'Left');
+        }
+        bindInstantUiPreferences();
+
         // Load listening state radio buttons
         const listeningState = settings.listening_state || 'remember';
         if (listeningState === 'remember') {
@@ -259,7 +277,9 @@ async function saveGeneralSettings() {
             restore_position: document.getElementById('restore_position').checked,
             oracle_position: document.getElementById('oracle_position').value,
             global_ptt_hotkey_enabled: document.getElementById('shortcuts_global_ptt_hotkey_enabled') ? document.getElementById('shortcuts_global_ptt_hotkey_enabled').checked : true,
-            global_ptt_hotkey_combo: document.getElementById('shortcuts_global_ptt_hotkey_combo') ? document.getElementById('shortcuts_global_ptt_hotkey_combo').value : 'option_command'
+            global_ptt_hotkey_combo: document.getElementById('shortcuts_global_ptt_hotkey_combo') ? document.getElementById('shortcuts_global_ptt_hotkey_combo').value : 'option_command',
+            ui_language: (document.getElementById('ui_language') || {}).value || 'en',
+            remote_controls_side: (document.getElementById('remote_controls_side_right') && !document.getElementById('remote_controls_side_right').checked) ? 'left' : 'right'
         };
 
         // Set voice for each provider from the registry (active provider gets
@@ -1547,6 +1567,80 @@ document.addEventListener('DOMContentLoaded', () => {
         if (player) player.play(select ? select.value : 'bell');
     });
 });
+
+let _instantUiPrefsBound = false;
+function bindInstantUiPreferences() {
+    if (_instantUiPrefsBound) return;
+    const langSelect = document.getElementById('ui_language');
+    const sideToggle = document.getElementById('remote_controls_side_right');
+    const sideBadge = document.getElementById('remote_controls_side_badge');
+    if (!langSelect && !sideToggle) return;
+    _instantUiPrefsBound = true;
+
+    const refreshSideBadge = (side) => {
+        if (!sideBadge) return;
+        const t = window.DecisionsI18n ? window.DecisionsI18n.t : (_k, f) => f;
+        sideBadge.textContent = side === 'left'
+            ? t('settings.remote_side.left', 'Left')
+            : t('settings.remote_side.right', 'Right');
+    };
+
+    if (langSelect) {
+        langSelect.addEventListener('change', async () => {
+            const nextLang = langSelect.value || 'en';
+            try {
+                if (window.DecisionsI18n) {
+                    await window.DecisionsI18n.setLanguage(nextLang);
+                } else {
+                    await fetch('/api/preferences', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ui_language: nextLang }),
+                    });
+                }
+                refreshSideBadge(sideToggle && !sideToggle.checked ? 'left' : 'right');
+                if (typeof showToast === 'function') {
+                    const msg = window.DecisionsI18n
+                        ? window.DecisionsI18n.t('settings.language.saved', 'Language updated')
+                        : 'Language updated';
+                    showToast(msg, 'success');
+                }
+            } catch (err) {
+                console.error('Failed to switch language:', err);
+                if (typeof showToast === 'function') showToast(err.message || 'Failed to switch language', 'error');
+            }
+        });
+    }
+
+    if (sideToggle) {
+        sideToggle.addEventListener('change', async () => {
+            const nextSide = sideToggle.checked ? 'right' : 'left';
+            refreshSideBadge(nextSide);
+            try {
+                if (window.DecisionsI18n) {
+                    await window.DecisionsI18n.setRemoteControlsSide(nextSide);
+                } else {
+                    await fetch('/api/preferences', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ remote_controls_side: nextSide }),
+                    });
+                }
+                if (typeof showToast === 'function') {
+                    const msg = window.DecisionsI18n
+                        ? window.DecisionsI18n.t('settings.remote_side.saved', 'Remote controls position updated')
+                        : 'Remote controls position updated';
+                    showToast(msg, 'success');
+                }
+            } catch (err) {
+                console.error('Failed to switch remote controls side:', err);
+                sideToggle.checked = !sideToggle.checked;
+                refreshSideBadge(sideToggle.checked ? 'right' : 'left');
+                if (typeof showToast === 'function') showToast(err.message || 'Failed to update remote controls position', 'error');
+            }
+        });
+    }
+}
 
 // Export functions for use in other files
 window.loadGeneralSettings = loadGeneralSettings;

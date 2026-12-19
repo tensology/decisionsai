@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import threading
@@ -72,6 +73,45 @@ FORBIDDEN_EVENT_TYPES: frozenset[str] = frozenset(
 
 class CodexBridgeError(RuntimeError):
     """Fail-closed error from the locked-down Codex subscription provider."""
+
+
+MODEL_NOT_ON_PLAN_RE = re.compile(
+    r"model_not_found|model is not supported|model[^.]{0,80}does not exist",
+    re.I,
+)
+
+
+def codex_error(prefix: str, err: Any, model: str | None = None) -> str:
+    """Format a Codex CLI/API error in plain words with plan guidance (Freefall 0.3.0)."""
+    raw = str((err.get("message") if isinstance(err, dict) else err) or "unknown")
+    text, code = raw, ""
+    start = raw.find("{")
+    if start >= 0:
+        try:
+            body, _ = json.JSONDecoder().raw_decode(raw[start:])
+        except ValueError:
+            body = None
+        inner = body.get("error") if isinstance(body, dict) else None
+        inner = inner if isinstance(inner, dict) else body if isinstance(body, dict) else {}
+        if isinstance(inner.get("message"), str) and inner["message"].strip():
+            head = raw[:start].strip(" :")
+            text = (f"{head}: " if head else "") + inner["message"].strip()
+            code = str(inner.get("code") or "")
+    out = f"{prefix}: {text[:300]}"
+    if code == "model_not_found" or MODEL_NOT_ON_PLAN_RE.search(raw):
+        if model:
+            out += (
+                f' DecisionsAI asked Codex for "{model[:80]}". '
+                'Set the model to "default" so Codex picks one your ChatGPT plan includes.'
+            )
+        elif model == "":
+            out += (
+                ' DecisionsAI asked for no model, so Codex used the "model" line in ~/.codex/config.toml. '
+                "Remove that line or set a model your ChatGPT plan includes."
+            )
+        else:
+            out += ' Set the model to "default", and check the "model" line in ~/.codex/config.toml.'
+    return out
 
 
 @dataclass
@@ -155,7 +195,7 @@ class CodexSubscriptionBridge:
                     raise CodexBridgeError("Codex CLI timed out")
                 code, output = res
             if code != 0:
-                raise CodexBridgeError(f"Codex CLI exited with status {code}")
+                raise CodexBridgeError(codex_error(f"Codex CLI exited with status {code}", output, self.model))
             reply = self.verify_jsonl_events_fail_closed(output)
             if not reply:
                 raise CodexBridgeError("Codex CLI returned an empty verified reply")
@@ -195,13 +235,18 @@ _codex_checked_ready: bool | None = None
 
 
 def warm_default_codex_bridge() -> bool:
-    """Background check verifying whether signed-in Codex is ready on this Mac."""
+    """Background check verifying whether signed-in Codex is ready on this Mac.
+
+    Never caches a signed-out ``False`` result so signing in with ``codex login``
+    is picked up immediately on the next call (Freefall #1533).
+    """
     global _codex_checked_ready
     with _warm_lock:
-        if _codex_checked_ready is not None:
-            return _codex_checked_ready
+        if _codex_checked_ready is True:
+            return True
     rep = detect_local_accounts(include_ollama=False, timeout=2.5)
     ready = rep.cli_statuses.get("codex") == SIGNED_IN
-    with _warm_lock:
-        _codex_checked_ready = ready
+    if ready:
+        with _warm_lock:
+            _codex_checked_ready = True
     return ready

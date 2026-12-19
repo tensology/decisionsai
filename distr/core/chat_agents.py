@@ -163,10 +163,28 @@ def agent_instructions(chat_id):
 
         peers = peer_summary(agent_id)
         if peers:
-            text += ("\nOther agents you can reach with the message_agent tool:\n" + peers)
+            text += (
+                "\nOther agents you can reach with the message_agent tool "
+                "(consult or delegate to the best-suited specialist when a task matches their role; "
+                "specialists can run web_search, inspect Development, and return findings to you to synthesize naturally):\n"
+                + peers
+            )
         groups = group_summary(agent_id)
         if groups:
             text += ("\nAgent groups you belong to (pass group_id to message_agent to reply inside a group):\n" + groups)
+        try:
+            from distr.core.initiative.policy import migrate_initiative_level
+            from distr.core.settings import load_settings_from_db
+
+            level = migrate_initiative_level(str((load_settings_from_db() or {}).get("initiative_level") or "operate"))
+            posture_note = {
+                "observe": "Quiet (read-only background; respond directly when asked, no autonomous specialist delegation)",
+                "operate": "Standard (specialists may research and propose supervised/ask-first Development tasks; confirm before acting)",
+                "own": "Own outcomes (specialists may research silently and queue role-matched Development work end to end, respecting safety checks)",
+            }.get(level, "Standard")
+            text += f"\nActive Initiative posture: {posture_note}."
+        except Exception:
+            pass
         private = agent_memory_snippet(agent_id)
         if private:
             text += "\nYour private memory (only you see this):\n" + private

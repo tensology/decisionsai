@@ -26,7 +26,7 @@ import {
 } from './shell/board-storage.js';
 import { createThreadDialogsController } from './shell/thread-dialogs.js';
 import { catalogModels, providerLabel } from './shared/models.js';
-import { createPlanning } from './planning/index.js?v=20261215-elements1';
+import { createPlanning } from './planning/index.js?v=20261216-cutroom1';
 import { seedPlanHistory } from './planning/back.js?v=20261102-verify';
 import { planCrumbs, renderPlanCrumbs, clearPlanCrumbs } from './planning/breadcrumb.js?v=20261111-nav-apply-chrome4';
 import { setOverflowLabel } from './shared/overflow-names.js?v=20261111-overflow-names3';
@@ -99,7 +99,7 @@ const state = {
         backend: '',
         execution_profile: 'code',
         autonomy_level: 'full',
-        permission_mode: 'standard',
+        permission_mode: 'trusted',
         reasoning_effort: 'medium',
         service_tier: 'standard',
         ticket_id: null,
@@ -1459,11 +1459,13 @@ async function openBoardPlan(boardKey, options) {
     setWorkspaceMode('plan', { focus: false, updateUrl: false, boardPlan: true });
     sidebar.closeBoardContextMenu();
     // Push the plan URL now so navigating away mid-load is never overwritten by a late push.
-    if (options?.updateUrl !== false) setDevelopmentLocation(developmentBoardPath(board.key, 'plan'), options);
+    const planPath = developmentBoardPath(board.key, 'plan');
+    const cutroom = Boolean(options?.timelineOpen);
+    if (options?.updateUrl !== false) setDevelopmentLocation(cutroom ? `${planPath}?cutroom=1` : planPath, options);
     await planning.openBoard(board, state.projects, {
         settingsMode: state.planSettingsMode,
         storyboardItemId: options?.storyboardItemId,
-        timelineOpen: options?.timelineOpen,
+        timelineOpen: cutroom,
     });
     // A newer plan open or leaving the plan makes this load stale; planning ignores its result.
     return planToken === state.planOpenToken && state.workspaceMode === 'plan';
@@ -2008,10 +2010,15 @@ function showEmptyTask(options) {
 
 function startNewDevelopment(options) {
     // fix2: a new thread must not inherit the last viewed thread's autonomy
-    // (e.g. a Tensology "goal" thread).
-    if (state.currentChat && state.draft) {
+    // (e.g. a Tensology "goal" thread) or a manually pinned model/provider.
+    if (state.draft) {
         state.draft.autonomy_level = 'full';
+        state.draft.route_mode = 'auto';
+        state.draft.backend = '';
+        state.draft.provider = '';
+        state.draft.model_name = '';
         threads_composer.updateModeLabel?.();
+        threads_composer.updateModelLabel?.();
     }
     state.boardScopedDraft = false;
     state.attachments = [];
@@ -2355,7 +2362,7 @@ async function restoreDevelopmentLocation(options) {
                 // behind it, so the browser Back button lands on the Kanban too.
                 if (!options?.fromHistory) seedPlanHistory(window.history, window.location, developmentBoardPath(board.key, 'kanban'));
                 // Do not hold routeLoading for the plan fetch: sidebar/switcher stay usable.
-                openBoardPlan(board.key, { updateUrl: false }).catch(() => {});
+                openBoardPlan(board.key, { updateUrl: false, timelineOpen: Boolean(route.cutroom) }).catch(() => {});
             }
             else if (route.view === 'kanban') {
                 const detail = await openBoardKanban(board.key, { updateUrl: false });
@@ -3357,6 +3364,12 @@ const planning = createPlanning({
         return state.skills;
     },
     openBoardPlan,
+    onCutroomView: (open) => {
+        const board = boardByKey(state.selectedBoardKey);
+        if (!board || state.workspaceMode !== 'plan') return;
+        const planPath = developmentBoardPath(board.key, 'plan');
+        setDevelopmentLocation(open ? `${planPath}?cutroom=1` : planPath, { replace: true });
+    },
     openPlanTicket,
     openHome: () => setWorkspaceMode('plan'),
     openBoardLink: (boardKey) => sidebar.openBoardLinkDialog(boardKey),

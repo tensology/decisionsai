@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from distr.core.planning.beat_content import normalize_content_type, previs_mismatch
 from distr.core.planning.blender_previz import find_blender
 from distr.core.planning.timeline_export import _safe_media_path
 
@@ -68,10 +69,17 @@ def _overlay_spec_dict(spec: dict[str, Any], *, project_folder: Path | None) -> 
     kind = _ENTITY_ALIASES.get(raw_kind, raw_kind)
     if kind not in ENTITY_KINDS:
         kind = "glass_orb"
-    raw_move = str(spec.get("camera_move") or "orbit_right").strip().lower()
+    content_type = normalize_content_type(
+        spec.get("content_type"),
+        " ".join(str(spec.get(key) or "") for key in ("entity_kind", "text_3d", "title", "name")),
+    )
+    explicit_move = bool(str(spec.get("camera_move") or "").strip())
+    raw_move = str(spec.get("camera_move") or ("push_in" if content_type == "intro_3d" else "orbit_right")).strip().lower()
     move = _MOVE_ALIASES.get(raw_move, raw_move)
     if move not in CAMERA_MOVES:
-        move = "orbit_right"
+        move = "push_in" if content_type == "intro_3d" else "orbit_right"
+    if content_type == "intro_3d" and not explicit_move and move in {"orbit_right", "orbit_left"}:
+        move = "push_in"
     accent = str(spec.get("accent_color") or spec.get("color") or "#f97316").strip()
     accent_rgba = _hex_to_rgba(accent)
     dur = round(max(0.4, min(30.0, float(spec.get("duration") or 4.0))), 2)
@@ -82,34 +90,39 @@ def _overlay_spec_dict(spec: dict[str, Any], *, project_folder: Path | None) -> 
     if height % 2:
         height -= 1
     fps = max(12, min(60, int(spec.get("fps") or 24)))
-    transparent = bool(spec.get("transparent", True))
+    transparent = False if content_type == "intro_3d" else bool(spec.get("transparent", True))
     engine = str(spec.get("engine") or "eevee").strip().lower()
     if engine not in {"eevee", "workbench"}:
         engine = "eevee"
 
     cam_s, cam_e = _pose_for_move(move)
     mat_style = "glass" if "glass" in kind else ("metallic" if kind in {"logo", "ring", "torus", "device"} else "glossy")
-    rot_end = [0.0, 0.0, 360.0 if kind in {"ring", "cube", "torus", "logo", "orb", "glass_orb"} else 28.0]
-    entities: list[dict[str, Any]] = [
-        {
-            "name": "Hero3D",
-            "kind": kind,
-            "location": [0.0, 0.0, 1.5],
-            "rotation": [0.0, 0.0, 0.0],
-            "rotation_deg": [0.0, 0.0, 0.0],
-            "rotation_end": rot_end,
-            "rotation_end_deg": rot_end,
-            "scale": [1.25, 1.25, 1.25],
-            "color": accent_rgba,
-            "accent_color": accent_rgba,
-            "material": mat_style,
-            "material_style": mat_style,
-            "roughness": 0.16,
-            "emission_strength": 0.45,
-            "text": str(spec.get("text_3d") or spec.get("title") or "AI")[:24],
-        }
-    ]
-    if kind != "ring":
+    # A full yaw is a presentation logo. A 3D intro moves the camera and the object instead.
+    spins = content_type == "presentation"
+    hero: dict[str, Any] = {
+        "name": "Hero3D",
+        "kind": kind,
+        "location": [0.0, 0.0, 1.5],
+        "rotation": [0.0, 0.0, 0.0],
+        "rotation_deg": [0.0, 0.0, 0.0],
+        "scale": [1.25, 1.25, 1.25],
+        "color": accent_rgba,
+        "accent_color": accent_rgba,
+        "material": mat_style,
+        "material_style": mat_style,
+        "roughness": 0.16,
+        "emission_strength": 0.45,
+        "text": str(spec.get("text_3d") or spec.get("title") or "AI")[:24],
+    }
+    if spins:
+        rot_end = [0.0, 0.0, 360.0 if kind in {"ring", "cube", "torus", "logo", "orb", "glass_orb"} else 28.0]
+        hero["rotation_end"] = rot_end
+        hero["rotation_end_deg"] = rot_end
+    elif content_type == "hybrid" and kind in {"logo", "text_3d"}:
+        hero["rotation_end"] = [0.0, 0.0, 20.0]
+        hero["rotation_end_deg"] = [0.0, 0.0, 20.0]
+    entities: list[dict[str, Any]] = [hero]
+    if spins and kind != "ring":
         halo_hex = "#38bdf8" if accent.lower() != "#38bdf8" else "#f97316"
         halo_rgba = _hex_to_rgba(halo_hex, (0.22, 0.74, 0.97, 1.0))
         entities.append({
@@ -151,12 +164,19 @@ def _overlay_spec_dict(spec: dict[str, Any], *, project_folder: Path | None) -> 
                 "cam_end": cam_e,
                 "target_start": [0.0, 0.0, 1.5],
                 "target_end": [0.0, 0.0, 1.5],
+                **({} if spins else {"object_animations": [{
+                    "object": "Hero3D",
+                    "start_location": [0.0, 0.0, 1.2],
+                    "end_location": [0.0, 0.0, 1.7],
+                }]}),
             }
         ],
+        "content_type": content_type,
+        "previs_mismatch": previs_mismatch(content_type, spins=spins),
         "scene_blueprint": {
             "stage": {
                 "floor_style": "none" if transparent else "reflective_wet",
-                "lighting": str(spec.get("lighting") or "dark_cinematic"),
+                "lighting": str(spec.get("lighting") or ("dark_cinematic" if content_type == "intro_3d" else "studio")),
             },
             "entities": entities,
         },

@@ -30,6 +30,11 @@ export function frameTimecode(seconds, fps = TIMELINE_FRAME_RATE) {
     return `${formatClock(t)}:${String(frame).padStart(2, '0')}`;
 }
 
+// A frame-snapped seek can land up to half a frame short of the media end.
+export function atPlaybackEnd(time, end, fps) {
+    return time >= end - 0.5 / fps;
+}
+
 // Place shots in strip order. Each board's start_s/end_s are kept as positions (gaps stay visible); boards follow
 // one another. A timed shot that starts inside the one before it is a cut: the earlier clip ends where it starts.
 export function layoutShots(shots) {
@@ -210,6 +215,8 @@ export function createShotTimeline(host, {
     onShownClip = null,
     onSelectClip = null,
     onSelectLayer = null,
+    onAskLayer = null,
+    onShotJoin = null,
     onSelectAudioClip = null,
     onSelectScene = null,
     resolveAudioUrl = null,
@@ -221,8 +228,9 @@ export function createShotTimeline(host, {
     let markers = normalizeTimelineMarkers(initialMarkers);
     let layers = Array.isArray(initialLayers) ? initialLayers.map((l) => ({ ...l })) : [];
     let scenesList = Array.isArray(initialScenes) ? initialScenes.map((s) => ({ ...s })) : [];
-    // Tutorial guides and graphic component boards use 25 fps. Align marker seeks and frame steps with export.
-    const FPS = layers.some(l => l.steps || l.kind === 'card' || l.kind === 'captions') ? 25 : TIMELINE_FRAME_RATE;
+    // Captions and cards do not change the board rate. A tutorial step track can still ask for 25.
+    const askedFps = layers.map((l) => Number(l.timeline_fps)).find((n) => n === 24 || n === 25);
+    const FPS = askedFps || (layers.some((l) => l.steps) ? 25 : TIMELINE_FRAME_RATE);
     const snapFrame = t => Math.round(t * FPS) / FPS;
     const clockAt = t => frameTimecode(t, FPS);
     let sceneStopAt = null;
@@ -510,7 +518,11 @@ export function createShotTimeline(host, {
                 <button type="button" class="erd-dock-button" data-tl-play aria-label="Play" title="Play (Space)"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11L13 8z"/></svg><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 3h3.5v10H3zm6.5 0H13v10H9.5z"/></svg></button>
                 <button type="button" class="erd-dock-button" data-tl-next aria-label="Next shot" title="Next shot"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.7 3h1.8v10h-1.8zM3 3v10l8-5z"/></svg></button>
                 <span class="erd-dock-divider"></span>
-                <span class="shot-tl-time" title="Enter returns to the start" data-tl-time aria-live="off"></span>
+                <span class="shot-tl-time" title="Enter rewinds during playback or replays at the end" data-tl-time aria-live="off"></span>
+                <label class="shot-tl-shot-fade">Fade
+                    <input type="number" data-tl-shot-fade="in" min="0" max="2" step="0.1" value="0" aria-label="Shot fade in seconds" title="Fade this shot in, and dissolve from the previous shot">
+                    <input type="number" data-tl-shot-fade="out" min="0" max="2" step="0.1" value="0" aria-label="Shot fade out seconds" title="Fade this shot out into the next shot">
+                </label>
                 <select class="shot-tl-speed" data-tl-speed aria-label="Playback speed" title="Playback speed">
                     <option value="0.5">0.5x</option>
                     <option value="0.75">0.75x</option>
@@ -558,6 +570,24 @@ export function createShotTimeline(host, {
 
     const $ = (s) => el.querySelector(s);
     const previewEl = $('.shot-tl-preview');
+    const stageLocked = () => playing && Boolean(previewEl && document.fullscreenElement === previewEl);
+    const FONT_FAMILIES = [['', 'Font'], ['inherit', 'System'], ['Georgia, serif', 'Georgia'], ['ui-monospace, Menlo, monospace', 'Mono']];
+    const patchLayer = (layer, patch) => {
+        pushUndo();
+        Object.assign(layer, patch);
+        onLayersChange?.(layers);
+        syncStageOverlays();
+    };
+    const stageActionsHtml = (layer) => {
+        const id = esc(layer.id);
+        const text = layer.kind === 'text' ? `
+            <select data-stage-field="font_family" data-stage-action-layer="${id}" aria-label="Font family" title="Font family">${FONT_FAMILIES.map(([v, label]) => `<option value="${esc(v)}"${(layer.font_family || '') === v ? ' selected' : ''}>${label}</option>`).join('')}</select>
+            <input type="number" data-stage-field="font_size" data-stage-action-layer="${id}" min="12" max="96" value="${Number(layer.font_size) || 28}" aria-label="Font size" title="Font size">
+            <button type="button" data-stage-action="bold" data-stage-action-layer="${id}" aria-pressed="${Number(layer.font_weight) >= 700}" title="Bold">B</button>
+            <button type="button" data-stage-action="italic" data-stage-action-layer="${id}" aria-pressed="${layer.font_style === 'italic'}" title="Italic"><em>I</em></button>` : '';
+        const align = ['left', 'center', 'right', 'top', 'middle', 'bottom'].map((dir) => `<button type="button" data-stage-action="align" data-align="${dir}" data-stage-action-layer="${id}" title="Align ${dir}">${dir[0].toUpperCase()}</button>`).join('');
+        return `${text}${align}<input type="number" data-stage-field="fade_in" data-stage-action-layer="${id}" min="0" max="3" step="0.1" value="${Number(layer.fade_in) || 0}" aria-label="Object fade in seconds" title="Object fade in"><input type="number" data-stage-field="fade_out" data-stage-action-layer="${id}" min="0" max="3" step="0.1" value="${Number(layer.fade_out) || 0}" aria-label="Object fade out seconds" title="Object fade out"><button type="button" data-stage-action="ask" data-stage-action-layer="${id}" title="Ask the agent about this object">Ask AI</button><button type="button" data-stage-action="edit" data-stage-action-layer="${id}" title="Edit text, icon, style, and animation">Edit</button><button type="button" data-stage-action="dup" data-stage-action-layer="${id}" title="Duplicate element">Copy</button><button type="button" data-stage-action="del" data-stage-action-layer="${id}" title="Delete element">&times;</button>`;
+    };
     const speedSel = $('[data-tl-speed]');
     const fullscreenBtn = $('[data-tl-fullscreen]');
     let playbackRate = 1;
@@ -593,6 +623,7 @@ export function createShotTimeline(host, {
         if (!btn) return;
         e.stopPropagation();
         setPreviewMode(btn.dataset.tlMode);
+        if (e.detail) el.focus({ preventScroll: true });
     });
     const pct = (t) => `${(t / projectDuration) * 100}%`;
 
@@ -660,7 +691,11 @@ export function createShotTimeline(host, {
         captionsRow.innerHTML = clips.map((c, i) => {
             const rawCaption = c.caption || `Shot ${i + 1}`;
             const label = scenesList.length ? `${rawCaption} · ${round2(c.duration).toFixed(1)}s` : rawCaption;
-            return `<button type="button" class="shot-tl-cap${i === selectedIndex ? ' is-selected' : ''}${i === shownIndex ? ' is-current' : ''}" data-tl-cap="${i}" style="left:${pct(c.start)};width:${pct(c.duration)}" title="${esc(c.note || rawCaption)}" aria-label="${esc(`Shot ${i + 1}: ${rawCaption}, ${clockAt(c.start)} to ${clockAt(c.end)}`)}">${esc(label)}</button>`;
+            const typeLabel = c.content_type === 'intro_3d' ? '3D' : c.content_type === 'presentation' ? '2D' : c.content_type === 'hybrid' ? 'Mix' : '';
+            const logoOnly = /\b(logo|wordmark|lockup|title card)\b/i.test(`${c.caption || ''} ${c.note || ''}`);
+            const mismatch = (c.content_type === 'intro_3d' && logoOnly) || (!c.content_type && logoOnly);
+            const badge = typeLabel ? `<span class="shot-tl-type${mismatch ? ' is-type-mismatch' : ''}" title="${mismatch ? 'Logo spin does not match a 3D intro beat' : 'Content type'}">${typeLabel}</span>` : (mismatch ? `<span class="shot-tl-type is-type-mismatch" title="Previs would spin a logo. Set this beat to 3D intro or presentation.">!</span>` : '');
+            return `<button type="button" class="shot-tl-cap${i === selectedIndex ? ' is-selected' : ''}${i === shownIndex ? ' is-current' : ''}${mismatch ? ' is-type-mismatch' : ''}" data-tl-cap="${i}" style="left:${pct(c.start)};width:${pct(c.duration)}" title="${esc(c.note || rawCaption)}" aria-label="${esc(`Shot ${i + 1}: ${rawCaption}, ${clockAt(c.start)} to ${clockAt(c.end)}`)}">${badge}${esc(label)}</button>`;
         }).join('');
         const extraLayersEl = $('[data-tl-extra-layers]');
         if (extraLayersEl) {
@@ -1052,6 +1087,7 @@ export function createShotTimeline(host, {
     clipVideo.addEventListener('loadedmetadata', () => { fitStage(); paint(); });
     frameImg.addEventListener('load', () => { fitStage(); paint(); });
     stageOverlays.addEventListener('pointerdown', (ev) => {
+        if (stageLocked()) { ev.preventDefault(); ev.stopPropagation(); return; }
         if (ev.target === stageOverlays && selectedLayerId != null) {
             selectedLayerId = null;
             selectedStepIndex = null;
@@ -1060,6 +1096,7 @@ export function createShotTimeline(host, {
         }
     });
     stageOverlays.addEventListener('click', (ev) => {
+        if (stageLocked()) { ev.preventDefault(); ev.stopPropagation(); return; }
         const actionBtn = ev.target.closest('[data-stage-action]');
         if (!actionBtn) return;
         ev.stopPropagation();
@@ -1067,8 +1104,25 @@ export function createShotTimeline(host, {
         const target = layers.find((l) => String(l.id) === String(lid));
         if (!target) return;
         const act = actionBtn.dataset.stageAction;
-        if (act === 'edit') {
-            if (playing) stop();
+        if (act === 'align') {
+            const dir = actionBtn.dataset.align;
+            const patch = {};
+            if (dir === 'left') patch.x = 12;
+            else if (dir === 'center') patch.x = 50;
+            else if (dir === 'right') patch.x = 88;
+            else if (dir === 'top') patch.y = 12;
+            else if (dir === 'middle') patch.y = 50;
+            else if (dir === 'bottom') patch.y = 88;
+            patchLayer(target, patch);
+        } else if (act === 'bold') {
+            patchLayer(target, { font_weight: Number(target.font_weight) >= 700 ? 400 : 700 });
+        } else if (act === 'italic') {
+            patchLayer(target, { font_style: target.font_style === 'italic' ? 'normal' : 'italic' });
+        } else if (act === 'ask') {
+            onSelectLayer?.(target, { time });
+            onAskLayer?.(target);
+        } else if (act === 'edit') {
+            if (playing && !stageLocked()) stop();
             openEditorForLayer(target, actionBtn);
         } else if (act === 'dup') {
             pushUndo();
@@ -1089,6 +1143,17 @@ export function createShotTimeline(host, {
             if (selectedAudioId === target.id) selectedAudioId = null;
             commitLayers();
         }
+    });
+    stageOverlays.addEventListener('change', (ev) => {
+        if (stageLocked()) return;
+        const field = ev.target.dataset.stageField;
+        if (!field) return;
+        const layer = layers.find((l) => String(l.id) === String(ev.target.dataset.stageActionLayer));
+        if (!layer) return;
+        ev.stopPropagation();
+        if (field === 'font_family') patchLayer(layer, { font_family: ev.target.value });
+        else if (field === 'font_size') patchLayer(layer, { font_size: Math.max(12, Math.min(96, Number(ev.target.value) || 28)) });
+        else patchLayer(layer, { [field]: Math.max(0, Math.min(3, Number(ev.target.value) || 0)) });
     });
     const syncStageOverlays = () => {
         if (!stageOverlays) return;
@@ -1111,18 +1176,20 @@ export function createShotTimeline(host, {
                 layer.kind, layer.text, layer.title, layer.subtitle, layer.icon, layer.accent_color, layer.card_style,
                 layer.svg, layer.html, layer.media_path, layer.url, layer.steps, layer.composition_slug || layer.slug,
                 layer.webm_path, layer.mov_path, layer.export_media_path, layer.poster_path, layer.entity_kind, layer.camera_move, layer.blend_path, layer.lighting,
-                layer.font_size, layer.font_weight, layer.color, layer.bg_style, layer.animation, layer.exit_animation, layer.rotation,
+                layer.font_size, layer.font_weight, layer.font_family, layer.font_style, layer.color, layer.bg_style, layer.animation, layer.exit_animation, layer.rotation, layer.fade_in, layer.fade_out,
             ]);
             if (!node) {
                 node = document.createElement('div');
                 node.className = `shot-tl-stage-overlay is-kind-${layer.kind || 'text'}`;
                 node.dataset.stageLayerId = idStr;
                 node.addEventListener('dblclick', (ev) => {
+                    if (stageLocked()) { ev.preventDefault(); ev.stopPropagation(); return; }
                     ev.stopPropagation();
                     const cur = layers.find((x) => String(x.id) === idStr);
                     if (cur) openEditorForLayer(cur, node);
                 });
                 node.addEventListener('pointerdown', (ev) => {
+                    if (stageLocked()) { ev.preventDefault(); ev.stopPropagation(); return; }
                     if (ev.button !== 0) return;
                     if (ev.target.closest('[data-stage-action]')) {
                         ev.stopPropagation();
@@ -1220,7 +1287,9 @@ export function createShotTimeline(host, {
                     const fw = Number(layer.font_weight) || 700;
                     const fg = bgStyle === 'white-pill' ? '#161e4e' : (layer.color || '#ffffff');
                     const extraCls = bgStyle === 'bar' ? ' is-bar' : bgStyle === 'white-pill' ? ' is-white-pill' : bgStyle === 'transparent' ? ' is-transparent' : bgStyle === 'card' ? ' is-card' : '';
-                    inner.innerHTML = `<div class="shot-tl-stage-text${extraCls}" style="font-size:calc(${fs}px * var(--stage-scale, 1));font-weight:${fw};color:${esc(fg)}">${bgStyle === 'bar' ? '' : esc(layer.text || '')}</div>`;
+                    const family = layer.font_family ? `font-family:${layer.font_family};` : '';
+                    const italic = layer.font_style === 'italic' ? 'font-style:italic;' : '';
+                    inner.innerHTML = `<div class="shot-tl-stage-text${extraCls}" style="font-size:calc(${fs}px * var(--stage-scale, 1));font-weight:${fw};color:${esc(fg)};${family}${italic}">${bgStyle === 'bar' ? '' : esc(layer.text || '')}</div>`;
                 } else if (layer.kind === 'card') {
                     inner.innerHTML = renderCardInnerHtml(layer);
                 } else if (layer.kind === 'image') {
@@ -1272,7 +1341,7 @@ export function createShotTimeline(host, {
                 }
                 const actions = document.createElement('div');
                 actions.className = 'shot-tl-stage-actions';
-                actions.innerHTML = `<button type="button" data-stage-action="edit" data-stage-action-layer="${esc(layer.id)}" title="Edit text, icon, style, and animation">Edit</button><button type="button" data-stage-action="dup" data-stage-action-layer="${esc(layer.id)}" title="Duplicate element">Copy</button><button type="button" data-stage-action="del" data-stage-action-layer="${esc(layer.id)}" title="Delete element">&times;</button>`;
+                actions.innerHTML = stageActionsHtml(layer);
                 const handles = ['nw', 'ne', 'sw', 'se'].map((dir) => {
                     const h = document.createElement('span');
                     h.className = `shot-tl-stage-resize is-${dir}`;
@@ -1298,7 +1367,12 @@ export function createShotTimeline(host, {
             node.style.width = `${wPct}%`;
             if (boxAnchor && layer.h != null) node.style.height = `${Number(layer.h)}%`;
             else node.style.height = '';
-            node.style.opacity = String(Math.max(0, Math.min(1, baseOp * tr.opacity)));
+            const fin = Math.max(0, Number(layer.fade_in) || 0);
+            const fout = Math.max(0, Number(layer.fade_out) || 0);
+            let fadeOp = 1;
+            if (fin > 0 && localT < fin) fadeOp = localT / fin;
+            if (fout > 0 && duration - localT < fout) fadeOp = Math.min(fadeOp, (duration - localT) / Math.max(0.05, fout));
+            node.style.opacity = String(Math.max(0, Math.min(1, baseOp * tr.opacity * fadeOp)));
             const baseAnchor = boxAnchor ? 'translate(0, 0)' : 'translate(-50%, -50%)';
             node.style.transform = `${baseAnchor} translate(${tr.shiftX.toFixed(1)}px, ${tr.shiftY.toFixed(1)}px) scale(${tr.scale.toFixed(3)})${rot ? ` rotate(${rot}deg)` : ''}`;
             node.style.setProperty('--tl-progress', progress.toFixed(4));
@@ -1382,6 +1456,14 @@ export function createShotTimeline(host, {
                 if (clipVideo.paused) clipVideo.play().catch(() => {});
             }
         } catch { /* metadata not ready */ }
+        const local = time - clip.start;
+        const span = Math.max(0.05, clip.duration);
+        const fin = Math.max(0, Number(clip.fade_in) || 0);
+        const fout = Math.max(0, Number(clip.fade_out) || 0);
+        let shotOp = 1;
+        if (fin > 0 && local < fin) shotOp = local / fin;
+        if (fout > 0 && span - local < fout) shotOp = Math.min(shotOp, (span - local) / fout);
+        clipVideo.style.opacity = String(Math.max(0, Math.min(1, shotOp)));
         // Prebuffer next clip's video URL 2 seconds before a chapter/shot cut to avoid decode stalls.
         const curIdx = clips.indexOf(clip);
         if (curIdx >= 0 && curIdx + 1 < clips.length && (clip.end - time) < 2.0) {
@@ -1411,6 +1493,13 @@ export function createShotTimeline(host, {
         playhead.setAttribute('aria-valuenow', String(Math.round(time * FPS)));
         playhead.setAttribute('aria-valuetext', clockAt(time));
         $('[data-tl-time]').textContent = `${clockAt(time)} / ${clockAt(total)}`;
+        const fadeClip = clips[clipIndexAt(clips, time)];
+        for (const which of ['in', 'out']) {
+            const input = $(`[data-tl-shot-fade="${which}"]`);
+            if (!input || document.activeElement === input) continue;
+            const val = String(Number(fadeClip?.[`fade_${which}`]) || 0);
+            if (input.value !== val) input.value = val;
+        }
         const i = clipIndexAt(clips, time);
         const inside = i >= 0 && time >= clips[i].start - 1e-6 && time < clips[i].end - 1e-6;
         const idx = inside || (i === clips.length - 1 && time >= total - 1e-6) ? i : -1;
@@ -1503,7 +1592,7 @@ export function createShotTimeline(host, {
     const seek = (t, clip = null) => {
         const snapped = clip && t === clip.start ? t : snapFrame(t);
         const position = clip && (snapped < clip.start || snapped >= clip.end) ? clip.start : snapped;
-        time = Math.max(0, Math.min(Math.max(total, targetSec || 0, layerEnd()), position));
+        time = Math.max(0, Math.min(Math.max(playbackEnd(), targetSec || 0), position));
         if (playing) { playFrom = time; playAt = performance.now(); }
         syncAudioTime();
         syncGenAudio();
@@ -1512,6 +1601,7 @@ export function createShotTimeline(host, {
 
     const stop = () => {
         playing = false;
+        previewEl?.classList.toggle('is-playback-locked', false);
         sceneStopAt = null;
         cancelAnimationFrame(raf);
         raf = 0;
@@ -1526,8 +1616,9 @@ export function createShotTimeline(host, {
         b.title = 'Play (Space)';
     };
 
+    const playbackEnd = () => Math.max(total, audioDur || 0, layerEnd());
     const tick = (now) => {
-        const playEnd = Math.max(total, audioDur || 0, layerEnd());
+        const playEnd = playbackEnd();
         const ceiling = sceneStopAt != null ? Math.min(playEnd, sceneStopAt) : playEnd;
         time = Math.min(ceiling, playFrom + ((now - playAt) / 1000) * playbackRate);
         syncGenAudio();
@@ -1582,6 +1673,7 @@ export function createShotTimeline(host, {
     const syncFullscreenUi = () => {
         const isFs = Boolean(previewEl && document.fullscreenElement === previewEl);
         previewEl?.classList.toggle('is-fullscreen', isFs);
+        previewEl?.classList.toggle('is-playback-locked', stageLocked());
         if (fullscreenBtn) {
             fullscreenBtn.classList.toggle('is-fullscreen', isFs);
             fullscreenBtn.setAttribute('aria-pressed', String(isFs));
@@ -1605,9 +1697,12 @@ export function createShotTimeline(host, {
 
     const play = () => {
         if (!clips.length) return;
-        const playEnd = Math.max(total, audioDur || 0, layerEnd());
-        if (time >= playEnd - 1e-6) time = 0;
+        if (sceneStopAt == null && atPlaybackEnd(time, playbackEnd(), FPS)) {
+            time = 0;
+            keepPlayheadVisible();
+        }
         playing = true;
+        previewEl?.classList.toggle('is-playback-locked', stageLocked());
         playFrom = time;
         playAt = performance.now();
         if (audioEl) {
@@ -1753,6 +1848,16 @@ export function createShotTimeline(host, {
     speedSel?.addEventListener('change', (e) => {
         e.stopPropagation();
         applyPlaybackRate(speedSel.value);
+    });
+    el.querySelector('.shot-tl-transport')?.addEventListener('change', (ev) => {
+        const which = ev.target.dataset.tlShotFade;
+        if (!which) return;
+        const clip = clips[clipIndexAt(clips, time)];
+        if (!clip) return;
+        const seconds = Math.max(0, Math.min(2, Number(ev.target.value) || 0));
+        clip[`fade_${which}`] = seconds;
+        clip.join = (Number(clip.fade_in) || Number(clip.fade_out)) ? 'fade' : 'cut';
+        onShotJoin?.(clip);
     });
     fullscreenBtn?.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2408,7 +2513,7 @@ export function createShotTimeline(host, {
             if (e.target.closest('button') && e.target.matches(':focus-visible')) return;
             e.preventDefault();
             if (e.repeat) return;
-            if (e.key === ' ') togglePlayback();
+            if (e.key === ' ' || (!playing && atPlaybackEnd(time, playbackEnd(), FPS))) togglePlayback();
             else { stop(); seek(0); keepPlayheadVisible(); }
             return;
         }
@@ -2419,7 +2524,7 @@ export function createShotTimeline(host, {
         }
         else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); step((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? FPS : 1)); }
         else if (e.key === 'Home') { e.preventDefault(); if (playing) stop(); seek(0); keepPlayheadVisible(); }
-        else if (e.key === 'End') { e.preventDefault(); if (playing) stop(); seek(total); keepPlayheadVisible(); }
+        else if (e.key === 'End') { e.preventDefault(); if (playing) stop(); seek(playbackEnd()); keepPlayheadVisible(); }
         else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); addMarkerAtTime(time); }
         else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFullscreen(); }
         else if (e.key === 's' || e.key === 'S') { e.preventDefault(); splitAtPlayhead(); }

@@ -6,7 +6,7 @@ register(new URL('./strip-query-loader.mjs', import.meta.url).href);
 
 const { buildIfaceModel, layoutIface } = await import('../../distr/gui/web/static/development/planning/iface-model.js');
 const { buildSitemapTree, findSpatialNeighbor, layoutSitemapTree } = await import('../../distr/gui/web/static/development/planning/sitemap-tree-layout.js');
-const { computeSceneSpans, computeHyperframeStepSlices, frameTimecode } = await import('../../distr/gui/web/static/development/planning/shot-timeline.js');
+const { atPlaybackEnd, computeSceneSpans, computeHyperframeStepSlices, frameTimecode } = await import('../../distr/gui/web/static/development/planning/shot-timeline.js');
 const { readSidecar, writeSidecar, updateNodeMeta, updateFramesMeta, renameNodeId, cleanFrames } = await import('../../distr/gui/web/static/development/planning/flow-meta.js');
 
 const screen = (id, label, route, children = []) => ({ id, label, attrs: { id, route }, children });
@@ -179,4 +179,15 @@ test('computeHyperframeStepSlices computes full and trimmed step segments cleanl
     assert.equal(trimmed[0].widthPct, 100);
 
     assert.deepEqual(computeHyperframeStepSlices({ id: 'empty' }, 5), []);
+});
+
+test('Cutroom replays from a rounded end without swallowing the previous frame or a longer soundtrack', () => {
+    for (const fps of [24, 25, 30, 60]) {
+        const end = 10.08;
+        const snapped = Math.round(end * fps) / fps;
+        assert.equal(atPlaybackEnd(snapped, end, fps), true);
+        assert.equal(atPlaybackEnd(end, end, fps), true);
+        assert.equal(atPlaybackEnd(snapped - 1 / fps, end, fps), false);
+        assert.equal(atPlaybackEnd(snapped, 12, fps), false);
+    }
 });
