@@ -171,6 +171,12 @@ def _as_geometry(item) -> dict | None:
         return None
     if out["width"] <= 0 or out["height"] <= 0:
         return None
+    raw_id = geo.get("display_id", item.get("display_id"))
+    if raw_id is not None:
+        try:
+            out["display_id"] = int(raw_id)
+        except (TypeError, ValueError):
+            pass
     return out
 
 
@@ -527,22 +533,51 @@ class ScreenGrabber:
         self._local_cursor = bool(enabled)
 
     def _quartz_display(self, geometry: Optional[dict] = None):
-
+        """Resolve the pinned Quartz display ID; never fall back to another display."""
         import Quartz
 
         geo = geometry or self.geometry
-        key = (geo["x"], geo["y"], geo["width"], geo["height"])
-        if key in self._display_ids:
-            return self._display_ids[key]
+        key = (geo["x"], geo["y"], geo["width"], geo["height"], geo.get("display_id"))
         err, ids, count = Quartz.CGGetActiveDisplayList(16, None, None)
-        best = Quartz.CGMainDisplayID()
-        for display_id in (ids or [])[: count or 0]:
+        active_ids = list((ids or [])[: count or 0])
+        if not active_ids:
+            self._display_ids.pop(key, None)
+            return None
+
+        pinned_id = geo.get("display_id")
+        if pinned_id is not None:
+            pinned_id = int(pinned_id)
+            if pinned_id in active_ids:
+                self._display_ids[key] = pinned_id
+                return pinned_id
+            self._display_ids.pop(key, None)
+            return None
+
+        cached = self._display_ids.get(key)
+        if cached is not None and cached in active_ids:
+            bounds = Quartz.CGDisplayBounds(cached)
+            if (
+                int(bounds.origin.x) == geo["x"]
+                and int(bounds.origin.y) == geo["y"]
+                and int(bounds.size.width) == geo["width"]
+                and int(bounds.size.height) == geo["height"]
+            ):
+                return cached
+            self._display_ids.pop(key, None)
+
+        for display_id in active_ids:
             bounds = Quartz.CGDisplayBounds(display_id)
-            if int(bounds.origin.x) == geo["x"] and int(bounds.origin.y) == geo["y"]:
-                best = display_id
-                break
-        self._display_ids[key] = best
-        return best
+            if (
+                int(bounds.origin.x) == geo["x"]
+                and int(bounds.origin.y) == geo["y"]
+                and int(bounds.size.width) == geo["width"]
+                and int(bounds.size.height) == geo["height"]
+            ):
+                self._display_ids[key] = display_id
+                return display_id
+
+        self._display_ids.pop(key, None)
+        return None
 
     def _pixel_scale_for(self, geometry: dict) -> float:
         """Native pixels per point for one display (2.0 on Retina), 1.0 when unknown."""
@@ -551,7 +586,10 @@ class ScreenGrabber:
         try:
             import Quartz
 
-            mode = Quartz.CGDisplayCopyDisplayMode(self._quartz_display(geometry))
+            display_id = self._quartz_display(geometry)
+            if display_id is None:
+                return 1.0
+            mode = Quartz.CGDisplayCopyDisplayMode(display_id)
             pixels = Quartz.CGDisplayModeGetPixelWidth(mode)
             return max(1.0, min(3.0, pixels / geometry["width"]))
         except Exception:
@@ -581,7 +619,10 @@ class ScreenGrabber:
         if platform.system() == "Darwin":
             import Quartz
 
-            image = Quartz.CGDisplayCreateImage(self._quartz_display(geometry))
+            display_id = self._quartz_display(geometry)
+            if display_id is None:
+                return None, None
+            image = Quartz.CGDisplayCreateImage(display_id)
             if image is None:
                 return None, None
             width = Quartz.CGImageGetWidth(image)

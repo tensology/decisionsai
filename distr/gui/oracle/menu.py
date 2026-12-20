@@ -536,6 +536,16 @@ class MenuTrayMixin:
         self.menu.addAction(self.voice_processing_action)
         self.menu.aboutToShow.connect(self._refresh_voice_processing_menu_state)
 
+        self.live_desktop_action = QAction("Decisions Live", self.menu)
+        self.live_desktop_action.setToolTip(
+            "Tick to start Decisions Live with the model set in Settings > LLMs > Computer Use / Live. Untick to stop."
+        )
+        self.live_desktop_action.setCheckable(True)
+        self.live_desktop_action.setChecked(False)
+        self.live_desktop_action.triggered.connect(self.toggle_live_desktop)
+        self.menu.addAction(self.live_desktop_action)
+        self.menu.aboutToShow.connect(self._sync_live_desktop_action)
+
         self.menu.addSeparator()
 
         # Stop dictating action (initially hidden, only visible when dictating)
@@ -892,6 +902,252 @@ class MenuTrayMixin:
             signal_manager.show_about_window.emit()
         except Exception as exc:
             logger.error("Failed to show about window from menu: %s", exc, exc_info=True)
+
+    # ------------------------------------------------------------------
+    # Decisions Live menu toggle (ticked = running, unticked = stopped)
+    # ------------------------------------------------------------------
+
+    def _set_live_desktop_checked(self, checked: bool) -> None:
+        action = getattr(self, "live_desktop_action", None)
+        if action is None:
+            return
+        action.blockSignals(True)
+        action.setChecked(bool(checked))
+        action.blockSignals(False)
+
+    def _sync_live_desktop_action(self) -> None:
+        """Keep the tick in step with the real Live state whenever the menu opens."""
+        bridge = getattr(self, "_live_desktop_runtime", None)
+        running = bool(getattr(self, "_live_desktop_active", False)) and bridge is not None and bridge.is_running
+        if getattr(self, "_live_desktop_active", False) and not running:
+            self._live_desktop_active = False
+        self._set_live_desktop_checked(running)
+
+    def _notify_live_desktop(self, message: str) -> None:
+        """Non-blocking native notification explaining why Live did not start or stopped."""
+        text = str(message or "").strip()
+        if not text:
+            return
+        tray = getattr(self, "tray_icon", None)
+        if tray is not None:
+            try:
+                tray.showMessage(
+                    "Decisions Live",
+                    text,
+                    QtWidgets.QSystemTrayIcon.MessageIcon.Warning,
+                    8000,
+                )
+                return
+            except Exception:
+                pass
+        try:
+            from distr.core.tensology_notify import show_desktop_notification
+
+            show_desktop_notification("Decisions Live", text)
+        except Exception:
+            logger.warning("Could not show Decisions Live notification: %s", text)
+
+    def _ensure_live_desktop_bridge(self):
+        from distr.gui.oracle.live_runtime import LiveDesktopRuntimeBridge
+
+        bridge = getattr(self, "_live_desktop_runtime", None)
+        if bridge is None:
+            # Menu toggle speaks replies out loud (through Decisions' configured output device)
+            # and shows the reply text in the caption pill. The bridge default stays silent.
+            bridge = LiveDesktopRuntimeBridge(
+                parent=self if isinstance(self, QtCore.QObject) else None,
+                speak_replies=True,
+            )
+            bridge.event_received.connect(self._on_live_desktop_event)
+            bridge.confirmation_requested.connect(self._on_live_desktop_confirmation)
+            bridge.confirmation_cleared.connect(self._close_live_desktop_confirmation)
+            self._live_desktop_runtime = bridge
+        return bridge
+
+    def _build_live_desktop_selection(self):
+        """Selection the old panel used by default: saved Computer Use / Live model, all displays, default mic."""
+        from distr.core.agent.services.s2s import list_live_s2s_models, resolve_live_s2s_selection
+        from distr.gui.oracle.live_panel import (
+            LiveMicOption,
+            LiveSessionSelection,
+            discover_displays,
+            load_decisions_audio_settings,
+        )
+
+        models = list(list_live_s2s_models(configured_only=True) or [])
+        model_opt = resolve_live_s2s_selection(models=models) if models else None
+        displays = tuple(discover_displays() or [])
+        audio_cfg = load_decisions_audio_settings() or {}
+        input_device = str(audio_cfg.get("input_device") or "System Default").strip() or "System Default"
+        output_device = str(audio_cfg.get("output_device") or "System Default").strip() or "System Default"
+        return LiveSessionSelection(
+            provider=model_opt.provider if model_opt is not None else "",
+            model=model_opt.model if model_opt is not None else "",
+            model_label=model_opt.label if model_opt is not None else "No live provider configured",
+            model_implemented=bool(model_opt.implemented) if model_opt is not None else False,
+            displays=displays,
+            microphone=LiveMicOption(device_id=input_device, name=input_device),
+            system_audio=False,
+            desktop_control=True,
+            output_device=output_device,
+        )
+
+    @staticmethod
+    def _live_missing_key_message() -> str:
+        saved_provider = ""
+        try:
+            from distr.gui.oracle.live_panel import load_saved_live_selection
+
+            saved = load_saved_live_selection()
+            saved_provider = saved[0] if saved else ""
+        except Exception:
+            saved_provider = ""
+        names = {"gemini": "Gemini", "openai": "OpenAI", "openrouter": "OpenRouter"}
+        key = saved_provider.split("-")[0].split("_")[0]
+        name = names.get(key)
+        if name:
+            return f"Decisions Live could not start. Add your {name} API key in Settings > Providers."
+        return "Decisions Live could not start. Add a Gemini, OpenAI, or OpenRouter API key in Settings > Providers."
+
+    def toggle_live_desktop(self, checked: bool = False) -> None:
+        """Menu toggle: checked starts Decisions Live, unchecked stops it. Never opens a window."""
+        if checked:
+            self.start_live_desktop()
+        else:
+            self.stop_live_desktop("user_stopped")
+
+    def start_live_desktop(self) -> bool:
+        bridge = self._ensure_live_desktop_bridge()
+        try:
+            sel = self._build_live_desktop_selection()
+        except Exception as exc:
+            logger.warning("Could not build Decisions Live selection: %s", exc, exc_info=True)
+            self._live_desktop_active = False
+            self._set_live_desktop_checked(False)
+            self._notify_live_desktop(f"Decisions Live could not start: {exc}")
+            return False
+        if not sel.provider or not sel.model:
+            self._live_desktop_active = False
+            self._set_live_desktop_checked(False)
+            self._notify_live_desktop(self._live_missing_key_message())
+            return False
+        if not sel.model_implemented:
+            self._live_desktop_active = False
+            self._set_live_desktop_checked(False)
+            self._notify_live_desktop(f"Decisions Live could not start: {sel.model_label} is not available yet.")
+            return False
+        if not sel.has_any_source():
+            self._live_desktop_active = False
+            self._set_live_desktop_checked(False)
+            self._notify_live_desktop("Decisions Live could not start: no display or microphone is available.")
+            return False
+        self._live_desktop_active = True
+        self._live_desktop_selection = sel
+        try:
+            bridge.start(sel)
+        except Exception as exc:
+            logger.warning("Decisions Live failed to start: %s", exc, exc_info=True)
+            self._live_desktop_active = False
+            self._set_live_desktop_checked(False)
+            try:
+                bridge.stop("start_failed")
+            except Exception:
+                pass
+            self._notify_live_desktop(f"Decisions Live could not start: {exc}")
+            return False
+        self._set_live_desktop_checked(True)
+        return True
+
+    def stop_live_desktop(self, reason: str = "user_stopped") -> None:
+        was_active = bool(getattr(self, "_live_desktop_active", False))
+        self._live_desktop_active = False
+        self._close_live_desktop_confirmation()
+        bridge = getattr(self, "_live_desktop_runtime", None)
+        if bridge is not None and was_active:
+            try:
+                bridge.stop(reason)
+            except Exception as exc:
+                logger.warning("Decisions Live stop failed: %s", exc)
+        self._set_live_desktop_checked(False)
+
+    def _on_live_desktop_event(self, event: Any) -> None:
+        """Untick the menu item when Live stops by itself (Esc Esc, error, disconnect)."""
+        if not getattr(self, "_live_desktop_active", False):
+            return
+        kind = str(getattr(event, "kind", "") or "")
+        data = getattr(event, "data", {}) or {}
+        message = ""
+        if kind == "emergency_stop":
+            message = "Decisions Live stopped: Esc pressed twice."
+        elif kind == "stop_command":
+            message = ""
+        elif kind == "display_lost":
+            message = "Decisions Live stopped: " + str(
+                data.get("message") or "a shared display disconnected."
+            )
+        elif kind == "error":
+            message = "Decisions Live stopped: " + str(data.get("message") or "Live session error.")
+        elif kind in ("closed", "disconnected", "reconnect", "reconnecting", "session_ended"):
+            message = "Decisions Live stopped: the connection closed."
+        else:
+            return
+        self.stop_live_desktop(kind)
+        if message:
+            self._notify_live_desktop(message)
+
+    def _on_live_desktop_confirmation(self, request_id: str, tool_name: str, args: dict, reason: str) -> None:
+        """Risky-action confirmation that used to live in the panel, as a plain native dialog (Deny default)."""
+        from distr.gui.oracle.live_panel import format_confirmation_prompt
+
+        self._close_live_desktop_confirmation()
+        parent = self if isinstance(self, QtWidgets.QWidget) else None
+        box = QtWidgets.QMessageBox(parent)
+        box.setWindowTitle("Decisions Live")
+        box.setIcon(QtWidgets.QMessageBox.Icon.Question)
+        box.setText(format_confirmation_prompt(tool_name, args, reason))
+        allow = box.addButton("Allow", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        deny = box.addButton("Deny", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(deny)
+        box.setEscapeButton(deny)
+        box.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
+
+        def _finished(_result: int, rid: str = str(request_id), b=box, a=allow) -> None:
+            if getattr(self, "_live_desktop_confirm_box", None) is b:
+                self._live_desktop_confirm_box = None
+            bridge = getattr(self, "_live_desktop_runtime", None)
+            if bridge is not None:
+                bridge.resolve_confirmation(rid, b.clickedButton() is a)
+
+        box.finished.connect(_finished)
+        self._live_desktop_confirm_box = box
+        box.show()
+        box.raise_()
+
+    def _close_live_desktop_confirmation(self) -> None:
+        box = getattr(self, "_live_desktop_confirm_box", None)
+        self._live_desktop_confirm_box = None
+        if box is not None:
+            try:
+                box.finished.disconnect()
+            except Exception:
+                pass
+            try:
+                box.close()
+            except Exception:
+                pass
+
+    def _close_live_desktop_panel(self) -> None:
+        """Stop Decisions Live and drop its runtime bridge (called when the oracle closes)."""
+        self._live_desktop_active = False
+        self._close_live_desktop_confirmation()
+        bridge = getattr(self, "_live_desktop_runtime", None)
+        if bridge is not None:
+            try:
+                bridge.stop("oracle_closed")
+            except Exception:
+                pass
+            self._live_desktop_runtime = None
+        self._set_live_desktop_checked(False)
 
     def toggle_listening(self):
         if self.listen_action.isChecked():

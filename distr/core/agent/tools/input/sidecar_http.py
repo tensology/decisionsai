@@ -78,7 +78,7 @@ def _apply_secure_field_mask_to_result(tool: str, params: dict, result: dict) ->
     ax_elements = params.get("ax_elements") or result.get("elements")
     if not secure_rects and not ax_elements:
         return result
-    img_key = next((k for k in ("image_base64", "image", "screenshot") if isinstance(result.get(k), str) and result.get(k)), None)
+    img_key = next((k for k in ("data", "image_base64", "image", "screenshot") if isinstance(result.get(k), str) and result.get(k)), None)
     if not img_key:
         return result
     try:

@@ -129,6 +129,7 @@ def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> Non
         "Listening",
         "Hands-Free Mode: OFF",
         "Echo Cancellation (AEC)",
+        "Decisions Live",
         "Stop Dictating",
         "Agents",
         "Development",

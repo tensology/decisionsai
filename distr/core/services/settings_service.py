@@ -247,6 +247,10 @@ def save_general_settings(data) -> None:
 
     # Bulk-copy every field from the Pydantic model
     for field in data.__fields__:
+        # The desktop General page no longer sends remote_controls_side (it lives in
+        # the remote app); keep the stored value unless a caller sends it explicitly.
+        if field == "remote_controls_side" and field not in data.model_fields_set:
+            continue
         settings[field] = getattr(data, field)
     save_settings_to_db(settings)
 

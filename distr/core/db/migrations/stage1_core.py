@@ -849,7 +849,8 @@ def run_stage1_migrations():
                 logger.warning(f"Could not add image_llm_model column: {e}")
 
     # Handle database migration for computer_use LLM columns
-    for _col, _default in [("computer_use_provider", "''"), ("computer_use_model", "''")]:
+    for _col, _default in [("computer_use_provider", "''"), ("computer_use_model", "''"),
+                       ("live_provider", "''"), ("live_model", "''")]:
         try:
             with Session() as session:
                 session.execute(text(f"SELECT {_col} FROM settings LIMIT 1"))

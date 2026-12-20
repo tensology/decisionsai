@@ -99,6 +99,9 @@ def _supports_llm_type(model, llm_type: str, provider_key: str) -> bool:
             return False
         return True
     if not isinstance(model, dict):
+        if llm_type in {"conversational", "coding", "workflow", "step_runner", "kanban",
+                        "vision", "computer_use"}:
+            return _is_text_chat_model(model, provider_key, llm_type)
         return llm_type != "image"
 
     model_id = str(model.get("id") or model.get("name") or "").strip().lower()
@@ -107,16 +110,29 @@ def _supports_llm_type(model, llm_type: str, provider_key: str) -> bool:
     supports_tools = bool(model.get("supports_tools", not (provider_key == "ollama")))
 
     if llm_type in {"conversational", "coding", "workflow", "step_runner", "kanban"}:
-        return supports_tools
+        return supports_tools and _is_text_chat_model(model, provider_key, llm_type)
     if llm_type in {"vision", "computer_use"}:
-        return "image" in input_modalities
+        if "image" not in input_modalities:
+            return False
+        # Must answer in text: drop image/video generators, speech, embeddings and deciders.
+        if output_modalities and "text" not in output_modalities:
+            return False
+        if set(output_modalities) & {"image", "video"}:
+            return False
+        return _is_text_chat_model(model, provider_key, llm_type)
     if llm_type == "video":
-        return "video" in output_modalities
+        if "video" not in output_modalities:
+            return False
+        return "text-to-image" not in model_id and not model_id.endswith("/image")
     if llm_type != "image":
         return True
 
     if "image" in output_modalities:
-        return True
+        return (
+            "video" not in output_modalities
+            and not model_id.startswith("openrouter/auto")
+            and "music" not in model_id
+        )
 
     # Provider-specific fallbacks for image generation when catalog metadata is incomplete.
     if provider_key == "openai":
@@ -143,6 +159,65 @@ def _supports_llm_type(model, llm_type: str, provider_key: str) -> bool:
     return False
 
 
+# Model-name markers for endpoints that are not text chat models. Some catalogs
+# (notably Gemini) report every model as text-in / text-out with tools, so the
+# name is the only reliable signal for these.
+_NON_CHAT_MODEL_TOKENS = (
+    "embedding", "rerank", "moderation", "whisper", "transcribe", "transcription",
+    "realtime", "tts", "native-audio", "-live", "live-", "translate", "nano-banana",
+    "imagen", "dall-e", "gpt-image", "robotics", "decision", "decider", "gliner",
+    "nvclip", "detector", "calibration", "computer-use", "lyria", "music",
+)
+_MEDIA_ONLY_OUTPUTS = {"image", "video", "audio", "speech", "embeddings", "decisions"}
+
+
+def _model_row(model) -> dict:
+    return model if isinstance(model, dict) else {"id": str(model or "")}
+
+
+def _model_ident(model) -> str:
+    row = _model_row(model)
+    return str(row.get("id") or row.get("name") or "").strip().lower()
+
+
+def _outputs(model) -> set[str]:
+    return {str(x).lower() for x in (_model_row(model).get("output_modalities") or [])}
+
+
+def _is_image_generation_model(model, provider_key: str) -> bool:
+    ident = _model_ident(model)
+    outputs = _outputs(model)
+    if "image" in outputs and "video" not in outputs:
+        # Routers (openrouter/auto*) are not image generators.
+        return not ident.startswith("openrouter/auto")
+    if provider_key == "gemini" or ident.startswith("google/gemini"):
+        return ident.endswith("-image") or "-image-preview" in ident or "nano-banana" in ident
+    return False
+
+
+def _is_text_chat_model(model, provider_key: str, llm_type: str = "") -> bool:
+    """True for models that answer in text (chat / coding / planning work)."""
+    ident = _model_ident(model)
+    tokens = _NON_CHAT_MODEL_TOKENS
+    if llm_type == "computer_use":
+        # Computer-use models belong on the Computer Use tab.
+        tokens = tuple(t for t in tokens if t != "computer-use")
+    outputs = _outputs(model)
+    if outputs and "text" not in outputs:
+        return False
+    if outputs & {"image", "video"}:
+        return False
+    if any(token in ident for token in tokens):
+        return False
+    if "gemini-omni" in ident:
+        return False
+    if _is_image_generation_model(model, provider_key):
+        return False
+    if provider_key in {"pixazo", "kie"}:
+        return False
+    return True
+
+
 def _category_for_llm_type(llm_type: str) -> str:
     llm_type = (llm_type or "").strip().lower()
     if llm_type in {"coding"}:
@@ -152,6 +227,20 @@ def _category_for_llm_type(llm_type: str) -> str:
     if llm_type in {"image"}:
         return "image_generation"
     return "tool_calling"
+
+
+def _live_settings_payload(settings) -> dict:
+    """Live provider/model for LLMs > Computer Use / Live, with the effective default resolved."""
+    from distr.core.agent.services.s2s import resolve_live_s2s_selection
+
+    effective = resolve_live_s2s_selection(settings)
+    return {
+        "live_provider": (settings.get("live_provider") or "").strip().lower(),
+        "live_model": (settings.get("live_model") or "").strip(),
+        "live_effective_provider": effective.provider if effective else "",
+        "live_effective_model": effective.model if effective else "",
+        "live_effective_label": effective.label if effective else "",
+    }
 
 
 def register_routes(router, templates):
@@ -315,6 +404,7 @@ def register_routes(router, templates):
             "video_model": _vid_mod,
             "computer_use_provider": _cu_prov,
             "computer_use_model": _cu_mod,
+            **_live_settings_payload(settings),
             "project_cli_low_backend": normalize_route_backend_id(settings.get("project_cli_low_backend") or "cursor"),
             "project_cli_low_model": (settings.get("project_cli_low_model") or "auto").strip(),
             "project_cli_medium_backend": normalize_route_backend_id(settings.get("project_cli_medium_backend") or "codex"),
@@ -438,6 +528,18 @@ def register_routes(router, templates):
         settings["video_llm_model"] = video_m
         settings["computer_use_provider"] = cu_p
         settings["computer_use_model"] = cu_m
+        # Decisions Live provider/model (LLMs > Computer Use / Live). Only written when sent.
+        if settings_data.live_provider is not None or settings_data.live_model is not None:
+            live_p = (settings_data.live_provider or "").strip().lower()
+            live_m = (settings_data.live_model or "").strip()
+            if live_p and live_m:
+                from distr.core.agent.services.s2s import DEFAULT_LIVE_S2S_MODELS
+                if not any(o.provider == live_p and o.model == live_m for o in DEFAULT_LIVE_S2S_MODELS):
+                    live_p, live_m = "", ""
+            else:
+                live_p, live_m = "", ""
+            settings["live_provider"] = live_p
+            settings["live_model"] = live_m
         # Complexity routing is edited only in Workflows > Complexity routing.
         from distr.core.laya_runtime import set_mode
         set_mode(settings_data.laya_mode)
@@ -674,6 +776,39 @@ def register_routes(router, templates):
             providers.append({"id": "kie", "name": "Kie.ai"})
         return JSONResponse({"providers": providers})
 
+    @router.get("/llms/live-models")
+    @route_handler("get Decisions Live models", fallback={"providers": [], "models": []})
+    async def get_live_models():
+        """Live (real-time S2S) providers and models for LLMs > Computer Use / Live."""
+        from distr.core.agent.services.s2s import (
+            LIVE_PROVIDER_NAMES,
+            configured_live_providers,
+            list_live_s2s_models,
+        )
+        from distr.core.settings import load_settings_from_db
+
+        settings = load_settings_from_db() or {}
+        ready = configured_live_providers(settings)
+        providers = []
+        for opt in list_live_s2s_models():
+            if opt.provider not in [p["id"] for p in providers]:
+                providers.append({
+                    "id": opt.provider,
+                    "name": LIVE_PROVIDER_NAMES.get(opt.provider, opt.provider.title()),
+                    "configured": opt.provider in ready,
+                })
+        models = [
+            {
+                "provider": opt.provider,
+                "model": opt.model,
+                "label": opt.label,
+                "implemented": opt.implemented,
+                "configured": opt.provider in ready,
+            }
+            for opt in list_live_s2s_models()
+        ]
+        return JSONResponse({"providers": providers, "models": models, **_live_settings_payload(settings)})
+
     @router.get("/llms/models")
     @route_handler("get models", fallback={"models": []})
     async def get_llm_models(type: str, provider: str):
@@ -768,7 +903,8 @@ def register_routes(router, templates):
             filtered = [m for m in models if _supports_llm_type(m, type, provider_key)]
             # Modality-specific types are strict: never fall back to the unfiltered list
             # (that is how non-vision or image models leaked into the wrong tabs).
-            if type in {"image", "video", "vision", "computer_use", "planning"}:
+            if type in {"image", "video", "vision", "computer_use", "planning",
+                        "conversational", "coding", "workflow", "step_runner", "kanban"}:
                 models = filtered
             elif filtered:
                 models = filtered

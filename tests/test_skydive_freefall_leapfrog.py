@@ -74,8 +74,11 @@ def test_pixel_level_secure_field_masking_and_verification():
 
 def test_gemini_live_duplex_payload_masking_and_barge_in():
     payload = build_create_payload(system_instruction="Be helpful.", language_code="es")
-    assert payload["type"] == "interaction.create"
+    assert payload["event_type"] == "interaction.create"
     assert payload["store"] is False
+    assert isinstance(payload["generation_config"]["speech_config"], list)
+    assert payload["generation_config"]["speech_config"][0]["voice"] == "Aoede"
+    assert payload["generation_config"]["speech_config"][0]["language"] == "es"
     assert "Spanish" in payload["system_instruction"]
 
     img = Image.new("RGB", (2560, 1440), (220, 220, 220))

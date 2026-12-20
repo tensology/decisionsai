@@ -34,32 +34,6 @@
         <div class="llm-config-panel is-active" data-general-panel="startup">
             <div class="border border-[#565869] rounded-lg rounded-tl-none p-6 bg-[#1a1f3a]">
 
-            <!-- Language & Remote Layout (instant real-time save) -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 pb-6 border-b border-white/10">
-                <label class="block">
-                    <span class="block text-sm font-medium text-[#ececf1] mb-1.5" data-i18n="settings.language.label">Language</span>
-                    <select id="ui_language" name="ui_language" class="min-w-0 w-full bg-[#0d1642] border border-white/20 rounded-md px-3 py-2 text-sm text-white">
-                        <option value="en">English</option>
-                        <option value="es">Español (Spanish)</option>
-                        <option value="fr">Français (French)</option>
-                        <option value="ar">العربية (Arabic - RTL)</option>
-                    </select>
-                    <span class="block text-xs text-[#9ca3af] mt-1" data-i18n="settings.language.desc">Switch the interface, API messages, and assistant language (Arabic enables RTL layout).</span>
-                </label>
-
-                <div class="flex flex-col justify-between">
-                    <label class="settings-toggle settings-toggle--row">
-                        <span class="settings-toggle__label">
-                            <span data-i18n="settings.remote_side.label">Remote Controls Position</span>
-                            <span id="remote_controls_side_badge" class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-white/10 text-[#f97316]">Right</span>
-                        </span>
-                        <input type="checkbox" id="remote_controls_side_right" name="remote_controls_side_right" class="settings-toggle__input" checked>
-                        <span class="settings-toggle__switch" aria-hidden="true"></span>
-                    </label>
-                    <span class="block text-xs text-[#9ca3af] mt-1" data-i18n="settings.remote_side.desc">Place Snippets, Agent, and Dictation buttons on the right or left of the Remote app (the zoom slider flips to the opposite side in real time).</span>
-                </div>
-            </div>
-
             <!-- Startup Checkboxes Row -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
                 <!-- Show Splash Video -->

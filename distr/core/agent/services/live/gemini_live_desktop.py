@@ -16,6 +16,9 @@ import os
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
+from distr.core.capture import encode_jpeg
+from distr.core.capture.live_frames import LiveFrames
+
 logger = logging.getLogger("distr.core.agent.services.live.gemini_live_desktop")
 
 DEFAULT_GEMINI_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
@@ -144,15 +147,34 @@ DESKTOP_LIVE_FUNCTION_DECLARATIONS: List[Dict[str, Any]] = [
 ]
 
 
+def _validate_pinned_point(x: Any, y: Any, bounds: Any) -> tuple[int, int]:
+    """Validate that desktop-point (x, y) lies strictly inside display_bounds."""
+    if not isinstance(bounds, dict):
+        raise ValueError("pinned_display_bounds_missing")
+    bx, by = int(bounds["x"]), int(bounds["y"])
+    bw, bh = int(bounds["width"]), int(bounds["height"])
+    if bw <= 0 or bh <= 0:
+        raise ValueError("pinned_display_bounds_invalid")
+    if isinstance(x, bool) or isinstance(y, bool) or x is None or y is None:
+        raise ValueError("pinned_display_coordinates_missing")
+    ix, iy = int(x), int(y)
+    if not (bx <= ix <= bx + bw - 1 and by <= iy <= by + bh - 1):
+        raise ValueError(f"pinned_display_coordinates_out_of_bounds:({ix},{iy})")
+    return ix, iy
+
+
 def execute_live_desktop_tool(
     name: str,
     args: Dict[str, Any],
     *,
     sidecar_caller: Optional[Callable[..., Dict[str, Any]]] = None,
+    require_pinned_coords: bool = False,
 ) -> Dict[str, Any]:
     """Execute one Gemini Live desktop tool call against the Go sidecar or overlay bus."""
     args = dict(args or {})
     tool_name = str(name or "").strip().lower()
+    use_pinned = bool(require_pinned_coords or args.get("coordinate_space") == "desktop_points")
+    bounds = args.get("display_bounds")
 
     if tool_name == "annotate_screen":
         from distr.core.agent.tools.input.computer_use_live import get_annotation_bus
@@ -190,28 +212,43 @@ def execute_live_desktop_tool(
         call_sidecar = call_sidecar_tool
 
     try:
-        if tool_name == "click":
-            act = str(args.get("action") or "click").strip().lower()
+        if tool_name in ("click", "double_click", "right_click"):
+            act = str(args.get("action") or tool_name).strip().lower()
             if act not in ("click", "double_click", "right_click"):
                 act = "click"
-            res = call_sidecar(
-                "click_at",
-                {"norm_x": float(args.get("norm_x", 0.5)), "norm_y": float(args.get("norm_y", 0.5)), "action": act},
-                timeout=10,
-            )
+            if use_pinned:
+                px, py = _validate_pinned_point(args.get("x"), args.get("y"), bounds)
+                # Omit norm_x/norm_y so the sidecar uses exact desktop-point (x, y) on the pinned display.
+                res = call_sidecar("click_at", {"x": px, "y": py, "action": act}, timeout=10)
+            else:
+                res = call_sidecar(
+                    "click_at",
+                    {"norm_x": float(args.get("norm_x", 0.5)), "norm_y": float(args.get("norm_y", 0.5)), "action": act},
+                    timeout=10,
+                )
             return {"ok": bool(res.get("success", True)), "result": res}
 
         if tool_name == "drag":
-            res = call_sidecar(
-                "drag_to",
-                {
-                    "from_norm_x": float(args.get("from_norm_x", 0.5)),
-                    "from_norm_y": float(args.get("from_norm_y", 0.5)),
-                    "to_norm_x": float(args.get("to_norm_x", 0.5)),
-                    "to_norm_y": float(args.get("to_norm_y", 0.5)),
-                },
-                timeout=15,
-            )
+            if use_pinned:
+                fx, fy = _validate_pinned_point(args.get("from_x"), args.get("from_y"), bounds)
+                tx, ty = _validate_pinned_point(args.get("to_x"), args.get("to_y"), bounds)
+                # Omit *_norm_* so the sidecar drags using exact pinned desktop points.
+                res = call_sidecar(
+                    "drag_to",
+                    {"from_x": fx, "from_y": fy, "to_x": tx, "to_y": ty},
+                    timeout=15,
+                )
+            else:
+                res = call_sidecar(
+                    "drag_to",
+                    {
+                        "from_norm_x": float(args.get("from_norm_x", 0.5)),
+                        "from_norm_y": float(args.get("from_norm_y", 0.5)),
+                        "to_norm_x": float(args.get("to_norm_x", 0.5)),
+                        "to_norm_y": float(args.get("to_norm_y", 0.5)),
+                    },
+                    timeout=15,
+                )
             return {"ok": bool(res.get("success", True)), "result": res}
 
         if tool_name == "type_text":
@@ -227,7 +264,11 @@ def execute_live_desktop_tool(
                 "direction": str(args.get("direction") or "down"),
                 "amount": int(args.get("amount") or 3),
             }
-            if "norm_x" in args:
+            if use_pinned:
+                px, py = _validate_pinned_point(args.get("x"), args.get("y"), bounds)
+                params["x"] = px
+                params["y"] = py
+            elif "norm_x" in args:
                 params["norm_x"] = float(args["norm_x"])
                 params["norm_y"] = float(args.get("norm_y", 0.5))
             res = call_sidecar("scroll", params, timeout=10)
@@ -272,6 +313,7 @@ class GeminiLiveDesktopSession:
         self.on_text = on_text
         self.on_audio = on_audio
         self._sidecar_caller = sidecar_caller
+        self._frames = LiveFrames()
         self._ws = None
         self._running = False
         self._tasks: List[asyncio.Task] = []
@@ -384,7 +426,8 @@ class GeminiLiveDesktopSession:
             from distr.core.agent.tools.input.sidecar_http import call_sidecar_tool
             call_sidecar = call_sidecar_tool
         res = call_sidecar("capture_screen", {"format": "jpeg", "max_width": 1280}, timeout=5)
-        return str((res or {}).get("image") or (res or {}).get("data") or "")
+        image = self._frames.prepare(res or {})
+        return base64.b64encode(encode_jpeg(image)).decode("ascii") if image else ""
 
     async def handle_server_message(self, message: Dict[str, Any]) -> None:
         """Process one decoded JSON message from Gemini Live (toolCall or serverContent)."""

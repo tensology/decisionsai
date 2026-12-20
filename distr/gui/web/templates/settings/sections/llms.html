@@ -4,9 +4,8 @@
             <button type="button" class="llm-config-tab is-active" data-llm-subtab="speech" role="tab" aria-selected="true">Speech to Text</button>
             <button type="button" class="llm-config-tab" data-llm-subtab="conversational" role="tab" aria-selected="false">Conversational</button>
             <button type="button" class="llm-config-tab" data-llm-subtab="workflow" role="tab" aria-selected="false">Development</button>
-            <button type="button" class="llm-config-tab" data-llm-subtab="coding" role="tab" aria-selected="false">Coding</button>
             <button type="button" class="llm-config-tab" data-llm-subtab="vision" role="tab" aria-selected="false">Vision</button>
-            <button type="button" class="llm-config-tab" data-llm-subtab="computer_use" role="tab" aria-selected="false">Computer Use</button>
+            <button type="button" class="llm-config-tab" data-llm-subtab="computer_use" role="tab" aria-selected="false">Computer Use / Live</button>
             <button type="button" class="llm-config-tab" data-llm-subtab="image" role="tab" aria-selected="false">Image Generation</button>
             <button type="button" class="llm-config-tab" data-llm-subtab="video" role="tab" aria-selected="false">Video Generation</button>
         </div>
@@ -58,33 +57,6 @@
             </div>
         </div>
 
-        <!-- Coding -->
-        <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel" data-llm-panel="coding">
-            <div class="flex items-center gap-4 llms-row">
-                <label for="coding_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
-                <div class="flex-1">
-                    <select id="coding_provider" name="coding_provider"
-                            class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Loading…</option>
-                    </select>
-                </div>
-                <label for="coding_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
-                <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
-                    <select id="coding_model" name="coding_model"
-                            class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Select model...</option>
-                    </select>
-                    <button type="button" id="coding_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
-                        ⬇
-                    </button>
-                </div>
-            </div>
-        </div>
-
         <!-- Vision -->
         <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel" data-llm-panel="vision">
             <div class="flex items-center gap-4 llms-row">
@@ -114,6 +86,9 @@
 
         <!-- Computer Use -->
         <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel" data-llm-panel="computer_use">
+            <!-- Computer Use -->
+            <div class="mb-4 rounded-lg border border-[#565869] bg-[#20264a] p-5" id="llms_computer_use_callout">
+                <h4 class="mb-4 text-center text-base font-semibold text-white">Computer Use</h4>
             <div class="flex items-center gap-4 llms-row">
                 <label for="computer_use_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
                 <div class="flex-1">
@@ -136,6 +111,34 @@
                         ⬇
                     </button>
                 </div>
+            </div>
+
+            </div>
+
+            <!-- Live -->
+            <div class="rounded-lg border border-[#565869] bg-[#20264a] p-5" id="llms_live_section">
+                <h4 class="mb-4 text-center text-base font-semibold text-white">Live</h4>
+                <div class="flex items-center gap-4 llms-row">
+                    <label for="live_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
+                    <div class="flex-1">
+                        <select id="live_provider" name="live_provider"
+                                class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Loading…</option>
+                        </select>
+                    </div>
+                    <label for="live_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
+                    <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
+                        <select id="live_model" name="live_model"
+                                class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Select model...</option>
+                        </select>
+                    </div>
+                </div>
+                <p id="live_key_notice" class="mt-2 text-xs text-[#fca5a5]" hidden></p>
             </div>
         </div>
 
@@ -192,6 +195,34 @@
 
         <!-- Workflow -->
         <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel" data-llm-panel="workflow">
+            <!-- Coding (moved from its own tab; same coding_provider / coding_model settings) -->
+            <div class="mb-4 rounded-lg border border-[#565869] bg-[#20264a] p-5" id="llms_coding_callout">
+                <h4 class="mb-4 text-center text-base font-semibold text-white">Coding</h4>
+            <div class="flex items-center gap-4 llms-row">
+                <label for="coding_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
+                <div class="flex-1">
+                    <select id="coding_provider" name="coding_provider"
+                            class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                    focus:outline-none focus:border-[#10a37f] transition-colors
+                                    hover:border-[#7a7c8c] cursor-pointer">
+                        <option value="">Loading…</option>
+                    </select>
+                </div>
+                <label for="coding_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
+                <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
+                    <select id="coding_model" name="coding_model"
+                            class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                    focus:outline-none focus:border-[#10a37f] transition-colors
+                                    hover:border-[#7a7c8c] cursor-pointer">
+                        <option value="">Select model...</option>
+                    </select>
+                    <button type="button" id="coding_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
+                        ⬇
+                    </button>
+                </div>
+            </div>
+            </div>
+
             <div class="rounded-lg border border-[#565869] bg-[#20264a] p-5 llm-settings-routing">
                 <h4 class="mb-4 text-center text-base font-semibold text-white">Complexity routing</h4>
                 <div id="llms_exec_routing" class="llms-exec-routing">

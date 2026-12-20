@@ -502,6 +502,7 @@ async function loadLLMsSettings(opts) {
         if (opts.forceModelReload && typeof window.showNotification === 'function') {
             window.showNotification('Model catalogs reloaded', 'success');
         }
+        await loadLiveSettings();
         console.log('LLMs settings loaded');
     } catch (error) {
         console.error('Error loading LLMs settings:', error);
@@ -572,6 +573,8 @@ async function saveLLMsSettings() {
             video_model: document.getElementById('video_model') ? document.getElementById('video_model').value : '',
             computer_use_provider: document.getElementById('computer_use_provider').value,
             computer_use_model: document.getElementById('computer_use_model').value,
+            live_provider: (liveCatalog && document.getElementById('live_provider')) ? document.getElementById('live_provider').value : undefined,
+            live_model: (liveCatalog && document.getElementById('live_model')) ? document.getElementById('live_model').value : undefined,
             laya_mode: document.querySelector('input[name="laya_mode"]:checked')?.value || 'off',
             instant_dictation: document.getElementById('instant_dictation') ? document.getElementById('instant_dictation').checked : true
         };
@@ -1785,4 +1788,98 @@ if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', loadAutomationCliDefault);
 } else {
     loadAutomationCliDefault();
+}
+
+// ---------------------------------------------------------------------------
+// Decisions Live provider/model (LLMs > Computer Use / Live)
+// ---------------------------------------------------------------------------
+let liveCatalog = null;
+
+function fillLiveModelOptions(provider, selectedModel) {
+    const modelSelect = document.getElementById('live_model');
+    if (!modelSelect || !liveCatalog) return;
+    const rows = (liveCatalog.models || []).filter(function (m) { return m.provider === provider; });
+    modelSelect.innerHTML = '';
+    rows.forEach(function (m) {
+        const opt = document.createElement('option');
+        opt.value = m.model;
+        opt.textContent = m.label;
+        modelSelect.appendChild(opt);
+    });
+    if (selectedModel && rows.some(function (m) { return m.model === selectedModel; })) {
+        modelSelect.value = selectedModel;
+    } else if (rows.length) {
+        modelSelect.selectedIndex = 0;
+    }
+    modelSelect.disabled = rows.length === 0;
+    updateLiveKeyNotice();
+}
+
+function updateLiveKeyNotice() {
+    const notice = document.getElementById('live_key_notice');
+    const providerSelect = document.getElementById('live_provider');
+    if (!notice || !providerSelect || !liveCatalog) return;
+    const prov = (liveCatalog.providers || []).find(function (p) { return p.id === providerSelect.value; });
+    if (prov && !prov.configured) {
+        notice.textContent = prov.name + ' API key is not configured. Add it in Providers.';
+        notice.hidden = false;
+    } else if (!(liveCatalog.providers || []).some(function (p) { return p.configured; })) {
+        notice.textContent = 'No Live provider API key is configured. Add a Gemini, OpenRouter, or OpenAI key in Providers.';
+        notice.hidden = false;
+    } else {
+        notice.textContent = '';
+        notice.hidden = true;
+    }
+}
+
+async function loadLiveSettings() {
+    const providerSelect = document.getElementById('live_provider');
+    if (!providerSelect) return;
+    try {
+        const response = await fetch('/api/llms/live-models');
+        if (!response.ok) throw new Error('Failed to load Live models');
+        liveCatalog = await response.json();
+        providerSelect.innerHTML = '';
+        (liveCatalog.providers || []).forEach(function (p) {
+            const opt = document.createElement('option');
+            opt.value = p.id;
+            opt.textContent = p.configured ? p.name : p.name + ' (key missing)';
+            providerSelect.appendChild(opt);
+        });
+        const provider = liveCatalog.live_provider || liveCatalog.live_effective_provider || '';
+        if (provider) providerSelect.value = provider;
+        fillLiveModelOptions(providerSelect.value, liveCatalog.live_model || liveCatalog.live_effective_model || '');
+        if (providerSelect.dataset.liveBound !== '1') {
+            providerSelect.dataset.liveBound = '1';
+            providerSelect.addEventListener('change', function () {
+                fillLiveModelOptions(this.value, '');
+            });
+        }
+    } catch (error) {
+        console.error('Error loading Live settings:', error);
+    }
+}
+
+function applyLLMSubtabFromUrl() {
+    try {
+        const params = new URLSearchParams(window.location.search || '');
+        let sub = (params.get('llm_subtab') || '').toLowerCase();
+        if (sub === 'coding') sub = 'workflow';
+        if (sub === 'live') sub = 'computer_use';
+        if (sub && document.querySelector('[data-llm-subtab="' + sub + '"]')) {
+            setActiveLLMSubtab(sub);
+        }
+    } catch (e) { /* ignore */ }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+        if (document.getElementById('tab-llms')) {
+            loadLiveSettings();
+            applyLLMSubtabFromUrl();
+        }
+    });
+} else if (document.getElementById('tab-llms')) {
+    loadLiveSettings();
+    applyLLMSubtabFromUrl();
 }

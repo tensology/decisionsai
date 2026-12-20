@@ -78,50 +78,104 @@ def build_create_payload(
     voice_name: str = "Aoede",
     language_code: str | None = None,
 ) -> dict[str, Any]:
-    """Build the ``interaction.create`` wire frame with DecisionsAI i18n steering."""
+    """Build the ``interaction.create`` wire frame with DecisionsAI i18n steering.
+
+    Live Interactions API (v1beta ``/interactions/live``) uses ``event_type``
+    and expects ``generation_config.speech_config`` as a list of voice objects
+    (e.g. ``[{"voice": "Aoede", "language": "en-US"}]``).
+    """
     lang_block = llm_language_instruction(language_code)
     combined_instruction = "\n\n".join(p for p in (system_instruction.strip(), lang_block.strip()) if p)
+    speech_entry: dict[str, Any] = {"voice": voice_name}
+    if language_code and str(language_code).strip():
+        speech_entry["language"] = str(language_code).strip()
     payload: dict[str, Any] = {
-        "type": "interaction.create",
+        "event_type": "interaction.create",
         "model": model,
         "store": False,
         "generation_config": {
-            "response_modalities": ["AUDIO"],
-            "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": voice_name}}},
+            "speech_config": [speech_entry],
         },
     }
     if combined_instruction:
         payload["system_instruction"] = combined_instruction
     if tools:
-        payload["tools"] = [dict(t) for t in tools]
+        normalized_tools: list[dict[str, Any]] = []
+        for t in tools:
+            entry = dict(t)
+            if "type" not in entry and "name" in entry:
+                entry["type"] = "function"
+            normalized_tools.append(entry)
+        payload["tools"] = normalized_tools
     return payload
 
 
-def parse_wire_event(raw: Mapping[str, Any]) -> list[LiveDuplexEvent]:
+def parse_wire_event(
+    raw: Mapping[str, Any],
+    *,
+    transcript_sources: dict[str, str] | None = None,
+) -> list[LiveDuplexEvent]:
     """Normalize a raw Gemini Live Interactions JSON frame into DecisionsAI events."""
-    ev_type = str(raw.get("type") or "")
-    if ev_type == "interaction.created":
-        return [LiveDuplexEvent("created", {"interaction_id": raw.get("interaction_id")})]
+    ev_type = str(raw.get("event_type") or raw.get("type") or "")
+    if ev_type in ("interaction.created", "interaction.start"):
+        interaction_id = raw.get("interaction_id")
+        if not interaction_id and isinstance(raw.get("interaction"), Mapping):
+            interaction_id = raw["interaction"].get("id")
+        return [LiveDuplexEvent("created", {"interaction_id": interaction_id})]
     if ev_type == "output.audio.append":
         b64 = raw.get("data") or ""
         pcm = base64.b64decode(b64) if isinstance(b64, str) and b64 else b""
         return [LiveDuplexEvent("audio", {"pcm": pcm, "sample_rate": OUT_RATE_HZ})]
     if ev_type == "output.transcript.start":
-        source = str(raw.get("source") or "")
+        source = str(raw.get("source") or "model")
+        transcript_id = str(raw.get("transcript_id") or "")
+        if transcript_sources is not None and transcript_id:
+            transcript_sources[transcript_id] = source
         if source == "user":
             # Full-duplex barge-in: user started speaking over the agent
-            return [LiveDuplexEvent("barge_in", {"source": "user_transcript_start"})]
+            return [LiveDuplexEvent("barge_in", {"source": "user_transcript_start", "transcript_id": transcript_id})]
         return []
     if ev_type in ("output.transcript.delta", "output.transcript.stop"):
+        transcript_id = str(raw.get("transcript_id") or "")
         source = str(raw.get("source") or "")
-        text = str(raw.get("text") or "").strip()
+        if not source and transcript_sources is not None and transcript_id:
+            source = transcript_sources.get(transcript_id, "")
+        if ev_type == "output.transcript.stop" and transcript_sources is not None and transcript_id:
+            transcript_sources.pop(transcript_id, None)
+        # Keep delta whitespace: streamed chunks carry the spaces between words
+        # at their edges (" I", " see"). Stripping each chunk glued words together.
+        raw_text = str(raw.get("text") or "")
+        is_interim = str(raw.get("transcription_type") or "").strip().lower() == "interim"
+        is_final = ev_type.endswith(".stop")
         events: list[LiveDuplexEvent] = []
         if source == "user":
-            events.append(LiveDuplexEvent("transcript_user", {"text": text, "final": ev_type.endswith(".stop")}))
-            if ev_type.endswith(".stop") and text.lower().strip(" .!?") in STOP_WORDS:
+            text = raw_text.strip()
+            events.append(
+                LiveDuplexEvent(
+                    "transcript_user",
+                    {
+                        "text": text,
+                        "final": is_final,
+                        "interim": is_interim,
+                        "transcript_id": transcript_id,
+                    },
+                )
+            )
+            if is_final and not is_interim and text.lower().strip(" .!?") in STOP_WORDS:
                 events.append(LiveDuplexEvent("stop_command", {"text": text}))
         else:
-            events.append(LiveDuplexEvent("transcript_model", {"text": text, "final": ev_type.endswith(".stop")}))
+            text = raw_text
+            events.append(
+                LiveDuplexEvent(
+                    "transcript_model",
+                    {
+                        "text": text,
+                        "final": is_final,
+                        "interim": is_interim,
+                        "transcript_id": transcript_id,
+                    },
+                )
+            )
         return events
     if ev_type == "function_call":
         return [
@@ -180,6 +234,7 @@ class GeminiLiveDuplexSession:
         self._last_audio_sent_t = 0.0
         self._last_video_sent_t = 0.0
         self._keepalive_task: asyncio.Task[None] | None = None
+        self._transcript_sources: dict[str, str] = {}
 
     async def connect(self, *, ws_connect=None) -> None:
         if ws_connect is None:
@@ -197,7 +252,7 @@ class GeminiLiveDuplexSession:
         self._ws = await ws_connect(self.ws_url, additional_headers=headers, ssl=ssl_ctx)
         self._closed = False
         if self._interaction_id:
-            await self._send_json({"type": "interaction.connect", "interaction_id": self._interaction_id})
+            await self._send_json({"event_type": "interaction.connect", "interaction_id": self._interaction_id})
         else:
             await self._send_json(
                 build_create_payload(
@@ -232,7 +287,7 @@ class GeminiLiveDuplexSession:
         self._last_audio_sent_t = time.monotonic()
         await self._send_json(
             {
-                "type": "input.audio.append",
+                "event_type": "input.audio.append",
                 "data": base64.b64encode(pcm16_16khz).decode("ascii"),
             }
         )
@@ -252,7 +307,7 @@ class GeminiLiveDuplexSession:
         self._last_video_sent_t = now
         await self._send_json(
             {
-                "type": "input.video.append",
+                "event_type": "input.video.append",
                 "mime_type": "image/jpeg",
                 "data": base64.b64encode(jpeg).decode("ascii"),
             }
@@ -262,7 +317,7 @@ class GeminiLiveDuplexSession:
     async def send_tool_result(self, call_id: str, name: str, result: Any, *, is_error: bool = False) -> None:
         await self._send_json(
             {
-                "type": "function_result",
+                "event_type": "function_result",
                 "call_id": call_id,
                 "name": name,
                 "result": result,
@@ -280,7 +335,7 @@ class GeminiLiveDuplexSession:
                 continue
             if not isinstance(parsed, Mapping):
                 continue
-            for ev in parse_wire_event(parsed):
+            for ev in parse_wire_event(parsed, transcript_sources=self._transcript_sources):
                 if ev.kind == "created" and ev.data.get("interaction_id"):
                     self._interaction_id = str(ev.data["interaction_id"])
                 elif ev.kind == "barge_in" and callable(self.on_barge_in):
@@ -294,6 +349,7 @@ class GeminiLiveDuplexSession:
         self._closed = True
         if self._keepalive_task is not None:
             self._keepalive_task.cancel()
+            await asyncio.gather(self._keepalive_task, return_exceptions=True)
             self._keepalive_task = None
         if self._ws is not None:
             try:

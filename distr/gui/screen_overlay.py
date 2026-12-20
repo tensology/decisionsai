@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("distr.gui.screen_overlay")
 
 _OVERLAY_SINGLETON = None
+_MAIN_THREAD_DISPATCHER = None
+_DISPATCHER_LOCK = threading.Lock()
 
 try:
     from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
@@ -170,17 +173,76 @@ if _HAS_QT:
                 cur_y += line_h
 
 
-def ensure_screen_overlay() -> Optional[Any]:
-    """Create and attach the singleton overlay to ScreenAnnotationBus if Qt GUI is active."""
+if _HAS_QT:
+    from PyQt6.QtCore import QObject, QThread, pyqtSlot
+
+    class _MainThreadDispatcher(QObject):
+        """Lives on the Qt main thread; runs queued overlay creation there."""
+
+        requested = pyqtSignal()
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.requested.connect(self._create, Qt.ConnectionType.QueuedConnection)
+
+        @pyqtSlot()
+        def _create(self) -> None:
+            try:
+                _create_overlay_on_gui_thread()
+            except Exception:
+                logger.debug("Screen overlay creation on main thread failed", exc_info=True)
+
+
+def _create_overlay_on_gui_thread() -> Optional[Any]:
     global _OVERLAY_SINGLETON
-    if not _HAS_QT:
-        return None
-    if QApplication.instance() is None:
-        return None
     if _OVERLAY_SINGLETON is None:
         from distr.core.agent.tools.input.computer_use_live import get_annotation_bus
 
         overlay = ScreenAnnotationOverlay()
-        get_annotation_bus().subscribe(overlay.push_snapshot)
+        bus = get_annotation_bus()
+        bus.subscribe(overlay.push_snapshot)
         _OVERLAY_SINGLETON = overlay
+        # Annotations added before the overlay existed (creation was queued) still show.
+        try:
+            existing = bus.list_annotations()
+        except Exception:
+            existing = []
+        if existing:
+            overlay.push_snapshot(existing)
+    return _OVERLAY_SINGLETON
+
+
+def _dispatcher_for_main_thread() -> Any:
+    """Dispatcher whose thread affinity is the Qt main thread (safe to create from any thread)."""
+    global _MAIN_THREAD_DISPATCHER
+    with _DISPATCHER_LOCK:
+        if _MAIN_THREAD_DISPATCHER is None:
+            app = QApplication.instance()
+            dispatcher = _MainThreadDispatcher()
+            if dispatcher.thread() is not app.thread():
+                dispatcher.moveToThread(app.thread())
+            _MAIN_THREAD_DISPATCHER = dispatcher
+        return _MAIN_THREAD_DISPATCHER
+
+
+def ensure_screen_overlay() -> Optional[Any]:
+    """Create and attach the singleton overlay to ScreenAnnotationBus if Qt GUI is active.
+
+    Qt widgets (NSWindow on macOS) may only be created on the Qt main thread.
+    Live desktop tools run on a background worker thread, so a call from any
+    other thread queues the creation onto the main thread and returns.
+    """
+    if not _HAS_QT:
+        return None
+    app = QApplication.instance()
+    if app is None:
+        return None
+    if _OVERLAY_SINGLETON is not None:
+        return _OVERLAY_SINGLETON
+    if QThread.currentThread() is app.thread():
+        return _create_overlay_on_gui_thread()
+    try:
+        _dispatcher_for_main_thread().requested.emit()
+    except Exception:
+        logger.debug("Could not queue screen overlay creation onto the main thread", exc_info=True)
     return _OVERLAY_SINGLETON

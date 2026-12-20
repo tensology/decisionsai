@@ -102,18 +102,6 @@ async function loadGeneralSettings() {
         if (uiLangSelect) {
             uiLangSelect.value = settings.ui_language || 'en';
         }
-        const remoteSideToggle = document.getElementById('remote_controls_side_right');
-        const remoteSideBadge = document.getElementById('remote_controls_side_badge');
-        const resolvedRemoteSide = settings.remote_controls_side === 'left' ? 'left' : 'right';
-        if (remoteSideToggle) {
-            remoteSideToggle.checked = resolvedRemoteSide === 'right';
-        }
-        if (remoteSideBadge) {
-            const t = window.DecisionsI18n ? window.DecisionsI18n.t : (_k, f) => f;
-            remoteSideBadge.textContent = resolvedRemoteSide === 'right'
-                ? t('settings.remote_side.right', 'Right')
-                : t('settings.remote_side.left', 'Left');
-        }
         bindInstantUiPreferences();
 
         // Load listening state radio buttons
@@ -278,9 +266,13 @@ async function saveGeneralSettings() {
             oracle_position: document.getElementById('oracle_position').value,
             global_ptt_hotkey_enabled: document.getElementById('shortcuts_global_ptt_hotkey_enabled') ? document.getElementById('shortcuts_global_ptt_hotkey_enabled').checked : true,
             global_ptt_hotkey_combo: document.getElementById('shortcuts_global_ptt_hotkey_combo') ? document.getElementById('shortcuts_global_ptt_hotkey_combo').value : 'option_command',
-            ui_language: (document.getElementById('ui_language') || {}).value || 'en',
-            remote_controls_side: (document.getElementById('remote_controls_side_right') && !document.getElementById('remote_controls_side_right').checked) ? 'left' : 'right'
+            ui_language: (document.getElementById('ui_language') || {}).value || 'en'
         };
+        // Remote controls position is set in the remote app. The desktop page no longer
+        // shows it, so only echo back the stored value; never let a General save reset it.
+        if (window.DecisionsI18n && (window.DecisionsI18n.remoteControlsSide === 'left' || window.DecisionsI18n.remoteControlsSide === 'right')) {
+            settings.remote_controls_side = window.DecisionsI18n.remoteControlsSide;
+        }
 
         // Set voice for each provider from the registry (active provider gets
         // the selected voice, others keep their default)
@@ -1572,18 +1564,8 @@ let _instantUiPrefsBound = false;
 function bindInstantUiPreferences() {
     if (_instantUiPrefsBound) return;
     const langSelect = document.getElementById('ui_language');
-    const sideToggle = document.getElementById('remote_controls_side_right');
-    const sideBadge = document.getElementById('remote_controls_side_badge');
-    if (!langSelect && !sideToggle) return;
+    if (!langSelect) return;
     _instantUiPrefsBound = true;
-
-    const refreshSideBadge = (side) => {
-        if (!sideBadge) return;
-        const t = window.DecisionsI18n ? window.DecisionsI18n.t : (_k, f) => f;
-        sideBadge.textContent = side === 'left'
-            ? t('settings.remote_side.left', 'Left')
-            : t('settings.remote_side.right', 'Right');
-    };
 
     if (langSelect) {
         langSelect.addEventListener('change', async () => {
@@ -1598,7 +1580,6 @@ function bindInstantUiPreferences() {
                         body: JSON.stringify({ ui_language: nextLang }),
                     });
                 }
-                refreshSideBadge(sideToggle && !sideToggle.checked ? 'left' : 'right');
                 if (typeof showToast === 'function') {
                     const msg = window.DecisionsI18n
                         ? window.DecisionsI18n.t('settings.language.saved', 'Language updated')
@@ -1612,34 +1593,6 @@ function bindInstantUiPreferences() {
         });
     }
 
-    if (sideToggle) {
-        sideToggle.addEventListener('change', async () => {
-            const nextSide = sideToggle.checked ? 'right' : 'left';
-            refreshSideBadge(nextSide);
-            try {
-                if (window.DecisionsI18n) {
-                    await window.DecisionsI18n.setRemoteControlsSide(nextSide);
-                } else {
-                    await fetch('/api/preferences', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ remote_controls_side: nextSide }),
-                    });
-                }
-                if (typeof showToast === 'function') {
-                    const msg = window.DecisionsI18n
-                        ? window.DecisionsI18n.t('settings.remote_side.saved', 'Remote controls position updated')
-                        : 'Remote controls position updated';
-                    showToast(msg, 'success');
-                }
-            } catch (err) {
-                console.error('Failed to switch remote controls side:', err);
-                sideToggle.checked = !sideToggle.checked;
-                refreshSideBadge(sideToggle.checked ? 'right' : 'left');
-                if (typeof showToast === 'function') showToast(err.message || 'Failed to update remote controls position', 'error');
-            }
-        });
-    }
 }
 
 // Export functions for use in other files

@@ -463,6 +463,7 @@ def _ticket_row(ticket: Any, lane_name: str, board: Any) -> dict[str, Any]:
         "lane": lane_name,
         "priority": ticket.priority or "medium",
         "workflow_status": ticket.workflow_status or "",
+        "dispatch_hold": _recorded_dispatch_hold(ticket),
         "linked_workflow_id": ticket.linked_workflow_id or board.default_workflow_id,
         "linked_project_id": ticket.linked_project_id or board.default_project_id,
         "send_to_cli": bool(ticket.send_to_cli or board.send_to_cli),
@@ -476,7 +477,20 @@ def _ticket_row(ticket: Any, lane_name: str, board: Any) -> dict[str, Any]:
 _NON_RUNNABLE_WORKFLOW_STATUSES = frozenset({
     "running", "waiting", "blocked", "queued", "paused", "interrupted", "initializing",
     "cancelled", "canceled", "completed", "complete", "done", "succeeded", "success",
+    # A failed previous execution waits for a human to review its result before
+    # any retry; re-proposing it only fails again on request_precondition.
+    "failed", "archived",
 })
+
+
+def _recorded_dispatch_hold(ticket: Any) -> str:
+    """Explicit automatic-dispatch hold recorded on the ticket, or ''."""
+    try:
+        from distr.core.initiative.attention import recorded_ticket_hold_reason
+
+        return recorded_ticket_hold_reason(getattr(ticket, "context_notes", None))
+    except Exception:
+        return ""
 _SMOKE_FIXTURE_MARKER = "[dai-smoke-loop-fixture]"
 _SMOKE_BOARD_RE = re.compile(r"\bsmoke\b", re.IGNORECASE)
 _THROWAWAY_BOARD_RE = re.compile(
@@ -512,6 +526,9 @@ def _add_board_proposals(scan: dict[str, Any], board: dict[str, Any]) -> None:
     for ticket in tickets:
         status = (ticket.get("workflow_status") or "").lower()
         if status in _NON_RUNNABLE_WORKFLOW_STATUSES:
+            continue
+        if ticket.get("dispatch_hold"):
+            # Parked by an explicit hold (e.g. awaiting verified input or approval).
             continue
         if ticket.get("send_to_cli") and ticket.get("linked_project_id"):
             action_type = "project_cli_task"

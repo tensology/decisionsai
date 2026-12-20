@@ -349,6 +349,14 @@ def test_section_headings_preserved(heading: str) -> None:
     All LLM subtab labels must be present in the template.
     """
     html = _read_template()
+    if heading == "Coding":
+        # Coding moved from its own tab into the Development tab as the first section.
+        assert 'id="llms_coding_callout"' in html and re.search(r'>\s*Coding\s*</h4>', html), \
+            "Coding section not found at the top of the Development tab."
+        assert 'data-llm-subtab="coding"' not in html, "Separate Coding tab should be removed."
+        return
+    if heading == "Computer Use":
+        heading = "Computer Use / Live"
     assert re.search(
         rf'<button[^>]*data-llm-subtab="[^"]+"[^>]*>\s*{re.escape(heading)}\s*</button>',
         html,

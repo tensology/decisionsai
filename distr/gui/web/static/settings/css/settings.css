@@ -1889,3 +1889,22 @@ textarea:focus-visible {
     }
     .audio-device-actions button { padding-inline: 12px; }
 }
+
+/* Language dropdown in the settings sidebar (under Mermaid History) */
+#settings-nav .settings-nav-language select {
+    min-width: 0;
+}
+
+@media (max-width: 640px) {
+    #settings-nav .settings-nav-language {
+        flex: 0 0 auto;
+        padding: 0;
+        display: flex;
+        align-items: center;
+    }
+
+    #settings-nav .settings-nav-language select {
+        width: auto;
+        min-height: 44px;
+    }
+}
