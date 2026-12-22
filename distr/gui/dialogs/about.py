@@ -268,7 +268,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         """Configure main window properties and styling."""
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self.setWindowTitle("About DecisionsAI")
-        self.setMinimumSize(1000, 650)
+        self.setMinimumSize(1000, 710)
         self.setStyleSheet("""
             QMainWindow, QWidget {
                 background-color: #0f1a2c;
@@ -405,45 +405,51 @@ class AboutWindow(QtWidgets.QMainWindow):
         about_paragraphs_text = [
             (
                 "DecisionsAI is a free, open-source AI workspace, development environment, and "
-                "personal assistant that sits on your computer and connects all of your AI tools "
-                "into one place."
+                "personal assistant that lives on your computer and brings all of your AI tools "
+                "under one roof."
             ),
             (
                 "Most people using AI today end up juggling half a dozen windows at once: "
                 "Antigravity or Cursor in one place, Codex or Claude Code in a terminal, ChatGPT "
                 "or local Ollama models in another tab, plus email, WhatsApp, and Telegram pulling "
-                "them in every direction. DecisionsAI sits in the middle of all of that as one "
-                "calm layer that coordinates the whole crew for you."
+                "them in every direction. Meanwhile, half the AI builders on the internet are "
+                "spending their weekends trying to roll their own AI operating system like Omarchy "
+                "or duct-taping together a homemade web Jarvis, without realizing they did not "
+                "need to build a spaceship in their garage when they really just needed DecisionsAI."
             ),
             (
-                "For everyday work, it is a voice-first desktop agent. A small floating Oracle "
-                "stays on your screen so you can talk instead of typing. Hold Option and Command "
-                "to ask DecisionsAI a question or kick off a task, or hold Control and Command to "
-                "dictate cleanly into any app you are already using. Turn on Basejump Live from "
-                "the Oracle menu when you want a real-time voice and screen co-pilot that sees "
-                "what you are looking at, points with its own cursor, draws arrows and clear "
-                "explanation cards on screen, and clicks or scrolls right alongside you. It also "
-                "connects to Gmail, Google Workspace, MailShot, and WhatsApp, runs scheduled "
-                "automations, stores reusable snippets, and replays recorded desktop actions."
+                "The real benefit is simple: one calm layer that unites the whole crew and keeps "
+                "you ahead of the curve as new frontier models and tools drop every week. Instead "
+                "of locking you into one vendor or burning through cloud credits, DecisionsAI keeps "
+                "costs down by pairing fast local models and smart routing with frontier power only "
+                "when the job actually calls for it. It stretches from everyday workflow automation "
+                "and AI video editing in Cutroom to full software builds."
+            ),
+            (
+                "For daily work, it is a voice-first desktop agent. A small floating Oracle stays "
+                "on your screen so you can talk instead of typing. Hold Option and Command to ask "
+                "DecisionsAI a question or kick off a task, or hold Control and Command to dictate "
+                "cleanly into any app you are already using. Turn on Basejump Live from the Oracle "
+                "menu when you want a real-time voice and screen co-pilot that sees what you are "
+                "looking at, points with its own cursor, draws arrows and clear explanation cards "
+                "on screen, and clicks or scrolls right alongside you. It also connects to Gmail, "
+                "Google Workspace, MailShot, and WhatsApp, runs scheduled automations, stores "
+                "reusable snippets, and replays recorded desktop actions."
             ),
             (
                 "For software projects, it is a full development environment. Planning turns your "
                 "ideas into sitemaps, interface sketches, and tickets. Development gives every "
-                "task a durable thread with live chunked step checklists, parallel workstreams, "
-                "file diff reviews, terminals, and verification checks, routing work to whichever "
-                "model or coding harness fits the job best."
+                "task a durable thread with live step checklists, parallel workstreams, file diff "
+                "reviews, terminals, and verification checks, routing work to whichever model or "
+                "coding harness fits the job best."
             ),
             (
-                "It is local-first and completely swappable. Your speech recognition, language "
-                "models, and voices can all run privately on your own machine with tools like "
-                "Whisper, Ollama, and Kokoro, or connect to cloud providers whenever you want more "
-                "power. Nothing is locked in, and guardrails always ask before spending money or "
-                "sending messages on your behalf."
-            ),
-            (
-                "It also comes with a mobile remote control. Link Telegram and open the Remote app "
-                "from your phone to talk to your agents, approve or steer active development work, "
-                "and view or control your desktop from anywhere."
+                "Everything stays local-first and swappable. Your speech recognition, language "
+                "models, and voices can run privately on your own machine with tools like Parakeet, "
+                "Whisper, Ollama, and Kokoro, or tap into cloud providers whenever you want extra "
+                "muscle. Guardrails always ask before spending money or sending messages on your "
+                "behalf, and you can link Telegram to steer your agents or view your desktop right "
+                "from your phone."
             ),
             (
                 "And because desktop software should still feel fun and personal, just like Winamp "
@@ -617,9 +623,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         size_policy = QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         tab_widget.setSizePolicy(size_policy)
         
-        # Set minimum height for the tab container (can still grow beyond this)
-        # Options: setMinimumHeight(400), setMaximumHeight(800), or setFixedHeight(600)
-        tab_widget.setMinimumHeight(450)  # Adjust this value as needed
+        # Set minimum height for the tab container (+60px taller for comfortable reading)
+        tab_widget.setMinimumHeight(510)
         
         # Add tab widget directly to layout - it will expand to 100% width
         # The tab bar alignment is already set to left via CSS and tab_bar properties
