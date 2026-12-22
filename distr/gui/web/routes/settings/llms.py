@@ -237,6 +237,7 @@ def _live_settings_payload(settings) -> dict:
     return {
         "live_provider": (settings.get("live_provider") or "").strip().lower(),
         "live_model": (settings.get("live_model") or "").strip(),
+        "live_tts_enabled": bool(settings.get("live_tts_enabled", False)),
         "live_effective_provider": effective.provider if effective else "",
         "live_effective_model": effective.model if effective else "",
         "live_effective_label": effective.label if effective else "",
@@ -540,6 +541,9 @@ def register_routes(router, templates):
                 live_p, live_m = "", ""
             settings["live_provider"] = live_p
             settings["live_model"] = live_m
+        # Decisions Live "Enable TTS response" (off by default). Only written when sent.
+        if settings_data.live_tts_enabled is not None:
+            settings["live_tts_enabled"] = bool(settings_data.live_tts_enabled)
         # Complexity routing is edited only in Workflows > Complexity routing.
         from distr.core.laya_runtime import set_mode
         set_mode(settings_data.laya_mode)
@@ -775,6 +779,530 @@ def register_routes(router, templates):
         if thirdparty_llm_provider_ready(settings, "kie_enabled", "kie_key"):
             providers.append({"id": "kie", "name": "Kie.ai"})
         return JSONResponse({"providers": providers})
+
+    _BASEJUMP_DOCTOR_TTL_S = 10.0
+    _basejump_doctor_cache: dict = {"ts": 0.0, "data": None}
+    _VALID_LIVE_PROFILES = {"reflex", "balanced", "saver"}
+    _VALID_CONFIRM_POLICIES = {"destructive", "all_clicks", "dry_run"}
+    _VALID_SOCKET_MODES = {"turn_scoped", "continuous"}
+    _VALID_CAPTURE_WIDTHS = {960, 1280, 1920}
+
+    def _get_basejump_doctor_cached(force: bool = False) -> dict:
+        import time as _time
+        from distr.core.agent.services.live.doctor import run_basejump_doctor
+
+        now = _time.monotonic()
+        if (
+            not force
+            and _basejump_doctor_cache["data"] is not None
+            and (now - float(_basejump_doctor_cache["ts"])) < _BASEJUMP_DOCTOR_TTL_S
+        ):
+            return _basejump_doctor_cache["data"]
+        data = run_basejump_doctor()
+        _basejump_doctor_cache["ts"] = now
+        _basejump_doctor_cache["data"] = data
+        return data
+
+    def _query_recent_basejump_spend_and_latencies() -> tuple[float, int, list[dict]]:
+        """Read recent Basejump Live spend from SQLite cost_ledger (fast path), with JSONL fallback."""
+        import json as _json
+        from pathlib import Path
+
+        recent_spend = 0.0
+        recent_runs = 0
+        recent_latencies: list[dict] = []
+
+        # Fast path: SQLite cost_ledger_entries (indexed by source/recorded_at)
+        try:
+            from distr.core.cost_ledger.service import list_entries
+
+            ledger = list_entries(limit=20, source="live")
+            items = ledger.get("items") or []
+            if items:
+                recent_runs = len(items)
+                for row in items:
+                    val = row.get("total_cost_usd")
+                    if val is None:
+                        val = row.get("cost_usd")
+                    recent_spend += float(val or 0.0)
+        except Exception:
+            pass
+
+        # Lightweight tail check of latest 5 run dirs for real turn latency timings (and fallback spend if ledger empty)
+        runs_root = Path.home() / ".decisions" / "logs" / "base-jump-live" / "runs"
+        if runs_root.is_dir():
+            try:
+                run_dirs = sorted(
+                    (p for p in runs_root.iterdir() if p.is_dir()),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )[: (20 if recent_runs == 0 else 5)]
+            except Exception:
+                run_dirs = []
+            for rdir in run_dirs:
+                ev_path = rdir / "events.jsonl"
+                if not ev_path.is_file():
+                    continue
+                try:
+                    raw_lines = ev_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                except Exception:
+                    continue
+                if recent_runs == 0:
+                    for line in raw_lines:
+                        if '"cost_summary"' in line or '"total_cost_usd"' in line:
+                            try:
+                                ev = _json.loads(line)
+                                cs = ev.get("cost_summary") if isinstance(ev, dict) else None
+                                if isinstance(cs, dict) and cs.get("total_cost_usd") is not None:
+                                    recent_spend += float(cs["total_cost_usd"] or 0.0)
+                                    recent_runs += 1
+                                    break
+                            except Exception:
+                                continue
+                if len(recent_latencies) < 5:
+                    for line in reversed(raw_lines):
+                        if '"ground_ms"' in line or '"resolve_ms"' in line or '"ocr_ms"' in line:
+                            try:
+                                ev = _json.loads(line)
+                                if not isinstance(ev, dict):
+                                    continue
+                                ms = ev.get("ground_ms") or ev.get("resolve_ms") or ev.get("ocr_ms")
+                                if ms is not None and 0.0 < float(ms) < 15000.0:
+                                    recent_latencies.append(
+                                        {
+                                            "run_id": rdir.name[-8:],
+                                            "label": str(ev.get("tool") or ev.get("verb") or ev.get("via") or "step")[:24],
+                                            "via": str(ev.get("via") or ""),
+                                            "ms": round(float(ms), 1),
+                                        }
+                                    )
+                                    if len(recent_latencies) >= 5:
+                                        break
+                            except Exception:
+                                continue
+        return round(recent_spend, 4), recent_runs, recent_latencies
+
+    def _build_basejump_pricing_payload(
+        eff_provider: str,
+        eff_model: str,
+        recent_spend: float = 0.0,
+        recent_runs: int = 0,
+    ) -> dict:
+        from distr.core.cost_ledger.pricing import estimate_live_socket_cost_usd, is_local_provider, rates_for
+
+        rate_map = rates_for(eff_provider or "gemini", model=eff_model or None)
+        sock_per_min = estimate_live_socket_cost_usd(
+            60.0,
+            with_video=True,
+            provider=eff_provider or "gemini",
+        )
+        return {
+            "provider": eff_provider,
+            "model": eff_model,
+            "tier_label": (
+                "Local ($0 cloud)"
+                if is_local_provider(eff_provider)
+                else (f"{eff_provider.title()} dynamic rate" if eff_provider else "Not configured")
+            ),
+            "input_per_1m": None if is_local_provider(eff_provider) else rate_map.get("input"),
+            "output_per_1m": None if is_local_provider(eff_provider) else rate_map.get("output"),
+            "socket_per_min_usd": round(float(sock_per_min or 0.0), 5),
+            "recent_spend_usd": round(float(recent_spend or 0.0), 4),
+            "recent_runs_count": int(recent_runs or 0),
+        }
+
+    def _collect_basejump_status_sync(provider: str, model: str, force_doctor: bool) -> dict:
+        from distr.core.agent.services.s2s import (
+            LIVE_PROVIDER_NAMES,
+            configured_live_providers,
+            list_live_s2s_models,
+            resolve_live_s2s_selection,
+        )
+        from distr.core.provider_alerts import get_provider_billing_url
+        from distr.core.settings import load_settings_from_db
+
+        settings = load_settings_from_db() or {}
+        ready = configured_live_providers(settings)
+        effective = resolve_live_s2s_selection(settings)
+
+        eff_provider = (provider or (effective.provider if effective else "") or "").strip().lower()
+        eff_model = (model or (effective.model if effective else "") or "").strip()
+        eff_label = (effective.label if effective else "") or (f"{eff_provider} / {eff_model}".strip(" /"))
+        is_configured = bool(ready) and bool(eff_provider)
+
+        billing_url = get_provider_billing_url(eff_provider) or "https://aistudio.google.com/spend"
+        recent_spend, recent_runs, recent_latencies = _query_recent_basejump_spend_and_latencies()
+        pricing_payload = _build_basejump_pricing_payload(eff_provider, eff_model, recent_spend, recent_runs)
+
+        live_providers = []
+        seen_p: set[str] = set()
+        live_models = []
+        for opt in list_live_s2s_models():
+            if opt.provider not in seen_p:
+                seen_p.add(opt.provider)
+                live_providers.append(
+                    {
+                        "id": opt.provider,
+                        "name": LIVE_PROVIDER_NAMES.get(opt.provider, opt.provider.title()),
+                        "configured": opt.provider in ready,
+                    }
+                )
+            live_models.append(
+                {
+                    "provider": opt.provider,
+                    "model": opt.model,
+                    "label": opt.label,
+                    "implemented": opt.implemented,
+                    "configured": opt.provider in ready,
+                }
+            )
+
+        raw_profile = str(settings.get("live_profile") or "balanced").strip().lower()
+        live_profile = raw_profile if raw_profile in _VALID_LIVE_PROFILES else "balanced"
+        raw_confirm = str(settings.get("live_confirm_policy") or "destructive").strip().lower()
+        live_confirm_policy = raw_confirm if raw_confirm in _VALID_CONFIRM_POLICIES else "destructive"
+        try:
+            live_budget_cap_usd = round(max(0.05, min(50.0, float(settings.get("live_budget_cap_usd", 1.0)))), 2)
+        except (TypeError, ValueError):
+            live_budget_cap_usd = 1.0
+        live_no_auto_stop = bool(settings.get("live_no_auto_stop", True))
+        raw_sock = str(settings.get("live_socket_mode") or "turn_scoped").strip().lower()
+        live_socket_mode = raw_sock if raw_sock in _VALID_SOCKET_MODES else "turn_scoped"
+        try:
+            live_idle_sleep_s = round(max(1.0, min(30.0, float(settings.get("live_idle_sleep_s", 3.5)))), 1)
+        except (TypeError, ValueError):
+            live_idle_sleep_s = 3.5
+        try:
+            cap_w = int(settings.get("live_capture_max_width", 1280))
+            live_capture_max_width = cap_w if cap_w in _VALID_CAPTURE_WIDTHS else 1280
+        except (TypeError, ValueError):
+            live_capture_max_width = 1280
+        live_zero_idle_frames = bool(settings.get("live_zero_idle_frames", True))
+        live_local_reflexes = bool(settings.get("live_local_reflexes", True))
+        live_predictive_cursor = bool(settings.get("live_predictive_cursor", True))
+        live_roi_crop_enabled = bool(settings.get("live_roi_crop_enabled", True))
+        live_deictic_mouse_enabled = bool(settings.get("live_deictic_mouse_enabled", True))
+        live_menubar_reflexes_enabled = bool(settings.get("live_menubar_reflexes_enabled", True))
+        live_tts_route_agent = bool(settings.get("live_tts_route_agent", False))
+        live_voice_captions_enabled = bool(settings.get("live_voice_captions_enabled", False))
+        live_screen_annotations_enabled = bool(settings.get("live_screen_annotations_enabled", True))
+        agent_tts_provider = str(settings.get("tts_provider") or settings.get("voice_provider") or "kokoro").strip()
+
+        # Real telemetry summary from recent recorded step latencies
+        lat_vals = sorted(
+            float(item["ms"])
+            for item in recent_latencies
+            if isinstance(item, dict) and item.get("ms") is not None
+        )
+        local_vias = {"ane_ocr", "ax", "ax-text", "menubar_reflex", "rewind", "routine", "instant_reflex", "scene_graph"}
+        local_hits = sum(
+            1
+            for item in recent_latencies
+            if isinstance(item, dict) and str(item.get("via") or "").strip().lower() in local_vias
+        )
+        telemetry_payload = {
+            "sample_count": len(lat_vals),
+            "p50_ms": round(lat_vals[len(lat_vals) // 2], 1) if lat_vals else None,
+            "p95_ms": round(lat_vals[min(len(lat_vals) - 1, int(len(lat_vals) * 0.95))], 1) if lat_vals else None,
+            "local_ratio_pct": round((local_hits / float(len(lat_vals))) * 100.0, 1) if lat_vals else None,
+        }
+
+        return {
+            "configured": is_configured,
+            "configured_providers": sorted(ready),
+            "effective_provider": eff_provider,
+            "effective_model": eff_model,
+            "effective_label": eff_label,
+            "live_provider": str(settings.get("live_provider") or eff_provider),
+            "live_model": str(settings.get("live_model") or eff_model),
+            "live_providers": live_providers,
+            "live_models": live_models,
+            "live_tts_enabled": bool(settings.get("live_tts_enabled", False)),
+            "live_tts_route_agent": live_tts_route_agent,
+            "live_voice_captions_enabled": live_voice_captions_enabled,
+            "live_screen_annotations_enabled": live_screen_annotations_enabled,
+            "agent_tts_provider": agent_tts_provider,
+            "live_profile": live_profile,
+            "live_budget_cap_usd": live_budget_cap_usd,
+            "live_confirm_policy": live_confirm_policy,
+            "live_no_auto_stop": live_no_auto_stop,
+            "live_socket_mode": live_socket_mode,
+            "live_idle_sleep_s": live_idle_sleep_s,
+            "live_capture_max_width": live_capture_max_width,
+            "live_zero_idle_frames": live_zero_idle_frames,
+            "live_local_reflexes": live_local_reflexes,
+            "live_predictive_cursor": live_predictive_cursor,
+            "live_roi_crop_enabled": live_roi_crop_enabled,
+            "live_deictic_mouse_enabled": live_deictic_mouse_enabled,
+            "live_menubar_reflexes_enabled": live_menubar_reflexes_enabled,
+            "billing_url": billing_url,
+            "pricing": pricing_payload,
+            "telemetry": telemetry_payload,
+            "recent_turn_latencies": recent_latencies,
+            "doctor": _get_basejump_doctor_cached(force=force_doctor),
+        }
+
+    @router.get("/basejump-status")
+    @route_handler("get Basejump Live status", fallback={"configured": False})
+    async def get_basejump_status(provider: str = "", model: str = "", force_doctor: bool = False):
+        """Return unified Basejump Live activation state, catalog, profiles, pricing, and cached doctor readiness."""
+        payload = await asyncio.to_thread(_collect_basejump_status_sync, provider, model, bool(force_doctor))
+        return JSONResponse(payload)
+
+    @router.post("/basejump-settings")
+    @route_handler("save Basejump Live settings")
+    async def save_basejump_settings(payload: dict):
+        """Save Basejump Live settings and return updated pricing in one round-trip."""
+        from distr.core.provider_alerts import get_provider_billing_url
+        from distr.core.settings import load_settings_from_db, save_settings_to_db
+
+        def _save_sync() -> dict:
+            settings = load_settings_from_db() or {}
+            if "live_provider" in payload and payload["live_provider"] is not None:
+                settings["live_provider"] = str(payload["live_provider"]).strip().lower()
+            if "live_model" in payload and payload["live_model"] is not None:
+                settings["live_model"] = str(payload["live_model"]).strip()
+            if "live_tts_enabled" in payload and payload["live_tts_enabled"] is not None:
+                settings["live_tts_enabled"] = bool(payload["live_tts_enabled"])
+            if "live_profile" in payload and payload["live_profile"] is not None:
+                prof = str(payload["live_profile"]).strip().lower()
+                if prof in _VALID_LIVE_PROFILES:
+                    settings["live_profile"] = prof
+            if "live_confirm_policy" in payload and payload["live_confirm_policy"] is not None:
+                pol = str(payload["live_confirm_policy"]).strip().lower()
+                if pol in _VALID_CONFIRM_POLICIES:
+                    settings["live_confirm_policy"] = pol
+            if "live_budget_cap_usd" in payload and payload["live_budget_cap_usd"] is not None:
+                try:
+                    settings["live_budget_cap_usd"] = round(
+                        max(0.05, min(50.0, float(payload["live_budget_cap_usd"]))), 2
+                    )
+                except (TypeError, ValueError):
+                    pass
+            if "live_no_auto_stop" in payload and payload["live_no_auto_stop"] is not None:
+                settings["live_no_auto_stop"] = bool(payload["live_no_auto_stop"])
+            if "live_socket_mode" in payload and payload["live_socket_mode"] is not None:
+                sm = str(payload["live_socket_mode"]).strip().lower()
+                if sm in _VALID_SOCKET_MODES:
+                    settings["live_socket_mode"] = sm
+            if "live_idle_sleep_s" in payload and payload["live_idle_sleep_s"] is not None:
+                try:
+                    settings["live_idle_sleep_s"] = round(
+                        max(1.0, min(30.0, float(payload["live_idle_sleep_s"]))), 1
+                    )
+                except (TypeError, ValueError):
+                    pass
+            if "live_capture_max_width" in payload and payload["live_capture_max_width"] is not None:
+                try:
+                    cw = int(payload["live_capture_max_width"])
+                    if cw in _VALID_CAPTURE_WIDTHS:
+                        settings["live_capture_max_width"] = cw
+                except (TypeError, ValueError):
+                    pass
+            if "live_zero_idle_frames" in payload and payload["live_zero_idle_frames"] is not None:
+                settings["live_zero_idle_frames"] = bool(payload["live_zero_idle_frames"])
+            if "live_local_reflexes" in payload and payload["live_local_reflexes"] is not None:
+                settings["live_local_reflexes"] = bool(payload["live_local_reflexes"])
+            if "live_predictive_cursor" in payload and payload["live_predictive_cursor"] is not None:
+                settings["live_predictive_cursor"] = bool(payload["live_predictive_cursor"])
+            if "live_roi_crop_enabled" in payload and payload["live_roi_crop_enabled"] is not None:
+                settings["live_roi_crop_enabled"] = bool(payload["live_roi_crop_enabled"])
+            if "live_deictic_mouse_enabled" in payload and payload["live_deictic_mouse_enabled"] is not None:
+                settings["live_deictic_mouse_enabled"] = bool(payload["live_deictic_mouse_enabled"])
+            if "live_menubar_reflexes_enabled" in payload and payload["live_menubar_reflexes_enabled"] is not None:
+                settings["live_menubar_reflexes_enabled"] = bool(payload["live_menubar_reflexes_enabled"])
+            if "live_tts_route_agent" in payload and payload["live_tts_route_agent"] is not None:
+                settings["live_tts_route_agent"] = bool(payload["live_tts_route_agent"])
+            if "live_voice_captions_enabled" in payload and payload["live_voice_captions_enabled"] is not None:
+                settings["live_voice_captions_enabled"] = bool(payload["live_voice_captions_enabled"])
+            if "live_screen_annotations_enabled" in payload and payload["live_screen_annotations_enabled"] is not None:
+                settings["live_screen_annotations_enabled"] = bool(payload["live_screen_annotations_enabled"])
+            save_settings_to_db(settings)
+            hot_applied = False
+            try:
+                from distr.gui.oracle.live_runtime import hot_apply_active_live_settings
+
+                hot_applied = bool(hot_apply_active_live_settings(settings))
+            except Exception:
+                hot_applied = False
+            eff_prov = str(settings.get("live_provider") or "").strip().lower()
+            eff_mod = str(settings.get("live_model") or "").strip()
+            recent_spend, recent_runs, _ = _query_recent_basejump_spend_and_latencies()
+            return {
+                "success": True,
+                "hot_applied": hot_applied,
+                "live_provider": eff_prov,
+                "live_model": eff_mod,
+                "live_tts_enabled": bool(settings.get("live_tts_enabled", False)),
+                "live_tts_route_agent": bool(settings.get("live_tts_route_agent", False)),
+                "live_voice_captions_enabled": bool(settings.get("live_voice_captions_enabled", False)),
+                "live_screen_annotations_enabled": bool(settings.get("live_screen_annotations_enabled", True)),
+                "agent_tts_provider": str(settings.get("tts_provider") or settings.get("voice_provider") or "kokoro").strip(),
+                "live_profile": str(settings.get("live_profile") or "balanced"),
+                "live_confirm_policy": str(settings.get("live_confirm_policy") or "destructive"),
+                "live_budget_cap_usd": float(settings.get("live_budget_cap_usd", 1.0)),
+                "live_no_auto_stop": bool(settings.get("live_no_auto_stop", True)),
+                "live_socket_mode": str(settings.get("live_socket_mode") or "turn_scoped"),
+                "live_idle_sleep_s": float(settings.get("live_idle_sleep_s", 3.5)),
+                "live_capture_max_width": int(settings.get("live_capture_max_width", 1280)),
+                "live_zero_idle_frames": bool(settings.get("live_zero_idle_frames", True)),
+                "live_local_reflexes": bool(settings.get("live_local_reflexes", True)),
+                "live_predictive_cursor": bool(settings.get("live_predictive_cursor", True)),
+                "live_roi_crop_enabled": bool(settings.get("live_roi_crop_enabled", True)),
+                "live_deictic_mouse_enabled": bool(settings.get("live_deictic_mouse_enabled", True)),
+                "live_menubar_reflexes_enabled": bool(settings.get("live_menubar_reflexes_enabled", True)),
+                "billing_url": get_provider_billing_url(eff_prov) or "https://aistudio.google.com/spend",
+                "pricing": _build_basejump_pricing_payload(eff_prov, eff_mod, recent_spend, recent_runs),
+            }
+
+        result = await asyncio.to_thread(_save_sync)
+        return JSONResponse(result)
+
+    @router.post("/basejump-remediate")
+    @route_handler("run Basejump Live readiness remediation")
+    async def remediate_basejump_readiness(payload: dict):
+        """Run a safe, whitelisted readiness fix (macOS privacy deep-link or local ANE OCR build)."""
+        import subprocess as _sp
+        import sys as _sys
+        from pathlib import Path
+
+        action = str((payload or {}).get("action") or "").strip().lower()
+        allowed = {"open_accessibility", "open_screen_recording", "build_ane_ocr"}
+        if action not in allowed:
+            return JSONResponse({"ok": False, "error": f"unsupported_action:{action}"}, status_code=400)
+
+        def _run_fix() -> dict:
+            if action in {"open_accessibility", "open_screen_recording"}:
+                if _sys.platform != "darwin":
+                    return {"ok": False, "error": "macOS only"}
+                pane = (
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                    if action == "open_accessibility"
+                    else "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+                )
+                _sp.Popen(["open", pane], stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+                return {"ok": True, "action": action, "message": "Opened macOS System Settings"}
+
+            repo_root = Path(__file__).resolve().parents[5]
+            script = repo_root / "native" / "ane_ocr" / "build_local.sh"
+            if not script.is_file():
+                return {"ok": False, "error": "build_local.sh not found"}
+            proc = _sp.run(
+                ["bash", str(script)],
+                cwd=str(script.parent),
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            doctor = _get_basejump_doctor_cached(force=True)
+            if proc.returncode != 0:
+                return {
+                    "ok": False,
+                    "action": action,
+                    "error": (proc.stderr or proc.stdout or "build failed")[-300:],
+                    "doctor": doctor,
+                }
+            return {"ok": True, "action": action, "message": "ANE OCR grounder built", "doctor": doctor}
+
+        res = await asyncio.to_thread(_run_fix)
+        return JSONResponse(res)
+
+    @router.post("/basejump-benchmark")
+    @route_handler("run Basejump Live local speed benchmark")
+    async def benchmark_basejump_local():
+        """Non-destructive local latency benchmark: capture + ANE OCR + AX snapshot (0 cloud spend, 0 clicks)."""
+        import time as _time
+
+        def _bench_sync() -> dict:
+            t_start = _time.perf_counter()
+            capture_ms = None
+            ane_ocr_ms = None
+            ane_boxes = 0
+            ax_ms = None
+            img = None
+
+            # 1. Fast synthetic/live display capture probe
+            try:
+                from PIL import Image
+                import mss  # type: ignore
+
+                t0 = _time.perf_counter()
+                with mss.mss() as sct:
+                    mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+                    raw = sct.grab(mon)
+                    img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+                    if img.width > 1280:
+                        ratio = 1280.0 / float(img.width)
+                        img = img.resize((1280, max(1, int(round(img.height * ratio)))))
+                capture_ms = round((_time.perf_counter() - t0) * 1000.0, 1)
+            except Exception:
+                capture_ms = None
+
+            # 2. Local Apple Vision ANE OCR probe
+            try:
+                from distr.core.agent.services.live.ane_grounder import (
+                    get_default_ane_grounder,
+                    is_ane_grounder_available,
+                )
+
+                if is_ane_grounder_available() and img is not None:
+                    t0 = _time.perf_counter()
+                    boxes, reported_ms = get_default_ane_grounder().scan_image(img)
+                    ane_ocr_ms = round(reported_ms or ((_time.perf_counter() - t0) * 1000.0), 1)
+                    ane_boxes = len(boxes)
+            except Exception:
+                ane_ocr_ms = None
+
+            # 3. AX foreground inspection + MenuBar reflex index + Deictic pointer probe
+            fg_pid = 0
+            menubar_ms = None
+            menubar_items = 0
+            deictic_ms = None
+            try:
+                from distr.core.agent.services.live.actuator import default_macos_foreground_inspector
+
+                t0 = _time.perf_counter()
+                fg_info = default_macos_foreground_inspector() or {}
+                ax_ms = round((_time.perf_counter() - t0) * 1000.0, 1)
+                fg_pid = int(fg_info.get("frontmost_pid") or 0)
+            except Exception:
+                ax_ms = None
+
+            if fg_pid > 0:
+                try:
+                    from distr.core.agent.services.live.menubar_reflex import MenuBarReflexRouter
+
+                    t0 = _time.perf_counter()
+                    items = MenuBarReflexRouter().get_items(fg_pid)
+                    menubar_ms = round((_time.perf_counter() - t0) * 1000.0, 1)
+                    menubar_items = len(items)
+                except Exception:
+                    menubar_ms = None
+
+            try:
+                from distr.core.agent.services.live.pointer_intent import PointerIntentTracker
+
+                t0 = _time.perf_counter()
+                PointerIntentTracker().snapshot_deictic_context()
+                deictic_ms = round((_time.perf_counter() - t0) * 1000.0, 1)
+            except Exception:
+                deictic_ms = None
+
+            total_ms = round((_time.perf_counter() - t_start) * 1000.0, 1)
+            return {
+                "ok": True,
+                "capture_ms": capture_ms,
+                "ane_ocr_ms": ane_ocr_ms,
+                "ane_boxes": ane_boxes,
+                "ax_ms": ax_ms,
+                "menubar_ms": menubar_ms,
+                "menubar_items": menubar_items,
+                "deictic_ms": deictic_ms,
+                "total_local_ms": total_ms,
+            }
+
+        res = await asyncio.to_thread(_bench_sync)
+        return JSONResponse(res)
 
     @router.get("/llms/live-models")
     @route_handler("get Decisions Live models", fallback={"providers": [], "models": []})

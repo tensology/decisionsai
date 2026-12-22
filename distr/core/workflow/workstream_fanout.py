@@ -8,6 +8,7 @@ to ``done`` or ``failed`` automatically in real time.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import threading
 import time
@@ -19,6 +20,19 @@ logger = logging.getLogger("distr.core.workflow.workstream_fanout")
 MAX_PARALLEL_WORKSTREAMS = 6
 _TERMINAL_DONE = frozenset({"completed", "done", "succeeded", "success"})
 _TERMINAL_FAILED = frozenset({"failed", "error", "cancelled", "canceled", "blocked", "interrupted"})
+
+_watch_lock = threading.Lock()
+_thread_wakeups: dict[int, set[threading.Event]] = {}
+
+
+def notify_workstream_thread_event(thread_id: int, status: str = "") -> int:
+    """Wake any active workstream batch watcher observing ``thread_id`` immediately."""
+    tid = int(thread_id)
+    with _watch_lock:
+        events = list(_thread_wakeups.get(tid) or ())
+    for ev in events:
+        ev.set()
+    return len(events)
 
 
 def _resolve_parent_project_id(parent_chat_id: int | None) -> int | None:
@@ -127,16 +141,131 @@ def _watch_workstream_batch(
     *,
     poll_interval_seconds: float = 3.0,
     max_duration_seconds: float = 1800.0,
+    _state_reader: Callable[[int], dict[str, Any]] | None = None,
+    _save_steps: Callable[..., Any] | None = None,
 ) -> None:
-    deadline = time.monotonic() + max_duration_seconds
-    while time.monotonic() < deadline:
-        time.sleep(poll_interval_seconds)
-        try:
-            if sync_workstream_batch_once(parent_chat_id, records):
+    wakeup = threading.Event()
+    watched_ids = [int(r["thread_id"]) for r in records if r.get("thread_id")]
+    with _watch_lock:
+        for tid in watched_ids:
+            _thread_wakeups.setdefault(tid, set()).add(wakeup)
+    try:
+        deadline = time.monotonic() + max_duration_seconds
+        while time.monotonic() < deadline:
+            wakeup.wait(timeout=poll_interval_seconds)
+            wakeup.clear()
+            try:
+                if sync_workstream_batch_once(
+                    parent_chat_id,
+                    records,
+                    _state_reader=_state_reader,
+                    _save_steps=_save_steps,
+                ):
+                    return
+            except Exception:
+                logger.debug("Workstream batch watcher error for chat %s", parent_chat_id, exc_info=True)
                 return
-        except Exception:
-            logger.debug("Workstream batch watcher error for chat %s", parent_chat_id, exc_info=True)
-            return
+    finally:
+        with _watch_lock:
+            for tid in watched_ids:
+                bucket = _thread_wakeups.get(tid)
+                if bucket is not None:
+                    bucket.discard(wakeup)
+                    if not bucket:
+                        _thread_wakeups.pop(tid, None)
+
+
+def race_speculative_candidates(
+    candidates: list[dict[str, Any]],
+    *,
+    timeout_seconds: float = 120.0,
+    on_cancel: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Race 2+ candidate approaches in parallel; first green CompletionProof wins.
+
+    Each candidate dict must have:
+      - ``name``: str
+      - ``run``: Callable[[threading.Event], dict[str, Any]]
+        (receives ``cancel_event`` so slower candidates can stop early)
+    A candidate wins when its returned dict has ``completion_proof.hindrance_score == 0``
+    (or ``hindrance_score == 0`` / ``passed is True`` when no proof dict is present).
+    """
+    if not candidates:
+        return {"ok": False, "winner": None, "attempts": [], "cancelled": [], "elapsed_ms": 0}
+
+    started = time.monotonic()
+    cancel_event = threading.Event()
+    attempts: list[dict[str, Any]] = []
+    winner_name: str | None = None
+    winner_result: dict[str, Any] | None = None
+
+    def _is_green(res: Any) -> bool:
+        if not isinstance(res, dict):
+            return False
+        proof = res.get("completion_proof")
+        if isinstance(proof, dict):
+            return int(proof.get("hindrance_score", 1)) == 0
+        if "hindrance_score" in res:
+            return int(res["hindrance_score"]) == 0
+        return res.get("passed") is True
+
+    def _run_one(spec: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        name = str(spec["name"])
+        fn = spec["run"]
+        t0 = time.monotonic()
+        try:
+            res = fn(cancel_event)
+            return name, {
+                "name": name,
+                "result": res,
+                "green": _is_green(res),
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                "error": None,
+            }
+        except Exception as exc:
+            return name, {
+                "name": name,
+                "result": None,
+                "green": False,
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                "error": str(exc),
+            }
+
+    pool = ThreadPoolExecutor(max_workers=min(len(candidates), MAX_PARALLEL_WORKSTREAMS), thread_name_prefix="spec-race")
+    futures = {pool.submit(_run_one, spec): str(spec["name"]) for spec in candidates}
+    cancelled_names: list[str] = []
+    try:
+        for fut in as_completed(futures, timeout=timeout_seconds):
+            name, attempt = fut.result()
+            attempts.append(attempt)
+            if attempt["green"] and winner_name is None:
+                winner_name = name
+                winner_result = attempt["result"]
+                cancel_event.set()
+                for other_fut, other_name in futures.items():
+                    if other_name != winner_name:
+                        other_fut.cancel()
+                        cancelled_names.append(other_name)
+                        if callable(on_cancel):
+                            try:
+                                on_cancel(other_name)
+                            except Exception:
+                                pass
+                break
+    except TimeoutError:
+        cancel_event.set()
+    finally:
+        cancel_event.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    return {
+        "ok": winner_name is not None,
+        "winner": winner_name,
+        "result": winner_result,
+        "cancelled": cancelled_names,
+        "attempts": attempts,
+        "elapsed_ms": int((time.monotonic() - started) * 1000),
+    }
 
 
 def dispatch_parallel_workstreams(

@@ -329,34 +329,60 @@ class SignalBridgeMixin:
         except (TypeError, RuntimeError):
             pass  # Signals weren't connected, that's fine
         
-        # Push-to-talk signals. A hotkey press must silence the voice instantly:
-        # waiting for the agent's barge-in leaves the reply talking over you.
+        # Push-to-talk signals. A hotkey press must silence the voice instantly and
+        # quick-pause Basejump Live (if active) so the user can speak to the agent or dictate.
+        def _pause_live_for_hotkey(reason: str) -> None:
+            oracle = getattr(self, "oracle_window", None)
+            if oracle is not None and hasattr(oracle, "pause_live_desktop_for_hotkey"):
+                try:
+                    oracle.pause_live_desktop_for_hotkey(reason)
+                except Exception as exc:
+                    logger.debug("pause_live_desktop_for_hotkey failed (%s): %s", reason, exc)
+
+        def _resume_live_after_hotkey(delay_ms: int) -> None:
+            oracle = getattr(self, "oracle_window", None)
+            if oracle is not None and hasattr(oracle, "resume_live_desktop_after_hotkey"):
+                try:
+                    oracle.resume_live_desktop_after_hotkey(delay_ms=delay_ms)
+                except Exception as exc:
+                    logger.debug("resume_live_desktop_after_hotkey failed: %s", exc)
+
         def on_push_to_talk_start():
+            _pause_live_for_hotkey("push_to_talk_start")
             self._interrupt_tts_for_hotkey("push_to_talk_start")
             self._send_command_to_agent('push_to_talk_start', {})
 
+        def on_push_to_talk_stop():
+            self._send_command_to_agent('push_to_talk_stop', {})
+            _resume_live_after_hotkey(delay_ms=1600)
+
         signal_manager.push_to_talk_start.connect(on_push_to_talk_start)
-        signal_manager.push_to_talk_stop.connect(
-            lambda: self._send_command_to_agent('push_to_talk_stop', {})
-        )
+        signal_manager.push_to_talk_stop.connect(on_push_to_talk_stop)
 
         # Hold-to-dictate hotkey — same STT capture path as PTT (agent subprocess cannot receive Qt emits from GUI)
         def on_dictation_hotkey_pressed():
+            _pause_live_for_hotkey("dictation_hotkey_pressed")
             self._interrupt_tts_for_hotkey("dictation_hotkey_pressed")
             self._send_command_to_agent('dictation_hotkey_pressed', {})
 
+        def on_dictation_hotkey_released():
+            self._send_command_to_agent('dictation_hotkey_released', {})
+            _resume_live_after_hotkey(delay_ms=2400)
+
         signal_manager.dictation_hotkey_pressed.connect(on_dictation_hotkey_pressed)
-        signal_manager.dictation_hotkey_released.connect(
-            lambda: self._send_command_to_agent('dictation_hotkey_released', {})
-        )
+        signal_manager.dictation_hotkey_released.connect(on_dictation_hotkey_released)
+
         def on_ticket_dictation_hotkey_pressed():
+            _pause_live_for_hotkey("ticket_dictation_hotkey_pressed")
             self._interrupt_tts_for_hotkey("ticket_dictation_hotkey_pressed")
             self._send_command_to_agent('ticket_dictation_hotkey_pressed', {})
 
+        def on_ticket_dictation_hotkey_released():
+            self._send_command_to_agent('ticket_dictation_hotkey_released', {})
+            _resume_live_after_hotkey(delay_ms=2400)
+
         signal_manager.ticket_dictation_hotkey_pressed.connect(on_ticket_dictation_hotkey_pressed)
-        signal_manager.ticket_dictation_hotkey_released.connect(
-            lambda: self._send_command_to_agent('ticket_dictation_hotkey_released', {})
-        )
+        signal_manager.ticket_dictation_hotkey_released.connect(on_ticket_dictation_hotkey_released)
         logger.info("Connected dictation and ticket dictation hotkeys to agent command queue")
 
 

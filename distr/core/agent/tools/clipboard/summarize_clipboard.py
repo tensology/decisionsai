@@ -240,9 +240,21 @@ class SummarizeClipboardTool(BaseTool):
                 # Copy selected text
                 logger.info("Summarize: Copying selected text (Cmd+C)")
                 try:
+                    from distr.core.agent.tools.input.ui_sync import (
+                        get_pasteboard_change_count,
+                        wait_for_pasteboard_change,
+                    )
+
+                    prev_count = get_pasteboard_change_count()
+                    prev_text = get_clipboard_content() if prev_count is None else None
                     cmd_key = get_platform_modifier_key()
                     pyautogui.hotkey(cmd_key, 'c')
-                    time.sleep(0.2)  # Wait for clipboard to update
+                    wait_for_pasteboard_change(
+                        prev_count,
+                        prev_text=prev_text,
+                        get_text_fn=get_clipboard_content,
+                        timeout_s=0.25,
+                    )
                 except Exception as e:
                     logger.error(f"Summarize: Error copying text: {e}", exc_info=True)
                     return f"Error copying selected text: {str(e)}"
@@ -547,11 +559,18 @@ Summary:"""
                 # Step 5: Handle output (Paste or just Clipboard)
                 if should_paste:
                     logger.info("Summarize: Pasting summary (Cmd+V)")
-                    time.sleep(0.2)  # Longer delay to ensure clipboard is fully updated
+                    from distr.core.agent.tools.input.ui_sync import wait_for_pasteboard_text_ready
+
+                    wait_for_pasteboard_text_ready(
+                        summary_text,
+                        get_text_fn=get_clipboard_content,
+                        already_verified=(verify_clipboard == summary_text),
+                        timeout_s=0.20,
+                    )
                     try:
                         cmd_key = get_platform_modifier_key()
                         pyautogui.hotkey(cmd_key, 'v')
-                        time.sleep(0.1)  # Small delay after paste to ensure it completes
+                        time.sleep(0.015)  # Brief keystroke dispatch settle
                         logger.info("PASTE COMMAND EXECUTED")
                         logger.info("Summarize: Pasted summary")
                     except Exception as e:

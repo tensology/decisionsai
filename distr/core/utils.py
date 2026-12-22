@@ -3,7 +3,8 @@ from distr.core.db import Session, Settings, ScreenPosition
 from distr.core.db import get_session
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import QPoint
-from typing import Dict, Any
+from types import MappingProxyType
+from typing import Dict, Any, Mapping
 import base64
 import hashlib
 import hmac
@@ -12,6 +13,8 @@ import json
 import os
 import platform
 import re
+import struct
+import threading
 
 logger = logging.getLogger(__name__)
 
@@ -327,13 +330,189 @@ def save_settings_to_db(settings_dict: Dict[str, Any]) -> None:
                 logger.debug(f"Settings committed. Verified accepted_eula={saved_value}")
             else:
                 logger.debug("Settings committed to database successfully")
+            _bump_settings_revision()
         except Exception as e:
             session.rollback()
             logger.error(f"Error saving settings: {str(e)}")
             raise
 
+
+_settings_cache_lock = threading.RLock()
+_cached_settings_key: tuple | None = None
+_cached_settings_dict: Dict[str, Any] | None = None
+_cached_settings_proxy: Mapping[str, Any] | None = None
+_local_settings_generation: int = 0
+_settings_cache_hits: int = 0
+_settings_db_loads: int = 0
+
+
+def _resolve_session_db_file() -> str | None:
+    """Return the backing SQLite file path for ``Session`` when cacheable, else ``None``."""
+    kw = getattr(Session, "kw", None)
+    if not isinstance(kw, dict):
+        return None
+    bind = kw.get("bind")
+    url = getattr(bind, "url", None)
+    db_file = getattr(url, "database", None)
+    if not isinstance(db_file, str) or not db_file or db_file == ":memory:":
+        return None
+    return db_file
+
+
+def _stat_signature(path: str) -> tuple[int, int]:
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def _read_shared_rev(db_file: str) -> int:
+    rev_path = f"{db_file}.rev"
+    try:
+        with open(rev_path, "rb") as fh:
+            raw = fh.read(8)
+        if len(raw) == 8:
+            return struct.unpack("<Q", raw)[0]
+    except OSError:
+        pass
+    return 0
+
+
+def _bump_settings_revision() -> None:
+    """Invalidate in-process snapshot and bump cross-process shared revision counter."""
+    global _cached_settings_key, _cached_settings_dict, _cached_settings_proxy, _local_settings_generation
+    db_file = _resolve_session_db_file()
+    with _settings_cache_lock:
+        _local_settings_generation += 1
+        _cached_settings_key = None
+        _cached_settings_dict = None
+        _cached_settings_proxy = None
+        if db_file:
+            rev_path = f"{db_file}.rev"
+            next_rev = _read_shared_rev(db_file) + 1
+            tmp_path = f"{rev_path}.{os.getpid()}.tmp"
+            try:
+                with open(tmp_path, "wb") as fh:
+                    fh.write(struct.pack("<Q", next_rev))
+                os.replace(tmp_path, rev_path)
+            except OSError:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+
+def invalidate_settings_cache() -> None:
+    """Explicitly clear the in-memory settings snapshot cache."""
+    _bump_settings_revision()
+
+
+def get_settings_cache_stats() -> Dict[str, int]:
+    """Return telemetry counters for settings snapshot hits vs uncached DB loads."""
+    with _settings_cache_lock:
+        total = _settings_cache_hits + _settings_db_loads
+        return {
+            "hits": _settings_cache_hits,
+            "db_loads": _settings_db_loads,
+            "total_calls": total,
+        }
+
+
+def _compute_settings_cache_key(db_file: str) -> tuple:
+    return (
+        id(Session),
+        db_file,
+        _local_settings_generation,
+        _read_shared_rev(db_file),
+        _stat_signature(db_file),
+        _stat_signature(f"{db_file}-wal"),
+        os.getenv("DECISIONSAI_SETTINGS_SECRET", ""),
+        os.getenv("DECISIONSAI_SETTINGS_LEGACY_NODE", ""),
+        os.getenv("DECISIONSAI_SETTINGS_LEGACY_SECRET", ""),
+    )
+
+
+def _fast_clone_value(val: Any) -> Any:
+    if isinstance(val, list):
+        return [_fast_clone_value(item) for item in val]
+    if isinstance(val, dict):
+        return {k: _fast_clone_value(v) for k, v in val.items()}
+    return val
+
+
+def _fast_clone_settings(src: Mapping[str, Any]) -> Dict[str, Any]:
+    return {
+        k: (_fast_clone_value(v) if isinstance(v, (list, dict)) else v)
+        for k, v in src.items()
+    }
+
+
+def load_settings_snapshot() -> Mapping[str, Any]:
+    """Return a zero-copy read-only view of current settings (CoW cached when backed by SQLite file)."""
+    global _cached_settings_key, _cached_settings_dict, _cached_settings_proxy
+    global _settings_cache_hits, _settings_db_loads
+
+    if os.getenv("DECISIONS_SETTINGS_CACHE_ENABLED", "true").strip().lower() in {"0", "false", "no"}:
+        return MappingProxyType(_load_settings_from_db_uncached())
+
+    db_file = _resolve_session_db_file()
+    if db_file is None:
+        with _settings_cache_lock:
+            _settings_db_loads += 1
+        return MappingProxyType(_load_settings_from_db_uncached())
+
+    key = _compute_settings_cache_key(db_file)
+    with _settings_cache_lock:
+        if key == _cached_settings_key and _cached_settings_proxy is not None:
+            _settings_cache_hits += 1
+            return _cached_settings_proxy
+
+    fresh = _load_settings_from_db_uncached()
+    post_key = _compute_settings_cache_key(db_file)
+    frozen_copy = _fast_clone_settings(fresh)
+    proxy = MappingProxyType(frozen_copy)
+    with _settings_cache_lock:
+        _settings_db_loads += 1
+        _cached_settings_key = post_key
+        _cached_settings_dict = frozen_copy
+        _cached_settings_proxy = proxy
+    return proxy
+
+
 def load_settings_from_db() -> Dict[str, Any]:
-    """Load settings from database and return as dictionary"""
+    """Load settings from database (or validated CoW in-memory snapshot) and return a mutable dict."""
+    global _cached_settings_key, _cached_settings_dict, _cached_settings_proxy
+    global _settings_cache_hits, _settings_db_loads
+
+    if os.getenv("DECISIONS_SETTINGS_CACHE_ENABLED", "true").strip().lower() in {"0", "false", "no"}:
+        return _load_settings_from_db_uncached()
+
+    db_file = _resolve_session_db_file()
+    if db_file is None:
+        with _settings_cache_lock:
+            _settings_db_loads += 1
+        return _load_settings_from_db_uncached()
+
+    key = _compute_settings_cache_key(db_file)
+    with _settings_cache_lock:
+        if key == _cached_settings_key and _cached_settings_dict is not None:
+            _settings_cache_hits += 1
+            return _fast_clone_settings(_cached_settings_dict)
+
+    fresh = _load_settings_from_db_uncached()
+    post_key = _compute_settings_cache_key(db_file)
+    frozen_copy = _fast_clone_settings(fresh)
+    with _settings_cache_lock:
+        _settings_db_loads += 1
+        _cached_settings_key = post_key
+        _cached_settings_dict = frozen_copy
+        _cached_settings_proxy = MappingProxyType(frozen_copy)
+    return fresh
+
+
+def _load_settings_from_db_uncached() -> Dict[str, Any]:
+    """Uncached SQLite + JSON + MAC decryption read of the Settings row."""
     global _mac_validation_failure_count, _mac_decrypt_bulk_warning_logged
     _mac_validation_failure_count = 0
     with Session() as session:

@@ -257,6 +257,8 @@ def _get_tool_definitions(
         ("FileConverterTool", dict(chat_manager=chat_manager)),
         # Type Text
         ("TypeTextTool", dict(chat_manager=chat_manager, llm_service=llm_service)),
+        # Basejump Callable Screen Actuator (Orchestrator Hands via cross-process RPC)
+        ("BaseJumpActTool", dict(chat_manager=chat_manager, event_queue=event_queue, command_queue=command_queue, confirmation_results_dict=confirmation_results_dict)),
         # File Operations
         ("FileOperationsTool", dict(event_queue=event_queue, command_queue=command_queue, confirmation_results_dict=confirmation_results_dict)),
         # Index Folder
@@ -287,6 +289,8 @@ def _get_tool_definitions(
         ("OpenAndStartProjectTool", dict(event_queue=event_queue)),
         # Deterministic tool compiler. Callback is wired by the active LLM session.
         ("BuildToolTool", dict(chat_manager=chat_manager)),
+        # Meta-tool: CallDomainTool (KV-cache frozen prefix domain dispatcher)
+        ("CallDomainTool", {}),
         # Meta-tool: RequestToolTool (callback wired separately in core_mixin.py)
         ("RequestToolTool", {}),
     ]
@@ -507,6 +511,7 @@ TOOL_REGISTRY = {
     "FunctionKeyTool":         ("input.function_keys", "FunctionKeyTool"),
     "SpecialKeyTool":          ("input.special_keys", "SpecialKeyTool"),
     "TypeTextTool":            ("input.type_text", "TypeTextTool"),
+    "BaseJumpActTool":         ("input.base_jump_act", "BaseJumpActTool"),
     # clipboard/
     "ClipboardActionTool":     ("clipboard.clipboard_actions", "ClipboardActionTool"),
     "ReworkClipboardTool":     ("clipboard.rework_clipboard", "ReworkClipboardTool"),
@@ -636,6 +641,7 @@ TOOL_REGISTRY = {
     "PiAgentTool":             ("integrations.pi_agent", "PiAgentTool"),
     # meta/
     "BuildToolTool":           ("artifacts", "BuildToolTool"),
+    "CallDomainTool":          ("call_domain_tool", "CallDomainTool"),
     "RequestToolTool":         ("request_tool", "RequestToolTool"),
     "TerminalOverviewTool":     ("integrations.terminal_overview", "TerminalOverviewTool"),
     "DevelopmentControlTool":   ("integrations.development_control", "DevelopmentControlTool"),
@@ -667,6 +673,11 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "FunctionKeyTool": "Press a function key from F1 through F12 in the active application.",
     "SpecialKeyTool": "Press any keyboard key: Enter, Space, Tab, Escape, arrows, F1-F24, letters, numbers, modifiers, and more.",
     "TypeTextTool": "Type out text character by character into the currently focused input field or editor.",
+    "BaseJumpActTool": (
+        "Act on or visually annotate live macOS apps and browser windows on screen (click, draw arrows/boxes/circles, "
+        "highlight UI controls, type/fill fields, select browser tabs, focus windows, scroll, verify screen state) "
+        "using Basejump's non-cursor-stealing background input, accessibility+vision target resolver, and mandatory verification."
+    ),
     # input/accessibility_tree
     "GetWindowTreeTool": "Get the accessibility tree of the frontmost window to inspect UI elements, buttons, text fields, and their hierarchy.",
     "GetDesktopSnapshotTool": "Refresh a compact ambient desktop summary (frontmost app and window title). Prefer this over screenshots for 'what am I looking at'; use get_window_tree for targeting.",
@@ -866,6 +877,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "LayaSubmissionStatusTool": "Get the status of a Laya submission by id (routed, dispatched, done, failed) with project and thread.",
     # meta/
     "BuildToolTool": "Build, validate, freeze, register, and reuse a missing deterministic capability or multi-step action sequence when existing tools cannot complete the request.",
+    "CallDomainTool": "Invoke a domain-specific tool surfaced in <turn_context> by passing its tool_name and arguments object.",
     "RequestToolTool": "Request a tool that is not currently available in your active tool set when you need a capability you don't have access to.",
     # sidecar (screen intelligence, Python execution, physical interaction)
 

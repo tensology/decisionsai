@@ -1,6 +1,80 @@
 // Reads one coherent thread snapshot. Callers commit it only while selection is current.
+import { readThreadSnapshot, scheduleThreadSnapshotWrite } from '../shell/local-cache.js?v=20261222-wave2';
+
 export function createThreadSession({ api, workflowForChat, runForWorkflow, directExecutionForChat, workflowRunId, isActiveAgentRun, timerSnapshot }) {
     const requests = new Map();
+    const chatCache = new Map(); // LRU cache of recently opened/prefetched thread conversations
+    const inflightPrefetch = new Map();
+    const CHAT_CACHE_MAX = 6;
+    const CHAT_CACHE_TTL_MS = 15000;
+
+    function rememberChat(chatId, chat) {
+        const id = Number(chatId);
+        if (!id || !chat) return;
+        chatCache.delete(id);
+        chatCache.set(id, { chat, cachedAt: Date.now() });
+        while (chatCache.size > CHAT_CACHE_MAX) {
+            const oldestKey = chatCache.keys().next().value;
+            chatCache.delete(oldestKey);
+        }
+        scheduleThreadSnapshotWrite(id, chat);
+    }
+
+    async function readCachedThreadAsync(chatId) {
+        const mem = readCachedChat(chatId);
+        if (mem) return mem;
+        const stored = await readThreadSnapshot(chatId).catch(() => null);
+        if (stored) rememberChat(chatId, stored);
+        return stored;
+    }
+
+    async function readExecutionOnly(chatId) {
+        const id = Number(chatId);
+        if (!id) return null;
+        const [execution, controls] = await Promise.all([
+            api(`/workflows/studio/tasks/${id}/execution`).catch(() => null),
+            api(`/workflows/studio/control-state?chat_id=${id}`).catch(() => null),
+        ]);
+        return { execution, controlState: controls };
+    }
+
+    function readCachedChat(chatId) {
+        const id = Number(chatId);
+        const entry = chatCache.get(id);
+        if (!entry) return null;
+        if ((Date.now() - entry.cachedAt) > CHAT_CACHE_TTL_MS) {
+            chatCache.delete(id);
+            return null;
+        }
+        // Touch for LRU ordering
+        chatCache.delete(id);
+        chatCache.set(id, entry);
+        return entry.chat;
+    }
+
+    function invalidate(chatId) {
+        if (chatId == null) {
+            chatCache.clear();
+            return;
+        }
+        chatCache.delete(Number(chatId));
+    }
+
+    function prefetch(chatId) {
+        const id = Number(chatId);
+        if (!id || readCachedChat(id) || inflightPrefetch.has(id)) return;
+        const promise = api(`/agent-conversations/${id}?surface=development`)
+            .then((chat) => {
+                if (chat) rememberChat(id, chat);
+                return chat;
+            })
+            .catch(() => null)
+            .finally(() => {
+                inflightPrefetch.delete(id);
+            });
+        inflightPrefetch.set(id, promise);
+    }
+
     function cancel() {
         for (const controller of requests.values()) controller.abort();
         requests.clear();
@@ -14,8 +88,20 @@ export function createThreadSession({ api, workflowForChat, runForWorkflow, dire
         const current = () => !controller.signal.aborted && isCurrent();
         try {
             const summary = workflowForChat(chatId, previousChat);
+            const chatPromise = includeChat
+                ? (() => {
+                      const cached = readCachedChat(chatId);
+                      if (cached) return Promise.resolve(cached);
+                      const inflight = inflightPrefetch.get(Number(chatId));
+                      if (inflight) return inflight;
+                      return get(`/agent-conversations/${chatId}?surface=development`).then((loaded) => {
+                          if (loaded) rememberChat(chatId, loaded);
+                          return loaded;
+                      });
+                  })()
+                : null;
             const [chat, linkedWorkflow, artifacts, plans, execution, time] = await Promise.all([
-                includeChat ? get(`/agent-conversations/${chatId}?surface=development`) : null,
+                chatPromise,
                 summary ? get(`/workflows/${summary.id}`) : null,
                 get(`/workflows/studio/tasks/${chatId}/artifacts`),
                 get(`/workflows/studio/tasks/${chatId}/plans`),
@@ -85,5 +171,5 @@ export function createThreadSession({ api, workflowForChat, runForWorkflow, dire
             if (requests.get(channel) === controller) requests.delete(channel);
         }
     }
-    return { read, cancel };
+    return { read, readExecutionOnly, readCachedThreadAsync, cancel, prefetch, invalidate, rememberChat };
 }

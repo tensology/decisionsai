@@ -1034,9 +1034,14 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
 
     async def _execute_tool_calls(self, tool_calls, last_user_message=None):
         """Execute tool calls and return results."""
+        from distr.core.agent.services.llm.kv_prompt_compiler import (
+            unwrap_domain_tool_call,
+            unwrap_openai_tool_calls_view,
+        )
+
         last_user_message = last_user_message or self._last_user_text_for_failover()
         results = []
-        decisions = build_computer_use_execution_decisions(tool_calls)
+        decisions = build_computer_use_execution_decisions(unwrap_openai_tool_calls_view(tool_calls))
         for idx, tool_call in enumerate(tool_calls):
             chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
             try:
@@ -1056,6 +1061,8 @@ class OllamaLLMService(OllamaResponseMixin, LLMSharedMixin, LLMService):
                     args_dict = {'text': args_dict}
             except (json.JSONDecodeError, ValueError, TypeError):
                 args_dict = {}
+
+            tool_name, args_dict, _wire_name = unwrap_domain_tool_call(tool_name, args_dict)
 
             if not decision.get("allow", True):
                 from distr.core.agent.loop_guard import log_skipped_tool

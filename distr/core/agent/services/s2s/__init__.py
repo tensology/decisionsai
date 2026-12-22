@@ -6,7 +6,12 @@ from dataclasses import dataclass
 import os
 from typing import Any, Callable, Mapping, Sequence
 
-from .desktop import run_live_desktop
+from .desktop import (
+    LiveSocketMetricsTracker,
+    compact_live_tool_result,
+    pcm16_rms,
+    run_live_desktop,
+)
 from .gemini_live_duplex import (
     DEFAULT_MODEL as GEMINI_LIVE_DUPLEX_MODEL,
     GeminiLiveDuplexSession,
@@ -160,6 +165,17 @@ def list_live_s2s_models(
     return out
 
 
+def is_audio_mandatory_live_model(provider: str | None, model: str | None = None) -> bool:
+    """Return True when the live S2S route always generates billed audio output (cannot disable audio modality)."""
+    norm = (provider or "").strip().lower()
+    m_low = (model or "").strip().lower()
+    if norm in ("gemini", "gemini-live", "gemini-live-duplex", "gemini_live_duplex"):
+        return True
+    if m_low.startswith("google/gemini-live") or m_low.startswith("gemini-live"):
+        return True
+    return False
+
+
 def create_live_s2s_session(
     provider: str,
     *,
@@ -170,7 +186,7 @@ def create_live_s2s_session(
     voice_name: str = "Aoede",
     allowed_live_providers: Sequence[str] | None = None,
     on_barge_in=None,
-    speak: bool = False,
+    speak: bool | None = None,
 ):
     """Instantiate a live full-duplex S2S session for the selected configured provider/model."""
     norm = (provider or "").strip().lower()
@@ -198,6 +214,7 @@ def create_live_s2s_session(
             voice_name=voice_name,
             allowed_live_providers=allowed_live_providers,
             on_barge_in=on_barge_in,
+            speak=True if speak is None else bool(speak),
         )
     if norm in ("openrouter", "openrouter-realtime", "openrouter_realtime"):
         return OpenRouterRealtimeSession(
@@ -209,7 +226,7 @@ def create_live_s2s_session(
             voice_name=voice_name if voice_name != "Aoede" else "marin",
             allowed_live_providers=allowed_live_providers,
             on_barge_in=on_barge_in,
-            speak=speak,
+            speak=bool(speak),
         )
     if norm in ("openai", "openai-realtime", "openai_realtime"):
         return OpenRouterRealtimeSession(
@@ -221,7 +238,7 @@ def create_live_s2s_session(
             voice_name=voice_name if voice_name != "Aoede" else "marin",
             allowed_live_providers=allowed_live_providers,
             on_barge_in=on_barge_in,
-            speak=speak,
+            speak=bool(speak),
         )
     if norm in ("gemini-bidi", "gemini_bidi"):
         raise NotImplementedError(
@@ -241,6 +258,7 @@ __all__ = [
     "OpenRouterRealtimeSession",
     "configured_live_providers",
     "create_live_s2s_session",
+    "is_audio_mandatory_live_model",
     "list_live_s2s_models",
     "register_live_s2s_provider",
     "run_live_desktop",

@@ -30,9 +30,13 @@ class GroqLLMService(OpenAICompatibleLLMService):
         if not OPENAI_AVAILABLE:
             raise ImportError("openai library is required for GroqLLMService")
 
-        self.client = AsyncOpenAI(
+        from distr.core.turn_runtime.http_pool import build_sdk_client_with_pool
+
+        self.client = build_sdk_client_with_pool(
+            AsyncOpenAI,
+            provider="groq",
             api_key=api_key,
-            base_url="https://api.groq.com/openai/v1"
+            base_url="https://api.groq.com/openai/v1",
         )
         super().__init__(api_key=api_key, model_name=model_name or self.DEFAULT_MODEL, **kwargs)
 

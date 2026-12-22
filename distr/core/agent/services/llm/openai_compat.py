@@ -25,7 +25,12 @@ import time
 from distr.core.agent.libs import (
     TextFrame, LLMFullResponseStartFrame, LLMFullResponseEndFrame,
 )
-from distr.core.agent.services.llm.tool_format import convert_tools_to_openai_format
+from distr.core.agent.services.llm.tool_format import (
+    convert_tools_to_openai_format,
+    enforce_user_interrupt_reply_truth,
+    extract_actuator_user_interrupt,
+    split_multimodal_tool_result,
+)
 from distr.core.agent.services.llm.computer_use_guard import build_computer_use_execution_decisions
 from distr.core.agent.services.llm.tool_execution_policy import (
     remember_successful_tool_call,
@@ -38,19 +43,47 @@ logger = logging.getLogger(__name__)
 
 
 def _pending_ack_work(tool_calls: list | None) -> str:
-    """A short name for the work that is queued (not yet started), for the pre-execution status line."""
+    """A short name for the work that is queued (not yet started), for queued delegation status lines."""
     names = {
         str(tc.get("function", {}).get("name", ""))
         for tc in (tool_calls or [])
         if isinstance(tc, dict)
     }
-    if names & {"run_workflow", "continue_workflow"}:
+    if names & {"run_workflow", "continue_workflow", "delegated_workflow"}:
         return "start the workflow"
     if names & {"pi_agent"}:
         return "hand that to Pi"
-    if names & {"playwright_browser", "screenshot_analyzer"}:
+    if names & {"dispatch_workstreams"}:
+        return "dispatch those workstreams"
+    if names & {"screenshot_analyzer"}:
+        return "check your screen"
+    if names & {"vision_analyzer"}:
+        return "check that image"
+    if names & {"playwright_browser", "web_browser"}:
         return "open the browser and check"
     return ""
+
+
+def _pre_tool_acknowledgment_text(tool_calls: list | None) -> str:
+    """Truthful spoken pre-tool line: 'Queued: ...' only for deferred background delegations,
+    and direct present-tense lines for synchronous checks that run immediately in this turn."""
+    names = {
+        str(tc.get("function", {}).get("name", "")).strip()
+        for tc in (tool_calls or [])
+        if isinstance(tc, dict)
+    }
+    names.discard("")
+    if names & OpenAICompatibleLLMService._ASYNC_DELEGATION_TOOLS:
+        from distr.core.initiative.approval_notice import preparing_status
+
+        return preparing_status(_pending_ack_work(tool_calls))
+    if "screenshot_analyzer" in names:
+        return "Checking your screen now."
+    if "vision_analyzer" in names:
+        return "Checking that image now."
+    if names & {"playwright_browser", "web_browser"}:
+        return "Checking that in the browser now."
+    return "Checking that now."
 
 
 class OpenAICompatibleLLMService(BaseLLMService):
@@ -95,6 +128,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
         "chat_settings",
         "read_aloud",
         "speak_on_desktop",
+        "base_jump_act",
     })
     _BOOKKEEPING_ONLY_TOOLS = frozenset({"update_steps"})
     _ASYNC_DELEGATION_TOOLS = frozenset({
@@ -134,9 +168,30 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
     def _tools_list_for_message(self, user_message: str):
         """Build schemas from the currently exposed tools for an agent round."""
+        from distr.core.agent.services.llm.kv_prompt_compiler import (
+            build_domain_tool_hints_block,
+            is_kv_frozen_tools_enabled,
+            select_frozen_and_hinted_tools,
+        )
+
+        if is_kv_frozen_tools_enabled(self):
+            frozen_core, hinted_domain, all_effective = select_frozen_and_hinted_tools(
+                self, user_message
+            )
+            self._pending_domain_tool_hints = build_domain_tool_hints_block(hinted_domain)
+            self._effective_tools_for_guards = (
+                convert_tools_to_openai_format(all_effective) if all_effective else None
+            )
+            self._last_frozen_tool_counts = (len(frozen_core), len(hinted_domain))
+            return convert_tools_to_openai_format(frozen_core) if frozen_core else None
+
+        self._pending_domain_tool_hints = ""
+        self._effective_tools_for_guards = None
         filtered_tools = self._get_filtered_tools(user_message)
         filtered_tools = self._cap_provider_tools(filtered_tools, user_message)
-        return convert_tools_to_openai_format(filtered_tools) if filtered_tools else None
+        schemas = convert_tools_to_openai_format(filtered_tools) if filtered_tools else None
+        self._last_frozen_tool_counts = (len(schemas or ()), 0)
+        return schemas
 
     @classmethod
     def _cap_provider_tools(cls, tools, user_message: str):
@@ -521,7 +576,19 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     self.event_queue.put(('chat_stream_started', {'chat_id': current_chat_id}), block=False)
 
             _t1 = _time.time()
-            validated_messages = self._prepare_api_messages()
+            from distr.core.turn_runtime.waterfall import (
+                TurnWaterfall,
+                remember_and_compare_prefix,
+            )
+
+            waterfall = TurnWaterfall(
+                chat_id=current_chat_id,
+                provider=self._get_provider_name() if hasattr(self, "_get_provider_name") else self.SERVICE_NAME,
+                model=str(getattr(self, "_model_name", "") or ""),
+                surface=str(getattr(self, "_external_surface", None) or ("telegram" if getattr(self, "_is_telegram_request", False) else "desktop")),
+            )
+            waterfall.mark_submitted()
+            self._active_waterfall = waterfall
 
             last_user_msg = ""
             for msg in reversed(self._messages):
@@ -532,14 +599,35 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
             _t3 = _time.time()
             if is_bulk_approval(last_user_msg):
+                validated_messages = self._prepare_api_messages()
+                waterfall.mark_context_ready()
                 full_content, tool_calls = approve_all_preview()["text"], []
                 await self._push_pipeline_frame(TextFrame(text=full_content))
             else:
                 tools_list = self._tools_list_for_message(last_user_msg)
+                validated_messages = self._prepare_api_messages()
+                waterfall.mark_context_ready()
+                from distr.core.agent.services.llm.kv_prompt_compiler import compute_kv_prefix_hash
+
+                prefix_hash = compute_kv_prefix_hash(
+                    tools_list,
+                    getattr(self, "_last_compiled_static_prefix", ""),
+                )
+                prev_hash, _ = remember_and_compare_prefix(
+                    waterfall.provider, waterfall.model, current_chat_id, prefix_hash
+                )
+                f_cnt, h_cnt = getattr(self, "_last_frozen_tool_counts", (len(tools_list or ()), 0))
+                waterfall.record_kv_prefix(
+                    prefix_hash,
+                    frozen_tool_count=f_cnt,
+                    hinted_domain_tool_count=h_cnt,
+                    previous_prefix_sha256=prev_hash,
+                )
                 logger.info("%s: [2] prepare_messages+tools: %.3fs (%d msgs, %d tools)",
                             self.SERVICE_NAME, _time.time() - _t1, len(validated_messages),
                             len(tools_list) if tools_list else 0)
                 _t2 = _time.time()
+                waterfall.mark_llm_request_sent()
                 stream = self._iter_stream_with_retry(validated_messages, tools_list)
                 logger.info("%s: [3] call_stream returned: %.3fs", self.SERVICE_NAME, _time.time() - _t2)
                 _t3 = _time.time()
@@ -593,8 +681,9 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     detect_unverified_action_claim,
                 )
 
+                guard_available_tools = getattr(self, "_effective_tools_for_guards", None) or tools_list
                 claim_reason = detect_unverified_action_claim(
-                    last_user_msg, full_content, available_tools=tools_list
+                    last_user_msg, full_content, available_tools=guard_available_tools
                 )
                 if claim_reason:
                     logger.warning(
@@ -623,7 +712,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     if retry_tool_calls:
                         full_content, tool_calls = retry_content, retry_tool_calls
                     elif retry_content.strip() and not detect_unverified_action_claim(
-                        last_user_msg, retry_content, available_tools=tools_list
+                        last_user_msg, retry_content, available_tools=guard_available_tools
                     ):
                         full_content = retry_content
                     else:
@@ -644,19 +733,24 @@ class OpenAICompatibleLLMService(BaseLLMService):
             # speak a brief acknowledgment so the user isn't left in silence during
             # what could be a long chain. (If the LLM already wrote text before
             # the tool calls, that was already streamed in _consume_stream above.)
-            if tool_calls and not full_content.strip():
-                if self._should_speak_acknowledgment(last_user_msg, tool_calls):
-                    from distr.core.agent.tool_audio_timing import wait_before_tool_side_effects
-                    from distr.core.initiative.approval_notice import preparing_status
+            from distr.core.agent.services.llm.kv_prompt_compiler import unwrap_openai_tool_calls_view
 
-                    # Nothing has run yet: say what is queued, not that work has started. The confirmed
-                    # start is reported by job progress once a tool actually begins.
-                    ack = preparing_status(_pending_ack_work(tool_calls))
+            ack_spoken = False
+            if tool_calls and not full_content.strip():
+                unwrapped_for_ack = unwrap_openai_tool_calls_view(tool_calls)
+                if self._should_speak_acknowledgment(last_user_msg, unwrapped_for_ack):
+                    from distr.core.agent.tool_audio_timing import wait_before_tool_side_effects
+
+                    # Use 'Queued: ...' only for deferred delegations; direct inline checks
+                    # say what they are checking right now instead of claiming a browser queue.
+                    ack = _pre_tool_acknowledgment_text(unwrapped_for_ack)
+                    ack_spoken = True
                     await self._push_pipeline_frame(TextFrame(text=ack))
                     await self._push_pipeline_frame(LLMFullResponseEndFrame())
                     await wait_before_tool_side_effects(self, ack, end_current_utterance=False)
                 else:
-                    self._speak_acknowledgment(last_user_msg, tool_calls)
+                    self._speak_acknowledgment(last_user_msg, unwrapped_for_ack)
+                    ack_spoken = True
                 # The acknowledgment's EndFrame closes the TTS transport session.
                 # Push a new StartFrame so follow-up text (after tool execution)
                 # is recognized as a new response by the transport/pipeline.
@@ -701,20 +795,26 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 # Rebuild provider schemas before the follow-up so the model can
                 # actually call that tool immediately instead of being told to
                 # wait for another user message.
+                unwrapped_round_calls = unwrap_openai_tool_calls_view(tool_calls)
                 tools_list = self._tools_list_for_message(last_user_msg)
                 tools_list = OpenAICompatibleLLMService._apply_read_loop_guard(
-                    self, read_guard, tool_calls, tools_list
+                    self, read_guard, unwrapped_round_calls, tools_list
                 )
+                actuator_interrupt = extract_actuator_user_interrupt(self._messages)
+                if actuator_interrupt is not None:
+                    # Operator pressed double-Escape to hard-stop base_jump_act: withhold all tools
+                    # so no further steps or retries can run in this turn.
+                    tools_list = None
 
                 # Auto-send file to Telegram if applicable
                 auto_sent = await self._auto_send_file_to_telegram()
 
                 # After round 1: check if this is a multi-step chain that should
                 # run in the background, freeing the main conversation.
-                if round_num == 1 and self._should_dispatch_to_background(tool_calls):
-                    # Speak a descriptive acknowledgment if the LLM hasn't already
-                    if not full_content.strip():
-                        self._speak_acknowledgment(last_user_msg, tool_calls)
+                if actuator_interrupt is None and round_num == 1 and self._should_dispatch_to_background(unwrapped_round_calls):
+                    # Speak a descriptive acknowledgment only if neither the LLM nor pre-round-1 already spoke one
+                    if not full_content.strip() and not ack_spoken:
+                        self._speak_acknowledgment(last_user_msg, unwrapped_round_calls)
                     dispatched = await self._dispatch_chain_to_background(
                         full_content, tools_list, current_chat_id, max_tool_rounds=max_tool_rounds,
                     )
@@ -742,8 +842,11 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 except Exception:
                     logger.debug("Could not mark chat synthesis", exc_info=True)
                 guard_stream = (
-                    not unfinished_steps_guard_retried
-                    and OpenAICompatibleLLMService._needs_unfinished_steps_continuation(self)
+                    actuator_interrupt is not None
+                    or (
+                        not unfinished_steps_guard_retried
+                        and OpenAICompatibleLLMService._needs_unfinished_steps_continuation(self)
+                    )
                 )
                 follow_up_content, follow_up_tool_calls = await watch.wait(
                     self._process_follow_up(tools_list=tools_list, suppress_chat_stream=guard_stream),
@@ -752,8 +855,12 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 if my_generation != self._response_generation or self._cancelled:
                     await watch.record_stop("interrupted", current_chat_id)
                     return
+                if actuator_interrupt is not None:
+                    follow_up_tool_calls = []
+                    follow_up_content = enforce_user_interrupt_reply_truth(follow_up_content, actuator_interrupt)
                 if (
-                    not follow_up_tool_calls
+                    actuator_interrupt is None
+                    and not follow_up_tool_calls
                     and not unfinished_steps_guard_retried
                     and round_num < max_tool_rounds
                     and OpenAICompatibleLLMService._needs_unfinished_steps_continuation(
@@ -871,6 +978,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
             logger.error("Error in %s generation (%.3fs): %s", self.SERVICE_NAME, _time.time() - _t0, e, exc_info=True)
             await self._handle_generation_error(e)
         finally:
+            wf = getattr(self, "_active_waterfall", None)
+            if wf is not None:
+                wf.finish()
+                self._active_waterfall = None
             logger.info("%s: total generation: %.3fs", self.SERVICE_NAME, _time.time() - _t0)
             if "watch" in locals() and getattr(self, "_run_progress_watch", None) is watch:
                 self._run_progress_watch = None
@@ -944,10 +1055,18 @@ class OpenAICompatibleLLMService(BaseLLMService):
     def _prepare_api_messages(self):
         """Return a validated, turn-safe request copy without mutating history."""
         from distr.core.agent.services.llm.context_selection import select_messages_for_context
+        from distr.core.agent.services.llm.kv_prompt_compiler import (
+            compile_openai_messages_for_kv_cache,
+            is_kv_static_system_enabled,
+        )
         from distr.core.services.context_window import context_window_for_model
 
         messages = list(self._messages)
-        messages = self._apply_response_style_overrides(messages)
+        brevity_instruction = ""
+        if is_kv_static_system_enabled():
+            brevity_instruction = self._extract_brevity_instruction()
+        else:
+            messages = self._apply_response_style_overrides(messages)
         context_window = context_window_for_model(self._get_provider_name(), self._model_name)
         selected = select_messages_for_context(
             messages,
@@ -961,8 +1080,38 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 len(selected),
                 len(messages),
             )
-        messages = selected
-        return self._validate_messages(messages)
+        validated = self._validate_messages(selected)
+        compiled, static_prefix = compile_openai_messages_for_kv_cache(
+            validated,
+            domain_tool_hints=str(getattr(self, "_pending_domain_tool_hints", "") or ""),
+            brevity_instruction=brevity_instruction,
+        )
+        self._last_compiled_static_prefix = static_prefix
+        return compiled
+
+    def _extract_brevity_instruction(self) -> str:
+        """Return trailing brevity directive when requested without mutating messages[0]."""
+        last_user_msg = ""
+        for msg in reversed(self._messages):
+            if msg.get("role") == "user":
+                last_user_msg = str(msg.get("content", "") or "")
+                break
+        text = last_user_msg.lower()
+        wants_brief = (
+            "quick" in text
+            or "brief" in text
+            or "short" in text
+            or "concise" in text
+            or "just an outline" in text
+            or "outline summary" in text
+            or "keep it short" in text
+        )
+        if not wants_brief:
+            return ""
+        return (
+            "Response style override from user instruction: be concise. "
+            "Keep the reply to 3-5 bullets or <= 90 words, no preamble."
+        )
 
     def _apply_response_style_overrides(self, messages: list) -> list:
         """Apply lightweight style constraints based on explicit user wording.
@@ -1009,6 +1158,9 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
     async def _call_stream(self, messages, tools_list=None, max_retries=3):
         """Create a streaming chat completion with retry logic."""
+        from distr.core.agent.services.llm.kv_prompt_compiler import strip_internal_system_keys
+
+        wire_messages = strip_internal_system_keys(messages)
         retry_delay = 1.0
         last_error = None
         use_tools = tools_list
@@ -1017,7 +1169,7 @@ class OpenAICompatibleLLMService(BaseLLMService):
             try:
                 return await self.client.chat.completions.create(
                     model=self._model_name,
-                    messages=messages,
+                    messages=wire_messages,
                     tools=use_tools,
                     stream=True,
                     **self._chat_completion_compatibility_kwargs(use_tools),
@@ -1160,6 +1312,18 @@ class OpenAICompatibleLLMService(BaseLLMService):
         last_progress = [generation_start]
         self._last_tool_call_time = None
         self._prompt_leak_blocked = False
+        import os as _os
+
+        _use_clause_tts = _os.environ.get("DECISIONS_CLAUSE_STREAM_TTS", "true").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+        }
+        _tts_clause_chunker = None
+        if _use_clause_tts and getattr(self, "_speaker_enabled", False) and not getattr(self, "_is_telegram_request", False):
+            from distr.core.native_bridge import StreamingClauseChunker
+
+            _tts_clause_chunker = StreamingClauseChunker(min_words=6, soft_words=9, max_words=18)
 
         async def watchdog():
             try:
@@ -1185,9 +1349,28 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 chunk_count += 1
                 wd_chunk_count[0] = chunk_count
 
+                wf = getattr(self, "_active_waterfall", None)
+                usage = getattr(chunk, "usage", None)
+                if wf is not None and usage is not None:
+                    try:
+                        p_toks = int(getattr(usage, "prompt_tokens", 0) or 0)
+                        c_toks = int(getattr(usage, "completion_tokens", 0) or 0)
+                        details = getattr(usage, "prompt_tokens_details", None)
+                        cached = int(getattr(details, "cached_tokens", 0) or 0) if details is not None else 0
+                        uncached = max(0, p_toks - cached)
+                        wf.record_provider_usage(
+                            input_tokens=uncached,
+                            cache_read_tokens=cached,
+                            output_tokens=c_toks,
+                        )
+                    except Exception:
+                        pass
+
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
+                if wf is not None and (getattr(delta, "content", None) or getattr(delta, "tool_calls", None)):
+                    wf.mark_llm_first_token()
 
                 if delta.content:
                     last_progress[0] = time.time()
@@ -1214,12 +1397,16 @@ class OpenAICompatibleLLMService(BaseLLMService):
                         display_chunk = clean_model_text_for_chat(delta.content, strip_whitespace=False)
 
                     if self._speaker_enabled and not tool_call_detected and not getattr(self, '_is_telegram_request', False):
-                        from distr.core.agent.services.llm.text_utils import clean_text_for_tts
-                        # Keep boundary whitespace in streamed deltas; stripping each chunk
-                        # can merge words across chunks (e.g. "step " + "one" -> "stepone").
-                        tts_chunk = clean_text_for_tts(delta.content, strip_whitespace=False)
-                        if tts_chunk:
-                            await self._push_pipeline_frame(TextFrame(text=tts_chunk))
+                        if _tts_clause_chunker is not None:
+                            for spoken_clause in _tts_clause_chunker.push(delta.content):
+                                await self._push_pipeline_frame(TextFrame(text=spoken_clause))
+                        else:
+                            from distr.core.agent.services.llm.text_utils import clean_text_for_tts
+                            # Keep boundary whitespace in streamed deltas; stripping each chunk
+                            # can merge words across chunks (e.g. "step " + "one" -> "stepone").
+                            tts_chunk = clean_text_for_tts(delta.content, strip_whitespace=False)
+                            if tts_chunk:
+                                await self._push_pipeline_frame(TextFrame(text=tts_chunk))
                     if self.event_queue and not tool_call_detected and display_chunk:
                         self.event_queue.put(('chat_stream_token', {'token': display_chunk}), block=False)
 
@@ -1240,6 +1427,14 @@ class OpenAICompatibleLLMService(BaseLLMService):
 
             if current_tool_call:
                 tool_calls.append(current_tool_call)
+            if (
+                _tts_clause_chunker is not None
+                and not tool_call_detected
+                and not getattr(self, "_prompt_leak_blocked", False)
+            ):
+                trailing_clause = _tts_clause_chunker.flush()
+                if trailing_clause:
+                    await self._push_pipeline_frame(TextFrame(text=trailing_clause))
         finally:
             if not watchdog_task.done():
                 watchdog_task.cancel()
@@ -1304,8 +1499,17 @@ class OpenAICompatibleLLMService(BaseLLMService):
         return tool_calls
 
     async def _execute_tool_calls_with_chaining(self, tool_calls):
-        """Execute tool calls, detect ACTION REQUIRED for Telegram chaining."""
+        """Execute tool calls (parallelizing read-safe waves), detect ACTION REQUIRED for Telegram chaining."""
         import threading
+        from distr.core.agent.services.llm.kv_prompt_compiler import (
+            unwrap_domain_tool_call,
+            unwrap_openai_tool_calls_view,
+        )
+        from distr.core.agent.services.llm.tool_concurrency import (
+            ToolWaveItem,
+            is_concurrent_read_safe,
+            partition_into_execution_waves,
+        )
 
         last_user_message = ""
         for msg in reversed(self._messages):
@@ -1314,10 +1518,130 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 last_user_message = content if isinstance(content, str) else str(content)
                 break
 
-        decisions = build_computer_use_execution_decisions(tool_calls)
+        unwrapped_view = unwrap_openai_tool_calls_view(tool_calls)
+        decisions = build_computer_use_execution_decisions(unwrapped_view)
         branch_failed = False
         tickets_verified = self._tickets_verified_since_last_user()
+
+        prepared_items: list[ToolWaveItem] = []
         for idx, tc in enumerate(tool_calls):
+            raw_name = tc["function"]["name"]
+            decision = decisions[idx] if idx < len(decisions) else {"allow": True, "reason": "ok"}
+            try:
+                raw_args = json.loads(tc["function"]["arguments"])
+            except (json.JSONDecodeError, TypeError):
+                raw_args = {}
+            func_name, func_args, wire_name = unwrap_domain_tool_call(raw_name, raw_args)
+            func_name, func_args = self._rewrite_tool_for_intent(
+                func_name, func_args, last_user_message
+            )
+            if last_user_message:
+                func_args["last_user_message"] = last_user_message
+            if getattr(self, "_is_telegram_request", False):
+                func_args.setdefault("is_telegram_request", True)
+
+            tool_obj = self._tools_dict.get(func_name)
+            pre_blocked = bool(
+                self._tool_intent_block_reason(
+                    func_name, last_user_message, tickets_verified=tickets_verified
+                )
+                or tool_execution_block_reason(self, func_name, func_args, last_user_message)
+                or not decision.get("allow", True)
+            )
+            can_parallel_read = bool(
+                tool_obj is not None
+                and not pre_blocked
+                and is_concurrent_read_safe(func_name, func_args, tool_obj)
+            )
+            prepared_items.append(
+                ToolWaveItem(
+                    index=idx,
+                    payload=(tc, wire_name, func_name, func_args, decision),
+                    tool_name=func_name,
+                    read_safe=can_parallel_read,
+                )
+            )
+
+        wf = getattr(self, "_active_waterfall", None)
+        for wave in partition_into_execution_waves(prepared_items):
+            t_wave = time.perf_counter()
+            if len(wave) > 1:
+                chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
+                try:
+                    from distr.core.chat_turns import apply_pending_steering_to_messages
+
+                    apply_pending_steering_to_messages(self, chat_id)
+                except Exception:
+                    logger.debug("Could not apply pending chat steering", exc_info=True)
+
+                from distr.core.agent.tool_audit import record_tool_execution, record_tool_start
+
+                coros = []
+                for item in wave:
+                    tc, wire_name, func_name, func_args, _decision = item.payload
+                    logger.info("Tool (parallel read): %s", func_name)
+                    record_tool_start(
+                        chat_id,
+                        func_name,
+                        metadata={"arguments": sanitized_tool_arguments(func_args)},
+                    )
+                    tool_obj = self._tools_dict[func_name]
+                    coros.append(self._run_tool_with_timeout(tool_obj, dict(func_args), func_name))
+
+                outcomes = await asyncio.gather(*coros, return_exceptions=True)
+                for item, outcome in zip(wave, outcomes):
+                    if isinstance(outcome, asyncio.CancelledError):
+                        raise outcome
+                    tc, wire_name, func_name, func_args, _decision = item.payload
+                    if isinstance(outcome, Exception):
+                        result_str = f"Error executing tool: {outcome}"
+                        status = "failed"
+                        branch_failed = True
+                        logger.error("Error executing tool %s: %s", func_name, outcome, exc_info=True)
+                    else:
+                        result_str = str(outcome)
+                        status = "completed"
+
+                    record_tool_execution(
+                        chat_id,
+                        func_name,
+                        result_str,
+                        status,
+                        event_queue=self.event_queue,
+                        metadata={"arguments": sanitized_tool_arguments(func_args)},
+                    )
+                    if status == "completed":
+                        remember_successful_tool_call(
+                            self, func_name, func_args, last_user_message, result_str
+                        )
+                    if self._is_verified_ticket_result(func_name, result_str):
+                        tickets_verified = True
+                    if "[ACTION REQUIRED" in result_str:
+                        logger.debug("Tool %s returned [ACTION REQUIRED] - will auto-chain", func_name)
+                        threading.current_thread().suppress_tts_for_tool_chain = True
+
+                    clean_content, mm_img_msg = split_multimodal_tool_result(func_name, result_str)
+                    self._messages.append(
+                        {
+                            "tool_call_id": tc["id"],
+                            "role": "tool",
+                            "name": wire_name,
+                            "content": clean_content,
+                        }
+                    )
+                    if mm_img_msg is not None:
+                        self._messages.append(mm_img_msg)
+
+                if wf is not None:
+                    wf.record_tool_wave(
+                        [it.tool_name for it in wave],
+                        parallel=True,
+                        duration_ms=(time.perf_counter() - t_wave) * 1000.0,
+                    )
+                continue
+
+            # Single-item wave: full sequential guards & fallbacks
+            tc, wire_name, func_name, func_args, decision = wave[0].payload
             chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
             try:
                 from distr.core.chat_turns import apply_pending_steering_to_messages
@@ -1325,22 +1649,9 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 apply_pending_steering_to_messages(self, chat_id)
             except Exception:
                 logger.debug("Could not apply pending chat steering", exc_info=True)
-            func_name = tc["function"]["name"]
-            decision = decisions[idx] if idx < len(decisions) else {"allow": True, "reason": "ok"}
-            try:
-                func_args = json.loads(tc["function"]["arguments"])
-            except (json.JSONDecodeError, TypeError):
-                func_args = {}
-
-            func_name, func_args = self._rewrite_tool_for_intent(
-                func_name, func_args, last_user_message
-            )
 
             logger.info("🔧 Tool: %s", func_name)
-            if last_user_message:
-                func_args["last_user_message"] = last_user_message
-            if getattr(self, '_is_telegram_request', False):
-                func_args.setdefault("is_telegram_request", True)
+            resp_wire_name = wire_name if wire_name == "call_domain_tool" else func_name
 
             intent_block = self._tool_intent_block_reason(
                 func_name,
@@ -1371,10 +1682,12 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 self._messages.append({
                     "tool_call_id": tc["id"],
                     "role": "tool",
-                    "name": func_name,
+                    "name": resp_wire_name,
                     "content": result_str,
                 })
                 branch_failed = True
+                if wf is not None:
+                    wf.record_tool_wave([func_name], parallel=False, duration_ms=(time.perf_counter() - t_wave) * 1000.0)
                 continue
 
             # Hard guard: prevent generic mouse fallback when a recent visual-target
@@ -1402,8 +1715,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
                         "accessibility tree or screenshot_analyzer."
                     )
                     OpenAICompatibleLLMService._log_skipped_tool(self, chat_id, func_name, func_args, result_str, "visual_target_guard")
-                    resp = {"tool_call_id": tc["id"], "role": "tool", "name": func_name, "content": result_str}
+                    resp = {"tool_call_id": tc["id"], "role": "tool", "name": resp_wire_name, "content": result_str}
                     self._messages.append(resp)
+                    if wf is not None:
+                        wf.record_tool_wave([func_name], parallel=False, duration_ms=(time.perf_counter() - t_wave) * 1000.0)
                     continue
 
             if not decision.get("allow", True):
@@ -1412,8 +1727,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     "is executed per round. Re-run next step after observing updated context."
                 )
                 OpenAICompatibleLLMService._log_skipped_tool(self, chat_id, func_name, func_args, result_str, "computer_use_guard")
-                resp = {"tool_call_id": tc["id"], "role": "tool", "name": func_name, "content": result_str}
+                resp = {"tool_call_id": tc["id"], "role": "tool", "name": resp_wire_name, "content": result_str}
                 self._messages.append(resp)
+                if wf is not None:
+                    wf.record_tool_wave([func_name], parallel=False, duration_ms=(time.perf_counter() - t_wave) * 1000.0)
                 continue
 
             if func_name in self._tools_dict:
@@ -1458,17 +1775,20 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     logger.debug("Tool %s returned [ACTION REQUIRED] — will auto-chain", func_name)
                     threading.current_thread().suppress_tts_for_tool_chain = True
 
-                resp = {"tool_call_id": tc["id"], "role": "tool", "name": func_name, "content": result_str}
+                clean_content, mm_img_msg = split_multimodal_tool_result(func_name, result_str)
+                resp = {"tool_call_id": tc["id"], "role": "tool", "name": resp_wire_name, "content": clean_content}
+                self._messages.append(resp)
+                if mm_img_msg is not None:
+                    self._messages.append(mm_img_msg)
+                if wf is not None:
+                    wf.record_tool_wave([func_name], parallel=False, duration_ms=(time.perf_counter() - t_wave) * 1000.0)
+                continue
             else:
                 matched = self._fuzzy_match_tool(func_name) if hasattr(self, '_fuzzy_match_tool') else None
                 if matched:
                     from distr.core.agent.tool_audit import record_tool_start
 
-                    try:
-                        matched_args = json.loads(tc["function"].get("arguments", "{}"))
-                    except (json.JSONDecodeError, TypeError):
-                        matched_args = {}
-                    matched_args = self._normalize_tool_kwargs(matched, matched_args)
+                    matched_args = self._normalize_tool_kwargs(matched, dict(func_args))
                     matched_block = tool_execution_block_reason(
                         self, matched.name, matched_args, last_user_message
                     )
@@ -1486,10 +1806,12 @@ class OpenAICompatibleLLMService(BaseLLMService):
                         resp = {
                             "tool_call_id": tc["id"],
                             "role": "tool",
-                            "name": matched.name,
+                            "name": "call_domain_tool" if wire_name == "call_domain_tool" else matched.name,
                             "content": matched_block,
                         }
                         self._messages.append(resp)
+                        if wf is not None:
+                            wf.record_tool_wave([matched.name], parallel=False, duration_ms=(time.perf_counter() - t_wave) * 1000.0)
                         continue
                     record_tool_start(
                         chat_id,
@@ -1516,15 +1838,22 @@ class OpenAICompatibleLLMService(BaseLLMService):
                         remember_successful_tool_call(
                             self, matched.name, matched_args, last_user_message, result
                         )
-                    resp = {"tool_call_id": tc["id"], "role": "tool", "name": matched.name, "content": str(result)}
+                    resp = {
+                        "tool_call_id": tc["id"],
+                        "role": "tool",
+                        "name": "call_domain_tool" if wire_name == "call_domain_tool" else matched.name,
+                        "content": str(result),
+                    }
                 else:
                     OpenAICompatibleLLMService._log_skipped_tool(
                         self, chat_id, func_name, func_args, f"Tool '{func_name}' not found", "unknown_tool"
                     )
-                    resp = {"tool_call_id": tc["id"], "role": "tool", "name": func_name,
+                    resp = {"tool_call_id": tc["id"], "role": "tool", "name": resp_wire_name,
                             "content": f"Error: Tool '{func_name}' not found"}
 
             self._messages.append(resp)
+            if wf is not None:
+                wf.record_tool_wave([func_name], parallel=False, duration_ms=(time.perf_counter() - t_wave) * 1000.0)
 
     def _log_skipped_tool(self, chat_id, func_name, func_args, reason: str, guard: str) -> None:
         """Every tool call the model makes lands in the event log, including skips."""
@@ -1666,8 +1995,17 @@ class OpenAICompatibleLLMService(BaseLLMService):
         return content, tool_calls
 
     async def _execute_chained_tools(self, tool_calls, follow_up_content):
-        """Execute tool calls from a follow-up stream (tool chaining)."""
+        """Execute tool calls from a follow-up stream (tool chaining, with parallel read waves)."""
         import threading
+        from distr.core.agent.services.llm.kv_prompt_compiler import (
+            unwrap_domain_tool_call,
+            unwrap_openai_tool_calls_view,
+        )
+        from distr.core.agent.services.llm.tool_concurrency import (
+            ToolWaveItem,
+            is_concurrent_read_safe,
+            partition_into_execution_waves,
+        )
 
         tool_calls = self._sanitize_tool_calls(tool_calls)
         self._messages.append({
@@ -1682,25 +2020,112 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 last_user_message = msg.get("content", "")
                 break
 
-        decisions = build_computer_use_execution_decisions(tool_calls)
+        unwrapped_view = unwrap_openai_tool_calls_view(tool_calls)
+        decisions = build_computer_use_execution_decisions(unwrapped_view)
+
+        prepared_items: list[ToolWaveItem] = []
         for idx, tc in enumerate(tool_calls):
-            chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
-            func_name = tc["function"]["name"]
+            raw_name = tc["function"]["name"]
             decision = decisions[idx] if idx < len(decisions) else {"allow": True, "reason": "ok"}
             try:
-                func_args = json.loads(tc["function"]["arguments"])
+                raw_args = json.loads(tc["function"]["arguments"])
             except (json.JSONDecodeError, TypeError):
-                func_args = {}
+                raw_args = {}
 
+            func_name, func_args, wire_name = unwrap_domain_tool_call(raw_name, raw_args)
             func_name, func_args = self._rewrite_tool_for_intent(
                 func_name, func_args, last_user_message
             )
-
             if last_user_message:
                 func_args["last_user_message"] = last_user_message
-            if getattr(self, '_is_telegram_request', False):
+            if getattr(self, "_is_telegram_request", False):
                 func_args.setdefault("is_telegram_request", True)
 
+            tool_obj = self._tools_dict.get(func_name)
+            blocked = bool(
+                tool_execution_block_reason(self, func_name, func_args, last_user_message)
+                or not decision.get("allow", True)
+            )
+            can_parallel_read = bool(
+                tool_obj is not None
+                and not blocked
+                and is_concurrent_read_safe(func_name, func_args, tool_obj)
+            )
+            prepared_items.append(
+                ToolWaveItem(
+                    index=idx,
+                    payload=(tc, wire_name, func_name, func_args, decision),
+                    tool_name=func_name,
+                    read_safe=can_parallel_read,
+                )
+            )
+
+        wf = getattr(self, "_active_waterfall", None)
+        for wave in partition_into_execution_waves(prepared_items):
+            t_wave = time.perf_counter()
+            chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
+            if len(wave) > 1:
+                from distr.core.agent.tool_audit import record_tool_execution, record_tool_start
+
+                coros = []
+                for item in wave:
+                    tc, wire_name, func_name, func_args, _decision = item.payload
+                    record_tool_start(
+                        chat_id,
+                        func_name,
+                        metadata={"arguments": sanitized_tool_arguments(func_args)},
+                    )
+                    coros.append(self._run_tool_with_timeout(self._tools_dict[func_name], dict(func_args), func_name))
+
+                outcomes = await asyncio.gather(*coros, return_exceptions=True)
+                for item, outcome in zip(wave, outcomes):
+                    if isinstance(outcome, asyncio.CancelledError):
+                        raise outcome
+                    tc, wire_name, func_name, func_args, _decision = item.payload
+                    resp_wire_name = wire_name if wire_name == "call_domain_tool" else func_name
+                    if isinstance(outcome, Exception):
+                        logger.error("Chained tool %s failed: %s", func_name, outcome, exc_info=True)
+                        error_text = f"Error: {outcome}"
+                        record_tool_execution(
+                            chat_id,
+                            func_name,
+                            error_text,
+                            "failed",
+                            event_queue=self.event_queue,
+                        )
+                        self._messages.append({"tool_call_id": tc["id"], "role": "tool", "name": resp_wire_name, "content": error_text})
+                    else:
+                        result_str = str(outcome)
+                        record_tool_execution(
+                            chat_id,
+                            func_name,
+                            result_str,
+                            "completed",
+                            event_queue=self.event_queue,
+                            metadata={"arguments": sanitized_tool_arguments(func_args)},
+                        )
+                        remember_successful_tool_call(
+                            self, func_name, func_args, last_user_message, result_str
+                        )
+                        if hasattr(threading.current_thread(), "suppress_tts_for_tool_chain"):
+                            threading.current_thread().suppress_tts_for_tool_chain = False
+                        if func_name == "send_file_to_telegram":
+                            self._mark_telegram_file_sent()
+                        clean_content, mm_img_msg = split_multimodal_tool_result(func_name, result_str)
+                        self._messages.append({"tool_call_id": tc["id"], "role": "tool", "name": resp_wire_name, "content": clean_content})
+                        if mm_img_msg is not None:
+                            self._messages.append(mm_img_msg)
+
+                if wf is not None:
+                    wf.record_tool_wave(
+                        [it.tool_name for it in wave],
+                        parallel=True,
+                        duration_ms=(time.perf_counter() - t_wave) * 1000.0,
+                    )
+                continue
+
+            tc, wire_name, func_name, func_args, decision = wave[0].payload
+            resp_wire_name = wire_name if wire_name == "call_domain_tool" else func_name
             block_reason = tool_execution_block_reason(
                 self, func_name, func_args, last_user_message
             )
@@ -1718,21 +2143,25 @@ class OpenAICompatibleLLMService(BaseLLMService):
                 self._messages.append({
                     "tool_call_id": tc["id"],
                     "role": "tool",
-                    "name": func_name,
+                    "name": resp_wire_name,
                     "content": block_reason,
                 })
+                if wf is not None:
+                    wf.record_tool_wave([func_name], parallel=False, duration_ms=(time.perf_counter() - t_wave) * 1000.0)
                 continue
 
             if not decision.get("allow", True):
                 self._messages.append({
                     "tool_call_id": tc["id"],
                     "role": "tool",
-                    "name": func_name,
+                    "name": resp_wire_name,
                     "content": (
                         "Skipped by computer-use guard: only one actioning computer-use step "
                         "is executed per round. Re-run next step after observing updated context."
                     ),
                 })
+                if wf is not None:
+                    wf.record_tool_wave([func_name], parallel=False, duration_ms=(time.perf_counter() - t_wave) * 1000.0)
                 continue
 
             if func_name in self._tools_dict:
@@ -1765,7 +2194,10 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     if func_name == 'send_file_to_telegram':
                         self._mark_telegram_file_sent()
 
-                    self._messages.append({"tool_call_id": tc["id"], "role": "tool", "name": func_name, "content": result_str})
+                    clean_content, mm_img_msg = split_multimodal_tool_result(func_name, result_str)
+                    self._messages.append({"tool_call_id": tc["id"], "role": "tool", "name": resp_wire_name, "content": clean_content})
+                    if mm_img_msg is not None:
+                        self._messages.append(mm_img_msg)
                 except Exception as e:
                     logger.error("Chained tool %s failed: %s", func_name, e, exc_info=True)
                     error_text = f"Error: {e}"
@@ -1776,10 +2208,12 @@ class OpenAICompatibleLLMService(BaseLLMService):
                         "failed",
                         event_queue=self.event_queue,
                     )
-                    self._messages.append({"tool_call_id": tc["id"], "role": "tool", "name": func_name, "content": error_text})
+                    self._messages.append({"tool_call_id": tc["id"], "role": "tool", "name": resp_wire_name, "content": error_text})
             else:
-                self._messages.append({"tool_call_id": tc["id"], "role": "tool", "name": func_name,
+                self._messages.append({"tool_call_id": tc["id"], "role": "tool", "name": resp_wire_name,
                                        "content": f"Error: Tool '{func_name}' not found"})
+            if wf is not None:
+                wf.record_tool_wave([func_name], parallel=False, duration_ms=(time.perf_counter() - t_wave) * 1000.0)
 
     def _needs_unfinished_steps_continuation(self, reply_text: str = "") -> bool:
         """Return True when the turn updated `update_steps` with pending work but didn't act."""
@@ -1902,11 +2336,9 @@ class OpenAICompatibleLLMService(BaseLLMService):
             return
 
         try:
-            from distr.core.initiative.approval_notice import preparing_status
             from distr.core.signals import speak_text_directly_event_queue
 
-            # Pre-execution only: a factual queued line. The real start is spoken by job progress.
-            speak_text_directly_event_queue(preparing_status(_pending_ack_work(tool_calls or [])))
+            speak_text_directly_event_queue(_pre_tool_acknowledgment_text(tool_calls or []))
         except Exception:
             pass
 
@@ -1995,14 +2427,46 @@ class OpenAICompatibleLLMService(BaseLLMService):
             await runner.run(initial_content=initial_content, initial_tool_results=[])
         except asyncio.CancelledError:
             logger.info("%s: Background chain cancelled", self.SERVICE_NAME)
+            if self.event_queue:
+                try:
+                    self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
+                except Exception:
+                    pass
+            self._emit_chat_stream_finished("", status="cancelled")
         except Exception as e:
             logger.error("%s: Background chain error: %s", self.SERVICE_NAME, e, exc_info=True)
+            err_text = "Sorry, something went wrong while finishing that task."
+            chat_id = runner.chat_id or (self.chat_manager.get_current_chat() if self.chat_manager else None)
+            if chat_id and self.chat_manager:
+                try:
+                    chat_row_id = self.chat_manager.add_assistant_message(chat_id, err_text)
+                    if self.event_queue:
+                        self.event_queue.put(
+                            ('chat_message_added', {'chat_id': chat_id, 'role': 'assistant', 'content': err_text, 'chat_row_id': chat_row_id}),
+                            block=False,
+                        )
+                        self.event_queue.put(('chat_updated', {'chat_id': chat_id}), block=False)
+                except Exception:
+                    logger.debug("Could not persist background chain error message", exc_info=True)
+            if chat_id:
+                try:
+                    from distr.core.chat_turns import terminal_turn
+
+                    terminal_turn(int(chat_id), "turn_failed", summary=err_text)
+                except Exception:
+                    logger.debug("Could not mark background chain turn_failed", exc_info=True)
+            if self.event_queue:
+                try:
+                    self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
+                except Exception:
+                    pass
+            self._emit_chat_stream_finished(err_text, status="failed")
             # Announce error via TTS
             if getattr(self, '_is_telegram_request', False) or not self._speaker_enabled:
                 return
             try:
                 from distr.core.signals import speak_text_directly_event_queue
-                speak_text_directly_event_queue("Sorry, something went wrong with that task.")
+                speak_text_directly_event_queue(err_text)
             except Exception:
                 pass
         finally:
@@ -2272,9 +2736,8 @@ class OpenAICompatibleLLMService(BaseLLMService):
             self._background_chain.task and not self._background_chain.task.done()
         )
 
-        if self.event_queue:
-            if not bg_running:
-                self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
+        if self.event_queue and not bg_running:
+            self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
             chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
             if chat_id:
                 from distr.core.agent.services.llm.text_utils import (

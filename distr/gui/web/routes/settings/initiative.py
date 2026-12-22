@@ -166,7 +166,13 @@ def register_routes(router, templates):
             data["initiative_monitored_urls"] = "\n".join(clean_urls[:20])
             data["initiative_quiet_hours_start"] = max(0, min(23, int(data.get("initiative_quiet_hours_start", 22))))
             data["initiative_quiet_hours_end"] = max(0, min(23, int(data.get("initiative_quiet_hours_end", 7))))
-            save_settings_to_db(data)
+            await asyncio.to_thread(save_settings_to_db, data)
+            try:
+                from distr.core.events import INITIATIVE_STATUS_UPDATED, get_event_bus
+
+                get_event_bus().publish(INITIATIVE_STATUS_UPDATED, {"source": "settings_saved"})
+            except Exception:
+                pass
             return JSONResponse({"success": True})
         except Exception as e:
             logger.error(f"Failed to save initiative settings: {e}", exc_info=True)

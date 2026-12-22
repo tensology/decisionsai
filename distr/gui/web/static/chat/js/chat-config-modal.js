@@ -1011,13 +1011,25 @@ async function refreshPrimaryAgentActivity() {
 // The socket follows the viewed conversation. Refresh the primary's durable
 // activity/read state as well when a different agent is open or after reconnect.
 let primaryRosterPollInFlight = false;
-setInterval(async () => {
+async function _refreshPrimaryRosterIfNeeded() {
     if (document.visibilityState !== 'visible' || !primaryAgentData || primaryRosterPollInFlight) return;
     if (chatWs && chatWs.readyState === WebSocket.OPEN && Number(currentChatId) === Number(primaryAgentData?.main_conversation_id)) {
         return;
     }
     primaryRosterPollInFlight = true;
     try { await loadChats(); } finally { primaryRosterPollInFlight = false; }
+}
+window.addEventListener('decisionsai-event', (ev) => {
+    const t = ev && ev.detail && ev.detail.type;
+    if (t === 'chat.roster.updated' || t === 'chat.message.received' || t === 'chat.message.sent' || t === 'orchestration.event' || t === 'sse.reconnected') {
+        _refreshPrimaryRosterIfNeeded();
+    }
+});
+setInterval(() => {
+    if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
+        return;
+    }
+    _refreshPrimaryRosterIfNeeded();
 }, 15000);
 
 function renderPrimaryAgent() {

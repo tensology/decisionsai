@@ -753,6 +753,112 @@ def _set_voice_processing(session, enabled: bool) -> None:
         apply()
 
 
+# ---------------------------------------------------------------------------
+# Decisions Live: hand the mic/speaker to Live, then restore the prior state
+# ---------------------------------------------------------------------------
+
+def _live_suspend_ack_path(token: str):
+    import os
+    from pathlib import Path
+
+    safe = "".join(c for c in str(token or "") if c.isalnum() or c in "-_")[:64]
+    return Path.home() / ".decisions" / "cache" / f"live_voice_suspend_{safe or 'default'}.ack"
+
+
+def _run_on_audio_loop(session, coro_factory, timeout: float = 3.0):
+    loop = getattr(getattr(session, "runner", None), "_loop", None) or getattr(session, "_main_loop", None)
+    if loop is None or not loop.is_running():
+        return None
+    return asyncio.run_coroutine_threadsafe(coro_factory(), loop).result(timeout=timeout)
+
+
+def _helper_running_now(transport):
+    """Whether the main VPIO helper process is alive right now (None if unknown)."""
+    if transport is None or not hasattr(transport, "_proc"):
+        return None
+    proc = getattr(transport, "_proc", None)
+    return proc is not None and getattr(proc, "returncode", None) is None
+
+
+def _cmd_suspend_for_live(session, params):
+    """Pause the main voice pipeline while Decisions Live runs and release its audio helper."""
+    params = params or {}
+    state = getattr(session, "_live_suspend_state", None)
+    if state is None:
+        state = {
+            "is_listening": bool(getattr(session, "is_listening", True)),
+            "helper_was_running": False,
+        }
+        session._live_suspend_state = state
+        if state["is_listening"]:
+            _cmd_set_listening(session, {"enabled": False})
+        try:
+            _cmd_interrupt_tts(session, {})
+        except Exception:
+            session.logger.debug("interrupt_tts during Live suspend failed", exc_info=True)
+        transport = getattr(session, "transport", None)
+        if transport is not None and hasattr(transport, "suspend_for_live"):
+            # Remember whether the helper was running BEFORE stopping it, so a slow
+            # release (TimeoutError on the audio loop) cannot lose that fact.
+            running_before = _helper_running_now(transport)
+            if running_before:
+                state["helper_was_running"] = True
+            try:
+                released = _run_on_audio_loop(session, transport.suspend_for_live)
+                state["helper_was_running"] = bool(state["helper_was_running"] or released)
+            except Exception:
+                session.logger.warning("Could not release audio helper for Decisions Live", exc_info=True)
+                if running_before is None and _helper_running_now(transport) is None:
+                    # Unknown transport shape and no result: assume it was running if Live suspended it.
+                    state["helper_was_running"] = bool(getattr(transport, "_live_suspended", False))
+        session.logger.info(
+            "Main voice pipeline suspended for Decisions Live (was_listening=%s, helper_was_running=%s)",
+            state["is_listening"],
+            state["helper_was_running"],
+        )
+    token = params.get("token")
+    if token:
+        try:
+            path = _live_suspend_ack_path(token)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("ok")
+        except Exception:
+            session.logger.debug("Could not write Live suspend ack", exc_info=True)
+
+
+def _cmd_resume_after_live(session, params):
+    """Restore the main voice pipeline to the state it had before Decisions Live started."""
+    params = params or {}
+    state = getattr(session, "_live_suspend_state", None)
+    if state is not None:
+        session._live_suspend_state = None
+        transport = getattr(session, "transport", None)
+        should_listen = bool(state.get("is_listening"))
+        if transport is not None and hasattr(transport, "resume_after_live"):
+            try:
+                restart = bool(state.get("helper_was_running") or should_listen)
+                _run_on_audio_loop(session, lambda: transport.resume_after_live(restart=restart))
+            except Exception:
+                session.logger.warning("Could not restore audio helper after Decisions Live", exc_info=True)
+        if should_listen and not getattr(session, "is_listening", True):
+            _cmd_set_listening(session, {"enabled": True})
+        if should_listen:
+            try:
+                _set_audio_input_active(session, True, "resume_after_live", force=True)
+            except Exception:
+                session.logger.debug("Force audio input reactivate after Live skipped", exc_info=True)
+        session.logger.info(
+            "Main voice pipeline restored after Decisions Live (listening=%s)",
+            getattr(session, "is_listening", None),
+        )
+    manager = getattr(session, "chat_manager", None)
+    sync_cid = params.get("chat_id") if isinstance(params, dict) else None
+    if not sync_cid and manager is not None and callable(getattr(manager, "get_current_chat", None)):
+        sync_cid = manager.get_current_chat()
+    if sync_cid:
+        _cmd_refresh_compacted_chat(session, {"chat_id": sync_cid})
+
+
 def _cmd_resume_after_wake(session, params):
     """Reopen the mic and live sockets without changing listening mode."""
     del params
@@ -1116,6 +1222,15 @@ def _discard_chat_voice_capture(session, previous_chat_id):
 
 def _cmd_push_to_talk_start(session, params):
     for_dictation = bool((params or {}).get("for_dictation"))
+    if getattr(session, "_live_suspend_state", None) is not None:
+        # Quick-pause wake: if Basejump Live had suspended the main voice pipeline,
+        # immediately restore the audio helper so dictation or agent PTT captures audio
+        # cleanly instead of dropping the hotkey or recording an empty buffer.
+        session.logger.info(
+            "PTT: Waking main voice audio helper from Basejump Live suspend (for_dictation=%s)",
+            for_dictation,
+        )
+        _cmd_resume_after_live(session, {})
     if getattr(session, 'ptt_active', False):
         release_pending = getattr(session, '_ptt_release_handle', None) is not None
         if not release_pending and getattr(session, '_ptt_for_dictation', False) == for_dictation:
@@ -1141,16 +1256,22 @@ def _cmd_push_to_talk_start(session, params):
     # flag can remain true while an asynchronous dictation transcript drains;
     # using it at release time can therefore reject a later, valid agent PTT.
     session._ptt_for_dictation = for_dictation
-    if hasattr(session, 'llm_service') and session.llm_service and hasattr(session.llm_service, 'set_ptt_active'):
+    if not for_dictation and hasattr(session, 'llm_service') and session.llm_service and hasattr(session.llm_service, 'set_ptt_active'):
         session.llm_service.set_ptt_active(True)
     # Resume mic forwarding before STT arms capture or pipeline interruption runs.
     _set_audio_input_active(session, True, "push_to_talk_start", force=True)
 
     if hasattr(session, 'tts_service') and session.tts_service and hasattr(session.tts_service, 'set_ptt_active'):
-        session.tts_service.set_ptt_active(True)
+        try:
+            session.tts_service.set_ptt_active(True)
+        except Exception as exc:
+            session.logger.warning("PTT: TTS set_ptt_active failed (%s); continuing", exc)
 
     if getattr(session, 's2s_service', None) and hasattr(session.s2s_service, 'set_ptt_active'):
-        session.s2s_service.set_ptt_active(True, queue_interruption=not for_dictation)
+        try:
+            session.s2s_service.set_ptt_active(True, queue_interruption=not for_dictation)
+        except Exception as exc:
+            session.logger.warning("PTT: S2S set_ptt_active failed (%s); continuing", exc)
 
     if hasattr(session, 'stt_service') and session.stt_service:
         # Agent PTT must interrupt current speech; dictation only captures for typing.
@@ -1176,21 +1297,9 @@ def _cmd_push_to_talk_start(session, params):
                 session.logger.debug("PTT: Could not read audio input health after start: %s", exc)
 
         try:
-            target_loop.call_later(0.05, _retry_resume)
-        except Exception:
-
-            async def _delayed_resume():
-                await asyncio.sleep(0.05)
-                _retry_resume()
-
-            try:
-                asyncio.run_coroutine_threadsafe(_delayed_resume(), target_loop)
-            except RuntimeError as exc:
-                # Loop already closed (shutdown or hot restart): the retry is an
-                # optimisation, not a requirement. Before this guard it raised and
-                # aborted the whole push_to_talk_start handler, so the reply was
-                # never interrupted.
-                session.logger.debug("PTT: retry resume not scheduled (%s)", exc)
+            target_loop.call_soon_threadsafe(target_loop.call_later, 0.05, _retry_resume)
+        except RuntimeError as exc:
+            session.logger.debug("PTT: retry resume not scheduled (%s)", exc)
 
     if for_dictation:
         return
@@ -1265,7 +1374,7 @@ def _finish_ptt_stop(session):
     session._ptt_release_handle = None
     session.ptt_active = False
     session._ptt_for_dictation = False
-    if hasattr(session, 'llm_service') and session.llm_service and hasattr(session.llm_service, 'set_ptt_active'):
+    if not was_dictation_ptt and hasattr(session, 'llm_service') and session.llm_service and hasattr(session.llm_service, 'set_ptt_active'):
         session.llm_service.set_ptt_active(
             False,
             expect_transcript=was_ptt_active and not was_dictation_ptt,
@@ -1296,6 +1405,8 @@ def _cmd_push_to_talk_stop(session, params):
     tap into an empty transcription. The delayed release only applies to an
     active PTT session and does not affect hands-free VAD.
     """
+    if getattr(session, "_live_suspend_state", None) is not None and not getattr(session, "ptt_active", False):
+        return
     started_at = getattr(session, "_ptt_started_at", None)
     was_active = bool(getattr(session, "ptt_active", False))
     if was_active and not getattr(session, "is_hands_free", False) and started_at is not None:
@@ -1941,13 +2052,20 @@ def _cmd_files_dropped(session, params):
 
 
 def _cmd_refresh_compacted_chat(session, params):
-    """Refresh a checkpoint without activating its chat or changing audio modes."""
+    """Refresh a checkpoint or externally synced Basejump Live turns without changing audio modes."""
     manager = session.chat_manager
     chat_id = params.get('chat_id')
     if not manager or not chat_id:
         return
-    llm = session.llm_service if manager.get_current_chat() == chat_id else None
+    try:
+        chat_id = int(chat_id)
+    except (TypeError, ValueError):
+        return
+    cur_chat = manager.get_current_chat() if callable(getattr(manager, "get_current_chat", None)) else None
+    llm = session.llm_service if cur_chat == chat_id else None
     generation = getattr(llm, '_generation_task', None)
+    bg_chain = getattr(llm, '_background_chain', None)
+    bg_active = bool(bg_chain is not None and getattr(bg_chain, 'is_active', False))
     queue = getattr(session, 'command_queue', None)
     if generation is not None and not generation.done() and queue is not None:
         # A voice turn may have started while the summarizer was running.
@@ -1958,7 +2076,7 @@ def _cmd_refresh_compacted_chat(session, params):
         )
         return
     manager.chat_histories.pop(chat_id, None)
-    if llm is not None:
+    if llm is not None and not bg_active:
         llm.on_chat_changed(chat_id)
 
 
@@ -2276,6 +2394,8 @@ _COMMAND_MAP = {
     'set_hands_free': _cmd_set_hands_free,
     'set_voice_processing': _cmd_set_voice_processing,
     'resume_after_wake': _cmd_resume_after_wake,
+    'suspend_for_live': _cmd_suspend_for_live,
+    'resume_after_live': _cmd_resume_after_live,
     'set_dictating': _cmd_set_dictating,
     'set_speaker_enabled': _cmd_set_speaker_enabled,
     'stop_dictation': _cmd_stop_dictation,

@@ -15,6 +15,13 @@ def increment_audio_devices_updated() -> None:
     global _audio_devices_update_counter
     with _lock:
         _audio_devices_update_counter += 1
+        version = _audio_devices_update_counter
+    try:
+        from distr.core.events import AUDIO_DEVICES_UPDATED, get_event_bus
+
+        get_event_bus().publish(AUDIO_DEVICES_UPDATED, {"version": version})
+    except Exception:
+        pass
 
 
 def get_audio_devices_update_counter() -> int:

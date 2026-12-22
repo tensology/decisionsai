@@ -49,6 +49,23 @@ class LinearStreamResampler:
         if self._source_rate == self._target_rate:
             return chunk
 
+        from distr.core.native_bridge import get_native
+
+        native = get_native()
+        if native is not None:
+            out_list, carry_list, next_phase = native.resample_linear_f32_step(
+                self._carry.tolist(),
+                chunk.tolist(),
+                int(self._source_rate),
+                int(self._target_rate),
+                float(self._phase),
+            )
+            self._carry = np.asarray(carry_list, dtype=np.float32)
+            self._phase = float(next_phase)
+            if not out_list:
+                return np.array([], dtype=np.float32)
+            return np.asarray(out_list, dtype=np.float32)
+
         data = np.concatenate((self._carry, chunk))
         if len(data) < 2:
             self._carry = data

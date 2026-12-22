@@ -1,5 +1,16 @@
 // Owns the selected thread socket, reconnect delay and coalesced refresh timer.
-export function createThreadLiveUpdates({ token, isActive, refresh, onStreamToken, onThreadSteps, onSubagentUpdate }) {
+const TERMINAL_DELTA_STATUSES = new Set(['completed', 'completed_noop', 'failed', 'cancelled', 'stopped', 'blocked', 'waiting']);
+
+export function createThreadLiveUpdates({
+    token,
+    isActive,
+    refresh,
+    onStreamToken,
+    onThreadSteps,
+    onSubagentUpdate,
+    onExecutionDelta,
+    onChangesUpdated,
+}) {
     let socket = null,
         reconnect = null,
         refreshTimer = null;
@@ -12,6 +23,12 @@ export function createThreadLiveUpdates({ token, isActive, refresh, onStreamToke
             socket.close();
             socket = null;
         }
+    }
+    function scheduleRefresh(id, delayMs = 120) {
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(() => {
+            if (isActive(id)) refresh();
+        }, delayMs);
     }
     function connect(chatId) {
         const id = Number(chatId);
@@ -43,12 +60,21 @@ export function createThreadLiveUpdates({ token, isActive, refresh, onStreamToke
                     onSubagentUpdate?.(id, message.kind || 'updated', message.subagent);
                     return;
                 }
+                if (message.event === 'execution_delta' && message.execution) {
+                    onExecutionDelta?.(id, message.execution);
+                    const status = String(message.execution.status || '').toLowerCase();
+                    if (TERMINAL_DELTA_STATUSES.has(status)) {
+                        scheduleRefresh(id, 140);
+                    }
+                    return;
+                }
+                if (message.event === 'changes_updated' && message.changes) {
+                    onChangesUpdated?.(id, message.changes);
+                    return;
+                }
                 // Automatic sounds belong to new Incoming proposals. Thread
                 // progress and completion refresh the UI without a chime.
-                clearTimeout(refreshTimer);
-                refreshTimer = setTimeout(() => {
-                    if (isActive(id)) refresh();
-                }, 120);
+                scheduleRefresh(id, 120);
             } catch (_) {
                 /* Recover malformed transport messages through the next durable refresh. */
             }

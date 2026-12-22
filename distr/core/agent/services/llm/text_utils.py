@@ -203,8 +203,15 @@ def _path_or_basename(path: str) -> str:
 
 def normalize_stream_token_dashes(token: str) -> str:
     """Replace Unicode em/en dashes inside a single streamed delta while preserving boundary spaces."""
-    if not token or not any(ch in token for ch in ("\u2014", "\u2013", "\u2015")):
-        return token or ""
+    if not token:
+        return ""
+    from distr.core.native_bridge import get_native
+
+    native = get_native()
+    if native is not None:
+        return str(native.normalize_stream_dashes(token))
+    if not any(ch in token for ch in ("\u2014", "\u2013", "\u2015")):
+        return token
     return token.replace("\u2014", "-").replace("\u2015", "-").replace("\u2013", "-")
 
 

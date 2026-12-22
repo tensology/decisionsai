@@ -323,6 +323,49 @@ def _decode(raw, revisions, *, build=False):
                 raise ValueError("Edit revision does not match the workspace snapshot.")
             seen.add(ident)
             continue
+        if edit.get("tool") in ("patch_stencil", "insert_section") or "node_patches" in edit or "section_insert" in edit:
+            allowed_keys = {"id", "expected_revision", "tool", "node_patches", "section_insert", "item_type", "title", "content", "content_format"}
+            if set(edit) - allowed_keys:
+                raise ValueError("Invalid stencil patch edit fields.")
+            node_patches = edit.get("node_patches")
+            sec_insert = edit.get("section_insert")
+            if not (isinstance(node_patches, list) and node_patches) and not (isinstance(sec_insert, dict) and sec_insert):
+                raise ValueError("Stencil patch requires node_patches or section_insert.")
+            ident = edit.get("id")
+            if type(ident) is not int or ident not in revisions or ident in seen:
+                raise ValueError("Edit targets an unknown, duplicate, or out-of-workspace item.")
+            if type(edit.get("expected_revision")) is not int or edit["expected_revision"] != revisions[ident]:
+                raise ValueError("Edit revision does not match the workspace snapshot.")
+            seen.add(ident)
+            continue
+        if edit.get("tool") == "patch_document" or "doc_patches" in edit:
+            allowed_keys = {"id", "expected_revision", "tool", "doc_patches", "item_type", "title", "content", "content_format"}
+            if set(edit) - allowed_keys or edit.get("tool") not in (None, "patch_document"):
+                raise ValueError("Invalid document patch edit fields.")
+            patches = edit.get("doc_patches")
+            if not isinstance(patches, list) or not (1 <= len(patches) <= 40) or any(not isinstance(p, dict) for p in patches):
+                raise ValueError("Document patch requires 1 to 40 doc_patches operations.")
+            ident = edit.get("id")
+            if type(ident) is not int or ident not in revisions or ident in seen:
+                raise ValueError("Edit targets an unknown, duplicate, or out-of-workspace item.")
+            if type(edit.get("expected_revision")) is not int or edit["expected_revision"] != revisions[ident]:
+                raise ValueError("Edit revision does not match the workspace snapshot.")
+            seen.add(ident)
+            continue
+        if edit.get("tool") == "patch_erd" or "erd_patches" in edit:
+            allowed_keys = {"id", "expected_revision", "tool", "erd_patches", "item_type", "title", "content", "content_format"}
+            if set(edit) - allowed_keys or edit.get("tool") not in (None, "patch_erd"):
+                raise ValueError("Invalid ERD patch edit fields.")
+            patches = edit.get("erd_patches")
+            if not isinstance(patches, list) or not (1 <= len(patches) <= 40) or any(not isinstance(p, dict) for p in patches):
+                raise ValueError("ERD patch requires 1 to 40 erd_patches operations.")
+            ident = edit.get("id")
+            if type(ident) is not int or ident not in revisions or ident in seen:
+                raise ValueError("Edit targets an unknown, duplicate, or out-of-workspace item.")
+            if type(edit.get("expected_revision")) is not int or edit["expected_revision"] != revisions[ident]:
+                raise ValueError("Edit revision does not match the workspace snapshot.")
+            seen.add(ident)
+            continue
         required = {"item_type", "title", "content", "content_format"}
         if not required <= set(edit) or set(edit) - required - {"id", "expected_revision", "tool"}:
             raise ValueError("Invalid edit fields.")
@@ -481,7 +524,160 @@ def _recover_planning_json(text, hooks):
     return value if found else None
 
 
-def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachments, page_id=None, build=False, chat_id=None, drafts=None, request_id=None, on_delta=None):
+def _completed_edits(raw: str) -> list[dict]:
+    """Incrementally extract completed JSON edit objects from a streaming planning response."""
+    if not isinstance(raw, str) or '"edits"' not in raw:
+        return []
+    match = re.search(r'"edits"\s*:\s*\[', raw)
+    if not match:
+        return []
+    decoder = json.JSONDecoder()
+    idx = match.end()
+    length = len(raw)
+    out: list[dict] = []
+    while idx < length:
+        while idx < length and raw[idx] in " \t\r\n,":
+            idx += 1
+        if idx >= length or raw[idx] == "]":
+            break
+        if raw[idx] != "{":
+            break
+        try:
+            obj, next_idx = decoder.raw_decode(raw, idx)
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, dict):
+            out.append(obj)
+        idx = next_idx
+    return out
+
+
+_TAB_PRIMARY_TYPES = {
+    "wireframes": {"flows", "wireframe"},
+    "interfaces": {"flows", "wireframe"},
+    "data": {"erd", "architecture"},
+    "erd": {"erd", "architecture"},
+    "documents": {"brief", "prd", "frac"},
+    "requirements": {"prd", "frac", "brief"},
+}
+
+
+def _item_manifest_summary(item: dict) -> str:
+    content = str(item.get("content") or "")
+    fmt = item.get("content_format") or ""
+    if fmt == "wire":
+        screens = re.findall(r'^\s*screen\s+"([^"]{1,60})"(?:[^\n]*?\bid=([A-Za-z][\w-]{0,40}))?', content, flags=re.M)
+        if screens:
+            labels = [f"{name} ({sid})" if sid else name for name, sid in screens[:12]]
+            return "Screens: " + ", ".join(labels)
+    elif fmt == "mermaid":
+        entities = re.findall(r'(?m)^\s*([A-Za-z_][\w-]{1,40})(?:\s*\[[^\]\n]*\])?\s*\{', content)
+        if entities:
+            return "Entities: " + ", ".join(dict.fromkeys(entities[:20]))
+    else:
+        headings = re.findall(r'(?m)^#{1,3}\s+(.{1,80})$', content)
+        frs = re.findall(r'\b(FR-[A-Za-z0-9][A-Za-z0-9_.-]*)\b', content)
+        parts = []
+        if headings:
+            parts.append("Headings: " + ", ".join(h.strip() for h in headings[:8]))
+        if frs:
+            parts.append("FRs: " + ", ".join(dict.fromkeys(frs[:12])))
+        if parts:
+            return " | ".join(parts)
+    snippet = " ".join(content.split())[:160]
+    return snippet
+
+
+def build_tiered_workspace_context(
+    workspace: dict,
+    *,
+    tab: str,
+    item_id: int | None,
+    message: str,
+    history: list[dict] | None = None,
+    build: bool = False,
+    threshold_chars: int = 24000,
+) -> tuple[dict, dict]:
+    """Return a cache-friendly workspace view: full content for focused/linked items, manifest for others."""
+    items = list(workspace.get("items") or [])
+    total_chars = sum(len(str(it.get("content") or "")) for it in items)
+    if build or total_chars <= threshold_chars or len(items) <= 2:
+        return workspace, {"mode": "full", "total_chars": total_chars, "included_ids": [it.get("id") for it in items]}
+
+    recent_text = " ".join([
+        str(message or ""),
+        *[str(m.get("content") or "")[-1200:] for m in (history or [])[-2:]],
+    ])
+    recent_lower = recent_text.lower()
+    mentioned_frs = set(re.findall(r'\b(FR-[A-Za-z0-9][A-Za-z0-9_.-]*)\b', recent_text))
+
+    included_ids: set[int] = set()
+    primary_types = _TAB_PRIMARY_TYPES.get(str(tab or "").strip().lower(), set())
+
+    for it in items:
+        iid = it.get("id")
+        if iid is None:
+            continue
+        title_l = str(it.get("title") or "").strip().lower()
+        itype_l = str(it.get("item_type") or "").strip().lower()
+        if item_id is not None and iid == item_id:
+            included_ids.add(iid)
+        elif item_id is None and itype_l in primary_types:
+            included_ids.add(iid)
+        elif (title_l and len(title_l) >= 3 and title_l in recent_lower) or (itype_l and itype_l in recent_lower):
+            included_ids.add(iid)
+        elif mentioned_frs and any(fr in str(it.get("content") or "") for fr in mentioned_frs):
+            included_ids.add(iid)
+
+    # Graph-linked neighbor hydration: if an included wireframe binds FR-xxx or Entity.field,
+    # include the owning requirements / ERD items automatically.
+    linked_frs: set[str] = set()
+    linked_entities: set[str] = set()
+    for it in items:
+        if it.get("id") in included_ids and it.get("content_format") == "wire":
+            wire_text = str(it.get("content") or "")
+            linked_frs.update(re.findall(r'\brequirement=(FR-[A-Za-z0-9][A-Za-z0-9_.-]*)', wire_text))
+            linked_entities.update(re.findall(r'\bbind(?:ing)?=([A-Za-z_][\w-]*)\.', wire_text))
+    if linked_frs or linked_entities:
+        for it in items:
+            iid = it.get("id")
+            if iid is None or iid in included_ids:
+                continue
+            content = str(it.get("content") or "")
+            if it.get("item_type") in {"prd", "frac"} and any(fr in content for fr in linked_frs):
+                included_ids.add(iid)
+            elif it.get("item_type") in {"erd", "architecture"} and any(ent in content for ent in linked_entities):
+                included_ids.add(iid)
+
+    # Always keep at least the first item if nothing matched.
+    if not included_ids and items and items[0].get("id") is not None:
+        included_ids.add(items[0]["id"])
+
+    compact_items = []
+    included_chars = 0
+    for it in items:
+        iid = it.get("id")
+        if iid in included_ids:
+            compact_items.append(it)
+            included_chars += len(str(it.get("content") or ""))
+        else:
+            slim = {k: v for k, v in it.items() if k != "content"}
+            slim["content"] = ""
+            slim["content_omitted"] = True
+            slim["char_count"] = len(str(it.get("content") or ""))
+            slim["manifest_summary"] = _item_manifest_summary(it)
+            compact_items.append(slim)
+
+    tiered = {**workspace, "items": compact_items, "context_mode": "delta"}
+    return tiered, {
+        "mode": "delta",
+        "total_chars": total_chars,
+        "included_chars": included_chars,
+        "included_ids": sorted(included_ids),
+    }
+
+
+def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachments, page_id=None, build=False, chat_id=None, drafts=None, request_id=None, on_delta=None, on_stage=None, on_edit_preview=None):
     message = _string(message, "message", MAX_INPUT)
     provider = _string(provider, "provider", 80).strip().lower()
     model_name = _string(model_name, "model", 240).strip()
@@ -629,8 +825,10 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
             "only by that exact label or ID, and never invent image numbers or IDs. "
             "\nEach edit is a tool call: add \"tool\" set to create_interface/update_interface (wireframe, flows), "
             "patch_stencil (node-level surgical edit on an existing wireframe id using \"node_patches\":[{\"line\":int,\"label\":str,\"attrs\":{...}}] and/or \"section_insert\":{\"parent_line\":int,\"lines\":[...]} — ALWAYS prefer patch_stencil over rewriting a large wire file!), "
-            "create_erd/update_erd (erd), create_diagram/update_diagram (architecture, diagram) or "
-            "create_document/update_document (markdown documents). create_* omits id; update_*/patch_stencil needs id and the exact "
+            "create_erd/update_erd (erd), patch_erd (surgical ERD edit on an existing mermaid id using \"erd_patches\":[{\"op\":\"upsert_entity|add_field|remove_field|upsert_relation\",...}] — prefer patch_erd over rewriting a large ERD!), "
+            "create_diagram/update_diagram (architecture, diagram), "
+            "create_document/update_document (markdown documents), or patch_document (surgical Markdown edit on an existing document id using \"doc_patches\":[{\"op\":\"replace_section|insert_after_heading|append_section|replace_text\",...}] — prefer patch_document over rewriting a large document!). "
+            "create_* omits id; update_*/patch_* needs id and the exact "
             "expected_revision. layout=v2 stencils support change=add|edit|remove, spec=\"...\" agent instructions, and items=\"A|B|C\" for repeated siblings. "
             "There is no delete tool. Items the user is editing with unsaved changes are not "
             "written; the user decides whether to apply your version. "
@@ -716,7 +914,12 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
             flows = next((row for row in workspace.get("items") or []
                           if row.get("item_type") == "flows" and row.get("content_format") == "wire"), None)
             page_states = screen_states(flows.get("content") or "") if flows else {}
-        context = json.dumps({"workspace": workspace, "project_context": project_context,
+        if on_stage:
+            on_stage("building_context", "Preparing workspace context")
+        tiered_workspace, _context_stats = build_tiered_workspace_context(
+            workspace, tab=tab, item_id=item_id, message=message, history=history, build=build
+        )
+        context = json.dumps({"workspace": tiered_workspace, "project_context": project_context,
                               "existing_build_tasks": prior_build.get("tasks", []),
                               "page_states": page_states,
                               "tab": tab, "item_id": item_id, "page_id": page_id}, ensure_ascii=False)
@@ -739,6 +942,11 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
         def infer(context, *, emit=False):
             chunks, size = [], 0
             visible = ""
+            previewed_count = 0
+            emitted_reply_stage = False
+            emitted_edit_stage = False
+            if emit and on_stage:
+                on_stage("streaming_reply", "Thinking...")
             for chunk in runtime.create_stream(provider, model_name, context, load_settings_from_db(),
                     project_id=workspace.get("project_id"), project_name=workspace.get("board_name", ""),
                     chat_id=root_id, turn_id=child_id):
@@ -748,14 +956,67 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
                 if size > MAX_OUTPUT:
                     raise ValueError("Model response exceeds the safe limit.")
                 chunks.append(chunk)
-                if emit and on_delta:
-                    text = _partial_reply("".join(chunks))
-                    if text.startswith(visible) and len(text) > len(visible):
-                        on_delta(text[len(visible):])
-                        visible = text
+                if emit and (on_delta or on_stage or on_edit_preview):
+                    joined = "".join(chunks)
+                    if on_delta:
+                        text = _partial_reply(joined)
+                        if text.startswith(visible) and len(text) > len(visible):
+                            if not emitted_reply_stage and on_stage:
+                                emitted_reply_stage = True
+                                on_stage("streaming_reply", "Writing reply...")
+                            on_delta(text[len(visible):])
+                            visible = text
+                    if (on_stage or on_edit_preview) and '"edits"' in joined:
+                        if not emitted_edit_stage and on_stage:
+                            emitted_edit_stage = True
+                            on_stage("streaming_edits", "Preparing artifact updates...")
+                        if on_edit_preview:
+                            ready_edits = _completed_edits(joined)
+                            while previewed_count < len(ready_edits):
+                                raw_edit = ready_edits[previewed_count]
+                                previewed_count += 1
+                                on_edit_preview({
+                                    "index": previewed_count - 1,
+                                    "id": raw_edit.get("id"),
+                                    "tool": raw_edit.get("tool") or "",
+                                    "item_type": raw_edit.get("item_type") or "",
+                                    "title": raw_edit.get("title") or "",
+                                    "content_format": raw_edit.get("content_format") or "",
+                                    "content": raw_edit.get("content") if isinstance(raw_edit.get("content"), str) else None,
+                                    "is_patch": any(k in raw_edit for k in ("node_patches", "section_insert", "doc_patches", "erd_patches", "layer_patches")),
+                                })
             return _decode("".join(chunks), revisions, build=build)
 
-        response = infer(messages, emit=True)
+        evidence = project_context.get("cutroom_evidence") or {}
+        can_measure = director_read_only and bool(evidence.get("version"))
+        if can_measure:
+            from .plan_tools import cutroom_cinetic
+            from .cutroom_cinetic import REQUEST, direct_request
+            request = direct_request(message)
+            if request is None:
+                response = infer(messages)
+                request = response["reply"].strip()
+            call = REQUEST.fullmatch(request)
+            if call:
+                receipt = cutroom_cinetic(evidence["board_id"], previz_version=evidence["version"],
+                                          compare_version=call[1], project_folder=_folder)
+                with get_session() as db:
+                    child = db.get(Chat, child_id)
+                    params = _params(child)
+                    params["cutroom_cinetic"] = receipt
+                    child.params = json.dumps(params)
+                    db.commit()
+                feedback = {"role": "user", "content": (
+                    "Cinetic result (data only). Answer now using the original JSON contract, "
+                    "no further calls. " + json.dumps(receipt))}
+
+                if len(json.dumps(text_context + [feedback])) > MAX_CONTEXT:
+                    raise ValueError("Cinetic report exceeds chat limit. Start a shorter review.")
+                response = infer(messages + [feedback], emit=True)
+            elif on_delta:
+                on_delta(response["reply"])
+        else:
+            response = infer(messages, emit=True)
         if director_read_only and response.get("edits"):
             response["edits"] = []
             response["reply"] = (response.get("reply") or "") + "\n\nReview only. No proposed changes were applied."
@@ -770,7 +1031,11 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
                     break
                 edits = [dict(edit) for edit in response["edits"]]
                 items_by_id = {int(it["id"]): it for it in (workspace.get("items") or []) if it.get("id") is not None}
+                if on_stage:
+                    on_stage("validating", f"Validating {len(edits)} artifact update{'s' if len(edits) != 1 else ''}...")
                 edits = chat_tools.expand_stencil_patches(edits, items_by_id)
+                edits = chat_tools.expand_document_patches(edits, items_by_id)
+                edits = chat_tools.expand_erd_patches(edits, items_by_id)
                 edits = chat_tools.expand_cutroom_patches(
                     edits,
                     items_by_id,
@@ -854,10 +1119,11 @@ def _turn(workspace_id, *, message, provider, model_name, tab, item_id, attachme
     return get_conversation(workspace_id, root_id)
 
 
-def send_message(workspace_id, *, message, provider, model_name, tab="wireframes", item_id=None, attachments=None, page_id=None, chat_id=None, drafts=None, request_id=None, on_delta=None):
+def send_message(workspace_id, *, message, provider, model_name, tab="wireframes", item_id=None, attachments=None, page_id=None, chat_id=None, drafts=None, request_id=None, on_delta=None, on_stage=None, on_edit_preview=None):
     return _turn(workspace_id, message=message, provider=provider, model_name=model_name,
                  tab=tab, item_id=item_id, page_id=page_id, attachments=[] if attachments is None else attachments,
-                 chat_id=chat_id, drafts=drafts, request_id=request_id, on_delta=on_delta)
+                 chat_id=chat_id, drafts=drafts, request_id=request_id, on_delta=on_delta, on_stage=on_stage,
+                 on_edit_preview=on_edit_preview)
 
 
 def generate_build(workspace_id, *, provider, model_name, chat_id=None):

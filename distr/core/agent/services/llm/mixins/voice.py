@@ -838,8 +838,23 @@ class VoiceDictationMixin:
                     logger.debug("Could not emit voice_set_is_listening: %s", e)
 
     async def _speak_text(self, text: str, direction):
-        """Push text through the TTS pipeline."""
+        """Push text through the TTS pipeline using Rust clause-level chunking for low time-to-first-audio."""
         from distr.core.agent.libs import LLMFullResponseStartFrame, LLMFullResponseEndFrame, TextFrame
+        from distr.core.native_bridge import StreamingClauseChunker
+
+        raw = str(text or "")
         await self.push_frame(LLMFullResponseStartFrame(), direction)
-        await self.push_frame(TextFrame(text=text), direction)
+        if len(raw.split()) > 12:
+            chunker = StreamingClauseChunker(min_words=6, soft_words=9, max_words=18)
+            clauses = chunker.push(raw)
+            tail = chunker.flush()
+            if tail:
+                clauses.append(tail)
+            if clauses:
+                for clause in clauses:
+                    await self.push_frame(TextFrame(text=clause), direction)
+            elif raw.strip():
+                await self.push_frame(TextFrame(text=raw), direction)
+        else:
+            await self.push_frame(TextFrame(text=raw), direction)
         await self.push_frame(LLMFullResponseEndFrame(), direction)

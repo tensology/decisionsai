@@ -16,9 +16,7 @@ mouse pointer, the way FreeFall's Background mode does:
    both, macOS delivers the click at the window's top-left corner (the title
    bar) or drops it, so nothing in the window reacts. Fields 91/92 are kept
    as FreeFall sets them.
-3. If neither route is available (including when the window location cannot
-   be set), the caller falls back to the existing Go sidecar HID click, which
-   does move the real pointer.
+3. Unavailable routes return a failure. Live requires one-time permission for foreground input.
 
 Nothing here posts to the HID event stream, so the physical pointer stays put.
 """
@@ -31,10 +29,17 @@ from typing import Any, Callable, Optional
 
 DECISIONS_EVENT_TAG = 0x0DEC1510  # marker in kCGEventSourceUserData for Live-injected events
 
-_PRESS_ROLES = frozenset({
+_PRIMARY_PRESS_ROLES = frozenset({
     "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
     "AXMenuItem", "AXMenuBarItem", "AXLink", "AXDisclosureTriangle", "AXTab",
-    "AXCell", "AXRow",
+})
+_FALLBACK_PRESS_ROLES = frozenset({
+    "AXCell", "AXRow", "AXOutlineRow", "AXListItem", "AXGroup", "AXStaticText", "AXHeading", "AXImage",
+})
+_PRESS_ACTIONS = ("AXPress", "AXConfirm", "AXOpen")
+_PRESS_ROLES = _PRIMARY_PRESS_ROLES | _FALLBACK_PRESS_ROLES
+_NON_PRESSABLE_CONTAINERS = frozenset({
+    "AXApplication", "AXWindow", "AXWebArea", "AXScrollArea", "AXSheet", "AXDrawer",
 })
 _TEXT_ROLES = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
 
@@ -62,6 +67,7 @@ class MacBackgroundInput:
         sleep: Callable[[float], None] = time.sleep,
         window_location_setter: Optional[Callable[[Any, float, float], None]] = None,
     ) -> None:
+        self.bound_window = None
         self._ax = ax_module
         self._q = quartz_module
         self._enabled = (sys.platform == "darwin") if enabled is None else bool(enabled)
@@ -131,6 +137,13 @@ class MacBackgroundInput:
 
     def _ax_single_click(self, x: float, y: float) -> Optional[dict[str, Any]]:
         AS = self._ax
+        if self.bound_window:
+            try:
+                from .target_resolver import _enable_app_web_accessibility
+                app_el = AS.AXUIElementCreateApplication(int(self.bound_window[0]))
+                _enable_app_web_accessibility(AS, app_el, int(self.bound_window[0]))
+            except Exception:
+                pass
         try:
             system = AS.AXUIElementCreateSystemWide()
             err, elem = AS.AXUIElementCopyElementAtPosition(system, float(x), float(y), None)
@@ -138,28 +151,55 @@ class MacBackgroundInput:
             return None
         if err != 0 or elem is None:
             return None
+        if self.bound_window and hasattr(AS, "AXUIElementGetPid"):
+            try:
+                perr, ep_pid = AS.AXUIElementGetPid(elem, None)
+                if perr == 0 and int(ep_pid) != int(self.bound_window[0]):
+                    return None
+            except Exception:
+                pass
+        chain: list[tuple[Any, str]] = []
         node = elem
-        for _ in range(5):
+        for _ in range(10):
             if node is None:
                 break
             role = str(self._attr(node, "AXRole") or "")
-            if role == "AXApplication":
+            if role in _NON_PRESSABLE_CONTAINERS:
                 break
+            chain.append((node, role))
+            node = self._attr(node, "AXParent")
+
+        # Pass 1: focus text inputs or press semantic controls (AXLink / AXButton / AXTab)
+        # even when the hit point landed on a deeply nested child AXStaticText / AXImage inside AXWebArea.
+        for cand, role in chain:
             if role in _TEXT_ROLES:
                 try:
-                    if AS.AXUIElementSetAttributeValue(node, "AXFocused", True) == 0:
+                    if AS.AXUIElementSetAttributeValue(cand, "AXFocused", True) == 0:
                         return _result(True, "ax-focus", role=role)
                 except Exception:
                     pass
                 return None
-            if role in _PRESS_ROLES and "AXPress" in self._actions(node):
-                try:
-                    if AS.AXUIElementPerformAction(node, "AXPress") == 0:
-                        return _result(True, "ax-press", role=role)
-                except Exception:
-                    pass
-                return None
-            node = self._attr(node, "AXParent")
+            if role in _PRIMARY_PRESS_ROLES:
+                cand_actions = self._actions(cand)
+                for act_name in _PRESS_ACTIONS:
+                    if act_name in cand_actions:
+                        try:
+                            if AS.AXUIElementPerformAction(cand, act_name) == 0:
+                                return _result(True, "ax-press", role=role, ax_action=act_name)
+                        except Exception:
+                            pass
+
+        # Pass 2: clickable rows, cells, <div onclick> AXGroup cards, or leaf text/images.
+        for cand, role in chain:
+            if role in _FALLBACK_PRESS_ROLES:
+                cand_actions = self._actions(cand)
+                for act_name in _PRESS_ACTIONS:
+                    if act_name in cand_actions:
+                        try:
+                            if AS.AXUIElementPerformAction(cand, act_name) == 0:
+                                return _result(True, "ax-press", role=role, ax_action=act_name)
+                        except Exception:
+                            pass
         return None
 
     def window_at(self, x: float, y: float) -> Optional[tuple[int, int, float, float]]:
@@ -216,6 +256,8 @@ class MacBackgroundInput:
         target = self.window_at(x, y)
         if target is None:
             return None
+        if self.bound_window and target[:2] != self.bound_window:
+            return _result(False, "stale", error="target_changed")
         pid, wid, ox, oy = target
         if not self._load_window_location_setter():
             return _result(False, "pid-events", error="window_location_unavailable")
@@ -242,6 +284,12 @@ class MacBackgroundInput:
         if not self.available():
             return _result(False, "unavailable", error="background_input_unavailable")
         action = action if action in ("click", "double_click", "right_click") else "click"
+        if self.bound_window:
+            target = self.window_at(x, y)
+            if target is None:
+                return _result(False, "unavailable", error="no_target_window")
+            if target[:2] != self.bound_window:
+                return _result(False, "stale", error="target_changed")
         if action == "click":
             ax = self._ax_single_click(x, y)
             if ax is not None and ax.get("ok"):
@@ -251,28 +299,108 @@ class MacBackgroundInput:
             return _result(False, "unavailable", error="no_target_window")
         return pid_res
 
-    def drag(self, fx: float, fy: float, tx: float, ty: float, *, steps: int = 20, duration_s: float = 0.3) -> dict[str, Any]:
+    def drag(
+        self,
+        fx: float,
+        fy: float,
+        tx: float,
+        ty: float,
+        *,
+        steps: int = 20,
+        duration_s: float = 0.3,
+        abort_event: Optional[Any] = None,
+        on_progress: Optional[Callable[[int, int, float, float], None]] = None,
+    ) -> dict[str, Any]:
         if not self.available():
             return _result(False, "unavailable", error="background_input_unavailable")
+        if abort_event is not None and abort_event.is_set():
+            return _result(
+                False,
+                "pid-events",
+                error="interrupted_by_user",
+                interrupted=True,
+                completed_steps=0,
+                total_steps=max(2, int(steps)),
+            )
         target = self.window_at(fx, fy)
         if target is None:
             return _result(False, "unavailable", error="no_target_window")
+        if self.bound_window and target[:2] != self.bound_window:
+            return _result(False, "stale", error="target_changed")
         pid, wid, ox, oy = target
         if not self._load_window_location_setter():
             return _result(False, "pid-events", error="window_location_unavailable")
         Q = self._q
         src = self._source()
         steps = max(2, int(steps))
+        step_dt = max(0.0, float(duration_s) / float(steps))
+        cur_x, cur_y = float(fx), float(fy)
+        mouse_down_sent = False
         try:
             self._post_mouse(pid, wid, (ox, oy), Q.kCGEventMouseMoved, fx, fy, Q.kCGMouseButtonLeft, src=src)
+            if abort_event is not None and abort_event.is_set():
+                return _result(
+                    False,
+                    "pid-events",
+                    error="interrupted_by_user",
+                    interrupted=True,
+                    completed_steps=0,
+                    total_steps=steps,
+                    stopped_at=(round(cur_x, 1), round(cur_y, 1)),
+                )
             self._post_mouse(pid, wid, (ox, oy), Q.kCGEventLeftMouseDown, fx, fy, Q.kCGMouseButtonLeft, src=src)
+            mouse_down_sent = True
             for i in range(1, steps + 1):
+                if abort_event is not None and abort_event.is_set():
+                    self._post_mouse(pid, wid, (ox, oy), Q.kCGEventLeftMouseUp, cur_x, cur_y, Q.kCGMouseButtonLeft, src=src)
+                    return _result(
+                        False,
+                        "pid-events",
+                        error="interrupted_by_user",
+                        interrupted=True,
+                        completed_steps=i - 1,
+                        total_steps=steps,
+                        stopped_at=(round(cur_x, 1), round(cur_y, 1)),
+                    )
                 t = i / steps
-                self._post_mouse(pid, wid, (ox, oy), Q.kCGEventLeftMouseDragged, fx + (tx - fx) * t, fy + (ty - fy) * t,
-                                 Q.kCGMouseButtonLeft, src=src)
-                self._sleep(duration_s / steps)
+                cur_x = float(fx) + (float(tx) - float(fx)) * t
+                cur_y = float(fy) + (float(ty) - float(fy)) * t
+                self._post_mouse(
+                    pid,
+                    wid,
+                    (ox, oy),
+                    Q.kCGEventLeftMouseDragged,
+                    cur_x,
+                    cur_y,
+                    Q.kCGMouseButtonLeft,
+                    src=src,
+                )
+                if on_progress is not None:
+                    try:
+                        on_progress(i, steps, cur_x, cur_y)
+                    except Exception:
+                        pass
+                if abort_event is not None:
+                    if abort_event.wait(timeout=step_dt):
+                        self._post_mouse(pid, wid, (ox, oy), Q.kCGEventLeftMouseUp, cur_x, cur_y, Q.kCGMouseButtonLeft, src=src)
+                        return _result(
+                            False,
+                            "pid-events",
+                            error="interrupted_by_user",
+                            interrupted=True,
+                            completed_steps=i,
+                            total_steps=steps,
+                            stopped_at=(round(cur_x, 1), round(cur_y, 1)),
+                        )
+                else:
+                    self._sleep(step_dt)
             self._post_mouse(pid, wid, (ox, oy), Q.kCGEventLeftMouseUp, tx, ty, Q.kCGMouseButtonLeft, src=src)
         except Exception as exc:
+            if mouse_down_sent:
+                try:
+                    self._post_mouse(pid, wid, (ox, oy), Q.kCGEventLeftMouseUp, cur_x, cur_y, Q.kCGMouseButtonLeft, src=src)
+                except Exception:
+                    pass
             return _result(False, "pid-events", error=str(exc))
         return _result(True, "pid-events", pid=pid, window_id=wid)
 
@@ -289,6 +417,8 @@ class MacBackgroundInput:
         target = self.window_at(float(x), float(y))
         if target is None:
             return _result(False, "unavailable", error="no_target_window")
+        if self.bound_window and target[:2] != self.bound_window:
+            return _result(False, "stale", error="target_changed")
         pid, wid, ox, oy = target
         if not self._load_window_location_setter():
             return _result(False, "pid-events", error="window_location_unavailable")

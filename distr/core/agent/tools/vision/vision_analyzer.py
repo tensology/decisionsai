@@ -375,23 +375,16 @@ Please provide a detailed analysis of this image. Describe what you see, any tex
                         swap_token_limit_param,
                     )
 
-                    # OpenRouter uses OpenAI-compatible API for vision
+                    # OpenRouter uses OpenAI-compatible API for vision (with bounded 1-retry on empty output)
                     or_model = vision_model
-                    or_payload = {
-                        "model": or_model,
-                        "messages": vision_messages,
-                        openai_token_limit_param(or_model): 2000,
-                    }
-                    response = requests.post(
-                        "https://openrouter.ai/api/v1/chat/completions",
-                        headers={
-                            "Authorization": f"Bearer {openrouter_key}",
-                            "Content-Type": "application/json"
-                        },
-                        json=or_payload,
-                        timeout=60
-                    )
-                    if response.status_code == 400 and swap_token_limit_param(or_payload, response.text):
+                    last_or_cause = "empty_content"
+                    for attempt in range(3):
+                        or_payload = {
+                            "model": or_model,
+                            "messages": vision_messages,
+                            openai_token_limit_param(or_model): 2000 if attempt == 0 else 3000,
+                            "reasoning": {"effort": "low"},
+                        }
                         response = requests.post(
                             "https://openrouter.ai/api/v1/chat/completions",
                             headers={
@@ -401,17 +394,52 @@ Please provide a detailed analysis of this image. Describe what you see, any tex
                             json=or_payload,
                             timeout=60
                         )
+                        if response.status_code == 400 and (
+                            swap_token_limit_param(or_payload, response.text)
+                            or ("reasoning" in or_payload and "reasoning" in response.text.lower() and or_payload.pop("reasoning", None) is not None)
+                        ):
+                            response = requests.post(
+                                "https://openrouter.ai/api/v1/chat/completions",
+                                headers={
+                                    "Authorization": f"Bearer {openrouter_key}",
+                                    "Content-Type": "application/json"
+                                },
+                                json=or_payload,
+                                timeout=60
+                            )
+
+                        if response.status_code != 200:
+                            break
+                        result = response.json()
+                        choices = result.get("choices") or []
+                        if choices:
+                            last_or_cause = str(choices[0].get("finish_reason") or "empty_content")
+                            raw_or = (choices[0].get("message") or {}).get("content", "")
+                            if isinstance(raw_or, list):
+                                vision_result = "\n".join(
+                                    str(p.get("text") or "").strip()
+                                    for p in raw_or
+                                    if isinstance(p, dict) and str(p.get("text") or "").strip()
+                                ).strip()
+                            else:
+                                vision_result = str(raw_or or "").strip()
+                            if vision_result:
+                                logger.info(f"OpenRouter vision API call successful: model={or_model}")
+                                return vision_result
+                        else:
+                            last_or_cause = "no_choices"
+                        if attempt < 2:
+                            import time as _t_or
+
+                            _t_or.sleep(0.08 * (attempt + 1))
 
                     if response.status_code == 200:
-                        result = response.json()
-                        if 'choices' in result and len(result['choices']) > 0:
-                            vision_result = result['choices'][0]['message']['content']
-                            logger.info(f"OpenRouter vision API call successful: model={or_model}")
-                            return vision_result
-                        else:
-                            error_msg = "OpenRouter vision API returned empty choices"
-                            logger.error(f"OpenRouter vision API call failed: {error_msg}. Response: {result}")
-                            return f"Error: {error_msg}"
+                        return (
+                            f"Refused (vision_unavailable; failed_phase=image_vision_analysis): Openrouter vision API "
+                            f"(model '{or_model}') returned an empty response after 3 attempts (2 bounded retries; cause={last_or_cause}). "
+                            "Legal next action: inspect the target window via Accessibility tree using base_jump_act "
+                            "(step={'verb': 'check', 'text': '<question>'}) or get_window_tree."
+                        )
                     
                     # Log detailed error for non-200 status
                     error_details = f"Status: {response.status_code}"
@@ -518,33 +546,57 @@ Please provide a detailed analysis of this image. Describe what you see, any tex
                         swap_token_limit_param,
                     )
                     compat_model = vision_model
-                    compat_payload = {
-                        "model": compat_model,
-                        "messages": vision_messages,
-                        openai_token_limit_param(compat_model): 2000,
-                    }
-                    response = requests.post(
-                        base_url,
-                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                        json=compat_payload,
-                        timeout=120,
-                    )
-                    if response.status_code == 400 and swap_token_limit_param(compat_payload, response.text):
+                    last_cause = "empty_content"
+                    for attempt in range(3):
+                        compat_payload = {
+                            "model": compat_model,
+                            "messages": vision_messages,
+                            openai_token_limit_param(compat_model): 2000 if attempt == 0 else 3000,
+                        }
+                        if vision_provider_key == "openrouter" and attempt > 0:
+                            compat_payload["reasoning"] = {"effort": "low"}
                         response = requests.post(
                             base_url,
                             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                             json=compat_payload,
                             timeout=120,
                         )
-                    if response.status_code == 200:
+                        if response.status_code == 400 and swap_token_limit_param(compat_payload, response.text):
+                            response = requests.post(
+                                base_url,
+                                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                                json=compat_payload,
+                                timeout=120,
+                            )
+                        if response.status_code != 200:
+                            return f"Error: {vision_provider_key.title()} vision API failed (status {response.status_code}): {response.text[:200]}"
                         data = response.json()
-                        choices = data.get('choices', [])
+                        choices = data.get("choices", [])
                         if choices:
-                            vision_result = choices[0].get('message', {}).get('content', '')
+                            last_cause = str(choices[0].get("finish_reason") or "empty_content")
+                            raw_v = (choices[0].get("message") or {}).get("content", "")
+                            if isinstance(raw_v, list):
+                                vision_result = "\n".join(
+                                    str(p.get("text") or "").strip()
+                                    for p in raw_v
+                                    if isinstance(p, dict) and str(p.get("text") or "").strip()
+                                ).strip()
+                            else:
+                                vision_result = str(raw_v or "").strip()
                             if vision_result:
                                 return vision_result
-                        return f"Error: {vision_provider_key.title()} vision API returned empty response."
-                    return f"Error: {vision_provider_key.title()} vision API failed (status {response.status_code}): {response.text[:200]}"
+                        else:
+                            last_cause = "no_choices"
+                        if attempt < 2:
+                            import time as _t_va
+
+                            _t_va.sleep(0.08 * (attempt + 1))
+                    return (
+                        f"Refused (vision_unavailable; failed_phase=image_vision_analysis): {vision_provider_key.title()} "
+                        f"vision API (model '{compat_model}') returned an empty response after 3 attempts (2 bounded retries; cause={last_cause}). "
+                        "Legal next action: inspect the target window via Accessibility tree using base_jump_act "
+                        "(step={'verb': 'check', 'text': '<question>'}) or get_window_tree."
+                    )
                 except Exception as e:
                     return f"Error calling {vision_provider_key.title()} vision API: {e}"
             else:

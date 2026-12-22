@@ -18,51 +18,61 @@ logger = logging.getLogger(__name__)
 def convert_image_to_base64(
     image_path: str,
     convert_to_webp: bool = True,
-    quality: int = 80
+    quality: int = 80,
+    max_dim: int = 2048,
 ) -> Tuple[str, str]:
     """
-    Convert an image to base64 encoding, optionally converting to WebP first.
+    Convert an image to base64 encoding, applying EXIF orientation, bounding
+    oversized dimensions, and optionally converting to WebP for compression.
 
     Args:
         image_path: Path to the image file
         convert_to_webp: Whether to convert to WebP format for better compression
         quality: WebP quality (1-100), default 80
+        max_dim: Maximum width/height in pixels before downscaling (0 disables)
 
     Returns:
         Tuple of (base64_encoded_data, mime_type)
 
     Raises:
         FileNotFoundError: If image file doesn't exist
+        ValueError: If image file is empty
         Exception: For other image processing errors
     """
     if not os.path.exists(image_path):
         raise FileNotFoundError(f"Image file not found: {image_path}")
 
     original_size = os.path.getsize(image_path)
+    if original_size <= 0:
+        raise ValueError(f"Image file is empty: {image_path}")
 
     if convert_to_webp:
         try:
-            from PIL import Image
+            from PIL import Image, ImageOps
 
-            # Open and convert to WebP
-            img = Image.open(image_path)
+            # Open, apply EXIF orientation (portrait phone photos), and bound size
+            with Image.open(image_path) as raw_img:
+                img = ImageOps.exif_transpose(raw_img)
+                if max_dim and max_dim > 0 and max(img.size) > max_dim:
+                    resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.LANCZOS)
+                    img.thumbnail((max_dim, max_dim), resample)
 
-            # Convert RGBA/LA/P to RGB if needed
-            if img.mode in ('RGBA', 'LA', 'P'):
-                rgb_img = Image.new('RGB', img.size, (255, 255, 255))
-                if img.mode == 'P':
-                    img = img.convert('RGBA')
-                rgb_img.paste(img, mask=img.split()[-1] if img.mode == 'RGBA' else None)
-                img = rgb_img
-            else:
-                img = img.convert('RGB')
+                # Convert RGBA/LA/P to RGB if needed
+                if img.mode in ('RGBA', 'LA', 'P'):
+                    rgb_img = Image.new('RGB', img.size, (255, 255, 255))
+                    if img.mode == 'P':
+                        img = img.convert('RGBA')
+                    rgb_img.paste(img, mask=img.split()[-1] if img.mode == 'RGBA' else None)
+                    img = rgb_img
+                else:
+                    img = img.convert('RGB')
 
-            # Save to temporary WebP file
-            with tempfile.NamedTemporaryFile(suffix='.webp', delete=False) as tmp_file:
-                tmp_webp_path = tmp_file.name
+                # Save to temporary WebP file
+                with tempfile.NamedTemporaryFile(suffix='.webp', delete=False) as tmp_file:
+                    tmp_webp_path = tmp_file.name
 
-            # Save as WebP with specified quality
-            img.save(tmp_webp_path, 'WEBP', quality=quality, method=6)
+                # Save as WebP with specified quality
+                img.save(tmp_webp_path, 'WEBP', quality=quality, method=6)
 
             # Read the WebP file
             with open(tmp_webp_path, 'rb') as webp_file:
@@ -129,7 +139,7 @@ def check_vision_model_support(model_name: str, provider: str) -> bool:
     model_lower = (model_name or "").lower()
     provider_key = (provider or "").lower().replace(" ", "")
     if provider_key == "ollama":
-        vision_models = ['llava', 'bakllava', 'llama-vision', 'moondream', 'minicpm-v', 'vision', 'gemma3', 'gemma-3', 'gemma4', 'gemma-4', 'qwen2.5vl', 'qwen3-vl', 'llama4', 'molmo']
+        vision_models = ['llava', 'bakllava', 'llama-vision', 'moondream', 'minicpm-v', 'vision', 'gemma3', 'gemma-3', 'gemma4', 'gemma-4', 'qwen2.5vl', 'qwen3-vl', 'llama4', 'molmo', 'deepseek-v4', 'deepseek-vl']
         if any(v in model_lower for v in vision_models):
             return True
         non_vision_models = ['llama', 'mistral', 'phi', 'gemma', 'qwen', 'codellama', 'deepseek']
@@ -138,7 +148,7 @@ def check_vision_model_support(model_name: str, provider: str) -> bool:
         return True
     if provider_key == "anthropic" and _re.search(r"claude-(3|4|5|opus|sonnet|haiku)", model_lower):
         return True
-    return bool(_re.search(r"(gpt-4|gpt-5|gpt-6|astra|claude-3|claude-4|claude-5|gemini|gemma-3|gemma-4|llama-4|qwen.*vl|vision|pixtral|llava|moondream|molmo)", model_lower))
+    return bool(_re.search(r"(gpt-4|gpt-5|gpt-6|astra|claude-3|claude-4|claude-5|gemini|gemma-3|gemma-4|llama-4|qwen.*vl|deepseek[-_/\s]*(v4|vl)|vision|pixtral|llava|moondream|molmo)", model_lower))
 
 
 def resolve_vision_model(settings: dict = None) -> Optional[Tuple[str, str]]:

@@ -754,3 +754,228 @@ html.calendar-page #calendar-workspace {
     .scheduled-toolbar-left, .scheduled-toolbar-right, .scheduled-toolbar-center { justify-content: flex-start; }
     #calendar-workspace .scheduled-calendar { --cal-h: max(360px, calc(100dvh - 220px)); overflow-x: auto; }
 }
+
+/* 2026-12-22 calendar polish: crisp single/two-row toolbar, zero Today clipping, full 7-day fit. */
+#calendar-workspace .scheduled-calendar-toolbar {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px 12px;
+    margin: 0 0 12px;
+}
+#calendar-workspace .scheduled-calendar-toolbar > .scheduled-status-filter {
+    order: 0;
+    margin-right: 0;
+    flex: 0 0 auto;
+}
+#calendar-workspace .scheduled-calendar-toolbar > .scheduled-calendar-nav {
+    order: 1;
+    display: inline-flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    margin-right: auto;
+    min-width: 0;
+}
+#calendar-workspace .scheduled-calendar-nav button {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0 10px;
+    white-space: nowrap;
+    line-height: 1;
+}
+#calendar-workspace .scheduled-calendar-nav strong {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
+    margin: 0 0 0 8px;
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#calendar-workspace .scheduled-calendar-toolbar > .scheduled-automation-compose {
+    order: 2;
+    flex: 0 0 auto;
+}
+#calendar-workspace .scheduled-calendar-toolbar > .scheduled-calendar-modes {
+    order: 3;
+    flex: 0 0 auto;
+    width: auto;
+    margin-left: 0;
+}
+#calendar-workspace .scheduled-calendar-modes button {
+    flex: 0 0 auto;
+    min-height: 32px;
+    padding: 0 12px;
+    white-space: nowrap;
+}
+#calendar-workspace .scheduled-calendar-toolbar > #scheduled-automation-settings,
+#calendar-workspace .scheduled-calendar-toolbar > .scheduled-icon-button {
+    order: 4;
+    flex: 0 0 auto;
+}
+#calendar-workspace .cal-timegrid.week,
+#calendar-workspace .scheduled-calendar-weekdays,
+#calendar-workspace .scheduled-calendar-month {
+    min-width: 0;
+    width: 100%;
+}
+#calendar-workspace .cal-tg-head,
+#calendar-workspace .cal-tg-allday {
+    grid-template-columns: 48px repeat(var(--cal-cols), minmax(0, 1fr));
+}
+#calendar-workspace .cal-tg-times { width: 48px; }
+#calendar-workspace .cal-tg-lines,
+#calendar-workspace .cal-tg-cols { inset: 0 0 0 48px; }
+#calendar-workspace .cal-tg-dayhead {
+    padding: 7px 6px;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+}
+#calendar-workspace .cal-tg-dayhead strong { font-size: 14px; }
+#calendar-workspace .cal-recurring-group {
+    padding: 4px 6px;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+@media (max-width: 560px) {
+    #calendar-workspace .cal-timegrid.week,
+    #calendar-workspace .scheduled-calendar-weekdays,
+    #calendar-workspace .scheduled-calendar-month {
+        min-width: 560px;
+    }
+    #calendar-workspace .scheduled-calendar {
+        overflow-x: auto;
+    }
+}
+
+/* Unified Calendar Time-Logs layer + Inline Peek Drawer */
+#calendar-workspace .cal-layer-toggle {
+    order: 2;
+    flex: 0 0 auto;
+    min-height: 32px;
+    padding: 0 11px;
+    border: 1px solid var(--studio-line);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--studio-muted);
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+#calendar-workspace .cal-layer-toggle.active {
+    border-color: rgba(34, 197, 94, 0.55);
+    background: rgba(34, 197, 94, 0.14);
+    color: #86efac;
+}
+.cal-time-block {
+    position: absolute;
+    left: 2px;
+    width: calc(100% - 4px);
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 3px 6px;
+    overflow: hidden;
+    border: 1px solid rgba(34, 197, 94, 0.42);
+    border-left: 3px solid #22c55e;
+    border-radius: 5px;
+    background: rgba(34, 197, 94, 0.12);
+    color: var(--studio-text);
+    text-align: left;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+.cal-time-block:hover {
+    background: rgba(34, 197, 94, 0.22);
+    border-color: #4ade80;
+    z-index: 3;
+}
+.cal-time-block time {
+    font-size: 10px;
+    line-height: 12px;
+    color: #86efac;
+    font-weight: 600;
+}
+.cal-time-block span {
+    width: 100%;
+    font-size: 11px;
+    line-height: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.cal-peek-drawer {
+    position: fixed;
+    top: 68px;
+    right: 20px;
+    z-index: 1150;
+    width: min(340px, calc(100vw - 32px));
+    padding: 16px;
+    border: 1px solid var(--studio-line);
+    border-radius: var(--studio-radius, 12px);
+    background: var(--studio-panel);
+    color: var(--studio-text);
+    box-shadow: 0 20px 52px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.cal-peek-drawer.hidden { display: none; }
+.cal-peek-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.cal-peek-badge {
+    font-family: var(--studio-mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(34, 197, 94, 0.15);
+    color: #86efac;
+    border: 1px solid rgba(34, 197, 94, 0.35);
+}
+.cal-peek-head .cal-peek-close {
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--studio-muted);
+    font-size: 18px;
+    cursor: pointer;
+}
+.cal-peek-head .cal-peek-close:hover { background: rgba(255,255,255,.08); color: #fff; }
+.cal-peek-title { margin: 0; font-size: 15px; line-height: 1.35; font-weight: 600; }
+.cal-peek-facts {
+    margin: 0;
+    display: grid;
+    gap: 6px;
+    font-size: 12px;
+}
+.cal-peek-facts > div {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 8px;
+}
+.cal-peek-facts dt { color: var(--studio-muted); }
+.cal-peek-facts dd { margin: 0; color: var(--studio-text); word-break: break-word; }
+.cal-peek-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+}

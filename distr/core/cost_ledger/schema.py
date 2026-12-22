@@ -36,6 +36,13 @@ def ensure_tables(bind=None) -> None:
                     cache_read_tokens INTEGER,
                     cache_write_tokens INTEGER,
                     reasoning_tokens INTEGER,
+                    image_tokens INTEGER,
+                    tool_round_trips INTEGER,
+                    socket_seconds FLOAT,
+                    socket_idle_seconds FLOAT,
+                    socket_cost_usd FLOAT,
+                    token_cost_usd FLOAT,
+                    provider_reported_cost_usd FLOAT,
                     provider_cost_usd FLOAT NOT NULL DEFAULT 0,
                     resource_cost_usd FLOAT NOT NULL DEFAULT 0,
                     resource_notes TEXT,
@@ -51,10 +58,21 @@ def ensure_tables(bind=None) -> None:
             row[1]
             for row in conn.execute(text("PRAGMA table_info(cost_ledger_entries)")).fetchall()
         }
-        for col_name in ("cache_read_tokens", "cache_write_tokens", "reasoning_tokens"):
+        for col_name, col_type in (
+            ("cache_read_tokens", "INTEGER"),
+            ("cache_write_tokens", "INTEGER"),
+            ("reasoning_tokens", "INTEGER"),
+            ("image_tokens", "INTEGER"),
+            ("tool_round_trips", "INTEGER"),
+            ("socket_seconds", "FLOAT"),
+            ("socket_idle_seconds", "FLOAT"),
+            ("socket_cost_usd", "FLOAT"),
+            ("token_cost_usd", "FLOAT"),
+            ("provider_reported_cost_usd", "FLOAT"),
+        ):
             if col_name not in existing_cols:
                 conn.execute(
-                    text(f"ALTER TABLE cost_ledger_entries ADD COLUMN {col_name} INTEGER")
+                    text(f"ALTER TABLE cost_ledger_entries ADD COLUMN {col_name} {col_type}")
                 )
         conn.execute(
             text(

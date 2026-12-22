@@ -1586,7 +1586,21 @@ export function createPlanConversation(host, root) {
         const log = root.querySelector('#plan-messages');
         const content = article.querySelector('[data-plan-stream-content], .plan-message-content') || article;
         const text = session.streamText || '';
-        content.innerHTML = text ? streamMarkdown(text) : '<span class="plan-stream-waiting">Thinking</span>';
+        const stage = session.streamStage;
+        const previews = session.streamPreviews || [];
+        let html = text
+            ? streamMarkdown(text)
+            : `<span class="plan-stream-waiting">${esc(stage?.label || 'Thinking')}</span>`;
+        if ((text && stage && (stage.stage === 'streaming_edits' || stage.stage === 'validating')) || previews.length) {
+            const label = esc(stage?.label || 'Updating artifacts...');
+            const chips = previews.map((p) => {
+                const name = esc(p.title || p.item_type || 'Artifact');
+                const badge = p.is_patch ? 'patch' : (p.id ? 'update' : 'new');
+                return `<span class="plan-stream-preview-chip" data-plan-stream-preview-chip>${name}<em>${badge}</em></span>`;
+            }).join('');
+            html += `<div class="plan-stream-stage" data-plan-stream-stage><span class="plan-stream-stage-label">${label}</span>${chips ? `<div class="plan-stream-preview-chips">${chips}</div>` : ''}</div>`;
+        }
+        content.innerHTML = html;
         if (nearBottom ?? atMessageBottom(log)) log.scrollTop = log.scrollHeight;
     }
 
@@ -1607,6 +1621,8 @@ export function createPlanConversation(host, root) {
             session.streamPaint = 0;
         }
         session.streamText = null;
+        session.streamStage = null;
+        session.streamPreviews = [];
     }
 
     async function readSseEvents(response, onEvent) {
@@ -1644,11 +1660,23 @@ export function createPlanConversation(host, root) {
         if (response.ok && type.includes('text/event-stream') && response.body) {
             let conversation = null;
             let streamError = '';
+            session.streamStage = null;
+            session.streamPreviews = [];
+            // Suppress redundant 1.5s polling while the SSE stream is actively delivering events.
+            session.polling?.stop?.();
             await readSseEvents(response, async (event, raw) => {
                 let payload = {};
                 try { payload = raw ? JSON.parse(raw) : {}; } catch { payload = { detail: raw }; }
                 if (event === 'delta' && payload.text) {
                     session.streamText = (session.streamText || '') + payload.text;
+                    scheduleStreamPaint(session);
+                } else if (event === 'stage' && payload.stage) {
+                    session.streamStage = payload;
+                    scheduleStreamPaint(session);
+                } else if (event === 'edit_preview') {
+                    session.streamPreviews = [...(session.streamPreviews || []), payload];
+                    const targetTitle = payload.title || payload.item_type || 'artifact';
+                    session.streamStage = { stage: 'streaming_edits', label: `Updating ${targetTitle}...` };
                     scheduleStreamPaint(session);
                 } else if (event === 'done') {
                     conversation = payload;

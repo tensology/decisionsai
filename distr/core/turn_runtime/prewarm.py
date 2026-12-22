@@ -60,9 +60,9 @@ def prewarm_for_turn_sync(
     cfg = dict(settings or {})
     if not cfg:
         try:
-            from distr.core.utils import load_settings_from_db
+            from distr.core.utils import load_settings_snapshot
 
-            cfg = load_settings_from_db() or {}
+            cfg = dict(load_settings_snapshot() or {})
         except Exception:
             cfg = {}
 
@@ -111,7 +111,14 @@ def prewarm_for_turn_sync(
             pass
     elif warm_network and provider in _PROVIDER_ENDPOINTS:
         endpoint = _PROVIDER_ENDPOINTS[provider]
-        if _warm_tcp_tls_endpoint(endpoint):
+        warmed = False
+        try:
+            from distr.core.turn_runtime.http_pool import warm_provider_http_pool
+
+            warmed = warm_provider_http_pool(provider, endpoint)
+        except Exception:
+            warmed = False
+        if warmed or _warm_tcp_tls_endpoint(endpoint):
             summary["provider_warmed"] = provider
 
     return summary

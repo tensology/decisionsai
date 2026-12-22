@@ -49,7 +49,7 @@ class TurnActivationMixin:
         self._interruption_cleanup_key = None
         if hasattr(self, '_generation_requested_at'):
             self._generation_requested_at = time.monotonic()
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         self._activate_requested_chat_for_turn(requested_chat_id)
 
         if speaker_enabled is not None:
@@ -319,8 +319,11 @@ class TurnActivationMixin:
 
         if isinstance(frame, UserStartedSpeakingFrame):
             if self._is_hands_free:
-                if self._is_critical_tool_run_in_progress():
-                    logger.info("LLM: Ignoring hands-free interruption during critical tool execution")
+                if self._is_dictation_transcript() or self._has_active_tool_or_background_work():
+                    logger.info(
+                        "LLM: Preserving active tool/background turn on hands-free VAD onset (dictating=%s)",
+                        self._is_dictation_transcript(),
+                    )
                     await self.push_frame(frame, direction)
                     return
                 self._cancelled = True
@@ -334,6 +337,25 @@ class TurnActivationMixin:
             return
 
         if isinstance(frame, InterruptionFrame):
+            # Distinguish an explicit Stop / Cancel / Agent PTT interruption
+            # (where command_handler set self._cancelled = True beforehand) from
+            # an unsolicited VAD or dictation InterruptionFrame.
+            explicit_cancel = bool(getattr(self, "_cancelled", False))
+            if not explicit_cancel:
+                if self._is_dictation_transcript():
+                    logger.info("LLM: Forwarding dictation InterruptionFrame to TTS without cancelling active agent work")
+                    await self.push_frame(frame, direction)
+                    return
+                if not getattr(self, "_is_hands_free", False) and not getattr(self, "_ptt_active", False):
+                    logger.debug("LLM: Ignoring unsolicited VAD InterruptionFrame in PTT mode")
+                    await self.push_frame(frame, direction)
+                    return
+                if getattr(self, "_is_hands_free", False) and self._has_active_tool_or_background_work():
+                    logger.info(
+                        "LLM: Preserving active tool/background turn during hands-free InterruptionFrame until confirmed speech"
+                    )
+                    await self.push_frame(frame, direction)
+                    return
             self._cancelled = True
             if hasattr(self, '_generation_task') and self._generation_task and not self._generation_task.done():
                 self._generation_task.cancel()

@@ -57,6 +57,17 @@ class OracleVoiceStateMixin:
         When hands-free mode is ON, VAD handles interruptions automatically.
         """
         logging.info(f"[ORACLE] start_hold_to_talk called: hands_free={self.is_hands_free}, dragging={self.dragging}")
+
+        if bool(getattr(self, "_live_desktop_active", False)):
+            if self.dragging:
+                return
+            self.hold_to_talk_active = True
+            self._live_ptt_active = True
+            self._event_dispatcher.fire_hook("ptt_active", trigger="oracle:live_ptt_mouse_down")
+            live_bridge = getattr(self, "_live_desktop_runtime", None)
+            if live_bridge is not None and hasattr(live_bridge, "begin_ptt_turn"):
+                live_bridge.begin_ptt_turn()
+            return
         
         # Check if agent process is alive
         app = QtWidgets.QApplication.instance()
@@ -153,16 +164,24 @@ class OracleVoiceStateMixin:
             logging.info("[ORACLE] stop_hold_to_talk: cancelling delay timer")
             self.ptt_delay_timer.stop()
         
-        # Emit stop signal if PTT was actually requested
+        was_live_ptt = bool(getattr(self, "_live_ptt_active", False))
+        self._live_ptt_active = False
+
+        # Emit stop signal if PTT was actually requested on the main voice pipeline
         if self.ptt_requested:
             self.ptt_requested = False
             logging.info("[ORACLE] stop_hold_to_talk: emitting push_to_talk_stop")
             signal_manager.push_to_talk_stop.emit()
+
+        live_bridge = getattr(self, "_live_desktop_runtime", None)
+        if live_bridge is not None and hasattr(live_bridge, "end_ptt_turn"):
+            live_bridge.end_ptt_turn()
         
         # Always clean up PTT state and revert hook
         self._cleanup_ptt()
         self._reconcile_interaction_visual_state("ptt_release")
-        self._maybe_prompt_enable_listening_on_release()
+        if not was_live_ptt and not bool(getattr(self, "_live_desktop_active", False)):
+            self._maybe_prompt_enable_listening_on_release()
 
     def _apply_immediate_release_visual(self):
         """Reset the glow and border instantly when the user releases the mouse."""

@@ -539,6 +539,19 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
                         fallback_tts = self._on_quota_exceeded()
                         if fallback_tts and fallback_tts is not self:
                             logger.debug("ElevenLabs quota exceeded: falling back to Kokoro for this text")
+                            spoken_prefix = ""
+                            try:
+                                from distr.core.provider_alerts import notify_provider_issue
+
+                                alert = notify_provider_issue(
+                                    provider="elevenlabs",
+                                    error_text=error_str,
+                                    role="tts",
+                                    fallback_to="Kokoro",
+                                )
+                                spoken_prefix = f"{alert.spoken_text} " if alert.spoken_text else ""
+                            except Exception:
+                                pass
                             # Set delegation so subsequent sentences use Kokoro without re-calling ElevenLabs
                             self._fallback_tts = fallback_tts
                             # Propagate cancellation/hands-free state to fallback
@@ -546,7 +559,7 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
                                 fallback_tts._cancelled = self._cancelled
                             if hasattr(fallback_tts, '_is_hands_free'):
                                 fallback_tts._is_hands_free = self._is_hands_free
-                            async for frame in fallback_tts.run_tts(text):
+                            async for frame in fallback_tts.run_tts(f"{spoken_prefix}{text}"):
                                 if isinstance(frame, TTSStartedFrame):
                                     continue  # Already yielded at start of run_tts
                                 yield frame

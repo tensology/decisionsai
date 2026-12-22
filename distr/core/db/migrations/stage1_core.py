@@ -863,3 +863,47 @@ def run_stage1_migrations():
                 except Exception as e:
                     logger.warning("Could not add %s column: %s", _col, e)
 
+    # Decisions Live spoken replies toggle (Enable TTS response), off by default
+    try:
+        with Session() as session:
+            session.execute(text("SELECT live_tts_enabled FROM settings LIMIT 1"))
+    except Exception:
+        with engine.connect() as conn:
+            try:
+                conn.execute(text("ALTER TABLE settings ADD COLUMN live_tts_enabled BOOLEAN DEFAULT 0"))
+                conn.commit()
+                logger.info("Added live_tts_enabled column to settings table")
+            except Exception as e:
+                logger.warning("Could not add live_tts_enabled column: %s", e)
+
+    # Basejump Live speed profile, confirmation policy, budget cap, and cost/speed engine controls
+    for _col_name, _col_ddl in (
+        ("live_profile", "TEXT DEFAULT 'balanced'"),
+        ("live_confirm_policy", "TEXT DEFAULT 'destructive'"),
+        ("live_budget_cap_usd", "REAL DEFAULT 1.0"),
+        ("live_no_auto_stop", "BOOLEAN DEFAULT 1"),
+        ("live_socket_mode", "TEXT DEFAULT 'turn_scoped'"),
+        ("live_idle_sleep_s", "REAL DEFAULT 3.5"),
+        ("live_capture_max_width", "INTEGER DEFAULT 1280"),
+        ("live_zero_idle_frames", "BOOLEAN DEFAULT 1"),
+        ("live_local_reflexes", "BOOLEAN DEFAULT 1"),
+        ("live_predictive_cursor", "BOOLEAN DEFAULT 1"),
+        ("live_roi_crop_enabled", "BOOLEAN DEFAULT 1"),
+        ("live_deictic_mouse_enabled", "BOOLEAN DEFAULT 1"),
+        ("live_menubar_reflexes_enabled", "BOOLEAN DEFAULT 1"),
+        ("live_tts_route_agent", "BOOLEAN DEFAULT 0"),
+        ("live_voice_captions_enabled", "BOOLEAN DEFAULT 0"),
+        ("live_screen_annotations_enabled", "BOOLEAN DEFAULT 1"),
+    ):
+        try:
+            with Session() as session:
+                session.execute(text(f"SELECT {_col_name} FROM settings LIMIT 1"))
+        except Exception:
+            with engine.connect() as conn:
+                try:
+                    conn.execute(text(f"ALTER TABLE settings ADD COLUMN {_col_name} {_col_ddl}"))
+                    conn.commit()
+                    logger.info("Added %s column to settings table", _col_name)
+                except Exception as e:
+                    logger.warning("Could not add %s column: %s", _col_name, e)
+

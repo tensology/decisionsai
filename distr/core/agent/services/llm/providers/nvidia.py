@@ -31,7 +31,11 @@ class NvidiaLLMService(OpenAICompatibleLLMService):
         if not OPENAI_AVAILABLE:
             raise ImportError("openai library is required for NvidiaLLMService")
 
-        self.client = AsyncOpenAI(
+        from distr.core.turn_runtime.http_pool import build_sdk_client_with_pool
+
+        self.client = build_sdk_client_with_pool(
+            AsyncOpenAI,
+            provider="nvidia",
             api_key=api_key,
             base_url=NVIDIA_BASE_URL,
         )

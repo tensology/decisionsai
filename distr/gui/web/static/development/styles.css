@@ -1,11 +1,11 @@
-@import './shell.css?v=20261208-drawer-select';
+@import './shell.css?v=20261222-cal-polish';
 @import './shared/components.css?v=20261102-verify';
 @import './threads/styles.css?v=20261213-orch3';
 @import './sidebar/styles.css?v=20261204-tablet-consistency';
 @import './boards/styles.css?v=20261214-cutroom3';
 @import './planning/styles.css?v=20261215-3d1';
 @import './incoming/styles.css?v=20261118-message-copy';
-@import './automations/styles.css?v=20261204-tablet-consistency';
+@import './automations/styles.css?v=20261222-p4';
 @import './workflows/styles.css?v=20261120-wfplan';
 @import './terminals/styles.css?v=20261111-nav-apply-chrome8';
 @import './reports/styles.css?v=20261111-client-message';

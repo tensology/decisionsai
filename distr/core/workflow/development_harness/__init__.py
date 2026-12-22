@@ -73,6 +73,7 @@ from .git_changes import (
     _turn_change_manifest,
     _turn_outcome,
     development_change_review,
+    revert_development_hunk,
     undo_development_changes,
 )
 from .state import (

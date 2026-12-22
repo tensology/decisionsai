@@ -105,7 +105,15 @@
         });
 
         refresh(false);
+        window.addEventListener('decisionsai-event', function(ev) {
+            if (ev && ev.detail && ev.detail.type === 'sse.reconnected' && !document.hidden) {
+                refresh(false);
+            }
+        });
         setInterval(function() {
+            if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
+                return;
+            }
             if (!document.hidden) refresh(false);
         }, 300000);
     }

@@ -7,7 +7,7 @@ These are OS-API verbs. Prefer them over clicking title bars.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Optional
 
 from langchain.tools import BaseTool
 
@@ -105,6 +105,172 @@ def resolve_window_pid(
     chosen = matches[0]
     return _as_int(chosen.get("pid")), chosen
 
+
+
+# ---------------------------------------------------------------------------
+# Decisions Live focus_window resolution (macOS-aware)
+# ---------------------------------------------------------------------------
+
+_OPEN_APPS_CAP = 15
+
+
+def _norm_app_name(value: Any) -> str:
+    import unicodedata
+
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    text = "".join(ch for ch in text if ch.isprintable())
+    return " ".join(text.replace("\u200e", "").split()).strip().lower()
+
+
+def macos_running_apps() -> list[dict]:
+    """Running regular (Dock) macOS apps: pid, name, bundle id. Read-only; empty off macOS."""
+    try:
+        from AppKit import NSWorkspace
+    except Exception:
+        return []
+    apps: list[dict] = []
+    try:
+        for app in NSWorkspace.sharedWorkspace().runningApplications() or []:
+            try:
+                if int(app.activationPolicy()) != 0:
+                    continue
+                apps.append(
+                    {
+                        "pid": int(app.processIdentifier()),
+                        "process_name": str(app.localizedName() or ""),
+                        "bundle_id": str(app.bundleIdentifier() or ""),
+                        "active": bool(app.isActive()),
+                    }
+                )
+            except Exception:
+                continue
+    except Exception:
+        return []
+    return apps
+
+
+def _app_match_score(needle: str, name: str, bundle_id: str = "") -> int:
+    """Higher is better; 0 = no match. Exact > prefix/word > substring > all words present."""
+    n = _norm_app_name(needle)
+    if not n:
+        return 0
+    best = 0
+    candidates = [_norm_app_name(name)]
+    b = _norm_app_name(bundle_id)
+    if b:
+        candidates.append(b)
+        candidates.append(b.rsplit(".", 1)[-1])
+    for c in candidates:
+        if not c:
+            continue
+        if c == n:
+            best = max(best, 100)
+        elif c.startswith(n + " ") or c.endswith(" " + n) or (" " + n + " ") in (" " + c + " "):
+            best = max(best, 80)
+        elif n in c:
+            best = max(best, 60)
+        else:
+            words = [w for w in n.replace("-", " ").split() if w not in ("app", "the")]
+            if words and all(w in c for w in words):
+                best = max(best, 50)
+    return best
+
+
+def visible_app_names(windows: list[dict], cap: int = _OPEN_APPS_CAP) -> list[str]:
+    names: list[str] = []
+    for w in windows or []:
+        name = "".join(ch for ch in str(w.get("process_name") or "") if ch.isprintable()).strip()
+        if name and name not in names:
+            names.append(name)
+        if len(names) >= cap:
+            break
+    return names
+
+
+def resolve_live_focus_target(
+    process_name: str = "",
+    title: str = "",
+    *,
+    windows: Optional[list[dict]] = None,
+    apps: Optional[list[dict]] = None,
+) -> dict:
+    """Resolve a Live focus_window request.
+
+    Matches case-insensitively against on-screen window owner/app names, window titles and
+    bundle ids, then against running macOS apps (so an app that is running but has no
+    on-screen window, e.g. minimised or on another Space, can still be brought forward).
+
+    Returns {"pid", "name", "source"} on success, or {"pid": 0, "error", "open_apps"} on miss.
+    """
+    needle = (process_name or "").strip()
+    title_needle = _norm_app_name(title)
+    if windows is None:
+        try:
+            result = _call_sidecar("list_windows", {})
+            windows = result.get("windows") or []
+        except Exception:
+            windows = []
+    if not isinstance(windows, list):
+        windows = []
+    if apps is None:
+        apps = macos_running_apps()
+    bundle_by_pid = {_as_int(a.get("pid")): str(a.get("bundle_id") or "") for a in apps or []}
+    open_apps = visible_app_names(windows)
+    for a in apps or []:
+        name = "".join(ch for ch in str(a.get("process_name") or "") if ch.isprintable()).strip()
+        if name and name not in open_apps and len(open_apps) < _OPEN_APPS_CAP:
+            open_apps.append(name)
+
+    if not needle and not title_needle:
+        for w in windows:
+            if bool(w.get("is_foreground")) and _as_int(w.get("pid")) > 0:
+                return {"pid": _as_int(w.get("pid")), "name": str(w.get("process_name") or ""), "source": "foreground"}
+
+    best: Optional[tuple[int, int, dict, str]] = None
+    for order, w in enumerate(windows):
+        pid = _as_int(w.get("pid"))
+        if pid <= 0:
+            continue
+        tt = _norm_app_name(w.get("title"))
+        if title_needle and title_needle not in tt:
+            continue
+        score = _app_match_score(needle, str(w.get("process_name") or ""), bundle_by_pid.get(pid, "")) if needle else 40
+        if needle and score == 0 and _norm_app_name(needle) in tt:
+            score = 30
+        if score == 0:
+            continue
+        rank = (score, 1 if bool(w.get("is_foreground")) else 0)
+        if best is None or rank > (best[0], best[1]):
+            best = (rank[0], rank[1], w, "window")
+
+    if best is None and needle and not title_needle:
+        for a in apps or []:
+            pid = _as_int(a.get("pid"))
+            if pid <= 0:
+                continue
+            score = _app_match_score(needle, str(a.get("process_name") or ""), str(a.get("bundle_id") or ""))
+            if score == 0:
+                continue
+            rank = (score, 1 if bool(a.get("active")) else 0)
+            if best is None or rank > (best[0], best[1]):
+                best = (rank[0], rank[1], a, "running_app")
+
+    if best is None:
+        listed = ", ".join(open_apps) if open_apps else "none"
+        return {
+            "pid": 0,
+            "error": (
+                f"no window or running app matching process_name={process_name!r} title={title!r}. "
+                f"Currently open apps: {listed}. If the target is visible on screen, click it directly."
+            ),
+            "open_apps": open_apps,
+        }
+    chosen = best[2]
+    return {
+        "pid": _as_int(chosen.get("pid")),
+        "name": "".join(ch for ch in str(chosen.get("process_name") or "") if ch.isprintable()).strip(),
+        "source": best[3],
+    }
 
 class ListWindowsTool(BaseTool):
     name: str = "list_windows"

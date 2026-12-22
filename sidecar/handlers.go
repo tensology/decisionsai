@@ -4,7 +4,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,18 +34,8 @@ func buildHandlers() map[string]ToolHandler {
 		// System
 		"get_system_info": handleGetSystemInfo,
 	}
-	// Desktop tools — platform-specific
+	// Desktop tools — platform-specific (includes coordinate-input & screen_info tools)
 	addDesktopHandlers(m)
-
-	// New coordinate-input tools (registered after addDesktopHandlers so
-	// platform stubs can override if needed — darwin provides real impl)
-	m["click_at"] = handleClickAt
-	m["double_click_at"] = handleDoubleClickAt
-	m["right_click_at"] = handleRightClickAt
-	m["get_screen_info"] = handleGetScreenInfo
-	m["get_cursor_pos"] = handleGetCursorPos
-	m["capture_annotated"] = handleCaptureAnnotated
-	m["type_clipboard"] = handleTypeClipboard
 
 	// API relay — forward HTTP calls to the desktop app's local server
 	m["api_relay"] = handleAPIRelay
@@ -56,6 +45,13 @@ func buildHandlers() map[string]ToolHandler {
 
 	// Python executor — run arbitrary Python scripts
 	m["run_python"] = handleRunPython
+
+	// Event-driven UI & AX tree reflex cache (Phase 3 / WS-5)
+	m["get_ui_state"] = handleGetUIState
+	m["await_ui_condition"] = handleAwaitUICondition
+	m["get_cached_ax_tree"] = func(p map[string]any) (any, error) {
+		return handleGetCachedAXTree(m, p)
+	}
 
 	return m
 }
@@ -208,7 +204,10 @@ func handleDeleteFile(params map[string]any) (any, error) {
 // ── Screenshot ────────────────────────────────────────────────────────────────
 
 func handleCaptureScreen(params map[string]any) (any, error) {
-	tmp := filepath.Join(os.TempDir(), fmt.Sprintf("dai-screen-%d.png", time.Now().UnixMilli()))
+	if params == nil {
+		params = map[string]any{}
+	}
+	tmp := filepath.Join(os.TempDir(), fmt.Sprintf("dai-screen-%d.png", time.Now().UnixNano()))
 	defer os.Remove(tmp)
 
 	if err := platformCaptureScreen(tmp); err != nil {
@@ -222,19 +221,24 @@ func handleCaptureScreen(params map[string]any) (any, error) {
 		return nil, err
 	}
 
-	result := map[string]any{
-		"type":      "screenshot",
-		"mime_type": "image/png",
-		"data":      base64.StdEncoding.EncodeToString(data),
+	scaleFactor := 1.0
+	dimInfo, dimErr := getScreenDimensions(data)
+	if dimErr == nil && dimInfo.scaleFactor > 0 {
+		scaleFactor = dimInfo.scaleFactor
+	}
+
+	result, procErr := processCapturedFrame(data, params, scaleFactor)
+	if procErr != nil {
+		return nil, fmt.Errorf("process screenshot failed: %w", procErr)
 	}
 
 	// Enrich with scale/dimension metadata on platforms that support it
-	if info, err := getScreenDimensions(data); err == nil {
-		result["scale_factor"] = info.scaleFactor
-		result["logical_width"] = info.logicalW
-		result["logical_height"] = info.logicalH
-		result["physical_width"] = info.physicalW
-		result["physical_height"] = info.physicalH
+	if dimErr == nil {
+		result["scale_factor"] = dimInfo.scaleFactor
+		result["logical_width"] = dimInfo.logicalW
+		result["logical_height"] = dimInfo.logicalH
+		result["physical_width"] = dimInfo.physicalW
+		result["physical_height"] = dimInfo.physicalH
 	}
 
 	return result, nil
@@ -270,8 +274,20 @@ func toInt(v any) int {
 	switch n := v.(type) {
 	case float64:
 		return int(n)
+	case float32:
+		return int(n)
 	case int:
 		return n
+	case int64:
+		return int(n)
+	case uint64:
+		return int(n)
+	case int32:
+		return int(n)
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i)
+		}
 	}
 	return 0
 }
@@ -280,8 +296,18 @@ func toFloat(v any) float64 {
 	switch n := v.(type) {
 	case float64:
 		return n
+	case float32:
+		return float64(n)
 	case int:
 		return float64(n)
+	case int64:
+		return float64(n)
+	case uint64:
+		return float64(n)
+	case json.Number:
+		if f, err := n.Float64(); err == nil {
+			return f
+		}
 	}
 	return 0
 }
@@ -393,7 +419,7 @@ func handleMoveMouse(params map[string]any) (any, error) {
 // LLM dispatch happens in the Python ScreenAnalyzeTool directly.
 
 func handleScreenAnalyze(params map[string]any) (any, error) {
-	screenshotResult, err := handleCaptureScreen(nil)
+	screenshotResult, err := handleCaptureScreen(params)
 	if err != nil {
 		return nil, fmt.Errorf("screen_analyze: screenshot failed: %w", err)
 	}

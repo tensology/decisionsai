@@ -31,9 +31,13 @@ class OpenRouterLLMService(OpenAICompatibleLLMService):
         if not OPENAI_AVAILABLE:
             raise ImportError("openai library is required for OpenRouterLLMService")
 
-        self.client = AsyncOpenAI(
+        from distr.core.turn_runtime.http_pool import build_sdk_client_with_pool
+
+        self.client = build_sdk_client_with_pool(
+            AsyncOpenAI,
+            provider="openrouter",
             api_key=api_key,
-            base_url="https://openrouter.ai/api/v1"
+            base_url="https://openrouter.ai/api/v1",
         )
         super().__init__(api_key=api_key, model_name=model_name or self.DEFAULT_MODEL, **kwargs)
 
@@ -52,5 +56,38 @@ class OpenRouterLLMService(OpenAICompatibleLLMService):
                 pass
         return 4096
 
+    @staticmethod
+    def _route_supports_explicit_cache_control(model_name: str | None) -> bool:
+        m = str(model_name or "").strip().lower()
+        if str(os.environ.get("DECISIONSAI_OPENROUTER_CACHE_CONTROL") or "").strip() in ("1", "true", "yes"):
+            return True
+        return m.startswith(("anthropic/", "google/gemini"))
+
+    def _prepare_api_messages(self):
+        messages = super()._prepare_api_messages()
+        if not messages or not self._route_supports_explicit_cache_control(getattr(self, "_model_name", "")):
+            return messages
+        first = messages[0]
+        if isinstance(first, dict) and first.get("role") == "system":
+            static_prefix = str(first.get("static_prefix") or "").strip()
+            dynamic_suffix = str(first.get("dynamic_suffix") or "").strip()
+            if static_prefix and len(static_prefix) >= 1024:
+                blocks = [
+                    {
+                        "type": "text",
+                        "text": static_prefix,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ]
+                if dynamic_suffix:
+                    blocks.append({"type": "text", "text": dynamic_suffix})
+                patched = list(messages)
+                patched[0] = {"role": "system", "content": blocks}
+                return patched
+        return messages
+
     def _chat_completion_compatibility_kwargs(self, tools_list) -> dict:
-        return {"max_tokens": self._openrouter_max_tokens()}
+        return {
+            "max_tokens": self._openrouter_max_tokens(),
+            "extra_body": {"usage": {"include": True}},
+        }

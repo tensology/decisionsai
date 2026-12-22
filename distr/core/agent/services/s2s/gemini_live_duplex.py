@@ -61,9 +61,12 @@ def encode_masked_video_frame(
     """Black out secure fields, clamp longest edge to ``max_edge``, and encode JPEG."""
     masked = mask_secure_fields(img, secure_rects)
     w, h = masked.size
+    effective_max_edge = max_edge
+    if max_edge == MAX_VIDEO_EDGE_PX and (w / max(1, h)) > 2.5:
+        effective_max_edge = 1920
     longest = max(w, h)
-    if longest > max_edge and max_edge > 0:
-        scale = max_edge / float(longest)
+    if longest > effective_max_edge and effective_max_edge > 0:
+        scale = effective_max_edge / float(longest)
         masked = masked.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS)
     buf = BytesIO()
     masked.save(buf, format="JPEG", quality=quality, optimize=True)
@@ -77,13 +80,18 @@ def build_create_payload(
     tools: Sequence[Mapping[str, Any]] = (),
     voice_name: str = "Aoede",
     language_code: str | None = None,
+    speak: bool = True,
 ) -> dict[str, Any]:
     """Build the ``interaction.create`` wire frame with DecisionsAI i18n steering.
 
     Live Interactions API (v1beta ``/interactions/live``) uses ``event_type``
     and expects ``generation_config.speech_config`` as a list of voice objects
-    (e.g. ``[{"voice": "Aoede", "language": "en-US"}]``).
+    (e.g. ``[{"voice": "Aoede", "language": "en-US"}]``). When ``speak=False``
+    (``live_tts_enabled=False``), the required wire ``speech_config`` is still
+    sent so Gemini streams live user/model transcripts and tool calls for the
+    on-screen prompt/caption pill while local audio playback stays muted.
     """
+    _ = speak
     lang_block = llm_language_instruction(language_code)
     combined_instruction = "\n\n".join(p for p in (system_instruction.strip(), lang_block.strip()) if p)
     speech_entry: dict[str, Any] = {"voice": voice_name}
@@ -193,8 +201,36 @@ def parse_wire_event(
     if ev_type == "output.interrupted":
         return [LiveDuplexEvent("barge_in", {"source": "output.interrupted"})]
     if ev_type == "error":
-        return [LiveDuplexEvent("error", {"message": str(raw.get("message") or raw.get("error") or "Live error")})]
-    return []
+        err_obj = raw.get("error")
+        if isinstance(err_obj, Mapping):
+            msg = str(err_obj.get("message") or err_obj)
+        else:
+            msg = str(raw.get("message") or err_obj or "Live error")
+        return [LiveDuplexEvent("error", {"message": msg})]
+    is_turn_done = ev_type in (
+        "turn_complete",
+        "interaction.turn_complete",
+        "interaction.complete",
+        "output.turn_complete",
+    ) or bool(raw.get("turn_complete") or raw.get("turnComplete"))
+    usage_obj = raw.get("usage_metadata") or raw.get("usageMetadata") or raw.get("usage")
+    out_events: list[LiveDuplexEvent] = []
+    if isinstance(usage_obj, Mapping):
+        out_events.append(
+            LiveDuplexEvent(
+                "usage",
+                {
+                    "tokens_in": int(usage_obj.get("prompt_token_count") or usage_obj.get("promptTokenCount") or usage_obj.get("input_tokens") or 0),
+                    "tokens_out": int(usage_obj.get("candidates_token_count") or usage_obj.get("candidatesTokenCount") or usage_obj.get("output_tokens") or 0),
+                    "tokens_total": int(usage_obj.get("total_token_count") or usage_obj.get("totalTokenCount") or usage_obj.get("total_tokens") or 0),
+                    "cache_read_tokens": int(usage_obj.get("cached_content_token_count") or usage_obj.get("cachedContentTokenCount") or 0),
+                    "raw": dict(usage_obj),
+                },
+            )
+        )
+    if is_turn_done:
+        out_events.append(LiveDuplexEvent("turn_complete", {"event_type": ev_type or "turn_complete"}))
+    return out_events
 
 
 class GeminiLiveDuplexSession:
@@ -212,7 +248,12 @@ class GeminiLiveDuplexSession:
         allowed_live_providers: Sequence[str] | None = None,
         configured_live_provider: str | None = None,
         on_barge_in: Callable[[], Any] | None = None,
+        speak: bool = True,
+        capture_max_width: int = MAX_VIDEO_EDGE_PX,
+        zero_idle_frames: bool = True,
+        roi_crop_enabled: bool = False,
     ) -> None:
+        self.speak = bool(speak)
         spec = f"gemini:{model}"
         check_egress_allowed(
             "live_provider",
@@ -227,6 +268,9 @@ class GeminiLiveDuplexSession:
         self.tools = list(tools)
         self.voice_name = voice_name
         self.on_barge_in = on_barge_in
+        self.capture_max_width = max(320, int(capture_max_width or MAX_VIDEO_EDGE_PX))
+        self.zero_idle_frames = bool(zero_idle_frames)
+        self.roi_crop_enabled = bool(roi_crop_enabled)
 
         self._ws: Any = None
         self._interaction_id: str | None = None
@@ -235,6 +279,38 @@ class GeminiLiveDuplexSession:
         self._last_video_sent_t = 0.0
         self._keepalive_task: asyncio.Task[None] | None = None
         self._transcript_sources: dict[str, str] = {}
+        from distr.core.agent.services.live.basejump_reflex import RoiFrameCropper, ZeroIdleFrameScheduler
+
+        self._frame_scheduler = ZeroIdleFrameScheduler(
+            active_min_interval_s=MIN_VIDEO_INTERVAL_S,
+            idle_heartbeat_s=15.0,
+        )
+        self._roi_cropper = RoiFrameCropper()
+        self._burst_pending = False
+        self.video_frames_suppressed_idle = 0
+        self.video_frames_roi_cropped = 0
+
+    def update_runtime_config(
+        self,
+        *,
+        capture_max_width: int | None = None,
+        zero_idle_frames: bool | None = None,
+        roi_crop_enabled: bool | None = None,
+    ) -> None:
+        """Hot-apply video capture and cost-saving parameters without reconnecting."""
+        if capture_max_width is not None:
+            try:
+                cw = int(capture_max_width)
+                if cw >= 320:
+                    self.capture_max_width = cw
+            except (TypeError, ValueError):
+                pass
+        if zero_idle_frames is not None:
+            self.zero_idle_frames = bool(zero_idle_frames)
+        if roi_crop_enabled is not None:
+            self.roi_crop_enabled = bool(roi_crop_enabled)
+            if not self.roi_crop_enabled:
+                self._roi_cropper.reset()
 
     async def connect(self, *, ws_connect=None) -> None:
         if ws_connect is None:
@@ -260,6 +336,7 @@ class GeminiLiveDuplexSession:
                     system_instruction=self.system_instruction,
                     tools=self.tools,
                     voice_name=self.voice_name,
+                    speak=self.speak,
                 )
             )
         self._last_audio_sent_t = time.monotonic()
@@ -292,18 +369,66 @@ class GeminiLiveDuplexSession:
             }
         )
 
+    def trigger_video_burst(self) -> None:
+        """Request an immediate unthrottled video frame push (on speech onset or post-action settle)."""
+        self._burst_pending = True
+        self._frame_scheduler.trigger_burst()
+
     async def send_video_frame(
         self,
         img: Image.Image,
         *,
         secure_rects: Sequence[Sequence[int | float]] | None = None,
         force: bool = False,
+        roi_norm_bbox: tuple[float, float, float, float] | None = None,
     ) -> bool:
-        """Send a secure-field-masked JPEG frame at most once per second."""
+        """Send a secure-field-masked JPEG frame using 0-fps-at-idle diff gating + optional ROI crop."""
         now = time.monotonic()
-        if not force and (now - self._last_video_sent_t) < MIN_VIDEO_INTERVAL_S:
-            return False
-        jpeg = encode_masked_video_frame(img, secure_rects=secure_rects)
+        effective_force = bool(force or self._burst_pending)
+        if not effective_force:
+            if (now - self._last_video_sent_t) < MIN_VIDEO_INTERVAL_S:
+                return False
+            if self.zero_idle_frames:
+                should_send, _reason, _score = self._frame_scheduler.should_send(img, now_t=now)
+                if not should_send:
+                    self.video_frames_suppressed_idle += 1
+                    return False
+        else:
+            # Update scheduler baseline thumbnail on forced burst frames
+            self._frame_scheduler.trigger_burst()
+            self._frame_scheduler.should_send(img, now_t=now)
+            self._burst_pending = False
+
+        frame_img = img
+        frame_secure_rects = secure_rects
+        if self.roi_crop_enabled and roi_norm_bbox is not None and not force:
+            roi_res = self._roi_cropper.prepare(img, roi_norm_bbox=roi_norm_bbox, now_t=now)
+            if roi_res.cropped:
+                frame_img = roi_res.image
+                self.video_frames_roi_cropped += 1
+                # Re-map pixel secure rects into the cropped coordinate frame if any
+                if secure_rects:
+                    w, h = img.size
+                    ox = roi_res.norm_x * w
+                    oy = roi_res.norm_y * h
+                    cw, ch = frame_img.size
+                    remapped: list[tuple[float, float, float, float]] = []
+                    for r in secure_rects:
+                        if len(r) >= 4:
+                            rx0, ry0, rw, rh = float(r[0]), float(r[1]), float(r[2]), float(r[3])
+                            nx0 = max(0.0, rx0 - ox)
+                            ny0 = max(0.0, ry0 - oy)
+                            nx1 = min(float(cw), rx0 + rw - ox)
+                            ny1 = min(float(ch), ry0 + rh - oy)
+                            if nx1 > nx0 and ny1 > ny0:
+                                remapped.append((nx0, ny0, nx1 - nx0, ny1 - ny0))
+                    frame_secure_rects = remapped
+
+        jpeg = encode_masked_video_frame(
+            frame_img,
+            secure_rects=frame_secure_rects,
+            max_edge=self.capture_max_width,
+        )
         self._last_video_sent_t = now
         await self._send_json(
             {
@@ -315,6 +440,7 @@ class GeminiLiveDuplexSession:
         return True
 
     async def send_tool_result(self, call_id: str, name: str, result: Any, *, is_error: bool = False) -> None:
+        self.trigger_video_burst()
         await self._send_json(
             {
                 "event_type": "function_result",
@@ -322,6 +448,17 @@ class GeminiLiveDuplexSession:
                 "name": name,
                 "result": result,
                 "is_error": bool(is_error),
+            }
+        )
+
+    async def send_text_input(self, text: str) -> None:
+        """Send a compact structured text turn (used to resume after slow-tool socket suspension)."""
+        if not text or self._closed:
+            return
+        await self._send_json(
+            {
+                "event_type": "input.text",
+                "text": str(text),
             }
         )
 
@@ -338,11 +475,13 @@ class GeminiLiveDuplexSession:
             for ev in parse_wire_event(parsed, transcript_sources=self._transcript_sources):
                 if ev.kind == "created" and ev.data.get("interaction_id"):
                     self._interaction_id = str(ev.data["interaction_id"])
-                elif ev.kind == "barge_in" and callable(self.on_barge_in):
-                    try:
-                        self.on_barge_in()
-                    except Exception:
-                        logger.debug("on_barge_in callback failed", exc_info=True)
+                elif ev.kind == "barge_in":
+                    self.trigger_video_burst()
+                    if callable(self.on_barge_in):
+                        try:
+                            self.on_barge_in()
+                        except Exception:
+                            logger.debug("on_barge_in callback failed", exc_info=True)
                 yield ev
 
     async def close(self) -> None:

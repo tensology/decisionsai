@@ -269,6 +269,39 @@ def create_app() -> FastAPI:
     
     app.add_middleware(NoCacheMiddleware)
 
+    from starlette.middleware.gzip import GZipMiddleware
+
+    class SafeGZipMiddleware:
+        """GZip HTML, JS, CSS, and JSON while bypassing SSE and NDJSON streams."""
+
+        _BYPASS_SUFFIXES = ("/stream", "/events", "/events/stream")
+
+        def __init__(self, app, minimum_size: int = 500, compresslevel: int = 5):
+            self.app = app
+            self._gzip = GZipMiddleware(app, minimum_size=minimum_size, compresslevel=compresslevel)
+
+        async def __call__(self, scope, receive, send):
+            if scope.get("type") != "http":
+                await self.app(scope, receive, send)
+                return
+            path = scope.get("path") or ""
+            accept = ""
+            for name, value in scope.get("headers") or ():
+                if name == b"accept":
+                    accept = value.decode("latin-1", errors="ignore").lower()
+                    break
+            if (
+                "text/event-stream" in accept
+                or "application/x-ndjson" in accept
+                or path.endswith(self._BYPASS_SUFFIXES)
+                or "/stream/" in path
+            ):
+                await self.app(scope, receive, send)
+                return
+            await self._gzip(scope, receive, send)
+
+    app.add_middleware(SafeGZipMiddleware, minimum_size=500, compresslevel=5)
+
     @app.middleware("http")
     async def legacy_kanban_api_alias(request: Request, call_next):
         """Retired (apiaudit 22 Oct 2026): /api/kanban/* used to be silently rewritten
@@ -687,23 +720,30 @@ def create_app() -> FastAPI:
     except Exception as e:
         logger.error("Failed to load MCP hub/server-mode routes: %s", e, exc_info=True)
 
+    _sidecar_health_cache: dict = {"ts": 0.0, "payload": None, "ok": False}
+
     @app.get("/api/sidecar/health")
     async def api_sidecar_health():
-        """Whether the local sidecar responds on ``GET /health`` (TASK 14 / R23)."""
+        """Whether the local sidecar responds on ``GET /health`` (TASK 14 / R23), non-blocking + 1s TTL cache."""
         try:
+            now = time.monotonic()
+            if (now - float(_sidecar_health_cache["ts"])) < 1.0 and _sidecar_health_cache["payload"] is not None:
+                cached_ok = bool(_sidecar_health_cache["ok"])
+                return JSONResponse(_sidecar_health_cache["payload"], status_code=200 if cached_ok else 503)
+
             from distr.core.agent.tools.input.sidecar_http import sidecar_base_url, sidecar_health
 
             base = sidecar_base_url()
-            body = sidecar_health(timeout=2.0)
+            body = await asyncio.to_thread(sidecar_health, 1.0)
             if body is None:
-                return JSONResponse(
-                    {"ok": False, "base_url": base, "sidecar_ok": False},
-                    status_code=503,
-                )
+                payload = {"ok": False, "base_url": base, "sidecar_ok": False}
+                _sidecar_health_cache.update(ts=now, payload=payload, ok=False)
+                return JSONResponse(payload, status_code=503)
             out: dict = {"ok": True, "base_url": base, "sidecar_ok": True}
             for k, v in body.items():
                 if k != "ok":
                     out[k] = v
+            _sidecar_health_cache.update(ts=now, payload=out, ok=True)
             return JSONResponse(out)
         except Exception as e:
             logger.warning("api_sidecar_health failed: %s", e)
@@ -734,19 +774,23 @@ def create_app() -> FastAPI:
     async def skills_redirect():
         return RedirectResponse(url="/skills/", status_code=302)
 
-    # Projects API — list projects for push dropdown
+    # Projects API — list projects for push dropdown (non-blocking read-only mmap pool)
     @app.get("/api/projects")
     async def get_projects():
-        try:
-            from distr.core.db import get_session
+        def _query_projects():
+            from distr.core.db import get_readonly_session
             from distr.core.db.projects import Project
-            session = get_session()
-            projects = session.query(Project).filter(Project.deleted_at.is_(None)).all()
-            return [
-                {"name": p.name, "path": p.folder_location}
-                for p in projects
-                if (p.folder_location or "").strip()
-            ]
+
+            with get_readonly_session() as session:
+                projects = session.query(Project).filter(Project.deleted_at.is_(None)).all()
+                return [
+                    {"name": p.name, "path": p.folder_location}
+                    for p in projects
+                    if (p.folder_location or "").strip()
+                ]
+
+        try:
+            return await asyncio.to_thread(_query_projects)
         except Exception:
             return []
 

@@ -16,13 +16,25 @@
         }
     }
 
+    var _s2sCache = {};
+    var _S2S_CACHE_TTL_MS = 5000;
+
     async function fetchS2sLocks(model) {
         var q = encodeURIComponent(model || '');
-        var res = await fetch('/api/llms/s2s-locks?model=' + q);
-        if (!res.ok) {
-            return { s2s_active: false };
+        var now = Date.now();
+        var hit = _s2sCache[q];
+        if (hit && (now - hit.ts) < _S2S_CACHE_TTL_MS) {
+            return hit.promise;
         }
-        return res.json();
+        var p = fetch('/api/llms/s2s-locks?model=' + q)
+            .then(function (res) {
+                return res.ok ? res.json() : { s2s_active: false };
+            })
+            .catch(function () {
+                return { s2s_active: false };
+            });
+        _s2sCache[q] = { ts: now, promise: p };
+        return p;
     }
 
     /**

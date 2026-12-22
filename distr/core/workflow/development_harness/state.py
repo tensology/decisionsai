@@ -358,16 +358,49 @@ def _update_execution(chat_id: int, *, job_id: str | None = None, expected_scope
             logger.warning("Could not queue the Telegram proposal outcome for thread %s. It will retry.", chat_id,
                            exc_info=True)
     _dh()._notify()
-    if output_delta:
-        try:
-            from distr.gui.web.routes.chat import publish_chat_event_threadsafe
+    try:
+        from distr.gui.web.routes.chat import publish_chat_event_threadsafe
+
+        if output_delta:
             publish_chat_event_threadsafe({
                 "event": "stream_token",
                 "chat_id": int(chat_id),
                 "token": output_delta,
             })
-        except Exception:
-            logger.debug("Could not publish development stream token for chat %s", chat_id, exc_info=True)
+        delta_keys = ("status", "current_step", "activity", "summary", "changes", "last_changes", "model", "backend_id", "turn_id")
+        if any(key in changes for key in delta_keys):
+            delta_payload = {
+                "status": execution.get("status"),
+                "current_step": execution.get("current_step"),
+                "activity": execution.get("activity"),
+                "summary": execution.get("summary"),
+                "model": execution.get("model"),
+                "backend_id": execution.get("backend_id"),
+                "turn_id": execution.get("turn_id"),
+                "job_id": execution.get("job_id"),
+            }
+            if isinstance(execution.get("changes"), dict):
+                ch = execution["changes"]
+                delta_payload["changes"] = {
+                    "files": ch.get("files") or [],
+                    "additions": int(ch.get("additions") or 0),
+                    "deletions": int(ch.get("deletions") or 0),
+                    "reversible": bool(ch.get("reversible")),
+                    "undone": bool(ch.get("undone")),
+                }
+            publish_chat_event_threadsafe({
+                "event": "execution_delta",
+                "chat_id": int(chat_id),
+                "execution": delta_payload,
+            })
+            if "changes" in changes and isinstance(execution.get("changes"), dict):
+                publish_chat_event_threadsafe({
+                    "event": "changes_updated",
+                    "chat_id": int(chat_id),
+                    "changes": delta_payload["changes"],
+                })
+    except Exception:
+        logger.debug("Could not publish development delta event for chat %s", chat_id, exc_info=True)
     return execution
 
 

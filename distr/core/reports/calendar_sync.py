@@ -122,11 +122,27 @@ def _events(client, start, end):
     return rows
 
 
-def _projects(client):
+_PROJECTS_CACHE: dict[tuple[str, str], tuple[float, dict[int, dict]]] = {}
+_PROJECTS_CACHE_TTL_SECONDS = 300.0
+
+
+def _projects(client, *, use_cache: bool = True):
+    import time as _time
+    from distr.core.tensology_client import TensologyClient
+
+    cache_key = None
+    if use_cache and isinstance(client, TensologyClient):
+        cache_key = (client.base_url, client.api_key)
+        cached = _PROJECTS_CACHE.get(cache_key)
+        if cached is not None and (_time.monotonic() - cached[0]) < _PROJECTS_CACHE_TTL_SECONDS:
+            return dict(cached[1])
     projects = client.get("projects")
     if not isinstance(projects, list):
         raise TensologyApiError("Tensology returned an invalid project list.")
-    return {int(project["id"]): project for project in projects}
+    mapping = {int(project["id"]): project for project in projects}
+    if cache_key is not None:
+        _PROJECTS_CACHE[cache_key] = (_time.monotonic(), dict(mapping))
+    return mapping
 
 
 def _client():
@@ -159,8 +175,14 @@ def project_report(snapshot, period):
     client = _client()
     if client is None:
         return apply_review(snapshot, data=review, drafts=drafts)
-    projects = _projects(client)
-    events = _events(client, *period.bounds_utc())
+    from concurrent.futures import ThreadPoolExecutor
+
+    bounds = period.bounds_utc()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        projects_fut = pool.submit(_projects, client)
+        events_fut = pool.submit(_events, client, *bounds)
+        projects = projects_fut.result()
+        events = events_fut.result()
     project_map = dict(review.get("project_map", {}))
     local_names = {project["id"]: project["name"] for project in snapshot.get("projects", [])}
     for remote, project in projects.items():
@@ -197,7 +219,7 @@ def save_entry(*, entry_id, draft_id, version, original_start, original_end, tit
     if client is None:
         raise CalendarEditError("Connect Tensology in Settings to save this entry.", 409)
     with _WRITE_LOCK:
-        projects = _projects(client)
+        projects = _projects(client, use_cache=False)
         if project_id is not None and project_id not in projects:
             raise CalendarEditError("Choose an available Tensology project.", 409)
         body = {"title": title.strip(), "start_at": start_at.isoformat(), "end_at": end_at.isoformat(), "project_id": project_id}

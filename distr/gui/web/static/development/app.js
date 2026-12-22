@@ -1,8 +1,7 @@
 import { installTooltipPortal } from '../shared/tooltip_portal.js?v=20261123-sidebar-read';
-import { createReports } from './reports/index.js?v=20261207-week-merge';
-import { createThreadLiveUpdates } from './threads/live.js?v=20261213-orch1';
-import { createThreadSession } from './threads/session.js?v=20261115-workflow-display';
-import { createCatalogLoader } from './shell/catalog.js';
+import { createThreadLiveUpdates } from './threads/live.js?v=20261222-wave1';
+import { createThreadSession } from './threads/session.js?v=20261222-wave2';
+import { createCatalogLoader } from './shell/catalog.js?v=20261222-perf-p3';
 import { installNavigationGuard } from './shell/navigation-guard.js';
 import { developmentBoardPath, developmentRoute as parseDevelopmentRoute } from './shell/routing.js';
 import { escapeHtml, safeArtifactUri, apiErrorText, createApiClient, createToastController } from './shell/http.js';
@@ -26,7 +25,6 @@ import {
 } from './shell/board-storage.js';
 import { createThreadDialogsController } from './shell/thread-dialogs.js';
 import { catalogModels, providerLabel } from './shared/models.js';
-import { createPlanning } from './planning/index.js?v=20261216-cutroom1';
 import { seedPlanHistory } from './planning/back.js?v=20261102-verify';
 import { planCrumbs, renderPlanCrumbs, clearPlanCrumbs } from './planning/breadcrumb.js?v=20261111-nav-apply-chrome4';
 import { setOverflowLabel } from './shared/overflow-names.js?v=20261111-overflow-names3';
@@ -34,7 +32,7 @@ import { rememberBoardThread, boardLastThread, rememberBoardSection, boardLastSe
 
 import { createSidebar } from './sidebar/index.js?v=20261208-board-settings';
 
-import { createAutomations } from './automations/index.js?v=20261204-tablet-consistency';
+import { createAutomations } from './automations/index.js?v=20261222-p4';
 
 import { createIncoming } from './incoming/index.js?v=20261118-message-copy';
 import { fileDropZoneHtml, proposalThreadToast } from './shared/ticket-modal.js?v=20261111-thread-recovery';
@@ -43,18 +41,20 @@ import { createWorkflows } from './workflows/index.js?v=20261120-wfplan';
 
 import { createBoards } from './boards/index.js?v=20261214-cutroom2';
 
-import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261110-startup-only1';
+import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261222-wave2';
+import { createTerminalDrawer } from './terminals/terminal-drawer.js?v=20261222-wave2';
+import { createFilePeekDrawer } from './shell/file-peek.js?v=20261222-wave2';
 
-import { createThreadsTranscript } from './threads/transcript/index.js?v=20261207-ticket-go4';
-import { createDiffDrawer } from './threads/diff-drawer.js?v=20261204-diff-drawer';
-import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261213-orch1';
+import { createThreadsTranscript } from './threads/transcript/index.js?v=20261222-wave1';
+import { createDiffDrawer } from './threads/diff-drawer.js?v=20261222-wave1';
+import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261222-wave2';
 import { openSourceReply } from './threads/source-reply.js?v=20261112-recipient-select';
 
 import { createThreadsComposer } from './threads/composer/index.js?v=20261213-orch1';
 
 import { createThreadCliMode } from './threads/cli-mode.js?v=20261111-nav-apply-chrome12';
 
-import { createThreadsInspector } from './threads/inspector/index.js?v=20261110-queue1';
+import { createThreadsInspector } from './threads/inspector/index.js?v=20261222-wave1';
 
 // Composition root: shared catalog and thread context, feature interfaces, navigation.
 
@@ -714,7 +714,25 @@ function syncThreadTerminalButton() {
     threadTerminal.timer = null;
     if (!scopeKey) return;
     refreshThreadTerminalStatus();
-    threadTerminal.timer = setInterval(refreshThreadTerminalStatus, 5000);
+    if (!threadTerminal.sseBound) {
+        threadTerminal.sseBound = true;
+        window.addEventListener('decisionsai-event', (ev) => {
+            const t = ev && ev.detail && ev.detail.type;
+            if (
+                threadTerminal.scopeKey &&
+                document.visibilityState === 'visible' &&
+                (t === 'development.terminals.updated' || t === 'development.shell.updated' || t === 'sse.reconnected')
+            ) {
+                refreshThreadTerminalStatus();
+            }
+        });
+    }
+    threadTerminal.timer = setInterval(() => {
+        if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
+            return;
+        }
+        refreshThreadTerminalStatus();
+    }, 10000);
 }
 
 async function toggleThreadTerminal() {
@@ -1293,6 +1311,14 @@ function setWorkspaceMode(mode, options) {
     el('development-composer-layer').classList.toggle('hidden', alternateMode || cliOwnsChat);
     document.documentElement.classList.toggle('calendar-page', calendarMode);
     document.body.classList.toggle('calendar-page', calendarMode);
+    document.querySelectorAll('.nav-tab').forEach((tab) => {
+        const href = (tab.getAttribute('href') || '').replace(/^https?:\/\/[^/]+/, '').replace(/\/$/, '') || '/';
+        if (href === '/calendar' || href === '/development/calendar') {
+            tab.classList.toggle('active', calendarMode);
+        } else if (href === '/development') {
+            tab.classList.toggle('active', !calendarMode);
+        }
+    });
     el('scheduled-workspace').classList.toggle('hidden', !automationMode && !calendarMode);
     el('calendar-workspace')?.classList.toggle('hidden', !calendarMode);
     el('workflow-workspace').classList.toggle('hidden', !workflowMode);
@@ -1365,7 +1391,10 @@ function boardSupportsKanban(board) {
 }
 
 async function waitForRouteReady() {
-    while (state.routeLoading) await new Promise((resolve) => window.setTimeout(resolve, 20));
+    const deadline = Date.now() + 4000;
+    while (state.routeLoading && Date.now() < deadline) {
+        await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
 }
 
 function openBoardFromSidebar(boardKey) {
@@ -1409,14 +1438,9 @@ async function selectSidebarBoard(pending) {
         await openBoardPlan(boardKey);
         return;
     }
-    const selection = ++state.chatLoadToken;
     if (target.action === 'kanban') {
-        const detail = state.boardDetails[boardKey] || (await loadBoardTickets(boardKey));
-        if (selection !== state.chatLoadToken) return;
-        if (detail) {
-            await openBoardKanban(boardKey);
-            return;
-        }
+        await openBoardKanban(boardKey);
+        return;
     }
     startBoardDevelopment(boardKey, { skipTicketLoad: true });
 }
@@ -1442,9 +1466,9 @@ async function openBoardKanban(boardKey, options) {
     rememberBoardSection(window.localStorage, board.key, 'kanban');
     setWorkspaceMode('kanban', { focus: false, updateUrl: false });
     boards.renderKanbanWorkspace();
-    const detail = await loadBoardTickets(board.key);
     sidebar.closeBoardContextMenu();
     if (options?.updateUrl !== false) setDevelopmentLocation(developmentBoardPath(board.key, 'kanban'), options);
+    const detail = await loadBoardTickets(board.key);
     return detail;
 }
 
@@ -1561,7 +1585,11 @@ async function performShellRefresh(options) {
             automationData,
             skillsData,
             errors
-        } = await catalogLoader.load();
+        } = await catalogLoader.load({
+            background: Boolean(options?.background),
+            force: Boolean(options?.force),
+            workspaceMode: state.workspaceMode
+        });
         const workflowRows = Array.isArray(workflowSummaries) ? workflowSummaries : [];
         const detailedWorkflows = new Map(
             state.workflows.filter((workflow) => Array.isArray(workflow.steps)).map((workflow) => [Number(workflow.id), workflow])
@@ -2137,6 +2165,38 @@ const threadLive = createThreadLiveUpdates({
         if (Number(state.currentChat?.id) === Number(id)) {
             thread_sticky_info?.syncSubagent?.(kind, subagent);
         }
+    },
+    onExecutionDelta: (id, delta) => {
+        if (Number(state.currentChat?.id) !== Number(id) || !delta) return;
+        if (state.currentRun && typeof state.currentRun === 'object') {
+            Object.assign(state.currentRun, delta);
+        } else {
+            state.currentRun = { direct: true, ...delta };
+        }
+        if (state.currentChat && typeof state.currentChat === 'object') {
+            state.currentChat.development_execution = Object.assign(
+                {},
+                state.currentChat.development_execution || {},
+                delta
+            );
+        }
+        if (delta.changes) state.changeReview = null;
+        if (typeof syncHeader === 'function') syncHeader();
+        thread_sticky_info?.render?.();
+        if (!el('studio-shell')?.classList.contains('inspector-closed')) {
+            threads_inspector?.renderInspector?.();
+        }
+    },
+    onChangesUpdated: (id, changes) => {
+        if (Number(state.currentChat?.id) !== Number(id) || !changes) return;
+        if (state.currentRun && typeof state.currentRun === 'object') {
+            state.currentRun.changes = changes;
+        }
+        state.changeReview = null;
+        thread_sticky_info?.render?.();
+        if (diff_drawer?.isOpen?.()) {
+            diff_drawer.refresh?.();
+        }
     }
 });
 
@@ -2399,6 +2459,24 @@ async function init() {
     threads_composer.renderAttachments();
     threads_inspector.renderInspector();
     primeInitialWorkspace(developmentRoute());
+    // Local-first instant paint: hydrate sidebar & calendar from IndexedDB before first network round-trip.
+    try {
+        const cached = await catalogLoader.hydrateFromCache();
+        if (cached) {
+            state.projects = Array.isArray(cached.projects) ? cached.projects : cached.projects?.projects || [];
+            state.boards = normalizeBoards(Array.isArray(cached.boards) ? cached.boards : [], cached.externalBoards || {});
+            const cachedChats = (cached.chatsData?.chats || []).filter((chat) => chat.development);
+            state.chats = cachedChats.filter((chat) => !chat.archived);
+            state.archivedChats = cachedChats.filter((chat) => chat.archived);
+            state.workflows = Array.isArray(cached.workflows) ? cached.workflows : [];
+            state.automations = cached.automationData?.automations || [];
+            state.skills = Array.isArray(cached.skillsData?.skills) ? cached.skillsData.skills : [];
+            sidebar.renderSidebar();
+            if (['automations', 'automation_rules', 'calendar'].includes(state.workspaceMode)) automations.renderScheduledWorkspace();
+        }
+    } catch (_) {
+        /* Cache hydration is best-effort; live refreshShell follows immediately. */
+    }
     const chatData = await refreshShell({ preserveConversation: true });
     await restoreDevelopmentLocation({
         lastChatId: Number(chatData.last_chat_id || 0)
@@ -2447,11 +2525,35 @@ async function init() {
         })
         .catch(() => {});
     state.elapsedTimer = window.setInterval(updateElapsedTime, 1000);
+    let _shellPushDebounce = null;
+    window.addEventListener('decisionsai-event', (ev) => {
+        const t = ev && ev.detail && ev.detail.type;
+        if (
+            t === 'development.shell.updated' ||
+            t === 'orchestration.event' ||
+            t === 'workflow.step.started' ||
+            t === 'workflow.step.completed' ||
+            t === 'sse.reconnected'
+        ) {
+            if (document.visibilityState !== 'visible' || state.busy || state.workspaceMode === 'incoming') return;
+            if (_shellPushDebounce) clearTimeout(_shellPushDebounce);
+            _shellPushDebounce = setTimeout(() => {
+                _shellPushDebounce = null;
+                if (!state.busy && state.workspaceMode !== 'incoming') {
+                    refreshShell({ preserveConversation: true, background: true });
+                }
+            }, 250);
+        }
+    });
     state.polling = window.setInterval(() => {
+        // SSE push handles live updates; interval acts only as disconnected fallback.
+        if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
+            return;
+        }
         // req 2026-10-22: Incoming never polls; it is updated only by /api/ws pushes.
         if (document.visibilityState !== 'visible' || state.busy || state.workspaceMode === 'incoming') return;
         refreshShell({ preserveConversation: true, background: true });
-    }, 6000);
+    }, 12000);
 }
 
 function bindEvents() {
@@ -2684,6 +2786,7 @@ const sidebar = createSidebar({
         markLinkedTicketDone: (...args) => boards.markLinkedTicketDone(...args),
         prepareLinkedTicketDone: (...args) => boards.prepareLinkedTicketDone(...args),
         loadProjectTerminalSessions: (...args) => terminals.loadProjectTerminalSessions(...args),
+        syncTerminalStatuses: (...args) => terminals.syncTerminalStatuses(...args),
         openBoardFromSidebar: (...args) => openBoardFromSidebar(...args),
         openBoardKanban: (...args) => openBoardKanban(...args),
         openBoardPlan: (...args) => openBoardPlan(...args),
@@ -2957,7 +3060,9 @@ const terminals = createTerminals({
         setWorkspaceMode: (...args) => setWorkspaceMode(...args),
         syncHeader: (...args) => syncHeader(...args),
         terminalActionApi: (...args) => terminalActionApi(...args),
-        toast: (...args) => toast(...args)
+        toast: (...args) => toast(...args),
+        openFilePeek: (filePath, line) => file_peek.open(filePath, line),
+        onTerminalUrlsChanged: () => thread_sticky_info?.render?.()
     },
     el,
     token
@@ -3163,6 +3268,47 @@ const threads_composer = createThreadsComposer({
     token
 });
 
+const file_peek = createFilePeekDrawer({
+    context: {
+        get currentChat() {
+            return state.currentChat;
+        },
+        get selectedProjectId() {
+            return state.selectedProjectId;
+        },
+        get changeReview() {
+            return state.changeReview;
+        },
+    },
+    actions: {
+        api,
+        copyText,
+        escapeHtml,
+        openDiffDrawer: (path) => diff_drawer.open(path),
+    },
+});
+
+const terminal_drawer = createTerminalDrawer({
+    context: {
+        get currentChat() {
+            return state.currentChat;
+        },
+        get selectedProjectId() {
+            return state.selectedProjectId;
+        },
+    },
+    actions: {
+        api,
+        escapeHtml,
+        toast,
+        attachTerminalToContainer: (session, container) => terminals.attachTerminalToContainer(session, container),
+        parkTerminalViews: () => terminals.parkTerminalViews(),
+        loadProjectTerminalSessions: (pid) => terminals.loadProjectTerminalSessions(pid),
+        getTerminalSessions: (pid) => terminals.getTerminalSessions(pid),
+        openProjectTerminals: (pid) => terminals.openProjectTerminals(pid),
+    },
+});
+
 const diff_drawer = createDiffDrawer({
     context: {
         get currentChat() {
@@ -3179,6 +3325,18 @@ const diff_drawer = createDiffDrawer({
         api,
         copyText,
         escapeHtml,
+        toast,
+        onChangesMutated: () => {
+            thread_sticky_info?.render?.();
+            threads_inspector?.renderInspector?.();
+        },
+        applyReviewPrompt: (promptText) => {
+            const input = el('task-prompt');
+            if (!input) return;
+            input.value = input.value.trim() ? `${input.value.trim()}\n\n${promptText}` : promptText;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.focus();
+        },
     },
 });
 
@@ -3219,6 +3377,11 @@ const thread_sticky_info = createThreadStickyInfo({
         api,
         escapeHtml,
         openDiffDrawer: (path) => diff_drawer.open(path),
+        openTerminalDrawer: (processId) => terminal_drawer.open(processId),
+        getDetectedUrls: () => {
+            const pid = Number(state.currentChat?.project_id || state.selectedProjectId || 0);
+            return pid ? terminals.getDetectedUrls(pid) : [];
+        },
         openTerminals: () => setWorkspaceMode('terminals'),
         openArtifact: (index) => {
             state.activeArtifactIndex = index;
@@ -3334,6 +3497,7 @@ const threads_inspector = createThreadsInspector({
         toast: (...args) => toast(...args),
         toggleAutomation: (...args) => automations.toggleAutomation(...args),
         undoTurnChanges: (...args) => undoTurnChanges(...args),
+        openDiffDrawer: (path, triggerEl) => diff_drawer.open(path, triggerEl),
         workflowRunId: (...args) => workflowRunId(...args),
         workflowStepList: (...args) => workflows.workflowStepList(...args)
     },
@@ -3341,7 +3505,29 @@ const threads_inspector = createThreadsInspector({
     token
 });
 
-const reports = createReports({ api, root: el('reports-workspace'), escapeHtml, getPinnedProjectIds: () => sidebar.pinnedProjectIds() });
+let _reportsInstance = null;
+let _reportsPromise = null;
+async function ensureReports() {
+    if (_reportsInstance) return _reportsInstance;
+    if (!_reportsPromise) {
+        _reportsPromise = import('./reports/index.js?v=20261207-week-merge').then(({ createReports }) => {
+            _reportsInstance = createReports({
+                api,
+                root: el('reports-workspace'),
+                escapeHtml,
+                getPinnedProjectIds: () => sidebar.pinnedProjectIds()
+            });
+            return _reportsInstance;
+        });
+    }
+    return _reportsPromise;
+}
+const reports = {
+    enter: () => ensureReports().then((instance) => instance.enter()),
+    leave: () => {
+        if (_reportsInstance) _reportsInstance.leave();
+    }
+};
 
 let planTicketLookup = 0;
 async function openPlanTicket(boardKey, ticketId) {
@@ -3357,44 +3543,194 @@ async function openPlanTicket(boardKey, ticketId) {
     boards.openKanbanTicketDialog(ticket.key);
 }
 
-const planning = createPlanning({
-    api,
-    escapeHtml,
-    get skills() {
-        return state.skills;
+let _planningInstance = null;
+let _planningPromise = null;
+async function ensurePlanning() {
+    if (_planningInstance) return _planningInstance;
+    if (!_planningPromise) {
+        _planningPromise = import('./planning/index.js?v=20261216-cutroom1').then(({ createPlanning }) => {
+            _planningInstance = createPlanning({
+                api,
+                escapeHtml,
+                get skills() {
+                    return state.skills;
+                },
+                openBoardPlan,
+                onCutroomView: (open) => {
+                    const board = boardByKey(state.selectedBoardKey);
+                    if (!board || state.workspaceMode !== 'plan') return;
+                    const planPath = developmentBoardPath(board.key, 'plan');
+                    setDevelopmentLocation(open ? `${planPath}?cutroom=1` : planPath, { replace: true });
+                },
+                openPlanTicket,
+                openHome: () => setWorkspaceMode('plan'),
+                openBoardLink: (boardKey) => sidebar.openBoardLinkDialog(boardKey),
+                planControlsSlot: () => el('development-header-context'),
+                setPlanCrumbs: (...rest) => {
+                    if (state.workspaceMode !== 'plan') return;
+                    const board = boardByKey(state.selectedBoardKey);
+                    const project = board && projectById(board.project_id);
+                    const name = project?.name || board?.name || '';
+                    if (state.planSettingsMode) {
+                        renderPlanCrumbs(document, [String(name || 'Development'), 'Settings']);
+                        return;
+                    }
+                    renderPlanCrumbs(document, planCrumbs(name, ...rest));
+                },
+                onBoardTypeSaved: (boardKey, boardType) => {
+                    const board = boardByKey(boardKey);
+                    if (board) board.board_type = boardType;
+                    if (state.boardDetails?.[boardKey]) delete state.boardDetails[boardKey];
+                    syncBoardViewSwitch();
+                    syncThreadTerminalButton();
+                },
+                pathForBoard: (boardKey) => developmentBoardPath(boardKey, 'plan'),
+                toast
+            });
+            return _planningInstance;
+        });
+    }
+    return _planningPromise;
+}
+const planning = {
+    hasUnsavedChanges: () => (_planningInstance ? _planningInstance.hasUnsavedChanges() : false),
+    beforeLeave: () => (_planningInstance ? _planningInstance.beforeLeave() : Promise.resolve(true)),
+    leave: () => {
+        if (_planningInstance) _planningInstance.leave();
     },
-    openBoardPlan,
-    onCutroomView: (open) => {
-        const board = boardByKey(state.selectedBoardKey);
-        if (!board || state.workspaceMode !== 'plan') return;
-        const planPath = developmentBoardPath(board.key, 'plan');
-        setDevelopmentLocation(open ? `${planPath}?cutroom=1` : planPath, { replace: true });
+    syncCatalog: (boardsList, projectsList) => {
+        if (_planningInstance) _planningInstance.syncCatalog(boardsList, projectsList);
     },
-    openPlanTicket,
-    openHome: () => setWorkspaceMode('plan'),
-    openBoardLink: (boardKey) => sidebar.openBoardLinkDialog(boardKey),
-    planControlsSlot: () => el('development-header-context'),
-    setPlanCrumbs: (...rest) => {
-        if (state.workspaceMode !== 'plan') return;
-        const board = boardByKey(state.selectedBoardKey);
-        const project = board && projectById(board.project_id);
-        const name = project?.name || board?.name || '';
-        if (state.planSettingsMode) {
-            renderPlanCrumbs(document, [String(name || 'Development'), 'Settings']);
+    openHome: (boardsList, projectsList) => ensurePlanning().then((instance) => instance.openHome(boardsList, projectsList)),
+    openBoard: (board, projectsList, opts) => ensurePlanning().then((instance) => instance.openBoard(board, projectsList, opts)),
+    currentView: () => (_planningInstance && typeof _planningInstance.currentView === 'function' ? _planningInstance.currentView() : '')
+};
+
+// Hover prefetch: warm thread conversation payloads before click for 0ms thread switching.
+(() => {
+    const sidebarEl = el('studio-sidebar');
+    if (!sidebarEl) return;
+    let dwellTimer = null;
+    sidebarEl.addEventListener('pointerover', (event) => {
+        const button = event.target?.closest?.('[data-chat-id]');
+        if (!button) return;
+        const chatId = Number(button.dataset.chatId);
+        if (!chatId || chatId === Number(state.currentChat?.id)) return;
+        clearTimeout(dwellTimer);
+        dwellTimer = setTimeout(() => threadSession.prefetch(chatId), 80);
+    });
+    sidebarEl.addEventListener('pointerout', (event) => {
+        if (event.target?.closest?.('[data-chat-id]')) {
+            clearTimeout(dwellTimer);
+            dwellTimer = null;
+        }
+    });
+})();
+
+// Global Cmd+K / Ctrl+K Command Palette (lazy-loaded on first keypress).
+(() => {
+    let palettePromise = null;
+    function buildPaletteItems() {
+        const items = [
+            { group: 'View', title: 'Calendar', subtitle: 't today · j/k move · 1/2/3 view', run: () => setWorkspaceMode('calendar') },
+            { group: 'View', title: 'New Thread', subtitle: 'Start a development conversation', run: () => setWorkspaceMode('chat', { newThread: true }) },
+            { group: 'View', title: 'Automations', subtitle: 'Scheduled automations list', run: () => setWorkspaceMode('automations') },
+            { group: 'View', title: 'Reports', subtitle: 'Period report & time calendar', run: () => setWorkspaceMode('reports') },
+            { group: 'View', title: 'Workflows', subtitle: 'Reusable multi-step workflows', run: () => setWorkspaceMode('workflows') },
+            { group: 'View', title: 'Terminals', subtitle: 'Project terminals', run: () => setWorkspaceMode('terminals_home') },
+            { group: 'View', title: 'Incoming', subtitle: 'Incoming proposals & requests', run: () => setWorkspaceMode('incoming') },
+            { group: 'View', title: 'Plan', subtitle: 'Planning & Cutroom workspace', run: () => setWorkspaceMode('plan') }
+        ];
+        for (const board of state.boards || []) {
+            items.push({
+                group: 'Board',
+                title: board.name || board.key,
+                subtitle: board.provider || 'board',
+                run: () => openBoard(board.key)
+            });
+        }
+        for (const chat of state.chats || []) {
+            const status = chat.development_execution?.status || '';
+            items.push({
+                group: 'Thread',
+                title: chat.title || `Thread #${chat.id}`,
+                subtitle: status,
+                run: () => loadChat(chat.id)
+            });
+        }
+        for (const automation of state.automations || []) {
+            items.push({
+                group: 'Schedule',
+                title: automation.name || `Automation #${automation.id}`,
+                subtitle: automation.schedule_type || 'scheduled',
+                run: () => setWorkspaceMode('calendar')
+            });
+        }
+        return items;
+    }
+    document.addEventListener('keydown', (event) => {
+        if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === '`') {
+            event.preventDefault();
+            terminal_drawer.toggle();
             return;
         }
-        renderPlanCrumbs(document, planCrumbs(name, ...rest));
-    },
-    onBoardTypeSaved: (boardKey, boardType) => {
-        const board = boardByKey(boardKey);
-        if (board) board.board_type = boardType;
-        if (state.boardDetails?.[boardKey]) delete state.boardDetails[boardKey];
-        syncBoardViewSwitch();
-        syncThreadTerminalButton();
-    },
-    pathForBoard: (boardKey) => developmentBoardPath(boardKey, 'plan'),
-    toast
-});
+        const isCmdK = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
+        const isCmdP = (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'p';
+        if (isCmdK || isCmdP) {
+            event.preventDefault();
+            if (!palettePromise) {
+                const searchRemote = async (query, opts) => {
+                    const data = await api(`/workflows/studio/search?q=${encodeURIComponent(query)}&limit=12`, opts);
+                    return (data?.results || []).map((row) => {
+                        if (row.kind === 'thread') {
+                            return {
+                                key: `thread:${row.id}`,
+                                group: 'Match',
+                                title: row.title,
+                                subtitle: row.snippet || `Thread #${row.id}`,
+                                run: () => loadChat(row.id)
+                            };
+                        }
+                        if (row.kind === 'automation') {
+                            return {
+                                key: `automation:${row.id}`,
+                                group: 'Schedule',
+                                title: row.title,
+                                subtitle: row.snippet || 'automation',
+                                run: () => setWorkspaceMode('calendar')
+                            };
+                        }
+                        return {
+                            key: `ticket:${row.id}`,
+                            group: 'Ticket',
+                            title: row.title,
+                            subtitle: row.snippet || `Ticket #${row.id}`,
+                            run: () => {
+                                if (state.boards?.[0]?.key) openBoard(state.boards[0].key);
+                            }
+                        };
+                    });
+                };
+                const searchFiles = async (query, opts) => {
+                    const pid = Number(state.currentChat?.project_id || state.selectedProjectId || state.projects?.[0]?.id || 0);
+                    if (!pid) return [];
+                    const data = await api(`/projects/${pid}/files/search?q=${encodeURIComponent(query)}&limit=20`, opts);
+                    return (data?.files || []).map((item) => ({
+                        key: `file:${item.path}`,
+                        group: 'File',
+                        title: item.name,
+                        subtitle: item.dir || item.path,
+                        run: () => file_peek.open(item.path, 1)
+                    }));
+                };
+                palettePromise = import('./shell/command-palette.js?v=20261222-wave2').then(({ createCommandPalette }) =>
+                    createCommandPalette({ getItems: buildPaletteItems, searchRemote, searchFiles, escapeHtml })
+                );
+            }
+            palettePromise.then((palette) => palette.toggle({ mode: isCmdP ? 'files' : 'commands' }));
+        }
+    });
+})();
 
 installNavigationGuard(planning, el('plan-root'), document, window);
 sidebar.bindEvents();

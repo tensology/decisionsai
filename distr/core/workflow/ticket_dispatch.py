@@ -154,6 +154,20 @@ def build_ticket_run_item(
             "execution_route": execution_route,
             "phase": "planning",
         }
+        try:
+            from distr.core.incoming.speculative_shadow import get_shadow_result
+
+            shadow = get_shadow_result(
+                ticket_id=int(ticket.id),
+                external_id=str(ticket.external_id or "") or None,
+            )
+            if shadow:
+                metadata["shadow_pre_execution"] = shadow
+                summary = str(shadow.get("hydrated_context_summary") or "").strip()
+                if summary:
+                    context = f"{context}\n\n[Speculative Pre-Triage]\n{summary}"
+        except Exception:
+            logger.debug("Shadow pre-execution lookup failed ticket=%s", ticket.id, exc_info=True)
         if workflow_brief:
             metadata["ticket_workflow_brief"] = workflow_brief
         metadata = {key: value for key, value in metadata.items() if value not in (None, "")}

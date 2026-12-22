@@ -408,6 +408,40 @@ _DIFF_HUNK_RE = re.compile(
 )
 
 
+_EXT_LANGUAGE_MAP = {
+    ".py": "python",
+    ".pyi": "python",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".jsx": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".html": "html",
+    ".htm": "html",
+    ".jinja": "html",
+    ".xml": "html",
+    ".svg": "html",
+    ".css": "css",
+    ".scss": "css",
+    ".json": "json",
+    ".sh": "bash",
+    ".bash": "bash",
+    ".zsh": "bash",
+    ".rs": "rust",
+    ".sql": "sql",
+    ".md": "markdown",
+    ".yml": "yaml",
+    ".yaml": "yaml",
+    ".toml": "toml",
+}
+
+
+def _language_for_path(path: str) -> str:
+    ext = Path(str(path or "")).suffix.lower()
+    return _EXT_LANGUAGE_MAP.get(ext, "")
+
+
 def _structured_diff_files(diff: str, manifest_files: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Turn a unified diff into compact, line-addressable review data."""
     manifest = {str(item.get("path") or ""): item for item in manifest_files}
@@ -478,6 +512,7 @@ def _structured_diff_files(diff: str, manifest_files: list[dict[str, Any]]) -> l
             {
                 **item,
                 "path": path,
+                "language": _language_for_path(path),
                 "binary": binary,
                 "diff": "\n".join(section),
                 "hunks": hunks,
@@ -564,5 +599,74 @@ def undo_development_changes(chat_id: int) -> dict[str, Any]:
     changes["undone_at"] = utc_now_naive().isoformat()
     _dh()._update_execution(int(chat_id), job_id=str(execution.get("job_id") or "") or None, changes=changes)
     return {"ok": True, "changes": changes}
+
+
+def revert_development_hunk(chat_id: int, file_path: str, hunk_index: int | None = None) -> dict[str, Any]:
+    """Revert a single file or a single hunk from the current turn's change review."""
+    project, metadata, _, _ = _dh()._project_and_scope(int(chat_id))
+    root = _git_project_root(str(project.folder_location or ""))
+    if root is None:
+        raise ValueError("The project repository is not available.")
+    rel = str(file_path or "").strip().lstrip("./")
+    if not rel:
+        raise ValueError("A file path is required.")
+    target = (root / rel).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("The requested file is outside the project repository.") from exc
+
+    review = development_change_review(int(chat_id))
+    review_files = review.get("review_files") or []
+    entry = next((f for f in review_files if str(f.get("path") or "").lstrip("./") == rel), None)
+    if entry is None:
+        raise LookupError(f"No diff entry found for {rel}.")
+
+    if hunk_index is None:
+        if entry.get("status") == "??":
+            if target.is_file():
+                target.unlink()
+        else:
+            res = subprocess.run(
+                ["git", "-C", str(root), "restore", "--source=HEAD", "--staged", "--worktree", "--", rel],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if res.returncode:
+                raise ValueError(res.stderr.strip() or f"Could not revert {rel}.")
+    else:
+        hunks = entry.get("hunks") or []
+        if not (0 <= int(hunk_index) < len(hunks)):
+            raise ValueError(f"Hunk index {hunk_index} is out of range.")
+        hunk = hunks[int(hunk_index)]
+        patch_lines = [f"--- a/{rel}", f"+++ b/{rel}", str(hunk.get("header") or "")]
+        for line in hunk.get("lines") or []:
+            kind = str(line.get("kind") or "context")
+            content = str(line.get("content") or "")
+            if kind in ("addition", "add"):
+                patch_lines.append(f"+{content}")
+            elif kind in ("deletion", "del"):
+                patch_lines.append(f"-{content}")
+            elif kind == "meta":
+                patch_lines.append(content)
+            else:
+                patch_lines.append(f" {content}")
+        patch_text = "\n".join(patch_lines) + "\n"
+        res = subprocess.run(
+            ["git", "-C", str(root), "apply", "--reverse", "--whitespace=nowarn", "-"],
+            input=patch_text,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        if res.returncode:
+            raise ValueError(res.stderr.strip() or f"Could not revert hunk {int(hunk_index) + 1} in {rel}.")
+
+    refreshed = development_change_review(int(chat_id))
+    return {"ok": True, "reverted": {"path": rel, "hunk_index": hunk_index}, "review": refreshed}
+
 
 

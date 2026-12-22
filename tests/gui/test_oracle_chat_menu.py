@@ -129,7 +129,7 @@ def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> Non
         "Listening",
         "Hands-Free Mode: OFF",
         "Echo Cancellation (AEC)",
-        "Decisions Live",
+        "Basejump Live",
         "Stop Dictating",
         "Agents",
         "Development",
@@ -321,6 +321,53 @@ def test_about_menu_item_above_quit_with_separator() -> None:
     quit_sep_idx = source.index("self.menu.addAction(self.exit_action)")
     assert about_idx < about_sep_idx < quit_sep_idx
     assert source.index("self.menu.addSeparator()", about_sep_idx) < quit_sep_idx
+
+
+def test_dock_mode_invisible_tray_does_not_swallow_base_jump_live_notice(monkeypatch) -> None:
+    from PyQt6 import QtWidgets
+    import distr.core.tensology_notify as notify_mod
+    from distr.gui.oracle.menu import MenuTrayMixin
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    desktop_notes: list[tuple[str, str]] = []
+    opened_urls: list[str] = []
+    monkeypatch.setattr(notify_mod, "show_desktop_notification", lambda title, msg: desktop_notes.append((title, msg)))
+
+    class _InvisibleDockTray:
+        def __init__(self) -> None:
+            self.messages: list[str] = []
+
+        def isVisible(self) -> bool:
+            return False
+
+        def showMessage(self, *_args) -> None:
+            self.messages.append("called")
+
+    class _Host(MenuTrayMixin, QtWidgets.QWidget):
+        def _open_web_url(self, path: str) -> None:
+            opened_urls.append(path)
+
+    host = _Host()
+    host.tray_icon = _InvisibleDockTray()
+    try:
+        host._notify_live_desktop(
+            "Base Jump Live did not open Gemini Live Duplex 1 (Gemini) because TTS replies are disabled. "
+            "Enable 'Enable TTS response' in Settings > LLMs."
+        )
+        app.processEvents()
+        # Invisible Dock-mode QSystemTrayIcon must NOT swallow the warning
+        assert host.tray_icon.messages == []
+        assert len(desktop_notes) == 1
+        assert "Enable TTS response" in desktop_notes[0][1]
+        box = getattr(host, "_live_desktop_notice_box", None)
+        assert box is not None and box.isVisible()
+        settings_btn = next(b for b in box.buttons() if "Open LLM Settings" in b.text())
+        settings_btn.click()
+        app.processEvents()
+        assert opened_urls == ["/settings/#llms"]
+    finally:
+        host._close_live_desktop_notice()
+        host.close()
 
 
 def test_format_menu_title_short() -> None:

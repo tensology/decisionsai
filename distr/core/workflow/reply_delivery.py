@@ -726,6 +726,9 @@ def deliver_ticket_reply(
     subject: str = "",
     force: bool = False,
     approval_context: dict | None = None,
+    completion_proof: dict | None = None,
+    veto_seconds: float = 15,
+    start_veto_timer: bool = True,
 ) -> dict[str, Any]:
     """Send one reply for one ticket, at most once.
 
@@ -815,18 +818,46 @@ def deliver_ticket_reply(
         return routed
     promises = find_promise_claims(shaped)
 
+    from distr.core.workflow.completion_proof import evaluate_reply_policy
     from distr.core.workflow.phases import classify
 
     class_key = classify(ticket_text, has_repo_target=has_repo)
-    reason = _approval_reason(promises=promises, shaped=shaped, class_key=class_key)
-    if ask_first and adapter is not None:
-        # Quiet, Standard without a Telegram card, Standard with Telegram off: hold for approval.
-        reason = " and ".join(bit for bit in (ask_reason, reason) if bit)
+    policy = evaluate_reply_policy(
+        completion_proof=completion_proof,
+        class_key=class_key,
+        promises=promises,
+        shaped=shaped,
+        ask_first=bool(ask_first and adapter is not None),
+        ask_reason=ask_reason,
+        approval_char_threshold=APPROVAL_CHAR_THRESHOLD,
+        gated_classes=GATED_CLASSES,
+    )
+    policy_action = policy["action"]
+    reason = policy["reason"]
 
-    if reason and not force:
+    if policy_action == "veto_countdown" and not force and not approval_id and adapter is not None:
+        from distr.core.workflow.reply_veto import schedule_reply_veto
+
+        return schedule_reply_veto(
+            ticket_id=int(ticket_id),
+            channel=target.channel,
+            target=envelope["recipient"],
+            body=shaped,
+            reason=reason,
+            veto_seconds=veto_seconds,
+            completion_proof=completion_proof,
+            start_timer=start_veto_timer,
+            deliver_fn=lambda: _deliver_prepared(
+                int(ticket_id), shaped, envelope, adapter, workflow=approval_context,
+            ),
+        )
+
+    if policy_action == "gate" and reason and not force:
         gated = _gate_reply(int(ticket_id), target, shaped, approval_id, reason=reason, envelope=envelope,
                             approval_context=approval_context)
         if gated is not None:
+            if completion_proof is not None:
+                gated = {**gated, "policy_action": "gate", "completion_proof": completion_proof}
             return gated
 
     if adapter is None and force:

@@ -274,9 +274,21 @@ def register_routes(router, templates):
         def on_delta(delta: str):
             emit(("delta", delta))
 
+        def on_stage(stage: str, label: str):
+            emit(("stage", {"stage": stage, "label": label}))
+
+        def on_edit_preview(preview: dict):
+            emit(("edit_preview", preview))
+
         def run():
             try:
-                result = send_message(workspace_id, on_delta=on_delta, **data.model_dump())
+                result = send_message(
+                    workspace_id,
+                    on_delta=on_delta,
+                    on_stage=on_stage,
+                    on_edit_preview=on_edit_preview,
+                    **data.model_dump(),
+                )
                 emit(("done", result))
             except LookupError as exc:
                 emit(("error", 404, str(exc)))
@@ -301,6 +313,10 @@ def register_routes(router, templates):
                     kind = item[0]
                     if kind == "delta":
                         yield f"event: delta\ndata: {json_lib.dumps({'text': item[1]})}\n\n"
+                    elif kind == "stage":
+                        yield f"event: stage\ndata: {json_lib.dumps(item[1])}\n\n"
+                    elif kind == "edit_preview":
+                        yield f"event: edit_preview\ndata: {json_lib.dumps(item[1], default=str)}\n\n"
                     elif kind == "done":
                         yield f"event: done\ndata: {json_lib.dumps(item[1], default=str)}\n\n"
                         break

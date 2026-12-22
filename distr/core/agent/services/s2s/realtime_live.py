@@ -24,6 +24,7 @@ Wire protocol (OpenAI Realtime-compatible event schema):
 
 from __future__ import annotations
 
+from array import array
 import asyncio
 import base64
 import json
@@ -38,12 +39,40 @@ from PIL import Image
 from distr.core.i18n import llm_language_instruction
 from distr.core.safety.egress import check_egress_allowed
 from .gemini_live_duplex import (
+    IN_RATE_HZ,
     MIN_VIDEO_INTERVAL_S,
     OUT_RATE_HZ,
     STOP_WORDS,
     LiveDuplexEvent,
     encode_masked_video_frame,
 )
+
+
+def resample_pcm16_mono(pcm16: bytes, *, src_rate: int = IN_RATE_HZ, dst_rate: int = OUT_RATE_HZ) -> bytes:
+    """Linearly resample signed 16-bit little-endian mono PCM between sample rates."""
+    if not pcm16 or src_rate <= 0 or dst_rate <= 0 or src_rate == dst_rate:
+        return pcm16
+    even_len = len(pcm16) - (len(pcm16) % 2)
+    if even_len <= 0:
+        return b""
+    samples = array("h")
+    samples.frombytes(pcm16[:even_len])
+    n_in = len(samples)
+    if n_in == 0:
+        return b""
+    n_out = max(1, int(round(n_in * dst_rate / src_rate)))
+    if n_in == 1:
+        return array("h", [samples[0]] * n_out).tobytes()
+    out = array("h")
+    scale = (n_in - 1) / float(max(1, n_out - 1))
+    for i in range(n_out):
+        pos = i * scale
+        lo = int(pos)
+        hi = min(lo + 1, n_in - 1)
+        frac = pos - lo
+        val = int(round(samples[lo] * (1.0 - frac) + samples[hi] * frac))
+        out.append(max(-32768, min(32767, val)))
+    return out.tobytes()
 
 logger = logging.getLogger(__name__)
 
@@ -69,10 +98,17 @@ def build_realtime_session_update(
     lang_block = llm_language_instruction(language_code)
     combined = "\n\n".join(p for p in (system_instruction.strip(), lang_block.strip()) if p)
     session_cfg: dict[str, Any] = {
-        "modalities": ["audio", "text"] if speak else ["text"],
-        "voice": voice_name or "marin",
-        "input_audio_format": "pcm16",
-        "output_audio_format": "pcm16",
+        "type": "realtime",
+        "output_modalities": ["audio"] if speak else ["text"],
+        "audio": {
+            "input": {
+                "format": {"type": "audio/pcm", "rate": OUT_RATE_HZ},
+            },
+            "output": {
+                "format": {"type": "audio/pcm", "rate": OUT_RATE_HZ},
+                "voice": voice_name or "marin",
+            },
+        },
     }
     if combined:
         session_cfg["instructions"] = combined
@@ -106,6 +142,10 @@ def parse_realtime_wire_event(raw: Mapping[str, Any]) -> list[LiveDuplexEvent]:
             events.append(LiveDuplexEvent("stop_command", {"text": text}))
         return events
     if ev_type in (
+        "response.text.delta",
+        "response.output_text.delta",
+        "response.text.done",
+        "response.output_text.done",
         "response.audio_transcript.delta",
         "response.output_audio_transcript.delta",
         "response.audio_transcript.done",
@@ -115,7 +155,7 @@ def parse_realtime_wire_event(raw: Mapping[str, Any]) -> list[LiveDuplexEvent]:
         if raw.get("delta") is not None:
             text = str(raw.get("delta") or "")
         else:
-            text = str(raw.get("transcript") or "").strip()
+            text = str(raw.get("transcript") or raw.get("text") or "").strip()
         return [LiveDuplexEvent("transcript_model", {"text": text, "final": ev_type.endswith(".done")})]
     if ev_type == "response.function_call_arguments.done":
         raw_args = raw.get("arguments")
@@ -140,6 +180,28 @@ def parse_realtime_wire_event(raw: Mapping[str, Any]) -> list[LiveDuplexEvent]:
                 },
             )
         ]
+    if ev_type == "response.done":
+        resp_obj = raw.get("response") if isinstance(raw.get("response"), Mapping) else {}
+        usage_obj = resp_obj.get("usage") if isinstance(resp_obj.get("usage"), Mapping) else (
+            raw.get("usage") if isinstance(raw.get("usage"), Mapping) else None
+        )
+        events_done: list[LiveDuplexEvent] = [LiveDuplexEvent("turn_complete", {"response_id": resp_obj.get("id")})]
+        if isinstance(usage_obj, Mapping):
+            in_det = usage_obj.get("input_token_details") if isinstance(usage_obj.get("input_token_details"), Mapping) else {}
+            events_done.append(
+                LiveDuplexEvent(
+                    "usage",
+                    {
+                        "tokens_in": int(usage_obj.get("input_tokens") or usage_obj.get("prompt_tokens") or 0),
+                        "tokens_out": int(usage_obj.get("output_tokens") or usage_obj.get("completion_tokens") or 0),
+                        "tokens_total": int(usage_obj.get("total_tokens") or 0),
+                        "cache_read_tokens": int(in_det.get("cached_tokens") or 0),
+                        "cost_usd": float(usage_obj["cost"]) if isinstance(usage_obj.get("cost"), (int, float)) else None,
+                        "raw": dict(usage_obj),
+                    },
+                )
+            )
+        return events_done
     if ev_type == "error":
         err_obj = raw.get("error")
         if isinstance(err_obj, Mapping):
@@ -204,8 +266,6 @@ class OpenRouterRealtimeSession:
         if self.provider == "openrouter":
             headers["HTTP-Referer"] = "https://decisions.tensology.com"
             headers["X-Title"] = "DecisionsAI"
-        elif self.provider == "openai":
-            headers["OpenAI-Beta"] = "realtime=v1"
 
         ssl_ctx: Any = None
         if self.ws_url.startswith("wss://"):
@@ -218,13 +278,15 @@ class OpenRouterRealtimeSession:
 
         self._ws = await ws_connect(self.ws_url, additional_headers=headers, ssl=ssl_ctx)
         self._closed = False
+        m_low = self.model.lower()
+        wire_speak = self.speak or m_low.startswith("google/gemini-live") or m_low.startswith("gemini-live")
         await self._send_json(
             build_realtime_session_update(
                 system_instruction=self.system_instruction,
                 tools=self.tools,
                 voice_name=self.voice_name,
                 language_code=self.language_code,
-                speak=self.speak,
+                speak=wire_speak,
             )
         )
 
@@ -233,13 +295,16 @@ class OpenRouterRealtimeSession:
             return
         await self._ws.send(json.dumps(obj))
 
-    async def send_audio_pcm(self, pcm16: bytes) -> None:
+    async def send_audio_pcm(self, pcm16: bytes, *, sample_rate: int = IN_RATE_HZ) -> None:
         if not pcm16 or self._closed:
+            return
+        payload_pcm = resample_pcm16_mono(pcm16, src_rate=sample_rate, dst_rate=OUT_RATE_HZ)
+        if not payload_pcm:
             return
         await self._send_json(
             {
                 "type": "input_audio_buffer.append",
-                "audio": base64.b64encode(pcm16).decode("ascii"),
+                "audio": base64.b64encode(payload_pcm).decode("ascii"),
             }
         )
 
@@ -278,6 +343,29 @@ class OpenRouterRealtimeSession:
                     "type": "function_call_output",
                     "call_id": call_id,
                     "output": output_str,
+                },
+            }
+        )
+        await self._send_json({"type": "response.create"})
+
+    async def commit_input_audio(self) -> None:
+        """Flush buffered input audio immediately on push-to-talk release."""
+        if self._closed:
+            return
+        await self._send_json({"type": "input_audio_buffer.commit"})
+        await self._send_json({"type": "response.create"})
+
+    async def send_text_input(self, text: str) -> None:
+        """Send a compact structured text turn (used to resume after slow-tool socket suspension)."""
+        if not text or self._closed:
+            return
+        await self._send_json(
+            {
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": str(text)}],
                 },
             }
         )

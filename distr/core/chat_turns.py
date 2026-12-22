@@ -431,6 +431,8 @@ def ensure_turn_started(chat_id: int, turn_id: Optional[int] = None) -> Optional
 
 def _ack_text(tool_name: str) -> str:
     name = (tool_name or "").lower()
+    if any(word in name for word in ("screenshot", "vision")):
+        return "Checking your screen now."
     if any(word in name for word in ("search", "research", "browser", "web")):
         return "I’m checking that now."
     if any(word in name for word in ("workflow", "ticket", "project", "agent")):

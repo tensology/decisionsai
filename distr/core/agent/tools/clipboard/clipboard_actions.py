@@ -413,13 +413,24 @@ def _copy_selection_via_hotkey() -> str | None:
     if pyautogui is None:
         return None
     from distr.core.agent.tools.base import get_platform_modifier_key
+    from distr.core.agent.tools.input.ui_sync import (
+        get_pasteboard_change_count,
+        wait_for_pasteboard_change,
+    )
 
+    prev_count = get_pasteboard_change_count()
+    prev_text = get_clipboard_content() if prev_count is None else None
     cmd_key = get_platform_modifier_key()
     logger.info("Pressing %s+C to copy selection", cmd_key)
     pyautogui.keyDown(cmd_key)
     pyautogui.press("c")
     pyautogui.keyUp(cmd_key)
-    time.sleep(0.3)
+    wait_for_pasteboard_change(
+        prev_count,
+        prev_text=prev_text,
+        get_text_fn=get_clipboard_content,
+        timeout_s=0.30,
+    )
     return get_clipboard_content()
 
 
@@ -656,13 +667,25 @@ class ClipboardActionTool(BaseTool):
             # Use keyDown/keyUp separately for more reliable execution on macOS
             if pyautogui is None:
                 return "Error: pyautogui is not available, so I cannot copy the current selection. I can still get or set clipboard content directly."
+            from distr.core.agent.tools.input.ui_sync import (
+                get_pasteboard_change_count,
+                wait_for_pasteboard_change,
+            )
+
+            prev_count = get_pasteboard_change_count()
+            prev_text = get_clipboard_content() if prev_count is None else None
             cmd_key = get_platform_modifier_key()
             logger.info(f"Pressing {cmd_key}+C to copy selection")
             
             pyautogui.keyDown(cmd_key)
             pyautogui.press('c')
             pyautogui.keyUp(cmd_key)
-            time.sleep(0.3)  # Increased delay to 0.3s to ensure clipboard updates
+            wait_for_pasteboard_change(
+                prev_count,
+                prev_text=prev_text,
+                get_text_fn=get_clipboard_content,
+                timeout_s=0.30,
+            )
             
             # Step 2: Get clipboard content
             clipboard_text = get_clipboard_content()

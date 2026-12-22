@@ -984,12 +984,13 @@ class BaseSTTService(STTService):
 
         synthetic_frame = UserStartedSpeakingFrame()
         await self._on_speaking_started(synthetic_frame, direction)
-        await self._push_bargein_interruption()
+        if self._is_tts_playing():
+            await self._push_bargein_interruption()
 
-        if self._cancel_welcome_callback:
-            self._cancel_welcome_callback()
+            if self._cancel_welcome_callback:
+                self._cancel_welcome_callback()
 
-        await self.push_frame(synthetic_frame, direction)
+            await self.push_frame(synthetic_frame, direction)
 
     # ------------------------------------------------------------------
     # Continuous-speech re-interruption

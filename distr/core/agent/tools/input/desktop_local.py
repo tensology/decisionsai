@@ -56,7 +56,7 @@ def run_local_desktop_tool(tool: str, params: dict | None = None) -> dict[str, A
     if tool == "launch_app":
         return _launch_app(params)
     if tool == "capture_screen":
-        return _capture_screen()
+        return _capture_screen(params)
     if tool == "get_window_tree":
         return _get_window_tree(params)
     if tool == "find_element":
@@ -136,11 +136,28 @@ def _focus_window(params: dict[str, Any]) -> dict[str, Any]:
     pid = _as_int(params.get("pid"))
     if pid <= 0:
         raise RuntimeError("missing required parameter: pid")
-    from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
+    from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication, NSWorkspace
 
     app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
     if app is None:
         raise RuntimeError(f"no running application for pid={pid}")
+
+    # Fast path (Phase 3 / WS-5): direct AppKit activation + frontmost PID check (<10 ms)
+    activated = bool(app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
+    if activated:
+        try:
+            workspace = NSWorkspace.sharedWorkspace()
+            for _ in range(10):
+                front = workspace.frontmostApplication() if workspace is not None else None
+                front_pid = front.processIdentifier() if front is not None else None
+                if isinstance(front_pid, int) and front_pid == pid:
+                    return {"success": True, "pid": pid, "via": "appkit"}
+                if not isinstance(front_pid, int):
+                    break
+                time.sleep(0.006)
+        except Exception:
+            pass
+
     app_name = str(app.localizedName() or "").strip()
     if not app_name:
         return {"success": False, "pid": pid, "via": "decisions", "error": "application name unavailable"}
@@ -151,7 +168,7 @@ tell application "{escaped_name}" to activate
 tell application "System Events"
     repeat 50 times
         if (unix id of first application process whose frontmost is true) is targetPid then return "true"
-        delay 0.1
+        delay 0.02
     end repeat
 end tell
 return "false"
@@ -331,7 +348,72 @@ def _launch_app(params: dict[str, Any]) -> dict[str, Any]:
     raise RuntimeError(f"{app} started but could not be verified in NSWorkspace")
 
 
-def _capture_screen() -> dict[str, Any]:
+def _capture_screen_in_memory_pil():
+    """Capture main display directly in memory via CoreGraphics without spawning screencapture."""
+    import Quartz
+    from PIL import Image
+
+    cg_img = Quartz.CGDisplayCreateImage(Quartz.CGMainDisplayID())
+    if cg_img is None:
+        return None
+    width = int(Quartz.CGImageGetWidth(cg_img))
+    height = int(Quartz.CGImageGetHeight(cg_img))
+    if width <= 0 or height <= 0:
+        return None
+    bpr = int(Quartz.CGImageGetBytesPerRow(cg_img))
+    provider = Quartz.CGImageGetDataProvider(cg_img)
+    if provider is None:
+        return None
+    cf_data = Quartz.CGDataProviderCopyData(provider)
+    if cf_data is None:
+        return None
+    raw_bytes = bytes(cf_data)
+    if len(raw_bytes) < height * bpr:
+        return None
+    return Image.frombuffer("RGBA", (width, height), raw_bytes, "raw", "BGRA", bpr, 1).copy()
+
+
+def _encode_captured_pil(im, params: dict[str, Any]) -> dict[str, Any]:
+    from io import BytesIO
+    from distr.core.capture.secure_field_mask import extract_secure_field_rects, mask_secure_fields
+
+    rects = list(params.get("secure_rects") or [])
+    ax_elements = params.get("ax_elements")
+    if ax_elements:
+        rects.extend(extract_secure_field_rects(ax_elements))
+
+    target = mask_secure_fields(im, rects) if rects else im
+    fmt_req = str(params.get("format") or "png").strip().lower()
+    buf = BytesIO()
+    if fmt_req in {"jpg", "jpeg"}:
+        quality = max(1, min(int(params.get("quality") or 82), 100))
+        target.convert("RGB").save(buf, format="JPEG", quality=quality)
+        mime_type = "image/jpeg"
+    else:
+        target.save(buf, format="PNG", compress_level=1)
+        mime_type = "image/png"
+
+    return {
+        "type": "screenshot",
+        "mime_type": mime_type,
+        "data": base64.b64encode(buf.getvalue()).decode("ascii"),
+        "physical_width": int(im.width),
+        "physical_height": int(im.height),
+        "secure_masked_native": True,
+        "secure_fields_masked": len(rects),
+        "via": "decisions",
+    }
+
+
+def _capture_screen(params: dict[str, Any] | None = None) -> dict[str, Any]:
+    params = params or {}
+    try:
+        im = _capture_screen_in_memory_pil()
+        if im is not None:
+            return _encode_captured_pil(im, params)
+    except Exception as exc:
+        logger.debug("Quartz in-memory screen capture unavailable, falling back to screencapture: %s", exc)
+
     tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
     tmp.close()
     try:
@@ -343,12 +425,19 @@ def _capture_screen() -> dict[str, Any]:
         )
         if result.returncode != 0 or not os.path.isfile(tmp.name) or os.path.getsize(tmp.name) < 32:
             raise RuntimeError(result.stderr.strip() or "screencapture failed")
+        if params.get("secure_rects") or params.get("ax_elements") or params.get("format"):
+            from PIL import Image
+
+            with Image.open(tmp.name) as disk_im:
+                return _encode_captured_pil(disk_im, params)
         with open(tmp.name, "rb") as handle:
             data = handle.read()
         return {
             "type": "screenshot",
             "mime_type": "image/png",
             "data": base64.b64encode(data).decode(),
+            "secure_masked_native": True,
+            "secure_fields_masked": 0,
             "via": "decisions",
         }
     finally:
@@ -379,9 +468,103 @@ def _target_pid(params: dict[str, Any]) -> int:
     return int(front.processIdentifier())
 
 
+def _get_window_tree_pyobjc(pid: int, max_depth: int) -> dict[str, Any] | None:
+    """Fast in-process Accessibility tree traversal via batched HIServices calls (<15 ms)."""
+    import ApplicationServices as AS
+
+    app_el = AS.AXUIElementCreateApplication(pid)
+    err, windows = AS.AXUIElementCopyAttributeValue(app_el, "AXWindows", None)
+    if err != 0 or not windows:
+        return None
+
+    attrs = ["AXRole", "AXTitle", "AXDescription", "AXPosition", "AXSize", "AXEnabled", "AXChildren"]
+    elements: list[dict[str, Any]] = []
+    window_title = ""
+
+    def walk(el: Any, level: int) -> None:
+        if level > max_depth or len(elements) > 300 or el is None:
+            return
+        m_err, vals = AS.AXUIElementCopyMultipleAttributeValues(el, attrs, 0, None)
+        if m_err != 0 or not vals or len(vals) < 7:
+            return
+        role_val, title_val, desc_val, pos_val, size_val, enabled_val, children_val = (
+            vals[0],
+            vals[1],
+            vals[2],
+            vals[3],
+            vals[4],
+            vals[5],
+            vals[6],
+        )
+        role = str(role_val) if isinstance(role_val, str) else ""
+        name = ""
+        if isinstance(title_val, str) and title_val:
+            name = title_val
+        elif isinstance(desc_val, str) and desc_val:
+            name = desc_val
+
+        px, py, pw, ph = 0, 0, 0, 0
+        if pos_val is not None:
+            ok_p, cg_pt = AS.AXValueGetValue(pos_val, AS.kAXValueCGPointType, None)
+            if ok_p and cg_pt is not None:
+                px, py = int(cg_pt.x), int(cg_pt.y)
+        if size_val is not None:
+            ok_s, cg_sz = AS.AXValueGetValue(size_val, AS.kAXValueCGSizeType, None)
+            if ok_s and cg_sz is not None:
+                pw, ph = int(cg_sz.width), int(cg_sz.height)
+
+        if role and pw > 0 and ph > 0:
+            enabled = bool(enabled_val) if isinstance(enabled_val, (bool, int)) else True
+            elements.append(
+                {
+                    "id": len(elements),
+                    "name": name[:100],
+                    "control_type": role,
+                    "enabled": enabled,
+                    "rect": {"x": px, "y": py, "w": pw, "h": ph},
+                }
+            )
+
+        if isinstance(children_val, (list, tuple)) or hasattr(children_val, "__iter__"):
+            try:
+                for idx, child in enumerate(children_val):
+                    if idx >= 50:
+                        break
+                    walk(child, level + 1)
+            except TypeError:
+                pass
+
+    for w_idx, win in enumerate(windows):
+        if w_idx == 0:
+            t_err, w_title = AS.AXUIElementCopyAttributeValue(win, "AXTitle", None)
+            if t_err == 0 and isinstance(w_title, str):
+                window_title = w_title
+        walk(win, 0)
+
+    if not elements and not window_title:
+        return None
+    return {
+        "window_title": window_title,
+        "pid": pid,
+        "element_count": len(elements),
+        "elements": elements,
+        "via": "decisions",
+    }
+
+
 def _get_window_tree(params: dict[str, Any]) -> dict[str, Any]:
     pid = _target_pid(params)
     depth = max(1, min(_as_int(params.get("depth"), 3), 8))
+    if not params.get("_force_osascript"):
+        try:
+            fast_tree = _get_window_tree_pyobjc(pid, depth)
+            if fast_tree is not None:
+                with _element_cache_lock:
+                    _element_cache.clear()
+                    _element_cache.extend(fast_tree.get("elements") or [])
+                return fast_tree
+        except Exception as exc:
+            logger.debug("PyObjC AX tree walk unavailable, falling back to JXA osascript: %s", exc)
     script = f"""
 var se = Application('System Events');
 var maxDepth = {depth};

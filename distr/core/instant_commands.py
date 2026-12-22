@@ -24,7 +24,7 @@ import time
 import unicodedata
 from urllib.parse import parse_qsl, urlsplit
 
-REPEAT_WINDOW_S = 15.0
+REPEAT_WINDOW_S = 30.0
 NOTCH_PX = 120
 DEFAULT_NOTCHES = 3
 MAX_NOTCHES = 30
@@ -188,12 +188,12 @@ _TASKY = re.compile(
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
 _POLITE = re.compile(
-    r"^(?:please\s+|hey\s+(?:decisions|oracle|freefall)[,\s]+|(?:decisions|oracle|freefall)[,\s]+|can you\s+|could you\s+)+",
+    r"^(?:(?:yeah|yes|sure|right|great|cool|nice|okay|ok|alright|all\s+right|um+|uh+|so|now|well|hey)[.,!\s]+|please[.,!\s]+|hey\s+(?:decisions|oracle|freefall|base\s*jump)[.,!\s]+|(?:decisions|oracle|freefall|base\s*jump)[.,!\s]+|(?:can|could|would)\s+you\s+|just\s+)+",
     re.I,
 )
-_PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
+_PLEASE_SUFFIX = re.compile(r"\splease[.!?]*$", re.I)
 _SCROLL = re.compile(
-    r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
+    r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+((?:a\s+)?(?:little|tiny|wee)(?:\s+bit)?\s+more|a\s+bit\s+more|some\s+more|a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     re.I,
 )
 _NUM = {"a": 1, "one": 1, "1": 1, "two": 2, "three": 3, "four": 4, "five": 5}
@@ -224,13 +224,18 @@ _SHORTCUT_PHRASES = {
         r"|(?:recarga|recargar|actualiza|actualizar)(?:\s+(?:la|esta)\s+p[aá]gina)?"
     ),
     "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+pesta[nñ]a",
+    "close_tab": r"close\s+(?:this\s+|the\s+)?tab",
+    "scroll_top": r"(?:scroll|go)\s+to\s+(?:the\s+)?top(?:\s+of\s+(?:the\s+|this\s+)?page)?|top\s+of\s+(?:the\s+|this\s+)?page",
+    "scroll_bottom": r"(?:scroll|go)\s+to\s+(?:the\s+)?bottom(?:\s+of\s+(?:the\s+|this\s+)?page)?|bottom\s+of\s+(?:the\s+|this\s+)?page",
     "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
+    "next_item": r"(?:go\s+)?(?:to\s+)?(?:the\s+)?next\s+(?:image|photo|picture|pic|slide|one)(?:\s+again)?|go\s+next(?:\s+again)?",
+    "prev_item": r"(?:go\s+)?(?:to\s+)?(?:the\s+)?(?:previous|prev)\s+(?:image|photo|picture|pic|slide|one)(?:\s+again)?|go\s+(?:previous|prev)(?:\s+again)?",
 }
 _SHORTCUT = re.compile(
     "^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$",
     re.I,
 )
-BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab"})
+BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab", "close_tab"})
 _BROWSER_NAMES = frozenset(
     {
         "chrome",
@@ -263,8 +268,8 @@ _BROWSER_FAMILY = re.compile(
     r"^(?:google\s+chrome|chromium|microsoft\s+edge|mozilla\s+firefox|firefox|safari|brave(?:\s+browser)?|opera)(?:\s.*)?$"
 )
 _REPEAT = re.compile(
-    r"^(?:(again|once\s+more|one\s+more\s+time|keep\s+going|keep\s+scrolling|scroll\s+more|more)"
-    r"|((?:a\s+)?(?:little|tiny|bit|wee)(?:\s+bit)?\s+more))$",
+    r"^(?:(again|do\s+(?:it|that)\s+again|scroll\s+again|once\s+more|one\s+more\s+time|keep\s+going|keep\s+scrolling|scroll\s+(?:some\s+)?more|more)"
+    r"|((?:scroll\s+)?(?:a\s+)?(?:little|tiny|bit|wee)(?:\s+bit)?\s+more))$",
     re.I,
 )
 
@@ -283,7 +288,15 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
         return ("cmd", "[") if mac else ("alt", "left")
     if name == "forward":
         return ("cmd", "]") if mac else ("alt", "right")
-    key = {"find": "f", "reload": "r", "new_tab": "t", "undo": "z"}[name]
+    if name == "scroll_top":
+        return ("cmd", "up") if mac else ("control", "home")
+    if name == "scroll_bottom":
+        return ("cmd", "down") if mac else ("control", "end")
+    if name == "next_item":
+        return ("right",)
+    if name == "prev_item":
+        return ("left",)
+    key = {"find": "f", "reload": "r", "new_tab": "t", "close_tab": "w", "undo": "z"}[name]
     return ("cmd" if mac else "control", key)
 
 
@@ -358,7 +371,7 @@ def match_instant(
             if link:
                 return Intent("open", text=link)
 
-    s = request.replace("\u2019", "'").rstrip(" .!").strip()
+    s = request.replace("\u2019", "'").rstrip(" .!?").strip()
     if not s:
         return None
     low = s.lower()

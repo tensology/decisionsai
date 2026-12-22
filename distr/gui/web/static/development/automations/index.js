@@ -24,7 +24,11 @@ export function createAutomations({ context, actions, el }) {
         view: 'list',
         statusFilter: readSession(STATUS_KEY, 'all'),
         calendarMode: 'week',
-        calendarAnchor: new Date()
+        calendarAnchor: new Date(),
+        showTimeBlocks: readSession('decisions-cal-show-time-blocks', '1') !== '0',
+        timeBlocksRange: '',
+        timeBlocks: [],
+        timeBlockMap: {}
     };
 
     const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -402,8 +406,23 @@ export function createAutomations({ context, actions, el }) {
                     return `<button type="button" class="cal-event-group" style="${style}" data-cal-cluster="${groupKey}" aria-label="${group.events.length} automations, ${range}, ${key}"><time>${esc(range)}</time><strong>${group.events.length} automations</strong></button>`;
                 })
                 .join('');
+            const dayTimeBlocks = state.showTimeBlocks
+                ? (state.timeBlocks || [])
+                      .filter((tb) => String(tb.started_at || '').slice(0, 10) === key)
+                      .map((tb) => {
+                          state.timeBlockMap[String(tb.id)] = tb;
+                          const startTime = String(tb.started_at || '').slice(11, 16) || '00:00';
+                          const mins = timeToMinutes(startTime);
+                          const durMin = Math.max(15, Math.round((Number(tb.seconds || 0) || 900) / 60));
+                          const top = topForMinutes(mins, HOUR_PX);
+                          const height = Math.max(22, Math.round((durMin / 60) * HOUR_PX));
+                          const label = tb.project_name ? `${tb.project_name}: ${tb.title}` : tb.title;
+                          return `<button type="button" class="cal-time-block" style="top:${top}px;height:${height}px" data-cal-time-block="${esc(tb.id)}" title="${esc(label)}"><time>${esc(startTime)}</time><span>${esc(label)}</span></button>`;
+                      })
+                      .join('')
+                : '';
             const now = key === todayKey ? `<div class="cal-now-line" data-cal-now style="top:${topForMinutes(new Date().getHours() * 60 + new Date().getMinutes(), HOUR_PX)}px"><span></span></div>` : '';
-            columns += `<div class="cal-tg-col${key === todayKey ? ' today' : ''}" data-cal-day="${key}" data-cal-drop="time">${blocks}${now}</div>`;
+            columns += `<div class="cal-tg-col${key === todayKey ? ' today' : ''}" data-cal-day="${key}" data-cal-drop="time">${dayTimeBlocks}${blocks}${now}</div>`;
         });
         const labels = Array.from({ length: 24 }, (_, h) => `<span class="cal-tg-time" style="top:${h * HOUR_PX}px">${h === 0 ? '' : `${String(h).padStart(2, '0')}:00`}</span>`).join('');
         const lines = Array.from({ length: 48 }, (_, i) => `<div class="cal-tg-line${i % 2 ? ' half' : ''}" style="top:${(i * HOUR_PX) / 2}px"></div>`).join('');
@@ -669,14 +688,113 @@ export function createAutomations({ context, actions, el }) {
         return classes.join(' ');
     }
 
-    function renderCalendar() {
+    function calendarRenderSignature(anchor, visible) {
+        const today = dateKey(new Date());
+        const items = visible.map((a) => [
+            a.id,
+            a.name || '',
+            a.status || '',
+            a.schedule_type || '',
+            a.schedule_time || '',
+            a.schedule_day || '',
+            a.schedule_days ? a.schedule_days.join(',') : '',
+            a.schedule_cron || '',
+            a.next_run_at || '',
+            a.paused ? 1 : 0,
+            a.updated_at || ''
+        ].join('|')).join(';');
+        const ignored = [...(state.ignoredCalendarKeys || [])].sort().join(',');
+        const tbSig = state.showTimeBlocks ? `${state.timeBlocksRange}:${(state.timeBlocks || []).length}` : 'off';
+        return `${state.calendarMode}|${dateKey(anchor)}|${today}|${state.selectedId || ''}|${state.filter || ''}|${ignored}|${tbSig}|${items}`;
+    }
+
+    function formatDurationShort(seconds) {
+        const mins = Math.max(1, Math.round(Number(seconds || 0) / 60));
+        if (mins < 60) return `${mins}m`;
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        return m ? `${h}h ${m}m` : `${h}h`;
+    }
+
+    function closeTimeBlockPeek() {
+        const drawer = el('calendar-peek-drawer');
+        if (!drawer) return;
+        drawer.classList.add('hidden');
+        drawer.innerHTML = '';
+    }
+
+    function openTimeBlockPeek(blockId) {
+        const block = state.timeBlockMap[String(blockId)];
+        const drawer = el('calendar-peek-drawer');
+        if (!block || !drawer) return;
+        const start = String(block.started_at || '').slice(0, 16).replace('T', ' ');
+        const end = String(block.ended_at || '').slice(11, 16);
+        const range = end ? `${start} - ${end}` : start;
+        drawer.innerHTML = `
+            <header class="cal-peek-head">
+                <span class="cal-peek-badge">Time Log</span>
+                <button type="button" class="cal-peek-close" aria-label="Close details">×</button>
+            </header>
+            <h3 class="cal-peek-title">${esc(block.title || 'Time entry')}</h3>
+            <dl class="cal-peek-facts">
+                ${block.project_name ? `<div><dt>Project</dt><dd>${esc(block.project_name)}</dd></div>` : ''}
+                <div><dt>When</dt><dd>${esc(range)}</dd></div>
+                <div><dt>Duration</dt><dd>${esc(formatDurationShort(block.seconds))}</dd></div>
+                <div><dt>Source</dt><dd>${esc(block.source || 'tracked')}</dd></div>
+            </dl>
+            <div class="cal-peek-actions">
+                ${block.chat_id ? `<button type="button" class="primary-button" data-peek-open-thread="${Number(block.chat_id)}">Open Thread</button>` : ''}
+                <button type="button" class="secondary-button cal-peek-close">Close</button>
+            </div>
+        `;
+        drawer.classList.remove('hidden');
+        drawer.querySelectorAll('.cal-peek-close').forEach((btn) => btn.addEventListener('click', closeTimeBlockPeek));
+        const openBtn = drawer.querySelector('[data-peek-open-thread]');
+        if (openBtn) {
+            openBtn.addEventListener('click', () => {
+                const cid = Number(openBtn.dataset.peekOpenThread);
+                closeTimeBlockPeek();
+                if (cid && actions.loadChat) actions.loadChat(cid);
+            });
+        }
+    }
+
+    function ensureTimeBlocksForRange(anchor) {
+        if (!state.showTimeBlocks || state.calendarMode === 'month') return;
+        const start = state.calendarMode === 'day' ? anchor : startOfWeek(anchor);
+        const end = state.calendarMode === 'day' ? anchor : addDays(start, 6);
+        const startKey = dateKey(start);
+        const endKey = dateKey(end);
+        const rangeKey = `${startKey}:${endKey}`;
+        if (state.timeBlocksRange === rangeKey) return;
+        state.timeBlocksRange = rangeKey;
+        actions.api(`/workflows/studio/calendar/time-blocks?start=${encodeURIComponent(startKey)}&end=${encodeURIComponent(endKey)}`)
+            .then((data) => {
+                if (state.timeBlocksRange !== rangeKey) return;
+                state.timeBlocks = Array.isArray(data?.blocks) ? data.blocks : [];
+                renderCalendar(true);
+            })
+            .catch(() => {
+                /* Time blocks layer is optional; automations calendar stays unaffected. */
+            });
+    }
+
+    function renderCalendar(force = false) {
         // calendar: the 6s background refresh must not rebuild the grid under an active drag.
         if (state.dragging) { state.renderPending = true; return; }
         const calendar = el('scheduled-calendar');
         const title = el('scheduled-calendar-title');
         if (!calendar || !title) return;
-        closeDayPopover();
         const anchor = startOfDay(state.calendarAnchor || new Date());
+        ensureTimeBlocksForRange(anchor);
+        const visible = visibleAutomations();
+        const sig = calendarRenderSignature(anchor, visible);
+        if (!force && state.lastCalendarSignature === sig && calendar.firstElementChild && !calendar.querySelector('.scheduled-calendar-loading')) {
+            if (state.calendarMode !== 'month') updateNowLine();
+            return;
+        }
+        state.lastCalendarSignature = sig;
+        closeDayPopover();
         let html = '';
         state.calendarDays = {};
         state.calendarClusters = {};
@@ -707,6 +825,10 @@ export function createAutomations({ context, actions, el }) {
         calendar.querySelectorAll('[data-cal-cluster]').forEach((button) => button.addEventListener('click', () => {
             const group = state.calendarClusters[button.dataset.calCluster] || [];
             openDayPopover(button.closest('[data-cal-day]').dataset.calDay, button, group);
+        }));
+        calendar.querySelectorAll('[data-cal-time-block]').forEach((button) => button.addEventListener('click', (event) => {
+            event.stopPropagation();
+            openTimeBlockPeek(button.dataset.calTimeBlock);
         }));
         calendar.classList.toggle('cal-has-timegrid', state.calendarMode !== 'month');
         const scroller = calendar.querySelector('[data-cal-scroll]');
@@ -2060,6 +2182,45 @@ export function createAutomations({ context, actions, el }) {
         el('scheduled-calendar-today')?.addEventListener('click', () => {
             state.calendarAnchor = new Date();
             renderCalendar();
+        });
+        const timeLayerBtn = el('calendar-time-layer-toggle');
+        if (timeLayerBtn) {
+            const syncTimeBtn = () => {
+                timeLayerBtn.classList.toggle('active', state.showTimeBlocks);
+                timeLayerBtn.setAttribute('aria-pressed', String(state.showTimeBlocks));
+            };
+            syncTimeBtn();
+            timeLayerBtn.addEventListener('click', () => {
+                state.showTimeBlocks = !state.showTimeBlocks;
+                try { window.sessionStorage?.setItem('decisions-cal-show-time-blocks', state.showTimeBlocks ? '1' : '0'); } catch (_) {}
+                if (!state.showTimeBlocks) closeTimeBlockPeek();
+                syncTimeBtn();
+                state.timeBlocksRange = '';
+                renderCalendar(true);
+            });
+        }
+        document.addEventListener('keydown', (event) => {
+            if (!isCalendarMode() && state.view !== 'calendar') return;
+            if (event.metaKey || event.ctrlKey || event.altKey) return;
+            const target = event.target;
+            if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+            if (document.querySelector('dialog[open]')) return;
+            const key = event.key;
+            if (key === 't' || key === 'T') {
+                event.preventDefault();
+                state.calendarAnchor = new Date();
+                renderCalendar();
+            } else if (key === 'j' || key === 'ArrowLeft') {
+                event.preventDefault();
+                moveCalendar(-1);
+            } else if (key === 'k' || key === 'ArrowRight') {
+                event.preventDefault();
+                moveCalendar(1);
+            } else if (key === '1' || key === '2' || key === '3') {
+                event.preventDefault();
+                state.calendarMode = key === '1' ? 'day' : key === '2' ? 'week' : 'month';
+                renderCalendar();
+            }
         });
         document.querySelectorAll('[data-scheduled-calendar-mode]').forEach((button) =>
             button.addEventListener('click', () => {

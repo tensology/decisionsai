@@ -95,10 +95,13 @@ DENY_TEXT_RE = re.compile(
 )
 
 _CARET_ESCAPE_RE = re.compile(r"\^(?=[^\r\n])")
+_CONTINUATION_JOIN_RE = re.compile(r"(?:\\|\^)\r?\n")
+_CMD_VAR_SLICE_RE = re.compile(r"%[A-Za-z_][A-Za-z0-9_]*:~[0-9,\-]+%")
 _ANSI_C_QUOTE_RE = re.compile(r"\$'((?:[^'\\]|\\.)*)'")
 
 WINDOWS_DENY_TEXT_RE = re.compile(
     r"(?:\bformat(?:\.com|\.exe)?\s+[a-z]:|\bvssadmin(?:\.exe)?\s+delete\b|\breg(?:\.exe)?\s+(?:delete|import|restore)\b|"
+    r"%comspec%|"
     r"\b(?:powershell|pwsh)(?:\.exe)?\s+(?:-\w+\s+)*[-/–—―]e(?:c|n(?:c(?:o(?:d(?:ed?\w*)?)?)?)?)?(?=[\s'\",:])|"
     r"\b(?:invoke-expression|iex)\s*\(|\b(?:invoke-expression|iex)(?=\s)|\[scriptblock\]::create\s*\(|"
     r"\b(?:set|add)-mppreference\b[^;&|\r\n]*?\s[-–—―](?:exclusion\w*|d(?!e[bf])\w*(?!(?::|\s+)['\"]?(?:\$false|false|0)['\"]?(?=[\s;&|)]|$)))|"
@@ -199,12 +202,13 @@ def contains_hard_deny_text(text: str, *, platform: str | None = None) -> str | 
         return None
     cleaned = strip_unicode_format_chars(text)
     decoded = _decode_ansi_c_quotes(cleaned)
-    joined = re.sub(r"\\[\r\n]+", "", decoded)
+    joined = _CONTINUATION_JOIN_RE.sub("", decoded)
     caret_free = _CARET_ESCAPE_RE.sub("", joined) if "^" in joined else joined
+    is_win = resolve_platform(platform) == "windows"
     for variant in dict.fromkeys((cleaned, decoded, joined, caret_free)):
         if DENY_TEXT_RE.search(variant):
             return "hard_deny_dangerous_command_text"
-        if resolve_platform(platform) == "windows" and WINDOWS_DENY_TEXT_RE.search(variant):
+        if is_win and (WINDOWS_DENY_TEXT_RE.search(variant) or _CMD_VAR_SLICE_RE.search(variant)):
             return "hard_deny_windows_destructive_command"
     return None
 

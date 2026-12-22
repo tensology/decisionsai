@@ -19,6 +19,7 @@
 <script src="/settings/static/js/thirdparty.js?v={{ static_v }}"></script>
 <script src="/static/shared/js/workflow_exec_routing.js?v={{ static_v }}"></script>
 <script src="/settings/static/js/llms.js?v={{ static_v }}"></script>
+<script src="/settings/static/js/basejump.js?v={{ static_v }}"></script>
 <script src="/settings/static/js/mcp.js?v={{ static_v }}"></script>
 <script src="/settings/static/js/mcp_extras.js?v={{ static_v }}"></script>
 <script src="/settings/static/js/dev_tools_settings.js?v={{ static_v }}"></script>
@@ -49,6 +50,9 @@
                 </a>
                 <a href="#llms" class="tab-button w-full text-left px-4 py-3 rounded-lg transition-colors block" data-tab="llms">
                     <span class="font-medium" data-i18n="settings.tab.llms">LLMs</span>
+                </a>
+                <a href="#basejump" class="tab-button w-full text-left px-4 py-3 rounded-lg transition-colors block" data-tab="basejump">
+                    <span class="font-medium">Basejump Live</span>
                 </a>
                 <a href="#initiative" class="tab-button w-full text-left px-4 py-3 rounded-lg transition-colors flex items-center justify-between gap-2" data-tab="initiative">
                     <span class="font-medium" data-i18n="settings.tab.initiative">Initiative</span>
@@ -111,6 +115,9 @@
                 </div>
                 <div id="tab-llms" class="tab-content">
                     {% include "settings/sections/llms.html" %}
+                </div>
+                <div id="tab-basejump" class="tab-content">
+                    {% include "settings/sections/basejump.html" %}
                 </div>
                 <div id="tab-initiative" class="tab-content">
                     {% include "settings/sections/initiative.html" %}

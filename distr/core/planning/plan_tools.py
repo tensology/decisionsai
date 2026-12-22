@@ -225,6 +225,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                          "access, links, screenshot). Does not create the ticket; pass the draft to plan_build_tickets to create it.",
                          "parameters": {"type": "object", "properties": {"route": {"type": "string"}, "reason": _REASON},
                                         "required": ["route", "reason"]}},
+    "cutroom_cinetic": {
+        "description": "Read Cinetic Studio cadence, audio peaks and tracked motion for a registered Blender preview and optional baseline. No edits or uploads.",
+        "parameters": {"type": "object", "properties": {
+            "item_id": {"type": "integer"}, "previz_version": {"type": "string"},
+            "compare_version": {"type": "string"}, "reason": _REASON},
+            "required": ["item_id", "reason"]}},
     "cutroom_director": {
         "description": "Local pre-vis evidence for visual pacing, comedy setup and payoff, rhythm, frame motion, accent offsets, and master audio sync. Review only. Defaults to latest board render. Use labeled zero-based cue frames.",
         "parameters": {"type":"object", "properties":{
@@ -366,6 +372,23 @@ def cutroom_sync(item_id: int, audio: str, fps: float, *, video=None, previz_ver
         return _fail("cutroom_sync", str(exc))
 
 
+def cutroom_cinetic(item_id, *, previz_version=None, compare_version=None, project_folder=None, **_):
+    from .cutroom_cinetic import check
+    try:
+        root = Path(project_folder).resolve()
+        planning = (root / ".planning").resolve()
+        if not planning.is_relative_to(root):
+            raise ValueError("Planning folder escapes project.")
+        board = cutroom_inspect(item_id, project_folder=project_folder)
+        if not board["ok"]:
+            raise ValueError(board["summary"])
+        report = check(planning, board["item_id"], previz_version, compare_version)
+        return _ok("cutroom_cinetic", "Cinetic Studio measurements, review only.",
+                   review_only=True, revision=board["revision"], **report)
+    except Exception as exc:
+        return _fail("cutroom_cinetic", str(exc))
+
+
 def cutroom_director(item_id, *, previz_version=None, audio=None, playhead_s=0,
                      cues=None, project_folder=None, **_):
     from .cutroom_director import board_report
@@ -491,6 +514,7 @@ DISPATCH = {
     "plan_blueprint": plan_blueprint,
     "plan_page_ticket": plan_page_ticket,
     "cutroom_sync": cutroom_sync,
+    "cutroom_cinetic": cutroom_cinetic,
     "cutroom_director": cutroom_director,
     "cutroom_flow": cutroom_flow,
     "cutroom_inspect": cutroom_inspect,

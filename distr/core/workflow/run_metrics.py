@@ -15,6 +15,14 @@ from __future__ import annotations
 import sys
 from typing import Any
 
+from distr.core.workflow.micro_workflow_compiler import (
+    find_promotable_micro_workflows,
+    match_micro_workflow,
+    record_completed_ticket_pattern,
+    record_stage_latency,
+    stage_latency_summary,
+)
+
 
 def run_metrics(run_id: int) -> dict[str, Any]:
     """Return the measurable footprint of one workflow run."""

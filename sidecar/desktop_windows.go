@@ -288,6 +288,7 @@ Walk $win 0
 			}
 		}
 		elementCache.mu.Unlock()
+		markAXTreeCached()
 	}
 	return tree, nil
 }

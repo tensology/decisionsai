@@ -413,6 +413,46 @@ async def list_requests(request: Request, chat_id: Optional[int] = None, include
         return JSONResponse({"approvals": list(reversed(out))}, headers=_NO_STORE)
 
 
+@router.get("/reply-vetos")
+async def list_reply_vetos(request: Request):
+    """List pending medium-risk autonomous reply countdowns."""
+    _require_token(request)
+    from distr.core.workflow.reply_veto import list_pending_reply_vetos
+
+    return JSONResponse({"vetos": list_pending_reply_vetos()}, headers=_NO_STORE)
+
+
+@router.post("/reply-vetos/{veto_id}/cancel")
+async def cancel_reply_veto_route(veto_id: str, request: Request):
+    """Hold/cancel a pending reply countdown before it sends."""
+    _require_user_click(request)
+    from distr.core.workflow.reply_veto import cancel_reply_veto
+
+    reason = "held by operator"
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and str(body.get("reason") or "").strip():
+            reason = str(body["reason"]).strip()[:200]
+    except Exception:
+        pass
+    outcome = cancel_reply_veto(veto_id, reason=reason)
+    if outcome.get("status") == "not_found":
+        raise HTTPException(status_code=404, detail="Reply veto countdown not found")
+    return JSONResponse(outcome, headers=_NO_STORE)
+
+
+@router.post("/reply-vetos/{veto_id}/send-now")
+async def flush_reply_veto_route(veto_id: str, request: Request):
+    """Send a pending reply countdown immediately."""
+    _require_user_click(request)
+    from distr.core.workflow.reply_veto import flush_reply_veto
+
+    outcome = await asyncio.to_thread(flush_reply_veto, veto_id)
+    if outcome.get("status") == "not_found":
+        raise HTTPException(status_code=404, detail="Reply veto countdown not found")
+    return JSONResponse(outcome, headers=_NO_STORE)
+
+
 @router.get("/{request_id}")
 async def get_request(request_id: str, request: Request):
     _require_token(request)

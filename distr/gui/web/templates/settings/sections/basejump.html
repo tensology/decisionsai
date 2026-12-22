@@ -1,0 +1,607 @@
+<!-- Basejump Live Tab -->
+<style>
+  #basejump_section_root {
+    --bj-bg: #0d1642;
+    --bj-panel: #1b2140;
+    --bj-raised: #202852;
+    --bj-line: rgba(255, 255, 255, 0.14);
+    --bj-line-soft: rgba(255, 255, 255, 0.08);
+    --bj-text: #ececf1;
+    --bj-muted: #a5acc5;
+    --bj-accent: #f97316;
+    --bj-accent-hover: #fb923c;
+    --bj-accent-soft: rgba(249, 115, 22, 0.14);
+    --bj-ok: #4ade80;
+    --bj-ok-soft: rgba(34, 197, 94, 0.14);
+    --bj-err: #fca5a5;
+    --bj-err-soft: rgba(239, 68, 68, 0.15);
+    font-size: 14px;
+    color: var(--bj-text);
+  }
+  #basejump_section_root .bj-card {
+    background: var(--bj-panel);
+    border: 1px solid var(--bj-line);
+    border-radius: 12px;
+    padding: 18px 20px;
+  }
+  #basejump_section_root .bj-card-title {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--bj-muted);
+    margin: 0;
+  }
+  #basejump_section_root .bj-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--bj-muted);
+    margin-bottom: 6px;
+    display: block;
+  }
+  #basejump_section_root .bj-input,
+  #basejump_section_root .bj-select {
+    width: 100%;
+    min-width: 0;
+    background: var(--bj-bg);
+    border: 1px solid var(--bj-line);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 14px;
+    color: var(--bj-text);
+    transition: border-color 0.15s ease;
+  }
+  #basejump_section_root .bj-input:focus,
+  #basejump_section_root .bj-select:focus {
+    outline: none;
+    border-color: var(--bj-accent);
+  }
+  #basejump_section_root .bj-btn {
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+    border: 1px solid var(--bj-line);
+    background: var(--bj-raised);
+    color: var(--bj-text);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #basejump_section_root .bj-btn:hover {
+    border-color: var(--bj-accent);
+  }
+  #basejump_section_root .bj-btn-primary {
+    background: var(--bj-accent);
+    border-color: var(--bj-accent);
+    color: #0d1642;
+  }
+  #basejump_section_root .bj-btn-primary:hover {
+    background: var(--bj-accent-hover);
+    border-color: var(--bj-accent-hover);
+  }
+  #basejump_section_root .bj-seg {
+    display: inline-flex;
+    background: var(--bj-bg);
+    border: 1px solid var(--bj-line);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 3px;
+  }
+  #basejump_section_root .bj-seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--bj-muted);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  #basejump_section_root .bj-seg-btn:hover {
+    color: var(--bj-text);
+  }
+  #basejump_section_root .bj-seg-btn.is-active {
+    background: var(--bj-accent);
+    color: #0d1642;
+  }
+  #basejump_section_root .bj-toggle-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 12px;
+    background: rgba(13, 22, 66, 0.55);
+    border: 1px solid var(--bj-line-soft);
+    border-radius: 10px;
+  }
+  #basejump_section_root .bj-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--bj-line-soft);
+    border-radius: 10px;
+    background: rgba(13, 22, 66, 0.55);
+  }
+  #basejump_section_root .bj-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  #basejump_section_root .bj-table th {
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--bj-muted);
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--bj-line);
+    background: rgba(32, 40, 82, 0.6);
+  }
+  #basejump_section_root .bj-table td {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--bj-line-soft);
+    color: var(--bj-text);
+    vertical-align: middle;
+  }
+  #basejump_section_root .bj-table tr:last-child td {
+    border-bottom: none;
+  }
+  #basejump_section_root .bj-table tr.is-active-row {
+    background: var(--bj-accent-soft);
+  }
+  #basejump_section_root .bj-callout {
+    margin-top: 14px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, rgba(249, 115, 22, 0.14), rgba(27, 33, 64, 0.92));
+    border: 1px solid rgba(249, 115, 22, 0.45);
+    border-left: 4px solid var(--bj-accent);
+    padding: 16px 18px;
+  }
+  #basejump_section_root .bj-callout-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  #basejump_section_root details.bj-advanced {
+    border-top: 1px solid var(--bj-line-soft);
+    padding-top: 10px;
+  }
+  #basejump_section_root details.bj-advanced > summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--bj-muted);
+    user-select: none;
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #basejump_section_root details.bj-advanced > summary::-webkit-details-marker {
+    display: none;
+  }
+  #basejump_section_root details.bj-advanced > summary::before {
+    content: "▸";
+    color: var(--bj-accent);
+    transition: transform 0.15s ease;
+  }
+  #basejump_section_root details.bj-advanced[open] > summary::before {
+    transform: rotate(90deg);
+  }
+  #basejump_section_root .bj-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  #basejump_section_root .bj-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  #basejump_section_root .bj-row-safety-readiness {
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.5fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+  #basejump_section_root .bj-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--bj-line);
+  }
+  #basejump_section_root .bj-badge-ok {
+    background: rgba(34, 197, 94, 0.16);
+    border-color: rgba(34, 197, 94, 0.55);
+    color: #4ade80;
+  }
+  #basejump_section_root .bj-badge-warn {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.55);
+    color: #fbbf24;
+  }
+  #basejump_section_root .bj-badge-err {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: rgba(239, 68, 68, 0.55);
+    color: #fca5a5;
+  }
+  @media (max-width: 900px) {
+    #basejump_section_root .bj-row-safety-readiness {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 768px) {
+    #basejump_section_root .bj-grid-3,
+    #basejump_section_root .bj-grid-2,
+    #basejump_section_root .bj-callout-metrics {
+      grid-template-columns: 1fr;
+    }
+  }
+  #basejump_section_root .bj-num {
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+
+<div class="space-y-4" id="basejump_section_root">
+    <!-- Top Status & Quick Actions Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-3 min-w-0">
+            <span id="basejump_status_badge" class="bj-badge">
+                Checking status...
+            </span>
+            <span id="basejump_effective_summary" class="text-sm text-[#a5acc5] truncate"></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="basejump_toggle_setup_btn" class="bj-btn">
+                Setup guide
+            </button>
+            <a id="basejump_billing_link" href="https://aistudio.google.com/spend" target="_blank" rel="noopener noreferrer" class="bj-btn bj-btn-primary">
+                Credits &amp; billing
+            </a>
+        </div>
+    </div>
+
+    <!-- Setup Guide (shown automatically when no Live provider key is configured) -->
+    <div id="basejump_setup_view" class="bj-card space-y-3" hidden>
+        <h4 class="text-base font-semibold text-white">Activate Basejump Live</h4>
+        <p class="text-sm text-[#a5acc5]">
+            Basejump Live listens continuously via local VAD and accelerates clicks, tabs, and screen reading with local Apple Neural Engine OCR before calling cloud models.
+        </p>
+        <ol class="space-y-2 text-sm text-[#ececf1] list-decimal list-inside">
+            <li>
+                Get a Gemini API key at
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="text-[#fb923c] underline hover:text-white">aistudio.google.com/apikey</a>
+                (or configure OpenAI / OpenRouter).
+            </li>
+            <li>
+                Save your API key in
+                <button type="button" id="basejump_goto_vendors_btn" class="text-[#fb923c] underline hover:text-white">Third Party Vendors</button>.
+            </li>
+            <li>
+                Right-click the Oracle and tick <strong class="text-white">Basejump Live</strong>. Double-tap <kbd class="px-1.5 py-0.5 rounded bg-[#0d1642] border border-white/20 text-xs">Esc</kbd> anytime to stop.
+            </li>
+        </ol>
+    </div>
+
+    <!-- Main Configuration View -->
+    <div id="basejump_config_view" class="space-y-4">
+
+        <!-- 1. Model & Connection Engine -->
+        <div class="bj-card space-y-4" id="llms_live_section">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <h4 class="bj-card-title">Model &amp; Connection Engine</h4>
+                <div id="live_profile_group" role="radiogroup" aria-label="Basejump Live preset" class="bj-seg">
+                    <button type="button" data-live-profile="reflex" class="bj-seg-btn live-profile-btn">Reflex (Fastest)</button>
+                    <button type="button" data-live-profile="balanced" class="bj-seg-btn live-profile-btn">Balanced</button>
+                    <button type="button" data-live-profile="saver" class="bj-seg-btn live-profile-btn">Saver (Lowest Cost)</button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="live_provider" class="bj-label">Live Provider</label>
+                    <select id="live_provider" name="live_provider" class="bj-select">
+                        <option value="">Loading...</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="live_model" class="bj-label">Live Model</label>
+                    <select id="live_model" name="live_model" class="bj-select">
+                        <option value="">Select model...</option>
+                    </select>
+                </div>
+            </div>
+            <p id="live_key_notice" class="text-sm text-[#fca5a5]" hidden></p>
+
+            <details id="basejump_advanced_engine" class="bj-advanced">
+                <summary>Advanced Engine (Socket, Sleep &amp; Frame Resolution)</summary>
+                <div class="bj-grid-3 pt-3">
+                    <div>
+                        <label for="live_socket_mode" class="bj-label">Socket Lifecycle</label>
+                        <select id="live_socket_mode" name="live_socket_mode" class="bj-select">
+                            <option value="turn_scoped">Turn-Scoped On-Speech (Save ~90%)</option>
+                            <option value="continuous">Always-On Video Socket</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="live_idle_sleep_s" class="bj-label">Idle Socket Sleep</label>
+                        <select id="live_idle_sleep_s" name="live_idle_sleep_s" class="bj-select">
+                            <option value="2.0">2.0 seconds (Aggressive)</option>
+                            <option value="3.5">3.5 seconds (Recommended)</option>
+                            <option value="5.0">5.0 seconds (Fast follow-up)</option>
+                            <option value="10.0">10.0 seconds</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="live_capture_max_width" class="bj-label">Capture Resolution</label>
+                        <select id="live_capture_max_width" name="live_capture_max_width" class="bj-select">
+                            <option value="960">960px (Fastest / Lowest tokens)</option>
+                            <option value="1280">1280px (Balanced)</option>
+                            <option value="1920">1920px (Crisp small text)</option>
+                        </select>
+                    </div>
+                </div>
+            </details>
+        </div>
+
+        <!-- 2. Performance, Reflexes & Spatial Co-ordination -->
+        <div class="bj-card space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 class="bj-card-title">Speed, Mouse &amp; Keyboard Engine</h4>
+                <span id="basejump_profile_hint" class="text-xs text-[#a5acc5]"></span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">Local reflexes &amp; muscle memory ($0)</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Scroll, tabs, undo, and saved routines run locally in &lt;20ms.</div>
+                    </div>
+                    <label for="live_local_reflexes" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_local_reflexes" name="live_local_reflexes" class="settings-toggle__input" checked>
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">AX Menu Bar reflexes ($0)</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Matches spoken app commands to native macOS menu items in &lt;15ms.</div>
+                    </div>
+                    <label for="live_menubar_reflexes_enabled" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_menubar_reflexes_enabled" name="live_menubar_reflexes_enabled" class="settings-toggle__input" checked>
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">Deictic mouse understanding</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Resolves "this / here" from cursor hover, lasso, and selection.</div>
+                    </div>
+                    <label for="live_deictic_mouse_enabled" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_deictic_mouse_enabled" name="live_deictic_mouse_enabled" class="settings-toggle__input" checked>
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">ROI smart frame crop <span class="text-xs font-semibold text-[#fb923c]">(4x-8x less video)</span></div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Crops active-turn frames around focus/cursor instead of full screen.</div>
+                    </div>
+                    <label for="live_roi_crop_enabled" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_roi_crop_enabled" name="live_roi_crop_enabled" class="settings-toggle__input" checked>
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">Predictive mid-sentence cursor</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Glides buddy cursor to pre-grounded targets while you speak.</div>
+                    </div>
+                    <label for="live_predictive_cursor" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_predictive_cursor" name="live_predictive_cursor" class="settings-toggle__input" checked>
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">Zero-idle frame suppression</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Drops duplicate idle frames; bursts immediately on speech or clicks.</div>
+                    </div>
+                    <label for="live_zero_idle_frames" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_zero_idle_frames" name="live_zero_idle_frames" class="settings-toggle__input" checked>
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">Never auto-stop mid-session</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Runs until you stop Basejump Live, then shows the cost summary.</div>
+                    </div>
+                    <label for="live_no_auto_stop" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_no_auto_stop" name="live_no_auto_stop" class="settings-toggle__input" checked>
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">Show on-screen explanations</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Keep visual arrows, highlights, and screen write-ups visible.</div>
+                    </div>
+                    <label for="live_screen_annotations_enabled" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_screen_annotations_enabled" name="live_screen_annotations_enabled" class="settings-toggle__input" checked>
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">Enable TTS response</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Speak Basejump replies out loud (routine clicks stay silent).</div>
+                    </div>
+                    <label for="live_tts_enabled" class="llms-inline-checkbox settings-toggle">
+                        <input type="checkbox" id="live_tts_enabled" name="live_tts_enabled" class="settings-toggle__input">
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row" id="live_tts_route_agent_wrap">
+                    <div>
+                        <div class="text-sm font-semibold text-white">Route TTS to Agent's voice provider <span class="text-xs font-semibold text-[#fb923c]">(Saves cost)</span></div>
+                        <div id="live_tts_route_agent_hint" class="text-xs text-[#a5acc5] mt-0.5">
+                            Uses your Agent's configured TTS voice instead of expensive native cloud audio output.
+                        </div>
+                    </div>
+                    <label for="live_tts_route_agent" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_tts_route_agent" name="live_tts_route_agent" class="settings-toggle__input">
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+
+                <div class="bj-toggle-row">
+                    <div>
+                        <div class="text-sm font-semibold text-white">Show voice captions</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Floating subtitles for spoken voice replies.</div>
+                    </div>
+                    <label for="live_voice_captions_enabled" class="settings-toggle shrink-0">
+                        <input type="checkbox" id="live_voice_captions_enabled" name="live_voice_captions_enabled" class="settings-toggle__input">
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. Same-Row Safety Controls + System Readiness & Local Hardware Speed -->
+        <div class="bj-row-safety-readiness">
+            <div class="bj-card flex flex-col justify-between space-y-3" id="basejump_safety_card">
+                <h4 class="bj-card-title">Confirmations &amp; Budget Guard</h4>
+                <div class="bj-grid-2">
+                    <div>
+                        <label for="live_confirm_policy" class="bj-label">Confirmations</label>
+                        <select id="live_confirm_policy" name="live_confirm_policy" class="bj-select">
+                            <option value="destructive">Destructive only</option>
+                            <option value="all_clicks">All clicks</option>
+                            <option value="dry_run">Highlight only</option>
+                        </select>
+                    </div>
+                    <div id="live_budget_cap_wrap">
+                        <label for="live_budget_cap_usd" class="bj-label">Optional Cap ($)</label>
+                        <input id="live_budget_cap_usd" name="live_budget_cap_usd" type="number" min="0.05" max="50" step="0.05" value="1.00" class="bj-input bj-num">
+                    </div>
+                </div>
+            </div>
+
+            <div class="bj-card flex flex-col justify-between space-y-3" id="basejump_doctor_card">
+                <div class="flex items-center justify-between gap-2">
+                    <h4 class="bj-card-title">System Readiness</h4>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" id="basejump_benchmark_btn" class="bj-btn" style="padding: 5px 10px; font-size: 12px;">
+                            Speed test
+                        </button>
+                        <button type="button" id="basejump_refresh_status_btn" class="bj-btn" style="padding: 5px 10px; font-size: 12px;">
+                            Refresh
+                        </button>
+                    </div>
+                </div>
+                <div id="basejump_doctor_checks" class="flex flex-wrap items-center gap-2"></div>
+                <div id="basejump_benchmark_result" class="rounded-lg border border-[#f97316]/40 bg-[#0d1642] px-4 py-2 text-sm text-[#ececf1] bj-num" hidden></div>
+            </div>
+        </div>
+
+        <!-- 4. Real Cost & Speed Comparison Table + Bottom Callout -->
+        <div class="bj-card space-y-3" id="basejump_pricing_card">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 class="bj-card-title">Real Cost &amp; Speed Comparison</h4>
+                <span id="basejump_pricing_tier" class="text-xs font-medium text-[#fb923c]">Loading live rates...</span>
+            </div>
+
+            <div class="bj-table-wrap">
+                <table class="bj-table">
+                    <thead>
+                        <tr>
+                            <th>Execution Mode</th>
+                            <th>How It Runs</th>
+                            <th>Est. 3-Min Session</th>
+                            <th>Est. Hourly</th>
+                            <th>Step Speed</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr id="bj_row_continuous">
+                            <td class="font-semibold text-white">Always-On Video Socket</td>
+                            <td class="text-[#a5acc5]">Continuous 1 fps cloud stream while idle</td>
+                            <td id="bj_cmp_cont_3m" class="font-semibold text-[#fca5a5]">$0.32</td>
+                            <td id="bj_cmp_cont_hr" class="text-[#fca5a5]">$6.30 / hr</td>
+                            <td class="text-[#a5acc5]">1.5s - 4.0s</td>
+                        </tr>
+                        <tr id="bj_row_turn_scoped">
+                            <td class="font-semibold text-white">Turn-Scoped On-Speech</td>
+                            <td class="text-[#a5acc5]">Local Silero VAD + sleeps socket on idle</td>
+                            <td id="bj_cmp_turn_3m" class="font-semibold text-[#4ade80]">~$0.03</td>
+                            <td id="bj_cmp_turn_hr" class="text-[#4ade80]">~$0.55 / hr</td>
+                            <td class="text-[#ececf1]">~350ms cloud</td>
+                        </tr>
+                        <tr id="bj_row_local">
+                            <td class="font-semibold text-white">Local ANE OCR + Reflexes</td>
+                            <td class="text-[#a5acc5]">4.68ms SHM OCR, AX tree, routines, undo</td>
+                            <td class="font-semibold text-[#4ade80]">$0.00</td>
+                            <td class="text-[#4ade80]">$0.00 / hr</td>
+                            <td class="font-semibold text-[#fb923c]">5ms - 35ms</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Highlighted Bottom Cost & Savings Call-Out Block -->
+            <div class="bj-callout" id="basejump_cost_callout">
+                <div class="space-y-1">
+                    <div class="text-xs font-semibold uppercase tracking-wider text-[#fb923c]">Active Cost &amp; Performance Summary</div>
+                    <div id="bj_callout_headline" class="text-base font-semibold text-white">
+                        Turn-Scoped + Local ANE Grounding active
+                    </div>
+                    <div id="bj_callout_sub" class="text-sm text-[#d1d5db]">
+                        Estimated ~85-92% lower session cost vs. Always-On Video Socket while keeping sub-40ms local reflexes.
+                    </div>
+                </div>
+                <div class="bj-callout-metrics bj-num">
+                    <div>
+                        <div class="text-xs text-[#a5acc5]">Token Rate (In / Out)</div>
+                        <div id="basejump_rate_tokens" class="text-base font-semibold text-white mt-0.5">-</div>
+                    </div>
+                    <div>
+                        <div class="text-xs text-[#a5acc5]">Live Socket Rate</div>
+                        <div id="basejump_rate_socket" class="text-base font-semibold text-white mt-0.5">-</div>
+                    </div>
+                    <div>
+                        <div class="text-xs text-[#a5acc5]">Actual Logged Spend</div>
+                        <div id="basejump_recent_spend" class="text-base font-semibold text-[#fb923c] mt-0.5">-</div>
+                    </div>
+                    <div>
+                        <div class="text-xs text-[#a5acc5]">Measured Speed / $0 Local</div>
+                        <div id="basejump_telemetry_summary" class="text-base font-semibold text-[#4ade80] mt-0.5">-</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

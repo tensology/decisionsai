@@ -85,8 +85,13 @@ class ReferenceBuffer:
                 return output
             count = end_abs - read_start
             destination = num_samples - count
-            for offset in range(count):
-                output[destination + offset] = self._buf[(read_start + offset) % self._max_samples]
+            ring_start = read_start % self._max_samples
+            if ring_start + count <= self._max_samples:
+                output[destination : destination + count] = self._buf[ring_start : ring_start + count]
+            else:
+                first = self._max_samples - ring_start
+                output[destination : destination + first] = self._buf[ring_start:]
+                output[destination + first : destination + count] = self._buf[: count - first]
             return output
 
     def set_active(self, active: bool):

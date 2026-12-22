@@ -829,10 +829,30 @@ def get_workspace(workspace_id: int, include_data_model: bool = False) -> dict[s
         count = _live(db.query(func.count(PlanItem.id)).filter(PlanItem.workspace_id == row.id, PlanItem.item_type.notin_(RETIRED_ITEM_TYPES))).scalar() or 0
         payload = _workspace_payload(row, count)
         items = _live(db.query(PlanItem).filter(PlanItem.workspace_id == row.id, PlanItem.item_type.notin_(RETIRED_ITEM_TYPES))).order_by(PlanItem.sort_order, PlanItem.id).all()
-        payload["items"] = [_item_payload(item, _revision_count(db, item.id)) for item in items]
+        item_ids = [item.id for item in items]
+        rev_counts: dict[int, int] = {}
+        starter_ids: set[int] = set()
+        if item_ids:
+            rev_counts = {
+                int(iid): int(cnt or 0)
+                for iid, cnt in db.query(PlanItemRevision.item_id, func.max(PlanItemRevision.revision))
+                .filter(PlanItemRevision.item_id.in_(item_ids))
+                .group_by(PlanItemRevision.item_id)
+                .all()
+            }
+            starter_ids = {
+                int(iid)
+                for (iid,) in db.query(PlanItemRevision.item_id)
+                .filter(
+                    PlanItemRevision.item_id.in_(item_ids),
+                    PlanItemRevision.revision == 1,
+                    PlanItemRevision.source == "scaffold",
+                )
+                .all()
+            }
+        payload["items"] = [_item_payload(item, rev_counts.get(item.id, 0)) for item in items]
         for item in payload["items"]:
-            original = db.query(PlanItemRevision).filter_by(item_id=item["id"], revision=1).one_or_none()
-            if original and original.source == "scaffold" and item["revision_count"] == 1:
+            if item["id"] in starter_ids and item["revision_count"] == 1:
                 item["is_starter"] = True
         payload["summary"] = _workspace_summary(items)
         payload["sitemap"] = _workspace_sitemap(db, row)
@@ -1153,6 +1173,9 @@ def apply_agent_edits(workspace_id: int, *, edits: list[dict], expected_revision
         if edit.get("content_format") == "wire":
             from distr.core.planning.validation import validate_wireframe
             validate_wireframe(edit["content"])
+        elif edit.get("content_format") == "mermaid":
+            from distr.core.planning.validation import validate_mermaid
+            validate_mermaid(edit["content"], require_erd=edit.get("item_type") == "erd")
         clean.append(dict(edit))
     results = []
     with get_session() as db:

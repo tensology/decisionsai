@@ -275,8 +275,9 @@ export function createThreadStickyInfo({ context, actions, el }) {
         const openBtn = `<div class="overview-sub-toolbar">
             <span>${state.terminals.length ? `${runningTerminalCount()} running` : 'Project terminals'}</span>
             <div class="overview-sub-actions">
+                <button type="button" class="overview-link-btn" data-overview-open-drawer title="Open bottom terminal drawer (Ctrl+\`)">Tray</button>
                 <button type="button" class="overview-link-btn" data-overview-refresh-terminals>Refresh</button>
-                <button type="button" class="overview-link-btn" data-overview-open-terminals>Open view</button>
+                <button type="button" class="overview-link-btn" data-overview-open-terminals>Full view</button>
             </div>
         </div>`;
         if (state.terminalsLoading) return `${openBtn}<div class="overview-empty">Checking terminals...</div>`;
@@ -461,6 +462,24 @@ export function createThreadStickyInfo({ context, actions, el }) {
             </div>`
             : '';
 
+        const detectedUrls = [
+            ...(actions.getDetectedUrls?.() || []),
+            ...((activeRun?.runtime_snapshot?.urls || []).filter((u) => /^https?:\/\//i.test(String(u || '')))),
+        ].filter((u, idx, arr) => arr.indexOf(u) === idx);
+        const portsSectionHtml = detectedUrls.length
+            ? `<div class="overview-divider"></div>
+            <div class="overview-section-block" aria-label="Running servers">
+                <div class="overview-section-row">
+                    <span class="overview-section-label">Live servers</span>
+                    <span class="overview-count-pill">${detectedUrls.length}</span>
+                </div>
+                <div class="overview-ports-list">${detectedUrls.slice(0, 4).map((url) => {
+                    const label = String(url).replace(/^https?:\/\//i, '');
+                    return `<a class="overview-port-pill" href="${esc(url)}" target="_blank" rel="noopener"><span class="sticky-dot status-running"></span><code>${esc(label)}</code></a>`;
+                }).join('')}</div>
+            </div>`
+            : '';
+
         return `<div class="overview-card" role="region" aria-label="Thread overview">
             <div class="overview-card-header">
                 <span class="overview-card-title">Overview</span>
@@ -506,6 +525,7 @@ export function createThreadStickyInfo({ context, actions, el }) {
                 </button>
                 ${artifactRows}
             </div>
+            ${portsSectionHtml}
             ${stepsSectionHtml}
         </div>`;
     }
@@ -587,6 +607,9 @@ export function createThreadStickyInfo({ context, actions, el }) {
         });
 
         host.querySelector('[data-overview-refresh-terminals]')?.addEventListener('click', () => loadTerminals(true));
+        host.querySelector('[data-overview-open-drawer]')?.addEventListener('click', () => {
+            actions.openTerminalDrawer?.();
+        });
         host.querySelector('[data-overview-open-terminals]')?.addEventListener('click', () => {
             actions.openTerminals?.();
         });

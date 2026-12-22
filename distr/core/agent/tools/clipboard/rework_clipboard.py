@@ -183,10 +183,22 @@ class ReworkClipboardTool(BaseTool):
             
             # Step 1: Press Cmd+C to copy (unless using clipboard directly)
             if not use_clipboard_directly:
+                from distr.core.agent.tools.input.ui_sync import (
+                    get_pasteboard_change_count,
+                    wait_for_pasteboard_change,
+                )
+
+                prev_count = get_pasteboard_change_count()
+                prev_text = get_clipboard_content() if prev_count is None else None
                 cmd_key = get_platform_modifier_key()
                 logger.info(f"Rework: Pressing {cmd_key}+C to copy selection")
                 pyautogui.hotkey(cmd_key, 'c')
-                time.sleep(0.15)  # Wait for clipboard to update
+                wait_for_pasteboard_change(
+                    prev_count,
+                    prev_text=prev_text,
+                    get_text_fn=get_clipboard_content,
+                    timeout_s=0.25,
+                )
             else:
                 logger.info("Rework: Using clipboard directly (no copy needed)")
             
@@ -371,11 +383,18 @@ Rewritten text:"""
                 # Step 5: If "rework this" version, paste it (Cmd+V)
                 if should_paste:
                     logger.info("Rework: Pasting reworked text (Cmd+V)")
-                    time.sleep(0.2)  # Longer delay to ensure clipboard is fully updated
+                    from distr.core.agent.tools.input.ui_sync import wait_for_pasteboard_text_ready
+
+                    wait_for_pasteboard_text_ready(
+                        reworked_text,
+                        get_text_fn=get_clipboard_content,
+                        already_verified=(verify_clipboard == reworked_text),
+                        timeout_s=0.20,
+                    )
                     try:
                         cmd_key = get_platform_modifier_key()
                         pyautogui.hotkey(cmd_key, 'v')
-                        time.sleep(0.1)  # Small delay after paste to ensure it completes
+                        time.sleep(0.015)  # Brief keystroke dispatch settle
                         logger.info("PASTE COMMAND EXECUTED")
                         logger.info("Rework: Pasted reworked text")
                     except Exception as e:

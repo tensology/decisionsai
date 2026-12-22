@@ -169,11 +169,30 @@ def no_action_requested(user_text: str) -> bool:
     return any(re.search(pattern, residual, re.IGNORECASE) for pattern in _NO_ACTION_PATTERNS)
 
 
+def _extract_step_dict(arguments: dict[str, Any]) -> dict[str, Any]:
+    raw_step = arguments.get("step")
+    if isinstance(raw_step, dict):
+        return raw_step
+    if isinstance(raw_step, str) and raw_step.strip().startswith("{"):
+        try:
+            parsed = json.loads(raw_step)
+            return parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            return {}
+    return {}
+
+
 def _action_name(arguments: dict[str, Any]) -> str:
     for key in ("action", "operation", "command"):
         value = arguments.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip().lower().replace("-", "_").replace(" ", "_")
+    step_dict = _extract_step_dict(arguments)
+    if step_dict:
+        for key in ("verb", "action"):
+            value = step_dict.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip().lower().replace("-", "_").replace(" ", "_")
     params = arguments.get("params")
     if isinstance(params, str):
         try:
@@ -201,6 +220,11 @@ def is_mutating_tool_call(tool_name: str, arguments: dict[str, Any] | None = Non
             str(args.get("description") or ""),
         )
         return operation != OperationType.READ_ONLY
+    if name == "base_jump_act":
+        step_verb = _action_name(args)
+        if step_verb in {"check", "verify", "find", "locate", "inspect", "wait"}:
+            return False
+        return True
     action = _action_name(args)
     if action:
         if is_reply_read(name, action) or _starts_with_any(action, _READ_ACTION_PREFIXES):
@@ -228,6 +252,127 @@ def _turn_key(owner: Any, user_text: str) -> tuple[Any, int, str]:
     return chat_id, user_count, str(user_text or "")
 
 
+_PRECONDITION_SCOPED_TOOLS = frozenset({
+    "base_jump_act",
+    "focus_window",
+    "launch_app",
+    "open_window",
+    "click_element_by_id",
+    "mouse_actions",
+    "type_text",
+    "press_keys",
+})
+
+
+def _normalize_precondition_pair(app: Any, title: Any = "") -> str:
+    app_s = str(app or "").strip().lower()
+    title_s = str(title or "").strip().lower()
+    if not app_s and not title_s:
+        return ""
+    return f"{app_s}|{title_s}"
+
+
+def set_observed_precondition(
+    owner: Any,
+    frontmost_app: str,
+    window_title: str = "",
+    *,
+    user_text: str = "",
+) -> str:
+    """Record or update the observed foreground precondition on ``owner`` for the current turn."""
+    norm = _normalize_precondition_pair(frontmost_app, window_title)
+    setattr(owner, "_latest_observed_precondition", norm)
+    if user_text:
+        st = _state(owner, _latest_user_instruction(user_text))
+        st["observed_precondition"] = norm
+    else:
+        st = getattr(owner, "_tool_execution_policy_state", None)
+        if isinstance(st, dict):
+            st["observed_precondition"] = norm
+    return norm
+
+
+def _current_observed_precondition(owner: Any, tool_name: str, state: dict[str, Any]) -> str:
+    """Resolve the active observed precondition for screen/desktop instructions."""
+    name = str(tool_name or "").strip().lower()
+    if name not in _PRECONDITION_SCOPED_TOOLS:
+        return ""
+    observer = getattr(owner, "_precondition_observer", None)
+    if callable(observer):
+        try:
+            obs = observer()
+            if isinstance(obs, dict):
+                return _normalize_precondition_pair(
+                    obs.get("frontmost_owner") or obs.get("actual_foreground_app") or obs.get("owner") or obs.get("app"),
+                    obs.get("window_title") or obs.get("title"),
+                )
+            if isinstance(obs, (tuple, list)) and obs:
+                return _normalize_precondition_pair(obs[0], obs[1] if len(obs) > 1 else "")
+            if isinstance(obs, str):
+                return obs.strip().lower()
+        except Exception:
+            pass
+    explicit = getattr(owner, "_latest_observed_precondition", None)
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    return str(state.get("observed_precondition") or "")
+
+
+def _extract_precondition_from_tool_result(tool_name: str, arguments: dict[str, Any], result: Any) -> tuple[str, str]:
+    """Extract ``(observed_precondition, refusal_next_hint)`` from a tool execution payload."""
+    name = str(tool_name or "").strip().lower()
+    if name not in _PRECONDITION_SCOPED_TOOLS:
+        return "", ""
+    raw = str(result or "").strip()
+    if raw.startswith("{"):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            hint_str = ""
+            rec_next = parsed.get("recommended_next_action")
+            if isinstance(rec_next, dict) and rec_next.get("summary"):
+                hint_str = f"Legal next action: {rec_next['summary']}"
+            elif isinstance(parsed.get("next_step"), dict) and parsed["next_step"].get("reason"):
+                hint_str = f"Legal next action: {parsed['next_step']['reason']}"
+
+            dis = parsed.get("disagreement")
+            if isinstance(dis, dict) and isinstance(dis.get("foreground_window"), dict):
+                fg = dis["foreground_window"]
+                p = _normalize_precondition_pair(fg.get("owner"), fg.get("title"))
+                if p:
+                    return p, hint_str
+            if parsed.get("actual_foreground_app"):
+                p = _normalize_precondition_pair(
+                    parsed.get("actual_foreground_app"),
+                    parsed.get("actual_foreground_window_title") or "",
+                )
+                if p:
+                    return p, hint_str
+            post = parsed.get("post_state")
+            if isinstance(post, dict):
+                readback = parsed.get("active_tab_readback")
+                rb_title = (readback.get("clean_title") or readback.get("title")) if isinstance(readback, dict) else ""
+                p = _normalize_precondition_pair(
+                    post.get("window_owner"),
+                    rb_title or post.get("window_title"),
+                )
+                if p:
+                    return p, hint_str
+    if name in {"focus_window", "launch_app", "open_window"}:
+        app_sig = (
+            arguments.get("app_name")
+            or arguments.get("process_name")
+            or arguments.get("executable")
+            or arguments.get("title")
+            or ""
+        )
+        if app_sig:
+            return _normalize_precondition_pair(app_sig, ""), ""
+    return "", ""
+
+
 def _state(owner: Any, user_text: str) -> dict[str, Any]:
     key = _turn_key(owner, user_text)
     state = getattr(owner, "_tool_execution_policy_state", None)
@@ -236,6 +381,9 @@ def _state(owner: Any, user_text: str) -> dict[str, Any]:
             "turn_key": key,
             "fingerprints": set(),
             "scopes": set(),
+            "refused_fingerprints": set(),
+            "refused_hints": {},
+            "observed_precondition": "",
         }
         setattr(owner, "_tool_execution_policy_state", state)
     return state
@@ -253,12 +401,72 @@ def _canonical_arguments(arguments: dict[str, Any]) -> str:
         return repr(clean)
 
 
-def _mutation_keys(tool_name: str, arguments: dict[str, Any]) -> tuple[str, str]:
+def _mutation_keys(tool_name: str, arguments: dict[str, Any], *, precondition: str = "") -> tuple[str, str]:
     name = str(tool_name or "").strip().lower()
     action = _action_name(arguments) or name
-    scope = f"{name}:{action}"
+    if name == "base_jump_act":
+        step_dict = _extract_step_dict(arguments)
+        step_verb = (action if action != name else str(step_dict.get("verb") or "click")).strip().lower()
+        if step_verb == "select_browser_tab":
+            step_verb = "activate_browser_tab"
+        target_sig = (
+            str(
+                step_dict.get("ref_id")
+                or step_dict.get("match")
+                or step_dict.get("target_query")
+                or step_dict.get("target")
+                or step_dict.get("url")
+                or step_dict.get("keys")
+                or step_dict.get("expected_window_owner")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
+        base_scope = f"{name}:{step_verb}:{target_sig}" if target_sig else f"{name}:{step_verb}"
+    elif name in {"focus_window", "launch_app", "open_window"}:
+        app_sig = (
+            str(
+                arguments.get("app_name")
+                or arguments.get("process_name")
+                or arguments.get("executable")
+                or arguments.get("title")
+                or arguments.get("text")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
+        base_scope = f"{name}:{action}:{app_sig}" if app_sig else f"{name}:{action}"
+    else:
+        base_scope = f"{name}:{action}"
+    precond_suffix = f"@precond={precondition}" if precondition else ""
+    scope = f"{base_scope}{precond_suffix}"
     payload = f"{scope}:{_canonical_arguments(arguments)}".encode("utf-8", errors="replace")
     return scope, hashlib.sha256(payload).hexdigest()
+
+
+def _legal_next_action_hint(tool_name: str, arguments: dict[str, Any]) -> str:
+    """Return an explicit legal next action so a blocked caller is never left stranded."""
+    name = str(tool_name or "").strip().lower()
+    if name == "base_jump_act":
+        step_dict = _extract_step_dict(arguments)
+        verb = str(step_dict.get("verb") or _action_name(arguments) or "click").strip().lower()
+        return (
+            f"Legal next action: if '{verb}' already achieved the goal, answer the user now; "
+            "if you need to confirm screen state, call base_jump_act with step={'verb': 'check', 'text': '<question>'}; "
+            "or if another step remains in a multi-step flow, issue base_jump_act on the next distinct verb or target."
+        )
+    if name in {"focus_window", "launch_app", "open_window"}:
+        return (
+            "Legal next action: the target app/window was already focused or launched in this turn; "
+            "proceed to the in-window action via base_jump_act (for example select_browser_tab or click) "
+            "or verify state with a read-only check."
+        )
+    return (
+        "Legal next action: use the result from the earlier call to answer the user, "
+        "run a read-only list/get/check tool to verify state, or act on a distinct target if more work was requested."
+    )
 
 
 NEW_CHAT_BLOCK_REASON = (
@@ -533,15 +741,54 @@ def tool_execution_block_reason(
     if confirm_reason:
         return confirm_reason
     state = _state(owner, user_text)
-    scope, fingerprint = _mutation_keys(tool_name, args)
+    state = _state(owner, user_text)
+    cur_precond = _current_observed_precondition(owner, tool_name, state)
+    scope, fingerprint = _mutation_keys(tool_name, args, precondition=cur_precond)
+    next_hint = _legal_next_action_hint(tool_name, args)
+    if fingerprint in state.get("refused_fingerprints", set()):
+        ref_hint = state.get("refused_hints", {}).get(fingerprint) or next_hint
+        return (
+            "Blocked duplicate mutation against unchanged precondition: this exact tool call was already refused "
+            f"under the same foreground state ({cur_precond or 'unchanged'}). "
+            + ref_hint
+        )
     if fingerprint in state["fingerprints"]:
-        return "Blocked duplicate mutation: this exact tool call already succeeded in the current user turn."
+        return (
+            "Blocked duplicate mutation: this exact tool call already succeeded in the current user turn. "
+            + next_hint
+        )
     if scope in state["scopes"] and not _MULTIPLE_MUTATION_RE.search(str(user_text or "")):
         return (
             "Blocked repeated mutation: this tool action already succeeded in the current user turn. "
-            "Use its result instead of creating another side effect."
+            "Use its result instead of creating another side effect. "
+            + next_hint
         )
     return ""
+
+
+def _is_unsuccessful_tool_result(tool_name: str, result: Any) -> bool:
+    """Return True when ``result`` represents an error, refusal, interrupt, or unverified actuator outcome."""
+    name = str(tool_name or "").strip().lower()
+    raw = str(result or "").strip()
+    low = raw.lower()
+    if not low or low.startswith(("error", "failed", "blocked", "skipped", "stopped", "refused")):
+        return True
+    if raw.startswith("{"):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            if parsed.get("ok") is False or parsed.get("rpc_ok") is False:
+                return True
+            if parsed.get("acted") is False:
+                return True
+            st = str(parsed.get("status") or "").strip().lower()
+            if st.startswith(("refused_", "interrupted", "error", "blocked")) or st in ("unverified", "vision_unavailable"):
+                return True
+            if name == "base_jump_act" and st == "acted_unverified":
+                return True
+    return False
 
 
 def remember_successful_tool_call(
@@ -551,17 +798,30 @@ def remember_successful_tool_call(
     user_text: str,
     result: Any,
 ) -> None:
-    """Remember successful mutations so later tool rounds cannot replay them."""
+    """Remember successful mutations keyed on instruction + observed precondition."""
     args = arguments if isinstance(arguments, dict) else {}
+    latest_user = _latest_user_instruction(user_text)
     remember_reply_read(
         owner, str(tool_name or "").strip().lower(), _action_name(args), args,
-        _latest_user_instruction(user_text), result,
+        latest_user, result,
     )
-    text = str(result or "").strip().lower()
-    if not text or text.startswith(("error", "failed", "blocked", "skipped", "stopped")):
+    state = _state(owner, latest_user)
+    obs_precond, ref_hint = _extract_precondition_from_tool_result(tool_name, args, result)
+    if _is_unsuccessful_tool_result(tool_name, result):
+        if obs_precond:
+            state["observed_precondition"] = obs_precond
+            setattr(owner, "_latest_observed_precondition", obs_precond)
+            if is_mutating_tool_call(tool_name, args):
+                _, ref_fp = _mutation_keys(tool_name, args, precondition=obs_precond)
+                state.setdefault("refused_fingerprints", set()).add(ref_fp)
+                if ref_hint:
+                    state.setdefault("refused_hints", {})[ref_fp] = ref_hint
         return
-    state = _state(owner, user_text)
-    scope, fingerprint = _mutation_keys(tool_name, args)
+    if obs_precond:
+        state["observed_precondition"] = obs_precond
+        setattr(owner, "_latest_observed_precondition", obs_precond)
+    eff_precond = _current_observed_precondition(owner, tool_name, state)
+    scope, fingerprint = _mutation_keys(tool_name, args, precondition=eff_precond)
     if not is_mutating_tool_call(tool_name, args):
         return
     state["scopes"].add(scope)

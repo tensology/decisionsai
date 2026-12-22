@@ -4022,3 +4022,41 @@ button.plan-doc-add:hover { color: var(--studio-text); }
 .plan-program-render-bar { height: 7px; border-radius: 999px; background: var(--studio-bg); border: 1px solid var(--studio-line-soft); overflow: hidden; }
 .plan-program-render-bar > span { display: block; height: 100%; background: var(--studio-accent); transition: width .2s ease; }
 .plan-program-render-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Live planning stream stage & edit preview chips */
+.plan-stream-stage {
+    margin-top: 8px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: var(--studio-surface-2, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--studio-border, rgba(255, 255, 255, 0.1));
+    font-size: 12px;
+    color: var(--studio-text-muted, #9aa4b2);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.plan-stream-stage-label {
+    font-weight: 500;
+}
+.plan-stream-preview-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.plan-stream-preview-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--studio-surface-3, rgba(255, 255, 255, 0.07));
+    color: var(--studio-text, #e6edf3);
+    font-size: 11px;
+}
+.plan-stream-preview-chip em {
+    font-style: normal;
+    text-transform: uppercase;
+    font-size: 10px;
+    opacity: 0.72;
+}

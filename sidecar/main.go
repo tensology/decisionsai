@@ -107,12 +107,39 @@ func main() {
 
 	// ── Normal run ────────────────────────────────────────────────────────────
 
+	var relayURL *url.URL
+	if !*local {
+		if *serverURL == "" {
+			log.Fatal("--server (or DECISIONSAI_SERVER_URL env var) is required")
+		}
+		if *token == "" {
+			log.Fatal("--token or DECISIONSAI_SIDECAR_TOKEN env var is required")
+		}
+		u, err := url.Parse(*serverURL)
+		if err != nil {
+			log.Fatalf("invalid server URL: %v", err)
+		}
+		q := u.Query()
+		q.Set("token", *token)
+		if *appUserID != "" {
+			q.Set("app_user_id", *appUserID)
+		}
+		q.Set("sidecar", "1")
+		u.RawQuery = q.Encode()
+		relayURL = u
+	}
+
 	handlers := buildHandlers()
 
-	// Start HTTP server for Python tool calls (no WebSocket needed)
+	// Start HTTP server and persistent Unix Domain Socket RPC for Python tool calls
 	startHTTPServer(handlers)
+	if _, udsErr := startUDSServer(handlers, ""); udsErr != nil {
+		log.Printf("[sidecar] Unix socket RPC unavailable (%v); continuing with HTTP fallback", udsErr)
+	}
+	defer stopUDSServer()
+	defer globalFrameRing.Close()
 
-	// Local-only mode: just serve HTTP, no relay WebSocket
+	// Local-only mode: serve UDS + HTTP, no relay WebSocket
 	if *local {
 		log.Printf("[sidecar] Local mode — HTTP tool API on port %s", func() string {
 			p := os.Getenv("DECISIONSAI_SIDECAR_HTTP_PORT")
@@ -128,32 +155,13 @@ func main() {
 		return
 	}
 
-	if *serverURL == "" {
-		log.Fatal("--server (or DECISIONSAI_SERVER_URL env var) is required")
-	}
-	if *token == "" {
-		log.Fatal("--token or DECISIONSAI_SIDECAR_TOKEN env var is required")
-	}
-
-	u, err := url.Parse(*serverURL)
-	if err != nil {
-		log.Fatalf("invalid server URL: %v", err)
-	}
-	q := u.Query()
-	q.Set("token", *token)
-	if *appUserID != "" {
-		q.Set("app_user_id", *appUserID)
-	}
-	q.Set("sidecar", "1")
-	u.RawQuery = q.Encode()
-
-	log.Printf("[sidecar] Connecting to %s (os=%s)", u.Host, runtime.GOOS)
+	log.Printf("[sidecar] Connecting to %s (os=%s)", relayURL.Host, runtime.GOOS)
 
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
 
 	for {
-		if err := runLoop(u.String(), handlers); err != nil {
+		if err := runLoop(relayURL.String(), handlers); err != nil {
 			log.Printf("[sidecar] Disconnected: %v — reconnecting in %v", err, sidecarReconnectBackoff)
 		}
 		select {
@@ -228,6 +236,7 @@ func dispatch(handlers map[string]ToolHandler, req RPCRequest) RPCResponse {
 		log.Printf("[sidecar] tool %s error: %v", req.Tool, err)
 		return RPCResponse{Type: "tool_result", ID: req.ID, Error: err.Error()}
 	}
+	notifyUIWatcherAfterTool(req.Tool)
 	return RPCResponse{Type: "tool_result", ID: req.ID, Result: result}
 }
 
@@ -238,6 +247,7 @@ func defaultSidecarCapabilities() []string {
 		"terminal", "filesystem", "clipboard", "screenshot",
 		"desktop", "screen_intelligence", "python_executor",
 		"coordinate_input", "screen_info", "som_annotation",
+		"uds_rpc", "shm_frame_ring", "ui_event_sync",
 	}
 }
 
@@ -257,6 +267,13 @@ func buildHealthPayload(handlers map[string]ToolHandler) map[string]any {
 		"capabilities":   defaultSidecarCapabilities(),
 		"tools":          tools,
 		"tool_count":     len(tools),
+		"ui_state":       getUIEventSnapshot(),
+	}
+	if sock := currentUDSSocketPath(); sock != "" {
+		payload["unix_socket"] = sock
+	}
+	if shmPath := globalFrameRing.Path(); shmPath != "" {
+		payload["shm_ring_path"] = shmPath
 	}
 	if perms := probeMacOSPermissions(); perms != nil {
 		payload["permissions"] = perms
@@ -303,6 +320,7 @@ func startHTTPServer(handlers map[string]ToolHandler) {
 			json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
 			return
 		}
+		notifyUIWatcherAfterTool(toolName)
 		json.NewEncoder(w).Encode(result)
 	})
 

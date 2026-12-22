@@ -793,7 +793,21 @@
         $('primaryAgentCard')?.addEventListener('click', leave, true);
         $('newChatBtn')?.addEventListener('click', leave, true);
         refresh();
-        setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 5000);
+        window.addEventListener('decisionsai-event', (ev) => {
+            const t = ev && ev.detail && ev.detail.type;
+            if (
+                document.visibilityState === 'visible' &&
+                (t === 'chat.groups.updated' || t === 'chat.roster.updated' || t === 'chat.message.received' || t === 'chat.message.sent' || t === 'sse.reconnected')
+            ) {
+                refresh();
+            }
+        });
+        setInterval(() => {
+            if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
+                return;
+            }
+            if (document.visibilityState === 'visible') refresh();
+        }, 15000);
     }
 
     window.DecisionsGroups = { refresh, open, close };

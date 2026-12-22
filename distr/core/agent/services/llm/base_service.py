@@ -514,6 +514,16 @@ class BaseLLMService(LLMSharedMixin, LLMService):
         # This override shadows LLMSharedMixin._surface_model_error, so provider
         # failover must be attempted here too or chat never fails over.
         notice = ""
+        try:
+            from distr.core.provider_alerts import notify_provider_issue
+
+            notify_provider_issue(
+                provider=self._get_provider_name(),
+                error_text=str(exc),
+                role="llm",
+            )
+        except Exception:
+            pass
         try_failover = getattr(self, "_try_provider_failover", None)
         if callable(try_failover):
             handled, notice = try_failover(exc)
@@ -521,6 +531,14 @@ class BaseLLMService(LLMSharedMixin, LLMService):
                 post = getattr(self, "_post_provider_notice", None)
                 if callable(post):
                     post(notice)
+                if notice and getattr(self, "_speaker_enabled", False) and not getattr(self, "_is_telegram_request", False):
+                    try:
+                        await self.push_frame(
+                            TextFrame(text=clean_text_for_tts(notice, spoken_prose=True)),
+                            getattr(self, "_pipeline_direction", None),
+                        )
+                    except Exception:
+                        pass
                 return ""
 
         self._last_turn_failed = True

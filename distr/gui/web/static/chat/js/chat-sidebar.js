@@ -703,12 +703,31 @@ async function tryAdoptAgentFirstChat(data) {
     return true;
 }
 
+var _emptyStateSseBound = false;
 function startEmptyStateAgentWatch() {
     stopEmptyStateAgentWatch();
     if (!isEmptyStateVisible()) return;
+    if (!_emptyStateSseBound) {
+        _emptyStateSseBound = true;
+        window.addEventListener('decisionsai-event', async (ev) => {
+            const t = ev && ev.detail && ev.detail.type;
+            if (!isEmptyStateVisible() || currentChatId != null) return;
+            if (t === 'chat.roster.updated' || t === 'chat.message.received' || t === 'sse.reconnected') {
+                try {
+                    const data = await loadChats();
+                    await tryAdoptAgentFirstChat(data);
+                } catch (e) {
+                    console.debug('Empty-state agent SSE watch:', e);
+                }
+            }
+        });
+    }
     _emptyStateAgentWatchTimer = setInterval(async () => {
         if (!isEmptyStateVisible() || currentChatId != null) {
             stopEmptyStateAgentWatch();
+            return;
+        }
+        if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
             return;
         }
         try {
@@ -717,7 +736,7 @@ function startEmptyStateAgentWatch() {
         } catch (e) {
             console.debug('Empty-state agent watch:', e);
         }
-    }, 1500);
+    }, 3000);
 }
 
 function showChatView(isLoaded) {

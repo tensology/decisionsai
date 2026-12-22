@@ -1382,10 +1382,30 @@ function initAdvancedTab() {
 async function loadMacosPermissionsPanel() {
     var panel = document.getElementById('macos-permissions-panel');
     var statusEl = document.getElementById('macos-permissions-status');
+    var hostEl = document.getElementById('macos-permissions-host');
+    var feedbackEl = document.getElementById('macos-permissions-feedback');
+    var checkBtn = document.getElementById('macos-permissions-check');
     if (!panel || !statusEl) return;
 
+    if (checkBtn) {
+        checkBtn.disabled = true;
+        checkBtn.textContent = 'Checking...';
+    }
+
+    function showPermFeedback(msg, isError) {
+        if (!feedbackEl) return;
+        if (!msg) {
+            feedbackEl.textContent = '';
+            feedbackEl.classList.add('hidden');
+            return;
+        }
+        feedbackEl.textContent = msg;
+        feedbackEl.className = 'text-xs mb-2 ' + (isError ? 'text-red-400' : 'text-blue-300');
+    }
+
+    var permApiBase = (typeof settingsBase !== 'undefined' ? settingsBase : '') + '/api/advanced/macos-permissions';
     try {
-        var res = await fetch('/api/advanced/macos-permissions');
+        var res = await fetch(permApiBase);
         var data = await res.json();
         if (!data.supported) {
             panel.classList.add('hidden');
@@ -1394,67 +1414,114 @@ async function loadMacosPermissionsPanel() {
         }
         panel.classList.remove('hidden');
         syncAdvancedPermissionsPanelVisibility();
+
+        if (hostEl) {
+            var toggleLabel = (data.tcc_host && data.tcc_host.toggle_label) || data.python_executable || '';
+            if (toggleLabel) {
+                hostEl.textContent = 'App or binary to enable in macOS System Settings: ' + toggleLabel;
+                hostEl.classList.remove('hidden');
+            } else {
+                hostEl.classList.add('hidden');
+            }
+        }
+
         statusEl.innerHTML = '';
-        (data.display_items || data.items || []).forEach(function (item) {
+        var rows = data.direct_items || data.display_items || data.items || [];
+        rows.forEach(function (item) {
             var row = document.createElement('div');
-            row.className = 'border border-[#565869] rounded-md p-3 bg-[#40414f]';
+            row.className = 'macos-perm-row';
             var ok = !!item.ok;
-            var title = document.createElement('div');
-            title.className = 'flex items-center justify-between gap-2';
-            title.innerHTML = '<span class="text-[#ececf1] font-medium">' + escapeHtml(item.title || item.id) + '</span>'
-                + '<span class="' + (ok ? 'text-green-400' : 'text-amber-400') + '">' + (ok ? 'OK' : 'Needs setup') + '</span>';
-            row.appendChild(title);
-            if (item.detail) {
-                var detail = document.createElement('p');
-                detail.className = 'text-xs text-gray-400 mt-1';
-                detail.textContent = item.detail;
-                row.appendChild(detail);
-            }
-            if (!ok && item.enable_in_settings) {
-                var hint = document.createElement('pre');
-                hint.className = 'text-xs text-gray-500 mt-2 whitespace-pre-wrap font-sans';
-                hint.textContent = item.enable_in_settings;
-                row.appendChild(hint);
-            }
-            if (!ok) {
-                var actions = document.createElement('div');
-                actions.className = 'flex flex-wrap gap-2 mt-2';
-                if (item.settings_pane) {
-                    var openBtn = document.createElement('button');
-                    openBtn.type = 'button';
-                    openBtn.className = 'px-3 py-1 rounded text-xs border border-white/20 hover:bg-white/10 text-[#ececf1]';
-                    openBtn.textContent = 'Open System Settings';
-                    openBtn.addEventListener('click', function () {
-                        fetch('/api/advanced/macos-permissions/open-pane', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ pane: item.settings_pane })
-                        });
-                    });
-                    actions.appendChild(openBtn);
-                }
-                if (item.can_prompt && item.prompt_target) {
-                    var promptBtn = document.createElement('button');
-                    promptBtn.type = 'button';
-                    promptBtn.className = 'px-3 py-1 rounded text-xs border border-white/20 hover:bg-white/10 text-[#ececf1]';
-                    promptBtn.textContent = 'Show permission prompt';
-                    promptBtn.addEventListener('click', async function () {
-                        await fetch('/api/advanced/macos-permissions/prompt', {
+
+            var topBar = document.createElement('div');
+            topBar.className = 'flex items-center justify-between gap-3 flex-wrap';
+
+            var titleWrap = document.createElement('div');
+            titleWrap.className = 'flex items-center gap-2 min-w-0';
+
+            var titleSpan = document.createElement('span');
+            titleSpan.className = 'text-sm text-[#ececf1] font-medium';
+            titleSpan.textContent = item.title || item.id;
+            titleWrap.appendChild(titleSpan);
+
+            var badge = document.createElement('span');
+            badge.className = 'macos-perm-badge ' + (ok ? 'macos-perm-badge--ok' : 'macos-perm-badge--pending');
+            badge.textContent = ok ? 'Enabled' : 'Needs approval';
+            titleWrap.appendChild(badge);
+            topBar.appendChild(titleWrap);
+
+            var actions = document.createElement('div');
+            actions.className = 'flex items-center flex-wrap gap-2';
+            if (!ok && item.can_prompt && item.prompt_target) {
+                var promptBtn = document.createElement('button');
+                promptBtn.type = 'button';
+                promptBtn.className = 'macos-perm-btn macos-perm-btn--primary';
+                promptBtn.textContent = 'Request access';
+                promptBtn.addEventListener('click', async function () {
+                    promptBtn.disabled = true;
+                    promptBtn.textContent = 'Requesting...';
+                    try {
+                        var pRes = await fetch(permApiBase + '/prompt', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ kind: item.prompt_target })
                         });
-                        loadMacosPermissionsPanel();
-                    });
-                    actions.appendChild(promptBtn);
-                }
-                row.appendChild(actions);
+                        var pData = await pRes.json();
+                        showPermFeedback(
+                            (item.title || item.id) + ': ' + (pData.detail || (pData.success ? 'Enabled.' : 'Approve in System Settings, then click Check again.')),
+                            false
+                        );
+                    } catch (_err) {
+                        showPermFeedback('Could not trigger macOS prompt for ' + (item.title || item.id) + '.', true);
+                    }
+                    await loadMacosPermissionsPanel();
+                });
+                actions.appendChild(promptBtn);
+            }
+            if (item.settings_pane) {
+                var openBtn = document.createElement('button');
+                openBtn.type = 'button';
+                openBtn.className = 'macos-perm-btn macos-perm-btn--secondary';
+                openBtn.textContent = 'Open System Settings';
+                openBtn.addEventListener('click', async function () {
+                    openBtn.disabled = true;
+                    openBtn.textContent = 'Opening...';
+                    try {
+                        await fetch(permApiBase + '/open-pane', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ pane: item.settings_pane })
+                        });
+                        showPermFeedback('Opened macOS System Settings for ' + (item.title || item.id) + '. Toggle approval, then click Check again.', false);
+                    } catch (_err) {
+                        showPermFeedback('Could not open System Settings pane.', true);
+                    } finally {
+                        openBtn.disabled = false;
+                        openBtn.textContent = 'Open System Settings';
+                    }
+                });
+                actions.appendChild(openBtn);
+            }
+            if (actions.childNodes.length > 0) {
+                topBar.appendChild(actions);
+            }
+            row.appendChild(topBar);
+
+            if (item.detail) {
+                var detail = document.createElement('p');
+                detail.className = 'text-xs text-gray-300 mt-1.5';
+                detail.textContent = item.detail;
+                row.appendChild(detail);
             }
             statusEl.appendChild(row);
         });
     } catch (e) {
-        statusEl.innerHTML = '<p class="text-red-400">Could not load permission status.</p>';
+        statusEl.innerHTML = '<p class="text-red-400 text-xs">Could not load macOS permission status. Click Check again to retry.</p>';
         syncAdvancedPermissionsPanelVisibility();
+    } finally {
+        if (checkBtn) {
+            checkBtn.disabled = false;
+            checkBtn.textContent = 'Check again';
+        }
     }
 }
 
@@ -1523,6 +1590,9 @@ if (document.readyState === 'loading') {
     if (document.getElementById('tab-advanced')) {
         loadAdvancedSettings();
         initAdvancedTab();
+        loadMacosPermissionsPanel();
+        var macPermCheckReady = document.getElementById('macos-permissions-check');
+        if (macPermCheckReady) macPermCheckReady.addEventListener('click', loadMacosPermissionsPanel);
         var googleBtn = document.getElementById('google_connect_btn');
         if (googleBtn) googleBtn.addEventListener('click', connectGoogle);
         var telegramBtn = document.getElementById('telegram_connect_btn');

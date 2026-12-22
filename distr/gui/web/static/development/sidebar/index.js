@@ -831,12 +831,14 @@ export function createSidebar({ context, actions, el }) {
         }
     }
     async function primeBoardTerminalSessions() {
-        // Load each linked project's sessions once so the icon reflects the real state.
-        const ids = new Set(context.boards.map(board => Number(board.project_id || 0))
-            .filter(id => id && !state.primedTerminalProjects.has(id) && actions.hasStartupTerminalCommands?.(id)));
-        if (!ids.size || !actions.loadProjectTerminalSessions) return;
+        // Load each linked project's sessions once via the batched status endpoint (1 request, not 3*N).
+        const ids = [...new Set(context.boards.map(board => Number(board.project_id || 0))
+            .filter(id => id && !state.primedTerminalProjects.has(id) && actions.hasStartupTerminalCommands?.(id)))];
+        if (!ids.length) return;
         ids.forEach(id => state.primedTerminalProjects.add(id));
-        await Promise.all([...ids].map(id => actions.loadProjectTerminalSessions(id).catch(() => [])));
+        if (typeof actions.syncTerminalStatuses === 'function') {
+            await actions.syncTerminalStatuses().catch(() => {});
+        }
         renderSidebar();
     }
     function boardGroupHtml(board) {

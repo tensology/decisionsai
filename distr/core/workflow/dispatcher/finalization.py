@@ -60,7 +60,8 @@ def _finalize_development_chat_turn(
 def _deliver_run_reply(ticket_id: int, result_text: str | list[str], *, previous_packets: list[str] | None = None,
                        run_id: int | None = None,
                        workflow_id: int | None = None, chat_id: int | None = None,
-                       turn_id: int | None = None, recovering: bool = False) -> dict:
+                       turn_id: int | None = None, recovering: bool = False,
+                       completion_proof: dict | None = None) -> dict:
     """Send the ticket's closing reply when the worker returned one.
 
     Deterministic and idempotent: the reply phase is contracted to return a
@@ -124,7 +125,12 @@ def _deliver_run_reply(ticket_id: int, result_text: str | list[str], *, previous
                     db.commit()
         if not reply_text:
             return {'delivered': False, 'reason': 'No closing reply was returned.'}
-        outcome = deliver_ticket_reply(int(ticket_id), reply_text, approval_context=context)
+        outcome = deliver_ticket_reply(
+            int(ticket_id),
+            reply_text,
+            approval_context=context,
+            completion_proof=completion_proof,
+        )
         if outcome.get('duplicate') and outcome.get('receipt_matches') and outcome.get('delivery_status') == 'sent':
             # The provider already acknowledged this exact reply. Rebuild the
             # receipt even if the previous finalization stopped before saving it.
@@ -174,6 +180,9 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
     ticket_lifecycle_committed = False
     terminal_warning = ""
     cancel_source = "unknown"
+    project_folder = None
+    step_records_for_proof: List[dict] = []
+    completion_proof_dict: Optional[dict] = None
     try:
         with _d().get_session() as db:
             run_rec = db.query(AutoWorkflowRun).filter(AutoWorkflowRun.id == run_id).first()
@@ -201,6 +210,7 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
                     return None
                 project_id_raw = run_data.get("project_id") if isinstance(run_data, dict) else None
                 project_id = int(project_id_raw) if str(project_id_raw or "").isdigit() else None
+                project_folder = run_data.get("project_folder") if isinstance(run_data, dict) else None
                 result_packet = dict(run_data.get("result_packet") or {}) if isinstance(run_data, dict) else {}
             step_results = (
                 db.query(AutoWorkflowStepResult)
@@ -219,17 +229,15 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
                     "status": sr.status,
                     "result": _d().truncate_step_summary(sr.agent_response or "", sr.status or ""),
                 })
+                step_records_for_proof.append({
+                    "title": step_obj.name if step_obj else f"Step {sr.step_id}",
+                    "status": sr.status,
+                    "agent_response": output,
+                })
     except Exception:
         _d().logger.debug("Could not load step results for run %d", run_id)
         if recovering:
             return None
-
-    # Close the loop with the person who raised the ticket, exactly once.
-    reply_outcome = None
-    if str(status or "").lower() == "completed" and ticket_id:
-        reply_outcome = _d()._deliver_run_reply(int(ticket_id), worker_output,
-            previous_packets=previous_packets,
-            run_id=run_id, workflow_id=workflow_id, chat_id=chat_id, turn_id=turn_id, recovering=recovering)
 
     try:
         from distr.core.orchestrator import list_validation_records
@@ -237,6 +245,44 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
         validation_records = list_validation_records(run_id=run_id, limit=10)
     except Exception:
         _d().logger.debug("Could not load validation records for run %d", run_id)
+
+    try:
+        from distr.core.workflow.completion_proof import collect_run_completion_proof
+
+        with _d().get_session() as proof_db:
+            completion_proof_dict = collect_run_completion_proof(
+                proof_db,
+                run_id=run_id,
+                ticket_id=ticket_id,
+                chat_id=chat_id,
+                turn_id=turn_id,
+                run_status=status,
+                step_results=step_records_for_proof,
+                validation_records=validation_records,
+                terminal_warning=terminal_warning,
+                project_folder=project_folder,
+            ).to_dict()
+    except Exception:
+        _d().logger.debug("Could not build completion proof for run %d", run_id, exc_info=True)
+
+    # Close the loop with the person who raised the ticket, exactly once.
+    reply_outcome = None
+    if str(status or "").lower() == "completed" and ticket_id:
+        deliver_kwargs = dict(
+            previous_packets=previous_packets,
+            run_id=run_id,
+            workflow_id=workflow_id,
+            chat_id=chat_id,
+            turn_id=turn_id,
+            recovering=recovering,
+        )
+        if completion_proof_dict is not None:
+            deliver_kwargs["completion_proof"] = completion_proof_dict
+        try:
+            reply_outcome = _d()._deliver_run_reply(int(ticket_id), worker_output, **deliver_kwargs)
+        except TypeError:
+            deliver_kwargs.pop("completion_proof", None)
+            reply_outcome = _d()._deliver_run_reply(int(ticket_id), worker_output, **deliver_kwargs)
 
     run_result = _d().build_workflow_run_receipt(
         run_id=run_id,
@@ -257,6 +303,8 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
         run_result["terminal_warning"] = terminal_warning
     if reply_outcome is not None:
         run_result['reply_delivery'] = reply_outcome
+    if completion_proof_dict is not None:
+        run_result['completion_proof'] = completion_proof_dict
     try:
         with _d().get_session() as db:
             if db.get_bind().dialect.name == "sqlite":
@@ -286,6 +334,8 @@ def _record_terminal_receipt(run_id: int, workflow_id: int, status: str, *, reco
                     run_result['reply_delivery'] = latest_reply
                 if 'reply_delivery' in run_result:
                     run_data['reply_delivery'] = run_result['reply_delivery']
+                if completion_proof_dict is not None:
+                    run_data['completion_proof'] = completion_proof_dict
                 if (type(chat_id) is int and type(turn_id) is int and not run_data.get("terminal_receipt")
                         and run_rec.chat_id == chat_id and run_data.get("development_turn_id") == turn_id):
                     from distr.core.db import Chat

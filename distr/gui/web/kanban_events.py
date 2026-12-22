@@ -56,12 +56,21 @@ def _push_ws_update(version: int, board_id: Optional[int], event_type: str, payl
 
 
 def increment_kanban_updated(board_id: Optional[int], event_type: str = "board_changed", payload: Optional[Dict[str, Any]] = None) -> None:
-    """Increment board update counter and push websocket event."""
+    """Increment board update counter and push websocket + SSE event."""
     global _kanban_update_counter
     with _lock:
         _kanban_update_counter += 1
         v = _kanban_update_counter
     _push_ws_update(v, board_id, event_type, payload)
+    try:
+        from distr.core.events import DEVELOPMENT_SHELL_UPDATED, get_event_bus
+
+        get_event_bus().publish(
+            DEVELOPMENT_SHELL_UPDATED,
+            {"source": "kanban", "version": v, "board_id": board_id, "event": event_type},
+        )
+    except Exception:
+        pass
 
 
 def get_kanban_update_counter() -> int:

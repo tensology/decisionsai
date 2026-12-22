@@ -283,6 +283,7 @@ class LLMSettings(BaseModel):
     computer_use_model: str = ""
     live_provider: Optional[str] = None
     live_model: Optional[str] = None
+    live_tts_enabled: Optional[bool] = None
     project_cli_low_backend: str = "cursor"
     project_cli_low_model: str = "auto"
     project_cli_medium_backend: str = "codex"

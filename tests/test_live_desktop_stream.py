@@ -12,6 +12,13 @@ from distr.core.agent.services.s2s import create_live_s2s_session, run_live_desk
 from distr.core.agent.tools.input.sidecar_http import _apply_secure_field_mask_to_result
 
 
+@pytest.fixture(autouse=True)
+def isolate_live_history(tmp_path, monkeypatch):
+    from distr.gui.oracle import live_runtime
+    from distr.core.agent.services.live.live_control import LiveHistory
+    monkeypatch.setattr(live_runtime, "LiveHistory", lambda: LiveHistory(tmp_path))
+
+
 def screenshot(color="white"):
     buf = BytesIO()
     Image.new("RGB", (1600, 800), color).save(buf, "PNG")
@@ -340,8 +347,8 @@ def test_oracle_menu_and_floating_live_panel_synthetic(monkeypatch):
 
     # 1. Oracle menu exposes Decisions Live as a checkable toggle (no duplicate, no pop-up)
     menu_src = inspect.getsource(MenuTrayMixin.create_menu)
-    assert 'QAction("Decisions Live"' in menu_src
-    assert menu_src.count('QAction("Decisions Live"') == 1
+    assert 'QAction("Basejump Live"' in menu_src
+    assert menu_src.count('QAction("Basejump Live"') == 1
     assert "self.toggle_live_desktop" in menu_src
     assert "open_live_desktop_panel" not in menu_src
 
@@ -856,6 +863,7 @@ def test_live_runtime_bridge_panel_overlay_mouse_yield_and_stop(monkeypatch):
         mic_stream_factory=fake_mic,
         system_audio_stream_factory=fake_sys_audio,
         tool_executor=slow_click,
+        confirm_action=lambda *_: True,
         safety_gate_factory=lambda: SafetyGate(mode="drive", platform="macos", confirmations=False),
         overlay_factory=FakeOverlay,
         pointer_pos_fn=lambda: (pointer_xy[0], pointer_xy[1]),
@@ -884,6 +892,7 @@ def test_live_runtime_bridge_panel_overlay_mouse_yield_and_stop(monkeypatch):
         assert panel.start_session() is True
         assert bridge.is_running is True
         assert overlay_events == ["show"]
+        assert bridge.annotation_state.agent_cursor.snapshot()["visible"]
         assert created_sessions[0].provider == "gemini"
         assert created_sessions[0].model == "gemini-live-1"
         assert len(created_sessions[0].tools) > 0
@@ -932,7 +941,7 @@ def test_live_runtime_bridge_panel_overlay_mouse_yield_and_stop(monkeypatch):
         assert panel.is_active is False
         assert bridge.is_running is False
         assert "disconnected" in panel.error_label.text().lower()
-        assert "close" in overlay_events
+        assert overlay_events == ["show", "close"]
     finally:
         panel.stop_session("test_cleanup")
         bridge.stop("test_cleanup")
@@ -1129,6 +1138,7 @@ def test_live_runtime_voice_sink_non_primary_display_and_confirm_prompt(monkeypa
         # This test exercises the voice sink and barge-in flush, so opt in to spoken replies
         # (Live is silent by default, matching FreeFall).
         speak_replies=True,
+        confirm_action=lambda tool, args, verdict: True if verdict.reason == "foreground_once" else bridge._request_confirmation(tool, args, verdict),
         tool_executor=lambda name, args: executed_actions.append((name, dict(args))) or {"ok": True},
         safety_gate_factory=lambda: SafetyGate(mode="drive", platform="macos", confirmations=True),
         overlay_factory=lambda state: None,
@@ -1385,7 +1395,7 @@ def test_keyboard_focus_disclosure_and_target_label_provenance():
     )
     disclosure = sel.disclosure_text()
     assert "pointer pinned to display 202" in disclosure
-    assert "keyboard/shortcuts follow OS focus" in disclosure
+    assert "permission required for each foreground action" in disclosure
 
     # Model-supplied target label must be explicitly marked unverified
     unverified = format_confirmation_prompt(
@@ -1544,7 +1554,7 @@ def test_actual_pinned_executor_dispatch_and_display_bound_overlay():
 
 
 def test_multi_display_addressing_switching_hotplug_and_union_overlay():
-    """Verify multi-display union geometry, explicit addressing, switching, ambiguous/unshared fail-closed, and union overlay."""
+    """Verify multi-display union geometry, explicit addressing, switching, composite fallback for omitted display_id, unshared fail-closed, and union overlay."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6 import QtWidgets
@@ -1571,9 +1581,10 @@ def test_multi_display_addressing_switching_hotplug_and_union_overlay():
     m_right = map_action_to_opted_in_displays("click", {"display_id": "202", "norm_x": 0.5, "norm_y": 0.25}, opted)
     assert (m_right["x"], m_right["y"]) == (2792, 360) and m_right["scale_factor"] == 1.0
 
-    # 3) Ambiguous omitted display_id with multiple displays fails closed
-    with pytest.raises(PointerConfinementError, match="Ambiguous"):
-        map_action_to_opted_in_displays("click", {"norm_x": 0.5, "norm_y": 0.5}, opted)
+    # 3) Omitted display_id with multiple displays resolves on the composited all-displays frame
+    m_comp = map_action_to_opted_in_displays("click", {"norm_x": 0.5, "norm_y": 0.5}, opted)
+    # union (-1920, 0, 5992x1440): (0.5, 0.5) -> desktop (1076, 720) on the primary display
+    assert (m_comp["x"], m_comp["y"]) == (1076, 720) and m_comp["display_id"] == "101"
 
     # 4) Switching active_display_id resolves omitted display_id to that opted-in display
     m_switched = map_action_to_opted_in_displays(
@@ -2039,7 +2050,11 @@ def test_agent_pointer_move_does_not_self_interrupt_but_user_move_yields():
         bridge._poll_pointer()
         assert yields == [], yields
 
-        # Real user move afterwards still yields.
+        # Ordinary work during background control is independent.
+        cursor["xy"] = (500, 180)
+        bridge._poll_pointer()
+        assert yields == []
+        bridge._agent_acting_count = 1
         cursor["xy"] = (500, 200)
         bridge._poll_pointer()
         assert len(yields) == 1 and yields[0].startswith("physical_mouse_override")
@@ -2273,70 +2288,51 @@ def test_agent_cursor_spawns_at_anchor_glides_pulses_and_hides():
     assert c.snapshot(now=3.0)["visible"] is False
 
 
-def test_runtime_agent_cursor_lifecycle_on_start_action_yield_and_stop():
-    import asyncio
-
+def test_live_cursor_moves_independently_for_click_drag_and_scroll():
     app, _ = _slice_panel()
     calls = []
-    bridge = _slice3_bridge(calls, background_input=_FakeBackground(ok=True))
+    bg = _FakeBackground()
+    bridge = _slice3_bridge(calls, background_input=bg)
+    sel = _slice3_selection()
+    bridge.start(sel)
     cursor = bridge.annotation_state.agent_cursor
-    sel = _slice3_selection()
-    bridge.start(sel)
     try:
-        snap = cursor.snapshot()
-        assert snap["visible"] and snap["anchor"] == (500.0, 400.0)
+        assert cursor.snapshot()["visible"]
         ex = bridge._build_pinned_executor(sel)
-        res = asyncio.run(ex("click", {"norm_x": 0.8, "norm_y": 0.75}))
-        assert res["ok"]
-        snap = cursor.snapshot()
-        assert snap["visible"]
-        # Glide target is the mapped desktop point of the click.
-        assert abs(snap["x"] - 800) <= 1 and abs(snap["y"] - 600) <= 1
-        assert snap["pulse"] is not None
-
-        bridge.interrupt("physical_mouse_override:40px")
-        assert cursor.snapshot()["visible"] is False
+        for name, args in [
+            ("click", {"norm_x": 0.2, "norm_y": 0.4}),
+            ("double_click", {"norm_x": 0.4, "norm_y": 0.5}),
+            ("right_click", {"norm_x": 0.4, "norm_y": 0.5}),
+            ("drag", {"from_norm_x": 0.2, "from_norm_y": 0.2, "to_norm_x": 0.6, "to_norm_y": 0.5}),
+            ("scroll", {"norm_x": 0.5, "norm_y": 0.5, "direction": "down"}),
+        ]:
+            assert asyncio.run(ex(name, args))["ok"]
+            assert cursor.snapshot()["pulse"]
+        assert [c[0] for c in bg.calls] == ["click", "click", "click", "drag", "scroll"]
+        assert not calls and not bridge._agent_pointer_busy
     finally:
         bridge.stop("test")
-    assert cursor.snapshot()["visible"] is False
+    assert not cursor.snapshot()["visible"]
 
 
-def test_background_click_uses_ax_or_pid_without_sidecar_and_falls_back_when_unavailable():
-    import asyncio
+def test_live_fallback_asks_once_every_time_and_failed_type_blocks_return():
+    _slice_panel()
+    calls, prompts = [], []
+    decisions = iter([False, True, False, False, False, False])
+    def ask(tool, args, verdict):
+        assert verdict.reason == "foreground_once"
+        prompts.append(tool)
+        return next(decisions)
 
-    app, _ = _slice_panel()
-    sel = _slice3_selection()
-
-    # Background delivery succeeds: sidecar (which moves the real pointer) is never called.
-    calls = []
-    bg = _FakeBackground(ok=True, via="ax-press")
-    bridge = _slice3_bridge(calls, background_input=bg)
-    bridge.start(sel)
-    try:
-        res = asyncio.run(bridge._build_pinned_executor(sel)("click", {"norm_x": 0.3, "norm_y": 0.3}))
-        assert res["ok"] and res["via"] == "ax-press"
-        assert bg.calls and bg.calls[0][0] == "click"
-        assert calls == []
-        # Drawn cursor still shows where the agent clicked.
-        snap = bridge.annotation_state.agent_cursor.snapshot()
-        assert snap["visible"] and abs(snap["x"] - 300) <= 1 and abs(snap["y"] - 240) <= 1
-    finally:
-        bridge.stop("test")
-
-    # Background delivery unavailable: clean fallback to the existing sidecar HID click.
-    calls = []
-    bg = _FakeBackground(ok=False)
-    bridge = _slice3_bridge(calls, background_input=bg)
-    bridge.start(sel)
-    try:
-        res = asyncio.run(bridge._build_pinned_executor(sel)("click", {"norm_x": 0.6, "norm_y": 0.5}))
-        assert res["ok"]
-        assert [c[0] for c in calls] == ["click"]
-        assert bridge.mouse_yield._last_injected_xy is not None  # note_injected_move still recorded
-        snap = bridge.annotation_state.agent_cursor.snapshot()
-        assert snap["visible"] and abs(snap["x"] - 600) <= 1 and abs(snap["y"] - 400) <= 1
-    finally:
-        bridge.stop("test")
+    bridge = _slice3_bridge(calls, background_input=_FakeBackground(False), confirm_action=ask, require_foreground_approval=True)
+    ex = bridge._build_pinned_executor(_slice3_selection())
+    for expected in [False, True, False]:
+        assert asyncio.run(ex("click", {"norm_x": .5, "norm_y": .5}))["ok"] is expected
+    for name, args in [("type_text", {"text": "sample"}), ("press_keys", {"keys": "return"}),
+                       ("focus_window", {"process_name": "Brave"}), ("launch_app", {"executable": "Safari"})]:
+        assert not asyncio.run(ex(name, args))["ok"]
+    assert prompts == ["click"] * 3 + ["type_text", "focus_window", "launch_app"]
+    assert [c[0] for c in calls] == ["click"]
 
 
 def test_mac_background_input_ax_press_then_pid_and_never_hid():
@@ -2850,7 +2846,7 @@ def test_live_menu_toggle_confirmation_dialog_resolves_and_clears(monkeypatch):
         bridge.confirmation_requested.emit("c2", "press_keys", {"keys": "cmd+q"}, "close_combo_requires_confirm")
         app.processEvents()
         box = host._live_desktop_confirm_box
-        allow = [b for b in box.buttons() if b.text() == "Allow"][0]
+        allow = [b for b in box.buttons() if b.text() == "Allow once"][0]
         allow.click()
         app.processEvents()
         assert bridge.resolved[-1] == ("c2", True)
@@ -2896,7 +2892,8 @@ def test_live_menu_toggle_starts_bridge_with_spoken_replies(monkeypatch):
         host.live_desktop_action.trigger()
         app.processEvents()
         assert host.live_desktop_action.isChecked() is True
-        assert seen.get("speak_replies") is True, seen
+        # "Enable TTS response" is off by default, so the menu toggle starts Live silent.
+        assert seen.get("speak_replies") is False, seen
         assert notes == []
     finally:
         host._close_live_desktop_panel()
@@ -2987,7 +2984,7 @@ def test_live_caption_pill_worker_thread_chunks_spacing_autohide_reset_and_stop(
         assert abs(g.center().x() - geo.center().x()) <= 2
         assert g.bottom() < geo.bottom()
         assert g.top() > geo.center().y()
-        assert g.width() <= 680
+        assert g.width() <= 820
 
         # Final event carrying the whole utterance replaces the streamed text.
         full = "Hey there! I see your terminal and your email open. What are we working on today?"
@@ -2998,7 +2995,7 @@ def test_live_caption_pill_worker_thread_chunks_spacing_autohide_reset_and_stop(
         long_text = " ".join(["This is a fairly long spoken reply from Decisions Live"] * 8)
         from_worker([LiveDuplexEvent("transcript_model", {"text": long_text, "final": True, "transcript_id": "m2"})])
         assert len(pill.lines()) <= 3
-        assert pill.geometry().width() <= 680
+        assert pill.geometry().width() <= 820
         assert pill.lines()[-1].endswith("Decisions Live")
 
         # A new user turn resets and hides the caption straight away.
@@ -3072,3 +3069,216 @@ def test_live_caption_pill_worker_thread_chunks_spacing_autohide_reset_and_stop(
             app.processEvents()
 
     assert touched_off_main == [], touched_off_main
+
+
+
+def test_live_menu_toggle_speak_replies_follows_live_tts_enabled(monkeypatch):
+    """Menu toggle passes speak_replies from the saved live_tts_enabled setting (default off)."""
+    from distr.gui.oracle import live_runtime as live_runtime_mod
+    from distr.gui.oracle import menu as menu_mod
+
+    def run(settings):
+        seen = {}
+        monkeypatch.setattr(menu_mod, "load_settings_from_db", lambda: settings)
+        app, host, notes = _live_menu_host(monkeypatch)
+        fake_cls = live_runtime_mod.LiveDesktopRuntimeBridge
+        orig_init = fake_cls.__init__
+
+        def spy_init(self, parent=None, **kwargs):
+            seen.update(kwargs)
+            orig_init(self, parent, **kwargs)
+
+        monkeypatch.setattr(fake_cls, "__init__", spy_init)
+        try:
+            host.live_desktop_action.trigger()
+            app.processEvents()
+            bridge = host._live_desktop_runtime
+            return seen.get("speak_replies"), getattr(bridge, "_speak_replies", None)
+        finally:
+            host._close_live_desktop_panel()
+            host.close()
+            monkeypatch.setattr(fake_cls, "__init__", orig_init)
+
+    assert run({})[0] is False
+    assert run({"live_tts_enabled": False})[0] is False
+    assert run({"live_tts_enabled": True})[0] is True
+
+
+# ---------------------------------------------------------------------------
+# Slice 5: foreground sidecar clicks, focus_window matching, prompt rules, logging
+# ---------------------------------------------------------------------------
+
+
+_S5_WINDOWS = [
+    {"pid": 24176, "process_name": "Brave Browser", "title": "Mailshot", "is_foreground": True},
+    {"pid": 97922, "process_name": "Finder", "title": "media", "is_foreground": False},
+    {"pid": 829, "process_name": "Warp", "title": "paul", "is_foreground": False},
+]
+_S5_APPS = [
+    {"pid": 24176, "process_name": "Brave Browser", "bundle_id": "com.brave.Browser"},
+    {"pid": 71513, "process_name": "Google Chrome", "bundle_id": "com.google.Chrome"},
+    {"pid": 97922, "process_name": "Finder", "bundle_id": "com.apple.finder"},
+    {"pid": 829, "process_name": "Warp", "bundle_id": "dev.warp.Warp-Stable"},
+]
+
+
+def test_slice5_focus_window_matching_visible_partial_case_and_running_app():
+    from distr.core.agent.tools.input.window_ops import resolve_live_focus_target
+
+    r = lambda n, **k: resolve_live_focus_target(n, k.pop("title", ""), windows=_S5_WINDOWS, apps=_S5_APPS, **k)
+    assert r("Brave Browser")["pid"] == 24176
+    assert r("brave")["pid"] == 24176
+    assert r("BRAVE")["pid"] == 24176
+    assert r("warp")["pid"] == 829
+    # Chrome is running but has no on-screen window: still resolvable by pid.
+    chrome = r("Google Chrome")
+    assert chrome["pid"] == 71513 and chrome["source"] == "running_app"
+    assert r("chrome")["pid"] == 71513
+    assert r("com.google.Chrome")["pid"] == 71513
+
+
+def test_slice5_focus_window_miss_lists_open_apps_and_live_returns_error():
+    from distr.core.agent.services.live.gemini_live_desktop import execute_live_desktop_tool
+    from distr.core.agent.tools.input import window_ops
+
+    miss = window_ops.resolve_live_focus_target("Photoshop", "", windows=_S5_WINDOWS, apps=_S5_APPS)
+    assert miss["pid"] == 0
+    assert "Brave Browser" in miss["open_apps"] and "Google Chrome" in miss["open_apps"]
+    assert "Currently open apps" in miss["error"]
+
+    sidecar_calls = []
+
+    def fake_sidecar(tool, params, timeout=10):
+        sidecar_calls.append((tool, dict(params)))
+        if tool == "list_windows":
+            return {"windows": _S5_WINDOWS}
+        return {"success": True}
+
+    import unittest.mock as um
+    with um.patch.object(window_ops, "macos_running_apps", return_value=_S5_APPS):
+        res = execute_live_desktop_tool("focus_window", {"process_name": "Photoshop"}, sidecar_caller=fake_sidecar)
+        assert res["ok"] is False and "Brave Browser" in res["error"]
+        assert not any(t == "focus_window" for t, _ in sidecar_calls)
+        res = execute_live_desktop_tool("focus_window", {"process_name": "Google Chrome"}, sidecar_caller=fake_sidecar)
+        assert res["ok"] is True and res["pid"] == 71513
+        assert ("focus_window", {"pid": 71513}) in sidecar_calls
+        res = execute_live_desktop_tool("focus_window", {"process_name": "brave"}, sidecar_caller=fake_sidecar)
+        assert res["ok"] is True and res["pid"] == 24176
+
+
+def test_slice5_live_instruction_direct_click_and_no_view_only():
+    from distr.core.agent.services.live.gemini_live_desktop import LIVE_DESKTOP_SYSTEM_INSTRUCTION as ins
+
+    low = ins.lower()
+    assert "destructive or irreversible actions" in low and "never claim something opened" in low
+    assert "call click directly" in low
+    assert "do not call focus_window first" in low
+    assert "open apps" in low
+
+
+def test_slice5_info_logging_for_live_tool_calls(caplog):
+    import asyncio
+    import logging
+
+    from distr.core.agent.services.live.gemini_live_desktop import execute_live_desktop_tool
+
+    caplog.set_level(logging.INFO)
+
+    def fake_sidecar(tool, params, timeout=10):
+        return {"success": True}
+
+    execute_live_desktop_tool("type_text", {"text": "hunter2-secret"}, sidecar_caller=fake_sidecar)
+    execute_live_desktop_tool("click", {"norm_x": 0.2, "norm_y": 0.3}, sidecar_caller=fake_sidecar)
+    msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO and "Live tool call" in r.getMessage()]
+    assert any("type_text" in m and "text_len=14" in m and "result=ok" in m for m in msgs), msgs
+    assert not any("hunter2" in m for m in msgs)
+    assert any("click" in m and "norm_x=0.2" in m and "elapsed_ms=" in m for m in msgs), msgs
+
+    app, _ = _slice_panel()
+    calls = []
+    bridge = _slice3_bridge(calls, background_input=_FakeBackground())
+    sel = _slice3_selection()
+    bridge.start(sel)
+    try:
+        caplog.clear()
+        asyncio.run(bridge._build_pinned_executor(sel)("click", {"norm_x": 0.3, "norm_y": 0.3}))
+        msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO and "Live tool call" in r.getMessage()]
+        assert any("click" in m and "via=ax-press" in m and "result=ok" in m for m in msgs), msgs
+    finally:
+        bridge.stop("test")
+
+
+def test_live_local_history_transcripts_and_action_privacy(tmp_path):
+    from distr.core.agent.services.s2s.gemini_live_duplex import LiveDuplexEvent
+    from distr.core.agent.services.s2s.realtime_live import parse_realtime_wire_event
+    from distr.core.agent.services.live.live_control import LiveHistory
+    app, panel = _slice_panel()
+    bridge = _slice3_bridge([], confirm_action=lambda *_: False, require_foreground_approval=True)
+    history = bridge._history = LiveHistory(tmp_path)
+    bridge._dispatch_event(LiveDuplexEvent("transcript_user", {"text": "Open notes", "final": True}))
+    bridge._dispatch_event(parse_realtime_wire_event({"type": "response.output_text.done", "text": "Ready"})[0])
+    ex = bridge._build_pinned_executor(_slice3_selection())
+    assert not asyncio.run(ex("type_text", {"text": "do-not-record"}))["ok"]
+    rows = history.path.read_text()
+    assert "do-not-record" not in rows
+    assert "Open notes" in rows and "Ready" in rows and "foreground_denied" in rows
+    assert history.path.stat().st_mode & 0o777 == 0o600
+
+
+def test_live_production_routing_and_stale_click_guard(monkeypatch):
+    from distr.gui.oracle import live_runtime as runtime
+    from distr.core.agent.services.live.live_control import WindowControl
+    from distr.core.agent.services.live import gemini_live_desktop as desktop
+    app, panel = _slice_panel()
+    bg = _FakeBackground(via="pid-events")
+    bg.available = lambda: True
+    bg.window_at = lambda *_: (321, 45, 0, 0)
+    monkeypatch.setattr(WindowControl, "windows", lambda self: iter([((321, 45), "Notes")]))
+    monkeypatch.setattr(WindowControl, "safe", lambda self: self.target == (321, 45))
+    monkeypatch.setattr(WindowControl, "signature", lambda self: b"same")
+    monkeypatch.setattr(desktop, "execute_live_desktop_tool", lambda *_a, **_kw: pytest.fail("foreground"))
+    bridge = runtime.LiveDesktopRuntimeBridge(background_input=bg, confirm_action=lambda *_: pytest.fail("prompt"), require_foreground_approval=True)
+    ex = bridge._build_pinned_executor(_slice3_selection())
+    for x in (0.4, 0.405):
+        result = asyncio.run(ex("click", {"norm_x": x, "norm_y": 0.2}))
+        assert not result["ok"]
+    assert "Repeated" in result["error"]
+    assert len(bg.calls) == 1
+    assert asyncio.run(ex("focus_window", {"process_name": "Notes"}))["activated"] is False
+
+
+def test_live_mac_key_route_never_posts_global_events(monkeypatch):
+    q = pytest.importorskip("Quartz")
+    from distr.core.agent.services.live.gemini_live_desktop import _post_macos_keys
+    from distr.core.agent.services.live.background_input import DECISIONS_EVENT_TAG
+    sent = []
+    monkeypatch.setattr(q, "CGEventPost", lambda *_: pytest.fail("global event"))
+    monkeypatch.setattr(q, "CGEventPostToPid", lambda pid, ev: sent.append(
+        (pid, q.CGEventGetIntegerValueField(ev, q.kCGEventSourceUserData))))
+    _post_macos_keys(["cmd"], ["3"], pid=321)
+    assert sent == [(321, DECISIONS_EVENT_TAG)] * 2
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("click", {"norm_x": .4, "norm_y": .6}),
+    ("press_keys", {"keys": "cmd,3"}),
+])
+def test_foreground_permission_expires_if_window_changes(monkeypatch, tool, args):
+    from distr.gui.oracle import live_runtime as runtime
+    from distr.core.agent.services.live.live_control import WindowControl
+    from distr.core.agent.services.live import gemini_live_desktop as desktop
+    app, panel = _slice_panel()
+    bg = _FakeBackground()
+    bg.available = lambda: False
+    bg._load = lambda: True
+    prompts = []
+    def ask(name, data, verdict):
+        prompts.append((name, data["_live_owner"], verdict.reason))
+        return True
+    windows = iter([((321, 45), "Notes"), ((321, 46), "Notes")])
+    monkeypatch.setattr(WindowControl, "foreground_target", lambda *_: next(windows))
+    monkeypatch.setattr(desktop, "execute_live_desktop_tool", lambda *_a, **_kw: pytest.fail("stale approval"))
+    bridge = runtime.LiveDesktopRuntimeBridge(background_input=bg, confirm_action=ask, require_foreground_approval=True)
+    result = asyncio.run(bridge._build_pinned_executor(_slice3_selection())(tool, args))
+    assert not result["ok"] and "window changed" in result["error"]
+    assert prompts == [(tool, "Notes", "foreground_once")]

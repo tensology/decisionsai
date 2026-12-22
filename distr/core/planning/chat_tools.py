@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +65,6 @@ def expand_stencil_patches(edits: list[dict], items_by_id: dict[int, dict]) -> l
             edit["tool"] = "update_interface"
         expanded.append(edit)
     return expanded
-
 
 LAYERS_PREFIX = "# decisions-board-layers: "
 CUTROOM_LAYER_KINDS = {"text", "card", "image", "widget", "hyperframe", "blender_3d", "captions", "audio"}
@@ -373,6 +373,219 @@ def expand_cutroom_patches(
             edit.setdefault("title", existing.get("title") or "Interfaces")
             edit.setdefault("content_format", existing.get("content_format") or "wire")
             edit["tool"] = "update_interface"
+        expanded.append(edit)
+    return expanded
+
+
+def _find_md_heading_range(lines: list[str], heading: str) -> tuple[int, int]:
+    """Return (start_idx, end_idx) for a Markdown heading section (end_idx exclusive)."""
+    target = str(heading or "").strip()
+    if not target:
+        raise ValueError("Document patch requires a non-empty heading.")
+    target_norm = re.sub(r"\s+", " ", target).lower()
+    target_bare = re.sub(r"^#+\s*", "", target_norm)
+    start = None
+    level = 0
+    for idx, line in enumerate(lines):
+        m = re.match(r"^(#{1,6})\s+(.*)$", line.strip())
+        if not m:
+            continue
+        cur_level = len(m.group(1))
+        cur_full = re.sub(r"\s+", " ", line.strip()).lower()
+        cur_bare = re.sub(r"\s+", " ", m.group(2).strip()).lower()
+        if start is None:
+            if cur_full == target_norm or cur_bare == target_bare or (target_bare.startswith("fr-") and cur_bare.startswith(target_bare)):
+                start = idx
+                level = cur_level
+        elif cur_level <= level:
+            return start, idx
+    if start is None:
+        raise ValueError(f"Heading {heading!r} not found in document.")
+    return start, len(lines)
+
+
+def apply_document_patches(content: str, patches: list[dict[str, Any]]) -> str:
+    """Apply deterministic section/text patches to a Markdown planning document."""
+    text = str(content or "")
+    for op_spec in patches:
+        if not isinstance(op_spec, dict):
+            raise ValueError("Each doc_patches entry must be an object.")
+        op = str(op_spec.get("op") or "").strip()
+        if op == "replace_section":
+            lines = text.splitlines()
+            start, end = _find_md_heading_range(lines, op_spec.get("heading", ""))
+            body = str(op_spec.get("content") or "").strip()
+            if body.startswith("#"):
+                replacement = body.splitlines()
+            else:
+                replacement = [lines[start], "", *body.splitlines()] if body else [lines[start]]
+            lines[start:end] = replacement
+            text = "\n".join(lines).rstrip() + "\n"
+        elif op == "insert_after_heading":
+            lines = text.splitlines()
+            start, _ = _find_md_heading_range(lines, op_spec.get("heading", ""))
+            addition = str(op_spec.get("content") or "").strip()
+            if not addition:
+                raise ValueError("insert_after_heading requires non-empty content.")
+            lines[start + 1:start + 1] = ["", *addition.splitlines()]
+            text = "\n".join(lines).rstrip() + "\n"
+        elif op == "append_section":
+            heading = str(op_spec.get("heading") or "").strip()
+            body = str(op_spec.get("content") or "").strip()
+            if not heading and not body:
+                raise ValueError("append_section requires heading or content.")
+            chunk = "\n\n".join(part for part in (heading, body) if part)
+            text = (text.rstrip() + "\n\n" + chunk + "\n") if text.strip() else (chunk + "\n")
+        elif op == "replace_text":
+            old = op_spec.get("old")
+            new = op_spec.get("new")
+            if not isinstance(old, str) or not old or not isinstance(new, str):
+                raise ValueError("replace_text requires non-empty string 'old' and string 'new'.")
+            count = text.count(old)
+            if count == 0:
+                raise ValueError("replace_text target not found in document.")
+            if count > 1:
+                raise ValueError("replace_text target is ambiguous (matched multiple times).")
+            text = text.replace(old, new, 1)
+        else:
+            raise ValueError(f"Unsupported document patch op {op!r}.")
+    return text
+
+
+def expand_document_patches(edits: list[dict], items_by_id: dict[int, dict]) -> list[dict]:
+    """Expand `patch_document` / `doc_patches` ops into full `update_document` edits."""
+    expanded: list[dict] = []
+    for raw in edits:
+        edit = dict(raw)
+        tool = edit.get("tool")
+        patches = edit.get("doc_patches")
+        if tool == "patch_document" or (isinstance(patches, list) and patches):
+            item_id = edit.get("id")
+            existing = items_by_id.get(int(item_id)) if item_id is not None else None
+            if existing is None:
+                raise ValueError(f"Document patch requires an existing document item id (got {item_id!r}).")
+            if existing.get("content_format") != "markdown":
+                raise ValueError("Document patch only applies to markdown artifacts.")
+            if not isinstance(patches, list) or not patches:
+                raise ValueError("patch_document requires a non-empty doc_patches list.")
+            edit["content"] = apply_document_patches(str(existing.get("content") or ""), patches)
+            edit.pop("doc_patches", None)
+            edit.setdefault("item_type", existing.get("item_type") or "document")
+            edit.setdefault("title", existing.get("title") or "Document")
+            edit.setdefault("content_format", "markdown")
+            edit["tool"] = "update_document"
+        expanded.append(edit)
+    return expanded
+
+
+def _split_mermaid_sidecar(content: str) -> tuple[str, str]:
+    lines = str(content or "").splitlines()
+    for idx in range(len(lines) - 1, -1, -1):
+        if lines[idx].strip():
+            if lines[idx].strip().startswith("%% decisions-flow:"):
+                return "\n".join(lines[:idx]).rstrip(), lines[idx]
+            break
+    return "\n".join(lines).rstrip(), ""
+
+
+def apply_erd_patches(content: str, patches: list[dict[str, Any]]) -> str:
+    """Apply deterministic entity/field/relation patches to a Mermaid erDiagram."""
+    body, sidecar = _split_mermaid_sidecar(content)
+    if not body.strip():
+        body = "erDiagram"
+    for op_spec in patches:
+        if not isinstance(op_spec, dict):
+            raise ValueError("Each erd_patches entry must be an object.")
+        op = str(op_spec.get("op") or "").strip()
+        if op == "upsert_entity":
+            entity = str(op_spec.get("entity") or "").strip()
+            fields = op_spec.get("fields") or []
+            if not re.fullmatch(r"[A-Za-z_][\w-]*", entity) or not isinstance(fields, list):
+                raise ValueError(f"Invalid entity or fields in upsert_entity ({entity!r}).")
+            block_lines = [f"    {entity} {{"] + [f"        {str(f).strip()}" for f in fields if str(f).strip()] + ["    }"]
+            block = "\n".join(block_lines)
+            pattern = re.compile(rf"(?m)^[ \t]*{re.escape(entity)}(?:\s*\[[^\]\n]*\])?\s*\{{[^{{}}]*\}}")
+            if pattern.search(body):
+                body = pattern.sub(lambda _: block, body, count=1)
+            else:
+                body = body.rstrip() + "\n" + block
+        elif op == "add_field":
+            entity = str(op_spec.get("entity") or "").strip()
+            field = str(op_spec.get("field") or "").strip()
+            if not re.fullmatch(r"[A-Za-z_][\w-]*", entity) or not field:
+                raise ValueError("add_field requires valid entity and field.")
+            pattern = re.compile(rf"(?m)^([ \t]*{re.escape(entity)}(?:\s*\[[^\]\n]*\])?\s*\{{)([^{{}}]*)(\}})")
+            m = pattern.search(body)
+            if not m:
+                raise ValueError(f"Entity {entity!r} not found in ERD.")
+            existing_lines = [ln.strip() for ln in m.group(2).splitlines() if ln.strip()]
+            if field not in existing_lines:
+                existing_lines.append(field)
+            rebuilt = m.group(1) + "\n" + "\n".join(f"        {ln}" for ln in existing_lines) + "\n    " + m.group(3)
+            body = body[:m.start()] + rebuilt + body[m.end():]
+        elif op == "remove_field":
+            entity = str(op_spec.get("entity") or "").strip()
+            field_name = str(op_spec.get("field_name") or "").strip()
+            if not re.fullmatch(r"[A-Za-z_][\w-]*", entity) or not field_name:
+                raise ValueError("remove_field requires valid entity and field_name.")
+            pattern = re.compile(rf"(?m)^([ \t]*{re.escape(entity)}(?:\s*\[[^\]\n]*\])?\s*\{{)([^{{}}]*)(\}})")
+            m = pattern.search(body)
+            if not m:
+                raise ValueError(f"Entity {entity!r} not found in ERD.")
+            kept = []
+            removed = False
+            for ln in m.group(2).splitlines():
+                tokens = ln.strip().split()
+                if len(tokens) >= 2 and tokens[1] == field_name:
+                    removed = True
+                    continue
+                if ln.strip():
+                    kept.append(ln.strip())
+            if not removed:
+                raise ValueError(f"Field {field_name!r} not found on entity {entity!r}.")
+            inner = ("\n" + "\n".join(f"        {ln}" for ln in kept) + "\n    ") if kept else "\n    "
+            body = body[:m.start()] + m.group(1) + inner + m.group(3) + body[m.end():]
+        elif op == "upsert_relation":
+            left = str(op_spec.get("left") or "").strip()
+            right = str(op_spec.get("right") or "").strip()
+            card = str(op_spec.get("cardinality") or "||--o{").strip()
+            label = str(op_spec.get("label") or "relates_to").strip()
+            if not (re.fullmatch(r"[A-Za-z_][\w-]*", left) and re.fullmatch(r"[A-Za-z_][\w-]*", right)):
+                raise ValueError("upsert_relation requires valid left and right entity names.")
+            rel_line = f"    {left} {card} {right} : {label}"
+            rel_pat = re.compile(rf"(?m)^[ \t]*{re.escape(left)}\s+\S+\s+{re.escape(right)}\s*:.*$")
+            if rel_pat.search(body):
+                body = rel_pat.sub(lambda _: rel_line, body, count=1)
+            else:
+                body = body.rstrip() + "\n" + rel_line
+        else:
+            raise ValueError(f"Unsupported ERD patch op {op!r}.")
+    return (body.rstrip() + "\n" + sidecar + "\n") if sidecar else (body.rstrip() + "\n")
+
+
+def expand_erd_patches(edits: list[dict], items_by_id: dict[int, dict]) -> list[dict]:
+    """Expand `patch_erd` / `erd_patches` ops into full `update_erd` / `update_diagram` edits."""
+    expanded: list[dict] = []
+    for raw in edits:
+        edit = dict(raw)
+        tool = edit.get("tool")
+        patches = edit.get("erd_patches")
+        if tool == "patch_erd" or (isinstance(patches, list) and patches):
+            item_id = edit.get("id")
+            existing = items_by_id.get(int(item_id)) if item_id is not None else None
+            if existing is None:
+                raise ValueError(f"ERD patch requires an existing mermaid item id (got {item_id!r}).")
+            if existing.get("content_format") != "mermaid":
+                raise ValueError("ERD patch only applies to mermaid artifacts.")
+            if not isinstance(patches, list) or not patches:
+                raise ValueError("patch_erd requires a non-empty erd_patches list.")
+            edit["content"] = apply_erd_patches(str(existing.get("content") or ""), patches)
+            edit.pop("erd_patches", None)
+            item_type = existing.get("item_type") or "erd"
+            edit.setdefault("item_type", item_type)
+            edit.setdefault("title", existing.get("title") or "Entity relationship diagram")
+            edit.setdefault("content_format", "mermaid")
+            edit["tool"] = "update_erd" if item_type == "erd" else "update_diagram"
         expanded.append(edit)
     return expanded
 

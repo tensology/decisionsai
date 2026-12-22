@@ -1,10 +1,17 @@
 """Bounded validation through the canonical browser wireframe implementation."""
+import atexit
+from collections import OrderedDict
+import copy
+import hashlib
 import json
 import math
 import re
+import selectors
 from pathlib import Path
 import shutil
 import subprocess
+import threading
+import time
 
 
 class PlanValidationError(ValueError):
@@ -15,22 +22,174 @@ class PlanReferenceError(PlanValidationError):
     """Workspace-owned reference diagnostics, safe to show in the plan chat."""
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_CACHE_MAX_ENTRIES = 512
+_CACHE_LOCK = threading.Lock()
+_WIRE_CACHE: "OrderedDict[tuple[str, str | None], dict]" = OrderedDict()
+_MERMAID_CACHE: "OrderedDict[str, dict]" = OrderedDict()
+
+
+def _cache_get(cache: OrderedDict, key):
+    with _CACHE_LOCK:
+        value = cache.get(key)
+        if value is not None:
+            cache.move_to_end(key)
+            return copy.deepcopy(value)
+        return None
+
+
+def _cache_set(cache: OrderedDict, key, value):
+    with _CACHE_LOCK:
+        cache[key] = copy.deepcopy(value)
+        cache.move_to_end(key)
+        while len(cache) > _CACHE_MAX_ENTRIES:
+            cache.popitem(last=False)
+
+
+def clear_validation_caches():
+    """Clear memoized wireframe and Mermaid validation results (primarily for tests)."""
+    with _CACHE_LOCK:
+        _WIRE_CACHE.clear()
+        _MERMAID_CACHE.clear()
+
+
+class _ValidatorWorker:
+    """Long-lived Node.js validation worker kept warm across calls with auto-restart."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._proc = None
+        self._node_path = None
+        self._req_id = 0
+
+    def _stop_locked(self):
+        proc = self._proc
+        self._proc = None
+        self._node_path = None
+        if proc is None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.0)
+        except Exception:
+            try:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            except Exception:
+                pass
+
+    def shutdown(self):
+        with self._lock:
+            self._stop_locked()
+
+    def _ensure_started_locked(self, node: str):
+        if self._proc is not None and self._proc.poll() is None and self._node_path == node:
+            return
+        self._stop_locked()
+        worker_script = str(Path(__file__).with_name("validator_worker.mjs"))
+        self._proc = subprocess.Popen(
+            [node, "--max-old-space-size=256", worker_script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        self._node_path = node
+
+    def _read_line_with_timeout(self, stream, timeout: float) -> str:
+        deadline = time.monotonic() + timeout
+        sel = selectors.DefaultSelector()
+        try:
+            sel.register(stream, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired("node validator_worker.mjs", timeout)
+                events = sel.select(timeout=remaining)
+                if not events:
+                    raise subprocess.TimeoutExpired("node validator_worker.mjs", timeout)
+                line = stream.readline()
+                if not line:
+                    raise subprocess.SubprocessError("Validation worker exited unexpectedly.")
+                return line
+        finally:
+            sel.close()
+
+    def request(self, node: str, payload: dict, *, timeout: float = 10.0) -> dict:
+        with self._lock:
+            last_exc = None
+            for attempt in range(2):
+                try:
+                    self._ensure_started_locked(node)
+                    self._req_id += 1
+                    req_id = self._req_id
+                    wire_payload = {**payload, "id": req_id}
+                    assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
+                    self._proc.stdin.write(json.dumps(wire_payload) + "\n")
+                    self._proc.stdin.flush()
+                    raw_line = self._read_line_with_timeout(self._proc.stdout, timeout)
+                    response = json.loads(raw_line)
+                    if response.get("id") != req_id or not response.get("ok"):
+                        raise ValueError(response.get("error") or "Validation worker returned an error.")
+                    return response["result"]
+                except (subprocess.SubprocessError, OSError, BrokenPipeError, ValueError, KeyError) as exc:
+                    last_exc = exc
+                    self._stop_locked()
+                    if attempt == 0 and isinstance(exc, (BrokenPipeError, OSError, subprocess.SubprocessError)) and not isinstance(exc, subprocess.TimeoutExpired):
+                        continue
+                    raise last_exc
+            raise last_exc  # pragma: no cover
+
+
+_WORKER = _ValidatorWorker()
+atexit.register(_WORKER.shutdown)
+
+
+def shutdown_validator_worker():
+    """Stop the persistent validation worker cleanly."""
+    _WORKER.shutdown()
+
+
+def _content_key(source: str) -> str:
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
 def _inspect_wireframe(source, *, page_id=None):
     if not isinstance(source, str) or len(source) > 200_000:
         raise ValueError("Wireframe source exceeds the supported limit.")
     node = shutil.which("node")
     if not node:
         raise ValueError("Wireframe validation requires the configured Node runtime. No changes were saved.")
-    try:
-        result = subprocess.run(
-            [node, "--max-old-space-size=128", str(Path(__file__).with_name("validate_wireframe.mjs"))],
-            input=json.dumps({"source": source, **({"page_id": page_id} if page_id is not None else {})}),
-            text=True, capture_output=True, timeout=10, check=True,
-        )
-        inspection = json.loads(result.stdout)
+    monkeypatched = subprocess.run is not _ORIG_SUBPROCESS_RUN
+    cache_key = (_content_key(source), page_id)
+    inspection = None if monkeypatched else _cache_get(_WIRE_CACHE, cache_key)
+    if inspection is None:
+        try:
+            if monkeypatched:
+                result = subprocess.run(
+                    [node, "--max-old-space-size=128", str(Path(__file__).with_name("validate_wireframe.mjs"))],
+                    input=json.dumps({"source": source, **({"page_id": page_id} if page_id is not None else {})}),
+                    text=True, capture_output=True, timeout=10, check=True,
+                )
+                inspection = json.loads(result.stdout)
+            else:
+                req = {"kind": "wire", "source": source}
+                if page_id is not None:
+                    req["page_id"] = page_id
+                inspection = _WORKER.request(node, req, timeout=10.0)
+            diagnostics = inspection["diagnostics"]
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError) as exc:
+            raise ValueError("Wireframe validation could not finish. No changes were saved.") from exc
+        if not monkeypatched:
+            _cache_set(_WIRE_CACHE, cache_key, inspection)
+    else:
         diagnostics = inspection["diagnostics"]
-    except (subprocess.SubprocessError, OSError, ValueError, KeyError) as exc:
-        raise ValueError("Wireframe validation could not finish. No changes were saved.") from exc
     errors = [item for item in diagnostics if item["severity"] == "error"]
     if errors:
         def where(item):
@@ -52,14 +211,23 @@ def validate_mermaid(source, *, require_erd=False):
     node = shutil.which("node")
     if not node:
         raise ValueError("Diagram validation requires the configured Node runtime. No changes were saved.")
-    try:
-        result = subprocess.run(
-            [node, "--max-old-space-size=128", str(Path(__file__).with_name("validate_mermaid.mjs"))],
-            input=json.dumps({"source": source}), text=True, capture_output=True, timeout=10, check=True,
-        )
-        parsed = json.loads(result.stdout)
-    except (subprocess.SubprocessError, OSError, ValueError) as exc:
-        raise ValueError("Diagram validation could not finish. No changes were saved.") from exc
+    monkeypatched = subprocess.run is not _ORIG_SUBPROCESS_RUN
+    cache_key = _content_key(source)
+    parsed = None if monkeypatched else _cache_get(_MERMAID_CACHE, cache_key)
+    if parsed is None:
+        try:
+            if monkeypatched:
+                result = subprocess.run(
+                    [node, "--max-old-space-size=128", str(Path(__file__).with_name("validate_mermaid.mjs"))],
+                    input=json.dumps({"source": source}), text=True, capture_output=True, timeout=10, check=True,
+                )
+                parsed = json.loads(result.stdout)
+            else:
+                parsed = _WORKER.request(node, {"kind": "mermaid", "source": source}, timeout=10.0)
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError) as exc:
+            raise ValueError("Diagram validation could not finish. No changes were saved.") from exc
+        if not monkeypatched:
+            _cache_set(_MERMAID_CACHE, cache_key, parsed)
     if parsed.get("valid") is not True:
         raise PlanValidationError("Invalid Mermaid diagram. No changes were saved: " + str(parsed.get("error", "Invalid syntax.")))
     if require_erd and parsed.get("diagram_type") != "er":

@@ -215,10 +215,33 @@
         });
     };
 
+    var _initiativeSseBound = false;
     function startInitiativeStatusPoll() {
         window.pollInitiativeStatus();
+        if (!_initiativeSseBound) {
+            _initiativeSseBound = true;
+            window.addEventListener('decisionsai-event', function(ev) {
+                var t = ev && ev.detail && ev.detail.type;
+                if (
+                    t === 'initiative.status.updated' ||
+                    t === 'initiative.action.proposed' ||
+                    t === 'initiative.action.executed' ||
+                    t === 'initiative.draft.created' ||
+                    t === 'initiative.draft.approved' ||
+                    t === 'initiative.draft.rejected' ||
+                    t === 'sse.reconnected'
+                ) {
+                    window.pollInitiativeStatus();
+                }
+            });
+        }
         if (_statusTimer) clearInterval(_statusTimer);
-        _statusTimer = setInterval(window.pollInitiativeStatus, STATUS_POLL_MS);
+        _statusTimer = setInterval(function() {
+            if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
+                return;
+            }
+            window.pollInitiativeStatus();
+        }, STATUS_POLL_MS);
     }
 
     // ------------------------------------------------------------------

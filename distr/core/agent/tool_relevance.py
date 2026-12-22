@@ -125,6 +125,18 @@ MACHINE_GROUP = IntentGroup(
     ),
 )
 
+SCREEN_ACTUATOR_GROUP = IntentGroup(
+    name="screen_actuator",
+    tools=("base_jump_act",),
+    patterns=(
+        r"\bbase_jump_act\b",
+        r"\bbase\s*jump\b",
+        r"\b(?:draw|annotate|circle|highlight|point\s+(?:to|at|out)|show\s+me\s+where)\b[^.!?]{0,80}\b(?:on\s+(?:the\s+|my\s+)?screen|arrow|box|card|button|tab|folder|window|finder|brave|this|that|it)\b",
+        r"\b(?:open|switch(?:\s+to)?|activate|go\s+to|bring\s+up|select|focus|click)\b[^.!?]{0,90}\b(?:tab|tabs|window)\b",
+        r"\b(?:open|switch(?:\s+to)?|activate|click|select|focus|scroll|inspect|verify|check|explain)\b[^.!?]{0,90}\b(?:on\s+(?:the\s+|my\s+)?screen|in\s+(?:finder|brave|chrome|safari|edge|chromium)|browser\s+tab)\b",
+    ),
+)
+
 TENSOLOGY_MAIL_KEYWORDS = ("tensology mail", "tensology inbox", "mailshot", "mail shot")
 _TENSOLOGY_MAIL_PATTERN = r"tensology\s+(?:mail|inbox)|mail\s*shot"
 _GOOGLE_MAIL_PATTERN = r"gmail|google\s+mail|google\s+workspace"
@@ -194,6 +206,8 @@ def intent_groups_for_text(text: str) -> list[str]:
         groups.append("media")
     if MACHINE_GROUP.matches(qlow):
         groups.append("machine")
+    if SCREEN_ACTUATOR_GROUP.matches(qlow):
+        groups.append("screen_actuator")
     explicit_tensology_mail, explicit_google_mail = explicit_mail_providers(qlow)
     mail_delete = mail_delete_request(qlow)
     mail_triage_or_spam = bool(
@@ -240,6 +254,7 @@ GROUP_TOOLS: dict[str, tuple[str, ...]] = {
     "conversation": CONVERSATION_GROUP.tools,
     "media": MEDIA_GROUP.tools,
     "machine": MACHINE_GROUP.tools,
+    "screen_actuator": SCREEN_ACTUATOR_GROUP.tools,
     "tensology_mail": ("tensology_workspace",),
     "any_mail": ("tensology_workspace", "google_workspace"),
     "mail_attention": ("initiative_attention", "development_control"),

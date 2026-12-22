@@ -100,6 +100,17 @@ class StepExecutorMixin(
                 receipt_git_before = capture_git_snapshot(repo_dir)
             except Exception:
                 receipt_git_before = {}
+        from distr.core.workflow.step_cache import maybe_replay_cached_step, maybe_store_cached_step
+
+        memo_cache_key, memo_hit = maybe_replay_cached_step(
+            action_type=action_type,
+            step_data=step_data,
+            config=config,
+            repo_dir=repo_dir,
+            git_snapshot=receipt_git_before,
+        )
+        if memo_hit is not None:
+            return memo_hit
         if repo_dir and receipt_git_before.get("is_git_repo"):
             from distr.core.repo_lock import track_repo_writer
 
@@ -134,6 +145,7 @@ class StepExecutorMixin(
                 external_writers=list(writer_state.get("external_writers") or []),
             )
         if not result.get("async"):
+            maybe_store_cached_step(memo_cache_key, result, config)
             self._consume_power_budget_after_step(run_id, step_data, result)
         return result
 

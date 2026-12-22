@@ -157,6 +157,23 @@ def _complete_current_file(job_id: str) -> None:
             row["updated_at"] = _now()
 
 
+_last_download_push_ts: float = 0.0
+
+
+def _publish_downloads_updated(job_id: str = "", *, throttle_s: float = 0.0) -> None:
+    global _last_download_push_ts
+    now = _now()
+    if throttle_s > 0.0 and (now - _last_download_push_ts) < throttle_s:
+        return
+    _last_download_push_ts = now
+    try:
+        from distr.core.events import DOWNLOADS_UPDATED, get_event_bus
+
+        get_event_bus().publish(DOWNLOADS_UPDATED, {"job_id": job_id, "ts": now})
+    except Exception:
+        pass
+
+
 def _update_current_file_progress(job_id: str, *, progress: float, speed: str = "", eta: str = "") -> None:
     with _lock:
         row = _jobs.get(job_id)
@@ -175,6 +192,8 @@ def _update_current_file_progress(job_id: str, *, progress: float, speed: str = 
         if changed:
             row["file_items"] = items
             row["updated_at"] = _now()
+    if changed:
+        _publish_downloads_updated(job_id, throttle_s=0.25)
 
 
 def _mark_job_files(job_id: str, *, status: str, error: str = "") -> None:
@@ -195,12 +214,14 @@ def _mark_job_files(job_id: str, *, status: str, error: str = "") -> None:
 
 
 def _update_job(job_id: str, **fields: Any) -> None:
+    status_changed = "status" in fields
     with _lock:
         row = _jobs.get(job_id)
         if not row:
             return
         row.update(fields)
         row["updated_at"] = _now()
+    _publish_downloads_updated(job_id, throttle_s=0.0 if status_changed else 0.25)
 
 
 def create_job(
@@ -243,6 +264,7 @@ def create_job(
     }
     with _lock:
         _jobs[job_id] = row
+    _publish_downloads_updated(job_id)
     return job_id
 
 
@@ -267,6 +289,7 @@ def cancel_job(job_id: str) -> bool:
         except Exception:
             pass
     _persist_history()
+    _publish_downloads_updated(job_id)
     return proc is not None or (row is not None)
 
 
@@ -277,6 +300,7 @@ def remove_job(job_id: str) -> bool:
             return False
         _jobs.pop(job_id, None)
     _persist_history()
+    _publish_downloads_updated(job_id)
     return True
 
 
@@ -289,6 +313,7 @@ def clear_inactive_jobs() -> int:
             removed += 1
     if removed:
         _persist_history()
+        _publish_downloads_updated("")
     return removed
 
 

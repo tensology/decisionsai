@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PyQt6.QtCore import QTimer
-from PyQt6 import QtWidgets
+from PyQt6 import QtCore, QtWidgets
 
 from distr.core.signals import signal_manager
 from distr.core.runtime_lifecycle import append_runtime_event
@@ -295,4 +295,25 @@ class EventHandlerMixin(
             self._evt_generic_confirmation(data)
         elif event == 'rename_preview_request':
             self._evt_rename_preview(data)
+        elif event == 'base_jump_act_rpc':
+            self._evt_base_jump_act_rpc(data)
+
+    def _ensure_base_jump_actuator_rpc_host(self):
+        """Lazily create the GUI-process BaseJumpActuator RPC host without touching any mic or Live socket."""
+        host = getattr(self, "_base_jump_actuator_rpc_host", None)
+        if host is None:
+            from distr.core.agent.services.live.actuator_ipc import GuiActuatorRpcHost
+
+            host = GuiActuatorRpcHost(parent=self if isinstance(self, QtCore.QObject) else None)
+            try:
+                host.start_unix_server()
+            except Exception as exc:
+                logger.debug("GuiActuatorRpcHost unix socket bind skipped: %s", exc)
+            self._base_jump_actuator_rpc_host = host
+        return host
+
+    def _evt_base_jump_act_rpc(self, data):
+        """Dispatch structured base_jump_act RPC to worker thread without blocking the Qt main loop."""
+        host = self._ensure_base_jump_actuator_rpc_host()
+        host.handle_rpc_event(data if isinstance(data, dict) else {}, getattr(self, "confirmation_results_dict", None))
 

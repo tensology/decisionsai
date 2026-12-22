@@ -831,14 +831,21 @@ class ShortcutTool(BaseTool):
             if not keys:
                 return f"Error: Unknown shortcut '{shortcut}'. Available shortcuts: {', '.join(shortcut_map.keys())}"
             
+            is_win_swap = shortcut.lower() in ["swap_window", "next_window", "cycle_window"]
+            prev_win_sig = None
+            if is_win_swap:
+                from distr.core.agent.tools.input.ui_sync import get_active_window_signature
+
+                prev_win_sig = get_active_window_signature()
+
             press_keys(keys)
             logger.info(f"[Shortcut] Executed: {shortcut} with keys {keys}")
             
-            # For window swap shortcuts, move cursor to the newly focused window
-            if shortcut.lower() in ["swap_window", "next_window", "cycle_window"]:
-                import time
-                logger.debug("[SwapWindow] Waiting 400ms for window focus...")
-                time.sleep(0.4)
+            # For window swap shortcuts, wait for frontmost window change (up to 350ms) and move cursor
+            if is_win_swap:
+                from distr.core.agent.tools.input.ui_sync import wait_for_window_change
+
+                wait_for_window_change(prev_win_sig, timeout_s=0.35)
                 try:
                     self._move_cursor_to_active_window()
                 except Exception as e:

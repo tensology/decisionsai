@@ -30,9 +30,13 @@ class GeminiLLMService(OpenAICompatibleLLMService):
         if not OPENAI_AVAILABLE:
             raise ImportError("openai library is required for GeminiLLMService")
 
-        self.client = AsyncOpenAI(
+        from distr.core.turn_runtime.http_pool import build_sdk_client_with_pool
+
+        self.client = build_sdk_client_with_pool(
+            AsyncOpenAI,
+            provider="gemini",
             api_key=api_key,
-            base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
         )
         super().__init__(api_key=api_key, model_name=model_name or self.DEFAULT_MODEL, **kwargs)
 

@@ -23,18 +23,19 @@ def register_routes(router, templates):
                         return os.path.abspath(p)
         return os.path.abspath(os.path.join(DB_DIR, "logs", "decisions.log"))
 
-    @router.get("/logs")
-    async def get_logs(tail_lines: int = 500):
-        """Return tail of decisions.log for the Logs settings tab (polling is client-side)."""
+    def _read_log_tail(tail_lines: int) -> tuple[dict, int]:
         log_path_abs = _get_log_file_path()
         default_dir = os.path.join(DB_DIR, "logs")
         if not os.path.isfile(log_path_abs):
             if not os.path.isdir(default_dir):
                 os.makedirs(default_dir, exist_ok=True)
-            return JSONResponse({
-                "content": "(No log file yet. Logs are written to:\n  " + log_path_abs + "\nStart the full app (not just the web server) so logging is set up.)",
-                "path": log_path_abs,
-            })
+            return (
+                {
+                    "content": "(No log file yet. Logs are written to:\n  " + log_path_abs + "\nStart the full app (not just the web server) so logging is set up.)",
+                    "path": log_path_abs,
+                },
+                200,
+            )
         try:
             max_bytes = 256 * 1024
             with open(log_path_abs, "r", encoding="utf-8", errors="replace") as f:
@@ -53,7 +54,15 @@ def register_routes(router, templates):
             content = "\n".join(lines)
             if not content.strip():
                 content = "(Log file is empty. Use the app to generate some log entries.)"
-            return JSONResponse({"content": content, "path": log_path_abs})
+            return ({"content": content, "path": log_path_abs}, 200)
         except Exception as e:
             logger.error(f"Failed to read logs: {e}", exc_info=True)
-            return JSONResponse({"content": f"(error reading log: {e})", "path": log_path_abs}, status_code=500)
+            return ({"content": f"(error reading log: {e})", "path": log_path_abs}, 500)
+
+    @router.get("/logs")
+    async def get_logs(tail_lines: int = 500):
+        """Return tail of decisions.log off the asyncio event loop."""
+        import asyncio
+
+        payload, status_code = await asyncio.to_thread(_read_log_tail, tail_lines)
+        return JSONResponse(payload, status_code=status_code)

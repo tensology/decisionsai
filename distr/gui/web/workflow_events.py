@@ -81,6 +81,15 @@ def increment_workflow_updated() -> None:
         _workflow_update_counter += 1
         v = _workflow_update_counter
     _push_ws_update(v)
+    try:
+        from distr.core.events import DEVELOPMENT_SHELL_UPDATED, get_event_bus
+
+        get_event_bus().publish(
+            DEVELOPMENT_SHELL_UPDATED,
+            {"source": "workflow", "version": v},
+        )
+    except Exception:
+        pass
     with _callbacks_lock:
         callbacks = list(_workflow_updated_callbacks)
     for callback in callbacks:

@@ -71,6 +71,7 @@ class LiveSessionSelection:
     system_audio: bool
     desktop_control: bool = False
     output_device: str = "System Default"
+    initial_goal: str = ""
 
     @property
     def display(self) -> Optional[LiveDisplayOption]:
@@ -103,18 +104,18 @@ class LiveSessionSelection:
             if len(self.displays) == 1:
                 mode = (
                     f"Desktop control ON: pointer pinned to display {self.displays[0].display_id}; "
-                    "keyboard/shortcuts follow OS focus"
+                    "background input, permission required for each foreground action"
                 )
             elif len(self.displays) > 1:
                 ids = ", ".join(d.display_id for d in self.displays)
                 mode = (
                     f"Desktop control ON: pointer confined to shared displays [{ids}]; "
-                    "keyboard/shortcuts follow OS focus"
+                    "background input, permission required for each foreground action"
                 )
             else:
                 mode = (
                     "Desktop control ON: no displays shared (pointer actions blocked); "
-                    "keyboard/shortcuts follow OS focus"
+                    "background input, permission required for each foreground action"
                 )
         else:
             mode = "Read-only"
@@ -205,6 +206,27 @@ def format_confirmation_prompt(
         else:
             effect = "Effect cannot be determined automatically; confirm before allowing."
 
+    if reason == "foreground_once":
+        if tool == "select_browser_tab":
+            return f"Switch your current Brave tab to {a.get('name')}?\nLive will leave your pointer where it is."
+        action = tool.replace("_", " ")
+        if tool == "click" and a.get("action") in ("double_click", "right_click"):
+            action = a["action"].replace("_", "-")
+        if tool == "drag":
+            detail = f" from ({a.get('from_x')}, {a.get('from_y')}) to ({a.get('to_x')}, {a.get('to_y')})"
+        elif tool == "scroll":
+            detail = f" {a.get('direction', 'down')}{detail}"
+        elif tool == "type_text":
+            detail = f" ({len(str(a.get('text') or ''))} characters)"
+        elif tool == "focus_window":
+            action = "bring a window forward"
+        warning = "This can move your pointer or change the active window."
+        if tool in {"press_keys", "type_text"}:
+            warning = "This uses your active window and may replace your clipboard."
+        owner = a.get("_live_owner")
+        if owner:
+            provenance_note = f" in {owner}"
+        return f"Allow Live to {action}{detail}{target_suffix}{provenance_note} once?\n{warning}"
     return f"{header}\n{effect}"
 
 
@@ -493,6 +515,33 @@ QPushButton#LiveConfirmAllowBtn {
     font-size: 12px;
     font-weight: 600;
 }
+QLineEdit#LiveJankNote {
+    background-color: #0d1642;
+    color: #ececf1;
+    border: 1px solid rgba(255, 255, 255, 44);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 11px;
+    min-height: 24px;
+}
+QLineEdit#LiveJankNote:focus {
+    border: 1px solid #fb923c;
+}
+QPushButton#LiveJankBtn {
+    background-color: #28315e;
+    color: #ececf1;
+    border: 1px solid rgba(255, 255, 255, 52);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    min-height: 24px;
+}
+QPushButton#LiveJankBtn:hover,
+QPushButton#LiveJankBtn:focus {
+    background-color: #323d73;
+    border: 1px solid #fb923c;
+}
 """
 
 
@@ -553,6 +602,7 @@ class LiveDesktopPanel(QtWidgets.QWidget):
     session_stopped = QtCore.pyqtSignal(str)     # stop reason
     session_interrupted = QtCore.pyqtSignal()
     confirmation_resolved = QtCore.pyqtSignal(str, bool)  # request_id, approved
+    jank_tagged = QtCore.pyqtSignal(str, str)  # severity, expected_instead note
 
     def __init__(
         self,
@@ -569,6 +619,8 @@ class LiveDesktopPanel(QtWidgets.QWidget):
         on_open_audio_settings: Optional[Callable[[], Any]] = None,
         on_open_provider_settings: Optional[Callable[[], Any]] = None,
         load_live_selection_fn: Optional[Callable[[], Optional[tuple[str, str]]]] = None,
+        on_tag_jank: Optional[Callable[[str, str], Any]] = None,
+        diagnostic_root_dir: Optional[Any] = None,
     ) -> None:
         flags = (
             QtCore.Qt.WindowType.Tool
@@ -596,6 +648,8 @@ class LiveDesktopPanel(QtWidgets.QWidget):
         self._on_interrupt = on_interrupt
         self._on_open_audio_settings = on_open_audio_settings
         self._on_open_provider_settings = on_open_provider_settings
+        self._on_tag_jank = on_tag_jank
+        self._diagnostic_root_dir = diagnostic_root_dir
         # Saved Live provider/model from LLMs > Computer Use / Live (provider, model) or None.
         self._load_live_selection_fn = load_live_selection_fn or load_saved_live_selection
         self._active_model: Optional[LiveS2SModelOption] = None
@@ -712,6 +766,7 @@ class LiveDesktopPanel(QtWidgets.QWidget):
         confirm_layout.setSpacing(8)
         self.confirm_label = QtWidgets.QLabel("")
         self.confirm_label.setObjectName("LiveConfirmText")
+        self.confirm_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.confirm_label.setWordWrap(True)
         confirm_layout.addWidget(self.confirm_label)
         confirm_btns = QtWidgets.QHBoxLayout()
@@ -743,6 +798,45 @@ class LiveDesktopPanel(QtWidgets.QWidget):
         self.error_label.setWordWrap(True)
         self.error_label.setVisible(False)
         root.addWidget(self.error_label)
+
+        # Compact single-row live jank tagger (visible only while Live is active)
+        self.jank_box = QtWidgets.QWidget()
+        self.jank_box.setObjectName("LiveJankBox")
+        jank_row = QtWidgets.QHBoxLayout(self.jank_box)
+        jank_row.setContentsMargins(0, 0, 0, 0)
+        jank_row.setSpacing(6)
+        self.jank_note_input = QtWidgets.QLineEdit()
+        self.jank_note_input.setObjectName("LiveJankNote")
+        self.jank_note_input.setPlaceholderText("Expected instead")
+        self.jank_note_input.setAccessibleName("Expected behavior note")
+        self.jank_note_input.returnPressed.connect(lambda: self.tag_current_step("wrong"))
+        jank_row.addWidget(self.jank_note_input, 1)
+
+        self.jank_sloppy_button = QtWidgets.QPushButton("Sloppy")
+        self.jank_sloppy_button.setObjectName("LiveJankBtn")
+        self.jank_sloppy_button.setAccessibleName("Tag step as sloppy")
+        self.jank_sloppy_button.setToolTip("Tag current or last step as sloppy (Ctrl+Option+3)")
+        self.jank_sloppy_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.jank_sloppy_button.clicked.connect(lambda: self.tag_current_step("sloppy"))
+        jank_row.addWidget(self.jank_sloppy_button)
+
+        self.jank_wrong_button = QtWidgets.QPushButton("Wrong")
+        self.jank_wrong_button.setObjectName("LiveJankBtn")
+        self.jank_wrong_button.setAccessibleName("Tag step as wrong")
+        self.jank_wrong_button.setToolTip("Tag current or last step as wrong (Ctrl+Option+2)")
+        self.jank_wrong_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.jank_wrong_button.clicked.connect(lambda: self.tag_current_step("wrong"))
+        jank_row.addWidget(self.jank_wrong_button)
+
+        self.jank_blocked_button = QtWidgets.QPushButton("Blocked")
+        self.jank_blocked_button.setObjectName("LiveJankBtn")
+        self.jank_blocked_button.setAccessibleName("Tag step as blocked")
+        self.jank_blocked_button.setToolTip("Tag current or last step as blocked (Ctrl+Option+1)")
+        self.jank_blocked_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self.jank_blocked_button.clicked.connect(lambda: self.tag_current_step("blocked"))
+        jank_row.addWidget(self.jank_blocked_button)
+        self.jank_box.setVisible(False)
+        root.addWidget(self.jank_box)
 
         # Action row: Interrupt (while active) + Start / Stop button
         action_row = QtWidgets.QHBoxLayout()
@@ -966,6 +1060,43 @@ class LiveDesktopPanel(QtWidgets.QWidget):
         self._fit_height()
         self.session_interrupted.emit()
 
+    def tag_current_step(self, severity: str = "wrong", note: Optional[str] = None) -> Optional[dict[str, Any]]:
+        """Tag the active or most recent step as jank without stopping or interrupting the run."""
+        sev = (severity or "wrong").strip().lower()
+        text = (self.jank_note_input.text() if note is None else str(note)).strip()
+        res: Optional[dict[str, Any]] = None
+        if self._on_tag_jank is not None:
+            try:
+                out = self._on_tag_jank(sev, text)
+                if isinstance(out, dict):
+                    res = out
+            except Exception as exc:
+                logger.warning("LiveDesktopPanel on_tag_jank failed: %s", exc)
+        else:
+            try:
+                from distr.core.agent.services.live.diagnostic_log import (
+                    resolve_latest_run_dir,
+                    tag_external_run_jank,
+                )
+
+                rdir = resolve_latest_run_dir(self._diagnostic_root_dir)
+                res = tag_external_run_jank(rdir, severity=sev, expected_instead=text)
+            except FileNotFoundError:
+                self.activity_label.setText("No active Live run to tag.")
+                self.activity_label.setVisible(True)
+                self._fit_height()
+                return None
+            except Exception as exc:
+                logger.warning("LiveDesktopPanel fallback jank tag failed: %s", exc)
+        self.jank_note_input.clear()
+        step_idx = res.get("step_index") if isinstance(res, dict) else None
+        step_str = f"step #{step_idx}" if step_idx is not None else "latest step"
+        self.activity_label.setText(f"Tagged {step_str} ({sev})")
+        self.activity_label.setVisible(True)
+        self._fit_height()
+        self.jank_tagged.emit(sev, text)
+        return res
+
     def show_confirmation_prompt(self, request_id: str, tool_name: str, args: dict, reason: str) -> None:
         """Show an explicit inline confirmation prompt (Deny is the safe default)."""
         self._pending_confirm_id = str(request_id)
@@ -1041,6 +1172,9 @@ class LiveDesktopPanel(QtWidgets.QWidget):
         elif kind == "display_lost":
             msg = str(data.get("message") or "An opted-in display disconnected. No fallback display was captured.")
             self.stop_session("display_lost", error_message=f"Stopped: {msg}")
+        elif kind == "budget_exceeded":
+            msg = str(data.get("reason") or "Stopped automatically: per-run budget limit reached.")
+            self.stop_session("budget_exceeded", error_message=msg)
         elif kind == "error":
             msg = str(data.get("message") or "Live session error.")
             self.stop_session("error", error_message=msg)
@@ -1116,6 +1250,7 @@ class LiveDesktopPanel(QtWidgets.QWidget):
         self.provider_settings_button.setEnabled(not locked)
         self.audio_settings_button.setEnabled(not locked)
         self.interrupt_button.setVisible(locked)
+        self.jank_box.setVisible(locked)
 
         sel = self._active_selection if self._active and self._active_selection else self.current_selection()
 
@@ -1196,6 +1331,12 @@ class LiveDesktopPanel(QtWidgets.QWidget):
         if target > 0:
             self.setFixedHeight(target)
             self.resize(self.width(), target)
+            if self.isVisible() and screen is not None:
+                avail = screen.availableGeometry()
+                cur_y = self.y()
+                clamped_y = max(avail.top() + 8, min(cur_y, avail.bottom() - target - 8))
+                if clamped_y != cur_y:
+                    self.move(self.x(), clamped_y)
 
     # ------------------------------------------------------------------
     # Keyboard & Dragging

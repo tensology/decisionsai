@@ -36,6 +36,13 @@ PROVIDER_RATES_USD_PER_1M: dict[str, dict[str, float]] = {
 LOCAL_PROVIDERS = frozenset({"ollama", "local", "pi-local", "pi", ""})
 
 # ---------------------------------------------------------------------------
+# Live Duplex S2S Socket Rates — USD per minute (socket-time billing)
+# ---------------------------------------------------------------------------
+LIVE_SOCKET_AUDIO_ONLY_USD_PER_MIN = 0.090       # $0.00150 / second
+LIVE_SOCKET_VIDEO_1FPS_USD_PER_MIN = 0.105       # $0.00175 / second (+$0.00025/s for 1fps video)
+IMAGE_TOKENS_1920PX_ESTIMATE = 1290
+
+# ---------------------------------------------------------------------------
 # Local resource estimate (electricity + RAM opportunity)
 # Assumptions (documented; easy to edit):
 # - LOCAL_RAM_GB_HOUR_USD: opportunity / cloud-equivalent RAM cost per GB-hour
@@ -65,8 +72,24 @@ def is_local_provider(provider: str | None) -> bool:
     return p.startswith("ollama") or p.startswith("local") or "pi-local" in p
 
 
-def rates_for(provider: str | None) -> dict[str, float]:
+def _vendor_from_routed_model(model: str | None) -> str:
+    m = str(model or "").strip().lower()
+    if not m:
+        return ""
+    if m.startswith("google/gemini") or m.startswith("gemini"):
+        return "gemini"
+    for vendor in ("deepseek", "anthropic", "openai", "groq", "nvidia", "ollama"):
+        if m.startswith(f"{vendor}/") or f"/{vendor}-" in m or m.startswith(f"{vendor}-"):
+            return vendor
+    return ""
+
+
+def rates_for(provider: str | None, *, model: str | None = None) -> dict[str, float]:
     p = normalize_provider(provider)
+    if model and p in ("openrouter", "kilocode"):
+        routed_vendor = _vendor_from_routed_model(model)
+        if routed_vendor and routed_vendor in PROVIDER_RATES_USD_PER_1M:
+            return dict(PROVIDER_RATES_USD_PER_1M[routed_vendor])
     if p in PROVIDER_RATES_USD_PER_1M:
         return dict(PROVIDER_RATES_USD_PER_1M[p])
     # Fuzzy aliases
@@ -79,19 +102,52 @@ def rates_for(provider: str | None) -> dict[str, float]:
     return dict(PROVIDER_RATES_USD_PER_1M["openrouter"])
 
 
+def estimate_live_socket_cost_usd(
+    socket_seconds: float | None,
+    *,
+    with_video: bool = True,
+    include_video: bool | None = None,
+    provider: str | None = "gemini",
+) -> float:
+    """Estimate live duplex WebSocket open-time USD from open seconds."""
+    if is_local_provider(provider):
+        return 0.0
+    sec = max(0.0, float(socket_seconds or 0.0))
+    if sec <= 0.0:
+        return 0.0
+    use_video = with_video if include_video is None else bool(include_video)
+    rate_per_min = (
+        LIVE_SOCKET_VIDEO_1FPS_USD_PER_MIN
+        if use_video
+        else LIVE_SOCKET_AUDIO_ONLY_USD_PER_MIN
+    )
+    return round((sec / 60.0) * float(rate_per_min), 8)
+
+
 def estimate_provider_cost_usd(
     *,
     provider: str | None,
+    model: str | None = None,
     tokens_in: int | None = None,
     tokens_out: int | None = None,
     tokens_total: int | None = None,
     cache_read_tokens: int | None = None,
     cache_write_tokens: int | None = None,
+    socket_seconds: float | None = None,
+    socket_with_video: bool = True,
+    provider_reported_cost_usd: float | None = None,
 ) -> float:
-    """Estimate provider USD from token counts. Local providers return 0."""
+    """Estimate provider USD from token counts + live socket seconds (or exact provider-reported USD)."""
     if is_local_provider(provider):
         return 0.0
-    rates = rates_for(provider)
+    sock_cost = estimate_live_socket_cost_usd(
+        socket_seconds,
+        with_video=socket_with_video,
+        provider=provider,
+    )
+    if provider_reported_cost_usd is not None:
+        return round(max(0.0, float(provider_reported_cost_usd)) + sock_cost, 8)
+    rates = rates_for(provider, model=model)
     tin = max(0, int(tokens_in or 0))
     tout = max(0, int(tokens_out or 0))
     cread = max(0, int(cache_read_tokens or 0))
@@ -101,13 +157,16 @@ def estimate_provider_cost_usd(
         total = max(0, int(tokens_total))
         tin = int(total * 0.4)
         tout = total - tin
+    # When provider prompt_tokens includes cache_read_tokens, charge non-cached input at full rate
+    uncached_in = max(0, tin - cread) if cread > 0 and tin >= cread else tin
     in_rate = float(rates["input"])
     out_rate = float(rates["output"])
     cost = (
-        (tin / 1_000_000.0) * in_rate
+        (uncached_in / 1_000_000.0) * in_rate
         + (tout / 1_000_000.0) * out_rate
         + (cread / 1_000_000.0) * (in_rate * 0.1)
         + (cwrite / 1_000_000.0) * (in_rate * 1.25)
+        + sock_cost
     )
     return round(max(0.0, cost), 8)
 
@@ -158,9 +217,11 @@ def pricing_snapshot() -> dict[str, Any]:
     """Operator-visible copy of rates/assumptions."""
     return {
         "provider_rates_usd_per_1m": dict(PROVIDER_RATES_USD_PER_1M),
+        "live_socket_audio_only_usd_per_min": LIVE_SOCKET_AUDIO_ONLY_USD_PER_MIN,
+        "live_socket_video_1fps_usd_per_min": LIVE_SOCKET_VIDEO_1FPS_USD_PER_MIN,
         "local_ram_gb_hour_usd": LOCAL_RAM_GB_HOUR_USD,
         "local_kwh_usd": LOCAL_KWH_USD,
         "local_assumed_ram_gb": LOCAL_ASSUMED_RAM_GB,
         "local_model_watts": dict(LOCAL_MODEL_WATTS),
-        "note": "Static estimates — not provider invoices. Edit pricing.py to change.",
+        "note": "Static estimates (overridden by provider_reported_cost_usd when returned inline). Edit pricing.py to change.",
     }

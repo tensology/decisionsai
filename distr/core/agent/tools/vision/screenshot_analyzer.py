@@ -86,7 +86,6 @@ CAPTURE_ONLY_PATTERNS = [
     'and save', 'and put', 'and add', 'and attach', 'and send',
     'and copy', 'and move', 'and upload',
     'and paste', 'and insert', 'and include',
-    'screenshot and', 'capture and', 'picture and',
     'save it to', 'save the screenshot', 'save that to',
     'put it in', 'put that in', 'put the screenshot in',
     'add it to', 'add the screenshot to',
@@ -651,15 +650,16 @@ class ScreenshotAnalyzerTool(BaseTool):
             from distr.core.screen_utils import CachedScreenWrapper
             if isinstance(target, CachedScreenWrapper):
                 if platform.system() == "Darwin":
-                    import subprocess, time
+                    import subprocess
+                    from distr.core.agent.tools.input.ui_sync import wait_for_file_ready
+
                     geo = target.geometry()
                     result = subprocess.run(
                         ['screencapture', '-x', '-R',
                          f"{geo.left()},{geo.top()},{geo.width()},{geo.height()}", path],
                         capture_output=True, timeout=10,
                     )
-                    time.sleep(0.1)
-                    if result.returncode == 0 and os.path.exists(path):
+                    if result.returncode == 0 and wait_for_file_ready(path):
                         return path
                     # Fallback
                     if capture_screenshot(path, "full"):
@@ -715,8 +715,10 @@ class ScreenshotAnalyzerTool(BaseTool):
                         screen_map[p] = int(fn.replace("screen_", "").replace(".png", ""))
                     except ValueError:
                         pass
+            if not screenshot_paths:
+                capture_region = "current_mouse_screen"
 
-        elif capture_region == "current_mouse_screen":
+        if capture_region == "current_mouse_screen":
             captured_num = 1
             current_screen = get_current_mouse_screen()
             if current_screen:
@@ -741,14 +743,15 @@ class ScreenshotAnalyzerTool(BaseTool):
                     if isinstance(current_screen, CachedScreenWrapper):
                         geo = current_screen.geometry()
                         if platform.system() == "Darwin":
-                            import subprocess, time
+                            import subprocess
+                            from distr.core.agent.tools.input.ui_sync import wait_for_file_ready
+
                             coord = f"{geo.left()},{geo.top()},{geo.width()},{geo.height()}"
                             r = subprocess.run(
                                 ['screencapture', '-x', '-R', coord, path],
                                 capture_output=True, timeout=10,
                             )
-                            time.sleep(0.2)
-                            if r.returncode == 0 and os.path.exists(path):
+                            if r.returncode == 0 and wait_for_file_ready(path):
                                 screenshot_paths = [path]
                             else:
                                 if capture_screenshot(path, "full"):
@@ -1242,21 +1245,53 @@ class ScreenshotAnalyzerTool(BaseTool):
 
                 logger.info("ScreenshotAnalyzer: Calling %s vision API with model: %s", vision_provider_key, vision_model)
                 model_id = vision_model
-                req_payload = {
-                    "model": model_id,
-                    "messages": vision_messages,
-                    openai_token_limit_param(model_id): 2000,
-                }
-                resp = _requests.post(
-                    base_url,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json=req_payload,
-                    timeout=120,
-                )
-                if resp.status_code == 400 and swap_token_limit_param(req_payload, resp.text):
+
+                def _extract_choice_text(choice_dict: dict) -> str:
+                    msg_obj = choice_dict.get("message") or {}
+                    raw_c = msg_obj.get("content")
+                    if isinstance(raw_c, str):
+                        return raw_c.strip()
+                    if isinstance(raw_c, list):
+                        return "\n".join(
+                            str(part.get("text") or "").strip()
+                            for part in raw_c
+                            if isinstance(part, dict) and str(part.get("text") or "").strip()
+                        ).strip()
+                    return ""
+
+                last_finish_reason = "empty_content"
+                for attempt in range(3):
+                    msgs_for_attempt = vision_messages
+                    tok_budget = 2000 if attempt == 0 else 3000
+                    if attempt > 0 and vision_messages and isinstance(vision_messages[0], dict):
+                        orig_parts = list(vision_messages[0].get("content") or [])
+                        patched_parts = []
+                        prepended = False
+                        for p in orig_parts:
+                            if not prepended and isinstance(p, dict) and p.get("type") == "text":
+                                patched_parts.append(
+                                    {
+                                        "type": "text",
+                                        "text": (
+                                            "RETRY AFTER EMPTY RESPONSE: Return a non-empty answer right now. "
+                                            "Do not emit blank content.\n\n"
+                                            + str(p.get("text") or "")
+                                        ),
+                                    }
+                                )
+                                prepended = True
+                            else:
+                                patched_parts.append(p)
+                        msgs_for_attempt = [{"role": "user", "content": patched_parts}]
+
+                    req_payload = {
+                        "model": model_id,
+                        "messages": msgs_for_attempt,
+                        openai_token_limit_param(model_id): tok_budget,
+                    }
+                    if vision_provider_key == "openrouter":
+                        req_payload["reasoning"] = {"effort": "low"}
+
                     resp = _requests.post(
                         base_url,
                         headers={
@@ -1266,16 +1301,54 @@ class ScreenshotAnalyzerTool(BaseTool):
                         json=req_payload,
                         timeout=120,
                     )
-                if resp.status_code == 200:
+                    if resp.status_code == 400 and (
+                        swap_token_limit_param(req_payload, resp.text)
+                        or ("reasoning" in req_payload and "reasoning" in resp.text.lower() and req_payload.pop("reasoning", None) is not None)
+                    ):
+                        resp = _requests.post(
+                            base_url,
+                            headers={
+                                "Authorization": f"Bearer {api_key}",
+                                "Content-Type": "application/json",
+                            },
+                            json=req_payload,
+                            timeout=120,
+                        )
+                    if resp.status_code != 200:
+                        return f"Error: {vision_provider_key.title()} vision API failed (status {resp.status_code}): {resp.text[:200]}"
                     data = resp.json()
-                    choices = data.get('choices', [])
+                    choices = data.get("choices", [])
                     if choices:
-                        content = choices[0].get('message', {}).get('content', '')
+                        last_finish_reason = str(choices[0].get("finish_reason") or "empty_content")
+                        content = _extract_choice_text(choices[0])
                         if content:
-                            logger.info("ScreenshotAnalyzer: %s vision complete (%d chars)", vision_provider_key, len(content))
+                            logger.info(
+                                "ScreenshotAnalyzer: %s vision complete (%d chars, attempt=%d)",
+                                vision_provider_key,
+                                len(content),
+                                attempt + 1,
+                            )
                             return content
-                    return f"Error: {vision_provider_key.title()} vision API returned empty response."
-                return f"Error: {vision_provider_key.title()} vision API failed (status {resp.status_code}): {resp.text[:200]}"
+                    else:
+                        last_finish_reason = "no_choices"
+                    logger.warning(
+                        "ScreenshotAnalyzer: %s/%s returned empty response on attempt %d/3 (cause=%s)",
+                        vision_provider_key,
+                        model_id,
+                        attempt + 1,
+                        last_finish_reason,
+                    )
+                    if attempt < 2:
+                        import time as _t_retry
+
+                        _t_retry.sleep(0.08 * (attempt + 1))
+
+                return (
+                    f"Refused (vision_unavailable; failed_phase=screenshot_vision_analysis): {vision_provider_key.title()} "
+                    f"vision API (model '{model_id}') returned an empty response after 3 attempts (2 bounded retries; cause={last_finish_reason}). "
+                    "Legal next action: inspect the target window via Accessibility tree using base_jump_act "
+                    "(step={'verb': 'check', 'text': '<question>'}) or get_window_tree."
+                )
             except Exception as e:
                 logger.error("Error calling %s vision API: %s", vision_provider_key, e, exc_info=True)
                 return f"Error calling {vision_provider_key.title()} vision API: {e}"
@@ -1853,13 +1926,29 @@ class ScreenshotAnalyzerTool(BaseTool):
             )
             combined_text = (f"{_early_text} {prompt or ''}").lower()
             if any(p in combined_text for p in CAPTURE_ONLY_PATTERNS):
-                # Guard: don't enter capture-only mode for action-oriented requests.
-                # Example: "find X on my screen and move my mouse there" contains
-                # "and move" but should still run full vision locate + action.
+                # Guard: don't enter capture-only mode for action-oriented requests
+                # or direct conversational screen-inspection questions ("take a screenshot and see...").
                 has_action_intent = any(k in combined_text for k in _ACTION_KEYWORDS)
-                if has_action_intent:
+                has_explicit_artifact_dest = any(
+                    dest in combined_text
+                    for dest in (
+                        "save",
+                        "attach",
+                        "upload",
+                        "paste",
+                        "insert",
+                        "folder",
+                        "directory",
+                        "send to pi",
+                        "send it to pi",
+                        "push to pi",
+                        "push to the cli",
+                        "send to the cli",
+                    )
+                )
+                if has_action_intent or (_wants_screen_description(combined_text) and not has_explicit_artifact_dest):
                     logger.info(
-                        "📸 Capture-only pattern matched, but action intent detected; "
+                        "📸 Capture-only pattern matched, but direct vision analysis/action requested; "
                         "continuing with full vision analysis"
                     )
                 else:
@@ -1955,6 +2044,28 @@ class ScreenshotAnalyzerTool(BaseTool):
             is_all = any(w in text_lower for w in ['all screens', 'all monitors', 'every screen'])
             if not is_all and screen_number is None:
                 capture_region = "current_mouse_screen"
+
+        # Multi-display read-only inspection: when the user did not pin a single window,
+        # screen number, or cursor monitor, capture all attached screens so a window on
+        # another monitor is never missed just because the pointer rests elsewhere.
+        explicit_single_surface = bool(region and str(region).strip()) or (screen_number is not None) or any(
+            p in text_lower
+            for p in (
+                "this window",
+                "active window",
+                "mouse screen",
+                "cursor screen",
+                "where my mouse",
+                "where my cursor",
+            )
+        )
+        if (
+            capture_region == "current_mouse_screen"
+            and not explicit_single_surface
+            and not execute_action
+            and not is_action_request
+        ):
+            capture_region = "all"
 
         logger.info(f"📸 Final capture_region={capture_region}")
 

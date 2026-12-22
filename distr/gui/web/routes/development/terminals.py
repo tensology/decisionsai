@@ -14,9 +14,20 @@ logger = logging.getLogger(__name__)
 from distr.core.terminals.service import _attach_process_usage, _backend_id_for_project, _coerce_optional_int, _discover_project_server_processes, _managed_process_tree_pids, _resolve_terminal_overview_llm, _stop_discovered_project_process
 
 def register_routes(router, templates):
+    def _emit_terminals_updated(project_id: int | None = None, action: str = "changed") -> None:
+        try:
+            from distr.core.events import TERMINALS_UPDATED, get_event_bus
+
+            get_event_bus().publish(
+                TERMINALS_UPDATED,
+                {"project_id": project_id, "action": action},
+            )
+        except Exception:
+            pass
+
     @router.get("/projects/terminal-status")
     async def get_project_terminal_statuses(project_ids: str = ""):
-        """Return lightweight managed-terminal state for responsive web/tray sync."""
+        """Return lightweight managed-terminal state off the asyncio event loop."""
         from distr.core.terminal import get_startup_sessions_for_project
 
         ids: list[int] = []
@@ -27,25 +38,29 @@ def register_routes(router, templates):
             if len(ids) >= 200:
                 break
 
-        projects: dict[str, dict[str, Any]] = {}
-        for project_id in ids:
-            startup = _attach_process_usage(
-                get_startup_sessions_for_project(project_id, purpose="startup")
-            )
-            shell = _attach_process_usage(
-                get_startup_sessions_for_project(project_id, purpose="cli_shell")
-            )
-            pi_cli = _attach_process_usage(
-                get_startup_sessions_for_project(project_id, purpose="pi_cli")
-            )
-            projects[str(project_id)] = {
-                "running": bool(startup or shell or pi_cli),
-                "startup_count": len(startup),
-                "shell_count": len(shell),
-                "pi_cli_count": len(pi_cli),
-                "sessions": startup + shell + pi_cli,
-            }
-        return JSONResponse({"projects": projects})
+        def _collect() -> dict[str, dict[str, Any]]:
+            projects: dict[str, dict[str, Any]] = {}
+            for pid in ids:
+                startup = _attach_process_usage(
+                    get_startup_sessions_for_project(pid, purpose="startup")
+                )
+                shell = _attach_process_usage(
+                    get_startup_sessions_for_project(pid, purpose="cli_shell")
+                )
+                pi_cli = _attach_process_usage(
+                    get_startup_sessions_for_project(pid, purpose="pi_cli")
+                )
+                projects[str(pid)] = {
+                    "running": bool(startup or shell or pi_cli),
+                    "startup_count": len(startup),
+                    "shell_count": len(shell),
+                    "pi_cli_count": len(pi_cli),
+                    "sessions": startup + shell + pi_cli,
+                }
+            return projects
+
+        projects_map = await asyncio.to_thread(_collect)
+        return JSONResponse({"projects": projects_map})
 
     @router.websocket("/projects/{project_id}/terminal/ws")
     async def terminal_websocket(websocket: WebSocket, project_id: int):
@@ -1348,6 +1363,7 @@ def register_routes(router, templates):
             from distr.core.project_startup_terminals import stop_project_startup_terminals
             result = await asyncio.to_thread(stop_project_startup_terminals, project_id, announce=False)
         status = await asyncio.to_thread(status_for_project, project_id, thread_id)
+        _emit_terminals_updated(project_id, action)
         payload = dict(status, success=bool(result.success), action=result.action, message=result.message)
         return JSONResponse(payload, status_code=200 if result.success else 400)
 

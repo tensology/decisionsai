@@ -40,9 +40,25 @@ INTEGRATION_DISCONNECTED = "integration.disconnected"
 # Web UI control (select_thread tool -> sidebar selection in open tabs)
 UI_THREAD_SELECT = "ui.thread.select"
 
+# Phase 2 Reactive Push Topics (eliminating browser setInterval HTTP polling)
+AUDIO_DEVICES_UPDATED = "audio.devices.updated"
+AGENT_GROUPS_UPDATED = "chat.groups.updated"
+CHAT_ROSTER_UPDATED = "chat.roster.updated"
+TERMINALS_UPDATED = "development.terminals.updated"
+DEVELOPMENT_SHELL_UPDATED = "development.shell.updated"
+DOWNLOADS_UPDATED = "downloads.updated"
+INITIATIVE_STATUS_UPDATED = "initiative.status.updated"
+
 ALL_EVENT_TYPES: frozenset[str] = frozenset(
     {
         UI_THREAD_SELECT,
+        AUDIO_DEVICES_UPDATED,
+        AGENT_GROUPS_UPDATED,
+        CHAT_ROSTER_UPDATED,
+        TERMINALS_UPDATED,
+        DEVELOPMENT_SHELL_UPDATED,
+        DOWNLOADS_UPDATED,
+        INITIATIVE_STATUS_UPDATED,
         CHAT_MESSAGE_RECEIVED,
         CHAT_MESSAGE_SENT,
         INITIATIVE_ACTION_PROPOSED,

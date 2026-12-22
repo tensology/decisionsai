@@ -100,6 +100,16 @@ class BackgroundChainRunner:
         logger.info("BackgroundChain: Starting (round 1 was inline, resuming from round 2)")
 
         while not self.cancelled:
+            from distr.core.agent.services.llm.tool_format import (
+                enforce_user_interrupt_reply_truth,
+                extract_actuator_user_interrupt,
+            )
+
+            actuator_interrupt = extract_actuator_user_interrupt(self.messages)
+            if actuator_interrupt is not None:
+                await self._announce_result(enforce_user_interrupt_reply_truth("", actuator_interrupt))
+                return
+
             # Feed tool results back to LLM
             follow_up_content, follow_up_tool_calls = await watch.wait(self._process_follow_up(), chat_id=self.chat_id)
             if self.cancelled:
@@ -425,14 +435,32 @@ class BackgroundChainRunner:
             except Exception as e:
                 logger.debug("BackgroundChain TTS announcement error: %s", e)
 
-        # 2. Add to chat history
-        if self.service.chat_manager:
+        # 2. Add to chat history and notify UI across the agent subprocess boundary
+        chat_id = self.chat_id or (
+            self.service.chat_manager.get_current_chat()
+            if getattr(self.service, "chat_manager", None)
+            else None
+        )
+        if getattr(self.service, "chat_manager", None) and chat_id:
             try:
-                chat_id = self.chat_id or (self.service.chat_manager.get_current_chat() if self.service.chat_manager else None)
-                if chat_id:
-                    chat_row_id = self.service.chat_manager.add_assistant_message(chat_id, cleaned)
-                    # Notify UI
+                chat_row_id = self.service.chat_manager.add_assistant_message(chat_id, cleaned)
+                if self.event_queue:
+                    self.event_queue.put(
+                        (
+                            "chat_message_added",
+                            {
+                                "chat_id": chat_id,
+                                "role": "assistant",
+                                "content": cleaned,
+                                "chat_row_id": chat_row_id,
+                            },
+                        ),
+                        block=False,
+                    )
+                    self.event_queue.put(("chat_updated", {"chat_id": chat_id}), block=False)
+                else:
                     from distr.core.signals import signal_manager
+
                     signal_manager.chat_message_added.emit(
                         chat_id, "assistant", cleaned, chat_row_id
                     )
@@ -442,21 +470,34 @@ class BackgroundChainRunner:
 
         # 3. Merge our messages into the main service's message history
         # Only append the final assistant message — intermediate tool chatter is noise
-        original_messages = self.service._messages
-        # Find if the last message in main history is an assistant message we can update,
-        # otherwise append anew
-        self.service._messages.append({"role": "assistant", "content": cleaned})
+        if hasattr(self.service, "_messages") and isinstance(self.service._messages, list):
+            self.service._messages.append({"role": "assistant", "content": cleaned})
 
         # 4. Handle Telegram response
         if getattr(self.service, '_is_telegram_request', False):
             self.service._telegram_fallback_text = content[:2000]
 
-        # 5. Send typing indicator off
+        # 5. Record durable turn completion in chat_turn_events
+        if chat_id:
+            try:
+                from distr.core.chat_turns import terminal_turn
+
+                terminal_turn(int(chat_id), "turn_completed", summary=cleaned)
+            except Exception as e:
+                logger.debug("BackgroundChain terminal_turn error: %s", e)
+
+        # 6. Send typing indicator off and finalize the active chat stream once
+        emit_finished = getattr(self.service, "_emit_chat_stream_finished", None)
+        stream_emitted = False
+        if callable(emit_finished):
+            try:
+                stream_emitted = bool(emit_finished(cleaned))
+            except Exception:
+                stream_emitted = False
         if self.event_queue:
             try:
                 self.event_queue.put(('typing_indicator_changed', {'show': False}), block=False)
-                chat_id = self.chat_id or (self.service.chat_manager.get_current_chat() if self.service.chat_manager else None)
-                if chat_id:
+                if chat_id and not stream_emitted:
                     self.event_queue.put(
                         ('chat_stream_finished', {'chat_id': chat_id, 'response_text': cleaned}),
                         block=False,

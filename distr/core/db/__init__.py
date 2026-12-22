@@ -213,6 +213,24 @@ class Settings(Base):
     # Decisions Live (LLMs > Computer Use / Live). Empty = default Gemini Live Duplex 1 when configured.
     live_provider = Column(String, default='')
     live_model = Column(String, default='')
+    # Decisions Live spoken replies (Enable TTS response). Off by default: Live replies are caption-only.
+    live_tts_enabled = Column(Boolean, default=False)
+    live_tts_route_agent = Column(Boolean, default=False)
+    live_voice_captions_enabled = Column(Boolean, default=False)
+    live_screen_annotations_enabled = Column(Boolean, default=True)
+    live_profile = Column(String, default="balanced")
+    live_confirm_policy = Column(String, default="destructive")
+    live_budget_cap_usd = Column(Float, default=1.0)
+    live_no_auto_stop = Column(Boolean, default=True)
+    live_socket_mode = Column(String, default="turn_scoped")
+    live_idle_sleep_s = Column(Float, default=3.5)
+    live_capture_max_width = Column(Integer, default=1280)
+    live_zero_idle_frames = Column(Boolean, default=True)
+    live_local_reflexes = Column(Boolean, default=True)
+    live_predictive_cursor = Column(Boolean, default=True)
+    live_roi_crop_enabled = Column(Boolean, default=True)
+    live_deictic_mouse_enabled = Column(Boolean, default=True)
+    live_menubar_reflexes_enabled = Column(Boolean, default=True)
     project_cli_auto_refresh_enabled = Column(Boolean, default=True)
     project_cli_low_backend = Column(String, default='cursor')
     project_cli_low_model = Column(String, default='auto')
@@ -844,50 +862,120 @@ db_path = os.path.join(DB_DIR, 'settings.db')
 from distr.core.database_runtime_lock import acquire_runtime_database_lock
 _database_runtime_lock = acquire_runtime_database_lock(db_path)
 # Add connection pooling limits to prevent connection leaks
-# pool_size=5: max 5 connections in pool
-# max_overflow=10: allow up to 10 additional connections beyond pool_size
-# pool_pre_ping=True: verify connections before using them
+# pool_size=8: max 8 persistent connections in pool
+# max_overflow=16: allow up to 16 additional connections under burst load
+# pool_pre_ping=False: local SQLite file needs no extra SELECT 1 pre-ping per checkout
 # pool_recycle=3600: recycle connections after 1 hour
-# echo=False: set to True for SQL query logging (useful for debugging)
+_TRACE_DB_POOL = os.environ.get("DECISIONS_DB_TRACE_POOL", "").strip() in {"1", "true", "yes"}
+
 engine = create_engine(
     f'sqlite:///{db_path}',
-    pool_size=5,
-    max_overflow=10,
-    pool_pre_ping=True,
+    pool_size=8,
+    max_overflow=16,
+    pool_pre_ping=False,
     pool_recycle=3600,
     connect_args={'check_same_thread': False},  # SQLite allows multi-threaded access
     echo=False  # Set to True to log all SQL queries
 )
 
-# Add event listeners to monitor connection usage
+# Add event listeners to configure WAL + mmap performance pragmas
 from sqlalchemy import event
+
+def _apply_sqlite_perf_pragmas(dbapi_conn, *, readonly: bool = False) -> None:
+    cursor = dbapi_conn.cursor()
+    try:
+        if not readonly:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA wal_autocheckpoint=1000")
+            cursor.execute("PRAGMA journal_size_limit=67108864")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA mmap_size=268435456")   # 256 MiB memory-mapped reads
+        cursor.execute("PRAGMA cache_size=-64000")     # 64 MiB page cache
+        cursor.execute("PRAGMA temp_store=MEMORY")
+        if readonly:
+            cursor.execute("PRAGMA query_only=ON")
+    finally:
+        cursor.close()
 
 @event.listens_for(engine, "connect")
 def on_connect(dbapi_conn, connection_record):
-    """Enable WAL mode on every connection and set busy timeout."""
-    cursor = dbapi_conn.cursor()
-    cursor.execute("PRAGMA journal_mode=WAL")
-    cursor.execute("PRAGMA busy_timeout=5000")
-    cursor.execute("PRAGMA wal_autocheckpoint=1000")
-    cursor.execute("PRAGMA journal_size_limit=67108864")
-    cursor.close()
-    logger = logging.getLogger(__name__)
-    pool = engine.pool
-    logger.debug(f"Database connection created (WAL). Pool size: {pool.size()}, checked out: {pool.checkedout()}")
+    """Enable WAL + mmap + NORMAL sync pragmas on every connection."""
+    _apply_sqlite_perf_pragmas(dbapi_conn, readonly=False)
+    if _TRACE_DB_POOL:
+        logger = logging.getLogger(__name__)
+        pool = engine.pool
+        logger.debug(f"Database connection created (WAL+mmap). Pool size: {pool.size()}, checked out: {pool.checkedout()}")
 
 @event.listens_for(engine, "checkout")
 def on_checkout(dbapi_conn, connection_record, connection_proxy):
-    """Log when a connection is checked out from the pool"""
-    logger = logging.getLogger(__name__)
-    pool = engine.pool
-    logger.debug(f"Database connection checked out. Pool size: {pool.size()}, checked out: {pool.checkedout()}")
+    """Optional pool checkout trace when DECISIONS_DB_TRACE_POOL=1."""
+    if _TRACE_DB_POOL:
+        logger = logging.getLogger(__name__)
+        pool = engine.pool
+        logger.debug(f"Database connection checked out. Pool size: {pool.size()}, checked out: {pool.checkedout()}")
 
 @event.listens_for(engine, "checkin")
 def on_checkin(dbapi_conn, connection_record):
-    """Log when a connection is returned to the pool"""
-    logger = logging.getLogger(__name__)
-    pool = engine.pool
-    logger.debug(f"Database connection checked in. Pool size: {pool.size()}, checked out: {pool.checkedout()}")
+    """Optional pool checkin trace when DECISIONS_DB_TRACE_POOL=1."""
+    if _TRACE_DB_POOL:
+        logger = logging.getLogger(__name__)
+        pool = engine.pool
+        logger.debug(f"Database connection checked in. Pool size: {pool.size()}, checked out: {pool.checkedout()}")
+
+
+_readonly_engine = None
+_readonly_engine_path: str | None = None
+_readonly_session_factory = None
+_readonly_lock = threading.Lock() if 'threading' in globals() else __import__('threading').Lock()
+
+
+def get_readonly_engine():
+    """Return a dedicated read-only mmap SQLite engine (query_only=ON, zero write-lock contention)."""
+    global _readonly_engine, _readonly_engine_path, _readonly_session_factory
+    if _readonly_engine is not None and _readonly_engine_path == db_path:
+        return _readonly_engine
+    with _readonly_lock:
+        if _readonly_engine is None or _readonly_engine_path != db_path:
+            if _readonly_engine is not None:
+                try:
+                    _readonly_engine.dispose()
+                except Exception:
+                    pass
+            if not os.path.isfile(db_path):
+                return engine
+            ro_eng = create_engine(
+                f"sqlite:///{db_path}",
+                pool_size=8,
+                max_overflow=16,
+                pool_pre_ping=False,
+                pool_recycle=3600,
+                connect_args={"check_same_thread": False},
+                echo=False,
+            )
+            event.listen(
+                ro_eng,
+                "connect",
+                lambda conn, _rec: _apply_sqlite_perf_pragmas(conn, readonly=True),
+            )
+            _readonly_session_factory = sessionmaker(bind=ro_eng)
+            _readonly_engine = ro_eng
+            _readonly_engine_path = db_path
+    return _readonly_engine
+
+
+def get_readonly_session():
+    """Return a SQLAlchemy Session bound to the read-only mmap engine."""
+    get_readonly_engine()
+    if _readonly_session_factory is not None:
+        return _readonly_session_factory()
+    return Session()
+
+
+async def run_db_read(fn, *args, **kwargs):
+    """Execute a synchronous read function off the asyncio event loop."""
+    import asyncio
+    return await asyncio.to_thread(fn, *args, **kwargs)
 
 # Add missing ticket board columns to existing settings table before create_all
 try:
@@ -1336,6 +1424,8 @@ init_db()
 def _cleanup_connections():
     """Cleanup database connections on application exit"""
     try:
+        if _readonly_engine is not None:
+            _readonly_engine.dispose()
         engine.dispose()
         from distr.core.storage_maintenance import checkpoint_database
         checkpoint_database(db_path, truncate=True)

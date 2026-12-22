@@ -156,16 +156,30 @@
         }
     }
 
+    var _downloadsSseBound = false;
+    function _ensureDownloadsSse() {
+        if (_downloadsSseBound) return;
+        _downloadsSseBound = true;
+        window.addEventListener("decisionsai-event", function (ev) {
+            var t = ev && ev.detail && ev.detail.type;
+            if (t === "downloads.updated" || t === "sse.reconnected") {
+                refresh();
+            }
+        });
+    }
+
     function refresh() {
+        _ensureDownloadsSse();
         return apiFetch("/api/downloads?include_completed=true").then(function (data) {
             var jobs = (data && data.jobs) || [];
             renderLists(jobs);
             var hasActive = jobs.some(function (j) {
                 return j.status === "running" || j.status === "queued";
             });
-            if (hasActive && !pollTimer) {
-                pollTimer = window.setInterval(refresh, 1500);
-            } else if (!hasActive && pollTimer) {
+            var sseUp = !!(window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === "function" && window.DecisionsAISSE.isConnected());
+            if (hasActive && !sseUp && !pollTimer) {
+                pollTimer = window.setInterval(refresh, 2500);
+            } else if ((!hasActive || sseUp) && pollTimer) {
                 window.clearInterval(pollTimer);
                 pollTimer = null;
             }

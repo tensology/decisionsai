@@ -1,8 +1,107 @@
 """Tool parameter definitions and conversion utilities for OpenAI/Ollama function calling format."""
 
+import json
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def split_multimodal_tool_result(func_name: str, result_str: str) -> tuple[str, dict | None]:
+    """Detach on-demand ``frame_b64`` from ``base_jump_act`` JSON text into a proper vision image_url message.
+
+    Prevents raw base64 ASCII from being tokenized as ~90k text tokens inside ``role: 'tool'`` while
+    delivering the actual pixels to vision-capable Orchestrator models when ``request_frame=True``.
+    """
+    if func_name != "base_jump_act" or '"frame_b64"' not in (result_str or ""):
+        return result_str, None
+    try:
+        parsed = json.loads(result_str)
+    except Exception:
+        return result_str, None
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("frame_b64"), str) or not parsed["frame_b64"]:
+        return result_str, None
+    fb64 = parsed.pop("frame_b64")
+    parsed["frame_attached_as_image"] = True
+    clean_json = json.dumps(parsed, ensure_ascii=False)
+    img_msg = {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "[Requested screen frame from base_jump_act]"},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{fb64}"}},
+        ],
+    }
+    return clean_json, img_msg
+
+
+def extract_actuator_user_interrupt(messages: list | tuple) -> dict | None:
+    """Return the ``base_jump_act`` payload if the latest tool round was aborted via ``interrupted_by_user``."""
+    for msg in reversed(list(messages or ())):
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role")
+        if role == "assistant":
+            break
+        if role == "user":
+            content = msg.get("content")
+            if isinstance(content, list):
+                continue
+            break
+        if role == "tool" and msg.get("name") in (None, "", "base_jump_act"):
+            raw = msg.get("content")
+            if not isinstance(raw, str) or "interrupted_by_user" not in raw:
+                continue
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                continue
+            if isinstance(parsed, dict) and parsed.get("status") == "interrupted_by_user":
+                return parsed
+    return None
+
+
+def enforce_user_interrupt_reply_truth(reply_text: str, interrupt_payload: dict) -> str:
+    """Guarantee the Orchestrator never claims completion after an ``interrupted_by_user`` hard stop."""
+    intr = interrupt_payload.get("interrupted") if isinstance(interrupt_payload.get("interrupted"), dict) else {}
+    what = str(intr.get("what_was_interrupted") or "the screen action").strip()
+    phase = str(intr.get("phase") or "execution").strip()
+    progress = str(intr.get("progress") or "").strip()
+    trigger = str(intr.get("trigger") or "double_escape").strip()
+    phase_desc = f"{phase} ({progress})" if progress else phase
+    factual = (
+        f"Stopped: you interrupted {what} during {phase_desc} ({trigger}). "
+        "The action was aborted and not completed."
+    )
+
+    clean = " ".join((reply_text or "").strip().split())
+    if not clean:
+        return factual
+
+    try:
+        from distr.core.agent.services.live.diagnostic_log import is_spoken_success_claim
+
+        claimed_success, _pat = is_spoken_success_claim(clean)
+        if claimed_success:
+            return factual
+    except Exception:
+        pass
+
+    low = clean.lower()
+    false_done_markers = (
+        "completed successfully",
+        "action succeeded",
+        "finished the ",
+        "i have clicked",
+        "i clicked ",
+        "i dragged ",
+        "all steps completed",
+        "done.",
+    )
+    if low in ("done", "done.", "completed", "completed.", "finished", "finished.") or any(m in low for m in false_done_markers):
+        if not any(neg in low for neg in ("not completed", "interrupted", "aborted", "stopped", "cancelled", "canceled")):
+            return factual
+    if not any(w in low for w in ("interrupt", "abort", "stop", "cancel", "did not complete", "not completed")):
+        return factual
+    return reply_text
 
 
 def get_tool_parameters(tool_name: str) -> dict:
@@ -636,6 +735,20 @@ def get_tool_parameters(tool_name: str) -> dict:
                 "append_mode": {"type": "boolean", "description": "Whether to append to an existing ticket (default true)"}
             },
             "required": []
+        },
+        "call_domain_tool": {
+            "type": "object",
+            "properties": {
+                "tool_name": {
+                    "type": "string",
+                    "description": "Exact name of the domain tool to invoke (from <turn_context> hints or request_tool)."
+                },
+                "arguments": {
+                    "type": "object",
+                    "description": "JSON object of keyword arguments matching the target domain tool's parameters."
+                }
+            },
+            "required": ["tool_name"]
         }
     }
     
@@ -736,6 +849,100 @@ def _infer_parameters_from_run_signature(tool) -> dict:
     return {"type": "object", "properties": properties, "required": required}
 
 
+_EXTRACTED_SCHEMA_CACHE: dict[tuple[str, type], dict] = {}
+
+
+def _extract_parameters_from_args_schema(tool) -> dict:
+    """Extract and cache normalized OpenAI parameters from a tool's Pydantic args_schema."""
+    cache_key = (str(getattr(tool, "name", "")), tool.args_schema)
+    cached_params = _EXTRACTED_SCHEMA_CACHE.get(cache_key)
+    if cached_params is not None:
+        return cached_params
+    try:
+        try:
+            schema = tool.args_schema.model_json_schema()
+        except AttributeError:
+            schema = tool.args_schema.schema()
+        schema = inline_schema_refs(schema)
+
+        def _normalize_prop(f_info: dict) -> dict:
+            f_type = f_info.get("type")
+            if f_type is None and isinstance(f_info.get("anyOf"), list):
+                non_null = [
+                    branch for branch in f_info["anyOf"]
+                    if isinstance(branch, dict) and branch.get("type") != "null"
+                ]
+                if non_null:
+                    f_info = {**non_null[0], **{k: v for k, v in f_info.items() if k != "anyOf"}}
+                    f_type = f_info.get("type", "string")
+            if isinstance(f_type, list):
+                f_type = next((t for t in f_type if t != "null"), f_type[0] if f_type else "string")
+            if f_type is None:
+                f_type = "object" if isinstance(f_info.get("properties"), dict) else "string"
+
+            if f_type in ("integer", "int"):
+                norm_type = "integer"
+            elif f_type in ("number", "float"):
+                norm_type = "number"
+            elif f_type in ("boolean", "bool"):
+                norm_type = "boolean"
+            elif f_type == "array":
+                norm_type = "array"
+            elif f_type == "object":
+                norm_type = "object"
+            else:
+                norm_type = "string"
+
+            out_prop: dict = {
+                "type": norm_type,
+                "description": f_info.get("description", ""),
+            }
+            if isinstance(f_info.get("enum"), list) and f_info["enum"]:
+                out_prop["enum"] = f_info["enum"]
+            if norm_type == "array" and "items" in f_info:
+                items = f_info["items"]
+                if isinstance(items, dict):
+                    out_prop["items"] = _normalize_prop(items) if ("properties" in items or "anyOf" in items) else items
+                elif isinstance(items, list) and items:
+                    out_prop["items"] = items[0]
+            if norm_type == "object" and isinstance(f_info.get("properties"), dict):
+                out_prop["properties"] = {
+                    sub_k: _normalize_prop(sub_v)
+                    for sub_k, sub_v in f_info["properties"].items()
+                    if isinstance(sub_v, dict)
+                }
+                if isinstance(f_info.get("required"), list):
+                    out_prop["required"] = list(f_info["required"])
+            return out_prop
+
+        properties = {
+            field_name: _normalize_prop(field_info)
+            for field_name, field_info in schema.get("properties", {}).items()
+            if isinstance(field_info, dict)
+        }
+        required = schema.get("required", [])
+        parameters = {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+        }
+        _EXTRACTED_SCHEMA_CACHE[cache_key] = parameters
+        logger.debug(
+            "Extracted parameters from args_schema for tool '%s': %d properties, %d required",
+            tool.name,
+            len(properties),
+            len(required),
+        )
+        return parameters
+    except Exception as e:
+        logger.error("Failed to extract parameters from args_schema for tool '%s': %s", tool.name, e, exc_info=True)
+        return {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        }
+
+
 def convert_tools_to_openai_format(tools_list):
     """Convert LangChain tools to OpenAI/Ollama function calling format.
     
@@ -753,93 +960,7 @@ def convert_tools_to_openai_format(tools_list):
         # If not found in hardcoded list, try to extract from tool's args_schema (for LangChain tools)
         if not parameters or parameters == {}:
             if hasattr(tool, 'args_schema') and tool.args_schema:
-                try:
-                    # Get JSON schema from Pydantic model (try v2 first, fallback to v1)
-                    try:
-                        # Pydantic v2
-                        schema = tool.args_schema.model_json_schema()
-                    except AttributeError:
-                        # Pydantic v1
-                        schema = tool.args_schema.schema()
-                    # Nested models arrive as $ref/$defs; inline them so strict
-                    # providers (Gemini) do not reject an undefined schema.
-                    schema = inline_schema_refs(schema)
-                    
-                    # Convert Pydantic schema to OpenAI/Ollama format
-                    properties = {}
-                    required = []
-                    
-                    for field_name, field_info in schema.get('properties', {}).items():
-                        # Map Pydantic types (including Pydantic v2 anyOf unions) to JSON schema types
-                        field_type = field_info.get('type')
-                        if field_type is None and isinstance(field_info.get('anyOf'), list):
-                            non_null = [
-                                branch for branch in field_info['anyOf']
-                                if isinstance(branch, dict) and branch.get('type') != 'null'
-                            ]
-                            if non_null:
-                                field_type = non_null[0].get('type', 'string')
-                                if field_type == 'array' and 'items' in non_null[0] and 'items' not in field_info:
-                                    field_info = {**field_info, 'items': non_null[0]['items']}
-                        if field_type is None:
-                            field_type = 'string'
-                        # Handle union types (e.g., "string | None" -> "string")
-                        if isinstance(field_type, list):
-                            # For Optional types, get the non-None type
-                            field_type = next((t for t in field_type if t != 'null'), field_type[0] if field_type else 'string')
-                        
-                        # Normalize type
-                        if field_type == 'string':
-                            field_type = 'string'
-                        elif field_type == 'integer' or field_type == 'int':
-                            field_type = 'integer'
-                        elif field_type == 'number' or field_type == 'float':
-                            field_type = 'number'
-                        elif field_type == 'boolean' or field_type == 'bool':
-                            field_type = 'boolean'
-                        elif field_type == 'array':
-                            field_type = 'array'
-                        elif field_type == 'object':
-                            field_type = 'object'
-                        else:
-                            # Default to string if unknown type
-                            field_type = 'string'
-                        
-                        properties[field_name] = {
-                            "type": field_type,
-                            "description": field_info.get('description', '')
-                        }
-                        if isinstance(field_info.get('enum'), list) and field_info['enum']:
-                            properties[field_name]['enum'] = field_info['enum']
-                        
-                        # Handle array items if present
-                        if field_type == 'array' and 'items' in field_info:
-                            items = field_info['items']
-                            # Handle both dict and list formats
-                            if isinstance(items, dict):
-                                properties[field_name]['items'] = items
-                            elif isinstance(items, list) and items:
-                                properties[field_name]['items'] = items[0]
-                    
-                    # Get required fields
-                    required = schema.get('required', [])
-                    
-                    parameters = {
-                        "type": "object",
-                        "properties": properties,
-                        "required": required
-                    }
-                    
-                    logger.info(f"✅ Extracted parameters from args_schema for tool '{tool.name}': {len(properties)} properties, {len(required)} required")
-                    logger.debug(f"Tool '{tool.name}' parameters: {parameters}")
-                except Exception as e:
-                    logger.error(f"❌ Failed to extract parameters from args_schema for tool '{tool.name}': {e}", exc_info=True)
-                    # Fallback to empty parameters
-                    parameters = {
-                        "type": "object",
-                        "properties": {},
-                        "required": []
-                    }
+                parameters = _extract_parameters_from_args_schema(tool)
             else:
                 parameters = _infer_parameters_from_run_signature(tool)
         

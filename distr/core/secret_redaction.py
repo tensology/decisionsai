@@ -150,22 +150,36 @@ def redact_secrets(
         value = value[:max_scan]
 
     # 1. Scrub literal configured secrets + proxy passwords + caller extras, longest first
-    literal_secrets = sorted(
-        {
-            *_configured_env_secrets(),
-            *_proxy_passwords(),
-            *(s for s in extra if s and len(s) >= _MIN_SECRET_LEN),
-        },
-        key=len,
-        reverse=True,
-    )
-    for secret in literal_secrets:
-        if not _SUPPORT_ID_RE.match(secret) and secret in value:
-            value = value.replace(secret, "[redacted]")
+    literal_secrets = [
+        s
+        for s in sorted(
+            {
+                *_configured_env_secrets(),
+                *_proxy_passwords(),
+                *(s for s in extra if s and len(s) >= _MIN_SECRET_LEN),
+            },
+            key=len,
+            reverse=True,
+        )
+        if not _SUPPORT_ID_RE.match(s)
+    ]
+    from distr.core.native_bridge import get_native
+
+    native = get_native()
+    if literal_secrets:
+        if native is not None:
+            value = native.scrub_literals_fast(value, literal_secrets, "[redacted]")
+        else:
+            for secret in literal_secrets:
+                if secret in value:
+                    value = value.replace(secret, "[redacted]")
 
     # 2. Linear URL userinfo scrubbing
     if "://" in value:
-        value = _WHITESPACE_FREE_TOKEN.sub(_scrub_url_credentials_linear, value)
+        if native is not None:
+            value = native.scrub_url_credentials_fast(value)
+        else:
+            value = _WHITESPACE_FREE_TOKEN.sub(_scrub_url_credentials_linear, value)
 
     # 3. Query params, auth headers, token shapes, JSON fields, and env assignments
     value = _QUERY_SECRET.sub(r"\1[redacted]", value)

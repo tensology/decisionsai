@@ -15,6 +15,7 @@ from sqlalchemy import text
 from distr.core.cost_ledger.flags import get_invoice_display, is_cost_ledger_enabled, normalize_display
 from distr.core.cost_ledger.pricing import (
     blended_cost_usd,
+    estimate_live_socket_cost_usd,
     estimate_local_resource_cost_usd,
     estimate_provider_cost_usd,
     is_local_provider,
@@ -27,7 +28,7 @@ from distr.core.db import engine
 logger = logging.getLogger(__name__)
 
 SAST = ZoneInfo("Africa/Johannesburg")
-VALID_SOURCES = frozenset({"harness", "workflow", "chat", "execution"})
+VALID_SOURCES = frozenset({"harness", "workflow", "chat", "execution", "live"})
 
 
 def _now() -> float:
@@ -99,6 +100,12 @@ def record_usage(
     cache_read_tokens: int | None = None,
     cache_write_tokens: int | None = None,
     reasoning_tokens: int | None = None,
+    image_tokens: int | None = None,
+    tool_round_trips: int | None = None,
+    socket_seconds: float | None = None,
+    socket_idle_seconds: float | None = None,
+    socket_with_video: bool = True,
+    provider_reported_cost_usd: float | None = None,
     source: str = "workflow",
     deliverable_ref: str | None = None,
     step_id: int | None = None,
@@ -123,12 +130,28 @@ def record_usage(
     tcache_read = (
         int(cache_read_tokens)
         if cache_read_tokens is not None
-        else (int(usage_meta["cacheRead"]) if isinstance(usage_meta.get("cacheRead"), (int, float)) else None)
+        else (
+            int(usage_meta["cacheRead"])
+            if isinstance(usage_meta.get("cacheRead"), (int, float))
+            else (
+                int(usage_meta["cached_tokens"])
+                if isinstance(usage_meta.get("cached_tokens"), (int, float))
+                else None
+            )
+        )
     )
     tcache_write = (
         int(cache_write_tokens)
         if cache_write_tokens is not None
-        else (int(usage_meta["cacheWrite"]) if isinstance(usage_meta.get("cacheWrite"), (int, float)) else None)
+        else (
+            int(usage_meta["cacheWrite"])
+            if isinstance(usage_meta.get("cacheWrite"), (int, float))
+            else (
+                int(usage_meta["cache_write_tokens"])
+                if isinstance(usage_meta.get("cache_write_tokens"), (int, float))
+                else None
+            )
+        )
     )
     treasoning = (
         int(reasoning_tokens)
@@ -136,7 +159,44 @@ def record_usage(
         else (
             int(usage_meta["reasoningOutput"])
             if isinstance(usage_meta.get("reasoningOutput"), (int, float))
-            else (int(usage_meta["reasoning"]) if isinstance(usage_meta.get("reasoning"), (int, float)) else None)
+            else (
+                int(usage_meta["reasoning"])
+                if isinstance(usage_meta.get("reasoning"), (int, float))
+                else (
+                    int(usage_meta["reasoning_tokens"])
+                    if isinstance(usage_meta.get("reasoning_tokens"), (int, float))
+                    else None
+                )
+            )
+        )
+    )
+    timage = (
+        int(image_tokens)
+        if image_tokens is not None
+        else (int(usage_meta["image_tokens"]) if isinstance(usage_meta.get("image_tokens"), (int, float)) else None)
+    )
+    trounds = (
+        int(tool_round_trips)
+        if tool_round_trips is not None
+        else (int(usage_meta["tool_round_trips"]) if isinstance(usage_meta.get("tool_round_trips"), (int, float)) else None)
+    )
+    sock_sec = (
+        max(0.0, float(socket_seconds))
+        if socket_seconds is not None
+        else (max(0.0, float(usage_meta["socket_seconds"])) if isinstance(usage_meta.get("socket_seconds"), (int, float)) else None)
+    )
+    sock_idle_sec = (
+        max(0.0, float(socket_idle_seconds))
+        if socket_idle_seconds is not None
+        else (max(0.0, float(usage_meta["socket_idle_seconds"])) if isinstance(usage_meta.get("socket_idle_seconds"), (int, float)) else None)
+    )
+    reported_usd = (
+        max(0.0, float(provider_reported_cost_usd))
+        if provider_reported_cost_usd is not None
+        else (
+            max(0.0, float(usage_meta["cost"]))
+            if isinstance(usage_meta.get("cost"), (int, float))
+            else None
         )
     )
     if ttotal is None and (tin is not None or tout is not None):
@@ -153,12 +213,22 @@ def record_usage(
         duration = max(0.0, float(ended) - float(started))
 
     prov = normalize_provider(provider)
-    provider_cost = estimate_provider_cost_usd(
+    sock_cost = estimate_live_socket_cost_usd(
+        sock_sec,
+        with_video=bool(socket_with_video),
         provider=prov,
+    )
+    tok_cost = estimate_provider_cost_usd(
+        provider=prov,
+        model=model,
         tokens_in=tin,
         tokens_out=tout,
         tokens_total=ttotal,
+        cache_read_tokens=tcache_read,
+        cache_write_tokens=tcache_write,
+        provider_reported_cost_usd=reported_usd,
     )
+    provider_cost = round(tok_cost + sock_cost, 8)
     resource_cost = 0.0
     resource_notes = ""
     if is_local_provider(prov):
@@ -167,6 +237,8 @@ def record_usage(
             model=model,
         )
         provider_cost = 0.0
+        sock_cost = 0.0
+        tok_cost = 0.0
 
     key = (client_key if client_key is not None else None) or ""
     if not key and project_id is not None:
@@ -185,6 +257,9 @@ def record_usage(
                     started_at, ended_at, recorded_at, duration_seconds,
                     tokens_in, tokens_out, tokens_total,
                     cache_read_tokens, cache_write_tokens, reasoning_tokens,
+                    image_tokens, tool_round_trips,
+                    socket_seconds, socket_idle_seconds,
+                    socket_cost_usd, token_cost_usd, provider_reported_cost_usd,
                     provider_cost_usd, resource_cost_usd, resource_notes,
                     source, deliverable_ref, step_id, metadata_json
                 ) VALUES (
@@ -193,6 +268,9 @@ def record_usage(
                     :started_at, :ended_at, :recorded_at, :duration_seconds,
                     :tokens_in, :tokens_out, :tokens_total,
                     :cache_read_tokens, :cache_write_tokens, :reasoning_tokens,
+                    :image_tokens, :tool_round_trips,
+                    :socket_seconds, :socket_idle_seconds,
+                    :socket_cost_usd, :token_cost_usd, :provider_reported_cost_usd,
                     :provider_cost_usd, :resource_cost_usd, :resource_notes,
                     :source, :deliverable_ref, :step_id, :metadata_json
                 )
@@ -216,6 +294,13 @@ def record_usage(
                 "cache_read_tokens": tcache_read,
                 "cache_write_tokens": tcache_write,
                 "reasoning_tokens": treasoning,
+                "image_tokens": timage,
+                "tool_round_trips": trounds,
+                "socket_seconds": sock_sec,
+                "socket_idle_seconds": sock_idle_sec,
+                "socket_cost_usd": sock_cost if sock_sec is not None else 0.0,
+                "token_cost_usd": tok_cost,
+                "provider_reported_cost_usd": reported_usd,
                 "provider_cost_usd": provider_cost,
                 "resource_cost_usd": resource_cost,
                 "resource_notes": resource_notes or None,
@@ -415,6 +500,16 @@ def _present_entry(row: dict[str, Any], mode: str) -> dict[str, Any]:
                 "tokens_in": row.get("tokens_in"),
                 "tokens_out": row.get("tokens_out"),
                 "tokens_total": row.get("tokens_total"),
+                "cache_read_tokens": row.get("cache_read_tokens"),
+                "cache_write_tokens": row.get("cache_write_tokens"),
+                "reasoning_tokens": row.get("reasoning_tokens"),
+                "image_tokens": row.get("image_tokens"),
+                "tool_round_trips": row.get("tool_round_trips"),
+                "socket_seconds": row.get("socket_seconds"),
+                "socket_idle_seconds": row.get("socket_idle_seconds"),
+                "socket_cost_usd": float(row.get("socket_cost_usd") or 0.0),
+                "token_cost_usd": float(row.get("token_cost_usd") or 0.0),
+                "provider_reported_cost_usd": row.get("provider_reported_cost_usd"),
                 "provider_cost_usd": float(row.get("provider_cost_usd") or 0.0),
                 "resource_cost_usd": float(row.get("resource_cost_usd") or 0.0),
                 "resource_notes": row.get("resource_notes") or "",

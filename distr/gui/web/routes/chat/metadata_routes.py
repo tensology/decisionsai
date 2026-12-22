@@ -117,10 +117,24 @@ def register_metadata_routes(router: APIRouter) -> None:
             session.commit()
         return {"chat_ids": ids}
 
+    _HEAVY_EXECUTION_LIST_KEYS = frozenset({
+        "git_status_before",
+        "git_status_after",
+        "git_fingerprints_before",
+        "git_untracked_before",
+        "streamed_output",
+        "outcome",
+    })
+
+    def _compact_development_execution(raw):
+        if not isinstance(raw, dict) or not raw:
+            return {}
+        return {k: v for k, v in raw.items() if k not in _HEAVY_EXECUTION_LIST_KEYS}
+
     @router.get("/chats", include_in_schema=False)
     @router.get("/agents", summary="List agents")
     @router.get("/agent-conversations", summary="List agent conversations")
-    async def get_chats(include_archived: bool = False, surface: str = "agents"):
+    def get_chats(include_archived: bool = False, surface: str = "agents"):
         """Get root conversations for exactly one owning surface."""
         from distr.core.incoming.telegram_updates import public_proposal_update_status
 
@@ -182,7 +196,7 @@ def register_metadata_routes(router: APIRouter) -> None:
                             "development_board_ticket_key": development.get("board_ticket_key"),
                             "development_board_ticket_title": development.get("board_ticket_title"),
                             "development_board_ticket_lane": development.get("board_ticket_lane"),
-                            "development_execution": development.get("execution") or {},
+                            "development_execution": _compact_development_execution(development.get("execution")),
                             "development_subagents": development.get("subagents") or [],
                             **({"telegram_proposal_update_status": public_proposal_update_status(_safe_json_obj(chat.params))}
                                if owned_by_development else {}),

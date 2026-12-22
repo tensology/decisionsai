@@ -486,15 +486,118 @@ input[type="checkbox"]:checked {
     width: 100%;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.9rem 1rem;
+    padding: 0.75rem 0.9rem;
     border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.9rem;
-    background: rgba(13, 17, 23, 0.24);
+    border-radius: 10px;
+    background: #0d1642;
 }
 
 .settings-toggle--row .settings-toggle__label {
     flex: 1;
     min-width: 0;
+}
+
+/* Canonical DecisionsAI Settings Surface & Control Unification (matches Basejump Live) */
+:root {
+    --settings-bg: #0d1642;
+    --settings-card: #1b2140;
+    --settings-raised: #202852;
+    --settings-control-bg: #0d1642;
+    --settings-border: rgba(255, 255, 255, 0.14);
+    --settings-border-soft: rgba(255, 255, 255, 0.09);
+    --settings-text: #ececf1;
+    --settings-muted: #a5acc5;
+    --settings-accent: #f97316;
+    --settings-accent-hover: #fb923c;
+}
+
+.settings-card {
+    background: var(--settings-card);
+    border: 1px solid var(--settings-border);
+    border-radius: 12px;
+    padding: 18px 20px;
+}
+
+.settings-card-title {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--settings-muted);
+    margin: 0;
+}
+
+.settings-toggle-card {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 11px 13px;
+    background: var(--settings-control-bg);
+    border: 1px solid var(--settings-border-soft);
+    border-radius: 10px;
+    cursor: pointer;
+    transition: border-color 0.15s ease;
+}
+
+.settings-toggle-card:hover {
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+/* Unify outer panels across General & Audio, LLMs, Third Party, Shortcuts, Monk, Advanced */
+.tab-content .llm-config-panel > div,
+.tab-content .settings-collapsible {
+    background-color: var(--settings-card) !important;
+    border-color: var(--settings-border) !important;
+}
+
+/* Unify every dropdown, text input, number input, password input, and textarea with toggle call-out boxes */
+.tab-content select,
+.tab-content input[type="text"],
+.tab-content input[type="number"],
+.tab-content input[type="password"],
+.tab-content input[type="tel"],
+.tab-content input[type="url"],
+.tab-content input[type="email"],
+.tab-content textarea {
+    background-color: var(--settings-control-bg) !important;
+    border-color: var(--settings-border) !important;
+    color: var(--settings-text) !important;
+    border-radius: 8px;
+}
+
+.tab-content select:focus,
+.tab-content input[type="text"]:focus,
+.tab-content input[type="number"]:focus,
+.tab-content input[type="password"]:focus,
+.tab-content input[type="tel"]:focus,
+.tab-content input[type="url"]:focus,
+.tab-content input[type="email"]:focus,
+.tab-content textarea:focus {
+    outline: none;
+    border-color: var(--settings-accent) !important;
+}
+
+.tab-content select option {
+    background-color: #0d1642;
+    color: #ececf1;
+}
+
+/* Consistent posture cards on Initiative tab */
+#tab-initiative .initiative-btn {
+    background: var(--settings-control-bg);
+    border: 1px solid var(--settings-border);
+    border-radius: 10px;
+}
+
+#tab-initiative .initiative-btn:hover {
+    border-color: rgba(249, 115, 22, 0.55);
+}
+
+#tab-initiative .initiative-btn.border-\[\#f97316\],
+#tab-initiative .initiative-btn[aria-pressed="true"] {
+    background: rgba(249, 115, 22, 0.14);
+    border-color: var(--settings-accent);
 }
 
 .settings-collapsible {
@@ -1906,5 +2009,92 @@ textarea:focus-visible {
     #settings-nav .settings-nav-language select {
         width: auto;
         min-height: 44px;
+    }
+}
+
+/* Desktop Permissions panel (Settings -> Advanced -> Desktop Permissions) */
+.macos-perm-host {
+    overflow-wrap: anywhere;
+    word-break: normal;
+}
+
+.macos-perm-row {
+    background-color: #172042;
+    border: 1px solid #565869;
+    border-radius: 6px;
+    padding: 12px;
+}
+
+.macos-perm-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.macos-perm-badge--ok {
+    background-color: rgba(20, 83, 45, 0.65);
+    color: #86efac;
+    border: 1px solid rgba(74, 222, 128, 0.45);
+}
+
+.macos-perm-badge--pending {
+    background-color: rgba(120, 53, 15, 0.65);
+    color: #fcd34d;
+    border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.macos-perm-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.2;
+    transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+    cursor: pointer;
+}
+
+.macos-perm-btn:focus-visible {
+    outline: 2px solid #60a5fa;
+    outline-offset: 2px;
+}
+
+.macos-perm-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.macos-perm-btn--primary {
+    background-color: #007bff;
+    color: #ffffff;
+    border: 1px solid transparent;
+}
+
+.macos-perm-btn--primary:hover:not(:disabled) {
+    background-color: #0069d9;
+}
+
+.macos-perm-btn--secondary {
+    background-color: rgba(255, 255, 255, 0.04);
+    color: #ececf1;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.macos-perm-btn--secondary:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+@media (max-width: 767px) {
+    .macos-perm-btn {
+        min-height: 44px;
+        padding: 8px 14px;
     }
 }

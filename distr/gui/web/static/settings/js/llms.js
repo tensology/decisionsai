@@ -430,6 +430,10 @@ async function loadLLMsSettings(opts) {
         if (instantDictation) {
             instantDictation.checked = settings.instant_dictation !== undefined ? settings.instant_dictation : true;
         }
+        const liveTtsEnabled = document.getElementById('live_tts_enabled');
+        if (liveTtsEnabled) {
+            liveTtsEnabled.checked = settings.live_tts_enabled === true;
+        }
 
         const llmTypes = LLM_TYPES;
         const optionalTypes = ['workflow', 'computer_use', 'video'];
@@ -575,6 +579,7 @@ async function saveLLMsSettings() {
             computer_use_model: document.getElementById('computer_use_model').value,
             live_provider: (liveCatalog && document.getElementById('live_provider')) ? document.getElementById('live_provider').value : undefined,
             live_model: (liveCatalog && document.getElementById('live_model')) ? document.getElementById('live_model').value : undefined,
+            live_tts_enabled: document.getElementById('live_tts_enabled') ? document.getElementById('live_tts_enabled').checked : undefined,
             laya_mode: document.querySelector('input[name="laya_mode"]:checked')?.value || 'off',
             instant_dictation: document.getElementById('instant_dictation') ? document.getElementById('instant_dictation').checked : true
         };
@@ -1713,8 +1718,15 @@ async function loadAutomationCliModels(backend, selectedModel, selectedProvider)
     sel.disabled = true;
     let data = { models: [] };
     try {
-        const res = await fetch(`/api/projects/cli-models?backend_id=${encodeURIComponent(backend)}`);
-        if (res.ok) data = await res.json();
+        const cacheKey = String(backend || '').trim().toLowerCase();
+        let req = projectCliModelRequestCache.get(cacheKey);
+        if (!req) {
+            req = fetch(`/api/projects/cli-models?backend_id=${encodeURIComponent(backend)}`)
+                .then(async (res) => (res.ok ? res.json() : { models: [], recommended_model: { id: 'auto' } }))
+                .catch(() => ({ models: [], recommended_model: { id: 'auto' } }));
+            projectCliModelRequestCache.set(cacheKey, req);
+        }
+        data = await req;
     } catch (_) { /* keep Auto only */ }
     const nameOf = await automationCliNamer();
     sel.innerHTML = '';
@@ -1875,11 +1887,15 @@ function applyLLMSubtabFromUrl() {
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () {
         if (document.getElementById('tab-llms')) {
-            loadLiveSettings();
+            if (!document.getElementById('basejump_section_root')) {
+                loadLiveSettings();
+            }
             applyLLMSubtabFromUrl();
         }
     });
 } else if (document.getElementById('tab-llms')) {
-    loadLiveSettings();
+    if (!document.getElementById('basejump_section_root')) {
+        loadLiveSettings();
+    }
     applyLLMSubtabFromUrl();
 }

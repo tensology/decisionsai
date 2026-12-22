@@ -483,25 +483,48 @@ function initAudioSectionTabs() {
 // Poll for audio device changes (when desktop detects new devices) and refresh dropdowns
 var _audioDevicesVersionPollInterval = null;
 var _lastAudioDevicesVersion = 0;
+var _audioDevicesSseBound = false;
 
-function _startAudioDevicesVersionPolling() {
-    if (_audioDevicesVersionPollInterval) return;
-    _audioDevicesVersionPollInterval = setInterval(async function() {
-        var tab = 'general';
-        try { if (typeof getTabFromHash === 'function') tab = getTabFromHash(); } catch (e) {}
-        if (tab !== 'general' && tab !== 'audio') return;
-        try {
+async function _checkAndReloadAudioDevices(pushedVersion) {
+    var tab = 'general';
+    try { if (typeof getTabFromHash === 'function') tab = getTabFromHash(); } catch (e) {}
+    if (tab !== 'general' && tab !== 'audio') return;
+    try {
+        var v = typeof pushedVersion === 'number' ? pushedVersion : null;
+        if (v === null) {
             var r = await fetch('/api/audio/devices-version');
             if (!r.ok) return;
             var data = await r.json();
-            var v = data.version || 0;
-            if (v !== _lastAudioDevicesVersion) {
-                await loadAudioDevices();
-                if (typeof showNotification === 'function') showNotification('Audio devices updated', 'info');
+            v = data.version || 0;
+        }
+        if (v !== _lastAudioDevicesVersion) {
+            await loadAudioDevices();
+            if (typeof showNotification === 'function') showNotification('Audio devices updated', 'info');
+        }
+        _lastAudioDevicesVersion = v;
+    } catch (e) { /* ignore */ }
+}
+
+function _startAudioDevicesVersionPolling() {
+    if (!_audioDevicesSseBound) {
+        _audioDevicesSseBound = true;
+        window.addEventListener('decisionsai-event', function(ev) {
+            var d = ev && ev.detail;
+            if (!d) return;
+            if (d.type === 'audio.devices.updated') {
+                _checkAndReloadAudioDevices(d.data && d.data.version);
+            } else if (d.type === 'sse.reconnected') {
+                _checkAndReloadAudioDevices(null);
             }
-            _lastAudioDevicesVersion = v;
-        } catch (e) { /* ignore */ }
-    }, 5000);
+        });
+    }
+    if (_audioDevicesVersionPollInterval) return;
+    _audioDevicesVersionPollInterval = setInterval(function() {
+        if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
+            return;
+        }
+        _checkAndReloadAudioDevices(null);
+    }, 10000);
 }
 
 function _stopAudioDevicesVersionPolling() {

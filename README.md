@@ -2,7 +2,7 @@ https://github.com/user-attachments/assets/cba7775e-f61e-4625-aefd-76417e72ca33
 
 <h1 align="center">DecisionsAI</h1>
 
-<p align="center"><strong>A local-first agent for your computer, projects, and phone.</strong></p>
+<p align="center"><strong>A local-first AI workspace, real-time screen co-pilot, development studio, and kick-ass mobile remote control for your computer.</strong></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14.0%2B-black?style=flat-square&logo=apple" alt="macOS" />
@@ -14,63 +14,77 @@ https://github.com/user-attachments/assets/cba7775e-f61e-4625-aefd-76417e72ca33
 
 <p align="center">
   <a href="https://decisions.tensology.com/"><strong>Website</strong></a> ·
+  <a href="#basejump-live"><strong>Basejump Live</strong></a> ·
+  <a href="#the-mobile-remote-control"><strong>Remote App</strong></a> ·
+  <a href="#connect-your-tools"><strong>Integrations</strong></a> ·
   <a href="#install"><strong>Install</strong></a> ·
-  <a href="#how-it-fits-together"><strong>Architecture</strong></a> ·
   <a href="CHANGELOG.md"><strong>Changelog</strong></a>
 </p>
 
-**Current source version: 2.9.8.** DecisionsAI now includes Antigravity-style live step checklists, parallel workstream fan-out, a thread diff viewer, and humanized date badges across Development and Agents. See the [changelog](CHANGELOG.md) for details.
+**Current version: 2.10.5.** Now featuring **Basejump Live** (real-time voice + screen co-pilot with local Apple Neural Engine OCR and green-ring cursor), **Cutroom** AI video studio, live **LLM Leaderboard**, unified **MCP Servers**, and the **Telegram Remote** app. See the [changelog](CHANGELOG.md) for full release notes.
 
-## What it is
+## What DecisionsAI is
 
-DecisionsAI is a free, open-source AI orchestration layer, development environment, and personal voice assistant that sits across your models, coding harnesses, and desktop. Instead of juggling separate chats and IDE windows, it gives you one unified workspace to work with Antigravity, Codex, Claude Code, Cursor, local Ollama models, and any cloud provider you connect.
+DecisionsAI is a free, open-source AI workspace, development environment, and personal voice assistant that lives on your computer and brings all of your AI tools under one roof.
 
-The product is local-first. Speech recognition (Whisper/Vosk), voices (Kokoro), project context, memory, and models can all stay on your machine. Cloud models and services like Gmail, Google Workspace, [MailShot](https://github.com/tensology/mailshot), WhatsApp, and Telegram are optional and only receive data when you configure and use them.
+Most people using AI today end up juggling half a dozen windows at once: Antigravity or Cursor in one place, Codex or Claude Code in a terminal, ChatGPT or local Ollama models in another tab, plus email, WhatsApp, and Telegram pulling them in every direction. Meanwhile, half the AI builders on the internet are spending their weekends trying to roll their own AI operating system like Omarchy or duct-taping together a homemade web Jarvis, without realizing they did not need to build a spaceship in their garage when they really just needed DecisionsAI.
 
-Whether you want to dictate into any app, talk hands-free to a floating desktop Oracle, plan and build software with live chunked step checklists and diff reviews, or control your desktop and active coding runs from your phone, DecisionsAI keeps the whole workflow in one place.
+The real benefit is simple: one calm layer that unites the whole crew and keeps you ahead of the curve as new frontier models and tools drop every week. Instead of locking you into one vendor or burning through cloud credits, DecisionsAI keeps costs down by pairing fast local models and smart routing with frontier power only when the job actually calls for it. It stretches from everyday voice dictation, workflow automation, and AI video editing in Cutroom to real-time screen co-piloting and full software builds.
+
+Everything is local-first and swappable. Speech recognition (Parakeet, Canary, Whisper, Vosk), voices (Kokoro), project context, memory, and models can all stay privately on your own machine. Cloud models and services like Gmail, Google Drive, Google Calendar, [MailShot](https://github.com/tensology/mailshot), WhatsApp, and Telegram are completely optional and only receive data when you configure and use them.
 
 ![DecisionsAI Agents showing a sample conversation that sends a checkout fix to Development](assets/readme/chat.webp)
 
 ## Start with the Oracle
 
-The Oracle is the small desktop avatar that stays above your windows. It is the quickest way to use DecisionsAI:
+The Oracle is the small floating desktop avatar that stays above your windows. It is the fastest way to talk to DecisionsAI:
 
-- Hold **Option + Command** on macOS to speak to the agent.
-- Hold **Control + Command** to dictate into the app in front of you.
-- Drop in a file, ask about the screen, run an action, or open Agents at `/agents/`.
-- Change shortcuts, audio devices, models, and voices in Preferences.
-
-Voice can run through local speech recognition and text-to-speech, or through configured cloud providers. Push-to-talk, dictation, and continuous conversation are separate modes, so you can use only the parts you need.
+- Hold **Option + Command** on macOS to speak to the agent or kick off a task.
+- Hold **Control + Command** to dictate cleanly into any app in front of you.
+- Right-click the Oracle to toggle **Basejump Live**, switch listening modes, open **Agents**, **Development**, **Settings**, **Mermaid History**, or **About DecisionsAI**.
+- Customize Oracle avatars, Winamp-style skins, voices, shortcuts, and audio devices in **Settings**.
 
 ![The DecisionsAI Skins picker showing Oracle, Hayley, Llama, and other avatars](assets/readme/avatar.webp)
 
-## Give work a project
+## Basejump Live
 
-Quick questions stay in Agents. Substantial work belongs in **Development**, where it keeps a durable identity and the correct project context.
+**Basejump Live** is DecisionsAI's real-time voice and screen co-pilot. Built in the spirit of tools like OpenAI Skydive, Desk Dive, and Freefall, it is engineered to go much further in speed, accuracy, and everyday cost control:
 
-Development brings these surfaces together:
+- **Sub-5ms local OCR + Accessibility targeting**: Instead of guessing pixel coordinates from slow cloud screenshots, Basejump Live pairs on-device Apple Neural Engine OCR with live macOS Accessibility targeting and pre-click text verification so it checks what is actually under the pointer before clicking.
+- **Background green-ring cursor**: Works alongside you without stealing your physical mouse, and yields immediately the moment you move your hand.
+- **Visual co-pilot overlays & Mermaid diagrams**: Draws curved arrows, boxes, circles, numbered steps, and large high-contrast explanation cards that automatically switch between solid white (black text) on dark screens and solid dark (white text) on light screens. Both Basejump Live and the main Oracle Agent can also pop open live **Mermaid** diagrams whenever a flowchart or architecture chart explains something better than text alone.
+- **Smart cost & speed controls**: Drops idle video frames, handles instant local voice reflexes (scrolling, gallery next/previous, window focus) with zero cloud round-trip, lets you hot-swap between Gemini's native live voice and your own Agent voice provider, and speaks out a session time-and-cost breakdown when you turn it off.
 
-| Surface | Purpose |
+### How to enable Basejump Live
+
+1. Open **Settings -> Basejump Live** in the local web UI.
+2. Add your **Google Gemini** API key under **Settings -> LLMs** (or pick your preferred live provider/model in **Settings -> Basejump Live**).
+3. Grant macOS **Screen Recording** and **Accessibility** permissions when prompted (you can check status and run the built-in local hardware speed test right inside **Settings -> Basejump Live**).
+4. Right-click the floating **Oracle** and check **Basejump Live** to start a live session. Uncheck it anytime to stop and hear your session summary.
+
+## Development, Planning & Cutroom Video Studio
+
+Quick questions stay in **Agents**. Substantial projects belong in **Development**, where every task keeps a durable thread, the right repo context, and full auditability across coding harnesses (Codex, Claude Code, Cursor, Antigravity, Pi, Hermes, OpenCode, Cline, Warp, and local Ollama).
+
+| Surface | What it does |
 |---|---|
-| Planning | Shape the outcome and split larger work into sensible tasks |
-| Incoming | Review requests from connected channels before they become work |
-| Boards | Track tickets from backlog through QA and completion |
-| Threads | Keep the conversation, tool activity, changes, and evidence together |
-| Terminals | Follow coding CLI and harness sessions |
-| Workflows | Run repeatable multi-step work with validation and retries |
-| Reports | Review what changed, what passed, and what still needs a decision |
-
-The agent chooses the lightest route that fits the request. A bounded edit can run directly in a Development thread. Repeatable or independently verifiable work can use a workflow. A completed run is still checked against the original request before it is treated as done.
+| **Planning** | Turn ideas into sitemaps, layered visual plans, wireframes, and deduplicated tickets |
+| **Incoming** | Review requests from Gmail, MailShot, WhatsApp, and proactive hygiene checks before they become work |
+| **Boards** | Track tickets from Backlog through In Progress, QA, and Complete with project watchdogs |
+| **Threads** | Live chunked step checklists, sticky Overview card, slide-over Unified/Split Diff Viewer, and approvals |
+| **Terminals** | Follow live coding CLI and harness sessions side by side |
+| **Cutroom** | Built-in 60fps AI video studio with NLE timeline, waveforms, voiceovers, auto-transcription, Blender 3D layers, and WYSIWYG export |
+| **Reports** | Review time entries, calendar blocks, what changed, and what passed |
 
 ![The Development workspace showing live threads, humanized date badges, and the sticky Overview card](assets/readme/development.webp)
 
-## Use it away from your desk
+## The Mobile Remote Control
 
-Telegram can send text, voice notes, screenshots, documents, approvals, and corrections to the same agent. The secure remote interface adds screen viewing, clicking, scrolling, typing, and file transfer.
+DecisionsAI ships with a full mobile remote control over **Telegram** and the built-in **Remote** web app, turning your phone into a command center for your workstation:
 
-WhatsApp can feed selected contacts or groups into project intake. DecisionsAI can collect the relevant text and media, prepare a ticket, and wait for approval before work starts. Outbound replies remain drafts until you approve them.
-
-The Remote screenshots show Computer view, the expanded keyboard, and App view. Open any image to see it full size.
+- **Live desktop viewing & control**: Watch your monitors in real time over WebRTC, tap to click, scroll, type with the expandable on-screen keyboard, switch monitors, and transfer files.
+- **Voice & chat from anywhere**: Send text, voice notes, screenshots, or documents to your agent over Telegram and get spoken or written updates back.
+- **Steer active development**: Approve or deny tool actions inline in Telegram, inspect active Boards and Threads in App view, and keep long coding runs moving while away from your desk.
 
 <p>
   <a href="assets/readme/mobile.webp"><img src="assets/readme/mobile.webp" alt="Computer view with the keyboard collapsed and monitor controls visible" width="240" /></a>
@@ -78,56 +92,75 @@ The Remote screenshots show Computer view, the expanded keyboard, and App view. 
   <a href="assets/readme/remote-app-view.webp"><img src="assets/readme/remote-app-view.webp" alt="App view showing a sample ticket in motion on Boards" width="240" /></a>
 </p>
 
+### How to enable Telegram & the Remote App
+
+1. Open Telegram and message `@BotFather` to create a bot (`/newbot`) and copy the bot token.
+2. In DecisionsAI, open **Settings -> Advanced** (Telegram section), paste your bot token, and enable Telegram.
+3. Message your new bot on Telegram to pair your account.
+4. Send `remote` to your DecisionsAI bot anytime to get your secure link to the **Remote** app (Computer view + App view).
+
+## Connect your tools
+
+Everything is configured in one place through the local Settings UI:
+
+- **Google Workspace (Gmail, Google Drive, Google Calendar)**: Open **Settings -> Third Party Vendors** and connect your Google Workspace account via OAuth. Once linked, DecisionsAI can triage and draft Gmail replies, search and export files/diagrams to Google Drive, and create or manage Google Calendar events.
+- **MailShot & WhatsApp**: Open **Settings -> Third Party Vendors** to link MailShot or scan the WhatsApp Web QR code. Selected contacts or groups can feed directly into **Development -> Incoming** as draft proposals, and outbound replies always stay drafts until you approve them.
+- **LLMs, Voice & Live Leaderboard**: Open **Settings -> LLMs** to connect local Ollama models or cloud providers (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, NVIDIA, DeepSeek, KiloCode, Kie.ai for image/video, ElevenLabs, Fish Audio, AssemblyAI). Use the built-in **LLM Leaderboard** (with Cost-vs-Quality charts and Best-by-Use-Case guides) to pick the best model per role without overspending.
+- **MCP Servers & Development Agent Tools**: Open **Settings -> MCP Servers** to connect external MCP servers or enable DecisionsAI's own loopback MCP server (`/mcp/`). Configure shared Development Agent Tools under **Settings -> Advanced**.
+- **Initiative & Automations**: Open **Settings -> Initiative** to configure monitored site URLs, quiet hours, and proactive checks, or schedule recurring automations directly from **Development**.
+
 ## How it fits together
 
 ```text
-Oracle, Agents, Telegram, WhatsApp, mobile remote
-                         |
-                  Decisions agent
-                         |
-       project + ticket + Development thread
-                         |
-       direct tools or a validated workflow run
-                         |
-        files, apps, models, CLIs, and services
-                         |
-             evidence, report, and memory
+Oracle, Basejump Live, Agents, Telegram, WhatsApp, Remote App
+                             |
+                      DecisionsAI Agent
+                             |
+           project + ticket + Development thread
+                             |
+    local reflexes, native OCR/AX, coding harnesses, or MCP tools
+                             |
+         files, apps, models, Cutroom, and external services
+                             |
+               verification, report, and MemPalace
 ```
 
-The main pieces are:
+Key repository directories:
 
-- `distr/core`: agent pipeline, tools, models, voice, memory, and workflows
-- `distr/gui`: Oracle, tray, Preferences, and the local web interface
-- `sidecar`: native computer control for keyboard, mouse, screen, and accessibility
-- `plugins`: IDE adapters and vendored capability packs
-- `skills`: focused instructions used by the agent and its harnesses
-- `tests`: unit, integration, property, and browser-facing regression checks
+- `distr/core`: agent pipeline, Basejump Live engine, models, voice, safety gates, MemPalace, and planning/Cutroom services
+- `distr/gui`: Oracle, Basejump overlays, About/Splash dialogs, tray menu, and local FastAPI web UI
+- `native`: native macOS Swift/Apple Neural Engine OCR (`ane_ocr`), Metal Oracle shell, and Rust native helpers
+- `sidecar`: Go desktop sidecar for fast keyboard, mouse, screen, and Accessibility operations
+- `plugins` & `skills`: IDE adapters, capability packs, and agent instructions
+- `tests`: unit, integration, and browser-facing regression suites
 
-MemPalace is the default consolidated memory backend. A bundled seed corpus supplies product conventions and planning context on first run. Legacy memory remains available as a fallback, and switching models does not require rebuilding project memory.
+## Shared memory (MemPalace)
 
-## Models and integrations
+DecisionsAI ships with a local **MemPalace** shared memory hub (on by default on macOS, loopback-only on `127.0.0.1:8766`) so DecisionsAI, Claude Code, Codex, Cursor, and Kilo can share project context and durable decisions without leaving your machine.
 
-Different roles can use different workers: conversation, planning, coding, vision, image generation, Computer Use, workflow steps, and review. DecisionsAI supports local Ollama models and configured hosted providers such as OpenAI, Anthropic, OpenRouter, Groq, Google, ElevenLabs, Fish Audio, and AssemblyAI.
+```bash
+python -m distr.core.mempalace.installer status
+python -m distr.core.mempalace.installer install
+python -m distr.core.mempalace.installer uninstall
+```
 
-Connected services include Google Workspace, Telegram, WhatsApp, Discord, Jira, Trello, IDEs, and coding CLIs. Credentials are stored locally unless a service explicitly requires a relay or its own cloud API.
+Set `DECISIONS_MEMPALACE_HUB=0` to run in-process or `DECISIONS_MEMPALACE_HARNESS_WIRING=0` to skip external harness config wiring.
 
 ## Install
 
-### One line
+### One line (macOS / Linux)
 
 ```bash
 curl -fsSL https://decisions.tensology.com/install.sh | bash
 ```
 
-On Windows, run this in PowerShell.
+On Windows (PowerShell):
 
 ```powershell
 Invoke-RestMethod https://decisions.tensology.com/install.ps1 | Invoke-Expression
 ```
 
-On the first run, choose **Quick Setup** to use one OpenAI API key for chat, transcription, and speech, or choose **Manual Setup** to mix providers and pick models and audio devices. You can paste a key securely or open the provider's key page. System Default follows your operating system's current microphone and speakers.
-
-Cloud setup skips local speech models and does not install or pull Ollama models. Manual Setup shows the download sizes for local Whisper, Vosk, and Kokoro before you confirm. It downloads the selected models from the DecisionsAI server with a progress bar and keeps them in your user data folder for reuse. To revisit setup, run `./decisions --setup-providers` on macOS or Linux, or `decisions.bat --setup-providers` on Windows.
+On first run, the guided 4-step onboarding wizard discovers local tools and accounts automatically (recommending zero-key local Ollama + on-demand local Parakeet/Whisper speech out of the box), or lets you plug in cloud API keys. To revisit setup anytime, run `./decisions --setup-providers` (or `decisions.bat --setup-providers` on Windows), or run `python -m distr.core.doctor` for a full health check.
 
 ### From source
 
@@ -142,9 +175,9 @@ cd decisionsai
 | Windows | Run `bin/decisions.bat` or `bin/decisions.ps1` |
 | Linux | Run `./decisions` |
 
-The launcher prepares Python, installs the selected dependencies, and starts the app. Python 3.12, FFmpeg, and PortAudio are the main system requirements. Local models generally need at least 8 GB RAM.
+Python 3.12, FFmpeg, and PortAudio are the main system requirements. Local models generally need at least 8 GB RAM.
 
-To prepare a source checkout manually inside an existing Python 3.12 environment:
+To prepare a source checkout manually inside an existing Python 3.12 virtual environment:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -154,77 +187,26 @@ python bin/start.py
 
 ### Update an existing installation
 
-In the local Web UI, open **Settings → General & Audio → On Startup**. For a Git installation, **Update and restart** appears when a new commit is available on `origin/main`. DecisionsAI closes, updates the checkout, prepares Python dependencies, and reopens. The settings page reconnects and displays the result.
+Open **Settings -> General & Audio -> On Startup**. For Git installations, **Update and restart** appears whenever a new commit is available on `origin/main`.
 
-If the checkout has local changes or commits ahead of upstream, resolve those before starting the update. If an update fails, check `~/.decisions/run/software-update.log` for details. DMG installations can use **Open downloads** to get the latest release.
-
-## Development
-
-Run the Python checks with the project's Python 3.12 environment:
+## Running tests
 
 ```bash
 python -m pytest
 ```
 
-The setup and start paths also recalibrate installed Codex and Cursor integrations, project skills, and safe MCP configuration. More detail is available in [the orchestrator documentation](docs/orchestrator.md), [the sidecar README](sidecar/README.md), and the plugin READMEs under `plugins/`.
-
-## Shared memory (MemPalace hub) and frustration capture
-
-Decisions ships a local shared-memory stack, on by default on macOS:
-
-- **MemPalace hub.** One `mempalace serve` process (pinned 3.11.0) on `127.0.0.1:8766`. It runs as the LaunchAgent `com.tensology.mempalace-hub` and owns the palace at `~/.decisions/mempalace/palace`. Requests need the bearer token stored 0600 under `~/.mempalace/server/`. Decisions reaches the hub over MCP/HTTP. If the hub is down, writes go to a local journal (`hub-journal.jsonl`) and are replayed later. Nothing listens beyond loopback.
-- **Harness wiring.** Claude Code, Codex, Cursor and Kilo are wired only if they are installed. Each gets the same stdio server (`<venv>/python -m mempalace.mcp_server --palace …`), which forwards to the hub, so no token is written into harness configs. Pi gets the `mempalace-memory` skill. Every config is backed up as `<file>.bak-YYYYMMDD-mempalace` before the first change. Existing entries are preserved, and only the `mempalace` entry and marker blocks are removed on uninstall.
-- **Frustration capture.** The LaunchAgent `com.tensology.decisions-selfimprove-capture` runs every 10 minutes and reads new harness transcript lines read-only. It classifies them with Laya, or with regex only when Laya isn't available, and redacts secrets and personal data. Each finding is filed as a `frustration.v1` event plus a drawer in wing `agent_frustrations`. Idle sessions get a wrap-up drawer in `agent_sessions`. Nothing hooks into a harness session.
-- **Memory guard.** Each capture run is budgeted by `memguard`: capture plus its Laya worker may use at most 3072 MB physical footprint (`DECISIONS_CAPTURE_MAX_RSS_MB`), warn at 80%, stop cleanly at 90% and resume on the next run. Transcript lines are processed in batches of 25 (`DECISIONS_CAPTURE_BATCH_SIZE`).
-- **Nightly review.** The LaunchAgent `com.tensology.decisions-selfimprove-nightly` runs at 02:00, every second night. It clusters recent frustrations and drops P1 and live-money projects. It then asks a reviewer for a small diff to the relevant `SKILL.md` or `AGENTS.md`. Reviewer order: `codex exec`, then `claude -p`, then Decisions LLM (OpenRouter models `minimax/minimax-m3.1-flash` (paid), then free `thinkingmachines/inkling-small:free`). If a reviewer fails, the next one is tried. Proposals are written to `~/.decisions/self-improve/proposals/<date>/` and are **never applied automatically**.
-
-Commands (run from the repo root, using the Decisions venv):
-
-```bash
-python -m distr.core.mempalace.installer status
-python -m distr.core.mempalace.installer install            # idempotent
-python -m distr.core.mempalace.installer uninstall          # unload agents, remove harness entries
-python -m distr.core.mempalace.selfimprove capture --dry-run
-python -m distr.core.mempalace.selfimprove nightly --dry-run [--llm]
-```
-
-Off switches:
-
-| Switch | Effect |
-|---|---|
-| Settings → `frustration_capture` off, or `DECISIONS_FRUSTRATION_CAPTURE=0` | no capture or nightly agents; both jobs exit at once |
-| `DECISIONS_MEMPALACE_HUB=0` | no hub agent; Decisions uses MemPalace in-process |
-| `DECISIONS_MEMPALACE_HARNESS_WIRING=0` | never touch harness configs |
-| `DECISIONS_MEMPALACE_HARNESSES=claude,cursor` | wire only these harnesses |
-| `DECISIONS_FRUSTRATION_LAYA=0` | regex-only detection |
-| `DECISIONS_FRUSTRATION_REDACT=0` | turn redaction off (not recommended) |
-| `DECISIONS_SELFIMPROVE_REVIEWER=codex\|claude\|decisions` | force one reviewer |
-| `DECISIONS_SELFIMPROVE_LLM_PROVIDER` / `DECISIONS_SELFIMPROVE_LLM_MODELS` | change the Decisions-LLM reviewer |
-
-All data stays on this machine. The only network call is the nightly reviewer, which sends a redacted prompt to the chosen reviewer.
-
-## Development agent tools, MCP server mode and API (22 Oct 2026)
-
-- **Development agent tools.** Development threads give Pi, Claude Code, Codex and Cursor the same toolset: image, vision, video (start/end frames), files (allowlisted folders, deletes go to the Trash), calendar (Google, or iCloud CalDAV), browser (dedicated `~/.decisions/chrome-profile`, off by default) and select/open thread. Risky actions wait for an Approve click in the thread. Computer use is still a disabled scaffold. The tools reach non-Pi harnesses through a per-run stdio MCP bridge (`DECISIONS_DEV_AGENT_TOOLS=1` is set only for those runs). Set `DECISIONS_CURSOR_DEV_MCP=off` to skip the temporary Cursor `.cursor/mcp.json`. Settings: Third party > Development agent tools.
-- **MCP server mode.** Decisions can serve MCP at `/mcp/` (loopback only, bearer token, off by default). Use Settings > MCP > "MCP server (connect to Decisions)".
-- **Routing.** Complexity routing has Low/Medium/High tiers, each with a fallback and an Auto flag. Automations can set their own harness, provider and model. Every harness dropdown uses `GET /api/harnesses/installed`.
-- **Playwright** is pinned to `playwright==1.63.0`, and all installs share the browser cache `~/Library/Caches/ms-playwright`.
-
-The HTTP API (auth, reply ids, settings, skills) is in `docs/api.md`. That file and the other `docs/` notes are local and not tracked in git.
-
 ## Privacy and safety
 
 - No desktop telemetry is enabled by default.
-- Local models, speech, memory, and project work can remain local.
+- Local models, speech recognition, voices, OCR, and MemPalace memory stay on your machine.
 - Cloud providers receive only the requests you send through them.
-- Remote and messaging features use the Decisions relay and have separate retention rules.
-- Tool mutations use shared safety controls so a stopped or repeated turn does not quietly repeat an external write.
+- Guardrails and 4-tier safety checks ask for confirmation before irreversible actions (sending emails, deleting files, spending money, or running destructive commands), and pressing **Escape twice** immediately halts any active desktop run.
 
 Read the current [Privacy Policy](https://decisions.tensology.com/privacy) and [Terms and Conditions](https://decisions.tensology.com/terms) before connecting external accounts or sensitive data.
 
 ## About DecisionsAI
 
-![About DecisionsAI on macOS, showing version 2.9.6 and the Local is Lekker llama artwork](assets/readme/about.webp)
+![About DecisionsAI on macOS, showing version 2.10.5 and the Local is Lekker llama artwork](assets/readme/about.webp)
 
 ## Contributing
 
@@ -235,13 +217,3 @@ Issues and pull requests are welcome. Please check existing issues before openin
 DecisionsAI is licensed under the [MIT License](LICENSE.md). Third-party components and assets remain subject to their own notices and licences.
 
 > DecisionsAI has no cryptocurrency or token. Any coin using the name is unaffiliated with this project.
-
-## Time ledger operator credential
-
-The time-ledger write API can be called with the existing internal credential or with a separate operator file created on this Mac. Generation is local only: `python distr/gui/web/security.py provision-time-ledger --confirm provision-time-ledger`. The current user must own `~/.decisionsai/internal_api_token` at mode `0600`. The command writes `~/.decisionsai/time_ledger_operator_token` at mode `0600`, does not print the secret, and does not rotate the internal credential. A second run leaves the same file in place.
-
-After the process that loads this code is restarted, a client reads `~/.decisionsai/time_ledger_operator_token` in its own process and sends `X-DecisionsAI-Ledger-Token` only on POST `/api/workflows/studio/time-ledger/backups`, `/entries`, `/delete`, and `/restore`. The secret is not placed on a command line. Other API writes still require `X-DecisionsAI-Internal-Token`. Delete the operator file to revoke it. The full request shapes are in `docs/api.md`. This setup does not change stored time entries.
-
-## Projection store
-
-`python distr/gui/web/security.py provision-projection-store --confirm provision-projection-store` writes a separate `~/.decisionsai/projection_operator_token`. After restart, `X-DecisionsAI-Projection-Token` authorizes only the projection-store backup, apply, revoke, and restore posts. Those calls can remove the collator's 60 second local-session pad from the report only while the provider file still matches the backup. They do not rewrite provider files or database run rows, and they do not change a stored project. `provision-evidence-reader` creates a separate token for GET `/api/workflows/studio/projection-store/work-evidence`, which returns redacted recorded completions for explicit ids. Details are in `docs/api.md`.

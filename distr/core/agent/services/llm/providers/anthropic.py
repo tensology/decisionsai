@@ -14,6 +14,7 @@ Only contains:
 import asyncio
 import json
 import logging
+import os
 from typing import List, Dict, Any
 
 from distr.core.agent.libs import (
@@ -87,7 +88,13 @@ class AnthropicLLMService(BaseLLMService):
             raise ImportError("anthropic library is required for AnthropicLLMService")
 
         # Set up the Anthropic client BEFORE calling super().__init__()
-        self.client = AsyncAnthropic(api_key=api_key)
+        from distr.core.turn_runtime.http_pool import build_sdk_client_with_pool
+
+        self.client = build_sdk_client_with_pool(
+            AsyncAnthropic,
+            provider="anthropic",
+            api_key=api_key,
+        )
 
         super().__init__(
             api_key=api_key, model_name=model_name, system_prompt=system_prompt,
@@ -177,6 +184,20 @@ class AnthropicLLMService(BaseLLMService):
                     return
 
             chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
+            from distr.core.turn_runtime.waterfall import (
+                TurnWaterfall,
+                remember_and_compare_prefix,
+            )
+
+            waterfall = TurnWaterfall(
+                chat_id=chat_id,
+                provider="Anthropic",
+                model=str(getattr(self, "_model_name", "") or ""),
+                surface=str(getattr(self, "_external_surface", None) or ("telegram" if getattr(self, "_is_telegram_request", False) else "desktop")),
+            )
+            waterfall.mark_submitted()
+            self._active_waterfall = waterfall
+
             system_message = await asyncio.to_thread(self._build_system_message, chat_id=chat_id)
 
             # Build Anthropic messages (system is separate)
@@ -190,6 +211,7 @@ class AnthropicLLMService(BaseLLMService):
                     last_user_msg = c if isinstance(c, str) else str(c)
                     break
             anthropic_tools = self._get_anthropic_tools(last_user_msg)
+            waterfall.mark_context_ready()
 
             from distr.core.agent.loop_guard import record_round_limit
             from distr.core.workflow.run_limits import run_limits_for_chat
@@ -208,37 +230,47 @@ class AnthropicLLMService(BaseLLMService):
                 if cache_ttl in {"5m", "1h"}:
                     cache_control["ttl"] = cache_ttl
 
-                if isinstance(system_message, dict) and system_message.get("static_prefix"):
-                    cached_system = [
-                        {
-                            "type": "text",
-                            "text": str(system_message["static_prefix"]),
-                            "cache_control": dict(cache_control),
-                        }
-                    ]
-                    if system_message.get("dynamic_suffix"):
-                        cached_system.append({"type": "text", "text": str(system_message["dynamic_suffix"])})
-                else:
-                    sys_text = system_message["content"] if isinstance(system_message, dict) else str(system_message or "")
-                    cached_system = (
-                        [{"type": "text", "text": sys_text, "cache_control": dict(cache_control)}]
-                        if sys_text
-                        else ""
+                from distr.core.agent.services.llm.kv_prompt_compiler import (
+                    compile_anthropic_turn_for_kv_cache,
+                    compute_kv_prefix_hash,
+                )
+
+                cached_system, compiled_messages, cached_tools, static_prefix = compile_anthropic_turn_for_kv_cache(
+                    system_message,
+                    anthropic_messages,
+                    anthropic_tools,
+                    domain_tool_hints=str(getattr(self, "_pending_domain_tool_hints", "") or ""),
+                    cache_control=cache_control,
+                    inject_turn_context=True,
+                )
+                if round_num == 0:
+                    prefix_hash = compute_kv_prefix_hash(cached_tools, static_prefix)
+                    prev_hash, _ = remember_and_compare_prefix(
+                        "Anthropic", self._model_name, chat_id, prefix_hash
                     )
+                    f_cnt, h_cnt = getattr(
+                        self, "_last_frozen_tool_counts", (len(cached_tools or ()), 0)
+                    )
+                    waterfall.record_kv_prefix(
+                        prefix_hash,
+                        frozen_tool_count=f_cnt,
+                        hinted_domain_tool_count=h_cnt,
+                        previous_prefix_sha256=prev_hash,
+                    )
+
                 create_kwargs = dict(
                     model=self._model_name, max_tokens=4096,
-                    system=cached_system, messages=anthropic_messages,
+                    system=cached_system, messages=compiled_messages,
                     stream=True,
                 )
-                if anthropic_tools:
-                    cached_tools = sorted((dict(t) for t in anthropic_tools), key=lambda t: str(t.get("name") or ""))
-                    cached_tools[-1]["cache_control"] = dict(cache_control)
+                if cached_tools:
                     create_kwargs["tools"] = cached_tools
 
                 logger.info("Anthropic round %d: %d messages, tools=%s",
-                            round_num, len(anthropic_messages), bool(anthropic_tools))
+                            round_num, len(compiled_messages), bool(cached_tools))
 
                 try:
+                    waterfall.mark_llm_request_sent()
                     stream = await watch.wait(self.client.messages.create(**create_kwargs), chat_id=chat_id)
                 except (asyncio.TimeoutError, TimeoutError):
                     await watch.record_stop("timeout", chat_id)
@@ -259,8 +291,27 @@ class AnthropicLLMService(BaseLLMService):
                     if self._cancelled:
                         break
 
-                    if event.type == "content_block_start":
+                    if event.type == "message_start":
+                        msg_obj = getattr(event, "message", None)
+                        usage = getattr(msg_obj, "usage", None)
+                        if usage is not None:
+                            waterfall.record_provider_usage(
+                                input_tokens=int(getattr(usage, "input_tokens", 0) or 0),
+                                cache_read_tokens=int(getattr(usage, "cache_read_input_tokens", 0) or 0),
+                                cache_creation_tokens=int(getattr(usage, "cache_creation_input_tokens", 0) or 0),
+                                output_tokens=int(getattr(usage, "output_tokens", 0) or 0),
+                            )
+
+                    elif event.type == "message_delta":
+                        usage = getattr(event, "usage", None)
+                        if usage is not None:
+                            waterfall.record_provider_usage(
+                                output_tokens=int(getattr(usage, "output_tokens", 0) or 0),
+                            )
+
+                    elif event.type == "content_block_start":
                         if event.content_block.type == "tool_use":
+                            waterfall.mark_llm_first_token()
                             tool_use_detected = True
                             current_tool_use = {
                                 "id": event.content_block.id,
@@ -272,6 +323,7 @@ class AnthropicLLMService(BaseLLMService):
                     elif event.type == "content_block_delta":
                         delta = event.delta
                         if delta.type == "text_delta":
+                            waterfall.mark_llm_first_token()
                             round_text += delta.text
                             from distr.core.agent.services.llm.text_utils import normalize_stream_token_dashes
                             clean_delta = normalize_stream_token_dashes(delta.text)
@@ -300,8 +352,9 @@ class AnthropicLLMService(BaseLLMService):
                         )
 
                         last_user_text = self._last_user_message_text()
+                        guard_tools = getattr(self, "_effective_tools_for_guards", None) or anthropic_tools
                         if detect_unverified_action_claim(
-                            last_user_text, full_content, available_tools=anthropic_tools
+                            last_user_text, full_content, available_tools=guard_tools
                         ):
                             if not action_claim_retried and round_num < max_tool_rounds:
                                 action_claim_retried = True
@@ -347,47 +400,135 @@ class AnthropicLLMService(BaseLLMService):
                     })
                 anthropic_messages.append({"role": "assistant", "content": assistant_content})
 
-                # Execute each tool
+                # Execute tools (parallelizing consecutive read-safe waves)
+                from distr.core.agent.services.llm.kv_prompt_compiler import unwrap_domain_tool_call
+                from distr.core.agent.services.llm.tool_concurrency import (
+                    ToolWaveItem,
+                    is_concurrent_read_safe,
+                    partition_into_execution_waves,
+                )
+
                 watch.rounds = round_num
                 tool_results = []
-                for tu in tool_use_blocks:
-                    tool = self._tools_dict.get(tu["name"])
+                user_text = (
+                    self._last_user_message_text()
+                    if hasattr(self, "_last_user_message_text")
+                    else last_user_msg
+                )
+                norm_fn = getattr(self, "_normalize_tool_kwargs", None)
+                prepared_items: list[ToolWaveItem] = []
+                for idx, tu in enumerate(tool_use_blocks):
+                    eff_name, eff_input, _wire = unwrap_domain_tool_call(tu["name"], tu["input"])
+                    t_obj = self._tools_dict.get(eff_name)
+                    safe_in = (
+                        norm_fn(t_obj, eff_input)
+                        if (t_obj is not None and callable(norm_fn))
+                        else eff_input
+                    )
+                    blocked = bool(
+                        t_obj is None or tool_execution_block_reason(self, eff_name, safe_in, user_text)
+                    )
+                    can_parallel = bool(
+                        t_obj is not None
+                        and not blocked
+                        and is_concurrent_read_safe(eff_name, safe_in, t_obj)
+                    )
+                    prepared_items.append(
+                        ToolWaveItem(
+                            index=idx,
+                            payload=(tu, eff_name, safe_in),
+                            tool_name=eff_name,
+                            read_safe=can_parallel,
+                        )
+                    )
+
+                for wave in partition_into_execution_waves(prepared_items):
+                    t_wave = _time.perf_counter()
+                    chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
+                    from distr.core.agent.tool_audit import record_tool_execution, record_tool_start
+
+                    if len(wave) > 1:
+                        loop = asyncio.get_running_loop()
+                        coros = []
+                        for item in wave:
+                            tu, eff_name, safe_in = item.payload
+                            tool = self._tools_dict[eff_name]
+                            logger.info("Anthropic tool (parallel read): %s (round %d)", eff_name, round_num)
+                            record_tool_start(
+                                chat_id,
+                                eff_name,
+                                metadata={"arguments": sanitized_tool_arguments(safe_in)},
+                            )
+                            coros.append(
+                                watch.wait(
+                                    loop.run_in_executor(None, lambda t=tool, inp=dict(safe_in): t._run(**inp)),
+                                    calls=[{"name": eff_name, "input": safe_in}],
+                                    chat_id=chat_id,
+                                )
+                            )
+                        outcomes = await asyncio.gather(*coros, return_exceptions=True)
+                        for item, outcome in zip(wave, outcomes):
+                            if isinstance(outcome, asyncio.CancelledError):
+                                raise outcome
+                            tu, eff_name, safe_in = item.payload
+                            if isinstance(outcome, Exception):
+                                err_content = f"Error: {outcome}"
+                                tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": err_content})
+                                record_tool_execution(chat_id, eff_name, err_content, "failed", event_queue=self.event_queue)
+                            else:
+                                res_str = str(outcome)
+                                tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": res_str})
+                                record_tool_execution(
+                                    chat_id,
+                                    eff_name,
+                                    res_str,
+                                    "completed",
+                                    event_queue=self.event_queue,
+                                    metadata={"arguments": sanitized_tool_arguments(safe_in)},
+                                )
+                                remember_successful_tool_call(self, eff_name, safe_in, user_text, outcome)
+                        watch.rounds = round_num + 1
+                        waterfall.record_tool_wave(
+                            [it.tool_name for it in wave],
+                            parallel=True,
+                            duration_ms=(_time.perf_counter() - t_wave) * 1000.0,
+                        )
+                        continue
+
+                    tu, eff_name, safe_input = wave[0].payload
+                    tool = self._tools_dict.get(eff_name)
                     if tool:
                         try:
-                            logger.info("🔧 Anthropic tool: %s (round %d)", tu["name"], round_num)
-                            safe_input = self._normalize_tool_kwargs(tool, tu["input"])
-                            user_text = self._last_user_message_text()
-                            chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
-                            from distr.core.agent.tool_audit import record_tool_execution, record_tool_start
-
+                            logger.info("🔧 Anthropic tool: %s (round %d)", eff_name, round_num)
                             block_reason = tool_execution_block_reason(
-                                self, tu["name"], safe_input, user_text
+                                self, eff_name, safe_input, user_text
                             )
                             if block_reason:
                                 record_tool_execution(
                                     chat_id,
-                                    tu["name"],
+                                    eff_name,
                                     block_reason,
                                     "failed",
                                     event_queue=self.event_queue,
                                     metadata={"arguments": sanitized_tool_arguments(safe_input)},
                                 )
                                 tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": block_reason})
+                                waterfall.record_tool_wave([eff_name], parallel=False, duration_ms=(_time.perf_counter() - t_wave) * 1000.0)
                                 continue
                             record_tool_start(
                                 chat_id,
-                                tu["name"],
+                                eff_name,
                                 metadata={"arguments": sanitized_tool_arguments(safe_input)},
                             )
                             loop = asyncio.get_running_loop()
                             watch.rounds = round_num
                             result = await watch.wait(loop.run_in_executor(
                                 None, lambda t=tool, inp=safe_input: t._run(**inp)
-                            ), calls=[{"name": tu["name"], "input": safe_input}], chat_id=chat_id)
+                            ), calls=[{"name": eff_name, "input": safe_input}], chat_id=chat_id)
                             tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": str(result)})
                             record_tool_execution(
                                 chat_id,
-                                tu["name"],
+                                eff_name,
                                 str(result),
                                 "completed",
                                 event_queue=self.event_queue,
@@ -395,16 +536,15 @@ class AnthropicLLMService(BaseLLMService):
                             )
                             watch.rounds = round_num + 1
                             remember_successful_tool_call(
-                                self, tu["name"], safe_input, user_text, result
+                                self, eff_name, safe_input, user_text, result
                             )
                         except Exception as e:
                             err_content = f"Error: {e}"
                             tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": err_content})
-                            chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
-                            from distr.core.agent.tool_audit import record_tool_execution
-                            record_tool_execution(chat_id, tu["name"], err_content, "failed", event_queue=self.event_queue)
+                            record_tool_execution(chat_id, eff_name, err_content, "failed", event_queue=self.event_queue)
                     else:
-                        tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": f"Tool '{tu['name']}' not found"})
+                        tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": f"Tool '{eff_name}' not found"})
+                    waterfall.record_tool_wave([eff_name], parallel=False, duration_ms=(_time.perf_counter() - t_wave) * 1000.0)
 
                 # Add tool results as user message and loop
                 anthropic_messages.append({"role": "user", "content": tool_results})
@@ -467,6 +607,10 @@ class AnthropicLLMService(BaseLLMService):
                          _time.time() - _t0, e, exc_info=True)
             final_text = await self._surface_model_error(e, operation="generate an Anthropic response")
         finally:
+            wf = getattr(self, "_active_waterfall", None)
+            if wf is not None:
+                wf.finish()
+                self._active_waterfall = None
             logger.info("Anthropic: total generation: %.3fs", _time.time() - _t0)
             if owns_request():
                 if not remote_cancelled or final_text:
@@ -513,15 +657,32 @@ class AnthropicLLMService(BaseLLMService):
         return anthropic_messages
 
     def _get_anthropic_tools(self, last_user_msg=""):
-        """Get tools in Anthropic format, filtered by semantic retrieval.
+        """Get tools in Anthropic format, using frozen KV core prefix when enabled."""
+        from distr.core.agent.services.llm.kv_prompt_compiler import (
+            build_domain_tool_hints_block,
+            is_kv_frozen_tools_enabled,
+            select_frozen_and_hinted_tools,
+        )
 
-        Uses the shared _get_filtered_tools to narrow the tool set per query,
-        then converts to Anthropic's expected format.
-        """
+        if is_kv_frozen_tools_enabled(self):
+            frozen_core, hinted_domain, all_effective = select_frozen_and_hinted_tools(
+                self, last_user_msg
+            )
+            self._pending_domain_tool_hints = build_domain_tool_hints_block(hinted_domain)
+            self._effective_tools_for_guards = (
+                convert_tools_to_anthropic_format(all_effective) if all_effective else None
+            )
+            self._last_frozen_tool_counts = (len(frozen_core), len(hinted_domain))
+            anthropic_tools = convert_tools_to_anthropic_format(frozen_core)
+            return anthropic_tools if anthropic_tools else None
+
+        self._pending_domain_tool_hints = ""
+        self._effective_tools_for_guards = None
         filtered = self._get_filtered_tools(last_user_msg)
         if not filtered:
             return None
         anthropic_tools = convert_tools_to_anthropic_format(filtered)
         if not isinstance(anthropic_tools, list) or not anthropic_tools:
             return None
+        self._last_frozen_tool_counts = (len(anthropic_tools), 0)
         return anthropic_tools

@@ -2,6 +2,7 @@
 import logging
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -9,10 +10,43 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QTimer as _QtQTimer
 from PyQt6 import QtWidgets
 
-from distr.core.signals import signal_manager
+from distr.core.signals import signal_manager as _default_signal_manager
+
+
+class _EventsQTimerProxy:
+    """Resolve QTimer through distr.app.events when patched in unit tests."""
+
+    def __call__(self, *args, **kwargs):
+        ev_mod = sys.modules.get("distr.app.events")
+        target = getattr(ev_mod, "QTimer", _QtQTimer) if ev_mod is not None else _QtQTimer
+        if target is self:
+            target = _QtQTimer
+        return target(*args, **kwargs)
+
+    def singleShot(self, *args, **kwargs):
+        ev_mod = sys.modules.get("distr.app.events")
+        target = getattr(ev_mod, "QTimer", _QtQTimer) if ev_mod is not None else _QtQTimer
+        if target is self:
+            target = _QtQTimer
+        return target.singleShot(*args, **kwargs)
+
+
+class _EventsSignalManagerProxy:
+    """Resolve signal_manager through distr.app.events when patched in unit tests."""
+
+    def __getattr__(self, name: str):
+        ev_mod = sys.modules.get("distr.app.events")
+        target = getattr(ev_mod, "signal_manager", _default_signal_manager) if ev_mod is not None else _default_signal_manager
+        if target is self:
+            target = _default_signal_manager
+        return getattr(target, name)
+
+
+QTimer = _EventsQTimerProxy()
+signal_manager = _EventsSignalManagerProxy()
 from distr.core.runtime_lifecycle import append_runtime_event
 from distr.core.dock_app import check_dock_activation_request
 from distr.core.settings import load_settings_from_db, save_settings_to_db
@@ -578,12 +612,18 @@ class EventsChatAudioMixin:
 
         self._set_oracle_talking(False, reason)
 
-        # Defensive: if oracle is still in 'thinking' after playback is done,
-        # force it back to idle so skin state cannot stick.
+        # Defensive: if oracle is still in 'thinking' after playback is done
+        # AND no agent turn/tool chain is still actively running, force it back
+        # to idle so skin state cannot stick. During a pre-tool voice ack,
+        # _agent_turn_active is True and the Oracle must stay in 'thinking'.
         try:
             if hasattr(self, 'oracle_window') and self.oracle_window and hasattr(self.oracle_window, '_event_dispatcher'):
                 dispatcher = self.oracle_window._event_dispatcher
-                if dispatcher and dispatcher.get_current_hook() == "thinking":
+                if (
+                    dispatcher
+                    and dispatcher.get_current_hook() == "thinking"
+                    and not getattr(self, "_agent_turn_active", False)
+                ):
                     dispatcher.force_idle("events:player_close_thinking_guard")
                 self._force_oracle_idle_if_ptt_stale(f"player_close:{reason}")
         except Exception:
@@ -665,10 +705,12 @@ class EventsChatAudioMixin:
         if event == 'chat_stream_started':
             # Dedup: reset finished flag when a new stream starts
             self._last_stream_finished_chat_id = None
+            self._agent_turn_active = True
             signal_manager.chat_stream_started.emit(data.get('chat_id'))
         elif event == 'chat_stream_token':
             signal_manager.chat_stream_token.emit(data.get('token'))
         elif event == 'chat_stream_finished':
+            self._agent_turn_active = False
             chat_id = data.get('chat_id')
             response_text = data.get('response_text')
             self._last_stream_response_text = response_text
@@ -702,11 +744,13 @@ class EventsChatAudioMixin:
                 bool(data.get('discard_live_preview')),
             )
         elif event == 'chat_stream_error':
+            self._agent_turn_active = False
             error = data.get('error')
             chat_id = data.get('chat_id')
             signal_manager.chat_stream_error.emit(error)
         elif event == 'typing_indicator_changed':
             show = data.get('show')
+            self._agent_turn_active = bool(show)
             # Dedup: skip duplicate typing_indicator_changed with same value within 1s
             dedup_key = ('typing_indicator_changed', show)
             now = time.time()

@@ -1707,7 +1707,7 @@ class TelegramMessagesMixin:
     def _enqueue_telegram_file(self, file: _DownloadedTelegramFile):
         self._enqueue_telegram_batch(
             file.caption,
-            file.path if file.kind == "image" else None,
+            file.path if (file.kind == "image" and file.path) else None,
             source_message_id=file.source_message_id or None,
             downloaded_file=file,
         )
@@ -1870,11 +1870,18 @@ class TelegramMessagesMixin:
         create a ticket, etc.).
         """
         media_type = media.get("type") or "document"
+        mime_type = str(media.get("mime_type") or "")
+        file_name = str(media.get("file_name") or "")
+        is_image_doc = (
+            media_type == "photo"
+            or mime_type.lower().startswith("image/")
+            or Path(file_name).suffix.lower() in {".png", ".jpg", ".jpeg", ".jfif", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic"}
+        )
         file = _DownloadedTelegramFile(
             chat_id=str(self.telegram_user_id), source_message_id=str(message_id or ""),
-            path="", kind="image" if media_type == "photo" else media_type,
-            name=str(media.get("file_name") or f"Telegram {media_type}"),
-            mime_type=str(media.get("mime_type") or ""), caption=str(caption or "").strip(),
+            path="", kind="image" if is_image_doc else media_type,
+            name=str(file_name or f"Telegram {media_type}"),
+            mime_type=mime_type, caption=str(caption or "").strip(),
             received_at=time.monotonic(),
         )
         self._telegram_file_downloads.add(file)

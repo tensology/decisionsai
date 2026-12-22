@@ -44,7 +44,13 @@ class OpenAILLMService(OpenAICompatibleLLMService):
 
         # Set up the OpenAI client BEFORE calling super().__init__()
         # (BaseLLMService.__init__ expects self.client to exist)
-        self.client = AsyncOpenAI(api_key=api_key)
+        from distr.core.turn_runtime.http_pool import build_sdk_client_with_pool
+
+        self.client = build_sdk_client_with_pool(
+            AsyncOpenAI,
+            provider="openai",
+            api_key=api_key,
+        )
 
         super().__init__(
             api_key=api_key, model_name=model_name, system_prompt=system_prompt,

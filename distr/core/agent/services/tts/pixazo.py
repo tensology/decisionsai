@@ -187,6 +187,17 @@ class PixazoTTSService(OpenAITTSService):
 
         fallback_text = build_pixazo_fallback_text(error, text)
         logger.warning("Pixazo TTS failed; falling back to Kokoro for this response: %s", error)
+        try:
+            from distr.core.provider_alerts import notify_provider_issue
+
+            notify_provider_issue(
+                provider="pixazo",
+                error_text=str(error),
+                role="tts",
+                fallback_to="Kokoro",
+            )
+        except Exception:
+            pass
 
         if hasattr(fallback, "set_hands_free"):
             fallback.set_hands_free(getattr(self, "_is_hands_free", False))

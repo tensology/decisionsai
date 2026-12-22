@@ -348,6 +348,14 @@ class ContextPromptMixin:
         """Return True when a tool run is actively executing and should not be interrupted."""
         return bool(getattr(self, '_tool_execution_in_progress', False))
 
+    def _has_active_tool_or_background_work(self) -> bool:
+        """Return True when either an inline tool call or a BackgroundChainRunner is executing."""
+        if self._is_critical_tool_run_in_progress():
+            return True
+        bg = getattr(self, "_background_chain", None)
+        bg_task = getattr(bg, "task", None) if bg is not None else None
+        return bool(bg is not None and not getattr(bg, "cancelled", False) and bg_task is not None and not bg_task.done())
+
     def _notify_transcription_progress(
         self,
         chat_id: int,
@@ -447,7 +455,6 @@ class ContextPromptMixin:
 
         dropped_files_context = ""
         developer_context_text = ""
-        desktop_inject = ""
         active_project_id = None
         if include_live_context:
             dropped_files_context = self._get_dropped_files_context(chat_id=chat_id)
@@ -463,15 +470,9 @@ class ContextPromptMixin:
                 developer_context_text = build_developer_context(chat_id=chat_id).to_sectioned_prompt_text(max_chars=6000)
             except Exception:
                 logger.warning("Could not build developer workflow context", exc_info=True)
-            try:
-                from distr.core.desktop_awareness import get_desktop_inject_block
-
-                desktop_inject = get_desktop_inject_block(mark_injected=True) or ""
-            except Exception:
-                pass
 
         ctx_hash = hash((self._agent_name, include_live_context, active_project_id,
-                         dropped_files_context, developer_context_text, desktop_inject,
+                         dropped_files_context, developer_context_text,
                          include_tools_description))
 
         if (hasattr(self, '_cached_template_hash')
@@ -512,14 +513,6 @@ class ContextPromptMixin:
 
         if developer_context_text:
             template += f"\n\n{developer_context_text}"
-
-        if desktop_inject:
-            template += (
-                "\n\nAmbient desktop (cached accessibility summary; may be seconds old; "
-                "not a live feed). For targeting use get_window_tree / find_element / "
-                "get_desktop_snapshot:\n"
-                f"{desktop_inject}"
-            )
 
         self._cached_template = template
         self._cached_template_hash = ctx_hash
@@ -567,6 +560,18 @@ class ContextPromptMixin:
         dynamic_parts = []
         if include_live_context:
             try:
+                from distr.core.desktop_awareness import get_desktop_inject_block
+
+                desktop_inject = get_desktop_inject_block(mark_injected=True) or ""
+            except Exception:
+                desktop_inject = ""
+            if desktop_inject:
+                dynamic_parts.append(
+                    "Ambient desktop (cached window summary; not a full tree). "
+                    "For element targeting use base_jump_act / find_element:\n"
+                    f"{desktop_inject}"
+                )
+            try:
                 from distr.core.agent.memory_capture import memory_prompt_block, remembered_entries
 
                 remembered = remembered_entries()
@@ -595,6 +600,23 @@ class ContextPromptMixin:
             dynamic_parts.append(telegram_briefing)
 
         if include_live_context:
+            try:
+                from distr.core.agent.product_knowledge import retrieve_product_knowledge
+
+                msgs = getattr(self, "_messages", None) or []
+                latest_user_txt = ""
+                for m in reversed(msgs):
+                    if isinstance(m, dict) and m.get("role") == "user":
+                        mc = m.get("content")
+                        if isinstance(mc, str) and mc.strip():
+                            latest_user_txt = mc.strip()
+                            break
+                prod_kb = retrieve_product_knowledge(latest_user_txt)
+                if prod_kb:
+                    dynamic_parts.append(prod_kb)
+            except Exception:
+                pass
+
             suggestion = getattr(self, "_pending_project_activation_suggestion", None)
             if isinstance(suggestion, dict) and suggestion.get("project_name"):
                 proj_name = str(suggestion["project_name"]).strip()

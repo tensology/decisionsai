@@ -240,12 +240,24 @@ class SaveAudioTool(BaseTool):
             
             # Step 1: Press Cmd+C to copy (unless using clipboard directly)
             if not use_clipboard_directly:
+                from distr.core.agent.tools.input.ui_sync import (
+                    get_pasteboard_change_count,
+                    wait_for_pasteboard_change,
+                )
+
+                prev_count = get_pasteboard_change_count()
+                prev_text = get_clipboard_content() if prev_count is None else None
                 cmd_key = get_platform_modifier_key()
                 logger.info(f"Save audio: Pressing {cmd_key}+C to copy selection")
                 pyautogui.keyDown(cmd_key)
                 pyautogui.press('c')
                 pyautogui.keyUp(cmd_key)
-                time.sleep(0.15)  # Wait for clipboard to update
+                wait_for_pasteboard_change(
+                    prev_count,
+                    prev_text=prev_text,
+                    get_text_fn=get_clipboard_content,
+                    timeout_s=0.25,
+                )
             else:
                 logger.info("Save audio: Using clipboard directly (no copy needed)")
             

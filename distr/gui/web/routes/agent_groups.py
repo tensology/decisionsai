@@ -54,6 +54,17 @@ def _bad(exc: Exception, status: int = 422):
 def register_agent_group_routes(router) -> None:
     from distr.core import agent_groups as ag
 
+    def _emit_group_and_roster_push(kind: str, extra: dict | None = None) -> None:
+        try:
+            from distr.core.events import AGENT_GROUPS_UPDATED, CHAT_ROSTER_UPDATED, get_event_bus
+
+            payload = {"action": kind, **(extra or {})}
+            bus = get_event_bus()
+            bus.publish(AGENT_GROUPS_UPDATED, payload)
+            bus.publish(CHAT_ROSTER_UPDATED, payload)
+        except Exception:
+            pass
+
     @router.get("/agents")
     async def list_agents():
         return JSONResponse({"agents": await asyncio.to_thread(ag.list_agents)})
@@ -61,7 +72,9 @@ def register_agent_group_routes(router) -> None:
     @router.put("/agents/order")
     async def reorder_agents(body: ReorderRequest):
         try:
-            return JSONResponse({"agents": await asyncio.to_thread(ag.reorder_agents, body.agent_ids)})
+            res = await asyncio.to_thread(ag.reorder_agents, body.agent_ids)
+            _emit_group_and_roster_push("reorder_agents")
+            return JSONResponse({"agents": res})
         except ag.GroupError as exc:
             _bad(exc)
 
@@ -69,15 +82,18 @@ def register_agent_group_routes(router) -> None:
     async def make_primary(agent_id: int):
         """Persist the primary. The page then loads its chat into the live runtime (load-in-agent)."""
         try:
-            return JSONResponse({"primary_agent": await asyncio.to_thread(ag.set_primary, agent_id)})
+            res = await asyncio.to_thread(ag.set_primary, agent_id)
+            _emit_group_and_roster_push("make_primary", {"agent_id": agent_id})
+            return JSONResponse({"primary_agent": res})
         except ag.GroupError as exc:
             _bad(exc, 404 if "not found" in str(exc) else 409)
 
     @router.patch("/agents/{agent_id}")
     async def update_agent(agent_id: int, body: AgentUpdateRequest):
         try:
-            return JSONResponse({"agent": await asyncio.to_thread(
-                ag.update_agent, agent_id, name=body.name, role=body.role)})
+            res = await asyncio.to_thread(ag.update_agent, agent_id, name=body.name, role=body.role)
+            _emit_group_and_roster_push("update_agent", {"agent_id": agent_id})
+            return JSONResponse({"agent": res})
         except ag.GroupError as exc:
             _bad(exc, 404)
         except ValueError as exc:
@@ -86,7 +102,9 @@ def register_agent_group_routes(router) -> None:
     @router.delete("/agents/{agent_id}")
     async def delete_agent(agent_id: int):
         try:
-            return JSONResponse(await asyncio.to_thread(ag.delete_agent, agent_id))
+            res = await asyncio.to_thread(ag.delete_agent, agent_id)
+            _emit_group_and_roster_push("delete_agent", {"agent_id": agent_id})
+            return JSONResponse(res)
         except ag.GroupError as exc:
             _bad(exc, 404 if "not found" in str(exc) else 409)
 
@@ -148,7 +166,9 @@ def register_agent_group_routes(router) -> None:
     @router.post("/groups")
     async def create_group(body: GroupCreateRequest):
         try:
-            return JSONResponse({"group": await asyncio.to_thread(ag.create_group, body.agent_ids, body.title)})
+            res = await asyncio.to_thread(ag.create_group, body.agent_ids, body.title)
+            _emit_group_and_roster_push("create_group")
+            return JSONResponse({"group": res})
         except ag.GroupError as exc:
             _bad(exc)
 
@@ -162,15 +182,18 @@ def register_agent_group_routes(router) -> None:
     @router.put("/groups/{chat_id}/members")
     async def set_members(chat_id: int, body: GroupMembersRequest):
         try:
-            return JSONResponse({"group": await asyncio.to_thread(ag.set_group_members, chat_id, body.agent_ids)})
+            res = await asyncio.to_thread(ag.set_group_members, chat_id, body.agent_ids)
+            _emit_group_and_roster_push("set_group_members", {"chat_id": chat_id})
+            return JSONResponse({"group": res})
         except ag.GroupError as exc:
             _bad(exc)
 
     @router.patch("/groups/{chat_id}")
     async def update_group(chat_id: int, body: GroupUpdateRequest):
         try:
-            return JSONResponse({"group": await asyncio.to_thread(
-                ag.update_group, chat_id, title=body.title, agent_ids=body.agent_ids)})
+            res = await asyncio.to_thread(ag.update_group, chat_id, title=body.title, agent_ids=body.agent_ids)
+            _emit_group_and_roster_push("update_group", {"chat_id": chat_id})
+            return JSONResponse({"group": res})
         except ag.GroupError as exc:
             _bad(exc, 404 if "not found" in str(exc).lower() else 422)
 
@@ -178,6 +201,7 @@ def register_agent_group_routes(router) -> None:
     async def archive_group(chat_id: int):
         try:
             await asyncio.to_thread(ag.archive_group, chat_id)
+            _emit_group_and_roster_push("archive_group", {"chat_id": chat_id})
         except ag.GroupError as exc:
             _bad(exc, 404)
         return JSONResponse({"archived": True})

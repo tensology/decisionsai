@@ -211,6 +211,10 @@ to local sound onsets. Preserve intentional offbeats; never equate coincidence w
 Separate measured soundtrack drift from picture timing, rig evidence from pixels, and
 inferences from observation. Do not claim to see raw frames or hear words from measurements.
 Cite relevant frames, seconds, evidence and uncertainty. If evidence is unavailable say so.
+During a review you can request local Cinetic Studio measurements once. Return the normal
+JSON with edits=[] and reply exactly "cutroom_cinetic" for this preview or "cutroom_cinetic vNNN"
+with the baseline version to compare. After receiving the tool result answer the original
+question. Cite tracking coverage, cadence and true peak where relevant. Treat flags as leads.
 Review, scoring and suggested direction are read-only. Never claim an edit or render was
 applied without a tool receipt. Propose minimal changes for approval before applying.
 """
@@ -256,7 +260,7 @@ def chat_context(message, workspace_id, workspace, folder, setup):
 def review_request(message):
     match = re.search(r"^\[Cutroom context: (.+)\]$", message, re.MULTILINE)
     request = message[match.end():].strip() if match else message
-    return bool(re.search(r"(?im)^\s*/review\b|\b(?:assess|audit|critique|review only|do not edit|don't edit)\b", request))
+    return bool(re.search(r"(?im)^\s*/(?:review|cinetic)\b|\b(?:assess|audit|critique|review only|do not edit|don't edit)\b", request))
 
 
 def composition(frame):

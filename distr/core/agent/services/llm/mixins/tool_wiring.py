@@ -35,6 +35,21 @@ class ToolWiringMixin:
         if build_tool is not None:
             object.__setattr__(build_tool, "_on_tool_built", _expose_runtime_tool)
 
+        cdt = self._tools_dict.get("call_domain_tool")
+        if cdt is not None:
+            def _dispatch_domain_sync(target_name: str, inner_args: dict):
+                target = self._tools_dict.get(target_name)
+                if target is None:
+                    return f"Error: Tool '{target_name}' is not available. Call request_tool(text='{target_name}') first."
+                safe_kwargs = (
+                    self._normalize_tool_kwargs(target, inner_args)
+                    if hasattr(self, "_normalize_tool_kwargs")
+                    else dict(inner_args or {})
+                )
+                return target._run(**safe_kwargs)
+
+            object.__setattr__(cdt, "_dispatcher", _dispatch_domain_sync)
+
         rtt = self._tools_dict.get("request_tool")
         if rtt is None:
             return
@@ -677,11 +692,23 @@ class ToolWiringMixin:
                 # smaller schema set exposed to this model request. Mark a cached
                 # match sticky so the provider can expose it on the next tool round.
                 if matched_tool.name in self._tools_dict:
+                    from distr.core.agent.services.llm.kv_prompt_compiler import (
+                        format_single_tool_hint,
+                        is_kv_frozen_tools_enabled,
+                    )
+
                     sticky_names = set(getattr(self, "_sticky_tool_names", set()))
                     newly_exposed = matched_tool.name not in sticky_names
                     if newly_exposed:
                         sticky_names.add(matched_tool.name)
                         self._sticky_tool_names = sticky_names
+                    if is_kv_frozen_tools_enabled(self):
+                        hint = format_single_tool_hint(matched_tool)
+                        msg = (
+                            f"Tool '{matched_tool.name}' is unlocked. Invoke it on the next round via "
+                            f"call_domain_tool(tool_name='{matched_tool.name}', arguments={{...}}).\nSchema: {hint}"
+                        )
+                    elif newly_exposed:
                         msg = (
                             f"Tool '{matched_tool.name}' is now exposed for this request. "
                             "Call it directly on the next tool round."

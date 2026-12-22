@@ -17,8 +17,40 @@ export function createTerminals({ context, actions, el, token }) {
         terminalStatusSyncing: false,
         terminalPolling: null,
         terminalViews: new Map(),
+        detectedUrlsByProject: new Map(),
         terminalCommandClipboard: ''
     };
+    let persistentPoolEl = null;
+
+    function ensurePersistentPool() {
+        if (persistentPoolEl && document.body.contains(persistentPoolEl)) return persistentPoolEl;
+        persistentPoolEl = document.createElement('div');
+        persistentPoolEl.id = 'terminal-persistent-pool';
+        persistentPoolEl.setAttribute('aria-hidden', 'true');
+        persistentPoolEl.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:640px;height:320px;overflow:hidden;visibility:hidden;pointer-events:none;';
+        document.body.appendChild(persistentPoolEl);
+        return persistentPoolEl;
+    }
+
+    function recordDetectedUrl(projectId, rawUrl) {
+        const pid = String(projectId || state.terminalProjectId || '');
+        if (!pid || !rawUrl) return;
+        const normalized = String(rawUrl).replace('0.0.0.0', '127.0.0.1').replace(/[),.;!?]+$/, '');
+        let set = state.detectedUrlsByProject.get(pid);
+        if (!set) {
+            set = new Set();
+            state.detectedUrlsByProject.set(pid, set);
+        }
+        if (!set.has(normalized)) {
+            set.add(normalized);
+            actions.onTerminalUrlsChanged?.(pid, Array.from(set));
+        }
+    }
+
+    function getDetectedUrls(projectId) {
+        const set = state.detectedUrlsByProject.get(String(projectId || ''));
+        return set ? Array.from(set) : [];
+    }
     function terminalBoardForProject(projectId) {
         return context.boards.find((board) => Number(board.project_id) === Number(projectId)) || null;
     }
@@ -32,15 +64,49 @@ export function createTerminals({ context, actions, el, token }) {
         state.terminalBoardKey = boardKey || '';
     }
 
+    let _terminalSseBound = false;
     function startTerminalPolling() {
+        if (!_terminalSseBound) {
+            _terminalSseBound = true;
+            window.addEventListener('decisionsai-event', (ev) => {
+                const t = ev && ev.detail && ev.detail.type;
+                if (
+                    document.visibilityState === 'visible' &&
+                    (t === 'development.terminals.updated' || t === 'development.shell.updated' || t === 'sse.reconnected')
+                ) {
+                    syncTerminalStatuses();
+                }
+            });
+        }
         if (state.terminalPolling) return;
         state.terminalPolling = window.setInterval(() => {
+            if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
+                return;
+            }
             if (document.visibilityState === 'visible') syncTerminalStatuses();
-        }, 2000);
+        }, 5000);
+    }
+
+    function parkTerminalViews() {
+        const pool = ensurePersistentPool();
+        state.terminalViews.forEach((view) => {
+            if (view.hostEl && view.hostEl.parentElement !== pool) {
+                pool.appendChild(view.hostEl);
+            }
+            try {
+                view.resizeObserver?.disconnect();
+            } catch (_) {
+                /* optional */
+            }
+            view.resizeObserver = null;
+        });
+        const sessionList = el('terminal-session-list');
+        if (sessionList?.dataset) delete sessionList.dataset.sessionKey;
     }
 
     function leave() {
-        closeTerminalViews();
+        // Keep xterm.js instances and WebSockets alive in the hidden pool for 0ms reattach.
+        parkTerminalViews();
     }
 
     function terminalCommands(value) {
@@ -133,32 +199,23 @@ export function createTerminals({ context, actions, el, token }) {
         renderTerminalCommandRows(commands);
     }
 
+    function disposeTerminalView(processId) {
+        const key = String(processId || '');
+        const view = state.terminalViews.get(key);
+        if (!view) return;
+        try { view.socket?.close(); } catch (_) {}
+        try { view.resizeObserver?.disconnect(); } catch (_) {}
+        try { view.linkProvider?.dispose(); } catch (_) {}
+        try { view.fileLinkProvider?.dispose(); } catch (_) {}
+        try { view.term?.dispose(); } catch (_) {}
+        try { view.hostEl?.remove(); } catch (_) {}
+        state.terminalViews.delete(key);
+    }
+
     function closeTerminalViews() {
-        state.terminalViews.forEach((view) => {
-            try {
-                view.socket?.close();
-            } catch (_) {
-                /* already closed */
-            }
-            try {
-                view.resizeObserver?.disconnect();
-            } catch (_) {
-                /* optional */
-            }
-            try {
-                view.linkProvider?.dispose();
-            } catch (_) {
-                /* disposed with terminal */
-            }
-            try {
-                view.term?.dispose();
-            } catch (_) {
-                /* optional */
-            }
-        });
-        state.terminalViews.clear();
-        // The xterm hosts are gone. Keeping sessionKey made the next visit of the
-        // same project return before connectTerminalView, so the panels stayed blank.
+        for (const key of Array.from(state.terminalViews.keys())) {
+            disposeTerminalView(key);
+        }
         const sessionList = el('terminal-session-list');
         if (sessionList?.dataset) delete sessionList.dataset.sessionKey;
     }
@@ -172,6 +229,36 @@ export function createTerminals({ context, actions, el, token }) {
         } catch (_) {
             // Ignore malformed or unsupported terminal links.
         }
+    }
+
+    function terminalFileLinkProvider(term) {
+        return {
+            provideLinks(lineNumber, callback) {
+                const line = term.buffer.active.getLine(Number(lineNumber) - 1);
+                const text = line?.translateToString(true) || '';
+                const links = [];
+                const matcher = /(?:^|[\s("'])([A-Za-z0-9_./-]+\.(?:py|js|mjs|ts|tsx|jsx|rs|html|css|json|sql|sh|md|yml|yaml|toml)):(\d+)(?::(\d+))?/g;
+                for (const match of text.matchAll(matcher)) {
+                    const filePath = match[1];
+                    const targetLine = Number(match[2] || 1);
+                    if (!filePath || filePath.startsWith('http')) continue;
+                    const tokenText = `${filePath}:${match[2]}${match[3] ? `:${match[3]}` : ''}`;
+                    const idx = text.indexOf(tokenText, match.index || 0);
+                    if (idx < 0) continue;
+                    const start = idx + 1;
+                    links.push({
+                        range: {
+                            start: { x: start, y: lineNumber },
+                            end: { x: start + tokenText.length - 1, y: lineNumber }
+                        },
+                        text: tokenText,
+                        activate: () => actions.openFilePeek?.(filePath, targetLine),
+                        decorations: { pointerCursor: true, underline: true }
+                    });
+                }
+                callback(links.length ? links : undefined);
+            }
+        };
     }
 
     function terminalUrlLinkProvider(term) {
@@ -479,19 +566,15 @@ export function createTerminals({ context, actions, el, token }) {
     }
 
     async function renderTerminalsHome() {
-        closeTerminalViews();
+        parkTerminalViews();
         state.terminalProjectId = null;
         state.terminalBoardKey = '';
         context.selectedBoardKey = '';
         actions.renderSidebar();
         paintTerminalProjectGrid();
-        await Promise.all(
-            context.projects.map(async (project) => {
-                const results = await Promise.allSettled([loadTerminalProjectConfiguration(project), loadProjectTerminalSessions(Number(project.id))]);
-                if (results[1].status === 'rejected') state.terminalSessions[String(project.id)] = [];
-                if (context.workspaceMode === 'terminals_home') paintTerminalProjectCard(Number(project.id));
-            })
-        );
+        // Use the single batched terminal-status endpoint instead of fanning out 3-4 HTTP calls per project.
+        await syncTerminalStatuses();
+        if (context.workspaceMode === 'terminals_home') paintTerminalProjectGrid();
     }
 
     async function openProjectTerminals(projectId, options) {
@@ -523,12 +606,44 @@ export function createTerminals({ context, actions, el, token }) {
         }
     }
 
-    function connectTerminalView(session) {
+    function attachTerminalToContainer(session, container) {
         const processId = String(session.process_id || session.terminal_id || '');
-        const container = document.querySelector(`[data-terminal-output="${CSS.escape(processId)}"]`);
         if (!processId || !container || processId.startsWith('discovered:') || processId.startsWith('starting:') || typeof window.Terminal !== 'function')
             return;
-        container.replaceChildren();
+
+        const existing = state.terminalViews.get(processId);
+        if (existing && existing.term && existing.socket && existing.socket.readyState <= WebSocket.OPEN) {
+            container.replaceChildren(existing.hostEl);
+            try { existing.resizeObserver?.disconnect(); } catch (_) {}
+            const resize = () => {
+                const terminalScreen = existing.hostEl.querySelector('.xterm-screen');
+                const screenRect = terminalScreen?.getBoundingClientRect();
+                const containerStyle = window.getComputedStyle(container);
+                const horizontalPadding = parseFloat(containerStyle.paddingLeft) + parseFloat(containerStyle.paddingRight);
+                const verticalPadding = parseFloat(containerStyle.paddingTop) + parseFloat(containerStyle.paddingBottom);
+                const cellWidth = screenRect?.width && existing.term.cols ? screenRect.width / existing.term.cols : 7.4;
+                const cellHeight = screenRect?.height && existing.term.rows ? screenRect.height / existing.term.rows : 16;
+                const cols = Math.max(20, Math.floor((container.clientWidth - horizontalPadding) / cellWidth));
+                const rows = Math.max(6, Math.floor((container.clientHeight - verticalPadding - 8) / cellHeight));
+                try {
+                    existing.term.resize(cols, rows);
+                    if (existing.socket.readyState === WebSocket.OPEN) {
+                        existing.socket.send(JSON.stringify({ type: 'resize', rows: existing.term.rows, cols: existing.term.cols }));
+                    }
+                } catch (_) {}
+            };
+            existing.resize = resize;
+            existing.resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+            existing.resizeObserver?.observe(container);
+            window.setTimeout(resize, 0);
+            return;
+        }
+        if (existing) disposeTerminalView(processId);
+
+        const hostEl = document.createElement('div');
+        hostEl.className = 'terminal-xterm-host';
+        hostEl.style.cssText = 'width:100%;height:100%;min-height:0;';
+        container.replaceChildren(hostEl);
         const term = new window.Terminal({
             convertEol: true,
             cursorBlink: true,
@@ -544,22 +659,24 @@ export function createTerminals({ context, actions, el, token }) {
             },
             linkHandler: { activate: (_event, link) => openTerminalUrl(link) }
         });
-        term.open(container);
+        term.open(hostEl);
         const linkProvider = term.registerLinkProvider(terminalUrlLinkProvider(term));
+        const fileLinkProvider = term.registerLinkProvider(terminalFileLinkProvider(term));
         const launchedCommand = String(session.command || '')
             .replace(/[\u0000-\u001f\u007f]/g, ' ')
             .trim();
         if (launchedCommand && String(session.purpose || '').toLowerCase() !== 'cli_shell') term.writeln(`\x1b[38;5;244m$ ${launchedCommand}\x1b[0m`);
         const resize = () => {
-            const terminalScreen = container.querySelector('.xterm-screen');
+            const targetBox = hostEl.parentElement || container;
+            const terminalScreen = hostEl.querySelector('.xterm-screen');
             const screenRect = terminalScreen?.getBoundingClientRect();
-            const containerStyle = window.getComputedStyle(container);
+            const containerStyle = window.getComputedStyle(targetBox);
             const horizontalPadding = parseFloat(containerStyle.paddingLeft) + parseFloat(containerStyle.paddingRight);
             const verticalPadding = parseFloat(containerStyle.paddingTop) + parseFloat(containerStyle.paddingBottom);
             const cellWidth = screenRect?.width && term.cols ? screenRect.width / term.cols : 7.4;
             const cellHeight = screenRect?.height && term.rows ? screenRect.height / term.rows : 16;
-            const cols = Math.max(20, Math.floor((container.clientWidth - horizontalPadding) / cellWidth));
-            const rows = Math.max(6, Math.floor((container.clientHeight - verticalPadding - 8) / cellHeight));
+            const cols = Math.max(20, Math.floor((targetBox.clientWidth - horizontalPadding) / cellWidth));
+            const rows = Math.max(6, Math.floor((targetBox.clientHeight - verticalPadding - 8) / cellHeight));
             try {
                 term.resize(cols, rows);
             } catch (_) {
@@ -573,6 +690,7 @@ export function createTerminals({ context, actions, el, token }) {
         let url = `${protocol}//${window.location.host}/api/projects/startup-terminal/${encodeURIComponent(processId)}/ws`;
         if (token) url += `?internal_token=${encodeURIComponent(token)}`;
         const socket = new WebSocket(url);
+        const projectIdForSession = Number(session.project_id || state.terminalProjectId || 0);
         socket.addEventListener('open', () => {
             resize();
             socket.send(JSON.stringify({ type: 'resize', rows: term.rows, cols: term.cols }));
@@ -580,7 +698,11 @@ export function createTerminals({ context, actions, el, token }) {
         socket.addEventListener('message', (event) => {
             try {
                 const message = JSON.parse(event.data);
-                if (message.type === 'output' && message.data) term.write(message.data);
+                if (message.type === 'output' && message.data) {
+                    term.write(message.data);
+                    const matches = String(message.data).match(/https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0):\d+(?:\/[^\s"'<>]*)?/gi);
+                    if (matches) matches.forEach((m) => recordDetectedUrl(projectIdForSession, m));
+                }
             } catch (_) {
                 /* malformed terminal frame */
             }
@@ -590,11 +712,19 @@ export function createTerminals({ context, actions, el, token }) {
         });
         state.terminalViews.set(processId, {
             term,
+            hostEl,
             socket,
             resizeObserver,
             linkProvider,
+            fileLinkProvider,
             resize
         });
+    }
+
+    function connectTerminalView(session) {
+        const processId = String(session.process_id || session.terminal_id || '');
+        const container = document.querySelector(`[data-terminal-output="${CSS.escape(processId)}"]`);
+        attachTerminalToContainer(session, container);
     }
 
     function selectTerminalSession(processId) {
@@ -654,7 +784,11 @@ export function createTerminals({ context, actions, el, token }) {
         countNode.classList.toggle('active', count > 0);
         countNode.classList.toggle('starting', starting);
         if (sessionList.dataset.sessionKey === sessionKey) return;
-        closeTerminalViews();
+        parkTerminalViews();
+        const activeIds = new Set(managedRows.map((s) => String(s.process_id || s.terminal_id || '')));
+        for (const existingId of Array.from(state.terminalViews.keys())) {
+            if (!activeIds.has(existingId)) disposeTerminalView(existingId);
+        }
         sessionList.dataset.sessionKey = sessionKey;
         const managedIds = managedRows.map((session) => String(session.process_id || session.terminal_id || ''));
         if (!managedIds.includes(state.terminalActiveSessionId)) state.terminalActiveSessionId = managedIds[0] || '';
@@ -873,6 +1007,7 @@ export function createTerminals({ context, actions, el, token }) {
 
     async function killTerminal(processId, pid) {
         try {
+            disposeTerminalView(processId);
             await actions.api('/projects/kill-terminal', {
                 method: 'POST',
                 body: {
@@ -916,17 +1051,21 @@ export function createTerminals({ context, actions, el, token }) {
         el('terminal-stop-all').addEventListener('click', stopBoardTerminals);
     }
     return {
+        attachTerminalToContainer,
         bindEvents,
         closeTerminalViews,
+        getDetectedUrls,
         getTerminalSessions,
         loadProjectTerminalSessions,
         openProjectTerminals,
         paintTerminalProjectGrid,
+        parkTerminalViews,
         primeTerminalSelection,
         renderTerminalWorkspace,
         renderTerminalsHome,
         setTerminalProjectRunning,
         startTerminalPolling,
+        syncTerminalStatuses,
         leave
     };
 }

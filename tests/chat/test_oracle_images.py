@@ -111,6 +111,8 @@ def test_transcript_row_exposes_image_url(img_dir):
 def test_capability_check_matches_ui():
     assert iu.check_vision_model_support("gpt-5.6-luna", "OpenAI")
     assert iu.check_vision_model_support("claude-sonnet-4", "Anthropic")
+    assert iu.check_vision_model_support("deepseek/deepseek-v4.1-flash-1214", "openrouter")
+    assert iu.check_vision_model_support("deepseek-v4.1-flash:cloud", "Ollama")
     assert not iu.check_vision_model_support("deepseek-chat", "DeepSeek")
     assert not iu.check_vision_model_support("llama3", "Ollama")
 
@@ -135,6 +137,94 @@ def test_native_branch_never_calls_vision_model(tmp_path):
         out = _run(_Svc("gpt-5.6-luna")._image_turn_content(str(p), "hi", "hi", "OpenAI"))
     vis.assert_not_called()
     assert out[1]["type"] == "image_url" and out[1]["image_url"]["url"].startswith("data:image/")
+
+
+def test_deepseek_v4_1_flash_embeds_telegram_image_natively(tmp_path):
+    p = tmp_path / "gym.png"
+    p.write_bytes(PNG)
+    with patch.object(iu, "analyze_image_with_vision_llm", AsyncMock()) as vis:
+        out = _run(
+            _Svc("deepseek/deepseek-v4.1-flash-1214")._image_turn_content(
+                str(p), "What machine is this?", "What machine is this?", "OpenRouter", is_telegram=True
+            )
+        )
+    vis.assert_not_called()
+    assert isinstance(out, list) and len(out) == 2
+    assert out[1]["type"] == "image_url" and out[1]["image_url"]["url"].startswith("data:image/")
+
+
+def test_convert_image_to_base64_exif_resize_and_empty_guard(tmp_path):
+    import base64
+    from io import BytesIO
+    from PIL import Image
+
+    # 1) Empty file raises ValueError instead of emitting empty base64
+    empty = tmp_path / "empty.jpg"
+    empty.write_bytes(b"")
+    with pytest.raises(ValueError, match="empty"):
+        iu.convert_image_to_base64(str(empty))
+
+    # 2) Oversized 3200x1600 image is cleanly downscaled to max_dim=1024
+    big = tmp_path / "big.png"
+    Image.new("RGB", (3200, 1600), (40, 120, 200)).save(big, "PNG")
+    b64_big, mime_big = iu.convert_image_to_base64(str(big), max_dim=1024)
+    assert mime_big == "image/webp"
+    with Image.open(BytesIO(base64.b64decode(b64_big))) as decoded:
+        assert decoded.size == (1024, 512)
+
+    # 3) EXIF Orientation=6 (90 deg CW portrait phone photo) is transposed upright
+    rot = tmp_path / "portrait_exif.jpg"
+    im = Image.new("RGB", (40, 20), (200, 60, 60))
+    exif = im.getexif()
+    exif[274] = 6  # Orientation = Rotate 90 CW
+    im.save(rot, "JPEG", exif=exif.tobytes())
+    b64_rot, _ = iu.convert_image_to_base64(str(rot))
+    with Image.open(BytesIO(base64.b64decode(b64_rot))) as decoded:
+        assert decoded.size == (20, 40)
+
+
+def test_telegram_image_document_classified_as_image_and_failed_download_safe():
+    from distr.core.integrations.telegram.messages import TelegramMessagesMixin, _DownloadedTelegramFile
+
+    enqueued = []
+
+    class FakeTG(TelegramMessagesMixin):
+        telegram_user_id = 12345
+
+        def __init__(self):
+            self._telegram_file_downloads = set()
+
+        def _download_and_forward_file(self, media, file):
+            pass
+
+        def _enqueue_telegram_batch(self, text, image_path=None, **kw):
+            enqueued.append((text, image_path, kw.get("downloaded_file")))
+
+    tg = FakeTG()
+    # Image uploaded as Telegram document (uncompressed PNG / uppercase JPG) -> kind="image"
+    with patch("threading.Thread.start", return_value=None):
+        tg._handle_file_message({"type": "document", "mime_type": "image/png", "file_name": "shot.png"}, caption="check")
+        tg._handle_file_message({"type": "document", "mime_type": "", "file_name": "IMG_01.JPG"}, caption="photo")
+        tg._handle_file_message({"type": "document", "mime_type": "application/pdf", "file_name": "spec.pdf"}, caption="doc")
+
+    kinds = {f.name: f.kind for f in tg._telegram_file_downloads}
+    assert kinds["shot.png"] == "image"
+    assert kinds["IMG_01.JPG"] == "image"
+    assert kinds["spec.pdf"] == "document"
+
+    # Failed download (empty path) must pass image_path=None
+    failed = _DownloadedTelegramFile(
+        chat_id="12345", source_message_id="1", path="", kind="image",
+        name="shot.png", mime_type="image/png", caption="", received_at=1.0,
+    )
+    ok_img = _DownloadedTelegramFile(
+        chat_id="12345", source_message_id="2", path="/tmp/shot.png", kind="image",
+        name="shot.png", mime_type="image/png", caption="", received_at=2.0,
+    )
+    tg._enqueue_telegram_file(failed)
+    tg._enqueue_telegram_file(ok_img)
+    assert enqueued[0][1] is None
+    assert enqueued[1][1] == "/tmp/shot.png"
 
 
 def test_text_only_model_gets_vision_description(tmp_path):

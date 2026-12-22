@@ -51,6 +51,11 @@ def make_thumbnail(img: Image.Image) -> Image.Image:
 def diff_score(a: Image.Image | None, b: Image.Image) -> float:
     if a is None:
         return 255.0
+    from distr.core.native_bridge import get_native
+
+    native = get_native()
+    if native is not None and a.mode == "L" and b.mode == "L" and a.size == b.size:
+        return float(native.gray_diff_mean(a.tobytes(), b.tobytes()))
     return float(ImageStat.Stat(ImageChops.difference(a, b)).mean[0])
 
 
@@ -103,10 +108,23 @@ class BusyScreenFilter:
             self.forwarded_frames += 1
             return True
 
-        diff = ImageChops.difference(self._prev_thumb, thumb)
-        self._prev_thumb = thumb
-        mask = diff.point(lambda v: 255 if v >= PIXEL_DIFF_CUTOFF else 0)
-        bbox = mask.getbbox()
+        from distr.core.native_bridge import get_native
+
+        native = get_native()
+        if native is not None and self._prev_thumb.mode == "L" and thumb.mode == "L":
+            bbox = native.gray_diff_bbox(
+                self._prev_thumb.tobytes(),
+                thumb.tobytes(),
+                THUMB_SIZE[0],
+                THUMB_SIZE[1],
+                PIXEL_DIFF_CUTOFF,
+            )
+            self._prev_thumb = thumb
+        else:
+            diff = ImageChops.difference(self._prev_thumb, thumb)
+            self._prev_thumb = thumb
+            mask = diff.point(lambda v: 255 if v >= PIXEL_DIFF_CUTOFF else 0)
+            bbox = mask.getbbox()
         ax_changed = bool(ax_hash and self._last_ax_hash and ax_hash != self._last_ax_hash)
         if ax_hash:
             self._last_ax_hash = ax_hash

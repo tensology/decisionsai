@@ -367,6 +367,7 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             r"\b(what\s+do\s+you\s+see|what'?s?\s+on\s+(?:the\s+)?screen|describe\s+(?:the\s+)?screen|what'?s?\s+on\s+my\s+screen)\b",
             r"\b(see|look\s+at|analyze|check|examine)\b.*?\b(?:my\s+)?(?:screen|display|monitor)\b",
             r"\bsee\s+what\s+i(?:'m|\s+am)\s+looking\s+at\b",
+            r"\b(?:both\s+)?looking\s+at\s+(?:the\s+same\s+(?:thing|screen|page|window|list)|this|my\s+screen)\b",
             r"\bscreen\s+(?:capture|interaction|shot)\b",
             r"\b(move|put|position)\b.*\b(mouse|cursor|pointer)\b.*\b(to|over|on)\b",
         ),

@@ -527,7 +527,12 @@ export function createThreadsInspector({ context, actions, el, token }) {
             .forEach((button) => button.addEventListener('click', () => openArtifact(Number(button.dataset.artifactIndex))));
         content.querySelectorAll('[data-review-file]').forEach((button) =>
             button.addEventListener('click', () => {
-                context.selectedChangePath = button.dataset.reviewFile || '';
+                const path = button.dataset.reviewFile || '';
+                if (typeof actions.openDiffDrawer === 'function') {
+                    actions.openDiffDrawer(path, button);
+                    return;
+                }
+                context.selectedChangePath = path;
                 renderInspector();
             })
         );

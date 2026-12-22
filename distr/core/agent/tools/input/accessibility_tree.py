@@ -53,13 +53,12 @@ def _find_by_name(name: str, app_name: str = "") -> Optional[dict]:
 class GetWindowTreeTool(BaseTool):
     name: str = "get_window_tree"
     description: str = (
-        "Get all UI elements in the frontmost window as a structured list. "
-        "Each element has an id, name, control_type, and bounding rect. "
-        "Use the returned element IDs with move_to_element or click_element_by_id. "
-        "Use this to explore what's on screen before targeting a specific element."
+        "List named interactive UI controls in the frontmost window (capped summary; "
+        "full tree stays cached locally by ID). Prefer find_element or base_jump_act "
+        "to target a specific element instead of dumping the full window tree."
     )
 
-    def _run(self, app_name: str = "", depth: int = 4, **kwargs) -> str:
+    def _run(self, app_name: str = "", depth: int = 3, max_elements: int = 25, **kwargs) -> str:
         try:
             params: dict = {"depth": depth}
             if app_name:
@@ -79,17 +78,28 @@ class GetWindowTreeTool(BaseTool):
                     "element_count": len(elements),
                 },
             )
+            cap = max(1, min(60, int(max_elements or 25)))
+            named_or_interactive = [
+                el
+                for el in elements
+                if str(el.get("name") or "").strip()
+                or str(el.get("control_type") or "").strip().lower()
+                not in ("group", "axgroup", "unknown", "generic", "scrollarea", "axscrollarea")
+            ]
+            shown = (named_or_interactive or elements)[:cap]
             lines = [f"Window: {result.get('window_title', 'unknown')} (pid={result.get('pid', '?')})"]
-            lines.append(f"Found {len(elements)} elements:")
-            for el in elements[:60]:
+            lines.append(
+                f"Cached {len(elements)} elements locally (showing {len(shown)} interactive/named; use find_element for exact lookup):"
+            )
+            for el in shown:
                 rect = el.get("rect", {})
                 lines.append(
                     f"  [{el['id']}] {el.get('control_type','?')} "
                     f"name={el.get('name','')!r} "
                     f"rect=({rect.get('x',0)},{rect.get('y',0)} {rect.get('w',0)}x{rect.get('h',0)})"
                 )
-            if len(elements) > 60:
-                lines.append(f"  ... ({len(elements) - 60} more not shown)")
+            if len(elements) > len(shown):
+                lines.append(f"  ... ({len(elements) - len(shown)} more cached locally; query via find_element)")
             return "\n".join(lines)
         except RuntimeError as e:
             return f"Error: {e}"

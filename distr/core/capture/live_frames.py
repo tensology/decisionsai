@@ -59,10 +59,24 @@ def capture_live_screen(
             raise DisplayUnavailableError(
                 f"Pinned display {display_id!r} mismatch (got {returned_id!r}); refusing silent fallback."
             )
-    if not result or not result.get("data"):
+    if not result or (not result.get("data") and not result.get("shm_frame")):
         return {}
     rects = resolve_rects(result)
-    return {**result, "secure_rects": rects} if rects is not None else {}
+    return (
+        {**result, "secure_rects": rects, "secure_rects_post_attached": True}
+        if rects is not None
+        else {}
+    )
+
+
+def _validate_secure_rects_bounds(rects: list[Any], width: int, height: int) -> bool:
+    for rect in rects:
+        if not isinstance(rect, (tuple, list)) or len(rect) != 4:
+            return False
+        x, y, w, h = map(int, rect)
+        if w <= 0 or h <= 0 or x >= width or y >= height or x + w <= 0 or y + h <= 0:
+            return False
+    return True
 
 
 class LiveFrames:
@@ -72,21 +86,51 @@ class LiveFrames:
         self.gate = ChangeGate()
 
     def prepare(self, result: Mapping[str, Any]) -> Image.Image | None:
-        data = result.get("data") or result.get("image") or result.get("image_base64")
-        if not data:
-            return None
         supplied = result.get("secure_rects", [])
         if not isinstance(supplied, (list, tuple)):
             return None
-        rects = list(supplied)
-        rects.extend(extract_secure_field_rects(result.get("elements")))
-        with Image.open(BytesIO(base64.b64decode(data, validate=True))) as raw:
-            for rect in rects:
-                if not isinstance(rect, (tuple, list)) or len(rect) != 4:
+        extra_elem_rects = extract_secure_field_rects(result.get("elements"))
+        rects = list(supplied) + extra_elem_rects
+
+        # Fast path (Phase 3 / WS-5): zero-copy POSIX mmap RGBA frame ring without PNG decode.
+        raw_shm_img: Image.Image | None = None
+        shm_meta = result.get("shm_frame")
+        if isinstance(shm_meta, Mapping):
+            from distr.core.agent.tools.input.sidecar_http import read_shm_frame_as_pil
+
+            raw_shm_img = read_shm_frame_as_pil(shm_meta)
+
+        if raw_shm_img is not None:
+            if not _validate_secure_rects_bounds(rects, raw_shm_img.width, raw_shm_img.height):
+                return None
+            already_masked = (
+                result.get("secure_masked_native") is True
+                and not result.get("secure_rects_post_attached")
+                and not extra_elem_rects
+                and int(result.get("secure_fields_masked") or 0) >= len(rects)
+            )
+            if not rects or already_masked:
+                image = raw_shm_img.convert("RGB")
+            else:
+                image = mask_secure_fields(raw_shm_img, rects)
+        else:
+            data = result.get("data") or result.get("image") or result.get("image_base64")
+            if not data:
+                return None
+            with Image.open(BytesIO(base64.b64decode(data, validate=True))) as raw:
+                if not _validate_secure_rects_bounds(rects, raw.width, raw.height):
                     return None
-                x, y, w, h = map(int, rect)
-                if w <= 0 or h <= 0 or x >= raw.width or y >= raw.height or x + w <= 0 or y + h <= 0:
-                    return None
-            image = mask_secure_fields(raw, rects)
+                already_masked = (
+                    result.get("secure_masked_native") is True
+                    and not result.get("secure_rects_post_attached")
+                    and not extra_elem_rects
+                    and int(result.get("secure_fields_masked") or 0) >= len(rects)
+                )
+                if not rects or already_masked:
+                    image = raw.convert("RGB")
+                else:
+                    image = mask_secure_fields(raw, rects)
+
         keep, _, _ = self.gate.check(image, monotonic())
-        return downscale_image(image, 1280) if keep else None
+        cap = 1920 if (image.width / max(1, image.height)) > 2.5 else 1280
+        return downscale_image(image, cap) if keep else None

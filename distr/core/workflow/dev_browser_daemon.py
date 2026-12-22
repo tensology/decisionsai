@@ -1,9 +1,13 @@
-"""Single headless/headed Chrome for the Development agent (one at a time).
+"""Multi-context host-side Chrome daemon for Development threads.
 
 Started on demand by dev_browser_tools; holds an exclusive lockfile, serves
 newline-delimited JSON over a private Unix socket, and exits after IDLE_S
 seconds without requests. Uses ONLY the dedicated Decisions profile folder
 (~/.decisions/chrome-profile), never the user's main Chrome profile.
+
+Supports isolated per-thread pages keyed by ``context_id`` (defaulting to
+``"default"`` for legacy callers) and automatically captures console errors,
+uncaught page errors, and HTTP 4xx/5xx responses for Proof-Carrying Verification.
 """
 
 from __future__ import annotations
@@ -18,6 +22,11 @@ from typing import Any
 
 IDLE_S = int(os.environ.get("DECISIONS_BROWSER_IDLE_S", "120"))
 MAX_TEXT = 20000
+MAX_DIAGNOSTICS = 100
+VIEWPORT_PRESETS: dict[str, dict[str, int]] = {
+    "desktop": {"width": 1440, "height": 900},
+    "mobile": {"width": 390, "height": 844},
+}
 
 
 def state_dir() -> Path:
@@ -97,6 +106,124 @@ def _handle(page, req: dict[str, Any]) -> dict[str, Any]:
     return {"ok": False, "error": f"unknown cmd {cmd}"}
 
 
+class BrowserSessionManager:
+    """Manages isolated per-thread pages and automatic runtime diagnostics."""
+
+    def __init__(self, browser_context: Any) -> None:
+        self._ctx = browser_context
+        self._pages: dict[str, Any] = {}
+        self._diagnostics: dict[str, dict[str, list[Any]]] = {}
+
+    def _new_diag(self) -> dict[str, list[Any]]:
+        return {"console_errors": [], "page_errors": [], "failed_requests": []}
+
+    def _attach_listeners(self, context_id: str, page: Any) -> None:
+        diag = self._diagnostics.setdefault(context_id, self._new_diag())
+        if not hasattr(page, "on"):
+            return
+
+        def _on_console(msg: Any) -> None:
+            msg_type = msg.type() if callable(getattr(msg, "type", None)) else getattr(msg, "type", "")
+            if str(msg_type).lower() == "error" and len(diag["console_errors"]) < MAX_DIAGNOSTICS:
+                text = msg.text() if callable(getattr(msg, "text", None)) else getattr(msg, "text", str(msg))
+                diag["console_errors"].append(str(text)[:400])
+
+        def _on_pageerror(err: Any) -> None:
+            if len(diag["page_errors"]) < MAX_DIAGNOSTICS:
+                diag["page_errors"].append(str(err)[:400])
+
+        def _on_response(resp: Any) -> None:
+            status = getattr(resp, "status", 200)
+            if isinstance(status, int) and status >= 400 and len(diag["failed_requests"]) < MAX_DIAGNOSTICS:
+                diag["failed_requests"].append({
+                    "status": status,
+                    "url": str(getattr(resp, "url", ""))[:300],
+                })
+
+        page.on("console", _on_console)
+        page.on("pageerror", _on_pageerror)
+        page.on("response", _on_response)
+
+    def get_page(self, context_id: str | None = None) -> tuple[str, Any]:
+        cid = str(context_id or "default").strip() or "default"
+        page = self._pages.get(cid)
+        if page is not None and not (callable(getattr(page, "is_closed", None)) and page.is_closed()):
+            return cid, page
+        if cid == "default" and not self._pages and getattr(self._ctx, "pages", None):
+            page = self._ctx.pages[0]
+        else:
+            page = self._ctx.new_page()
+        self._pages[cid] = page
+        self._diagnostics[cid] = self._new_diag()
+        self._attach_listeners(cid, page)
+        return cid, page
+
+    def diagnostics(self, context_id: str | None = None) -> dict[str, Any]:
+        cid = str(context_id or "default").strip() or "default"
+        diag = self._diagnostics.get(cid) or self._new_diag()
+        clean = not (diag["console_errors"] or diag["page_errors"] or diag["failed_requests"])
+        return {
+            "ok": True,
+            "context_id": cid,
+            "console_errors": list(diag["console_errors"]),
+            "page_errors": list(diag["page_errors"]),
+            "failed_requests": list(diag["failed_requests"]),
+            "clean": clean,
+        }
+
+    def clear_diagnostics(self, context_id: str | None = None) -> dict[str, Any]:
+        cid = str(context_id or "default").strip() or "default"
+        self._diagnostics[cid] = self._new_diag()
+        return {"ok": True, "context_id": cid, "cleared": True}
+
+    def close_context(self, context_id: str | None = None) -> dict[str, Any]:
+        cid = str(context_id or "default").strip() or "default"
+        page = self._pages.pop(cid, None)
+        self._diagnostics.pop(cid, None)
+        if page is not None and not (callable(getattr(page, "is_closed", None)) and page.is_closed()):
+            page.close()
+        return {"ok": True, "context_id": cid, "closed": page is not None}
+
+    def list_contexts(self) -> dict[str, Any]:
+        contexts = []
+        for cid, page in list(self._pages.items()):
+            if callable(getattr(page, "is_closed", None)) and page.is_closed():
+                self._pages.pop(cid, None)
+                continue
+            diag = self._diagnostics.get(cid) or self._new_diag()
+            contexts.append({
+                "context_id": cid,
+                "url": getattr(page, "url", ""),
+                "errors": len(diag["console_errors"]) + len(diag["page_errors"]) + len(diag["failed_requests"]),
+            })
+        return {"ok": True, "contexts": contexts}
+
+    def handle_request(self, req: dict[str, Any]) -> dict[str, Any]:
+        cmd = req.get("cmd")
+        cid = req.get("context_id")
+        if cmd == "diagnostics":
+            return self.diagnostics(cid)
+        if cmd == "clear_diagnostics":
+            return self.clear_diagnostics(cid)
+        if cmd == "close_context":
+            return self.close_context(cid)
+        if cmd == "list_contexts":
+            return self.list_contexts()
+        resolved_cid, page = self.get_page(cid)
+        if cmd == "viewport":
+            preset = str(req.get("preset") or "").strip().lower()
+            size = VIEWPORT_PRESETS.get(preset) or {
+                "width": int(req.get("width") or 1280),
+                "height": int(req.get("height") or 860),
+            }
+            page.set_viewport_size(size)
+            return {"ok": True, "context_id": resolved_cid, "viewport": size}
+        out = _handle(page, req)
+        if isinstance(out, dict):
+            out = {**out, "context_id": resolved_cid}
+        return out
+
+
 def serve(headless: bool) -> int:
     lock = open(lock_path(), "w")
     try:
@@ -111,7 +238,7 @@ def serve(headless: bool) -> int:
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(str(sp))
     os.chmod(sp, 0o600)
-    srv.listen(4)
+    srv.listen(8)
     srv.settimeout(IDLE_S)
     from playwright.sync_api import sync_playwright
     try:
@@ -120,7 +247,7 @@ def serve(headless: bool) -> int:
                 str(profile_dir()), channel="chrome", headless=headless,
                 args=["--disable-background-networking", "--no-first-run", "--no-default-browser-check"],
                 viewport={"width": 1280, "height": 860})
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            manager = BrowserSessionManager(ctx)
             while True:
                 try:
                     conn, _ = srv.accept()
@@ -142,9 +269,7 @@ def serve(headless: bool) -> int:
                         conn.sendall(b'{"ok": true, "closed": true}\n')
                         break
                     try:
-                        if page.is_closed():
-                            page = ctx.new_page()
-                        out = _handle(page, req)
+                        out = manager.handle_request(req)
                     except Exception as exc:
                         out = {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
                     conn.sendall((json.dumps(out, default=str) + "\n").encode())

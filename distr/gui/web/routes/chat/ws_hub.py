@@ -85,6 +85,15 @@ async def broadcast_chat_event(payload: Dict[str, Any]) -> int:
                 if not registered:
                     ws_map.pop(chat_id, None)
     chat_attr("_forward_to_remote_app", _forward_to_remote_app)(payload)
+    if payload.get("event") in {"message_added", "stream_finished", "appearance_changed", "stream_started"}:
+        try:
+            from distr.core.events import CHAT_ROSTER_UPDATED, DEVELOPMENT_SHELL_UPDATED, get_event_bus
+
+            bus = get_event_bus()
+            bus.publish(CHAT_ROSTER_UPDATED, {"chat_id": chat_id, "event": payload.get("event")})
+            bus.publish(DEVELOPMENT_SHELL_UPDATED, {"source": "chat", "chat_id": chat_id, "event": payload.get("event")})
+        except Exception:
+            pass
     if payload.get("event") in {"message_added", "stream_finished", "appearance_changed"}:
         await chat_attr("broadcast_topic_event", broadcast_topic_event)(
             "chat_list", {"type": "chat_list_changed", "chat_id": chat_id}

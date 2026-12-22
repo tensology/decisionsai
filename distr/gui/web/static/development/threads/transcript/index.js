@@ -2,6 +2,7 @@ import { bindWorkflowStepNumbers, nextWorkflowLoopId, workflowLoopHtml, workflow
 import { shortModelName } from '../../../shared/model_variant.js?v=20261022-composer6';
 import { splitProposalSourceContext } from './source-context.js?v=20261110-readable1';
 import { splitClientDraft } from './client-draft.js?v=20261112-message-client';
+import { patchChildren } from '../../shell/dom-patch.js?v=20261222-wave1';
 // Owns threads transcript rendering, interactions, and private view state.
 export function createThreadsTranscript({ context, actions, el, token }) {
     const activityDisclosureState = new Map();
@@ -1924,7 +1925,7 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         // assistant avatar <video>/<img> elements are not re-created (they visibly reset each poll).
         if (list.__lastRenderedHtml === nextHtml && list.childElementCount && !list.classList.contains('hidden')) return;
         list.__lastRenderedHtml = nextHtml;
-        list.innerHTML = nextHtml;
+        patchChildren(list, nextHtml);
         restoreActivityState(list, focusedKey);
         workflowNavigation?.classList.toggle('hidden', !currentWorkflowRunner());
         list.classList.remove('hidden');

@@ -447,6 +447,7 @@ JSON.stringify({window_title: title, pid: %d, element_count: elements.length, el
 		tree["table_id"] = tableID
 		tree["elements"] = normalized
 		tree["element_count"] = len(normalized)
+		markAXTreeCached()
 	}
 	return tree, nil
 }

@@ -101,9 +101,6 @@ export function projectClickTarget({
                 ? 'thread'
                 : '';
     const threadId = Number(lastThreadId || 0);
-    if ((workspaceMode === 'terminals' || workspaceMode === 'terminals_home') && boardHasTerminalProject) {
-        return { action: 'terminals' };
-    }
     if (cliOn && current === 'thread' && threadId) {
         return { action: 'cli-thread', chatId: threadId };
     }

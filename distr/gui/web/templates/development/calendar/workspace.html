@@ -3,12 +3,14 @@
                     <div class="scheduled-calendar-toolbar" id="scheduled-calendar-toolbar">
                         <div class="scheduled-automation-compose" id="scheduled-automation-compose"></div>
                         <div class="scheduled-calendar-nav"><button type="button" id="scheduled-calendar-previous" aria-label="Previous period">‹</button><button type="button" id="scheduled-calendar-today">Today</button><button type="button" id="scheduled-calendar-next" aria-label="Next period">›</button><strong id="scheduled-calendar-title">Calendar</strong></div>
+                        <button type="button" id="calendar-time-layer-toggle" class="cal-layer-toggle active" aria-pressed="true" title="Show logged development time blocks">Time logs</button>
                         <div class="scheduled-calendar-modes" role="tablist" aria-label="Calendar view"><button type="button" data-scheduled-calendar-mode="day" role="tab" aria-selected="false">Day</button><button type="button" data-scheduled-calendar-mode="week" class="active" role="tab" aria-selected="true">Week</button><button type="button" data-scheduled-calendar-mode="month" role="tab" aria-selected="false">Month</button></div>
                     </div>
                     <div class="scheduled-layout">
                         <div class="scheduled-main">
                             <div class="scheduled-calendar-wrap" id="scheduled-calendar-wrap"><div class="scheduled-message-triggers" id="scheduled-message-triggers"></div><div class="scheduled-calendar" id="scheduled-calendar" aria-live="polite"><div class="scheduled-calendar-loading"><span class="scheduled-cal-spinner" aria-hidden="true"></span><span>Loading calendar...</span></div></div></div>
                         </div>
+                        <aside id="calendar-peek-drawer" class="cal-peek-drawer hidden" aria-label="Time block details"></aside>
                     </div>
                 </div>
             </section>

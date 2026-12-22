@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import sys
+import time
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -536,9 +537,9 @@ class MenuTrayMixin:
         self.menu.addAction(self.voice_processing_action)
         self.menu.aboutToShow.connect(self._refresh_voice_processing_menu_state)
 
-        self.live_desktop_action = QAction("Decisions Live", self.menu)
+        self.live_desktop_action = QAction("Basejump Live", self.menu)
         self.live_desktop_action.setToolTip(
-            "Tick to start Decisions Live with the model set in Settings > LLMs > Computer Use / Live. Untick to stop."
+            "Tick to start Basejump Live with the model set in Settings > LLMs > Computer Use / Live. Untick to stop."
         )
         self.live_desktop_action.setCheckable(True)
         self.live_desktop_action.setChecked(False)
@@ -923,41 +924,283 @@ class MenuTrayMixin:
             self._live_desktop_active = False
         self._set_live_desktop_checked(running)
 
+    def _close_live_desktop_notice(self) -> None:
+        box = getattr(self, "_live_desktop_notice_box", None)
+        self._live_desktop_notice_box = None
+        if box is not None:
+            try:
+                box.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _spoken_live_desktop_notice(message: str, provider: str = "") -> str:
+        """Convert a Basejump Live error/status string into short, natural spoken speech (no raw URLs)."""
+        from distr.core.provider_alerts import classify_provider_issue
+
+        return classify_provider_issue(
+            provider=provider,
+            error_text=message,
+            role="base_jump_live",
+        ).spoken_text
+
+    def _speak_live_desktop_notice(self, message: str) -> bool:
+        """Speak a Basejump Live failure/stop notice and open the provider billing URL if credits are depleted."""
+        from distr.core.provider_alerts import notify_provider_issue
+
+        sel = getattr(self, "_live_desktop_selection", None)
+        provider = str(getattr(sel, "provider", "") or "")
+        queue = self._live_agent_command_queue()
+        queued = {"ok": False}
+
+        def _speak(spoken_text: str) -> None:
+            if queue is None:
+                return
+            queue.put(
+                ("speak_text_directly", {"text": spoken_text, "speech_source": "user_requested"}),
+                block=False,
+            )
+            queued["ok"] = True
+
+        notify_provider_issue(
+            provider=provider,
+            error_text=message,
+            role="base_jump_live",
+            speak_fn=_speak if queue is not None else None,
+        )
+        return queued["ok"]
+
     def _notify_live_desktop(self, message: str) -> None:
-        """Non-blocking native notification explaining why Live did not start or stopped."""
+        """Visible + spoken notice explaining why Basejump Live did not start or stopped."""
         text = str(message or "").strip()
         if not text:
             return
+        logger.warning("Basejump Live: %s", text)
+        self._speak_live_desktop_notice(text)
         tray = getattr(self, "tray_icon", None)
+        tray_usable = False
         if tray is not None:
             try:
+                icon_obj = tray.icon() if callable(getattr(tray, "icon", None)) else None
+                icon_null = bool(icon_obj.isNull()) if icon_obj is not None and hasattr(icon_obj, "isNull") else False
+                tray_usable = bool(tray.isVisible()) and not icon_null
+            except Exception:
+                tray_usable = False
+        if tray_usable:
+            try:
                 tray.showMessage(
-                    "Decisions Live",
+                    "Basejump Live",
                     text,
                     QtWidgets.QSystemTrayIcon.MessageIcon.Warning,
                     8000,
                 )
-                return
+            except Exception:
+                tray_usable = False
+        if not tray_usable:
+            try:
+                from distr.core.tensology_notify import show_desktop_notification
+
+                show_desktop_notification("Basejump Live", text)
+            except Exception:
+                logger.debug("Could not send macOS desktop notification for Basejump Live", exc_info=True)
+            try:
+                self._close_live_desktop_notice()
+                parent = self if isinstance(self, QtWidgets.QWidget) else None
+                box = QtWidgets.QMessageBox(parent)
+                box.setWindowTitle("Basejump Live")
+                box.setIcon(QtWidgets.QMessageBox.Icon.Information)
+                box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+                box.setText(text)
+                box.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
+                settings_btn = None
+                if "Settings > LLMs" in text and callable(getattr(self, "_open_web_url", None)):
+                    settings_btn = box.addButton("Open LLM Settings", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+                elif "Settings > Providers" in text and callable(getattr(self, "_open_web_url", None)):
+                    settings_btn = box.addButton("Open Provider Settings", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+                ok_btn = box.addButton("OK", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+                box.setDefaultButton(ok_btn)
+                box.setEscapeButton(ok_btn)
+
+                def _on_notice_closed(_res: int, b=box, sbtn=settings_btn) -> None:
+                    if getattr(self, "_live_desktop_notice_box", None) is b:
+                        self._live_desktop_notice_box = None
+                    if sbtn is not None and b.clickedButton() is sbtn:
+                        target_url = "/settings/#llms" if "Settings > LLMs" in text else "/settings/#providers"
+                        try:
+                            self._open_web_url(target_url)
+                        except Exception:
+                            pass
+
+                box.finished.connect(_on_notice_closed)
+                self._live_desktop_notice_box = box
+                box.show()
+                box.raise_()
+            except Exception:
+                logger.debug("Could not show Basejump Live notice dialog", exc_info=True)
+
+    @staticmethod
+    def _live_tts_enabled() -> bool:
+        """Read the saved Live "Enable TTS response" setting (default off)."""
+        try:
+            return bool((load_settings_from_db() or {}).get("live_tts_enabled", False))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _live_tts_route_agent() -> bool:
+        """Read whether Basejump Live should route TTS replies to the Agent's configured TTS provider."""
+        try:
+            return bool((load_settings_from_db() or {}).get("live_tts_route_agent", False))
+        except Exception:
+            return False
+
+    # Decisions Live hands the mic/speaker over from the main voice pipeline while it runs.
+    _LIVE_SUSPEND_ACK_TIMEOUT_S = 6.0
+
+    @staticmethod
+    def _live_agent_command_queue():
+        try:
+            app = QtWidgets.QApplication.instance()
+        except Exception:
+            return None
+        queue = getattr(app, "agent_command_queue", None) if app is not None else None
+        proc = getattr(app, "agent_process", None) if app is not None else None
+        if queue is None:
+            return None
+        if proc is not None:
+            try:
+                if not proc.is_alive():
+                    return None
             except Exception:
                 pass
-        try:
-            from distr.core.tensology_notify import show_desktop_notification
+        return queue
 
-            show_desktop_notification("Decisions Live", text)
+    @staticmethod
+    def _live_suspend_ack_path(token: str):
+        from pathlib import Path
+
+        return Path.home() / ".decisions" / "cache" / f"live_voice_suspend_{token}.ack"
+
+    def _suspend_main_voice_for_live(self) -> None:
+        """Pause the main voice pipeline (remembering its state on the agent side) and wait until it released audio."""
+        if getattr(self, "_live_main_voice_suspended", False):
+            return
+        queue = self._live_agent_command_queue()
+        if queue is None:
+            return
+        import time as _time
+        import uuid as _uuid
+
+        token = _uuid.uuid4().hex[:16]
+        ack = self._live_suspend_ack_path(token)
+        try:
+            ack.unlink(missing_ok=True)
+            queue.put(("suspend_for_live", {"token": token}), block=False)
+        except Exception as exc:
+            logger.warning("Could not pause main voice pipeline for Decisions Live: %s", exc)
+            return
+        self._live_main_voice_suspended = True
+        deadline = _time.monotonic() + min(0.35, float(getattr(self, "_LIVE_SUSPEND_ACK_TIMEOUT_S", 0.35)))
+        app_inst = QtWidgets.QApplication.instance()
+        while _time.monotonic() < deadline:
+            if ack.exists():
+                break
+            if app_inst is not None:
+                app_inst.processEvents(QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 15)
+            _time.sleep(0.015)
+        else:
+            logger.debug("Main voice pipeline suspend ack still pending after non-blocking wait; continuing")
+        try:
+            ack.unlink(missing_ok=True)
         except Exception:
-            logger.warning("Could not show Decisions Live notification: %s", text)
+            pass
+
+    def _resume_main_voice_after_live(self) -> None:
+        """Restore the main voice pipeline to the state it had before Decisions Live."""
+        if not getattr(self, "_live_main_voice_suspended", False):
+            return
+        self._live_main_voice_suspended = False
+        queue = self._live_agent_command_queue()
+        if queue is None:
+            return
+        payload: dict[str, Any] = {}
+        synced_cid = getattr(self, "_live_synced_chat_id", None)
+        if synced_cid:
+            payload["chat_id"] = int(synced_cid)
+        try:
+            queue.put(("resume_after_live", payload), block=False)
+        except Exception as exc:
+            logger.warning("Could not restore main voice pipeline after Decisions Live: %s", exc)
+
+    def _on_live_chat_turn_synced(self, payload: Any) -> None:
+        """Relay a persisted Basejump Live turn to the Web UI and Hayley's agent subprocess."""
+        if not isinstance(payload, dict):
+            return
+        raw_cid = payload.get("chat_id")
+        if not raw_cid:
+            return
+        try:
+            chat_id = int(raw_cid)
+        except (TypeError, ValueError):
+            return
+        self._live_synced_chat_id = chat_id
+        row_id = payload.get("chat_row_id")
+        user_text = str(payload.get("user_text") or "")
+        assistant_text = str(payload.get("assistant_text") or "")
+
+        try:
+            app = QtWidgets.QApplication.instance()
+            for holder in (self, app):
+                cm = getattr(holder, "chat_manager", None) if holder is not None else None
+                if cm is not None and callable(getattr(cm, "clear_chat_history", None)):
+                    cm.clear_chat_history(chat_id)
+        except Exception:
+            pass
+
+        try:
+            if user_text:
+                signal_manager.chat_message_added.emit(chat_id, "user", user_text, row_id)
+            if assistant_text:
+                signal_manager.chat_message_added.emit(chat_id, "assistant", assistant_text, row_id)
+            signal_manager.chat_updated.emit(chat_id)
+        except Exception:
+            logger.debug("Could not emit web chat signals for Basejump Live turn", exc_info=True)
+
+        queue = self._live_agent_command_queue()
+        if queue is not None:
+            try:
+                queue.put(("refresh_compacted_chat", {"chat_id": chat_id}), block=False)
+            except Exception:
+                logger.debug("Could not queue refresh_compacted_chat after Basejump Live turn", exc_info=True)
 
     def _ensure_live_desktop_bridge(self):
         from distr.gui.oracle.live_runtime import LiveDesktopRuntimeBridge
 
         bridge = getattr(self, "_live_desktop_runtime", None)
         if bridge is None:
-            # Menu toggle speaks replies out loud (through Decisions' configured output device)
-            # and shows the reply text in the caption pill. The bridge default stays silent.
+            # Menu toggle speaks replies out loud only when Settings > LLMs > Computer Use / Live
+            # "Enable TTS response" is on (off by default). Replies always show in the caption pill.
+            def _agent_tts_speak(spoken_text: str) -> None:
+                q = self._live_agent_command_queue()
+                if q is not None:
+                    q.put(("speak_text_directly", {"text": spoken_text, "speech_source": "user_requested"}), block=False)
+
+            def _agent_tts_interrupt() -> None:
+                q = self._live_agent_command_queue()
+                if q is not None:
+                    q.put(("interrupt_tts", {}), block=False)
+
             bridge = LiveDesktopRuntimeBridge(
                 parent=self if isinstance(self, QtCore.QObject) else None,
-                speak_replies=True,
+                speak_replies=self._live_tts_enabled(),
+                tts_route_agent=self._live_tts_route_agent(),
+                agent_tts_speaker=_agent_tts_speak,
+                agent_tts_interrupter=_agent_tts_interrupt,
+                require_foreground_approval=False,
+                background_only_pointer=True,
             )
+            if hasattr(bridge, "chat_turn_synced"):
+                bridge.chat_turn_synced.connect(self._on_live_chat_turn_synced)
             bridge.event_received.connect(self._on_live_desktop_event)
             bridge.confirmation_requested.connect(self._on_live_desktop_confirmation)
             bridge.confirmation_cleared.connect(self._close_live_desktop_confirmation)
@@ -1006,8 +1249,8 @@ class MenuTrayMixin:
         key = saved_provider.split("-")[0].split("_")[0]
         name = names.get(key)
         if name:
-            return f"Decisions Live could not start. Add your {name} API key in Settings > Providers."
-        return "Decisions Live could not start. Add a Gemini, OpenAI, or OpenRouter API key in Settings > Providers."
+            return f"Basejump Live could not start. Add your {name} API key in Settings > Providers."
+        return "Basejump Live could not start. Add a Gemini, OpenAI, or OpenRouter API key in Settings > Providers."
 
     def toggle_live_desktop(self, checked: bool = False) -> None:
         """Menu toggle: checked starts Decisions Live, unchecked stops it. Never opens a window."""
@@ -1018,13 +1261,29 @@ class MenuTrayMixin:
 
     def start_live_desktop(self) -> bool:
         bridge = self._ensure_live_desktop_bridge()
+        # Re-read on every start so a settings change applies without restarting Decisions.
+        # Basejump Live always wakes on live speech (plus optional PTT) with turn-scoped
+        # sockets ($0 idle burn) and shows silent prompt/caption replies when TTS is off.
+        try:
+            bridge._speak_replies = self._live_tts_enabled()
+            bridge._tts_route_agent = self._live_tts_route_agent()
+            bridge._ptt_gated = False
+            bridge._open_on_speech = True
+            if getattr(bridge, "_sync_with_active_chat", False):
+                from distr.core.agent.services.live.chat_context_bridge import resolve_active_agent_chat_id
+
+                active_cid = resolve_active_agent_chat_id()
+                bridge._chat_id = active_cid
+                self._live_synced_chat_id = active_cid
+        except Exception:
+            pass
         try:
             sel = self._build_live_desktop_selection()
         except Exception as exc:
             logger.warning("Could not build Decisions Live selection: %s", exc, exc_info=True)
             self._live_desktop_active = False
             self._set_live_desktop_checked(False)
-            self._notify_live_desktop(f"Decisions Live could not start: {exc}")
+            self._notify_live_desktop(f"Basejump Live could not start: {exc}")
             return False
         if not sel.provider or not sel.model:
             self._live_desktop_active = False
@@ -1034,15 +1293,17 @@ class MenuTrayMixin:
         if not sel.model_implemented:
             self._live_desktop_active = False
             self._set_live_desktop_checked(False)
-            self._notify_live_desktop(f"Decisions Live could not start: {sel.model_label} is not available yet.")
+            self._notify_live_desktop(f"Basejump Live could not start: {sel.model_label} is not available yet.")
             return False
         if not sel.has_any_source():
             self._live_desktop_active = False
             self._set_live_desktop_checked(False)
-            self._notify_live_desktop("Decisions Live could not start: no display or microphone is available.")
+            self._notify_live_desktop("Basejump Live could not start: no display or microphone is available.")
             return False
         self._live_desktop_active = True
+        self._live_desktop_started_mono = time.monotonic()
         self._live_desktop_selection = sel
+        self._suspend_main_voice_for_live()
         try:
             bridge.start(sel)
         except Exception as exc:
@@ -1053,14 +1314,167 @@ class MenuTrayMixin:
                 bridge.stop("start_failed")
             except Exception:
                 pass
-            self._notify_live_desktop(f"Decisions Live could not start: {exc}")
+            self._resume_main_voice_after_live()
+            self._notify_live_desktop(f"Basejump Live could not start: {exc}")
             return False
         self._set_live_desktop_checked(True)
+        show_status = getattr(bridge, "show_status_caption", None)
+        if callable(show_status):
+            try:
+                mode_tag = "voice + captions" if getattr(bridge, "_speak_replies", False) else "prompt captions"
+                show_status(f"Basejump Live on ({mode_tag}) - speak anytime (Esc Esc to stop)")
+            except Exception:
+                pass
         return True
+
+    def pause_live_desktop_for_hotkey(self, reason: str = "hotkey") -> bool:
+        """Quick-pause Basejump Live so the user can dictate or speak to the main agent via PTT."""
+        if not bool(getattr(self, "_live_desktop_active", False)):
+            return False
+        timer = getattr(self, "_live_hotkey_resume_timer", None)
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                pass
+        bridge = getattr(self, "_live_desktop_runtime", None)
+        if bridge is not None and hasattr(bridge, "pause_for_hotkey"):
+            try:
+                bridge.pause_for_hotkey(reason)
+            except Exception as exc:
+                logger.debug("Basejump Live pause_for_hotkey failed: %s", exc)
+        if not bool(getattr(self, "_live_desktop_paused_for_hotkey", False)):
+            self._live_desktop_paused_for_hotkey = True
+            self._resume_main_voice_after_live()
+        return True
+
+    def resume_live_desktop_after_hotkey(self, delay_ms: int = 2200) -> None:
+        """Schedule Basejump Live resume after dictation / agent PTT finishes draining."""
+        if not bool(getattr(self, "_live_desktop_active", False)) or not bool(
+            getattr(self, "_live_desktop_paused_for_hotkey", False)
+        ):
+            return
+
+        def _do_resume() -> None:
+            if not bool(getattr(self, "_live_desktop_active", False)):
+                self._live_desktop_paused_for_hotkey = False
+                return
+            if not bool(getattr(self, "_live_desktop_paused_for_hotkey", False)):
+                return
+            self._live_desktop_paused_for_hotkey = False
+            self._suspend_main_voice_for_live()
+            bridge = getattr(self, "_live_desktop_runtime", None)
+            if bridge is not None and hasattr(bridge, "resume_after_hotkey"):
+                try:
+                    bridge.resume_after_hotkey()
+                except Exception as exc:
+                    logger.debug("Basejump Live resume_after_hotkey failed: %s", exc)
+
+        timer = getattr(self, "_live_hotkey_resume_timer", None)
+        if timer is None:
+            timer = QtCore.QTimer(self if isinstance(self, QtCore.QObject) else None)
+            timer.setSingleShot(True)
+            self._live_hotkey_resume_timer = timer
+        try:
+            timer.timeout.disconnect()
+        except (TypeError, RuntimeError):
+            pass
+        timer.timeout.connect(_do_resume)
+        timer.start(max(250, int(delay_ms)))
+
+    @staticmethod
+    def _format_spoken_usd(amount: float) -> str:
+        val = max(0.0, float(amount or 0.0))
+        if val <= 0.00001:
+            return "zero cents"
+        if val < 0.01:
+            return "under a cent"
+        if val < 1.0:
+            cents = max(1, int(round(val * 100.0)))
+            return f"{cents} cent" if cents == 1 else f"{cents} cents"
+        return f"${val:.2f}"
+
+    @staticmethod
+    def _format_spoken_duration(seconds: float) -> str:
+        total_s = max(1, int(round(float(seconds or 0.0))))
+        mins, secs = divmod(total_s, 60)
+        if mins == 0:
+            return f"{secs} second" if secs == 1 else f"{secs} seconds"
+        m_part = f"{mins} minute" if mins == 1 else f"{mins} minutes"
+        if secs == 0:
+            return m_part
+        s_part = f"{secs} second" if secs == 1 else f"{secs} seconds"
+        return f"{m_part} {s_part}"
+
+    def _build_live_stop_summary_speech(self, bridge: Any, elapsed_s: float) -> str:
+        """Build a concise, natural spoken cost & duration breakdown for the Oracle TTS."""
+        cs = {}
+        try:
+            cs = dict(getattr(bridge, "cost_summary", None) or {})
+        except Exception:
+            cs = {}
+        if not cs:
+            try:
+                from distr.core.cost_ledger.pricing import estimate_live_socket_cost_usd
+
+                sm = dict(getattr(bridge, "socket_metrics", None) or {})
+                open_s = float(sm.get("socket_open_seconds") or 0.0)
+                sock_c = estimate_live_socket_cost_usd(open_s, with_video=True)
+                cs = {
+                    "socket_open_seconds": open_s,
+                    "socket_cost_usd": sock_c,
+                    "token_cost_usd": 0.0,
+                    "total_cost_usd": sock_c,
+                    "tool_round_trips": int(getattr(bridge, "_run_tool_round_trips", 0) or 0),
+                }
+            except Exception:
+                cs = {}
+
+        dur_s = max(float(elapsed_s or 0.0), float(cs.get("socket_open_seconds") or 0.0))
+        dur_str = self._format_spoken_duration(dur_s)
+        total_usd = float(cs.get("total_cost_usd") or 0.0)
+        sock_usd = float(cs.get("socket_cost_usd") or 0.0)
+        tok_usd = float(cs.get("token_cost_usd") or 0.0)
+        steps = int(cs.get("tool_round_trips") or 0)
+
+        step_clause = f" across {steps} {'action' if steps == 1 else 'actions'}" if steps > 0 else ""
+        total_str = self._format_spoken_usd(total_usd)
+        if total_usd <= 0.00001:
+            return f"Basejump Live stopped. Your session ran for {dur_str}{step_clause} and cost zero cents."
+        return (
+            f"Basejump Live stopped. Your session ran for {dur_str}{step_clause} and cost {total_str}: "
+            f"{self._format_spoken_usd(sock_usd)} for the live socket and {self._format_spoken_usd(tok_usd)} for tokens."
+        )
+
+    def _speak_live_stop_summary(self, text: str) -> bool:
+        clean = " ".join(str(text or "").split())
+        if not clean:
+            return False
+        queue = self._live_agent_command_queue()
+        if queue is None:
+            return False
+        try:
+            queue.put(
+                ("speak_text_directly", {"text": clean, "speech_source": "user_requested"}),
+                block=False,
+            )
+            return True
+        except Exception:
+            return False
 
     def stop_live_desktop(self, reason: str = "user_stopped") -> None:
         was_active = bool(getattr(self, "_live_desktop_active", False))
+        started_mono = float(getattr(self, "_live_desktop_started_mono", 0.0) or 0.0)
+        elapsed_s = max(0.0, time.monotonic() - started_mono) if started_mono > 0.0 else 0.0
         self._live_desktop_active = False
+        self._live_desktop_started_mono = 0.0
+        self._live_desktop_paused_for_hotkey = False
+        timer = getattr(self, "_live_hotkey_resume_timer", None)
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                pass
         self._close_live_desktop_confirmation()
         bridge = getattr(self, "_live_desktop_runtime", None)
         if bridge is not None and was_active:
@@ -1068,7 +1482,12 @@ class MenuTrayMixin:
                 bridge.stop(reason)
             except Exception as exc:
                 logger.warning("Decisions Live stop failed: %s", exc)
+        if was_active or getattr(self, "_live_main_voice_suspended", False):
+            self._resume_main_voice_after_live()
         self._set_live_desktop_checked(False)
+        if was_active and bridge is not None and reason == "user_stopped":
+            summary_text = self._build_live_stop_summary_speech(bridge, elapsed_s)
+            self._speak_live_stop_summary(summary_text)
 
     def _on_live_desktop_event(self, event: Any) -> None:
         """Untick the menu item when Live stops by itself (Esc Esc, error, disconnect)."""
@@ -1078,17 +1497,21 @@ class MenuTrayMixin:
         data = getattr(event, "data", {}) or {}
         message = ""
         if kind == "emergency_stop":
-            message = "Decisions Live stopped: Esc pressed twice."
+            message = "Basejump Live stopped: Esc pressed twice."
         elif kind == "stop_command":
             message = ""
         elif kind == "display_lost":
-            message = "Decisions Live stopped: " + str(
+            message = "Basejump Live stopped: " + str(
                 data.get("message") or "a shared display disconnected."
             )
+        elif kind == "budget_exceeded":
+            message = "Basejump Live " + str(
+                data.get("reason") or "stopped automatically: per-run budget limit reached."
+            )
         elif kind == "error":
-            message = "Decisions Live stopped: " + str(data.get("message") or "Live session error.")
+            message = "Basejump Live stopped: " + str(data.get("message") or "Live session error.")
         elif kind in ("closed", "disconnected", "reconnect", "reconnecting", "session_ended"):
-            message = "Decisions Live stopped: the connection closed."
+            message = "Basejump Live stopped: the connection closed."
         else:
             return
         self.stop_live_desktop(kind)
@@ -1102,10 +1525,12 @@ class MenuTrayMixin:
         self._close_live_desktop_confirmation()
         parent = self if isinstance(self, QtWidgets.QWidget) else None
         box = QtWidgets.QMessageBox(parent)
-        box.setWindowTitle("Decisions Live")
+        box.setWindowTitle("Basejump Live")
         box.setIcon(QtWidgets.QMessageBox.Icon.Question)
+        box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        box.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         box.setText(format_confirmation_prompt(tool_name, args, reason))
-        allow = box.addButton("Allow", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        allow = box.addButton("Allow once", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         deny = box.addButton("Deny", QtWidgets.QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(deny)
         box.setEscapeButton(deny)
@@ -1140,6 +1565,7 @@ class MenuTrayMixin:
         """Stop Decisions Live and drop its runtime bridge (called when the oracle closes)."""
         self._live_desktop_active = False
         self._close_live_desktop_confirmation()
+        self._close_live_desktop_notice()
         bridge = getattr(self, "_live_desktop_runtime", None)
         if bridge is not None:
             try:
@@ -1147,6 +1573,7 @@ class MenuTrayMixin:
             except Exception:
                 pass
             self._live_desktop_runtime = None
+        self._resume_main_voice_after_live()
         self._set_live_desktop_checked(False)
 
     def toggle_listening(self):

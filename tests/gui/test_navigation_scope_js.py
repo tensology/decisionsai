@@ -211,14 +211,14 @@ assert.deepEqual(
     projectClickTarget({ ...base, workspaceMode: 'chat', hasCurrentChat: true, cliOn: false, lastThreadId: 77 }),
     { action: 'thread', chatId: 77 },
 );
-// Already on terminals: stay there even when CLI mode is on.
+// Clicking a project from terminals or terminals_home leaves terminals and opens the project's last section.
 assert.deepEqual(
     projectClickTarget({ ...base, workspaceMode: 'terminals', cliOn: true }),
-    { action: 'terminals' },
+    { action: 'thread', chatId: 42 },
 );
 assert.deepEqual(
     projectClickTarget({ ...base, workspaceMode: 'terminals_home', cliOn: true }),
-    { action: 'terminals' },
+    { action: 'thread', chatId: 42 },
 );
 // Reports is not a thread, so CLI mode must not steal the click.
 assert.deepEqual(

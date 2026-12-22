@@ -33,6 +33,10 @@ PRIVACY_PANES = {
         "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
         "?Privacy_ScreenCapture"
     ),
+    "input_monitoring": (
+        "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
+        "?Privacy_ListenEvent"
+    ),
     "microphone": (
         "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
         "?Privacy_Microphone"
@@ -347,11 +351,69 @@ def _probe_python_automation(*, prompt: bool = False) -> tuple[bool, str]:
         return False, str(exc)
 
 
+def _detect_tcc_host_identity() -> dict[str, str]:
+    """Identify the app bundle or host terminal/executable macOS TCC attributes this process to."""
+    exe = os.path.realpath(sys.executable or "")
+    bundle_path = ""
+    parts = exe.split(os.sep)
+    for idx, seg in enumerate(parts):
+        if seg.endswith(".app"):
+            bundle_path = os.sep.join(parts[: idx + 1])
+            break
+    bundle_id = str(os.environ.get("__CFBundleIdentifier") or "").strip()
+    term_prog = str(os.environ.get("TERM_PROGRAM") or "").strip()
+    if bundle_path:
+        app_name = os.path.basename(bundle_path)
+        toggle_label = f"{app_name} ({bundle_path})"
+    elif term_prog:
+        app_name = term_prog
+        toggle_label = f"{term_prog} (host app) or {exe}"
+    elif bundle_id:
+        app_name = bundle_id.rsplit(".", 1)[-1]
+        toggle_label = f"{bundle_id} ({exe})"
+    else:
+        app_name = "Decisions / Python"
+        toggle_label = exe or "Decisions"
+    return {
+        "app_name": app_name,
+        "bundle_path": bundle_path,
+        "bundle_identifier": bundle_id,
+        "executable_path": exe,
+        "toggle_label": toggle_label,
+    }
+
+
+def _probe_python_input_monitoring(*, prompt: bool = False) -> tuple[bool, str]:
+    """Probe macOS Input Monitoring (ListenEvent) required for physical double-Escape event taps."""
+    try:
+        import Quartz
+
+        if prompt and hasattr(Quartz, "CGRequestListenEventAccess"):
+            ok = bool(Quartz.CGRequestListenEventAccess())
+        elif hasattr(Quartz, "CGPreflightListenEventAccess"):
+            ok = bool(Quartz.CGPreflightListenEventAccess())
+        else:
+            ok = False
+
+        a11y_ok, _ = _probe_python_accessibility(prompt=False)
+        if ok and a11y_ok:
+            return True, "Active event tap ready (double-Escape hard stop and key suppression)."
+        if ok:
+            return True, "Listen-only event tap ready (enable Accessibility to suppress Escape delivery)."
+        if a11y_ok:
+            return True, "Active event tap permitted via Accessibility."
+        return False, "Not granted: enable Input Monitoring for physical double-Escape hard stop."
+    except Exception as exc:
+        return False, f"Could not check Input Monitoring: {exc}"
+
+
 def request_python_permission(kind: str) -> tuple[bool, str]:
     if kind == "accessibility":
         return _probe_python_accessibility(prompt=True)
     if kind == "screen_recording":
         return _probe_python_screen_recording(prompt=True)
+    if kind == "input_monitoring":
+        return _probe_python_input_monitoring(prompt=True)
     if kind == "microphone":
         return _probe_python_microphone(prompt=True)
     if kind == "automation":
@@ -359,9 +421,13 @@ def request_python_permission(kind: str) -> tuple[bool, str]:
     if kind == "desktop":
         a11y_ok, a11y_detail = _probe_python_accessibility(prompt=True)
         scr_ok, scr_detail = _probe_python_screen_recording(prompt=True)
+        inp_ok, inp_detail = _probe_python_input_monitoring(prompt=True)
         auto_ok, auto_detail = _probe_python_automation(prompt=True)
-        ok = a11y_ok and scr_ok and auto_ok
-        return ok, f"accessibility={a11y_detail}; screen={scr_detail}; automation={auto_detail}"
+        ok = a11y_ok and scr_ok and inp_ok and auto_ok
+        return (
+            ok,
+            f"accessibility={a11y_detail}; screen={scr_detail}; input_monitoring={inp_detail}; automation={auto_detail}",
+        )
     return False, f"Unknown permission kind: {kind}"
 
 
@@ -400,8 +466,10 @@ def collect_permission_report(*, start_sidecar: bool = True) -> dict[str, Any]:
 
     py_a11y_ok, py_a11y_detail = _probe_python_accessibility()
     py_scr_ok, py_scr_detail = _probe_python_screen_recording()
+    py_inp_ok, py_inp_detail = _probe_python_input_monitoring()
     py_mic_ok, py_mic_detail = _probe_python_microphone()
     py_auto_ok, py_auto_detail = _probe_python_automation()
+    tcc_host = _detect_tcc_host_identity()
 
     sidecar_scr = (sidecar_perms.get("screen_recording") or {}).get("ok")
     sidecar_auto = (sidecar_perms.get("automation") or {}).get("ok")
@@ -456,9 +524,19 @@ def collect_permission_report(*, start_sidecar: bool = True) -> dict[str, Any]:
             ok=py_scr_ok,
             detail=py_scr_detail,
             settings_pane="screen_recording",
-            enable_in_settings="Decisions — Screen Recording",
+            enable_in_settings="Decisions - Screen Recording",
             can_prompt=True,
             prompt_target="screen_recording",
+        ),
+        PermissionItem(
+            id="python_input_monitoring",
+            title="Input Monitoring (Double-Escape Hard Stop)",
+            ok=py_inp_ok,
+            detail=py_inp_detail,
+            settings_pane="input_monitoring",
+            enable_in_settings="Decisions - Input Monitoring",
+            can_prompt=True,
+            prompt_target="input_monitoring",
         ),
         PermissionItem(
             id="python_automation",
@@ -497,9 +575,11 @@ def collect_permission_report(*, start_sidecar: bool = True) -> dict[str, Any]:
         "python_executable": python_path,
         "sidecar_executable": sidecar_path,
         "cliclick_path": cliclick_path or None,
+        "tcc_host": tcc_host,
         "items": item_dicts,
     }
     report["display_items"] = user_facing_permission_items(report)
+    report["direct_items"] = direct_permission_items(report)
     setup_needed = permissions_setup_needed(report)
     report["all_ok"] = not setup_needed
     report["setup_needed"] = setup_needed
@@ -614,6 +694,107 @@ def actionable_permission_failures(report: dict[str, Any]) -> list[dict[str, Any
             continue
         failures.append(item)
     return failures
+
+
+def direct_permission_items(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Direct per-capability rows for Settings -> Advanced -> Desktop Permissions.
+
+    Probes Decisions' own process directly (never masked by cliclick) so Basejump
+    screen capture, AX targeting, background input, and double-Escape event taps
+    each expose their true TCC state and exact System Settings deep-link.
+    """
+    items = {str(i.get("id")): i for i in (report.get("items") or [])}
+    host = report.get("tcc_host") if isinstance(report.get("tcc_host"), dict) else {}
+    toggle_target = str(host.get("toggle_label") or report.get("python_executable") or "Decisions")
+
+    scr = items.get("python_screen_recording") or {}
+    scr_ok = bool(scr.get("ok"))
+
+    a11y = items.get("python_accessibility") or {}
+    a11y_ok = bool(a11y.get("ok"))
+
+    inp = items.get("python_input_monitoring") or {}
+    inp_ok = bool(inp.get("ok"))
+
+    auto = items.get("python_automation") or {}
+    auto_ok = bool(auto.get("ok"))
+
+    mic = items.get("python_microphone") or {}
+    mic_ok = bool(mic.get("ok"))
+
+    return [
+        {
+            "id": "python_screen_recording",
+            "title": "Screen Recording",
+            "ok": scr_ok,
+            "detail": (
+                "Granted for multi-display Basejump frames and visual verification."
+                if scr_ok
+                else f"Required to capture displays and verify post-action state. Enable {toggle_target}."
+            ),
+            "settings_pane": "screen_recording",
+            "can_prompt": not scr_ok,
+            "prompt_target": "screen_recording",
+        },
+        {
+            "id": "python_accessibility",
+            "title": "Accessibility",
+            "ok": a11y_ok,
+            "detail": (
+                "Granted for AX tree targeting, background input, and Escape key suppression."
+                if a11y_ok
+                else f"Required for AX tree targeting and non-cursor-stealing clicks. Enable {toggle_target}."
+            ),
+            "settings_pane": "accessibility",
+            "can_prompt": not a11y_ok,
+            "prompt_target": "accessibility",
+        },
+        {
+            "id": "python_input_monitoring",
+            "title": "Input Monitoring (Double-Escape Hard Stop)",
+            "ok": inp_ok,
+            "detail": str(
+                inp.get("detail")
+                or (
+                    "Granted for physical double-Escape mid-action abort."
+                    if inp_ok
+                    else f"Required to detect physical double-Escape across apps. Enable {toggle_target}."
+                )
+            ),
+            "settings_pane": "input_monitoring",
+            "can_prompt": not inp_ok,
+            "prompt_target": "input_monitoring",
+        },
+        {
+            "id": "python_automation",
+            "title": "Automation (System Events)",
+            "ok": auto_ok,
+            "detail": (
+                str(auto.get("detail"))
+                if auto_ok and auto.get("detail")
+                else (
+                    "Granted for window activation and System Events."
+                    if auto_ok
+                    else f"Required to focus target apps via System Events. Enable {toggle_target}."
+                )
+            ),
+            "settings_pane": "automation",
+            "can_prompt": not auto_ok,
+            "prompt_target": "automation",
+        },
+        {
+            "id": "python_microphone",
+            "title": "Microphone (Voice Input)",
+            "ok": mic_ok,
+            "detail": str(
+                mic.get("detail")
+                or ("Granted for voice input." if mic_ok else f"Enable {toggle_target} if you use voice input.")
+            ),
+            "settings_pane": "microphone",
+            "can_prompt": not mic_ok,
+            "prompt_target": "microphone",
+        },
+    ]
 
 
 def user_facing_permission_items(report: dict[str, Any]) -> list[dict[str, Any]]:

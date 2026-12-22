@@ -17,6 +17,13 @@ import math
 
 
 def rms_dbfs(pcm: bytes) -> float:
+    if not pcm:
+        return -120.0
+    from distr.core.native_bridge import get_native
+
+    native = get_native()
+    if native is not None:
+        return float(native.rms_dbfs_pcm16(pcm))
     samples = array.array("h")
     samples.frombytes(pcm[: (len(pcm) // 2) * 2])
     if not samples:

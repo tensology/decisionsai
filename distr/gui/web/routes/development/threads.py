@@ -1211,6 +1211,229 @@ def register_routes(router, templates):
             return JSONResponse({"detail": str(exc)}, status_code=500)
 
 
+    @router.post("/workflows/studio/tasks/{chat_id}/execution/changes/revert-hunk")
+    async def workflow_studio_revert_hunk(chat_id: int, payload: dict):
+        try:
+            from distr.core.workflow.development_harness import revert_development_hunk
+
+            file_path = str(payload.get("path") or "").strip()
+            raw_index = payload.get("hunk_index")
+            hunk_index = None if raw_index is None else int(raw_index)
+            return JSONResponse(
+                await asyncio.to_thread(revert_development_hunk, int(chat_id), file_path, hunk_index)
+            )
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)
+        except Exception as exc:
+            logger.error("Studio hunk revert failed: %s", exc, exc_info=True)
+            return JSONResponse({"detail": str(exc)}, status_code=500)
+
+
+    @router.post("/workflows/studio/tasks/{chat_id}/execution/changes/comment")
+    async def workflow_studio_diff_comment(chat_id: int, payload: dict):
+        """Format inline diff review comment(s) for direct agent steering or composer insertion."""
+        comments = payload.get("comments")
+        if not isinstance(comments, list) or not comments:
+            single = str(payload.get("comment") or "").strip()
+            if not single:
+                return JSONResponse({"detail": "A review comment is required."}, status_code=400)
+            comments = [payload]
+        blocks = []
+        for item in comments:
+            if not isinstance(item, dict):
+                continue
+            path = str(item.get("path") or "").strip()
+            comment = str(item.get("comment") or "").strip()
+            if not comment:
+                continue
+            line_ref = ""
+            start_line = item.get("start_line") or item.get("line")
+            end_line = item.get("end_line")
+            if start_line:
+                line_ref = f":{start_line}" + (f"-{end_line}" if end_line and end_line != start_line else "")
+            excerpt = str(item.get("excerpt") or "").rstrip()
+            header = f"- `{path}{line_ref}`" if path else "- Review note"
+            if excerpt:
+                blocks.append(f"{header}\n  > `{excerpt[:240]}`\n  {comment}")
+            else:
+                blocks.append(f"{header}: {comment}")
+        if not blocks:
+            return JSONResponse({"detail": "A review comment is required."}, status_code=400)
+        formatted = "Please address these inline diff review comments:\n\n" + "\n\n".join(blocks)
+        return JSONResponse({"ok": True, "chat_id": int(chat_id), "prompt": formatted, "count": len(blocks)})
+
+
+    @router.get("/projects/{project_id}/files/search")
+    async def development_project_file_search(project_id: int, q: str = "", limit: int = 30):
+        """Fast fuzzy file search inside a project workspace (ripgrep with os.walk fallback)."""
+        import os
+        import subprocess
+        from pathlib import Path
+        from distr.core.db import get_session
+        from distr.core.db.projects import Project
+
+        def _search():
+            with get_session() as db:
+                project = db.get(Project, int(project_id))
+                if project is None:
+                    raise LookupError("Project not found.")
+                folder = str(project.folder_location or "").strip()
+            if not folder:
+                return {"project_id": int(project_id), "root": "", "files": []}
+            root = Path(folder).expanduser().resolve()
+            if not root.is_dir():
+                return {"project_id": int(project_id), "root": str(root), "files": []}
+
+            raw_paths: list[str] = []
+            try:
+                proc = subprocess.run(
+                    ["rg", "--files", "--hidden", "--glob", "!.git/*", "--glob", "!node_modules/*", "--glob", "!__pycache__/*"],
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=False,
+                )
+                if proc.returncode in (0, 1) and proc.stdout:
+                    raw_paths = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+            except Exception:
+                raw_paths = []
+
+            if not raw_paths:
+                skip_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", "target", ".pytest_cache", "dist", "build"}
+                for dirpath, dirnames, filenames in os.walk(root):
+                    dirnames[:] = [d for d in dirnames if d not in skip_dirs and not d.startswith(".git")]
+                    rel_dir = Path(dirpath).relative_to(root)
+                    for fname in filenames:
+                        rel = str(rel_dir / fname) if str(rel_dir) != "." else fname
+                        raw_paths.append(rel.replace("\\", "/"))
+                        if len(raw_paths) >= 15000:
+                            break
+                    if len(raw_paths) >= 15000:
+                        break
+
+            query = str(q or "").strip().lower()
+            cap = max(1, min(100, int(limit or 30)))
+
+            def _score(rel_path: str) -> int:
+                if not query:
+                    return 1
+                low = rel_path.lower()
+                name = low.rsplit("/", 1)[-1]
+                if name == query:
+                    return 1000
+                if name.startswith(query):
+                    return 800 - len(name)
+                if query in name:
+                    return 600 - name.index(query)
+                if query in low:
+                    return 400 - low.index(query)
+                qi = 0
+                streak = 0
+                pts = 0
+                for ch in low:
+                    if qi < len(query) and ch == query[qi]:
+                        qi += 1
+                        streak += 1
+                        pts += 4 + streak * 2
+                    else:
+                        streak = 0
+                return pts if qi == len(query) else 0
+
+            scored = []
+            for p in raw_paths:
+                s = _score(p)
+                if s > 0:
+                    scored.append((s, len(p), p))
+            scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+            items = []
+            for _, _, rel in scored[:cap]:
+                parts = rel.rsplit("/", 1)
+                items.append({
+                    "path": rel,
+                    "name": parts[-1],
+                    "dir": parts[0] if len(parts) > 1 else "",
+                })
+            return {"project_id": int(project_id), "root": str(root), "files": items}
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_search))
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except Exception as exc:
+            logger.error("Project file search failed: %s", exc, exc_info=True)
+            return JSONResponse({"detail": str(exc)}, status_code=500)
+
+
+    @router.get("/projects/{project_id}/files/read")
+    async def development_project_file_read(project_id: int, path: str = "", line: int = 1, max_lines: int = 400):
+        """Read a bounded text slice of a project file for the File Peek drawer."""
+        from pathlib import Path
+        from distr.core.db import get_session
+        from distr.core.db.projects import Project
+        from distr.core.workflow.development_harness.git_changes import _language_for_path
+
+        def _read():
+            with get_session() as db:
+                project = db.get(Project, int(project_id))
+                if project is None:
+                    raise LookupError("Project not found.")
+                folder = str(project.folder_location or "").strip()
+            if not folder:
+                raise LookupError("Project folder is not configured.")
+            root = Path(folder).expanduser().resolve()
+            rel = str(path or "").strip().lstrip("./")
+            if not rel:
+                raise ValueError("A file path is required.")
+            target = (root / rel).resolve()
+            try:
+                target.relative_to(root)
+            except ValueError as exc:
+                raise ValueError("Requested file is outside the project workspace.") from exc
+            if not target.is_file():
+                raise LookupError(f"File not found: {rel}")
+            raw_bytes = target.read_bytes()
+            if b"\x00" in raw_bytes[:4096]:
+                return {
+                    "path": rel,
+                    "language": "",
+                    "binary": True,
+                    "total_lines": 0,
+                    "start_line": 1,
+                    "focus_line": max(1, int(line or 1)),
+                    "lines": [],
+                    "truncated": False,
+                }
+            all_lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
+            total = len(all_lines)
+            cap = max(20, min(1000, int(max_lines or 400)))
+            focus = max(1, min(max(1, total), int(line or 1)))
+            start = max(1, focus - cap // 3) if total > cap else 1
+            end = min(total, start + cap - 1)
+            return {
+                "path": rel,
+                "language": _language_for_path(rel),
+                "binary": False,
+                "total_lines": total,
+                "start_line": start,
+                "focus_line": focus,
+                "lines": all_lines[start - 1 : end],
+                "truncated": end < total or start > 1,
+            }
+
+        try:
+            return JSONResponse(await asyncio.to_thread(_read))
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
+        except Exception as exc:
+            logger.error("Project file read failed: %s", exc, exc_info=True)
+            return JSONResponse({"detail": str(exc)}, status_code=500)
+
+
     @router.post("/workflows/studio/tasks/{chat_id}/clear-context")
     async def workflow_studio_clear_context(chat_id: int):
         try:
@@ -1515,3 +1738,148 @@ def register_routes(router, templates):
         except Exception as e:
             logger.error("Put thread steps failed: %s", e, exc_info=True)
             return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/workflows/studio/search")
+    def workflow_studio_deep_search(
+        q: str = Query(..., min_length=2, max_length=120),
+        limit: int = Query(12, ge=1, le=30),
+    ):
+        """Fast threadpool-executed deep search across threads, messages, tickets, and automations."""
+        from sqlalchemy import text as sa_text
+        from distr.core.db import get_session
+
+        needle = f"%{q.strip()}%"
+        q_lower = q.strip().lower()
+        results = []
+        seen_threads = set()
+
+        def _snippet(raw_text: str) -> str:
+            clean = " ".join(str(raw_text or "").split())
+            if not clean:
+                return ""
+            idx = clean.lower().find(q_lower)
+            if idx < 0:
+                return clean[:90]
+            start = max(0, idx - 24)
+            end = min(len(clean), idx + len(q_lower) + 56)
+            prefix = "..." if start > 0 else ""
+            suffix = "..." if end < len(clean) else ""
+            return f"{prefix}{clean[start:end]}{suffix}"
+
+        with get_session() as session:
+            # 1. Search threads & message bodies (resolve child messages to root chat)
+            rows = session.execute(
+                sa_text("""
+                    SELECT
+                        COALESCE(c.parent_id, c.id) AS root_id,
+                        COALESCE(p.title, c.title, '') AS title,
+                        c.input,
+                        c.response
+                    FROM chats c
+                    LEFT JOIN chats p ON p.id = c.parent_id
+                    WHERE (c.title LIKE :needle OR c.input LIKE :needle OR c.response LIKE :needle)
+                      AND COALESCE(p.is_hidden, c.is_hidden, 0) = 0
+                    ORDER BY c.id DESC
+                    LIMIT :lim
+                """),
+                {"needle": needle, "lim": limit * 2},
+            ).fetchall()
+            for root_id, title, inp, resp in rows:
+                if not root_id or root_id in seen_threads:
+                    continue
+                seen_threads.add(root_id)
+                match_text = inp if q_lower in str(inp or "").lower() else (resp if q_lower in str(resp or "").lower() else "")
+                results.append({
+                    "kind": "thread",
+                    "id": int(root_id),
+                    "title": (title or f"Thread #{root_id}").strip(),
+                    "snippet": _snippet(match_text),
+                })
+                if len(results) >= limit // 2 + 2:
+                    break
+
+            # 2. Search kanban tickets
+            ticket_rows = session.execute(
+                sa_text("""
+                    SELECT id, title, description, external_id
+                    FROM kanban_tickets
+                    WHERE title LIKE :needle OR description LIKE :needle OR external_id LIKE :needle
+                    ORDER BY id DESC
+                    LIMIT :lim
+                """),
+                {"needle": needle, "lim": max(4, limit // 3)},
+            ).fetchall()
+            for tid, ttitle, tdesc, ext_id in ticket_rows:
+                results.append({
+                    "kind": "ticket",
+                    "id": int(tid),
+                    "title": f"{ext_id + ' · ' if ext_id else ''}{(ttitle or f'Ticket #{tid}').strip()}",
+                    "snippet": _snippet(tdesc or ""),
+                })
+
+            # 3. Search automations (name, description, instruction)
+            auto_rows = session.execute(
+                sa_text("""
+                    SELECT id, name, status, instruction
+                    FROM automations
+                    WHERE name LIKE :needle OR description LIKE :needle OR instruction LIKE :needle
+                    ORDER BY id DESC
+                    LIMIT :lim
+                """),
+                {"needle": needle, "lim": max(4, limit // 3)},
+            ).fetchall()
+            for aid, aname, astatus, ainst in auto_rows:
+                results.append({
+                    "kind": "automation",
+                    "id": int(aid),
+                    "title": (aname or f"Automation #{aid}").strip(),
+                    "snippet": _snippet(ainst or astatus or ""),
+                })
+
+        return JSONResponse({"results": results[:limit]})
+
+    @router.get("/workflows/studio/calendar/time-blocks")
+    def workflow_studio_calendar_time_blocks(
+        start: str = Query(..., description="YYYY-MM-DD inclusive"),
+        end: str = Query(..., description="YYYY-MM-DD inclusive"),
+    ):
+        """Fast single-query time-log blocks for the unified Calendar time-logs layer."""
+        from sqlalchemy import text as sa_text
+        from distr.core.db import get_session
+
+        start_bound = f"{start.strip()[:10]} 00:00:00"
+        end_bound = f"{end.strip()[:10]} 23:59:59"
+        with get_session() as session:
+            rows = session.execute(
+                sa_text("""
+                    SELECT
+                        t.id,
+                        t.chat_id,
+                        t.started_at,
+                        t.ended_at,
+                        t.seconds,
+                        t.source,
+                        COALESCE(c.title, '') AS chat_title,
+                        COALESCE(p.name, '') AS project_name
+                    FROM development_time_entries t
+                    LEFT JOIN chats c ON c.id = t.chat_id
+                    LEFT JOIN projects p ON p.id = c.project_id
+                    WHERE t.started_at >= :start_bound AND t.started_at <= :end_bound
+                    ORDER BY t.started_at ASC
+                    LIMIT 400
+                """),
+                {"start_bound": start_bound, "end_bound": end_bound},
+            ).fetchall()
+        blocks = []
+        for row in rows:
+            blocks.append({
+                "id": int(row[0]),
+                "chat_id": int(row[1]) if row[1] is not None else None,
+                "started_at": str(row[2] or ""),
+                "ended_at": str(row[3] or ""),
+                "seconds": int(row[4] or 0),
+                "source": str(row[5] or "manual"),
+                "title": (row[6] or (f"Thread #{row[1]}" if row[1] else "Time entry")).strip(),
+                "project_name": str(row[7] or "").strip(),
+            })
+        return JSONResponse({"blocks": blocks})

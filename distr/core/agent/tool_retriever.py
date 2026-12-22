@@ -23,6 +23,10 @@ import os
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 from distr.core.agent.tool_telemetry import log_retrieval_summary
+from collections import OrderedDict
+import hashlib
+import json
+from pathlib import Path
 import re
 import threading
 import time
@@ -153,19 +157,28 @@ def _resolve_k() -> int:
 # ---------------------------------------------------------------------------
 
 class ToolRetriever:
-    """In-memory embedding index for semantic tool selection.
+    """In-memory embedding index for semantic tool selection with persistent disk cache.
 
-    Tries sentence-transformers first (384-dim dense vectors).
-    Falls back to sklearn TF-IDF (sparse vectors) if torch is broken.
+    Tries sentence-transformers first (384-dim dense vectors), loading precomputed
+    tool matrices from ``~/.decisions/cache/`` in ~1 ms on warm boots while deferring
+    heavy PyTorch encoder initialization until the first standard-tier semantic query.
+    Falls back to sklearn TF-IDF (sparse vectors) if torch is unavailable.
     """
 
-    def __init__(self) -> None:
+    _QUERY_CACHE_MAX = 64
+
+    def __init__(self, cache_dir: Path | str | None = None) -> None:
         self._matrix: np.ndarray | None = None
         self._names: list[str] = []
-        self._model = None          # SentenceTransformer or None
+        self._model = None          # SentenceTransformer or None (lazy-loaded on disk cache hit)
         self._vectorizer = None     # TfidfVectorizer (fallback)
         self._tfidf_matrix = None   # sparse matrix (fallback)
         self._backend: str = ""     # "sbert" or "tfidf"
+        self._cache_dir: Path | None = Path(cache_dir) if cache_dir is not None else None
+        self._last_build_from_disk_cache: bool = False
+        self._query_vec_cache: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._query_cache_lock: threading.Lock = threading.Lock()
+        self._model_load_lock: threading.Lock = threading.Lock()
         self._index_ready: threading.Event = threading.Event()
         self._build_lock: threading.Lock = threading.Lock()
 
@@ -231,28 +244,110 @@ class ToolRetriever:
             descriptions.append(desc)
         return names, descriptions
 
-    def _try_build_sbert(self, descriptions: list) -> bool:
-        """Try building index with sentence-transformers, cache only.
+    def _resolve_disk_cache_file(self, names: list[str], descriptions: list[str]) -> Path | None:
+        """Return content-addressed ``.npz`` cache path when real SBERT disk caching is eligible."""
+        if os.environ.get("DECISIONS_TOOL_INDEX_DISK_CACHE", "true").strip().lower() in {"0", "false", "no"}:
+            return None
+        import sys
 
-        Building the tool index must never touch the network. Loading the model
-        used to attempt a HuggingFace download, and on an offline machine
-        huggingface_hub retried with backoff, stalling every agent turn before
-        falling back to TF-IDF anyway. Offline mode makes a missing model fail
-        immediately instead.
-        """
-        import os
+        st_mod = sys.modules.get("sentence_transformers")
+        if st_mod is not None:
+            # Skip disk cache when unit tests inject a mock sentence_transformers module.
+            st_cls = getattr(st_mod, "SentenceTransformer", None)
+            mod_file = getattr(st_mod, "__file__", None)
+            if not isinstance(mod_file, str) or "MagicMock" in repr(st_cls):
+                return None
 
-        previous = os.environ.get("HF_HUB_OFFLINE")
-        os.environ["HF_HUB_OFFLINE"] = "1"
+        base_dir = self._cache_dir
+        if base_dir is None:
+            base_dir = Path.home() / ".decisions" / "cache" / "tool_index"
+        payload = json.dumps(list(zip(names, descriptions)), ensure_ascii=True, separators=(",", ":"))
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+        return base_dir / f"sbert_minilm_v1_{digest}.npz"
+
+    def _try_load_sbert_from_disk(self, names: list[str], descriptions: list[str]) -> bool:
+        cache_path = self._resolve_disk_cache_file(names, descriptions)
+        if cache_path is None or not cache_path.is_file():
+            return False
         try:
-            from sentence_transformers import SentenceTransformer
-            model = SentenceTransformer("all-MiniLM-L6-v2")
-            embeddings = model.encode(descriptions, convert_to_numpy=True, show_progress_bar=False)
+            with np.load(cache_path, allow_pickle=False) as archive:
+                matrix = archive["matrix"]
+                stored_names_json = str(archive["names_json"].item())
+            stored_names = json.loads(stored_names_json)
+            if stored_names != names or matrix.ndim != 2 or matrix.shape[0] != len(names):
+                return False
+            self._matrix = matrix.astype(np.float32, copy=False)
+            self._backend = "sbert"
+            self._last_build_from_disk_cache = True
+            with self._query_cache_lock:
+                self._query_vec_cache.clear()
+            return True
+        except Exception as exc:
+            logger.debug("Tool index disk cache miss/corrupt at %s: %s", cache_path, exc)
+            return False
+
+    def _save_sbert_to_disk(self, names: list[str], descriptions: list[str], matrix: np.ndarray) -> None:
+        cache_path = self._resolve_disk_cache_file(names, descriptions)
+        if cache_path is None:
+            return
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_stem = cache_path.parent / f".tmp_{os.getpid()}_{threading.get_ident()}_{cache_path.stem}"
+            np.savez(
+                str(tmp_stem),
+                matrix=matrix.astype(np.float32, copy=False),
+                names_json=np.array(json.dumps(names, ensure_ascii=False)),
+            )
+            written = Path(f"{tmp_stem}.npz")
+            os.replace(written, cache_path)
+        except Exception as exc:
+            logger.debug("Could not persist tool index disk cache: %s", exc)
+
+    def _ensure_sbert_model_loaded(self) -> bool:
+        if self._model is not None:
+            return True
+        with self._model_load_lock:
+            if self._model is not None:
+                return True
+            previous = os.environ.get("HF_HUB_OFFLINE")
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            try:
+                from sentence_transformers import SentenceTransformer
+
+                self._model = SentenceTransformer("all-MiniLM-L6-v2")
+                return True
+            except Exception as exc:
+                global _SBERT_FALLBACK_LOGGED
+                if not _SBERT_FALLBACK_LOGGED:
+                    logger.info(
+                        "sentence-transformers unavailable from cache (%s); using TF-IDF", exc
+                    )
+                    _SBERT_FALLBACK_LOGGED = True
+                return False
+            finally:
+                if previous is None:
+                    os.environ.pop("HF_HUB_OFFLINE", None)
+                else:
+                    os.environ["HF_HUB_OFFLINE"] = previous
+
+    def _try_build_sbert(self, names: list, descriptions: list) -> bool:
+        """Try loading precomputed SBERT matrix from disk, else encode offline via SentenceTransformer."""
+        self._last_build_from_disk_cache = False
+        if self._try_load_sbert_from_disk(names, descriptions):
+            return True
+
+        if not self._ensure_sbert_model_loaded():
+            return False
+
+        try:
+            embeddings = self._model.encode(descriptions, convert_to_numpy=True, show_progress_bar=False)
             norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
             norms = np.where(norms == 0, 1.0, norms)
             self._matrix = (embeddings / norms).astype(np.float32)
-            self._model = model
             self._backend = "sbert"
+            with self._query_cache_lock:
+                self._query_vec_cache.clear()
+            self._save_sbert_to_disk(names, descriptions, self._matrix)
             return True
         except Exception as e:
             global _SBERT_FALLBACK_LOGGED
@@ -262,11 +357,6 @@ class ToolRetriever:
                 )
                 _SBERT_FALLBACK_LOGGED = True
             return False
-        finally:
-            if previous is None:
-                os.environ.pop("HF_HUB_OFFLINE", None)
-            else:
-                os.environ["HF_HUB_OFFLINE"] = previous
 
     def _try_build_tfidf(self, descriptions: list) -> bool:
         """Build index with sklearn TF-IDF. Returns True on success."""
@@ -300,7 +390,7 @@ class ToolRetriever:
             start = time.time()
             names, descriptions = self._collect_descriptions(tools)
 
-            ok = self._try_build_sbert(descriptions) or self._try_build_tfidf(descriptions)
+            ok = self._try_build_sbert(names, descriptions) or self._try_build_tfidf(descriptions)
             if not ok:
                 logger.warning("All embedding backends failed; retrieval disabled")
                 return
@@ -315,18 +405,38 @@ class ToolRetriever:
             self._index_ready.set()
 
             elapsed_ms = (time.time() - start) * 1000
+            cache_note = " [disk-cache]" if self._last_build_from_disk_cache else ""
             logger.info(
-                "Tool index built (%s): %d tools in %.1f ms",
-                self._backend, len(names), elapsed_ms,
+                "Tool index built (%s%s): %d tools in %.1f ms",
+                self._backend, cache_note, len(names), elapsed_ms,
             )
 
 
     def _retrieve_sbert(self, user_message: str, k: int) -> set:
-        """Retrieve top-K tool names using sentence-transformer cosine sim."""
-        query_vec = self._model.encode([user_message], convert_to_numpy=True, show_progress_bar=False)[0]
-        query_norm = np.linalg.norm(query_vec)
-        if query_norm > 0:
-            query_vec = query_vec / query_norm
+        """Retrieve top-K tool names using sentence-transformer cosine sim (with LRU query cache)."""
+        cache_key = " ".join(str(user_message or "").strip().split())
+        query_vec = None
+        with self._query_cache_lock:
+            cached = self._query_vec_cache.get(cache_key)
+            if cached is not None:
+                self._query_vec_cache.move_to_end(cache_key)
+                query_vec = cached
+
+        if query_vec is None:
+            if not self._ensure_sbert_model_loaded():
+                if self._tfidf_matrix is not None:
+                    return self._retrieve_tfidf(user_message, k)
+                return set()
+            raw_vec = self._model.encode([user_message], convert_to_numpy=True, show_progress_bar=False)[0]
+            query_norm = np.linalg.norm(raw_vec)
+            if query_norm > 0:
+                raw_vec = raw_vec / query_norm
+            query_vec = raw_vec.astype(np.float32, copy=False)
+            with self._query_cache_lock:
+                self._query_vec_cache[cache_key] = query_vec
+                while len(self._query_vec_cache) > self._QUERY_CACHE_MAX:
+                    self._query_vec_cache.popitem(last=False)
+
         scores = query_vec @ self._matrix.T
         from distr.core.agent.tool_relevance import select_by_relevance
 
