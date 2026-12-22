@@ -1433,6 +1433,20 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
                 self.about_window.suppress_next_audio()
             self.about_window.center_on_screen(self.oracle_window)
             self.about_window.show()
+            if hasattr(self.about_window, "bring_to_front"):
+                self.about_window.bring_to_front()
+                # Re-assert once after macOS finishes handing focus back from the exiting splash subprocess.
+                QTimer.singleShot(
+                    150,
+                    lambda: (
+                        self.about_window.bring_to_front()
+                        if getattr(self, "about_window", None) is not None and self.about_window.isVisible()
+                        else None
+                    ),
+                )
+            else:
+                self.about_window.raise_()
+                self.about_window.activateWindow()
         except Exception as exc:
             logger.warning("About window failed to show: %s", exc)
 

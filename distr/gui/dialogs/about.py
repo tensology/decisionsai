@@ -264,6 +264,27 @@ class AboutWindow(QtWidgets.QMainWindow):
         """Skip the chime on the very next showEvent (used right after the startup splash video)."""
         self._suppress_next_audio = True
 
+    def bring_to_front(self) -> None:
+        """Raise and focus the About window (including macOS foreground activation after splash exit)."""
+        self.raise_()
+        self.activateWindow()
+        if sys.platform == "darwin":
+            try:
+                from PyQt6.QtGui import QGuiApplication
+
+                if QGuiApplication.platformName() == "cocoa":
+                    import objc
+                    from AppKit import NSApplication
+
+                    NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+                    ns_view = objc.objc_object(c_void_p=int(self.winId()))
+                    if ns_view is not None and hasattr(ns_view, "window"):
+                        ns_win = ns_view.window()
+                        if ns_win is not None:
+                            ns_win.makeKeyAndOrderFront_(None)
+            except Exception:
+                pass
+
     def _setup_window(self):
         """Configure main window properties and styling."""
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
@@ -402,62 +423,11 @@ class AboutWindow(QtWidgets.QMainWindow):
         _configure_tab_browser(about_content)
 
         about_paragraphs_text = [
-            (
-                "DecisionsAI is a free, open-source AI workspace, development environment, and "
-                "personal assistant that lives on your computer and brings the best AI tooling in "
-                "the industry under one roof."
-            ),
-            (
-                "Most people using AI today end up juggling half a dozen windows at once: "
-                "Antigravity or Cursor in one place, Codex or Claude Code in a terminal, ChatGPT "
-                "or local Ollama models in another tab, plus email, WhatsApp, and Telegram pulling "
-                "them in every direction. Meanwhile, half the AI builders on the internet are "
-                "spending their weekends trying to roll their own AI operating system like Omarchy "
-                "or duct-taping together a homemade web Jarvis, without realizing they did not "
-                "need to build a spaceship in their garage when they really just needed DecisionsAI."
-            ),
-            (
-                "It was built so there is zero vendor lock-in and so the tooling belongs to the "
-                "engineer. You do not have to replace Antigravity, Cursor, Codex, or Claude Code; "
-                "you take what you love from each of them and craft your own workflow around the "
-                "whole stack. Because DecisionsAI is open source, you are not just getting an app, "
-                "you are getting an end-to-end pipeline that keeps you ahead of the curve as new "
-                "frontier models and tools drop every week, while keeping costs down by pairing "
-                "fast local models with frontier power only when the job actually calls for it."
-            ),
-            (
-                "For software and creative work, Development brings ECC harnesses, reusable skills, "
-                "Agile and Kanban boards, Jira and Trello workflows, Planning sitemaps, Lepton "
-                "model routing, and Cutroom AI video editing into one unified studio. Every task "
-                "gets a durable thread with live step checklists, parallel workstreams, file diff "
-                "reviews, terminals, and verification checks, routed to whichever model or coding "
-                "harness fits the job best."
-            ),
-            (
-                "For daily desktop work, it is a voice-first agent with a floating Oracle that "
-                "stays on your screen. Hold Option and Command to ask DecisionsAI a question or "
-                "kick off a task, or hold Control and Command to dictate cleanly into any app. "
-                "Turn on Basejump Live from the Oracle menu for a real-time voice and screen "
-                "co-pilot that sees what you are looking at, points with its own cursor, draws "
-                "arrows and clear explanation cards, and clicks or scrolls right alongside you. "
-                "It also connects to Gmail, Google Workspace, MailShot, and WhatsApp, runs "
-                "scheduled automations, stores reusable snippets, and replays recorded desktop "
-                "actions."
-            ),
-            (
-                "You also do not need a million separate remote apps when you step away from your "
-                "desk. Link Telegram to open the built-in Remote app with live WebRTC desktop "
-                "viewing and touch controls, so you can watch your screen, click, type, approve "
-                "actions, and steer active coding runs right from your phone."
-            ),
-            (
-                "Everything stays local-first and swappable: Parakeet, Whisper, Ollama, and Kokoro "
-                "can run privately on your machine, with guardrails that always ask before "
-                "spending money or sending messages. And because desktop software should still "
-                "feel fun and personal, just like Winamp did back in the day, you can customize "
-                "your Oracle avatars, skins, and voices however you like. Right-click the Oracle "
-                "to explore, or hold Option and Command and say what you want to work on next."
-            ),
+            "DecisionsAI is a free, open-source, local-first command center for your AI tools, coding agents, and desktop work. You can drive it by voice at your desk or live from your phone.",
+            "Most people using AI today juggle half a dozen windows and subscriptions. Others burn their weekends trying to build a homemade Jarvis in their garage. DecisionsAI puts the whole stack under one roof with zero vendor lock-in.",
+            "Keep the coding tools you already like. Run fast local models by default, and call frontier models only when a job earns it. Manage everything in one workspace with boards, diff reviews, shared memory, and Cutroom video editing.",
+            "At your desk, hold Option and Command to talk to the floating Oracle, or Control and Command to dictate into any app. Turn on Basejump Live for a real-time screen co-pilot.",
+            "Away from your desk, link Telegram to view your live screen and approve coding runs from your phone. Everything stays local-first, safe by default, and customizable down to the skins and voices.",
         ]
         about_paragraphs = [_html_paragraph(p) for p in about_paragraphs_text]
         about_content.setHtml(_wrap_tab_html("".join(about_paragraphs)))
