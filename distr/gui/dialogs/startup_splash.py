@@ -296,7 +296,8 @@ class StartupSplash(QtWidgets.QWidget):
             QMediaPlayer.MediaStatus.EndOfMedia,
             QMediaPlayer.MediaStatus.InvalidMedia,
         ):
-            self._finish()
+            if not self._confirming:
+                self._finish()
 
     def _show_fallback(self, message: str) -> None:
         if self._video is not None:
@@ -320,28 +321,26 @@ class StartupSplash(QtWidgets.QWidget):
                 "Startup Intro",
                 "Play this intro video next time DecisionsAI starts?",
                 default_yes=True,
+                parent=self,
             )
         except Exception as exc:
             logger.warning("Startup splash confirmation dialog failed: %s", exc, exc_info=True)
             return True
 
     def _on_close_button_clicked(self) -> None:
-        """Stop the splash immediately, ask whether to play next time, save if No, then finish."""
+        """Keep the splash visible while asking whether to play next time; only close after Yes/No."""
         if self._closing or self._confirming:
             return
         self._confirming = True
         if self._hover_timer is not None:
             self._hover_timer.stop()
-        if self._hold_timer is not None:
-            self._hold_timer.stop()
         if self._close_btn is not None:
             self._close_btn.hide()
         try:
             if self._player is not None:
-                self._player.stop()
+                self._player.pause()
         except Exception:
             pass
-        self.hide()
         QtCore.QTimer.singleShot(0, self._run_close_confirmation)
 
     def _run_close_confirmation(self) -> None:
