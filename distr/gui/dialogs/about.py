@@ -404,8 +404,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         about_paragraphs_text = [
             (
                 "DecisionsAI is a free, open-source AI workspace, development environment, and "
-                "personal assistant that lives on your computer and brings all of your AI tools "
-                "under one roof."
+                "personal assistant that lives on your computer and brings the best AI tooling in "
+                "the industry under one roof."
             ),
             (
                 "Most people using AI today end up juggling half a dozen windows at once: "
@@ -417,44 +417,46 @@ class AboutWindow(QtWidgets.QMainWindow):
                 "need to build a spaceship in their garage when they really just needed DecisionsAI."
             ),
             (
-                "The real benefit is simple: one calm layer that unites the whole crew and keeps "
-                "you ahead of the curve as new frontier models and tools drop every week. Instead "
-                "of locking you into one vendor or burning through cloud credits, DecisionsAI keeps "
-                "costs down by pairing fast local models and smart routing with frontier power only "
-                "when the job actually calls for it. It stretches from everyday workflow automation "
-                "and AI video editing in Cutroom to full software builds."
+                "It was built so there is zero vendor lock-in and so the tooling belongs to the "
+                "engineer. You do not have to replace Antigravity, Cursor, Codex, or Claude Code; "
+                "you take what you love from each of them and craft your own workflow around the "
+                "whole stack. Because DecisionsAI is open source, you are not just getting an app, "
+                "you are getting an end-to-end pipeline that keeps you ahead of the curve as new "
+                "frontier models and tools drop every week, while keeping costs down by pairing "
+                "fast local models with frontier power only when the job actually calls for it."
             ),
             (
-                "For daily work, it is a voice-first desktop agent. A small floating Oracle stays "
-                "on your screen so you can talk instead of typing. Hold Option and Command to ask "
-                "DecisionsAI a question or kick off a task, or hold Control and Command to dictate "
-                "cleanly into any app you are already using. Turn on Basejump Live from the Oracle "
-                "menu when you want a real-time voice and screen co-pilot that sees what you are "
-                "looking at, points with its own cursor, draws arrows and clear explanation cards "
-                "on screen, and clicks or scrolls right alongside you. It also connects to Gmail, "
-                "Google Workspace, MailShot, and WhatsApp, runs scheduled automations, stores "
-                "reusable snippets, and replays recorded desktop actions."
+                "For software and creative work, Development brings ECC harnesses, reusable skills, "
+                "Agile and Kanban boards, Jira and Trello workflows, Planning sitemaps, Lepton "
+                "model routing, and Cutroom AI video editing into one unified studio. Every task "
+                "gets a durable thread with live step checklists, parallel workstreams, file diff "
+                "reviews, terminals, and verification checks, routed to whichever model or coding "
+                "harness fits the job best."
             ),
             (
-                "For software projects, it is a full development environment. Planning turns your "
-                "ideas into sitemaps, interface sketches, and tickets. Development gives every "
-                "task a durable thread with live step checklists, parallel workstreams, file diff "
-                "reviews, terminals, and verification checks, routing work to whichever model or "
-                "coding harness fits the job best."
+                "For daily desktop work, it is a voice-first agent with a floating Oracle that "
+                "stays on your screen. Hold Option and Command to ask DecisionsAI a question or "
+                "kick off a task, or hold Control and Command to dictate cleanly into any app. "
+                "Turn on Basejump Live from the Oracle menu for a real-time voice and screen "
+                "co-pilot that sees what you are looking at, points with its own cursor, draws "
+                "arrows and clear explanation cards, and clicks or scrolls right alongside you. "
+                "It also connects to Gmail, Google Workspace, MailShot, and WhatsApp, runs "
+                "scheduled automations, stores reusable snippets, and replays recorded desktop "
+                "actions."
             ),
             (
-                "Everything stays local-first and swappable. Your speech recognition, language "
-                "models, and voices can run privately on your own machine with tools like Parakeet, "
-                "Whisper, Ollama, and Kokoro, or tap into cloud providers whenever you want extra "
-                "muscle. Guardrails always ask before spending money or sending messages on your "
-                "behalf, and you can link Telegram to steer your agents or view your desktop right "
-                "from your phone."
+                "You also do not need a million separate remote apps when you step away from your "
+                "desk. Link Telegram to open the built-in Remote app with live WebRTC desktop "
+                "viewing and touch controls, so you can watch your screen, click, type, approve "
+                "actions, and steer active coding runs right from your phone."
             ),
             (
-                "And because desktop software should still feel fun and personal, just like Winamp "
-                "did back in the day, you can customize your Oracle avatars, skins, and voices "
-                "however you like. Right-click the Oracle to explore, or hold Option and Command "
-                "and say what you want to work on next."
+                "Everything stays local-first and swappable: Parakeet, Whisper, Ollama, and Kokoro "
+                "can run privately on your machine, with guardrails that always ask before "
+                "spending money or sending messages. And because desktop software should still "
+                "feel fun and personal, just like Winamp did back in the day, you can customize "
+                "your Oracle avatars, skins, and voices however you like. Right-click the Oracle "
+                "to explore, or hold Option and Command and say what you want to work on next."
             ),
         ]
         about_paragraphs = [_html_paragraph(p) for p in about_paragraphs_text]

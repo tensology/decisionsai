@@ -25,11 +25,11 @@ https://github.com/user-attachments/assets/cba7775e-f61e-4625-aefd-76417e72ca33
 
 ## What DecisionsAI is
 
-DecisionsAI is a free, open-source AI workspace, development environment, and personal voice assistant that lives on your computer and brings all of your AI tools under one roof.
+DecisionsAI is a free, open-source AI workspace, development environment, and personal voice assistant that lives on your computer and brings the best AI tooling in the industry under one roof.
 
 Most people using AI today end up juggling half a dozen windows at once: Antigravity or Cursor in one place, Codex or Claude Code in a terminal, ChatGPT or local Ollama models in another tab, plus email, WhatsApp, and Telegram pulling them in every direction. Meanwhile, half the AI builders on the internet are spending their weekends trying to roll their own AI operating system like Omarchy or duct-taping together a homemade web Jarvis, without realizing they did not need to build a spaceship in their garage when they really just needed DecisionsAI.
 
-The real benefit is simple: one calm layer that unites the whole crew and keeps you ahead of the curve as new frontier models and tools drop every week. Instead of locking you into one vendor or burning through cloud credits, DecisionsAI keeps costs down by pairing fast local models and smart routing with frontier power only when the job actually calls for it. It stretches from everyday voice dictation, workflow automation, and AI video editing in Cutroom to real-time screen co-piloting and full software builds.
+DecisionsAI was built so there is **zero vendor lock-in** and so **the tooling belongs to the engineer**. You do not have to replace Antigravity, Cursor, Codex, or Claude Code; instead, you take what you like from every AI utility, pair it with **ECC harnesses and reusable skills**, and craft your own workflow around the whole stack. We pulled the best parts of Agile and Kanban boards, Jira and Trello, Planning, Lepton, and Cutroom into one toolkit so you do not need a million separate apps. Because it is open source, this codebase gives you an end-to-end pipeline that keeps you ahead of the curve as new frontier models and tools drop every week, while keeping costs down by pairing fast local models with frontier power only when the job actually calls for it.
 
 Everything is local-first and swappable. Speech recognition (Parakeet, Canary, Whisper, Vosk), voices (Kokoro), project context, memory, and models can all stay privately on your own machine. Cloud models and services like Gmail, Google Drive, Google Calendar, [MailShot](https://github.com/tensology/mailshot), WhatsApp, and Telegram are completely optional and only receive data when you configure and use them.
 
@@ -62,18 +62,18 @@ The Oracle is the small floating desktop avatar that stays above your windows. I
 3. Grant macOS **Screen Recording** and **Accessibility** permissions when prompted (you can check status and run the built-in local hardware speed test right inside **Settings -> Basejump Live**).
 4. Right-click the floating **Oracle** and check **Basejump Live** to start a live session. Uncheck it anytime to stop and hear your session summary.
 
-## Development, Planning & Cutroom Video Studio
+## Development, ECC Harnesses, Skills & Cutroom Video Studio
 
-Quick questions stay in **Agents**. Substantial projects belong in **Development**, where every task keeps a durable thread, the right repo context, and full auditability across coding harnesses (Codex, Claude Code, Cursor, Antigravity, Pi, Hermes, OpenCode, Cline, Warp, and local Ollama).
+Quick questions stay in **Agents**. Substantial projects belong in **Development**, where **ECC harnesses**, reusable **skills**, Agile/Kanban boards, Jira/Trello sync, Lepton routing, and Cutroom all work together inside one durable workspace across Codex, Claude Code, Cursor, Antigravity, Pi, Hermes, OpenCode, Cline, Warp, and local Ollama.
 
 | Surface | What it does |
 |---|---|
 | **Planning** | Turn ideas into sitemaps, layered visual plans, wireframes, and deduplicated tickets |
 | **Incoming** | Review requests from Gmail, MailShot, WhatsApp, and proactive hygiene checks before they become work |
-| **Boards** | Track tickets from Backlog through In Progress, QA, and Complete with project watchdogs |
-| **Threads** | Live chunked step checklists, sticky Overview card, slide-over Unified/Split Diff Viewer, and approvals |
+| **Boards** | Agile/Kanban ticket flow from Backlog through In Progress, QA, and Complete (with Jira & Trello support and project watchdogs) |
+| **Threads & ECC Harnesses** | Durable threads with reusable skills, live chunked step checklists, sticky Overview card, slide-over Unified/Split Diff Viewer, and approvals |
 | **Terminals** | Follow live coding CLI and harness sessions side by side |
-| **Cutroom** | Built-in 60fps AI video studio with NLE timeline, waveforms, voiceovers, auto-transcription, Blender 3D layers, and WYSIWYG export |
+| **Cutroom & Lepton** | Built-in 60fps AI video studio with NLE timeline, waveforms, voiceovers, auto-transcription, Lepton media routing, Blender 3D layers, and WYSIWYG export |
 | **Reports** | Review time entries, calendar blocks, what changed, and what passed |
 
 ![The Development workspace showing live threads, humanized date badges, and the sticky Overview card](assets/readme/development.webp)
