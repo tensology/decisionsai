@@ -34,20 +34,6 @@ def _video_path() -> str:
     return str(root / _VIDEO_RELATIVE)
 
 
-def _splash_confirmation_icon_path() -> str | None:
-    root = Path(__file__).resolve().parents[3]
-    for rel in (
-        "assets/images/icon.png",
-        "assets/images/decisions_icon.png",
-        "assets/images/logo.png",
-        "assets/images/avatar.webp",
-    ):
-        cand = root / rel
-        if cand.is_file():
-            return str(cand)
-    return None
-
-
 def _disable_splash_video_in_settings() -> bool:
     """Persist ``show_splash_video = False`` in the DecisionsAI settings database."""
     try:
@@ -321,32 +307,14 @@ class StartupSplash(QtWidgets.QWidget):
         self._present()
 
     def _prompt_play_next_time(self) -> bool:
-        """Ask whether to keep playing the intro video on future startups (same native dialog style as Quit)."""
-        msg = QtWidgets.QMessageBox(None)
-        msg.setWindowTitle("Startup Intro")
-        msg.setText("Play this intro video next time DecisionsAI starts?")
-        msg.setIcon(QtWidgets.QMessageBox.Icon.NoIcon)
-        icon_path = _splash_confirmation_icon_path()
-        if icon_path:
-            pm = QtGui.QPixmap(icon_path)
-            if not pm.isNull():
-                scaled = pm.scaled(
-                    48,
-                    48,
-                    QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-                    QtCore.Qt.TransformationMode.SmoothTransformation,
-                )
-                msg.setIconPixmap(scaled)
-                msg.setWindowIcon(QtGui.QIcon(pm))
-        msg.setStandardButtons(
-            QtWidgets.QMessageBox.StandardButton.Yes
-            | QtWidgets.QMessageBox.StandardButton.No
+        """Ask whether to keep playing the intro video on future startups via shared confirmation utility."""
+        from distr.gui.dialogs.confirm import confirm_yes_no
+
+        return confirm_yes_no(
+            "Startup Intro",
+            "Play this intro video next time DecisionsAI starts?",
+            default_yes=True,
         )
-        msg.setDefaultButton(QtWidgets.QMessageBox.StandardButton.Yes)
-        msg.setWindowModality(QtCore.Qt.WindowModality.ApplicationModal)
-        msg.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
-        reply = msg.exec()
-        return reply != QtWidgets.QMessageBox.StandardButton.No
 
     def _on_close_button_clicked(self) -> None:
         """Stop the splash immediately, ask whether to play next time, save if No, then finish."""

@@ -14,20 +14,14 @@ from PyQt6.QtWidgets import QApplication
 from distr.core.paths import ASSETS_DIR, ICONS_DIR
 from distr.core.runtime_lifecycle import append_runtime_event, write_exit_intent
 from distr.core.signals import signal_manager
+from distr.gui.dialogs.confirm import confirm_yes_no, default_confirmation_icon_path
 
 logger = logging.getLogger(__name__)
 
 
 def _quit_confirmation_icon_path():
     """Path to favicon for quit dialog; falls back to tray icon."""
-    for candidate in (
-        os.path.join(ASSETS_DIR, "icons", "favicon.png"),
-        os.path.join(ASSETS_DIR, "icons", "decisions.ico"),
-        os.path.join(ICONS_DIR, "tray.png"),
-    ):
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    return default_confirmation_icon_path()
 
 
 def _center_dialog_position(
@@ -219,33 +213,12 @@ class LifecycleMixin:
 
     def exit_app(self, confirm: bool = True):
         if confirm:
-            # macOS: a custom QMessageBox subclass that repositions itself from
-            # showEvent can abort with an uncaught NSException inside the native
-            # NSAlert run loop. Use a plain QMessageBox and let AppKit centre it.
-            msg = QtWidgets.QMessageBox(None)
-            msg.setWindowTitle("Quit")
-            msg.setText("Quit DecisionsAI?")
-            msg.setIcon(QtWidgets.QMessageBox.Icon.NoIcon)
-            icon_path = _quit_confirmation_icon_path()
-            if icon_path:
-                pm = QPixmap(icon_path)
-                if not pm.isNull():
-                    scaled = pm.scaled(
-                        48,
-                        48,
-                        QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-                        QtCore.Qt.TransformationMode.SmoothTransformation,
-                    )
-                    msg.setIconPixmap(scaled)
-                    msg.setWindowIcon(QIcon(pm))
-            msg.setStandardButtons(
-                QtWidgets.QMessageBox.StandardButton.Yes
-                | QtWidgets.QMessageBox.StandardButton.No
-            )
-            msg.setDefaultButton(QtWidgets.QMessageBox.StandardButton.No)
-            msg.setWindowModality(QtCore.Qt.WindowModality.ApplicationModal)
-            msg.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
-            if msg.exec() != QtWidgets.QMessageBox.StandardButton.Yes:
+            if not confirm_yes_no(
+                "Quit",
+                "Quit DecisionsAI?",
+                default_yes=False,
+                icon_path=_quit_confirmation_icon_path(),
+            ):
                 return
 
         # Shutdown order matters:
