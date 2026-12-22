@@ -425,7 +425,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         about_paragraphs_text = [
             "DecisionsAI is a free, open-source, local-first command center for your AI tools, coding agents, and desktop work. You can drive it by voice at your desk or live from your phone.",
             "Most people using AI today juggle half a dozen windows and subscriptions. Others burn their weekends trying to build a homemade Jarvis in their garage. DecisionsAI puts the whole stack under one roof with zero vendor lock-in.",
-            "Keep the coding tools you already like. Run fast local models by default, and call frontier models only when a job earns it. Manage everything in one workspace with boards, diff reviews, shared memory, and Cutroom video editing.",
+            "Keep the coding tools you already like. Run fast local models by default, and call frontier models only when a job earns it. Turn ideas into plans, tickets, boards, diff reviews, and shared memory in one workspace.",
             "At your desk, hold Option and Command to talk to the floating Oracle, or Control and Command to dictate into any app. Turn on Basejump Live for a real-time screen co-pilot.",
             "Away from your desk, link Telegram to view your live screen and approve coding runs from your phone. Everything stays local-first, safe by default, and customizable down to the skins and voices.",
         ]
@@ -870,8 +870,15 @@ class AboutWindow(QtWidgets.QMainWindow):
         if button is not None:
             button.setEnabled(False)
             button.setText("Reading…")
-            # Safety: never leave the button greyed out if the stop signal is missed.
-            QtCore.QTimer.singleShot(180_000, self._enable_read_button)
+            # Reusable safety timer (restarted per click so an old click never cuts a new read short).
+            timer = getattr(self, "_read_safety_timer", None)
+            if timer is None and isinstance(self, QtCore.QObject):
+                timer = QtCore.QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(self._enable_read_button)
+                self._read_safety_timer = timer
+            if timer is not None:
+                timer.start(180_000)
         self._read_about_aloud(getattr(self, "_about_text", ""))
 
     @staticmethod
@@ -885,6 +892,9 @@ class AboutWindow(QtWidgets.QMainWindow):
             pass
 
     def _enable_read_button(self) -> None:
+        timer = getattr(self, "_read_safety_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
         button = getattr(self, "_read_button", None)
         if button is not None:
             button.setEnabled(True)

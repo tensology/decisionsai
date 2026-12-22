@@ -1862,6 +1862,22 @@ def _cmd_speak_text_directly(session, params):
                     session._direct_tts_worker = worker
                 await queue.put(speak_directly)
                 await queue.join()
+                # Wait for actual speaker playback to finish (not just TTS synthesis/queuing)
+                # before telling the GUI that the read-aloud completed.
+                try:
+                    transport = getattr(session, 'transport', None)
+                    out = (
+                        transport.output()
+                        if transport is not None and hasattr(transport, 'output')
+                        else None
+                    )
+                    wait_idle = getattr(out, 'wait_for_playback_idle', None)
+                    if callable(wait_idle):
+                        await wait_idle(timeout=180.0)
+                except Exception:
+                    session.logger.debug(
+                        "read_aloud wait_for_playback_idle failed", exc_info=True
+                    )
                 # Tell the GUI the read finished. Direct speech does not go through
                 # the player window, so no player event resets the caller's button.
                 try:
