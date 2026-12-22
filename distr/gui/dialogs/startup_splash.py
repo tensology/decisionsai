@@ -328,7 +328,7 @@ class StartupSplash(QtWidgets.QWidget):
             return True
 
     def _on_close_button_clicked(self) -> None:
-        """Keep the splash visible while asking whether to play next time; only close after Yes/No."""
+        """Keep the splash video playing while asking whether to play next time; only close after Yes/No."""
         if self._closing or self._confirming:
             return
         self._confirming = True
@@ -336,11 +336,6 @@ class StartupSplash(QtWidgets.QWidget):
             self._hover_timer.stop()
         if self._close_btn is not None:
             self._close_btn.hide()
-        try:
-            if self._player is not None:
-                self._player.pause()
-        except Exception:
-            pass
         QtCore.QTimer.singleShot(0, self._run_close_confirmation)
 
     def _run_close_confirmation(self) -> None:
