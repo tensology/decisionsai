@@ -34,6 +34,35 @@ def _video_path() -> str:
     return str(root / _VIDEO_RELATIVE)
 
 
+def _splash_confirmation_icon_path() -> str | None:
+    root = Path(__file__).resolve().parents[3]
+    for rel in (
+        "assets/images/icon.png",
+        "assets/images/decisions_icon.png",
+        "assets/images/logo.png",
+        "assets/images/avatar.webp",
+    ):
+        cand = root / rel
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _disable_splash_video_in_settings() -> bool:
+    """Persist ``show_splash_video = False`` in the DecisionsAI settings database."""
+    try:
+        from distr.core.settings import load_settings_from_db, save_settings_to_db
+
+        settings = load_settings_from_db() or {}
+        settings["show_splash_video"] = False
+        save_settings_to_db(settings)
+        logger.info("Disabled startup splash video in settings after user skipped intro.")
+        return True
+    except Exception as exc:
+        logger.warning("Failed to save show_splash_video=False: %s", exc)
+        return False
+
+
 class StartupSplash(QtWidgets.QWidget):
     finished = QtCore.pyqtSignal()
 
@@ -53,6 +82,7 @@ class StartupSplash(QtWidgets.QWidget):
         self._buffer = None  # keeps the in-memory clip alive
         self._fallback = None
         self._closing = False
+        self._confirming = False
         self._started = False
         self._close_btn = None
         self._hover_timer = None
@@ -121,7 +151,7 @@ class StartupSplash(QtWidgets.QWidget):
             }
             """
         )
-        btn.clicked.connect(self._finish)
+        btn.clicked.connect(self._on_close_button_clicked)
         btn.hide()
         self._close_btn = btn
 
@@ -290,6 +320,60 @@ class StartupSplash(QtWidgets.QWidget):
         self._fallback.setVisible(True)
         self._present()
 
+    def _prompt_play_next_time(self) -> bool:
+        """Ask whether to keep playing the intro video on future startups (same native dialog style as Quit)."""
+        msg = QtWidgets.QMessageBox(None)
+        msg.setWindowTitle("Startup Intro")
+        msg.setText("Play this intro video next time DecisionsAI starts?")
+        msg.setIcon(QtWidgets.QMessageBox.Icon.NoIcon)
+        icon_path = _splash_confirmation_icon_path()
+        if icon_path:
+            pm = QtGui.QPixmap(icon_path)
+            if not pm.isNull():
+                scaled = pm.scaled(
+                    48,
+                    48,
+                    QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                    QtCore.Qt.TransformationMode.SmoothTransformation,
+                )
+                msg.setIconPixmap(scaled)
+                msg.setWindowIcon(QtGui.QIcon(pm))
+        msg.setStandardButtons(
+            QtWidgets.QMessageBox.StandardButton.Yes
+            | QtWidgets.QMessageBox.StandardButton.No
+        )
+        msg.setDefaultButton(QtWidgets.QMessageBox.StandardButton.Yes)
+        msg.setWindowModality(QtCore.Qt.WindowModality.ApplicationModal)
+        msg.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
+        reply = msg.exec()
+        return reply != QtWidgets.QMessageBox.StandardButton.No
+
+    def _on_close_button_clicked(self) -> None:
+        """Stop the splash immediately, ask whether to play next time, save if No, then finish."""
+        if self._closing or self._confirming:
+            return
+        self._confirming = True
+        if self._hover_timer is not None:
+            self._hover_timer.stop()
+        if self._hold_timer is not None:
+            self._hold_timer.stop()
+        if self._close_btn is not None:
+            self._close_btn.hide()
+        try:
+            if self._player is not None:
+                self._player.stop()
+        except Exception:
+            pass
+        self.hide()
+        try:
+            play_next_time = self._prompt_play_next_time()
+            if not play_next_time:
+                _disable_splash_video_in_settings()
+        finally:
+            self._confirming = False
+            self._closing = True
+            self._close_now()
+
     def _finish(self) -> None:
         if self._closing:
             return
@@ -351,7 +435,10 @@ def run_standalone(video_path: str | None = None) -> int:
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     splash = StartupSplash(video_path=video_path)
     splash.finished.connect(app.quit)
-    QtCore.QTimer.singleShot(45000, app.quit)  # hard ceiling for stitched intro clip
+    QtCore.QTimer.singleShot(
+        45000,
+        lambda: None if getattr(splash, "_confirming", False) else app.quit(),
+    )  # hard ceiling for stitched intro clip (never kills open confirmation dialog)
     return app.exec()
 
 

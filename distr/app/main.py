@@ -1412,6 +1412,14 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
                 clear_about_audio()
             except Exception:
                 pass
+            try:
+                from distr.core.settings import load_settings_from_db
+
+                refreshed = load_settings_from_db() or {}
+                if "show_splash_video" in refreshed:
+                    self.settings["show_splash_video"] = bool(refreshed["show_splash_video"])
+            except Exception:
+                pass
             # The splash video already played the DecisionsAI intro audio; skip doubling it on first About open.
             self._maybe_show_about_window(play_audio=False)
 
