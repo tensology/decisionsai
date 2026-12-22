@@ -740,12 +740,12 @@ class AboutWindow(QtWidgets.QMainWindow):
         html = re.sub(rf'^- (.+)$', rf'<li style="{li}">\1</li>', html, flags=re.MULTILINE)
         html = re.sub(rf'^  - (.+)$', rf'<li style="{li_nested}">\1</li>', html, flags=re.MULTILINE)
 
-        # Flatten lists: no bullet dots, just clean indented lines.
+        # Flatten lists: no bullet dots, flush-left under section headings.
         html = re.sub(r'<ul[^>]*>', '', html)
         html = html.replace('</ul>', '')
         html = re.sub(
             r'<li[^>]*>',
-            '<div style="margin: 3px 0 3px 20px; color: #e6e6e6;">',
+            '<div style="margin: 6px 0 6px 0; color: #e6e6e6;">',
             html,
         )
         html = html.replace('</li>', '</div>')
