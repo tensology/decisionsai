@@ -1,0 +1,181 @@
+{
+  "schema_version": "1.0",
+  "product": {
+    "name": "DecisionsAI",
+    "version": "2.10.1",
+    "license": "MIT",
+    "website": "https://decisions.tensology.com/",
+    "repo": "https://github.com/tensology/decisionsai",
+    "install": {
+      "unix": "curl -fsSL https://decisions.tensology.com/install.sh | bash",
+      "windows": "Invoke-RestMethod https://decisions.tensology.com/install.ps1 | Invoke-Expression"
+    },
+    "no_token_notice": "DecisionsAI has no cryptocurrency or token. Any coin using the name is unaffiliated with this project."
+  },
+  "positioning": {
+    "short_tagline": "Own your AI stack. One local-first command center for every model, coding agent, and screen.",
+    "canonical_definition": "DecisionsAI is a free, open-source, local-first command center for your AI tools, coding agents, and desktop work. Drive it by voice at your desk or live from your phone.",
+    "enemy": [
+      "Juggling six AI windows, four coding agents, and three chat apps with no shared memory.",
+      "Vendor lock-in and surprise cloud API bills when a fast local model would do.",
+      "Spending weekends trying to duct-tape a homemade Jarvis or custom AI OS from scratch."
+    ],
+    "anti_lock_in_thesis": "Keep the tools you already love. DecisionsAI sits across your coding agents, local models, and cloud providers so you can route cheap work locally, call frontier models only when a job earns it, and switch anything without starting over.",
+    "brand_soul": [
+      "Local is Lekker: private by default, swappable by design.",
+      "Engineer-owned open source with verifiable receipts, not marketing hype.",
+      "Desktop software should still feel fun and personal, with customizable Oracle skins and voices like Winamp in its prime."
+    ]
+  },
+  "three_pillars": [
+    {
+      "id": "talk_and_see",
+      "label": "Talk & See",
+      "headline": "A desktop co-pilot that hears you, sees your screen, and clicks with local speed.",
+      "summary": "Hold Option + Command to run tasks by voice, or Control + Command to dictate into any app. Turn on Basejump Live for a real-time screen co-pilot that reads text locally in under 5ms, points with its own green-ring cursor, draws high-contrast overlays, and yields the instant you touch your mouse.",
+      "deep_modules": [
+        "Floating Oracle avatar with customizable skins and voices",
+        "Basejump Live with Apple Neural Engine OCR and macOS Accessibility targeting",
+        "Local voice reflexes and live Mermaid diagram popups",
+        "On-device speech (Parakeet, Canary, Whisper) and local voices (Kokoro)"
+      ]
+    },
+    {
+      "id": "build_and_ship",
+      "label": "Build & Ship",
+      "headline": "Every coding agent, board, and creative tool in one durable studio.",
+      "summary": "Turn rough ideas into plans, tickets, and parallel coding runs across Cursor, Claude Code, Codex, Antigravity, and local Ollama. Review live diffs, triage incoming Gmail, MailShot, and WhatsApp requests, compare models on the live LLM Leaderboard, or edit AI video at 60fps in Cutroom.",
+      "deep_modules": [
+        "Planning sitemaps, wireframes, and deduplicated tickets",
+        "Agile/Kanban boards with Jira and Trello sync",
+        "Durable Development threads with ECC harnesses, reusable skills, and slide-over diff viewer",
+        "Shared local memory hub (MemPalace) across your coding tools",
+        "Cutroom 60fps AI video studio with Lepton media routing and Blender 3D layers",
+        "Unified MCP Servers and live Cost-vs-Quality LLM Leaderboard"
+      ]
+    },
+    {
+      "id": "control_anywhere",
+      "label": "Control Anywhere",
+      "headline": "Your entire workstation, live in your pocket.",
+      "summary": "Link Telegram to launch the built-in WebRTC Remote app. Watch your monitors in real time, tap to click or type, approve sensitive agent actions inline, and keep long coding runs moving while you are away from your desk.",
+      "deep_modules": [
+        "Low-latency WebRTC desktop streaming with monitor switching",
+        "Expandable mobile keyboard and touch controls",
+        "Inline Telegram Approve/Deny gates for safe remote execution",
+        "App view for checking active Boards and Development threads"
+      ]
+    }
+  ],
+  "role_lenses": {
+    "engineer": {
+      "tab_label": "Engineer",
+      "hero_headline": "Stop paying the AI window-switching tax.",
+      "hero_subhead": "Orchestrate Cursor, Claude Code, Codex, Antigravity, and local Ollama from one open-source workspace with shared memory, live diff reviews, and cost-aware model routing.",
+      "top_proof": [
+        "Zero vendor lock-in: swap models, harnesses, and MCP servers in Settings.",
+        "Shared local MemPalace memory on 127.0.0.1:8766 across your coding CLIs.",
+        "Built-in LLM Leaderboard with Cost-vs-Quality charts."
+      ]
+    },
+    "founder": {
+      "tab_label": "Founder & Solo Builder",
+      "hero_headline": "Run your inbox, boards, and coding agents from one desk or one phone.",
+      "hero_subhead": "Triage Gmail, MailShot, and WhatsApp into tickets, dispatch work to your coding agents, and approve changes from Telegram while you are out.",
+      "top_proof": [
+        "Draft-first safety: outbound emails and messages always wait for your approval.",
+        "Live WebRTC Remote app turns your phone into a workstation command center.",
+        "Automatic time-entry and session reports across your coding tools."
+      ]
+    },
+    "local_first": {
+      "tab_label": "Local-First & Privacy",
+      "hero_headline": "A real desktop AI assistant that works without handing your machine to the cloud.",
+      "hero_subhead": "Run local Ollama models, on-device speech recognition, local voices, and sub-5ms Apple Neural Engine OCR on your own hardware, with cloud APIs strictly opt-in.",
+      "top_proof": [
+        "Zero desktop telemetry enabled by default.",
+        "4-step onboarding works out of the box with zero API keys.",
+        "Double-Escape kill switch halts any active desktop run immediately."
+      ]
+    },
+    "creator": {
+      "tab_label": "Creator & Power User",
+      "hero_headline": "Voice dictation, a live screen co-pilot, and a 60fps AI video studio in one app.",
+      "hero_subhead": "Dictate cleanly into any app, let Basejump Live guide you on screen with arrows and cards, and cut voiceovers, captions, and AI footage in Cutroom.",
+      "top_proof": [
+        "System-wide dictation via Control + Command into any window.",
+        "Basejump Live auto-adapts overlay contrast for light and dark screens.",
+        "Cutroom 60fps timeline with waveforms, auto-transcription, and WYSIWYG export."
+      ]
+    }
+  },
+  "proof_ledger": [
+    {
+      "id": "ane_ocr_speed",
+      "claim": "On-device Apple Neural Engine OCR reads screen text in under 5ms.",
+      "source_path": "native/",
+      "verification": "Built-in hardware speed test in Settings -> Basejump Live"
+    },
+    {
+      "id": "kill_switch",
+      "claim": "Pressing Escape twice halts any active desktop run immediately.",
+      "source_path": "distr/core/",
+      "verification": "Core desktop safety regression tests"
+    },
+    {
+      "id": "zero_key_onboarding",
+      "claim": "Guided 4-step setup recommends zero-key local Ollama plus on-demand local speech.",
+      "source_path": "bin/setup.py",
+      "verification": "python -m distr.core.doctor"
+    },
+    {
+      "id": "local_mempalace",
+      "claim": "Shared MemPalace memory hub runs loopback-only on 127.0.0.1:8766.",
+      "source_path": "distr/core/mempalace/installer.py",
+      "verification": "python -m distr.core.mempalace.installer status"
+    },
+    {
+      "id": "open_source_mit",
+      "claim": "Free and open source under the MIT License.",
+      "source_path": "LICENSE.md",
+      "verification": "LICENSE.md"
+    }
+  ],
+  "voice_and_style_gates": {
+    "no_unicode_em_or_en_dashes": true,
+    "max_opening_120w_jargon": 4,
+    "max_sentence_words_written": 30,
+    "max_sentence_words_spoken": 24,
+    "about_spoken_target_seconds": [50, 75],
+    "max_changelog_bullet_words": 50,
+    "banned_ai_words": [
+      "delve",
+      "crucial",
+      "pivotal",
+      "landscape",
+      "underscore",
+      "showcase",
+      "vibrant",
+      "comprehensive",
+      "streamlined",
+      "robust",
+      "leverage",
+      "utilize",
+      "seamless",
+      "revolutionary",
+      "cutting-edge",
+      "next-generation",
+      "supercharge",
+      "unlock",
+      "empower",
+      "game-changer"
+    ]
+  },
+  "about_spoken_draft": [
+    "DecisionsAI is a free, open-source, local-first command center for your AI tools, coding agents, and desktop work. You can drive it by voice at your desk or live from your phone.",
+    "Most people using AI today juggle half a dozen windows and subscriptions. Others burn their weekends trying to build a homemade Jarvis in their garage. DecisionsAI puts the whole stack under one roof with zero vendor lock-in.",
+    "Keep the coding tools you already like. Run fast local models by default, and call frontier models only when a job earns it. Turn ideas into plans, tickets, boards, diff reviews, and shared memory in one workspace.",
+    "At your desk, hold Option and Command to talk to the floating Oracle, or Control and Command to dictate into any app. Turn on Basejump Live for a real-time screen co-pilot.",
+    "Away from your desk, link Telegram to view your live screen and approve coding runs from your phone. Everything stays local-first, safe by default, and customizable down to the skins and voices."
+  ]
+}
