@@ -18,6 +18,19 @@ DecisionsAI is a free, open-source AI orchestration layer, development environme
 - For software projects, connect a folder, open **Planning** or **Development**, and describe what you want to build.
 - For mobile remote control, link Telegram under **Settings -> Advanced**, then send `remote` to the DecisionsAI bot.
 
+## [2.10.5] - 2026-12-23
+
+### Added
+- **Basejump Live (Real-Time Screen & Voice Co-Pilot)**: Toggle Basejump Live right from the Oracle menu to talk to DecisionsAI while it watches your screen in real time. It points with its own green-ring cursor, draws arrows, boxes, circles, and readable explanation cards right on top of your apps, and clicks, types, scrolls, or flips through galleries without stealing your mouse.
+- **High-Contrast On-Screen Captions & Visual Diagrams**: Captions and explanation cards now use larger text and automatically switch between solid white (with black text) on dark screens and solid dark (with white text) on light screens. Both Basejump Live and the main Oracle Agent can also pop open live Mermaid diagrams whenever a flowchart or visual breakdown explains something better than text alone.
+- **Live Voice Routing, Session Cost Summary & Basejump Settings**: Choose between Gemini's native live voice or routing replies through your own Agent voice provider (live hot-swapping without restarting Basejump). Turn on or off voice captions separately from on-screen explanations, run a local hardware speed test, check real cost and speed comparisons in Settings -> Basejump Live, keep sessions running past soft caps by default, and hear a spoken breakdown of your session time and spend when you turn Basejump Live off.
+- **Redesigned Settings, Unified MCP Servers & Live LLM Leaderboard**: Unified the look and controls across Settings tabs, moved MCP Servers into its own clean tab, added a live LLM Leaderboard with Cost-vs-Quality charts and Best-by-Use-Case recommendations, and added Kie.ai image and video model support.
+- **Combined Tensology & DecisionsAI Startup Intro**: Stitched the Tensology and DecisionsAI intro videos into one full startup splash clip, updated splash timing so the whole video finishes before closing, and silenced the duplicate chime when the About window opens right after the splash video.
+
+### Fixed
+- **Smoother Basejump Live Coordination & Post-Session Dictation**: Fixed voice interruptions accidentally cancelling clicks, cut out noisy step-by-step action chatter, fixed audio playback when routing Basejump replies to your Agent voice, and fixed normal voice dictation resuming cleanly after leaving Basejump Live.
+- **Cleaner About Window & Smarter Initiative Settings**: Elevated the About window's tabs and content area so active tabs stand out clearly, removed clutter from Settings -> Initiative, and refreshed Credits for all new local and cloud engines.
+
 ## [2.10.0] - 2026-12-16
 
 ### Added

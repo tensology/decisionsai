@@ -25,7 +25,7 @@ _VIDEO_WIDTH = 720
 _VIDEO_HEIGHT = 405
 _BORDER = 3
 _CARD_RADIUS = 18
-_SPLASH_SECONDS = 8.0  # intro clip length; holds TTS while the video's own audio plays
+_SPLASH_SECONDS = 20.5  # stitched Tensology + DecisionsAI intro clip length; holds TTS while video plays
 
 
 def _video_path() -> str:
@@ -147,7 +147,9 @@ class StartupSplash(QtWidgets.QWidget):
             try:
                 from distr.core.about_audio import mark_about_audio_started
 
-                mark_about_audio_started(_SPLASH_SECONDS)
+                dur_ms = int(self._player.duration() or 0)
+                hold_s = max(_SPLASH_SECONDS, (dur_ms / 1000.0) + 0.5) if dur_ms > 0 else _SPLASH_SECONDS
+                mark_about_audio_started(hold_s)
             except Exception:
                 pass
 
@@ -240,7 +242,7 @@ def run_standalone(video_path: str | None = None) -> int:
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     splash = StartupSplash(video_path=video_path)
     splash.finished.connect(app.quit)
-    QtCore.QTimer.singleShot(30000, app.quit)  # hard ceiling
+    QtCore.QTimer.singleShot(45000, app.quit)  # hard ceiling for stitched intro clip
     return app.exec()
 
 

@@ -61,7 +61,7 @@ gc.set_threshold(5_000, 50, 1_000)
 # ===========================================
 # 2. Third Party Imports
 # ===========================================
-from PyQt6.QtCore import QThreadPool, QTimer, Qt, QRunnable, pyqtSlot, QObject, pyqtSignal, QThread
+from PyQt6.QtCore import QSocketNotifier, QThreadPool, QTimer, Qt, QRunnable, pyqtSlot, QObject, pyqtSignal, QThread
 from PyQt6 import QtWidgets, QtGui  # Added QtGui import
 from PyQt6.QtWidgets import QDialog, QApplication
 import sounddevice as sd
@@ -429,7 +429,12 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         # This ensures proper serialization when passing to spawned child processes
         self.mp_context = multiprocessing.get_context('spawn')
         self.agent_command_queue = self.mp_context.Queue()
-        self.agent_event_queue = self.mp_context.Queue()
+        if os.environ.get("DECISIONS_DISABLE_SOCKET_WAKEUP", "").strip().lower() in {"1", "true", "yes"}:
+            self.agent_event_queue = self.mp_context.Queue()
+        else:
+            from distr.core.ipc_wakeup_queue import NotifyingEventQueue
+
+            self.agent_event_queue = NotifyingEventQueue(self.mp_context)
         try:
             from distr.core.signals import set_agent_event_queue
 
@@ -555,11 +560,35 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         # Configure startup behavior
         self._configure_startup()
         
-        # Drain agent events frequently enough for fluid streaming.  The
-        # handler has its own per-tick time budget to protect Qt painting.
+        # Event-driven sub-0.1ms wakeup via QSocketNotifier on NotifyingEventQueue's OS pipe,
+        # paired with a low-frequency 1000ms safety backstop (replacing 50ms / 20Hz polling).
+        self._agent_event_notifier = None
+        wake_fd = (
+            self.agent_event_queue.wake_read_fd()
+            if hasattr(self.agent_event_queue, "wake_read_fd")
+            else None
+        )
+        if wake_fd is not None:
+            try:
+                self._agent_event_notifier = QSocketNotifier(
+                    wake_fd, QSocketNotifier.Type.Read, self
+                )
+
+                def _on_agent_queue_wakeup(_sock: int = 0) -> None:
+                    try:
+                        self.agent_event_queue.drain_wakeup_bytes()
+                    except Exception:
+                        pass
+                    self.check_agent_events()
+
+                self._agent_event_notifier.activated.connect(_on_agent_queue_wakeup)
+            except Exception as _notifier_err:
+                logging.getLogger(__name__).debug("QSocketNotifier setup fallback to 50ms timer: %s", _notifier_err)
+                self._agent_event_notifier = None
+
         self.event_timer = QTimer()
         self.event_timer.timeout.connect(self.check_agent_events)
-        self.event_timer.start(50)
+        self.event_timer.start(1000 if self._agent_event_notifier is not None else 50)
 
         # Main-thread responsiveness watchdog.  A Qt timer only fires when the
         # event loop gets control, so drift is a cheap, reliable indication
@@ -630,8 +659,17 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         self._device_check_enabled = False  # Will be enabled after initialization
 
         # Run one-time StepRunner → Workflow data migration before any workflow operations
-        from distr.core.workflow.service import migrate_step_runner_data
-        migration_ok = migrate_step_runner_data()
+        _mig_stamp = os.path.join(DB_DIR, ".steprunner_migrated_v1")
+        migration_ok = True
+        if not os.path.isfile(_mig_stamp):
+            from distr.core.workflow.service import migrate_step_runner_data
+            migration_ok = migrate_step_runner_data()
+            if migration_ok:
+                try:
+                    with open(_mig_stamp, "w", encoding="utf-8") as _sf:
+                        _sf.write("ok\n")
+                except OSError:
+                    pass
         if migration_ok:
             logger.info("StepRunner migration check passed — ready for workflow operations.")
         else:
@@ -1276,8 +1314,12 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         # Update menu before showing to ensure all items are enabled
         self.oracle_window.update_menu()
         if self.oracle_window.oracle_visible:
-            logger.info("Showing oracle window after EULA acceptance and device selection")
-            self.oracle_window.show()
+            if self._maybe_start_native_oracle_shell():
+                logger.info("Using native 120 Hz Metal Oracle shell; keeping PyQt6 orb hidden")
+                self.oracle_window.hide()
+            else:
+                logger.info("Showing oracle window after EULA acceptance and device selection")
+                self.oracle_window.show()
         else:
             logger.info("Keeping oracle window hidden from saved visibility setting")
 
@@ -1291,6 +1333,35 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         # Enable device check timer after initialization is complete
         # Use a delay to ensure everything is fully initialized
         QTimer.singleShot(2000, self._enable_device_check_timer)
+
+    def _maybe_start_native_oracle_shell(self) -> bool:
+        """Start the opt-in 120 Hz Swift/Metal Oracle shell and bind it to EventHookDispatcher."""
+        try:
+            from distr.gui.oracle.native_shell_bridge import NativeOracleShell, is_native_oracle_enabled
+
+            if not is_native_oracle_enabled(settings=getattr(self, "settings", None)):
+                return False
+            if getattr(self, "_native_oracle_shell", None) is not None:
+                return True
+            shell = NativeOracleShell()
+            shell.start(state="idle", timeout_s=1.5)
+            self._native_oracle_shell = shell
+            dispatcher = getattr(self.oracle_window, "_event_dispatcher", None)
+            if dispatcher is not None and hasattr(dispatcher, "event_hook_fired"):
+                dispatcher.event_hook_fired.connect(lambda new_hook, _old: shell.sync_hook(new_hook))
+            return True
+        except Exception as exc:
+            logger.warning("Native Metal Oracle shell unavailable, falling back to PyQt6 Oracle: %s", exc)
+            return False
+
+    def _stop_native_oracle_shell(self) -> None:
+        shell = getattr(self, "_native_oracle_shell", None)
+        if shell is not None:
+            self._native_oracle_shell = None
+            try:
+                shell.stop()
+            except Exception as exc:
+                logger.debug("Error stopping native Metal Oracle shell: %s", exc)
 
     def _show_startup_splash_if_needed(self):
         """Play the intro video in its own process so app startup cannot freeze it."""
@@ -1331,14 +1402,17 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             if self._startup_splash_timer is not None:
                 self._startup_splash_timer.stop()
             self._startup_splash_process = None
-            self._maybe_show_about_window()
+            # The splash video already played the DecisionsAI intro audio; skip doubling it on first About open.
+            self._maybe_show_about_window(play_audio=False)
 
-    def _maybe_show_about_window(self):
+    def _maybe_show_about_window(self, *, play_audio: bool = True):
         if not self.settings.get("show_about", False):  # Default to False
             logger.info("About window disabled in settings")
             return
         try:
-            logger.info("Showing about window based on settings")
+            logger.info("Showing about window based on settings (play_audio=%s)", play_audio)
+            if not play_audio and hasattr(self.about_window, "suppress_next_audio"):
+                self.about_window.suppress_next_audio()
             self.about_window.center_on_screen(self.oracle_window)
             self.about_window.show()
         except Exception as exc:
@@ -1354,7 +1428,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             except Exception:
                 pass
             self._startup_splash_process = None
-            self._maybe_show_about_window()
+            self._maybe_show_about_window(play_audio=False)
 
     def _offer_macos_permissions_setup(self):
         """After boot settles, guide the user through macOS desktop permissions if needed."""
@@ -1836,7 +1910,10 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         logger.info("Starting application shutdown and cleanup (slow path)...")
         
         try:
+            self._stop_native_oracle_shell()
             # Stop all timers first
+            if getattr(self, '_agent_event_notifier', None) is not None:
+                self._agent_event_notifier.setEnabled(False)
             if hasattr(self, 'event_timer'):
                 self.event_timer.stop()
             if hasattr(self, 'health_check_timer'):
@@ -1987,6 +2064,8 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             pass
 
         try:
+            if getattr(self, "_agent_event_notifier", None) is not None:
+                self._agent_event_notifier.setEnabled(False)
             if hasattr(self, "event_timer"):
                 self.event_timer.stop()
             if hasattr(self, "health_check_timer"):
@@ -2000,6 +2079,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             if hasattr(self, "initiative_service"):
                 self.initiative_service.stop()
 
+            self._stop_native_oracle_shell()
             if hasattr(self, "oracle_window") and self.oracle_window:
                 try:
                     self.oracle_window.save_listening_state()

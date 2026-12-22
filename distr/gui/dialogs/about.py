@@ -98,9 +98,11 @@ _TAB_LINE_HEIGHT = 1.5
 _TAB_LINE_HEIGHT_PX = round(_TAB_FONT_SIZE_PX * _TAB_LINE_HEIGHT)
 _TAB_PADDING_PX = 20
 _TAB_TEXT_COLOR = "#ffffff"
-_TAB_MUTED_COLOR = "#aab4c4"
-_TAB_LINK_COLOR = "#4a9eff"
-_TAB_PANEL_BG = "#0f1a2c"  # match the About window background for consistency
+_TAB_MUTED_COLOR = "#b7c6de"
+_TAB_LINK_COLOR = "#5aa9ff"
+_TAB_PANEL_BG = "#172542"  # DecisionsAI dropdown blue so active tab and content area stand out cleanly
+_TAB_INACTIVE_BG = "#0c1526"
+_TAB_BORDER_COLOR = "#2d4166"
 
 
 def _tab_line_height_css() -> str:
@@ -118,6 +120,30 @@ def _tab_body_stylesheet() -> str:
                 font-size: {_TAB_FONT_SIZE_PX}px;
                 line-height: {_tab_line_height_css()};
                 font-family: {_TAB_FONT_FAMILY};
+            }}
+            QTextBrowser QScrollBar:vertical {{
+                background: {_TAB_PANEL_BG};
+                width: 10px;
+                margin: 4px 2px 4px 2px;
+                border: none;
+            }}
+            QTextBrowser QScrollBar::handle:vertical {{
+                background: #2f466e;
+                min-height: 28px;
+                border-radius: 5px;
+            }}
+            QTextBrowser QScrollBar::handle:vertical:hover {{
+                background: #426196;
+            }}
+            QTextBrowser QScrollBar::add-line:vertical,
+            QTextBrowser QScrollBar::sub-line:vertical {{
+                height: 0px;
+                border: none;
+                background: none;
+            }}
+            QTextBrowser QScrollBar::add-page:vertical,
+            QTextBrowser QScrollBar::sub-page:vertical {{
+                background: none;
             }}
             QTextBrowser a {{
                 color: {_TAB_LINK_COLOR};
@@ -173,6 +199,7 @@ def _embed_browser_with_back(tab_layout: QtWidgets.QVBoxLayout, browser: QtWidge
     browser.setOpenLinks(True)
 
     nav = QtWidgets.QWidget()
+    nav.setStyleSheet(f"background-color: {_TAB_PANEL_BG};")
     nav_layout = QtWidgets.QHBoxLayout(nav)
     nav_layout.setContentsMargins(12, 8, 12, 0)
     nav_layout.setSpacing(8)
@@ -226,10 +253,15 @@ class AboutWindow(QtWidgets.QMainWindow):
             parent (QWidget, optional): Parent widget
         """
         super().__init__(parent)
+        self._suppress_next_audio = False
         self._setup_window()
         self._create_layout()
         self._setup_content()
         self.center_on_screen()
+
+    def suppress_next_audio(self) -> None:
+        """Skip the chime on the very next showEvent (used right after the startup splash video)."""
+        self._suppress_next_audio = True
 
     def _setup_window(self):
         """Configure main window properties and styling."""
@@ -301,9 +333,12 @@ class AboutWindow(QtWidgets.QMainWindow):
         tab_widget = QtWidgets.QTabWidget()
         tab_widget.setStyleSheet(f"""
             QTabWidget::pane {{
-                border: 1px solid #2a3a4c;
-                background-color: #0f1a2c;
-                border-radius: 4px;        
+                border: 1px solid {_TAB_BORDER_COLOR};
+                background-color: {_TAB_PANEL_BG};
+                border-top-right-radius: 6px;
+                border-bottom-left-radius: 6px;
+                border-bottom-right-radius: 6px;
+                border-top-left-radius: 0px;
                 padding: 0px;
                 margin: 0px;
                 top: -1px;
@@ -312,28 +347,36 @@ class AboutWindow(QtWidgets.QMainWindow):
                 margin-left: 0px;
                 padding-left: 0px;
                 alignment: left;
+                background: transparent;
             }}
             QTabWidget::tab-bar {{
                 alignment: left;
             }}
             QTabBar::tab {{
-                background-color: #0f1a2c;
-                color: #cccccc;
-                padding: 8px 20px;
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
-                margin-right: 2px;
+                background-color: {_TAB_INACTIVE_BG};
+                color: #9eb0cc;
+                padding: 9px 22px;
+                border: 1px solid #1f304d;
+                border-bottom: 1px solid {_TAB_BORDER_COLOR};
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                margin-right: 4px;
                 font-size: 14px;
+                font-weight: 500;
             }}
             QTabBar::tab:selected {{
-                background-color: #0f1a2c;
+                background-color: {_TAB_PANEL_BG};
                 color: #ffffff;
+                font-weight: 600;
                 border-top: 2px solid #ff8800;
-                border-bottom: 1px solid #0f1a2c;
+                border-left: 1px solid {_TAB_BORDER_COLOR};
+                border-right: 1px solid {_TAB_BORDER_COLOR};
+                border-bottom: 1px solid {_TAB_PANEL_BG};
                 margin-bottom: -1px;
             }}
-            QTabBar::tab:hover {{
-                background-color: #1a2a3c;
+            QTabBar::tab:!selected:hover {{
+                background-color: #132038;
+                color: #e6eefc;
             }}
         """)
         
@@ -348,6 +391,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         
         # Create About tab (FIRST) - simple QTextBrowser with its own scrolling
         about_tab = QtWidgets.QWidget()
+        about_tab.setStyleSheet(f"background-color: {_TAB_PANEL_BG};")
         about_tab.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         about_layout = QtWidgets.QVBoxLayout(about_tab)
         about_layout.setContentsMargins(0, 0, 0, 0)
@@ -374,9 +418,12 @@ class AboutWindow(QtWidgets.QMainWindow):
                 "For everyday work, it is a voice-first desktop agent. A small floating Oracle "
                 "stays on your screen so you can talk instead of typing. Hold Option and Command "
                 "to ask DecisionsAI a question or kick off a task, or hold Control and Command to "
-                "dictate cleanly into any app you are already using. It connects to Gmail, Google "
-                "Workspace, MailShot, and WhatsApp, runs scheduled automations, stores reusable "
-                "snippets, and replays recorded desktop actions."
+                "dictate cleanly into any app you are already using. Turn on Basejump Live from "
+                "the Oracle menu when you want a real-time voice and screen co-pilot that sees "
+                "what you are looking at, points with its own cursor, draws arrows and clear "
+                "explanation cards on screen, and clicks or scrolls right alongside you. It also "
+                "connects to Gmail, Google Workspace, MailShot, and WhatsApp, runs scheduled "
+                "automations, stores reusable snippets, and replays recorded desktop actions."
             ),
             (
                 "For software projects, it is a full development environment. Planning turns your "
@@ -443,6 +490,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         
         # Create Changelog tab - simple QTextBrowser with its own scrolling
         changelog_tab = QtWidgets.QWidget()
+        changelog_tab.setStyleSheet(f"background-color: {_TAB_PANEL_BG};")
         changelog_tab.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         changelog_layout = QtWidgets.QVBoxLayout(changelog_tab)
         changelog_layout.setContentsMargins(0, 0, 0, 0)
@@ -481,6 +529,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         
         # Create Credits tab - simple QTextBrowser like changelog
         credits_tab = QtWidgets.QWidget()
+        credits_tab.setStyleSheet(f"background-color: {_TAB_PANEL_BG};")
         credits_tab.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         credits_layout = QtWidgets.QVBoxLayout(credits_tab)
         credits_layout.setContentsMargins(0, 0, 0, 0)
@@ -493,32 +542,38 @@ class AboutWindow(QtWidgets.QMainWindow):
         
         credits_sections = {
             "The engine room": [
-                ("Pipecat — real-time voice framework", "https://pipecat.ai/"),
-                ("FastAPI — the relay and API surface", "https://fastapi.tiangolo.com/"),
-                ("PyQt6 — this very window", "https://www.riverbankcomputing.com/software/pyqt/"),
-                ("Pydantic — validation that holds", "https://docs.pydantic.dev/"),
-                ("Playwright — browser automation", "https://playwright.dev/"),
-                ("PyAutoGUI — desktop actions", "https://pyautogui.readthedocs.io/"),
+                ("Pipecat - real-time voice framework", "https://pipecat.ai/"),
+                ("FastAPI - the relay and API surface", "https://fastapi.tiangolo.com/"),
+                ("PyQt6 - this very window and desktop overlays", "https://www.riverbankcomputing.com/software/pyqt/"),
+                ("Pydantic - validation that holds", "https://docs.pydantic.dev/"),
+                ("Playwright - browser automation", "https://playwright.dev/"),
+                ("PyAutoGUI - desktop actions", "https://pyautogui.readthedocs.io/"),
+                ("Go & Apple Vision - fast native screen targeting for Basejump Live", "https://go.dev/"),
+                ("FFmpeg - video stitching, audio mixing, and Cutroom export", "https://ffmpeg.org/"),
+                ("Mermaid.js - live architecture and flow diagrams", "https://mermaid.js.org/"),
             ],
             "Ears and mouths": [
-                ("Whisper.cpp — speech to text", "https://github.com/ggml-org/whisper.cpp"),
-                ("AssemblyAI — transcription", "https://www.assemblyai.com/"),
-                ("Vosk — offline ASR", "https://alphacephei.com/vosk/"),
-                ("Kokoro — local text to speech", "https://github.com/thewh1teagle/kokoro-onnx/"),
-                ("ElevenLabs — cloud voices", "https://elevenlabs.io/"),
-                ("Coqui TTS — voice cloning", "https://github.com/coqui-ai/TTS"),
-                ("FishAudio — voice", "https://fish.audio/"),
+                ("ONNX Runtime & Parakeet - fast local speech recognition", "https://onnxruntime.ai/"),
+                ("Whisper.cpp - local speech to text", "https://github.com/ggml-org/whisper.cpp"),
+                ("AssemblyAI - cloud transcription", "https://www.assemblyai.com/"),
+                ("Vosk - offline speech recognition", "https://alphacephei.com/vosk/"),
+                ("Kokoro - local text to speech", "https://github.com/thewh1teagle/kokoro-onnx/"),
+                ("ElevenLabs - cloud voices", "https://elevenlabs.io/"),
+                ("Coqui TTS - voice cloning", "https://github.com/coqui-ai/TTS"),
+                ("FishAudio - expressive voices", "https://fish.audio/"),
             ],
-            "Brains": [
-                ("OpenAI — GPT models", "https://openai.com/"),
-                ("Anthropic — Claude", "https://www.anthropic.com/"),
-                ("OpenRouter — one key, many models", "https://openrouter.ai/"),
-                ("Ollama — run a model at home", "https://ollama.com/"),
+            "Brains & media": [
+                ("Google Gemini - Gemini Live real-time screen & voice", "https://ai.google.dev/"),
+                ("OpenAI - GPT models", "https://openai.com/"),
+                ("Anthropic - Claude", "https://www.anthropic.com/"),
+                ("OpenRouter - one key, many models", "https://openrouter.ai/"),
+                ("Ollama - run a model at home", "https://ollama.com/"),
+                ("Kie.ai & Kling AI - image and video generation", "https://kie.ai/"),
             ],
             "Pipes and plumbing": [
-                ("Baileys — WhatsApp Web bridge", "https://github.com/WhiskeySockets/Baileys"),
-                ("Telegram Bot API", "https://core.telegram.org/bots/api"),
-                ("Masko — AI design tools", "http://masko.ai/"),
+                ("Baileys - WhatsApp Web bridge", "https://github.com/WhiskeySockets/Baileys"),
+                ("Telegram Bot API - mobile remote control", "https://core.telegram.org/bots/api"),
+                ("Masko - AI design tools", "http://masko.ai/"),
             ],
         }
 
@@ -816,8 +871,11 @@ class AboutWindow(QtWidgets.QMainWindow):
         return footer_widget
 
     def showEvent(self, event):
-        """Play the Decisions chime each time the About window opens."""
+        """Play the Decisions chime when About opens, unless suppressed right after the splash video."""
         super().showEvent(event)
+        if getattr(self, "_suppress_next_audio", False):
+            self._suppress_next_audio = False
+            return
         _play_about_audio()
 
     def _on_read_about_clicked(self) -> None:
