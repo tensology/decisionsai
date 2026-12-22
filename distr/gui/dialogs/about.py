@@ -268,7 +268,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         """Configure main window properties and styling."""
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self.setWindowTitle("About DecisionsAI")
-        self.setMinimumSize(1000, 710)
+        self.setMinimumSize(1000, 650)
         self.setStyleSheet("""
             QMainWindow, QWidget {
                 background-color: #0f1a2c;
@@ -302,7 +302,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         text_widget = QtWidgets.QWidget()
         text_widget.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         text_layout = QtWidgets.QVBoxLayout(text_widget)
-        text_layout.setContentsMargins(42, 38, 12, 24)
+        text_layout.setContentsMargins(42, 34, 12, 30)
         text_layout.setSpacing(14)
 
         # Add title with orange "AI"
@@ -312,12 +312,11 @@ class AboutWindow(QtWidgets.QMainWindow):
         text_layout.addWidget(title_label)
 
         # Add modest spacing before tabbed widget
-        text_layout.addSpacing(12)
+        text_layout.addSpacing(10)
 
         # Add tabbed widget for descriptions and credits
         self._add_tabbed_content(text_layout)
 
-        text_layout.addStretch()
         self.content_layout.addWidget(text_widget, 2)
 
     def _add_tabbed_content(self, layout):
@@ -623,8 +622,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         size_policy = QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         tab_widget.setSizePolicy(size_policy)
         
-        # Set minimum height for the tab container (+60px taller for comfortable reading)
-        tab_widget.setMinimumHeight(510)
+        # Set minimum height for the tab container so it fills down to ~30px bottom margin
+        tab_widget.setMinimumHeight(495)
         
         # Add tab widget directly to layout - it will expand to 100% width
         # The tab bar alignment is already set to left via CSS and tab_bar properties
@@ -777,8 +776,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         # Create a container widget for the right side (image + footer)
         right_side_widget = QtWidgets.QWidget()
         right_side_layout = QtWidgets.QVBoxLayout(right_side_widget)
-        right_side_layout.setContentsMargins(0, 40, 0, 0)  # Added top margin of 40px
-        right_side_layout.setSpacing(20)
+        right_side_layout.setContentsMargins(0, 28, 0, 20)
+        right_side_layout.setSpacing(12)
         
         # Add image
         self.image_label = QtWidgets.QLabel()
@@ -822,8 +821,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         """Create and return the footer widget with credits."""
         footer_widget = QtWidgets.QWidget()
         footer_layout = QtWidgets.QVBoxLayout(footer_widget)
-        footer_layout.setContentsMargins(50, 20, 50, 20)  # Reduced top margin to 20
-        footer_layout.setSpacing(8)
+        footer_layout.setContentsMargins(50, 12, 50, 10)
+        footer_layout.setSpacing(6)
         footer_layout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         
         # Add footer labels - right aligned
