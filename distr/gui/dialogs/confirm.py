@@ -71,6 +71,28 @@ def confirm_yes_no(
         if default_yes
         else QtWidgets.QMessageBox.StandardButton.No
     )
+
+    # Stack and center the icon, message text, and buttons consistently (macOS alert style)
+    # regardless of message length or whether launched from the main app or a standalone process.
+    grid = msg.layout()
+    if isinstance(grid, QtWidgets.QGridLayout):
+        icon_label = msg.findChild(QtWidgets.QLabel, "qt_msgboxex_icon_label")
+        text_label = msg.findChild(QtWidgets.QLabel, "qt_msgbox_label")
+        btn_box = msg.findChild(QtWidgets.QDialogButtonBox, "qt_msgbox_buttonbox")
+        if icon_label is not None and text_label is not None:
+            icon_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            text_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            text_label.setWordWrap(True)
+            grid.removeWidget(icon_label)
+            grid.removeWidget(text_label)
+            if btn_box is not None:
+                grid.removeWidget(btn_box)
+            grid.addWidget(icon_label, 0, 0, 1, 2, QtCore.Qt.AlignmentFlag.AlignHCenter)
+            grid.addWidget(text_label, 1, 0, 1, 2, QtCore.Qt.AlignmentFlag.AlignHCenter)
+            if btn_box is not None:
+                grid.addWidget(btn_box, 2, 0, 1, 2, QtCore.Qt.AlignmentFlag.AlignHCenter)
+            grid.setVerticalSpacing(12)
+
     msg.setWindowModality(QtCore.Qt.WindowModality.ApplicationModal)
     msg.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
 
