@@ -778,8 +778,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         # Create a container widget for the right side (image + footer)
         right_side_widget = QtWidgets.QWidget()
         right_side_layout = QtWidgets.QVBoxLayout(right_side_widget)
-        right_side_layout.setContentsMargins(0, 28, 0, 20)
-        right_side_layout.setSpacing(12)
+        right_side_layout.setContentsMargins(0, 28, 0, 30)
+        right_side_layout.setSpacing(0)
         
         # Add image
         self.image_label = QtWidgets.QLabel()
@@ -790,8 +790,9 @@ class AboutWindow(QtWidgets.QMainWindow):
         self.image_label.setPixmap(scaled_pixmap)
         self.image_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         right_side_layout.addWidget(self.image_label)
+        right_side_layout.addStretch()
         
-        # Add footer under the image
+        # Add footer pinned to the bottom edge so it aligns with the bottom of the left tab box
         footer_widget = self._create_footer_widget()
         right_side_layout.addWidget(footer_widget)
 
@@ -823,9 +824,9 @@ class AboutWindow(QtWidgets.QMainWindow):
         """Create and return the footer widget with credits."""
         footer_widget = QtWidgets.QWidget()
         footer_layout = QtWidgets.QVBoxLayout(footer_widget)
-        footer_layout.setContentsMargins(50, 12, 50, 10)
+        footer_layout.setContentsMargins(50, 0, 50, 0)
         footer_layout.setSpacing(6)
-        footer_layout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        footer_layout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
         
         # Add footer labels - right aligned
         current_year = datetime.now().year
