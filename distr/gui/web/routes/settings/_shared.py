@@ -166,6 +166,8 @@ class GeneralSettings(BaseModel):
     default_project_editor: str = Field(default="codex", pattern="^(codex|cursor)$")
     owner_display_name: str = Field(default="", max_length=80)
     ui_language: str = Field(default="en", pattern="^(en|es|fr|ar)$")
+    assistant_language: str = Field(default="", pattern="^$|^auto$|^(en|es|fr|ar)$")
+    artifact_language: str = Field(default="", pattern="^$|^(en|es|fr|ar)$")
     remote_controls_side: str = Field(default="right", pattern="^(left|right)$")
     seasonal_composer_theme: str = Field(
         default="auto",
@@ -444,4 +446,6 @@ class ContextItemUpdate(BaseModel):
 
 class UiPreferencesUpdate(BaseModel):
     ui_language: Optional[str] = Field(default=None, pattern="^(en|es|fr|ar)$")
+    assistant_language: Optional[str] = Field(default=None, pattern="^$|^auto$|^(en|es|fr|ar)$")
+    artifact_language: Optional[str] = Field(default=None, pattern="^$|^(en|es|fr|ar)$")
     remote_controls_side: Optional[str] = Field(default=None, pattern="^(left|right)$")

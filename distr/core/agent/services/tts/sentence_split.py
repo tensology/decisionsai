@@ -9,10 +9,11 @@ _PLACEHOLDER = "\x00DOT\x00"
 _DECIMAL_RE = re.compile(r"(\d)\.(\d)")
 _ABBREV_RE = re.compile(
     r"\b(?:"
-    r"Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No|Vol|Ch|Fig|Sec|Art|Ref|"
+    r"Mr|Mrs|Ms|Dr|Prof|Sr|Sra|Dra|Jr|St|No|Vol|Ch|Fig|Sec|Art|Ref|"
+    r"M|Mme|Mlle|"
     r"Ave|Blvd|Dept|Est|Ltd|Inc|Corp|Co|"
     r"vs|etc|cf|approx|ibid|"
-    r"e\.g|i\.e|op\.cit|"
+    r"e\.g|i\.e|p\.ej|op\.cit|"
     r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
     r")\.",
     re.IGNORECASE,
@@ -33,9 +34,9 @@ _WORD_RE = re.compile(r"\b[\w']+\b")
 # ambiguous "[^.!?]*\w[^.!?]*", which backtracked catastrophically on long text
 # with no full stop (200 words took 5.6 s; a 1,500-char reply froze the voice).
 _SENTENCE_BOUNDARY_RE = re.compile(
-    r"((?=[^.!?]*\w)[^.!?]*[.!?]+[\"'”’)\]]*)(\s+|$|(?=[A-Z0-9]))"
+    r"((?=[^.!?؟]*\w)[^.!?؟]*[.!?؟]+(?:[\"'”’)\]]|\s*»)*)(\s+|$|(?=[A-Z0-9]))"
 )
-_HAS_STOP_RE = re.compile(r"[.!?]")
+_HAS_STOP_RE = re.compile(r"[.!?؟]")
 
 
 def spoken_word_count(text: str) -> int:

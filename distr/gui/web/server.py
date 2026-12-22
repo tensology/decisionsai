@@ -387,7 +387,16 @@ def create_app() -> FastAPI:
                 require_internal_token_request(request)
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-        response = await call_next(request)
+        from distr.core.i18n import (
+            reset_request_language,
+            resolve_request_language,
+            set_request_language,
+        )
+        _lang_token = set_request_language(resolve_request_language(request))
+        try:
+            response = await call_next(request)
+        finally:
+            reset_request_language(_lang_token)
         same_origin_frame = _allows_same_origin_framing(path)
         development_origins = (
             " http://localhost:* https://localhost:* http://127.0.0.1:* https://127.0.0.1:*"
@@ -411,16 +420,17 @@ def create_app() -> FastAPI:
     def _template_context(request: Request, base_path: str) -> dict:
         # Starlette 1.0+: request is passed as first arg to TemplateResponse, not in context
         from distr.core.i18n import (
-            get_catalog,
+            get_bootstrap_payload,
             get_remote_controls_side,
-            resolve_request_language,
+            get_ui_language,
             translate as i18n_translate,
+            translate_plural as i18n_translate_plural,
         )
         from distr.core.workflow.development_control import DEVELOPMENT_TIMER_MENU
 
-        ui_lang = resolve_request_language(request)
-        i18n_catalog = get_catalog(ui_lang)
-        i18n_catalog["remote_controls_side"] = get_remote_controls_side()
+        ui_lang = get_ui_language()
+        i18n_boot = get_bootstrap_payload(ui_lang)
+        i18n_boot["remote_controls_side"] = get_remote_controls_side()
 
         return {
             "base_path": base_path,
@@ -432,11 +442,12 @@ def create_app() -> FastAPI:
             "chat_js_mtime": _static_mtime_token("chat/js/chat.js"),
             "development_timer_menu": DEVELOPMENT_TIMER_MENU,
             "ui_lang": ui_lang,
-            "ui_dir": i18n_catalog["dir"],
-            "remote_controls_side": i18n_catalog["remote_controls_side"],
-            "supported_languages": i18n_catalog["languages"],
-            "i18n_catalog": i18n_catalog,
+            "ui_dir": i18n_boot["dir"],
+            "remote_controls_side": i18n_boot["remote_controls_side"],
+            "supported_languages": i18n_boot["languages"],
+            "i18n_boot": i18n_boot,
             "t": lambda key, default=None, **kw: i18n_translate(key, lang=ui_lang, default=default, **kw),
+            "tp": lambda key, count, default=None, **kw: i18n_translate_plural(key, count, lang=ui_lang, default=default, **kw),
         }
 
     @app.post("/api/harness/events")

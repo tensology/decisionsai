@@ -846,9 +846,93 @@ time {
     font-variant-numeric: tabular-nums;
 }
 
-/* Keep code blocks and terminal snippets left-to-right when Arabic RTL is active */
+/* ==========================================================================
+   Internationalization (i18n), Arabic RTL & BiDi Isolation
+   ========================================================================== */
+
+/* Logical utility helpers (complement prebuilt tailwind-prod.css) */
+.text-start { text-align: start; }
+.text-end { text-align: end; }
+.ms-1 { margin-inline-start: 0.25rem; }
+.me-1 { margin-inline-end: 0.25rem; }
+.ms-2 { margin-inline-start: 0.5rem; }
+.me-2 { margin-inline-end: 0.5rem; }
+.ms-3 { margin-inline-start: 0.75rem; }
+.me-3 { margin-inline-end: 0.75rem; }
+.ms-auto { margin-inline-start: auto; }
+.me-auto { margin-inline-end: auto; }
+.ps-2 { padding-inline-start: 0.5rem; }
+.pe-2 { padding-inline-end: 0.5rem; }
+.ps-3 { padding-inline-start: 0.75rem; }
+.pe-3 { padding-inline-end: 0.75rem; }
+
+/* Arabic typography: disable letter-spacing so cursive ligatures never break */
+html[dir="rtl"] body {
+    font-family: "IBM Plex Sans Arabic", "Geeza Pro", "Segoe UI", "Tahoma", "Quicksand", sans-serif;
+    letter-spacing: 0;
+    line-height: 1.65;
+}
+
+html[dir="rtl"] .tracking-tight,
+html[dir="rtl"] .tracking-wide,
+html[dir="rtl"] .tracking-wider,
+html[dir="rtl"] .tracking-widest {
+    letter-spacing: 0 !important;
+}
+
+/* Keep code blocks, terminal snippets, paths, URLs, and emails LTR-isolated in RTL */
 html[dir="rtl"] code,
-html[dir="rtl"] pre {
+html[dir="rtl"] pre,
+html[dir="rtl"] kbd,
+html[dir="rtl"] .bidi-ltr,
+html[dir="rtl"] input[type="url"],
+html[dir="rtl"] input[type="email"] {
+    direction: ltr;
+    unicode-bidi: isolate;
+}
+
+bdi {
+    unicode-bidi: isolate;
+}
+
+/* Mirror directional icons (chevrons, arrows, sidebar toggles) in RTL */
+html[dir="rtl"] .rtl-flip {
+    transform: scaleX(-1);
+}
+
+/* Mirror Tailwind physical utilities inside RTL without mutating tailwind-prod.css */
+html[dir="rtl"] .space-x-2 > :not([hidden]) ~ :not([hidden]),
+html[dir="rtl"] .space-x-3 > :not([hidden]) ~ :not([hidden]),
+html[dir="rtl"] .space-x-4 > :not([hidden]) ~ :not([hidden]),
+html[dir="rtl"] .space-x-8 > :not([hidden]) ~ :not([hidden]) {
+    --tw-space-x-reverse: 1;
+}
+
+html[dir="rtl"] .text-left {
+    text-align: right;
+}
+
+html[dir="rtl"] .text-right {
+    text-align: left;
+}
+
+html[dir="rtl"] .ml-1 { margin-left: 0; margin-right: 0.25rem; }
+html[dir="rtl"] .mr-1 { margin-right: 0; margin-left: 0.25rem; }
+html[dir="rtl"] .ml-2 { margin-left: 0; margin-right: 0.5rem; }
+html[dir="rtl"] .mr-2 { margin-right: 0; margin-left: 0.5rem; }
+html[dir="rtl"] .ml-3 { margin-left: 0; margin-right: 0.75rem; }
+html[dir="rtl"] .mr-3 { margin-right: 0; margin-left: 0.75rem; }
+html[dir="rtl"] .ml-auto { margin-left: 0; margin-right: auto; }
+html[dir="rtl"] .mr-auto { margin-right: 0; margin-left: auto; }
+html[dir="rtl"] .pl-2 { padding-left: 0; padding-right: 0.5rem; }
+html[dir="rtl"] .pr-2 { padding-right: 0; padding-left: 0.5rem; }
+html[dir="rtl"] .pl-3 { padding-left: 0; padding-right: 0.75rem; }
+html[dir="rtl"] .pr-3 { padding-right: 0; padding-left: 0.75rem; }
+html[dir="rtl"] .pl-4 { padding-left: 0; padding-right: 1rem; }
+html[dir="rtl"] .pr-4 { padding-right: 0; padding-left: 1rem; }
+
+/* Keep brand lockup LTR so "Decisions AI" stays intact in Arabic */
+html[dir="rtl"] .app-brand {
     direction: ltr;
     unicode-bidi: isolate;
 }

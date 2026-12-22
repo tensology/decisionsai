@@ -359,28 +359,47 @@ def _broadcast_ui_preferences(*, ui_language: str, remote_controls_side: str) ->
 def update_ui_preferences(
     *,
     ui_language: Optional[str] = None,
+    assistant_language: Optional[str] = None,
+    artifact_language: Optional[str] = None,
     remote_controls_side: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Persist UI language and/or remote controls side and broadcast in real time."""
+    """Persist UI language profile and/or remote controls side and broadcast in real time."""
     from distr.core.i18n import (
         get_ui_direction,
         normalize_language,
+        normalize_optional_language,
         normalize_remote_controls_side,
     )
 
     settings = load_settings_from_db()
     if ui_language is not None:
         settings["ui_language"] = normalize_language(ui_language)
+    if assistant_language is not None:
+        settings["assistant_language"] = normalize_optional_language(assistant_language, allow_auto=True)
+    if artifact_language is not None:
+        settings["artifact_language"] = normalize_optional_language(artifact_language, allow_auto=False)
     if remote_controls_side is not None:
         settings["remote_controls_side"] = normalize_remote_controls_side(remote_controls_side)
     save_settings_to_db(settings)
 
     lang = normalize_language(settings.get("ui_language"))
+    asst_lang = normalize_optional_language(settings.get("assistant_language"), allow_auto=True)
+    art_lang = normalize_optional_language(settings.get("artifact_language"), allow_auto=False)
     side = normalize_remote_controls_side(settings.get("remote_controls_side"))
     _broadcast_ui_preferences(ui_language=lang, remote_controls_side=side)
+    try:
+        from distr.gui.i18n_qt import notify_qt_language_changed
+
+        notify_qt_language_changed(lang)
+    except Exception:
+        pass
     return {
         "ui_language": lang,
         "ui_direction": get_ui_direction(lang),
+        "assistant_language": asst_lang,
+        "effective_assistant_language": asst_lang or lang,
+        "artifact_language": art_lang,
+        "effective_artifact_language": art_lang or lang,
         "remote_controls_side": side,
     }
 

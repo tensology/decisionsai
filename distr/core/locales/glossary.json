@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "preserve_exact": [
+    "DecisionsAI",
+    "MCP",
+    "Monk Mode",
+    "LLM",
+    "API",
+    "Git",
+    "Playwright"
+  ],
+  "terms": {
+    "Agents": {
+      "en": "Agents",
+      "es": "Agentes",
+      "fr": "Agents",
+      "ar": "الوكلاء"
+    },
+    "Actions": {
+      "en": "Actions",
+      "es": "Acciones",
+      "fr": "Actions",
+      "ar": "الإجراءات"
+    },
+    "Snippets": {
+      "en": "Snippets",
+      "es": "Fragmentos",
+      "fr": "Extraits",
+      "ar": "المقتطفات"
+    },
+    "Development": {
+      "en": "Development",
+      "es": "Desarrollo",
+      "fr": "Développement",
+      "ar": "التطوير"
+    },
+    "Workflows": {
+      "en": "Workflows",
+      "es": "Flujos de trabajo",
+      "fr": "Flux de travail",
+      "ar": "سير العمل"
+    },
+    "Automations": {
+      "en": "Automations",
+      "es": "Automatizaciones",
+      "fr": "Automatisations",
+      "ar": "الأتمتة"
+    },
+    "Ticket Boards": {
+      "en": "Ticket Boards",
+      "es": "Tableros de tickets",
+      "fr": "Tableaux de tickets",
+      "ar": "لوحات التذاكر"
+    },
+    "Calendar": {
+      "en": "Calendar",
+      "es": "Calendario",
+      "fr": "Calendrier",
+      "ar": "التقويم"
+    },
+    "Settings": {
+      "en": "Settings",
+      "es": "Configuración",
+      "fr": "Paramètres",
+      "ar": "الإعدادات"
+    },
+    "Projects": {
+      "en": "Projects",
+      "es": "Proyectos",
+      "fr": "Projets",
+      "ar": "المشاريع"
+    },
+    "Skills": {
+      "en": "Skills",
+      "es": "Habilidades",
+      "fr": "Compétences",
+      "ar": "المهارات"
+    },
+    "Reports": {
+      "en": "Reports",
+      "es": "Informes",
+      "fr": "Rapports",
+      "ar": "التقارير"
+    }
+  }
+}

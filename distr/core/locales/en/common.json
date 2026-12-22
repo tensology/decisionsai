@@ -1,0 +1,62 @@
+{
+  "nav.agents": "Agents",
+  "nav.actions": "Actions",
+  "nav.snippets": "Snippets",
+  "nav.development": "Development",
+  "nav.calendar": "Calendar",
+  "nav.website": "Website",
+  "nav.docs": "Docs",
+  "nav.discord": "Discord Community",
+  "nav.settings": "Settings",
+  "common.save": "Save",
+  "common.save_settings": "Save Settings",
+  "common.cancel": "Cancel",
+  "common.close": "Close",
+  "common.delete": "Delete",
+  "common.edit": "Edit",
+  "common.add": "Add",
+  "common.create": "Create",
+  "common.search": "Search",
+  "common.loading": "Loading...",
+  "common.saving": "Saving...",
+  "common.saved": "Saved",
+  "common.error": "Error",
+  "common.enabled": "Enabled",
+  "common.disabled": "Disabled",
+  "common.reset": "Reset",
+  "common.refresh": "Refresh",
+  "common.send": "Send",
+  "common.copy": "Copy",
+  "common.online": "Online",
+  "common.offline": "Offline",
+  "common.connected": "Connected",
+  "common.disconnected": "Disconnected",
+  "common.confirm": "Confirm",
+  "common.back": "Back",
+  "common.next": "Next",
+  "api.settings_saved": "Settings saved and oracle updated",
+  "api.voice_saved": "Voice selection saved",
+  "api.preferences_saved": "Preferences saved",
+  "api.invalid_language": "Unsupported language code",
+  "api.invalid_remote_side": "Remote controls side must be 'left' or 'right'",
+  "count.items": {
+    "one": "{count} item",
+    "other": "{count} items"
+  },
+  "count.agents": {
+    "one": "{count} agent",
+    "other": "{count} agents"
+  },
+  "count.snippets": {
+    "one": "{count} snippet",
+    "other": "{count} snippets"
+  },
+  "count.actions": {
+    "one": "{count} action",
+    "other": "{count} actions"
+  },
+  "count.workflows": {
+    "one": "{count} workflow",
+    "other": "{count} workflows"
+  }
+}

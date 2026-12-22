@@ -41,20 +41,28 @@ def generate_tts_audio(
     provider: str = None,
     voice: str = None,
     speed: float = 1.0,
+    lang: str = None,
 ) -> str:
     """
     Generate TTS audio for arbitrary text and return the WAV file path.
     If provider/voice not specified, reads from settings DB (tts_provider, kokoro_voice/elevenlabs_voice/openai_voice).
     """
     from distr.core.utils import load_settings_from_db
+    from distr.core.i18n import get_stt_language_code
     from distr.core.agent.services.llm.text_utils import clean_text_for_tts
     settings = load_settings_from_db()
+    active_lang = get_stt_language_code(lang)
     prov = _tts_provider_to_internal(provider or settings.get("tts_provider", "Kokoro (Offline)"))
     if voice is None:
         # Resolve default voice from settings via registry descriptor
         try:
             descriptor = tts_registry.get(prov)
-            voice = (settings.get(descriptor.settings_key) or descriptor.default_voice).strip()
+            configured_voice = (settings.get(descriptor.settings_key) or "").strip()
+            if (not configured_voice or configured_voice == descriptor.default_voice) and active_lang != "en":
+                lang_voice = descriptor.default_voice_for_language(active_lang)
+                voice = (lang_voice or configured_voice or descriptor.default_voice).strip()
+            else:
+                voice = (configured_voice or descriptor.default_voice).strip()
         except KeyError:
             voice = "af_heart"
     else:
@@ -69,7 +77,7 @@ def generate_tts_audio(
         raise ValueError("Text is required for TTS (after cleaning)")
     speed = max(0.5, min(2.0, float(speed)))
     os.makedirs(TMP_DIR, exist_ok=True)
-    cache_key = hashlib.md5(f"{text}:{prov}:{voice}:{speed}".encode()).hexdigest()[:12]
+    cache_key = hashlib.md5(f"{text}:{prov}:{voice}:{speed}:{active_lang}".encode()).hexdigest()[:12]
     out_file = os.path.join(TMP_DIR, f"tts_chat_{prov}_{cache_key}.wav")
     if prov not in ("elevenlabs", "coqui") and os.path.exists(out_file):
         logger.debug("Using cached TTS: %s", out_file)

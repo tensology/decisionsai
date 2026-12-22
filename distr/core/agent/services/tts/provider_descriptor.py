@@ -224,6 +224,10 @@ class TTSProviderDescriptor(ABC):
         """
         ...
 
+    def default_voice_for_language(self, lang: str) -> Optional[str]:
+        """Return a language-appropriate default voice id for *lang*, or None."""
+        return None
+
     # ------------------------------------------------------------------
     # Voice cloning (optional — default raises NotImplementedError)
     # ------------------------------------------------------------------

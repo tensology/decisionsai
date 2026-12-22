@@ -1,0 +1,62 @@
+{
+  "nav.agents": "Agentes",
+  "nav.actions": "Acciones",
+  "nav.snippets": "Fragmentos",
+  "nav.development": "Desarrollo",
+  "nav.calendar": "Calendario",
+  "nav.website": "Sitio web",
+  "nav.docs": "Documentación",
+  "nav.discord": "Comunidad de Discord",
+  "nav.settings": "Configuración",
+  "common.save": "Guardar",
+  "common.save_settings": "Guardar configuración",
+  "common.cancel": "Cancelar",
+  "common.close": "Cerrar",
+  "common.delete": "Eliminar",
+  "common.edit": "Editar",
+  "common.add": "Añadir",
+  "common.create": "Crear",
+  "common.search": "Buscar",
+  "common.loading": "Cargando...",
+  "common.saving": "Guardando...",
+  "common.saved": "Guardado",
+  "common.error": "Error",
+  "common.enabled": "Activado",
+  "common.disabled": "Desactivado",
+  "common.reset": "Restablecer",
+  "common.refresh": "Actualizar",
+  "common.send": "Enviar",
+  "common.copy": "Copiar",
+  "common.online": "En línea",
+  "common.offline": "Sin conexión",
+  "common.connected": "Conectado",
+  "common.disconnected": "Desconectado",
+  "common.confirm": "Confirmar",
+  "common.back": "Atrás",
+  "common.next": "Siguiente",
+  "api.settings_saved": "Configuración guardada y oráculo actualizado",
+  "api.voice_saved": "Selección de voz guardada",
+  "api.preferences_saved": "Preferencias guardadas",
+  "api.invalid_language": "Código de idioma no compatible",
+  "api.invalid_remote_side": "La posición de los controles remotos debe ser 'left' o 'right'",
+  "count.items": {
+    "one": "{count} elemento",
+    "other": "{count} elementos"
+  },
+  "count.agents": {
+    "one": "{count} agente",
+    "other": "{count} agentes"
+  },
+  "count.snippets": {
+    "one": "{count} fragmento",
+    "other": "{count} fragmentos"
+  },
+  "count.actions": {
+    "one": "{count} acción",
+    "other": "{count} acciones"
+  },
+  "count.workflows": {
+    "one": "{count} flujo de trabajo",
+    "other": "{count} flujos de trabajo"
+  }
+}

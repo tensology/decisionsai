@@ -117,6 +117,7 @@ Configure everything in one place through the local Settings UI:
 - **LLMs, Voice, and Live Leaderboard**: Connect local Ollama models or cloud providers (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, NVIDIA, DeepSeek, KiloCode, Kie.ai, ElevenLabs, Fish Audio, AssemblyAI) in **Settings -> LLMs**. Use the built-in **LLM Leaderboard** to balance cost and quality per role.
 - **MCP Servers**: Connect external MCP servers or enable DecisionsAI's loopback MCP server (`/mcp/`) under **Settings -> MCP Servers**.
 - **Initiative and Automations**: Set monitored site URLs and quiet hours in **Settings -> Initiative**, or schedule recurring automations in **Development**.
+- **Multiple Languages**: Switch between **English**, **Spanish (Español)**, **French (Français)**, and **Arabic (العربية)** in **Settings**. Arabic enables full right-to-left (RTL) layout, and language preferences carry through to the interface, assistant replies, and voice pipeline.
 
 ## How it fits together
 

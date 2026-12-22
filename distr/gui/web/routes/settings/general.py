@@ -44,12 +44,15 @@ def register_routes(router, templates):
             get_ui_direction,
             list_supported_languages,
             normalize_language,
+            normalize_optional_language,
             normalize_remote_controls_side,
         )
         from distr.core.settings import load_settings_from_db
 
         settings = load_settings_from_db()
         ui_language = normalize_language(settings.get("ui_language"))
+        assistant_language = normalize_optional_language(settings.get("assistant_language"), allow_auto=True)
+        artifact_language = normalize_optional_language(settings.get("artifact_language"), allow_auto=False)
         remote_controls_side = normalize_remote_controls_side(settings.get("remote_controls_side"))
 
         # Prefer tts_provider (canonical id from chat create / agent) then voice_provider (may be display text)
@@ -69,6 +72,8 @@ def register_routes(router, templates):
             "resolved_system_name": system_owner_name(),
             "ui_language": ui_language,
             "ui_direction": get_ui_direction(ui_language),
+            "assistant_language": assistant_language,
+            "artifact_language": artifact_language,
             "remote_controls_side": remote_controls_side,
             "supported_languages": list_supported_languages(),
             "seasonal_composer_theme": settings.get("seasonal_composer_theme") or "auto",
@@ -143,6 +148,45 @@ def register_routes(router, templates):
         payload["remote_controls_side"] = get_remote_controls_side()
         return JSONResponse(payload)
 
+    @router.get("/i18n/{lang}/{namespace}")
+    @route_handler("load i18n namespace bundle")
+    async def get_i18n_namespace_bundle(
+        lang: str,
+        namespace: str,
+        request: Request,
+        v: str | None = None,
+    ):
+        """Return a content-hashed, HTTP-cacheable locale namespace bundle."""
+        from fastapi.responses import Response
+        from distr.core.i18n import (
+            SUPPORTED_LANGUAGES,
+            get_namespace_bundle,
+            normalize_language,
+        )
+
+        active_lang = normalize_language(lang)
+        messages, content_hash = get_namespace_bundle(active_lang, namespace)
+        etag = f'"{active_lang}-{namespace}-{content_hash}"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag})
+
+        cache_control = (
+            "public, max-age=31536000, immutable"
+            if v and v == content_hash
+            else "public, max-age=300, must-revalidate"
+        )
+        return JSONResponse(
+            {
+                "language": active_lang,
+                "dir": SUPPORTED_LANGUAGES[active_lang]["dir"],
+                "bcp47": SUPPORTED_LANGUAGES[active_lang]["bcp47"],
+                "namespace": namespace,
+                "hash": content_hash,
+                "messages": messages,
+            },
+            headers={"ETag": etag, "Cache-Control": cache_control},
+        )
+
     @router.post("/preferences")
     @route_handler("update UI preferences")
     async def update_ui_preferences_route(body: UiPreferencesUpdate):
@@ -152,6 +196,8 @@ def register_routes(router, templates):
 
         result = update_ui_preferences(
             ui_language=body.ui_language,
+            assistant_language=body.assistant_language,
+            artifact_language=body.artifact_language,
             remote_controls_side=body.remote_controls_side,
         )
         return JSONResponse({
@@ -164,10 +210,11 @@ def register_routes(router, templates):
     @route_handler("save voice selection from chat UI")
     async def save_voice_selection_route(body: VoiceSelectionUpdate):
         """Persist TTS provider and voice model to global settings (same as General tab)."""
+        from distr.core.i18n import translate
         from distr.core.services.settings_service import save_voice_selection
 
         save_voice_selection(body.voice_provider, body.voice_model)
-        return JSONResponse({"success": True, "message": "Voice selection saved"})
+        return JSONResponse({"success": True, "message": translate("api.voice_saved")})
 
     @router.post("/about/show")
     @route_handler("show about window")

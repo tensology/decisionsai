@@ -1,0 +1,62 @@
+{
+  "nav.agents": "Agents",
+  "nav.actions": "Actions",
+  "nav.snippets": "Extraits",
+  "nav.development": "Développement",
+  "nav.calendar": "Calendrier",
+  "nav.website": "Site web",
+  "nav.docs": "Documentation",
+  "nav.discord": "Communauté Discord",
+  "nav.settings": "Paramètres",
+  "common.save": "Enregistrer",
+  "common.save_settings": "Enregistrer les paramètres",
+  "common.cancel": "Annuler",
+  "common.close": "Fermer",
+  "common.delete": "Supprimer",
+  "common.edit": "Modifier",
+  "common.add": "Ajouter",
+  "common.create": "Créer",
+  "common.search": "Rechercher",
+  "common.loading": "Chargement...",
+  "common.saving": "Enregistrement...",
+  "common.saved": "Enregistré",
+  "common.error": "Erreur",
+  "common.enabled": "Activé",
+  "common.disabled": "Désactivé",
+  "common.reset": "Réinitialiser",
+  "common.refresh": "Actualiser",
+  "common.send": "Envoyer",
+  "common.copy": "Copier",
+  "common.online": "En ligne",
+  "common.offline": "Hors ligne",
+  "common.connected": "Connecté",
+  "common.disconnected": "Déconnecté",
+  "common.confirm": "Confirmer",
+  "common.back": "Retour",
+  "common.next": "Suivant",
+  "api.settings_saved": "Paramètres enregistrés et oracle mis à jour",
+  "api.voice_saved": "Sélection de voix enregistrée",
+  "api.preferences_saved": "Préférences enregistrées",
+  "api.invalid_language": "Code de langue non pris en charge",
+  "api.invalid_remote_side": "La position des contrôles distants doit être 'left' ou 'right'",
+  "count.items": {
+    "one": "{count} élément",
+    "other": "{count} éléments"
+  },
+  "count.agents": {
+    "one": "{count} agent",
+    "other": "{count} agents"
+  },
+  "count.snippets": {
+    "one": "{count} extrait",
+    "other": "{count} extraits"
+  },
+  "count.actions": {
+    "one": "{count} action",
+    "other": "{count} actions"
+  },
+  "count.workflows": {
+    "one": "{count} flux de travail",
+    "other": "{count} flux de travail"
+  }
+}

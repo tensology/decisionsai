@@ -1,22 +1,31 @@
-"""Internationalization (i18n) and remote-layout helpers for DecisionsAI.
+"""Internationalization (i18n) and remote-layout engine for DecisionsAI.
 
 Supports four primary languages:
 - ``en``: English (LTR, default)
 - ``es``: Spanish / Español (LTR)
 - ``fr``: French / Français (LTR)
-- ``ar``: Arabic / العربية (RTL)
+- ``ar``: Arabic / العربية (RTL, 6-form CLDR pluralization)
+
+Locale catalogs live under ``distr/core/locales/{lang}/{namespace}.json``
+with canonical product terminology locked in ``distr/core/locales/glossary.json``.
 """
 
 from __future__ import annotations
 
+import contextvars
+import hashlib
+import json
 import logging
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_LANGUAGE = "en"
 DEFAULT_REMOTE_CONTROLS_SIDE = "right"
 VALID_REMOTE_CONTROLS_SIDES = ("left", "right")
+NAMESPACES: Tuple[str, ...] = ("common", "settings", "workspace")
+LOCALES_DIR = Path(__file__).resolve().parent / "locales"
 
 SUPPORTED_LANGUAGES: Dict[str, Dict[str, str]] = {
     "en": {
@@ -49,370 +58,103 @@ SUPPORTED_LANGUAGES: Dict[str, Dict[str, str]] = {
     },
 }
 
-SUPPORTED_LANGUAGE_CODES: tuple[str, ...] = tuple(SUPPORTED_LANGUAGES.keys())
+SUPPORTED_LANGUAGE_CODES: Tuple[str, ...] = tuple(SUPPORTED_LANGUAGES.keys())
 
-# Keyed translation catalog for DecisionsAI Web UI & Web API.
-CATALOG: Dict[str, Dict[str, str]] = {
-    "en": {
-        # Navigation
-        "nav.agents": "Agents",
-        "nav.actions": "Actions",
-        "nav.snippets": "Snippets",
-        "nav.development": "Development",
-        "nav.calendar": "Calendar",
-        "nav.website": "Website",
-        "nav.docs": "Docs",
-        "nav.settings": "Settings",
-        # Settings tabs
-        "settings.title": "Settings",
-        "settings.tab.general": "General & Audio",
-        "settings.tab.skins": "Skins",
-        "settings.tab.audio": "Audio",
-        "settings.tab.thirdparty": "Third Party Vendors",
-        "settings.tab.llms": "LLMs",
-        "settings.tab.shortcuts": "Shortcuts",
-        "settings.tab.mcp": "MCP",
-        "settings.tab.initiative": "Initiative",
-        "settings.tab.monk": "Monk Mode",
-        "settings.tab.advanced": "Advanced",
-        "settings.tab.logs": "Activity Logs",
-        "settings.tab.downloads": "Downloads",
-        # Language & Remote settings
-        "settings.language.section": "Language & Remote Layout",
-        "settings.language.label": "Language",
-        "settings.language.desc": "Switch the interface, API messages, and assistant language (Arabic enables RTL layout).",
-        "settings.remote_side.label": "Remote Controls Position",
-        "settings.remote_side.desc": "Place Snippets, Agent, and Dictation buttons on the right or left of the Remote app (the zoom slider flips to the opposite side in real time).",
-        "settings.remote_side.left": "Left",
-        "settings.remote_side.right": "Right",
-        "settings.remote_side.saved": "Remote controls position updated",
-        "settings.language.saved": "Language updated",
-        # Common UI controls
-        "common.save": "Save",
-        "common.save_settings": "Save Settings",
-        "common.cancel": "Cancel",
-        "common.close": "Close",
-        "common.delete": "Delete",
-        "common.edit": "Edit",
-        "common.add": "Add",
-        "common.create": "Create",
-        "common.search": "Search",
-        "common.loading": "Loading...",
-        "common.saving": "Saving...",
-        "common.saved": "Saved",
-        "common.error": "Error",
-        "common.enabled": "Enabled",
-        "common.disabled": "Disabled",
-        "common.reset": "Reset",
-        "common.refresh": "Refresh",
-        "common.send": "Send",
-        "common.copy": "Copy",
-        # Pages & sections
-        "page.agents": "Agents",
-        "page.actions": "Actions",
-        "page.snippets": "Snippets",
-        "page.development": "Development",
-        "page.calendar": "Calendar",
-        "page.workflows": "Workflows",
-        "page.automations": "Automations",
-        "page.projects": "Projects",
-        "page.docs": "Documentation",
-        "page.skills": "Skills",
-        # API responses
-        "api.settings_saved": "Settings saved and oracle updated",
-        "api.voice_saved": "Voice selection saved",
-        "api.preferences_saved": "Preferences saved",
-        "api.invalid_language": "Unsupported language code",
-        "api.invalid_remote_side": "Remote controls side must be 'left' or 'right'",
-    },
-    "es": {
-        "nav.agents": "Agentes",
-        "nav.actions": "Acciones",
-        "nav.snippets": "Fragmentos",
-        "nav.development": "Desarrollo",
-        "nav.calendar": "Calendario",
-        "nav.website": "Sitio web",
-        "nav.docs": "Documentación",
-        "nav.settings": "Configuración",
-        "settings.title": "Configuración",
-        "settings.tab.general": "General",
-        "settings.tab.skins": "Aspectos",
-        "settings.tab.audio": "Audio",
-        "settings.tab.thirdparty": "Terceros",
-        "settings.tab.llms": "Modelos LLM",
-        "settings.tab.shortcuts": "Atajos",
-        "settings.tab.mcp": "MCP",
-        "settings.tab.initiative": "Iniciativa",
-        "settings.tab.monk": "Monk",
-        "settings.tab.advanced": "Avanzado",
-        "settings.tab.logs": "Registros",
-        "settings.tab.downloads": "Descargas",
-        "settings.language.section": "Idioma y diseño remoto",
-        "settings.language.label": "Idioma",
-        "settings.language.desc": "Cambia el idioma de la interfaz, la API y el asistente (el árabe activa el diseño RTL).",
-        "settings.remote_side.label": "Posición de controles remotos",
-        "settings.remote_side.desc": "Coloca los botones de Fragmentos, Agente y Dictado a la derecha o izquierda en la app remota (el control de zoom cambia al lado opuesto en tiempo real).",
-        "settings.remote_side.left": "Izquierda",
-        "settings.remote_side.right": "Derecha",
-        "settings.remote_side.saved": "Posición de controles remotos actualizada",
-        "settings.language.saved": "Idioma actualizado",
-        "common.save": "Guardar",
-        "common.save_settings": "Guardar configuración",
-        "common.cancel": "Cancelar",
-        "common.close": "Cerrar",
-        "common.delete": "Eliminar",
-        "common.edit": "Editar",
-        "common.add": "Añadir",
-        "common.create": "Crear",
-        "common.search": "Buscar",
-        "common.loading": "Cargando...",
-        "common.saving": "Guardando...",
-        "common.saved": "Guardado",
-        "common.error": "Error",
-        "common.enabled": "Activado",
-        "common.disabled": "Desactivado",
-        "common.reset": "Restablecer",
-        "common.refresh": "Actualizar",
-        "common.send": "Enviar",
-        "common.copy": "Copiar",
-        "page.agents": "Agentes",
-        "page.actions": "Acciones",
-        "page.snippets": "Fragmentos",
-        "page.development": "Desarrollo",
-        "page.calendar": "Calendario",
-        "page.workflows": "Flujos de trabajo",
-        "page.automations": "Automatizaciones",
-        "page.projects": "Proyectos",
-        "page.docs": "Documentación",
-        "page.skills": "Habilidades",
-        "api.settings_saved": "Configuración guardada y oráculo actualizado",
-        "api.voice_saved": "Selección de voz guardada",
-        "api.preferences_saved": "Preferencias guardadas",
-        "api.invalid_language": "Código de idioma no compatible",
-        "api.invalid_remote_side": "La posición de los controles remotos debe ser 'left' o 'right'",
-    },
-    "fr": {
-        "nav.agents": "Agents",
-        "nav.actions": "Actions",
-        "nav.snippets": "Extraits",
-        "nav.development": "Développement",
-        "nav.calendar": "Calendrier",
-        "nav.website": "Site web",
-        "nav.docs": "Documentation",
-        "nav.settings": "Paramètres",
-        "settings.title": "Paramètres",
-        "settings.tab.general": "Général",
-        "settings.tab.skins": "Apparences",
-        "settings.tab.audio": "Audio",
-        "settings.tab.thirdparty": "Services tiers",
-        "settings.tab.llms": "Modèles LLM",
-        "settings.tab.shortcuts": "Raccourcis",
-        "settings.tab.mcp": "MCP",
-        "settings.tab.initiative": "Initiative",
-        "settings.tab.monk": "Monk",
-        "settings.tab.advanced": "Avancé",
-        "settings.tab.logs": "Journaux",
-        "settings.tab.downloads": "Téléchargements",
-        "settings.language.section": "Langue et disposition distante",
-        "settings.language.label": "Langue",
-        "settings.language.desc": "Change la langue de l'interface, de l'API et de l'assistant (l'arabe active la disposition RTL).",
-        "settings.remote_side.label": "Position des contrôles distants",
-        "settings.remote_side.desc": "Place les boutons Extraits, Agent et Dictée à droite ou à gauche dans l'application distante (le curseur de zoom bascule du côté opposé en temps réel).",
-        "settings.remote_side.left": "Gauche",
-        "settings.remote_side.right": "Droite",
-        "settings.remote_side.saved": "Position des contrôles distants mise à jour",
-        "settings.language.saved": "Langue mise à jour",
-        "common.save": "Enregistrer",
-        "common.save_settings": "Enregistrer les paramètres",
-        "common.cancel": "Annuler",
-        "common.close": "Fermer",
-        "common.delete": "Supprimer",
-        "common.edit": "Modifier",
-        "common.add": "Ajouter",
-        "common.create": "Créer",
-        "common.search": "Rechercher",
-        "common.loading": "Chargement...",
-        "common.saving": "Enregistrement...",
-        "common.saved": "Enregistré",
-        "common.error": "Erreur",
-        "common.enabled": "Activé",
-        "common.disabled": "Désactivé",
-        "common.reset": "Réinitialiser",
-        "common.refresh": "Actualiser",
-        "common.send": "Envoyer",
-        "common.copy": "Copier",
-        "page.agents": "Agents",
-        "page.actions": "Actions",
-        "page.snippets": "Extraits",
-        "page.development": "Développement",
-        "page.calendar": "Calendrier",
-        "page.workflows": "Flux de travail",
-        "page.automations": "Automatisations",
-        "page.projects": "Projets",
-        "page.docs": "Documentation",
-        "page.skills": "Compétences",
-        "api.settings_saved": "Paramètres enregistrés et oracle mis à jour",
-        "api.voice_saved": "Sélection de voix enregistrée",
-        "api.preferences_saved": "Préférences enregistrées",
-        "api.invalid_language": "Code de langue non pris en charge",
-        "api.invalid_remote_side": "La position des contrôles distants doit être 'left' ou 'right'",
-    },
-    "ar": {
-        "nav.agents": "الوكلاء",
-        "nav.actions": "الإجراءات",
-        "nav.snippets": "المقتطفات",
-        "nav.development": "التطوير",
-        "nav.calendar": "التقويم",
-        "nav.website": "الموقع",
-        "nav.docs": "التوثيق",
-        "nav.settings": "الإعدادات",
-        "settings.title": "الإعدادات",
-        "settings.tab.general": "عام",
-        "settings.tab.skins": "المظاهر",
-        "settings.tab.audio": "الصوت",
-        "settings.tab.thirdparty": "جهات خارجية",
-        "settings.tab.llms": "النماذج اللغوية",
-        "settings.tab.shortcuts": "الاختصارات",
-        "settings.tab.mcp": "MCP",
-        "settings.tab.initiative": "المبادرة",
-        "settings.tab.monk": "Monk",
-        "settings.tab.advanced": "متقدم",
-        "settings.tab.logs": "السجلات",
-        "settings.tab.downloads": "التنزيلات",
-        "settings.language.section": "اللغة وتخطيط التطبيق البعيد",
-        "settings.language.label": "اللغة",
-        "settings.language.desc": "تبديل لغة الواجهة وواجهة البرمجة والمساعد (العربية تفعّل الاتجاه من اليمين إلى اليسار).",
-        "settings.remote_side.label": "موضع أزرار التحكم البعيد",
-        "settings.remote_side.desc": "ضع أزرار المقتطفات والوكيل والإملاء على اليمين أو اليسار في التطبيق البعيد (ينقلب شريط التكبير إلى الجهة المقابلة فورياً).",
-        "settings.remote_side.left": "يسار",
-        "settings.remote_side.right": "يمين",
-        "settings.remote_side.saved": "تم تحديث موضع أزرار التحكم البعيد",
-        "settings.language.saved": "تم تحديث اللغة",
-        "common.save": "حفظ",
-        "common.save_settings": "حفظ الإعدادات",
-        "common.cancel": "إلغاء",
-        "common.close": "إغلاق",
-        "common.delete": "حذف",
-        "common.edit": "تعديل",
-        "common.add": "إضافة",
-        "common.create": "إنشاء",
-        "common.search": "بحث",
-        "common.loading": "جارٍ التحميل...",
-        "common.saving": "جارٍ الحفظ...",
-        "common.saved": "تم الحفظ",
-        "common.error": "خطأ",
-        "common.enabled": "مفعّل",
-        "common.disabled": "معطّل",
-        "common.reset": "إعادة تعيين",
-        "common.refresh": "تحديث",
-        "common.send": "إرسال",
-        "common.copy": "نسخ",
-        "page.agents": "الوكلاء",
-        "page.actions": "الإجراءات",
-        "page.snippets": "المقتطفات",
-        "page.development": "التطوير",
-        "page.calendar": "التقويم",
-        "page.workflows": "سير العمل",
-        "page.automations": "الأتمتة",
-        "page.projects": "المشاريع",
-        "page.docs": "التوثيق",
-        "page.skills": "المهارات",
-        "api.settings_saved": "تم حفظ الإعدادات وتحديث المساعد",
-        "api.voice_saved": "تم حفظ اختيار الصوت",
-        "api.preferences_saved": "تم حفظ التفضيلات",
-        "api.invalid_language": "رمز اللغة غير مدعوم",
-        "api.invalid_remote_side": "يجب أن يكون موضع التحكم البعيد 'left' أو 'right'",
-    },
-}
+# Request-scoped language cache to prevent repeated DB reads per request.
+_request_ui_language: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "decisionsai_request_ui_language",
+    default=None,
+)
 
-# Exact English phrase -> localized phrase table for automatic DOM text translation
-# across existing templates that don't yet carry explicit data-i18n keys.
+# Compiled in-memory caches populated once from distr/core/locales/.
+_COMPILED_NAMESPACES: Dict[str, Dict[str, Dict[str, Any]]] = {}
+_NAMESPACE_HASHES: Dict[str, Dict[str, str]] = {}
+_GLOSSARY: Dict[str, Any] = {}
+CATALOG: Dict[str, Dict[str, Any]] = {}
+
+
+def _hash_payload(data: Any) -> str:
+    encoded = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:12]
+
+
+def reload_locales() -> None:
+    """Load and compile all locale JSON namespaces and glossary into memory."""
+    global _COMPILED_NAMESPACES, _NAMESPACE_HASHES, _GLOSSARY, CATALOG
+
+    glossary_path = LOCALES_DIR / "glossary.json"
+    if glossary_path.exists():
+        try:
+            _GLOSSARY = json.loads(glossary_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("Failed to load i18n glossary %s: %s", glossary_path, exc)
+            _GLOSSARY = {}
+    else:
+        _GLOSSARY = {}
+
+    compiled: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    hashes: Dict[str, Dict[str, str]] = {}
+    flat_catalog: Dict[str, Dict[str, Any]] = {}
+
+    # Load English first so other languages inherit missing keys cleanly.
+    en_ns: Dict[str, Dict[str, Any]] = {}
+    for ns in NAMESPACES:
+        ns_path = LOCALES_DIR / DEFAULT_LANGUAGE / f"{ns}.json"
+        if ns_path.exists():
+            en_ns[ns] = json.loads(ns_path.read_text(encoding="utf-8"))
+        else:
+            en_ns[ns] = {}
+
+    for code in SUPPORTED_LANGUAGE_CODES:
+        compiled[code] = {}
+        hashes[code] = {}
+        merged_flat: Dict[str, Any] = {}
+        for ns in NAMESPACES:
+            ns_data = dict(en_ns.get(ns, {}))
+            if code != DEFAULT_LANGUAGE:
+                ns_path = LOCALES_DIR / code / f"{ns}.json"
+                if ns_path.exists():
+                    try:
+                        ns_data.update(json.loads(ns_path.read_text(encoding="utf-8")))
+                    except Exception as exc:
+                        logger.warning("Failed to load locale %s/%s: %s", code, ns, exc)
+            compiled[code][ns] = ns_data
+            hashes[code][ns] = _hash_payload(ns_data)
+            merged_flat.update(ns_data)
+        flat_catalog[code] = merged_flat
+
+    _COMPILED_NAMESPACES = compiled
+    _NAMESPACE_HASHES = hashes
+    CATALOG.clear()
+    CATALOG.update(flat_catalog)
+
+
+# Compile locales at import time.
+reload_locales()
+
+# Backward-compatible phrase map derived from workspace/settings catalogs for legacy callers.
 PHRASE_TRANSLATIONS: Dict[str, Dict[str, str]] = {
-    "es": {
-        "General Settings": "Configuración general",
-        "Startup & Behavior": "Inicio y comportamiento",
-        "Voice Settings": "Configuración de voz",
-        "Voice Provider": "Proveedor de voz",
-        "Playback Speed": "Velocidad de reproducción",
-        "Speech Volume": "Volumen de voz",
-        "Save General Settings": "Guardar configuración general",
-        "New Chat": "Nuevo chat",
-        "New Agent": "Nuevo agente",
-        "Add Action": "Añadir acción",
-        "Add Snippet": "Añadir fragmento",
-        "New Snippet": "Nuevo fragmento",
-        "No snippets yet": "Aún no hay fragmentos",
-        "No actions yet": "Aún no hay acciones",
-        "Ticket Boards": "Tableros de tickets",
-        "Incoming": "Entrantes",
-        "Reports": "Informes",
-        "Plan": "Plan",
-        "Workflows": "Flujos de trabajo",
-        "Automations": "Automatizaciones",
-        "Projects": "Proyectos",
-        "Chats": "Chats",
-        "Online": "En línea",
-        "Offline": "Sin conexión",
-        "Connected": "Conectado",
-        "Disconnected": "Desconectado",
-    },
-    "fr": {
-        "General Settings": "Paramètres généraux",
-        "Startup & Behavior": "Démarrage et comportement",
-        "Voice Settings": "Paramètres vocaux",
-        "Voice Provider": "Fournisseur vocal",
-        "Playback Speed": "Vitesse de lecture",
-        "Speech Volume": "Volume vocal",
-        "Save General Settings": "Enregistrer les paramètres généraux",
-        "New Chat": "Nouvelle discussion",
-        "New Agent": "Nouvel agent",
-        "Add Action": "Ajouter une action",
-        "Add Snippet": "Ajouter un extrait",
-        "New Snippet": "Nouvel extrait",
-        "No snippets yet": "Aucun extrait pour le moment",
-        "No actions yet": "Aucune action pour le moment",
-        "Ticket Boards": "Tableaux de tickets",
-        "Incoming": "Entrants",
-        "Reports": "Rapports",
-        "Plan": "Plan",
-        "Workflows": "Flux de travail",
-        "Automations": "Automatisations",
-        "Projects": "Projets",
-        "Chats": "Discussions",
-        "Online": "En ligne",
-        "Offline": "Hors ligne",
-        "Connected": "Connecté",
-        "Disconnected": "Déconnecté",
-    },
-    "ar": {
-        "General Settings": "الإعدادات العامة",
-        "Startup & Behavior": "بدء التشغيل والسلوك",
-        "Voice Settings": "إعدادات الصوت",
-        "Voice Provider": "مزود الصوت",
-        "Playback Speed": "سرعة التشغيل",
-        "Speech Volume": "مستوى الصوت",
-        "Save General Settings": "حفظ الإعدادات العامة",
-        "New Chat": "محادثة جديدة",
-        "New Agent": "وكيل جديد",
-        "Add Action": "إضافة إجراء",
-        "Add Snippet": "إضافة مقتطف",
-        "New Snippet": "مقتطف جديد",
-        "No snippets yet": "لا توجد مقتطفات بعد",
-        "No actions yet": "لا توجد إجراءات بعد",
-        "Ticket Boards": "لوحات التذاكر",
-        "Incoming": "الوارد",
-        "Reports": "التقارير",
-        "Plan": "الخطة",
-        "Workflows": "سير العمل",
-        "Automations": "الأتمتة",
-        "Projects": "المشاريع",
-        "Chats": "المحادثات",
-        "Online": "متصل",
-        "Offline": "غير متصل",
-        "Connected": "متصل",
-        "Disconnected": "غير متصل",
-    },
+    code: {
+        en_val: loc_val
+        for k, en_val in CATALOG[DEFAULT_LANGUAGE].items()
+        if isinstance(en_val, str)
+        and isinstance((loc_val := CATALOG[code].get(k)), str)
+        and loc_val != en_val
+    }
+    for code in SUPPORTED_LANGUAGE_CODES
+    if code != DEFAULT_LANGUAGE
 }
+
+
+def set_request_language(lang: Optional[str]) -> contextvars.Token:
+    """Bind the active request language into contextvars for O(1) lookup."""
+    normalized = normalize_language(lang) if lang is not None else None
+    return _request_ui_language.set(normalized)
+
+
+def reset_request_language(token: contextvars.Token) -> None:
+    """Restore previous request language contextvar."""
+    _request_ui_language.reset(token)
 
 
 def normalize_language(value: Optional[str]) -> str:
@@ -422,7 +164,6 @@ def normalize_language(value: Optional[str]) -> str:
     raw = str(value).strip().lower()
     if not raw:
         return DEFAULT_LANGUAGE
-    # Handle Accept-Language headers like "es-ES,es;q=0.9,en;q=0.8"
     for part in raw.split(","):
         token = part.split(";")[0].strip()
         if not token:
@@ -433,6 +174,19 @@ def normalize_language(value: Optional[str]) -> str:
     return DEFAULT_LANGUAGE
 
 
+def normalize_optional_language(value: Optional[str], *, allow_auto: bool = False) -> str:
+    """Normalize an optional override language ('', 'auto', or supported code)."""
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return ""
+    if allow_auto and raw == "auto":
+        return "auto"
+    primary = raw.split(",")[0].split(";")[0].strip().split("-")[0].split("_")[0]
+    if primary in SUPPORTED_LANGUAGES:
+        return primary
+    return ""
+
+
 def normalize_remote_controls_side(value: Optional[str]) -> str:
     """Normalize remote controls side to 'left' or 'right' (default 'right')."""
     raw = str(value or "").strip().lower()
@@ -441,15 +195,56 @@ def normalize_remote_controls_side(value: Optional[str]) -> str:
     return DEFAULT_REMOTE_CONTROLS_SIDE
 
 
-def get_ui_language() -> str:
-    """Return the persisted UI/profile language from DecisionsAI settings."""
+def _load_settings_safe() -> Dict[str, Any]:
     try:
         from distr.core.settings import load_settings_from_db
 
-        settings = load_settings_from_db()
-        return normalize_language(settings.get("ui_language"))
+        data = load_settings_from_db()
+        return data if isinstance(data, dict) else {}
     except Exception:
-        return DEFAULT_LANGUAGE
+        return {}
+
+
+def get_ui_language() -> str:
+    """Return active UI language from request contextvar or persisted settings."""
+    ctx_lang = _request_ui_language.get()
+    if ctx_lang is not None:
+        return ctx_lang
+    return normalize_language(_load_settings_safe().get("ui_language"))
+
+
+def get_assistant_language() -> str:
+    """Return effective assistant language ('auto' or supported code; inherits ui_language)."""
+    settings = _load_settings_safe()
+    override = normalize_optional_language(settings.get("assistant_language"), allow_auto=True)
+    if override:
+        return override
+    return normalize_language(settings.get("ui_language"))
+
+
+def get_artifact_language() -> str:
+    """Return effective language for reports and generated artifacts (inherits ui_language)."""
+    settings = _load_settings_safe()
+    override = normalize_optional_language(settings.get("artifact_language"), allow_auto=False)
+    if override:
+        return override
+    return normalize_language(settings.get("ui_language"))
+
+
+def get_language_profile() -> Dict[str, str]:
+    """Return the 3-axis language profile (raw overrides + resolved values)."""
+    settings = _load_settings_safe()
+    ui_lang = normalize_language(settings.get("ui_language"))
+    raw_assistant = normalize_optional_language(settings.get("assistant_language"), allow_auto=True)
+    raw_artifact = normalize_optional_language(settings.get("artifact_language"), allow_auto=False)
+    return {
+        "ui_language": ui_lang,
+        "ui_direction": SUPPORTED_LANGUAGES[ui_lang]["dir"],
+        "assistant_language": raw_assistant,
+        "effective_assistant_language": raw_assistant or ui_lang,
+        "artifact_language": raw_artifact,
+        "effective_artifact_language": raw_artifact or ui_lang,
+    }
 
 
 def get_ui_direction(lang: Optional[str] = None) -> str:
@@ -460,17 +255,11 @@ def get_ui_direction(lang: Optional[str] = None) -> str:
 
 def get_remote_controls_side() -> str:
     """Return the persisted remote controls side ('right' default, or 'left')."""
-    try:
-        from distr.core.settings import load_settings_from_db
-
-        settings = load_settings_from_db()
-        return normalize_remote_controls_side(settings.get("remote_controls_side"))
-    except Exception:
-        return DEFAULT_REMOTE_CONTROLS_SIDE
+    return normalize_remote_controls_side(_load_settings_safe().get("remote_controls_side"))
 
 
 def resolve_request_language(request: Any = None) -> str:
-    """Resolve active language for an HTTP request: query > header > saved profile."""
+    """Resolve active language for an HTTP request: query > saved profile > header."""
     if request is not None:
         try:
             q_lang = request.query_params.get("lang") if hasattr(request, "query_params") else None
@@ -478,7 +267,7 @@ def resolve_request_language(request: Any = None) -> str:
                 return normalize_language(q_lang)
         except Exception:
             pass
-    saved = get_ui_language()
+    saved = normalize_language(_load_settings_safe().get("ui_language"))
     if saved != DEFAULT_LANGUAGE:
         return saved
     if request is not None:
@@ -491,14 +280,55 @@ def resolve_request_language(request: Any = None) -> str:
     return saved
 
 
+def plural_category(lang: str, count: int | float) -> str:
+    """Return the CLDR cardinal plural category for en, es, fr, or ar."""
+    code = normalize_language(lang)
+    n = abs(count)
+    is_int = isinstance(count, int) or (isinstance(count, float) and count.is_integer())
+    n_int = int(n) if is_int else None
+
+    if code == "ar":
+        if n == 0:
+            return "zero"
+        if n == 1:
+            return "one"
+        if n == 2:
+            return "two"
+        if n_int is not None:
+            mod100 = n_int % 100
+            if 3 <= mod100 <= 10:
+                return "few"
+            if 11 <= mod100 <= 99:
+                return "many"
+        return "other"
+
+    if code == "fr":
+        return "one" if 0 <= n < 2 else "other"
+
+    # en, es
+    return "one" if n == 1 else "other"
+
+
+def bdi_isolate(text: str) -> str:
+    """Wrap an LTR technical token (path, identifier, command) with Unicode FSI/PDI isolates."""
+    if not text:
+        return ""
+    return f"\u2066{text}\u2069"
+
+
 def translate(key: str, lang: Optional[str] = None, default: Optional[str] = None, **kwargs: Any) -> str:
     """Translate a catalog key for the given (or active) language."""
     code = normalize_language(lang) if lang is not None else get_ui_language()
-    text = CATALOG.get(code, {}).get(key)
-    if text is None:
-        text = CATALOG[DEFAULT_LANGUAGE].get(key)
-    if text is None:
-        text = default if default is not None else key
+    val = CATALOG.get(code, {}).get(key)
+    if val is None:
+        val = CATALOG[DEFAULT_LANGUAGE].get(key)
+    if isinstance(val, Mapping):
+        if "count" in kwargs:
+            return translate_plural(key, kwargs["count"], lang=code, default=default, **{k: v for k, v in kwargs.items() if k != "count"})
+        val = val.get("other") or next(iter(val.values()), None)
+    if val is None:
+        val = default if default is not None else key
+    text = str(val)
     if kwargs:
         try:
             return text.format(**kwargs)
@@ -507,24 +337,69 @@ def translate(key: str, lang: Optional[str] = None, default: Optional[str] = Non
     return text
 
 
+def translate_plural(
+    key: str,
+    count: int | float,
+    lang: Optional[str] = None,
+    default: Optional[str] = None,
+    **kwargs: Any,
+) -> str:
+    """Translate a pluralized catalog key using CLDR plural rules for the active language."""
+    code = normalize_language(lang) if lang is not None else get_ui_language()
+    entry = CATALOG.get(code, {}).get(key)
+    if not isinstance(entry, Mapping):
+        entry = CATALOG[DEFAULT_LANGUAGE].get(key)
+    if isinstance(entry, Mapping):
+        cat = plural_category(code, count)
+        template = entry.get(cat) or entry.get("other") or next(iter(entry.values()), default or key)
+    else:
+        template = str(entry) if entry is not None else (default if default is not None else key)
+    params = {"count": count, **kwargs}
+    try:
+        return str(template).format(**params)
+    except Exception:
+        return str(template)
+
+
+def get_namespace_bundle(lang: Optional[str], namespace: str) -> Tuple[Dict[str, Any], str]:
+    """Return ``(messages_dict, content_hash)`` for a single language + namespace."""
+    code = normalize_language(lang) if lang is not None else get_ui_language()
+    ns = namespace if namespace in NAMESPACES else "common"
+    return _COMPILED_NAMESPACES[code][ns], _NAMESPACE_HASHES[code][ns]
+
+
+def get_bootstrap_payload(
+    lang: Optional[str] = None,
+    namespaces: Tuple[str, ...] = NAMESPACES,
+) -> Dict[str, Any]:
+    """Return lightweight HTML bootstrap metadata (hashes + URLs, no full catalog bloat)."""
+    code = normalize_language(lang) if lang is not None else get_ui_language()
+    ns_list = [ns for ns in namespaces if ns in NAMESPACES] or list(NAMESPACES)
+    ns_hashes = {ns: _NAMESPACE_HASHES[code][ns] for ns in ns_list}
+    return {
+        "language": code,
+        "dir": SUPPORTED_LANGUAGES[code]["dir"],
+        "bcp47": SUPPORTED_LANGUAGES[code]["bcp47"],
+        "meta": SUPPORTED_LANGUAGES[code],
+        "languages": list(SUPPORTED_LANGUAGES.values()),
+        "namespaces": ns_hashes,
+        "version": _hash_payload(ns_hashes),
+    }
+
+
 def get_catalog(lang: Optional[str] = None) -> Dict[str, Any]:
     """Return the full client i18n payload for the given (or active) language."""
     code = normalize_language(lang) if lang is not None else get_ui_language()
     messages = dict(CATALOG[DEFAULT_LANGUAGE])
     messages.update(CATALOG.get(code, {}))
-    phrases: Dict[str, str] = {}
-    if code != DEFAULT_LANGUAGE:
-        # Include English catalog values as automatic phrase fallbacks too
-        for k, en_val in CATALOG[DEFAULT_LANGUAGE].items():
-            loc_val = messages.get(k)
-            if loc_val and loc_val != en_val:
-                phrases[en_val] = loc_val
-        phrases.update(PHRASE_TRANSLATIONS.get(code, {}))
+    phrases = dict(PHRASE_TRANSLATIONS.get(code, {})) if code != DEFAULT_LANGUAGE else {}
     return {
         "language": code,
         "dir": SUPPORTED_LANGUAGES[code]["dir"],
+        "bcp47": SUPPORTED_LANGUAGES[code]["bcp47"],
         "meta": SUPPORTED_LANGUAGES[code],
         "languages": list(SUPPORTED_LANGUAGES.values()),
+        "namespaces": dict(_NAMESPACE_HASHES[code]),
         "messages": messages,
         "phrases": phrases,
     }
@@ -535,19 +410,57 @@ def list_supported_languages() -> List[Dict[str, str]]:
     return list(SUPPORTED_LANGUAGES.values())
 
 
-def llm_language_instruction(lang: Optional[str] = None) -> str:
-    """Return a concise LLM system-prompt instruction for the selected language."""
+def get_glossary_terms(lang: Optional[str] = None) -> Dict[str, str]:
+    """Return ``{english_term: localized_term}`` from glossary.json for a language."""
     code = normalize_language(lang) if lang is not None else get_ui_language()
+    terms = _GLOSSARY.get("terms") or {}
+    out: Dict[str, str] = {}
+    for en_term, mapping in terms.items():
+        if isinstance(mapping, Mapping) and code in mapping:
+            out[en_term] = str(mapping[code])
+    return out
+
+
+def llm_language_instruction(lang: Optional[str] = None, *, for_artifacts: bool = False) -> str:
+    """Return a concise, glossary-synchronized LLM system-prompt instruction."""
+    if lang is not None:
+        raw = str(lang).strip().lower()
+        code = "auto" if raw == "auto" else normalize_language(lang)
+    else:
+        code = get_artifact_language() if for_artifacts else get_assistant_language()
+
+    if code == "auto":
+        return (
+            "Language preference: Automatically match the language of the user's latest message "
+            "(English, Spanish, French, or Arabic). Keep code, file paths, commands, and technical identifiers unchanged."
+        )
+
     if code == DEFAULT_LANGUAGE:
         return ""
+
     meta = SUPPORTED_LANGUAGES[code]
+    glossary_pairs = [
+        f"{en}={loc}"
+        for en, loc in get_glossary_terms(code).items()
+        if loc and loc != en
+    ]
+    glossary_clause = (
+        f" Use these exact DecisionsAI UI terms: {', '.join(glossary_pairs[:10])}."
+        if glossary_pairs
+        else ""
+    )
     return (
         f"Language preference: The user's interface language is {meta['name']} ({meta['native_name']}). "
         f"Respond naturally in {meta['name']} by default unless the user explicitly asks or writes in another language. "
-        "Keep code, file paths, commands, and technical identifiers unchanged."
+        f"Keep code, file paths, commands, and technical identifiers unchanged.{glossary_clause}"
     )
 
 
 def get_stt_language_code(lang: Optional[str] = None) -> str:
     """Return the ISO-639-1 language code for STT/TTS hints."""
-    return normalize_language(lang) if lang is not None else get_ui_language()
+    if lang is not None:
+        return normalize_language(lang)
+    assistant_lang = get_assistant_language()
+    if assistant_lang == "auto":
+        return get_ui_language()
+    return assistant_lang

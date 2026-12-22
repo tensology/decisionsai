@@ -115,6 +115,8 @@ class Settings(Base):
     default_project_editor = Column(String, default='codex')
     owner_display_name = Column(String, default='')
     ui_language = Column(String, default='en')
+    assistant_language = Column(String, default='')
+    artifact_language = Column(String, default='')
     remote_controls_side = Column(String, default='right')
     seasonal_composer_theme = Column(String, default='auto')
     jira_auto_transition_on_cli_complete = Column(Boolean, default=False)
@@ -1061,6 +1063,8 @@ try:
                 ("owner_display_name", "VARCHAR DEFAULT ''"),
                 ("seasonal_composer_theme", "VARCHAR DEFAULT 'auto'"),
                 ("ui_language", "VARCHAR DEFAULT 'en'"),
+                ("assistant_language", "VARCHAR DEFAULT ''"),
+                ("artifact_language", "VARCHAR DEFAULT ''"),
                 ("remote_controls_side", "VARCHAR DEFAULT 'right'"),
                 ("jira_auto_transition_on_cli_complete", "BOOLEAN DEFAULT 0"),
                 ("jira_auto_transition_target_status", "VARCHAR DEFAULT 'Done'"),

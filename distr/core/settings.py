@@ -55,6 +55,8 @@ DEFAULT_SETTINGS = {
     'default_project_editor': 'codex',
     'owner_display_name': '',
     'ui_language': 'en',
+    'assistant_language': '',
+    'artifact_language': '',
     'remote_controls_side': 'right',
     'seasonal_composer_theme': 'auto',
     'always_confirm_file_operations': True,
