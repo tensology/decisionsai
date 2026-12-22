@@ -14,7 +14,12 @@ No padding, no title — just the clip in a rounded white border.
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
+
+_PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
@@ -308,13 +313,17 @@ class StartupSplash(QtWidgets.QWidget):
 
     def _prompt_play_next_time(self) -> bool:
         """Ask whether to keep playing the intro video on future startups via shared confirmation utility."""
-        from distr.gui.dialogs.confirm import confirm_yes_no
+        try:
+            from distr.gui.dialogs.confirm import confirm_yes_no
 
-        return confirm_yes_no(
-            "Startup Intro",
-            "Play this intro video next time DecisionsAI starts?",
-            default_yes=True,
-        )
+            return confirm_yes_no(
+                "Startup Intro",
+                "Play this intro video next time DecisionsAI starts?",
+                default_yes=True,
+            )
+        except Exception as exc:
+            logger.warning("Startup splash confirmation dialog failed: %s", exc, exc_info=True)
+            return True
 
     def _on_close_button_clicked(self) -> None:
         """Stop the splash immediately, ask whether to play next time, save if No, then finish."""
@@ -333,10 +342,15 @@ class StartupSplash(QtWidgets.QWidget):
         except Exception:
             pass
         self.hide()
+        QtCore.QTimer.singleShot(0, self._run_close_confirmation)
+
+    def _run_close_confirmation(self) -> None:
         try:
             play_next_time = self._prompt_play_next_time()
             if not play_next_time:
                 _disable_splash_video_in_settings()
+        except Exception as exc:
+            logger.warning("Startup splash close handler failed: %s", exc, exc_info=True)
         finally:
             self._confirming = False
             self._closing = True
@@ -398,9 +412,9 @@ def show_startup_splash(message: str = "", video_path: str | None = None) -> Sta
 
 def run_standalone(video_path: str | None = None) -> int:
     """Play the splash in its own process so startup work cannot freeze it."""
-    import sys
-
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+    # Keep the event loop alive while the splash hides to show the close confirmation dialog.
+    app.setQuitOnLastWindowClosed(False)
     splash = StartupSplash(video_path=video_path)
     splash.finished.connect(app.quit)
     QtCore.QTimer.singleShot(

@@ -1383,7 +1383,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             script = Path(__file__).resolve().parents[1] / "gui" / "dialogs" / "startup_splash.py"
             self._startup_splash_process = subprocess.Popen(
                 [sys.executable, str(script)],
-                cwd=str(script.parents[2]),
+                cwd=str(script.parents[3]),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
