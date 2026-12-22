@@ -1375,7 +1375,11 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         try:
             import subprocess
             from pathlib import Path
+            from distr.core.about_audio import mark_about_audio_started
 
+            # Mark startup audio immediately before spawning the splash subprocess so the
+            # agent's welcome greeting cannot race ahead while the splash window boots.
+            mark_about_audio_started(25.0)
             script = Path(__file__).resolve().parents[1] / "gui" / "dialogs" / "startup_splash.py"
             self._startup_splash_process = subprocess.Popen(
                 [sys.executable, str(script)],
@@ -1402,6 +1406,12 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             if self._startup_splash_timer is not None:
                 self._startup_splash_timer.stop()
             self._startup_splash_process = None
+            try:
+                from distr.core.about_audio import clear_about_audio
+
+                clear_about_audio()
+            except Exception:
+                pass
             # The splash video already played the DecisionsAI intro audio; skip doubling it on first About open.
             self._maybe_show_about_window(play_audio=False)
 
@@ -1428,6 +1438,12 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             except Exception:
                 pass
             self._startup_splash_process = None
+            try:
+                from distr.core.about_audio import clear_about_audio
+
+                clear_about_audio()
+            except Exception:
+                pass
             self._maybe_show_about_window(play_audio=False)
 
     def _offer_macos_permissions_setup(self):

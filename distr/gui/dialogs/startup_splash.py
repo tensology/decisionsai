@@ -54,6 +54,9 @@ class StartupSplash(QtWidgets.QWidget):
         self._fallback = None
         self._closing = False
         self._started = False
+        self._close_btn = None
+        self._hover_timer = None
+        self._hold_timer = None
 
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -84,7 +87,99 @@ class StartupSplash(QtWidgets.QWidget):
         )
 
         self._start_video(video_path or _video_path())
+        self._setup_hover_close_button()
         QtCore.QTimer.singleShot(1200, self._show_if_pending)
+
+    def _setup_hover_close_button(self) -> None:
+        """Create a floating top-right black circle with white X, shown only on top-right hover."""
+        btn = QtWidgets.QPushButton("×", None)
+        btn.setObjectName("startupSplashCloseBtn")
+        btn.setWindowFlags(
+            QtCore.Qt.WindowType.FramelessWindowHint
+            | QtCore.Qt.WindowType.WindowStaysOnTopHint
+            | QtCore.Qt.WindowType.Tool
+        )
+        btn.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        btn.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        btn.setFixedSize(32, 32)
+        btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        btn.setToolTip("Close intro")
+        btn.setStyleSheet(
+            """
+            QPushButton#startupSplashCloseBtn {
+                background-color: rgba(0, 0, 0, 215);
+                color: #ffffff;
+                border: 1.5px solid rgba(255, 255, 255, 200);
+                border-radius: 16px;
+                font-size: 20px;
+                font-weight: 700;
+                padding: 0px 0px 2px 0px;
+            }
+            QPushButton#startupSplashCloseBtn:hover {
+                background-color: rgba(20, 20, 24, 245);
+                border: 1.5px solid #ffffff;
+            }
+            """
+        )
+        btn.clicked.connect(self._finish)
+        btn.hide()
+        self._close_btn = btn
+
+        self._hover_timer = QtCore.QTimer(self)
+        self._hover_timer.setInterval(60)
+        self._hover_timer.timeout.connect(self._update_hover_close_visibility)
+        self._hover_timer.start()
+
+    def _position_close_button(self) -> None:
+        btn = getattr(self, "_close_btn", None)
+        if btn is None:
+            return
+        top_left = self.mapToGlobal(QtCore.QPoint(0, 0))
+        btn.move(top_left.x() + max(0, self.width() - btn.width() - 12), top_left.y() + 12)
+
+    def _is_cursor_in_top_right_hotzone(self, global_pos: QtCore.QPoint) -> bool:
+        if not self.isVisible() or self._closing:
+            return False
+        local = self.mapFromGlobal(global_pos)
+        w = max(1, self.width())
+        h = max(1, self.height())
+        hot_w = min(110, w // 3)
+        hot_h = min(100, h // 3)
+        return (w - hot_w) <= local.x() <= w and 0 <= local.y() <= hot_h
+
+    def _update_hover_close_visibility(self) -> None:
+        btn = getattr(self, "_close_btn", None)
+        if btn is None:
+            return
+        if self._closing or not self.isVisible():
+            if btn.isVisible():
+                btn.hide()
+            return
+        in_zone = self._is_cursor_in_top_right_hotzone(QtGui.QCursor.pos())
+        if in_zone:
+            self._position_close_button()
+            if not btn.isVisible():
+                btn.show()
+            btn.raise_()
+        elif btn.isVisible():
+            btn.hide()
+
+    def _refresh_audio_hold(self) -> None:
+        """Keep the cross-process startup-audio hold alive while the splash video is still playing."""
+        if self._closing or getattr(self, "_closed", False):
+            return
+        try:
+            from distr.core.about_audio import mark_about_audio_started
+
+            remaining_s = _SPLASH_SECONDS
+            if self._player is not None:
+                dur_ms = int(self._player.duration() or 0)
+                pos_ms = int(self._player.position() or 0)
+                if dur_ms > 0:
+                    remaining_s = max(2.5, ((dur_ms - pos_ms) / 1000.0) + 1.0)
+            mark_about_audio_started(remaining_s)
+        except Exception:
+            pass
 
     # ── video ───────────────────────────────────────────────────────────────
 
@@ -143,15 +238,13 @@ class StartupSplash(QtWidgets.QWidget):
         if not self._started and self._player is not None:
             self._started = True
             self._player.play()
-            # Hold TTS while the intro video's audio plays.
-            try:
-                from distr.core.about_audio import mark_about_audio_started
-
-                dur_ms = int(self._player.duration() or 0)
-                hold_s = max(_SPLASH_SECONDS, (dur_ms / 1000.0) + 0.5) if dur_ms > 0 else _SPLASH_SECONDS
-                mark_about_audio_started(hold_s)
-            except Exception:
-                pass
+            # Hold TTS while the entire stitched intro video plays, refreshing on a heartbeat.
+            self._refresh_audio_hold()
+            if self._hold_timer is None:
+                self._hold_timer = QtCore.QTimer(self)
+                self._hold_timer.setInterval(1000)
+                self._hold_timer.timeout.connect(self._refresh_audio_hold)
+                self._hold_timer.start()
 
     def _apply_window_mask(self) -> None:
         """Round the whole window so the native video surface is clipped too."""
@@ -201,6 +294,12 @@ class StartupSplash(QtWidgets.QWidget):
         if self._closing:
             return
         self._closing = True
+        if self._hover_timer is not None:
+            self._hover_timer.stop()
+        if self._hold_timer is not None:
+            self._hold_timer.stop()
+        if self._close_btn is not None:
+            self._close_btn.hide()
         # Fade out instead of vanishing — an abrupt close flashes a black frame.
         self._fade = QtCore.QPropertyAnimation(self, b"windowOpacity", self)
         self._fade.setDuration(220)
@@ -215,6 +314,16 @@ class StartupSplash(QtWidgets.QWidget):
         if getattr(self, "_closed", False):
             return
         self._closed = True
+        if self._hover_timer is not None:
+            self._hover_timer.stop()
+        if self._hold_timer is not None:
+            self._hold_timer.stop()
+        if self._close_btn is not None:
+            try:
+                self._close_btn.hide()
+                self._close_btn.close()
+            except Exception:
+                pass
         self.hide()
         try:
             if self._player is not None:

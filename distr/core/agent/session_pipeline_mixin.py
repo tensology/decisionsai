@@ -556,7 +556,25 @@ class SessionPipelineMixin:
                     welcome_sentences = await self.llm_service._build_welcome_sentences(
                         self.agent_name or "Heart"
                     )
-                    
+
+                    # Wait for the startup splash video (or About chime) to finish before
+                    # speaking the welcome greeting; if the user skips/closes the splash
+                    # early, clear_about_audio() releases this loop immediately.
+                    try:
+                        from distr.core.about_audio import about_audio_remaining
+
+                        rem = about_audio_remaining()
+                        if rem > 0:
+                            self.logger.info(
+                                "Welcome greeting waiting %.2fs for startup splash audio to finish",
+                                rem,
+                            )
+                        while rem > 0:
+                            await asyncio.sleep(min(0.15, rem))
+                            rem = about_audio_remaining()
+                    except Exception:
+                        pass
+
                     full_message = " ".join(welcome_sentences)
                     self.logger.info("AGENT_WELCOME_TTS_TEXT: %s", full_message)
 

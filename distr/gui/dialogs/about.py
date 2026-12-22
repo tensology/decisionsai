@@ -116,7 +116,7 @@ def _tab_body_stylesheet() -> str:
                 background-color: {_TAB_PANEL_BG};
                 color: {_TAB_TEXT_COLOR};
                 border: none;
-                padding: {_TAB_PADDING_PX}px;
+                padding: 14px 6px 14px 18px;
                 font-size: {_TAB_FONT_SIZE_PX}px;
                 line-height: {_tab_line_height_css()};
                 font-family: {_TAB_FONT_FAMILY};
@@ -186,6 +186,7 @@ def _wrap_tab_html(inner_html: str) -> str:
 def _configure_tab_browser(browser: QtWidgets.QTextBrowser) -> None:
     """Apply shared tab typography to a QTextBrowser instance."""
     browser.setStyleSheet(_tab_body_stylesheet())
+    browser.document().setDocumentMargin(2)
     browser.document().setDefaultStyleSheet(
         f"body, div, p, li {{ font-family: {_TAB_FONT_FAMILY}; font-size: {_TAB_FONT_SIZE_PX}px; "
         f"line-height: {_tab_line_height_css()}; color: {_TAB_TEXT_COLOR}; }}"
@@ -301,8 +302,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         text_widget = QtWidgets.QWidget()
         text_widget.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         text_layout = QtWidgets.QVBoxLayout(text_widget)
-        text_layout.setContentsMargins(50, 50, 20, 20)
-        text_layout.setSpacing(20)
+        text_layout.setContentsMargins(42, 38, 12, 24)
+        text_layout.setSpacing(14)
 
         # Add title with orange "AI"
         title_label = QtWidgets.QLabel("Decisions<span style='color: #ff8800;'>AI</span>")
@@ -310,8 +311,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         title_label.setTextFormat(QtCore.Qt.TextFormat.RichText)
         text_layout.addWidget(title_label)
 
-        # Add spacing to move tabbed widget down
-        text_layout.addSpacing(30)
+        # Add modest spacing before tabbed widget
+        text_layout.addSpacing(12)
 
         # Add tabbed widget for descriptions and credits
         self._add_tabbed_content(text_layout)
