@@ -1,9 +1,23 @@
 /* DecisionsAI Web UI Internationalization & Preferences runtime.
- * Supports en, es, fr, ar (with automatic RTL flipping, CLDR pluralization,
- * content-hashed namespace bundle caching, Intl formatters, and live SSE sync).
+ * Supports all languages in distr/core/locales/languages.json with:
+ * - Instant #ui_language binding on every page/tab
+ * - Explicit [data-i18n*] translation + automatic DOM text/attribute translation
+ * - Debounced MutationObserver for dynamically JS-rendered UI (Agents, Actions,
+ *   Snippets, Development, Calendar, modals, toasts)
+ * - Content-hashed immutable namespace caching + live SSE cross-tab sync
+ * - Native Intl.PluralRules, Intl.NumberFormat, Intl.DateTimeFormat, Intl.RelativeTimeFormat
  */
 (function () {
-  const CACHE_PREFIX = 'decisions_i18n_v2:';
+  const CACHE_PREFIX = 'decisions_i18n_v3:';
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'TEXTAREA', 'NOSCRIPT', 'SVG']);
+  const SKIP_SELECTOR = '[data-i18n], [data-no-i18n], #ui_language, .message-content, .markdown-body, .terminal-output, .xterm';
+
+  const originalTextMap = new WeakMap();
+  let isApplying = false;
+  let observer = null;
+  let pendingRoots = new Set();
+  let rafScheduled = false;
+  let lastLocalSwitchAt = 0;
 
   const state = {
     language: 'en',
@@ -13,10 +27,43 @@
     assistant_language: '',
     artifact_language: '',
     messages: {},
+    phrases: {},
+    phrasesLower: {},
     namespaces: {},
     languages: [],
     loadedNamespaces: new Set(),
   };
+
+  function normalizeSpace(str) {
+    return String(str || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function rebuildPhraseIndex() {
+    const exact = {};
+    const lower = {};
+    const src = state.phrases || {};
+    for (const [en, loc] of Object.entries(src)) {
+      if (typeof en !== 'string' || typeof loc !== 'string' || !en || !loc) continue;
+      const key = normalizeSpace(en);
+      exact[key] = loc;
+      lower[key.toLowerCase()] = loc;
+    }
+    state.phrases = exact;
+    state.phrasesLower = lower;
+  }
+
+  function lookupPhrase(text) {
+    const norm = normalizeSpace(text);
+    if (!norm) return null;
+    if (Object.prototype.hasOwnProperty.call(state.phrases, norm)) {
+      return state.phrases[norm];
+    }
+    const low = norm.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(state.phrasesLower, low)) {
+      return state.phrasesLower[low];
+    }
+    return null;
+  }
 
   function hydrate(payload) {
     if (!payload || typeof payload !== 'object') return;
@@ -28,6 +75,10 @@
     if (typeof payload.artifact_language === 'string') state.artifact_language = payload.artifact_language;
     if (payload.messages && typeof payload.messages === 'object') {
       Object.assign(state.messages, payload.messages);
+    }
+    if (payload.phrases && typeof payload.phrases === 'object') {
+      Object.assign(state.phrases, payload.phrases);
+      rebuildPhraseIndex();
     }
     if (payload.namespaces && typeof payload.namespaces === 'object') {
       state.namespaces = { ...payload.namespaces };
@@ -114,112 +165,241 @@
     html.classList.toggle('is-rtl', html.dir === 'rtl');
   }
 
+  function translateTextNodes(root) {
+    if (!root || (root.nodeType !== 1 && root.nodeType !== 9)) return;
+    const isEnglish = state.language === 'en';
+    const hasPhrases = Object.keys(state.phrases).length > 0;
+    if (!isEnglish && !hasPhrases) return;
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if (!parent || SKIP_TAGS.has(parent.tagName)) continue;
+      if (parent.closest && parent.closest(SKIP_SELECTOR)) continue;
+      const raw = node.nodeValue || '';
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.length > 160) continue;
+
+      if (!originalTextMap.has(node)) {
+        originalTextMap.set(node, raw);
+      }
+      const origRaw = originalTextMap.get(node);
+      if (isEnglish) {
+        if (node.nodeValue !== origRaw) node.nodeValue = origRaw;
+        continue;
+      }
+      const translated = lookupPhrase(origRaw);
+      if (translated) {
+        const origTrimmed = origRaw.trim();
+        const leadIdx = origRaw.indexOf(origTrimmed);
+        const lead = leadIdx > 0 ? origRaw.slice(0, leadIdx) : '';
+        const trail = leadIdx >= 0 ? origRaw.slice(leadIdx + origTrimmed.length) : '';
+        const nextVal = lead + translated + trail;
+        if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
+      }
+    }
+  }
+
+  function translateAttributes(root) {
+    if (!root || (root.nodeType !== 1 && root.nodeType !== 9)) return;
+    const isEnglish = state.language === 'en';
+    const hasPhrases = Object.keys(state.phrases).length > 0;
+    if (!isEnglish && !hasPhrases) return;
+
+    const attrs = [
+      { attr: 'placeholder', explicit: 'data-i18n-placeholder', orig: 'i18nAutoPlaceholderOrig' },
+      { attr: 'title', explicit: 'data-i18n-title', orig: 'i18nAutoTitleOrig' },
+      { attr: 'aria-label', explicit: 'data-i18n-aria-label', orig: 'i18nAutoAriaOrig' },
+    ];
+
+    for (const spec of attrs) {
+      root.querySelectorAll(`[${spec.attr}]`).forEach((el) => {
+        if (el.hasAttribute(spec.explicit)) return;
+        if (el.closest && el.closest('[data-no-i18n]')) return;
+        const current = el.getAttribute(spec.attr) || '';
+        if (!current.trim()) return;
+        if (!el.dataset[spec.orig]) el.dataset[spec.orig] = current;
+        const origVal = el.dataset[spec.orig];
+        if (isEnglish) {
+          if (current !== origVal) el.setAttribute(spec.attr, origVal);
+          return;
+        }
+        const translated = lookupPhrase(origVal);
+        if (translated && translated !== current) {
+          el.setAttribute(spec.attr, translated);
+        }
+      });
+    }
+  }
+
   function apply(root) {
     const target = root || document.body;
     applyDocumentDirection();
     if (!target) return;
 
-    target.querySelectorAll('[data-i18n]').forEach((el) => {
-      const key = el.getAttribute('data-i18n');
-      if (!key) return;
-      if (!el.dataset.i18nOrig) el.dataset.i18nOrig = el.textContent;
-      el.textContent = t(key, el.dataset.i18nOrig);
-    });
+    isApplying = true;
+    try {
+      const hasMessages = Object.keys(state.messages).length > 0;
+      if (hasMessages) {
+        target.querySelectorAll('[data-i18n]').forEach((el) => {
+          const key = el.getAttribute('data-i18n');
+          if (!key) return;
+          if (!el.dataset.i18nOrig) el.dataset.i18nOrig = el.textContent;
+          const next = t(key, el.dataset.i18nOrig);
+          if (el.textContent !== next) el.textContent = next;
+        });
 
-    target.querySelectorAll('[data-i18n-title]').forEach((el) => {
-      const key = el.getAttribute('data-i18n-title');
-      if (!key) return;
-      if (!el.dataset.i18nTitleOrig) el.dataset.i18nTitleOrig = el.getAttribute('title') || '';
-      el.setAttribute('title', t(key, el.dataset.i18nTitleOrig));
-    });
+        target.querySelectorAll('[data-i18n-title]').forEach((el) => {
+          const key = el.getAttribute('data-i18n-title');
+          if (!key) return;
+          if (!el.dataset.i18nTitleOrig) el.dataset.i18nTitleOrig = el.getAttribute('title') || '';
+          el.setAttribute('title', t(key, el.dataset.i18nTitleOrig));
+        });
 
-    target.querySelectorAll('[data-i18n-aria-label]').forEach((el) => {
-      const key = el.getAttribute('data-i18n-aria-label');
-      if (!key) return;
-      if (!el.dataset.i18nAriaOrig) el.dataset.i18nAriaOrig = el.getAttribute('aria-label') || '';
-      el.setAttribute('aria-label', t(key, el.dataset.i18nAriaOrig));
-    });
+        target.querySelectorAll('[data-i18n-aria-label]').forEach((el) => {
+          const key = el.getAttribute('data-i18n-aria-label');
+          if (!key) return;
+          if (!el.dataset.i18nAriaOrig) el.dataset.i18nAriaOrig = el.getAttribute('aria-label') || '';
+          el.setAttribute('aria-label', t(key, el.dataset.i18nAriaOrig));
+        });
 
-    target.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
-      const key = el.getAttribute('data-i18n-placeholder');
-      if (!key) return;
-      if (!el.dataset.i18nPlaceholderOrig) el.dataset.i18nPlaceholderOrig = el.getAttribute('placeholder') || '';
-      el.setAttribute('placeholder', t(key, el.dataset.i18nPlaceholderOrig));
-    });
+        target.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+          const key = el.getAttribute('data-i18n-placeholder');
+          if (!key) return;
+          if (!el.dataset.i18nPlaceholderOrig) el.dataset.i18nPlaceholderOrig = el.getAttribute('placeholder') || '';
+          el.setAttribute('placeholder', t(key, el.dataset.i18nPlaceholderOrig));
+        });
+      }
+
+      translateTextNodes(target);
+      translateAttributes(target);
+    } finally {
+      isApplying = false;
+    }
   }
 
-  function readCachedNamespace(lang, ns, hash) {
-    if (!hash) return null;
+  function startObserver() {
+    if (observer || !document.body || typeof MutationObserver === 'undefined') return;
+    observer = new MutationObserver((mutations) => {
+      if (isApplying || state.language === 'en') return;
+      for (const m of mutations) {
+        if (m.type === 'childList') {
+          for (const node of m.addedNodes) {
+            if (node.nodeType === 1) pendingRoots.add(node);
+            else if (node.nodeType === 3 && node.parentElement) pendingRoots.add(node.parentElement);
+          }
+        }
+      }
+      if (pendingRoots.size && !rafScheduled) {
+        rafScheduled = true;
+        requestAnimationFrame(() => {
+          rafScheduled = false;
+          const roots = Array.from(pendingRoots);
+          pendingRoots.clear();
+          for (const r of roots) {
+            if (document.body.contains(r)) apply(r);
+          }
+        });
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function readCachedCatalog(lang, version) {
+    if (!version) return null;
     try {
-      const raw = localStorage.getItem(`${CACHE_PREFIX}${lang}:${ns}:${hash}`);
+      const raw = localStorage.getItem(`${CACHE_PREFIX}${lang}:${version}`);
       return raw ? JSON.parse(raw) : null;
     } catch (_) {
       return null;
     }
   }
 
-  function writeCachedNamespace(lang, ns, hash, messages) {
-    if (!hash) return;
+  function writeCachedCatalog(lang, version, data) {
+    if (!version) return;
     try {
-      localStorage.setItem(`${CACHE_PREFIX}${lang}:${ns}:${hash}`, JSON.stringify(messages));
+      localStorage.setItem(`${CACHE_PREFIX}${lang}:${version}`, JSON.stringify(data));
     } catch (_) {
       // Ignore storage quota errors.
     }
   }
 
-  async function loadNamespace(lang, ns, hash) {
-    const cacheId = `${lang}:${ns}:${hash || ''}`;
-    if (state.loadedNamespaces.has(cacheId)) return;
-
-    const cached = readCachedNamespace(lang, ns, hash);
-    if (cached && typeof cached === 'object') {
-      Object.assign(state.messages, cached);
-      state.loadedNamespaces.add(cacheId);
-      return;
+  async function refreshCatalog(lang, versionHint) {
+    const targetLang = lang || state.language || 'en';
+    const cached = readCachedCatalog(targetLang, versionHint);
+    if (cached && cached.messages) {
+      state.messages = {};
+      state.phrases = {};
+      state.phrasesLower = {};
+      hydrate(cached);
+      apply(document.body);
+      syncLanguageSelector();
+      return cached;
     }
 
-    const query = hash ? `?v=${encodeURIComponent(hash)}` : '';
-    const resp = await fetch(`/api/i18n/${encodeURIComponent(lang)}/${encodeURIComponent(ns)}${query}`);
-    if (!resp.ok) throw new Error(`Failed to load i18n namespace ${ns}`);
-    const data = await resp.json();
-    if (data && data.messages && typeof data.messages === 'object') {
-      Object.assign(state.messages, data.messages);
-      writeCachedNamespace(lang, ns, data.hash || hash, data.messages);
-      state.loadedNamespaces.add(cacheId);
-    }
-  }
-
-  async function loadBootNamespaces() {
-    const entries = Object.entries(state.namespaces || {});
-    if (!entries.length) return;
-    await Promise.all(entries.map(([ns, hash]) => loadNamespace(state.language, ns, hash).catch(() => {})));
-    apply(document.body);
-  }
-
-  async function refreshCatalog(lang) {
     const query = lang ? `?lang=${encodeURIComponent(lang)}` : '';
-    const resp = await fetch(`/api/i18n${query}`);
+    const resp = await fetch(`/api/i18n${query}`, { cache: 'no-cache' });
     if (!resp.ok) throw new Error('Failed to load i18n catalog');
     const data = await resp.json();
     state.messages = {};
-    state.loadedNamespaces.clear();
+    state.phrases = {};
+    state.phrasesLower = {};
     hydrate(data);
+    if (versionHint) writeCachedCatalog(state.language, versionHint, data);
     apply(document.body);
+    syncLanguageSelector();
     return data;
   }
 
+  function syncLanguageSelector() {
+    const sel = document.getElementById('ui_language');
+    if (sel && state.language && sel.value !== state.language) {
+      if ([...sel.options].some((opt) => opt.value === state.language)) {
+        sel.value = state.language;
+      }
+    }
+  }
+
+  function bindLanguageSelector() {
+    const sel = document.getElementById('ui_language');
+    if (!sel || sel.dataset.i18nBound === '1') return;
+    sel.dataset.i18nBound = '1';
+    syncLanguageSelector();
+    sel.addEventListener('change', async () => {
+      const nextLang = sel.value || 'en';
+      try {
+        await setLanguage(nextLang);
+        if (typeof window.showToast === 'function') {
+          window.showToast(t('settings.language.saved', 'Language updated'), 'success');
+        }
+      } catch (err) {
+        console.error('Failed to switch language:', err);
+        if (typeof window.showToast === 'function') {
+          window.showToast((err && err.message) || 'Failed to switch language', 'error');
+        }
+      }
+    });
+  }
+
   async function setLanguage(lang) {
-    const resp = await fetch('/api/preferences', {
+    lastLocalSwitchAt = Date.now();
+    // Apply the new language catalog immediately for zero-latency UI switching,
+    // while persisting + broadcasting in parallel.
+    const catalogPromise = refreshCatalog(lang);
+    const savePromise = fetch('/api/preferences', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ui_language: lang }),
+    }).then(async (resp) => {
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to update language');
+      }
+      return resp.json();
     });
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error(err.detail || 'Failed to update language');
-    }
-    const saved = await resp.json();
-    await refreshCatalog(saved.ui_language || lang);
+    const [, saved] = await Promise.all([catalogPromise, savePromise]);
+    lastLocalSwitchAt = Date.now();
     window.dispatchEvent(new CustomEvent('decisions:language-changed', { detail: { ...state } }));
     return saved;
   }
@@ -259,6 +439,7 @@
       window.dispatchEvent(new CustomEvent('decisions:remote-side-changed', { detail: { remote_controls_side: state.remote_controls_side } }));
     }
     if (payload.ui_language && payload.ui_language !== state.language) {
+      if (Date.now() - lastLocalSwitchAt < 2500) return;
       refreshCatalog(payload.ui_language)
         .then(() => {
           window.dispatchEvent(new CustomEvent('decisions:language-changed', { detail: { ...state } }));
@@ -280,16 +461,18 @@
     formatDate,
     formatRelativeTime,
     apply,
-    loadNamespace,
     refreshCatalog,
     setLanguage,
     setRemoteControlsSide,
   };
 
   function onReady() {
+    bindLanguageSelector();
+    startObserver();
     apply(document.body);
-    if (window.__DECISIONS_I18N_BOOT__ && !Object.keys(state.messages).length) {
-      loadBootNamespaces();
+    const boot = window.__DECISIONS_I18N_BOOT__;
+    if (boot && (!Object.keys(state.messages).length || (state.language !== 'en' && !Object.keys(state.phrases).length))) {
+      refreshCatalog(state.language, boot.version).catch(() => {});
     }
   }
 

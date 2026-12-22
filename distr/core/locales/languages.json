@@ -1,0 +1,74 @@
+[
+  {
+    "code": "en",
+    "name": "English",
+    "native_name": "English",
+    "flag": "🇬🇧",
+    "dir": "ltr",
+    "bcp47": "en-US",
+    "plural_rule": "latin"
+  },
+  {
+    "code": "es",
+    "name": "Spanish",
+    "native_name": "Español",
+    "flag": "🇪🇸",
+    "dir": "ltr",
+    "bcp47": "es-ES",
+    "plural_rule": "latin"
+  },
+  {
+    "code": "fr",
+    "name": "French",
+    "native_name": "Français",
+    "flag": "🇫🇷",
+    "dir": "ltr",
+    "bcp47": "fr-FR",
+    "plural_rule": "french"
+  },
+  {
+    "code": "ar",
+    "name": "Arabic",
+    "native_name": "العربية",
+    "flag": "🇸🇦",
+    "dir": "rtl",
+    "bcp47": "ar-SA",
+    "plural_rule": "arabic"
+  },
+  {
+    "code": "de",
+    "name": "German",
+    "native_name": "Deutsch",
+    "flag": "🇩🇪",
+    "dir": "ltr",
+    "bcp47": "de-DE",
+    "plural_rule": "latin"
+  },
+  {
+    "code": "pt",
+    "name": "Portuguese",
+    "native_name": "Português",
+    "flag": "🇧🇷",
+    "dir": "ltr",
+    "bcp47": "pt-BR",
+    "plural_rule": "latin"
+  },
+  {
+    "code": "zh",
+    "name": "Chinese (Simplified)",
+    "native_name": "简体中文",
+    "flag": "🇨🇳",
+    "dir": "ltr",
+    "bcp47": "zh-CN",
+    "plural_rule": "other_only"
+  },
+  {
+    "code": "ja",
+    "name": "Japanese",
+    "native_name": "日本語",
+    "flag": "🇯🇵",
+    "dir": "ltr",
+    "bcp47": "ja-JP",
+    "plural_rule": "other_only"
+  }
+]

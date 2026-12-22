@@ -2,12 +2,13 @@
 Shared Pydantic models, constants, and helpers used across settings route modules.
 """
 from functools import wraps
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Dict, Any, List
 import json
 import logging
 import os
 from distr.core.hotkeys import DEFAULTS as HOTKEY_DEFAULTS
+from distr.core.i18n import SUPPORTED_LANGUAGE_CODES
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
@@ -165,10 +166,31 @@ class GeneralSettings(BaseModel):
     load_on_startup: bool = True
     default_project_editor: str = Field(default="codex", pattern="^(codex|cursor)$")
     owner_display_name: str = Field(default="", max_length=80)
-    ui_language: str = Field(default="en", pattern="^(en|es|fr|ar)$")
-    assistant_language: str = Field(default="", pattern="^$|^auto$|^(en|es|fr|ar)$")
-    artifact_language: str = Field(default="", pattern="^$|^(en|es|fr|ar)$")
+    ui_language: str = Field(default="en")
+    assistant_language: str = Field(default="")
+    artifact_language: str = Field(default="")
     remote_controls_side: str = Field(default="right", pattern="^(left|right)$")
+
+    @field_validator("ui_language")
+    @classmethod
+    def _validate_ui_language(cls, v: str) -> str:
+        if v not in SUPPORTED_LANGUAGE_CODES:
+            raise ValueError(f"Unsupported language code: {v}")
+        return v
+
+    @field_validator("assistant_language")
+    @classmethod
+    def _validate_assistant_language(cls, v: str) -> str:
+        if v not in ("", "auto") and v not in SUPPORTED_LANGUAGE_CODES:
+            raise ValueError(f"Unsupported assistant language code: {v}")
+        return v
+
+    @field_validator("artifact_language")
+    @classmethod
+    def _validate_artifact_language(cls, v: str) -> str:
+        if v != "" and v not in SUPPORTED_LANGUAGE_CODES:
+            raise ValueError(f"Unsupported artifact language code: {v}")
+        return v
     seasonal_composer_theme: str = Field(
         default="auto",
         pattern="^(auto|christmas|new_year|valentine|easter|spring|heritage|halloween|off)$",
@@ -445,7 +467,28 @@ class ContextItemUpdate(BaseModel):
 
 
 class UiPreferencesUpdate(BaseModel):
-    ui_language: Optional[str] = Field(default=None, pattern="^(en|es|fr|ar)$")
-    assistant_language: Optional[str] = Field(default=None, pattern="^$|^auto$|^(en|es|fr|ar)$")
-    artifact_language: Optional[str] = Field(default=None, pattern="^$|^(en|es|fr|ar)$")
+    ui_language: Optional[str] = Field(default=None)
+    assistant_language: Optional[str] = Field(default=None)
+    artifact_language: Optional[str] = Field(default=None)
     remote_controls_side: Optional[str] = Field(default=None, pattern="^(left|right)$")
+
+    @field_validator("ui_language")
+    @classmethod
+    def _validate_ui_language(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in SUPPORTED_LANGUAGE_CODES:
+            raise ValueError(f"Unsupported language code: {v}")
+        return v
+
+    @field_validator("assistant_language")
+    @classmethod
+    def _validate_assistant_language(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in ("", "auto") and v not in SUPPORTED_LANGUAGE_CODES:
+            raise ValueError(f"Unsupported assistant language code: {v}")
+        return v
+
+    @field_validator("artifact_language")
+    @classmethod
+    def _validate_artifact_language(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v != "" and v not in SUPPORTED_LANGUAGE_CODES:
+            raise ValueError(f"Unsupported artifact language code: {v}")
+        return v

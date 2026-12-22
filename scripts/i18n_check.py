@@ -30,12 +30,14 @@ from distr.core.i18n import (  # noqa: E402
     DEFAULT_LANGUAGE,
     LOCALES_DIR,
     NAMESPACES,
+    SUPPORTED_LANGUAGES,
     SUPPORTED_LANGUAGE_CODES,
 )
 
 PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
 ARABIC_PLURAL_FORMS = {"zero", "one", "two", "few", "many", "other"}
 LATIN_PLURAL_FORMS = {"one", "other"}
+OTHER_ONLY_PLURAL_FORMS = {"other"}
 
 _PSEUDO_MAP = str.maketrans(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -100,7 +102,13 @@ def validate_locales() -> List[str]:
                     if not isinstance(loc_val, dict):
                         errors.append(f"[{lang}/{ns}] Key '{key}' must be a plural object")
                         continue
-                    required_forms = ARABIC_PLURAL_FORMS if lang == "ar" else LATIN_PLURAL_FORMS
+                    plural_rule = SUPPORTED_LANGUAGES[lang].get("plural_rule", "latin")
+                    if plural_rule == "arabic":
+                        required_forms = ARABIC_PLURAL_FORMS
+                    elif plural_rule == "other_only":
+                        required_forms = OTHER_ONLY_PLURAL_FORMS
+                    else:
+                        required_forms = LATIN_PLURAL_FORMS
                     missing_forms = required_forms - set(loc_val.keys())
                     if missing_forms:
                         errors.append(
@@ -172,7 +180,8 @@ def main() -> int:
             print(f"  - {err}")
         return 1 if args.strict else 0
 
-    print("i18n validation PASSED (en, es, fr, ar: 100% key parity, placeholders, CLDR plurals, glossary lock).")
+    langs_label = ", ".join(SUPPORTED_LANGUAGE_CODES)
+    print(f"i18n validation PASSED ({langs_label}: 100% key parity, placeholders, CLDR plurals, glossary lock).")
     return 0
 
 

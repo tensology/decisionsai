@@ -801,6 +801,55 @@ def write_caption_sidecar(path, project_folder, layers, duration):
     return path.name
 
 
+def _build_camera_zoompan_filter(
+    keyframes: list[dict[str, Any]] | None,
+    *,
+    width: int,
+    height: int,
+    fps: int,
+) -> str | None:
+    """Build a smooth per-frame FFmpeg zoompan filter for Screen-Studio-style camera push-in/pan/pull-out."""
+    if not keyframes or not isinstance(keyframes, list):
+        return None
+    clean: list[tuple[float, float, float, float]] = []
+    for kf in keyframes:
+        if not isinstance(kf, dict):
+            continue
+        t = max(0.0, float(kf.get("t") or 0.0))
+        z = max(1.0, min(3.0, float(kf.get("zoom") or 1.0)))
+        x = max(0.0, min(100.0, float(kf.get("x") if kf.get("x") is not None else 50.0))) / 100.0
+        y = max(0.0, min(100.0, float(kf.get("y") if kf.get("y") is not None else 50.0))) / 100.0
+        clean.append((t, z, x, y))
+    if not clean or all(abs(z - 1.0) < 1e-3 for _, z, _, _ in clean):
+        return None
+    clean.sort(key=lambda item: item[0])
+
+    def _piecewise(idx_val: int) -> str:
+        t_var = f"(on/{max(1, int(fps))})"
+        # Build nested if(lt(t, t_k), ..., ...) with smoothstep p*p*(3-2*p)
+        expr = f"{clean[-1][idx_val]:.4f}"
+        for i in range(len(clean) - 2, -1, -1):
+            t0, v0 = clean[i][0], clean[i][idx_val]
+            t1, v1 = clean[i + 1][0], clean[i + 1][idx_val]
+            dt = max(1e-3, t1 - t0)
+            if abs(v1 - v0) < 1e-4:
+                seg = f"{v0:.4f}"
+            else:
+                p = f"clip(({t_var}-{t0:.3f})/{dt:.3f},0,1)"
+                seg = f"({v0:.4f}+({v1 - v0:.4f})*({p}*{p}*(3-2*{p})))"
+            expr = f"if(lt({t_var},{t1:.3f}),{seg},{expr})"
+        if clean[0][0] > 0.0:
+            expr = f"if(lt({t_var},{clean[0][0]:.3f}),{clean[0][idx_val]:.4f},{expr})"
+        return expr
+
+    z_expr = _piecewise(1)
+    fx_expr = _piecewise(2)
+    fy_expr = _piecewise(3)
+    x_expr = f"clip(iw*({fx_expr})-(iw/zoom)/2,0,iw-iw/zoom)"
+    y_expr = f"clip(ih*({fy_expr})-(ih/zoom)/2,0,ih-ih/zoom)"
+    return f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d=1:s={width}x{height}:fps={fps},setsar=1,format=yuv420p"
+
+
 def export_storyboard_mp4(
     planning_dir: Path,
     clips: list[dict[str, Any]],
@@ -880,6 +929,9 @@ def export_storyboard_mp4(
                 if src_dur > 0 and dur > avail + 0.05:
                     pad_s = max(0.1, dur - avail + 0.15)
                     seg_vf = f"tpad=stop_mode=clone:stop_duration={pad_s:.3f},{vf}"
+                cam_zp = _build_camera_zoompan_filter(clip.get("camera_keyframes"), width=width, height=height, fps=fps)
+                if cam_zp:
+                    seg_vf = f"{seg_vf},{cam_zp}"
                 cmd = [
                     ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                     "-ss", f"{src_start:.3f}", "-i", str(vid),
@@ -1005,8 +1057,8 @@ def export_storyboard_mp4(
                                 ov_src = lbl_in
                             ox_i = int(ov["x"])
                             oy_i = int(ov["y"])
-                            in_ease = f"pow(max(0,1-(t-{loc_st:.3f})/{in_s:.3f}),3)"
-                            out_ease = f"pow(max(0,1-({loc_en:.3f}-t)/{out_s:.3f}),3)"
+                            in_ease = f"pow(min(1,max(0,1-(t-{loc_st:.3f})/{in_s:.3f})),3)"
+                            out_ease = f"pow(min(1,max(0,1-({loc_en:.3f}-t)/{out_s:.3f})),3)"
                             x_terms = [str(ox_i)]
                             y_terms = [str(oy_i)]
                             if enter_anim == "slide-left":

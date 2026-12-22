@@ -24,39 +24,46 @@ logger = logging.getLogger(__name__)
 DEFAULT_LANGUAGE = "en"
 DEFAULT_REMOTE_CONTROLS_SIDE = "right"
 VALID_REMOTE_CONTROLS_SIDES = ("left", "right")
-NAMESPACES: Tuple[str, ...] = ("common", "settings", "workspace")
+NAMESPACES: Tuple[str, ...] = ("common", "settings", "workspace", "ui_phrases")
 LOCALES_DIR = Path(__file__).resolve().parent / "locales"
 
-SUPPORTED_LANGUAGES: Dict[str, Dict[str, str]] = {
-    "en": {
-        "code": "en",
-        "name": "English",
-        "native_name": "English",
-        "dir": "ltr",
-        "bcp47": "en-US",
-    },
-    "es": {
-        "code": "es",
-        "name": "Spanish",
-        "native_name": "Español",
-        "dir": "ltr",
-        "bcp47": "es-ES",
-    },
-    "fr": {
-        "code": "fr",
-        "name": "French",
-        "native_name": "Français",
-        "dir": "ltr",
-        "bcp47": "fr-FR",
-    },
-    "ar": {
-        "code": "ar",
-        "name": "Arabic",
-        "native_name": "العربية",
-        "dir": "rtl",
-        "bcp47": "ar-SA",
-    },
-}
+def _load_supported_languages() -> Dict[str, Dict[str, str]]:
+    """Load ordered language metadata from distr/core/locales/languages.json."""
+    path = LOCALES_DIR / "languages.json"
+    if path.exists():
+        try:
+            entries = json.loads(path.read_text(encoding="utf-8"))
+            loaded: Dict[str, Dict[str, str]] = {}
+            for item in entries:
+                if isinstance(item, dict) and item.get("code"):
+                    code = str(item["code"]).strip().lower()
+                    loaded[code] = {
+                        "code": code,
+                        "name": str(item.get("name") or code),
+                        "native_name": str(item.get("native_name") or item.get("name") or code),
+                        "flag": str(item.get("flag") or ""),
+                        "dir": "rtl" if str(item.get("dir", "")).lower() == "rtl" else "ltr",
+                        "bcp47": str(item.get("bcp47") or code),
+                        "plural_rule": str(item.get("plural_rule") or "latin"),
+                    }
+            if DEFAULT_LANGUAGE in loaded:
+                return loaded
+        except Exception as exc:
+            logger.warning("Failed to load %s: %s", path, exc)
+    return {
+        "en": {
+            "code": "en",
+            "name": "English",
+            "native_name": "English",
+            "flag": "🇬🇧",
+            "dir": "ltr",
+            "bcp47": "en-US",
+            "plural_rule": "latin",
+        }
+    }
+
+
+SUPPORTED_LANGUAGES: Dict[str, Dict[str, str]] = _load_supported_languages()
 
 SUPPORTED_LANGUAGE_CODES: Tuple[str, ...] = tuple(SUPPORTED_LANGUAGES.keys())
 
@@ -281,13 +288,17 @@ def resolve_request_language(request: Any = None) -> str:
 
 
 def plural_category(lang: str, count: int | float) -> str:
-    """Return the CLDR cardinal plural category for en, es, fr, or ar."""
+    """Return the CLDR cardinal plural category for any registered language."""
     code = normalize_language(lang)
+    rule = SUPPORTED_LANGUAGES[code].get("plural_rule", "latin")
     n = abs(count)
     is_int = isinstance(count, int) or (isinstance(count, float) and count.is_integer())
     n_int = int(n) if is_int else None
 
-    if code == "ar":
+    if rule == "other_only":
+        return "other"
+
+    if rule == "arabic":
         if n == 0:
             return "zero"
         if n == 1:
@@ -302,10 +313,10 @@ def plural_category(lang: str, count: int | float) -> str:
                 return "many"
         return "other"
 
-    if code == "fr":
+    if rule == "french":
         return "one" if 0 <= n < 2 else "other"
 
-    # en, es
+    # latin (en, es, de, pt, etc.)
     return "one" if n == 1 else "other"
 
 
@@ -392,7 +403,13 @@ def get_catalog(lang: Optional[str] = None) -> Dict[str, Any]:
     code = normalize_language(lang) if lang is not None else get_ui_language()
     messages = dict(CATALOG[DEFAULT_LANGUAGE])
     messages.update(CATALOG.get(code, {}))
-    phrases = dict(PHRASE_TRANSLATIONS.get(code, {})) if code != DEFAULT_LANGUAGE else {}
+    phrases: Dict[str, str] = {}
+    if code != DEFAULT_LANGUAGE:
+        for k, en_val in CATALOG[DEFAULT_LANGUAGE].items():
+            loc_val = messages.get(k)
+            if isinstance(en_val, str) and isinstance(loc_val, str) and loc_val and loc_val != en_val:
+                phrases[en_val] = loc_val
+        phrases.update(PHRASE_TRANSLATIONS.get(code, {}))
     return {
         "language": code,
         "dir": SUPPORTED_LANGUAGES[code]["dir"],
@@ -430,9 +447,10 @@ def llm_language_instruction(lang: Optional[str] = None, *, for_artifacts: bool 
         code = get_artifact_language() if for_artifacts else get_assistant_language()
 
     if code == "auto":
+        supported_names = ", ".join(m["name"] for m in SUPPORTED_LANGUAGES.values())
         return (
             "Language preference: Automatically match the language of the user's latest message "
-            "(English, Spanish, French, or Arabic). Keep code, file paths, commands, and technical identifiers unchanged."
+            f"({supported_names}). Keep code, file paths, commands, and technical identifiers unchanged."
         )
 
     if code == DEFAULT_LANGUAGE:

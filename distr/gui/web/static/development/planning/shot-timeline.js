@@ -1026,6 +1026,7 @@ export function createShotTimeline(host, {
             source_start: Number(c.source_start) || 0,
             muted: Boolean(c.muted),
             volume: c.volume != null ? Number(c.volume) : 1,
+            ...(Array.isArray(c.camera_keyframes) ? { camera_keyframes: c.camera_keyframes } : {}),
             end_hold: c.end_hold ?? DEFAULT_END_HOLD,
             note: c.note || '',
             frames: images[idx] || [],
@@ -1417,6 +1418,53 @@ export function createShotTimeline(host, {
         }
     };
 
+    const sampleCameraKeyframe = (keyframes, localT) => {
+        if (!Array.isArray(keyframes) || !keyframes.length) return null;
+        const clean = keyframes
+            .map((k) => ({
+                t: Math.max(0, Number(k?.t) || 0),
+                zoom: Math.max(1, Math.min(3, Number(k?.zoom) || 1)),
+                x: Math.max(0, Math.min(100, k?.x != null ? Number(k.x) : 50)),
+                y: Math.max(0, Math.min(100, k?.y != null ? Number(k.y) : 50)),
+            }))
+            .sort((a, b) => a.t - b.t);
+        if (clean.every((k) => Math.abs(k.zoom - 1) < 1e-3)) return null;
+        if (localT <= clean[0].t) return clean[0];
+        const last = clean[clean.length - 1];
+        if (localT >= last.t) return last;
+        for (let i = 0; i < clean.length - 1; i++) {
+            const a = clean[i], b = clean[i + 1];
+            if (localT >= a.t && localT <= b.t) {
+                const p = Math.max(0, Math.min(1, (localT - a.t) / Math.max(1e-3, b.t - a.t)));
+                const e = p * p * (3 - 2 * p);
+                return {
+                    zoom: a.zoom + (b.zoom - a.zoom) * e,
+                    x: a.x + (b.x - a.x) * e,
+                    y: a.y + (b.y - a.y) * e,
+                };
+            }
+        }
+        return last;
+    };
+
+    const applyStageCameraTransform = (mediaEl, clip) => {
+        if (!mediaEl) return;
+        const cam = clip ? sampleCameraKeyframe(clip.camera_keyframes, Math.max(0, time - clip.start)) : null;
+        if (!cam || cam.zoom <= 1.001) {
+            mediaEl.style.transform = '';
+            mediaEl.style.transformOrigin = '';
+            return;
+        }
+        // Clamp pan so zoomed frame stays filled edge-to-edge without black gaps
+        const halfView = 50 / cam.zoom;
+        const cx = Math.max(halfView, Math.min(100 - halfView, cam.x));
+        const cy = Math.max(halfView, Math.min(100 - halfView, cam.y));
+        const tx = (50 - cx) * cam.zoom;
+        const ty = (50 - cy) * cam.zoom;
+        mediaEl.style.transformOrigin = '50% 50%';
+        mediaEl.style.transform = `translate(${tx.toFixed(2)}%, ${ty.toFixed(2)}%) scale(${cam.zoom.toFixed(4)})`;
+    };
+
     const syncClipVideo = (clip) => {
         if (!clipVideo) return false;
         const url = clip?.media_path ? mediaSrcFor(clip.media_path) : '';
@@ -1439,6 +1487,7 @@ export function createShotTimeline(host, {
             return false;
         }
         clipVideo.hidden = false;
+        applyStageCameraTransform(clipVideo, clip);
         clipVideo.muted = Boolean(muted || clip.muted);
         try {
             clipVideo.volume = Math.max(0, Math.min(1, Number(clip.volume ?? 1)));

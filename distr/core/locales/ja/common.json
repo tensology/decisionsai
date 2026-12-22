@@ -1,0 +1,57 @@
+{
+  "nav.agents": "エージェント",
+  "nav.actions": "アクション",
+  "nav.snippets": "スニペット",
+  "nav.development": "開発",
+  "nav.calendar": "カレンダー",
+  "nav.website": "ウェブサイト",
+  "nav.docs": "ドキュメント",
+  "nav.discord": "Discord コミュニティ",
+  "nav.settings": "設定",
+  "common.save": "保存",
+  "common.save_settings": "設定を保存",
+  "common.cancel": "キャンセル",
+  "common.close": "閉じる",
+  "common.delete": "削除",
+  "common.edit": "編集",
+  "common.add": "追加",
+  "common.create": "作成",
+  "common.search": "検索",
+  "common.loading": "読み込み中...",
+  "common.saving": "保存中...",
+  "common.saved": "保存しました",
+  "common.error": "エラー",
+  "common.enabled": "有効",
+  "common.disabled": "無効",
+  "common.reset": "リセット",
+  "common.refresh": "更新",
+  "common.send": "送信",
+  "common.copy": "コピー",
+  "common.online": "オンライン",
+  "common.offline": "オフライン",
+  "common.connected": "接続済み",
+  "common.disconnected": "未接続",
+  "common.confirm": "確認",
+  "common.back": "戻る",
+  "common.next": "次へ",
+  "api.settings_saved": "設定を保存し、Oracle を更新しました",
+  "api.voice_saved": "音声の選択を保存しました",
+  "api.preferences_saved": "環境設定を保存しました",
+  "api.invalid_language": "サポートされていない言語コードです",
+  "api.invalid_remote_side": "リモート操作の位置は 'left' または 'right' である必要があります",
+  "count.items": {
+    "other": "{count} 件"
+  },
+  "count.agents": {
+    "other": "{count} 件のエージェント"
+  },
+  "count.snippets": {
+    "other": "{count} 件のスニペット"
+  },
+  "count.actions": {
+    "other": "{count} 件のアクション"
+  },
+  "count.workflows": {
+    "other": "{count} 件のワークフロー"
+  }
+}

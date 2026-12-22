@@ -17,18 +17,21 @@ def test_defaults_and_supported_languages():
     assert defaults.remote_controls_side == "right"
     assert i18n.DEFAULT_LANGUAGE == "en"
     assert i18n.DEFAULT_REMOTE_CONTROLS_SIDE == "right"
-    assert set(i18n.SUPPORTED_LANGUAGE_CODES) == {"en", "es", "fr", "ar"}
+    assert set(i18n.SUPPORTED_LANGUAGE_CODES) == {"en", "es", "fr", "ar", "de", "pt", "zh", "ja"}
 
 
 def test_language_normalization_and_rtl():
     assert i18n.normalize_language("es-MX,es;q=0.9,en;q=0.8") == "es"
     assert i18n.normalize_language("fr_CA") == "fr"
     assert i18n.normalize_language("ar-SA") == "ar"
+    assert i18n.normalize_language("de-AT") == "de"
+    assert i18n.normalize_language("pt-BR") == "pt"
+    assert i18n.normalize_language("zh-CN") == "zh"
+    assert i18n.normalize_language("ja-JP") == "ja"
     assert i18n.normalize_language("zz-unknown") == "en"
 
-    assert i18n.get_ui_direction("en") == "ltr"
-    assert i18n.get_ui_direction("es") == "ltr"
-    assert i18n.get_ui_direction("fr") == "ltr"
+    for code in ("en", "es", "fr", "de", "pt", "zh", "ja"):
+        assert i18n.get_ui_direction(code) == "ltr"
     assert i18n.get_ui_direction("ar") == "rtl"
 
 
@@ -67,6 +70,16 @@ def test_cldr_pluralization_all_four_languages():
     assert i18n.translate_plural("count.agents", 5, lang="ar") == "5 وكلاء"
     assert i18n.translate_plural("count.agents", 15, lang="ar") == "15 وكيلاً"
     assert i18n.translate_plural("count.agents", 100, lang="ar") == "100 وكيل"
+
+    # German, Portuguese, Simplified Chinese, Japanese
+    assert i18n.translate_plural("count.agents", 1, lang="de") == "1 Agent"
+    assert i18n.translate_plural("count.agents", 3, lang="de") == "3 Agenten"
+    assert i18n.translate_plural("count.actions", 1, lang="pt") == "1 ação"
+    assert i18n.translate_plural("count.actions", 2, lang="pt") == "2 ações"
+    assert i18n.plural_category("zh", 1) == "other"
+    assert i18n.translate_plural("count.agents", 5, lang="zh") == "5 个智能体"
+    assert i18n.plural_category("ja", 1) == "other"
+    assert i18n.translate_plural("count.agents", 3, lang="ja") == "3 件のエージェント"
 
 
 def test_request_contextvar_avoids_repeated_db_reads(monkeypatch):
@@ -125,6 +138,15 @@ def test_multilingual_tts_sentence_splitting():
     sentences_es, rem_es = extract_complete_sentences("Hola Sra. García. Todo listo.")
     assert sentences_es == ["Hola Sra. García.", "Todo listo."]
     assert rem_es == ""
+
+    # Chinese & Japanese CJK stops without trailing spaces
+    sentences_zh, rem_zh = extract_complete_sentences("你好！今天怎么样？正在处理")
+    assert sentences_zh == ["你好！", "今天怎么样？"]
+    assert rem_zh == "正在处理"
+
+    sentences_ja, rem_ja = extract_complete_sentences("こんにちは。準備できました！")
+    assert sentences_ja == ["こんにちは。", "準備できました！"]
+    assert rem_ja == ""
 
 
 def test_qt_bridge_translation_and_listener():
@@ -202,3 +224,10 @@ def test_preferences_namespace_etag_and_3axis_routes(monkeypatch):
     assert saved["effective_artifact_language"] == "en"
     assert saved["remote_controls_side"] == "left"
     assert broadcasts == [("es", "left")]
+
+    # Dynamic validation accepts Tier 1 languages and rejects unknown codes
+    r_ja = client.post("/api/preferences", json={"ui_language": "ja"})
+    assert r_ja.status_code == 200
+    assert r_ja.json()["ui_language"] == "ja"
+    r_bad = client.post("/api/preferences", json={"ui_language": "zz"})
+    assert r_bad.status_code == 422

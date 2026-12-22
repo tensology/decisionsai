@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "preserve_exact": [
     "DecisionsAI",
     "MCP",
@@ -14,73 +14,121 @@
       "en": "Agents",
       "es": "Agentes",
       "fr": "Agents",
-      "ar": "الوكلاء"
+      "ar": "الوكلاء",
+      "de": "Agenten",
+      "pt": "Agentes",
+      "zh": "智能体",
+      "ja": "エージェント"
     },
     "Actions": {
       "en": "Actions",
       "es": "Acciones",
       "fr": "Actions",
-      "ar": "الإجراءات"
+      "ar": "الإجراءات",
+      "de": "Aktionen",
+      "pt": "Ações",
+      "zh": "操作",
+      "ja": "アクション"
     },
     "Snippets": {
       "en": "Snippets",
       "es": "Fragmentos",
       "fr": "Extraits",
-      "ar": "المقتطفات"
+      "ar": "المقتطفات",
+      "de": "Snippets",
+      "pt": "Snippets",
+      "zh": "代码片段",
+      "ja": "スニペット"
     },
     "Development": {
       "en": "Development",
       "es": "Desarrollo",
       "fr": "Développement",
-      "ar": "التطوير"
+      "ar": "التطوير",
+      "de": "Entwicklung",
+      "pt": "Desenvolvimento",
+      "zh": "开发",
+      "ja": "開発"
     },
     "Workflows": {
       "en": "Workflows",
       "es": "Flujos de trabajo",
       "fr": "Flux de travail",
-      "ar": "سير العمل"
+      "ar": "سير العمل",
+      "de": "Workflows",
+      "pt": "Fluxos de trabalho",
+      "zh": "工作流",
+      "ja": "ワークフロー"
     },
     "Automations": {
       "en": "Automations",
       "es": "Automatizaciones",
       "fr": "Automatisations",
-      "ar": "الأتمتة"
+      "ar": "الأتمتة",
+      "de": "Automatisierungen",
+      "pt": "Automações",
+      "zh": "自动化",
+      "ja": "自動化"
     },
     "Ticket Boards": {
       "en": "Ticket Boards",
       "es": "Tableros de tickets",
       "fr": "Tableaux de tickets",
-      "ar": "لوحات التذاكر"
+      "ar": "لوحات التذاكر",
+      "de": "Ticket-Boards",
+      "pt": "Quadros de tickets",
+      "zh": "工单看板",
+      "ja": "チケットボード"
     },
     "Calendar": {
       "en": "Calendar",
       "es": "Calendario",
       "fr": "Calendrier",
-      "ar": "التقويم"
+      "ar": "التقويم",
+      "de": "Kalender",
+      "pt": "Calendário",
+      "zh": "日历",
+      "ja": "カレンダー"
     },
     "Settings": {
       "en": "Settings",
       "es": "Configuración",
       "fr": "Paramètres",
-      "ar": "الإعدادات"
+      "ar": "الإعدادات",
+      "de": "Einstellungen",
+      "pt": "Configurações",
+      "zh": "设置",
+      "ja": "設定"
     },
     "Projects": {
       "en": "Projects",
       "es": "Proyectos",
       "fr": "Projets",
-      "ar": "المشاريع"
+      "ar": "المشاريع",
+      "de": "Projekte",
+      "pt": "Projetos",
+      "zh": "项目",
+      "ja": "プロジェクト"
     },
     "Skills": {
       "en": "Skills",
       "es": "Habilidades",
       "fr": "Compétences",
-      "ar": "المهارات"
+      "ar": "المهارات",
+      "de": "Fähigkeiten",
+      "pt": "Habilidades",
+      "zh": "技能",
+      "ja": "スキル"
     },
     "Reports": {
       "en": "Reports",
       "es": "Informes",
       "fr": "Rapports",
-      "ar": "التقارير"
+      "ar": "التقارير",
+      "de": "Berichte",
+      "pt": "Relatórios",
+      "zh": "报告",
+      "ja": "レポート"
     }
   }
 }

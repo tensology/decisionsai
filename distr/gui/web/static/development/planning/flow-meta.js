@@ -12,7 +12,7 @@ export const LINK_LABEL_LIMIT = 120;
 export const META_LIMIT_BYTES = 16 * 1024;
 const PREFIX = { wire: '# decisions-flow:', mermaid: '%% decisions-flow:' };
 const ID = /^[A-Za-z][\w-]{0,63}$/;
-const FIELDS = ['shape', 'image', 'note', 'links', 'state', 'start_s', 'end_s', 'start_frame', 'mid_frame', 'end_frame', 'end_hold', 'model', 'refs', 'source', 'order', 'media_path', 'source_start', 'muted', 'volume'];
+const FIELDS = ['shape', 'image', 'note', 'links', 'state', 'start_s', 'end_s', 'start_frame', 'mid_frame', 'end_frame', 'end_hold', 'model', 'refs', 'source', 'order', 'media_path', 'source_start', 'muted', 'volume', 'camera_keyframes'];
 
 export const sidecarPrefix = (format) => PREFIX[format] || null;
 const isSidecar = (line, format) => Boolean(PREFIX[format]) && line.trim().startsWith(PREFIX[format]);
@@ -109,6 +109,17 @@ function cleanNode(meta, format) {
         if (typeof meta.muted === 'boolean') node.muted = meta.muted;
         if (meta.volume != null && Number.isFinite(Number(meta.volume)) && Number(meta.volume) >= 0 && Number(meta.volume) <= 2) {
             node.volume = Number(meta.volume);
+        }
+        if (Array.isArray(meta.camera_keyframes) && meta.camera_keyframes.length) {
+            node.camera_keyframes = meta.camera_keyframes
+                .filter((k) => k && typeof k === 'object')
+                .slice(0, 32)
+                .map((k) => ({
+                    t: Math.max(0, Number(k.t) || 0),
+                    zoom: Math.max(1, Math.min(3, Number(k.zoom) || 1)),
+                    x: Math.max(0, Math.min(100, k.x != null ? Number(k.x) : 50)),
+                    y: Math.max(0, Math.min(100, k.y != null ? Number(k.y) : 50)),
+                }));
         }
     }
     // Storyboard shots: a 1-5 `rating` saved by an earlier version is kept as is (nothing writes it any more), the board's

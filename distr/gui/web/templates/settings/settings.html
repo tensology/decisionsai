@@ -85,10 +85,13 @@
                 <hr class="settings-nav-divider" aria-hidden="true">
                 <div class="settings-nav-language px-4 py-2">
                     <select id="ui_language" name="ui_language" aria-label="Language" class="w-full bg-[#0d1642] border border-white/20 rounded-md px-2 py-1.5 text-sm text-white">
+                        {% if supported_languages is defined and supported_languages %}
+                        {% for lang in supported_languages %}
+                        <option value="{{ lang.code }}"{% if ui_lang == lang.code %} selected{% endif %}>{% if lang.flag %}{{ lang.flag }} {% endif %}{{ lang.native_name }}</option>
+                        {% endfor %}
+                        {% else %}
                         <option value="en">🇬🇧 English</option>
-                        <option value="es">🇪🇸 Español</option>
-                        <option value="fr">🇫🇷 Français</option>
-                        <option value="ar">🇸🇦 العربية</option>
+                        {% endif %}
                     </select>
                 </div>
             </nav>

@@ -936,3 +936,10 @@ html[dir="rtl"] .app-brand {
     direction: ltr;
     unicode-bidi: isolate;
 }
+
+/* Fix custom-styled select arrows in RTL so the chevron never overlaps option text */
+html[dir="rtl"] select {
+    background-position: left 0.75rem center !important;
+    padding-left: 2.25rem !important;
+    padding-right: 0.75rem !important;
+}

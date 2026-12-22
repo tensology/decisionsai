@@ -33,10 +33,13 @@ _WORD_RE = re.compile(r"\b[\w']+\b")
 # The lookahead requires a word character before the stop without the old
 # ambiguous "[^.!?]*\w[^.!?]*", which backtracked catastrophically on long text
 # with no full stop (200 words took 5.6 s; a 1,500-char reply froze the voice).
+# Support ASCII (.!?), Arabic (؟), and CJK (。！？) sentence terminators.
+# CJK sentences do not require trailing spaces before the next character.
 _SENTENCE_BOUNDARY_RE = re.compile(
-    r"((?=[^.!?؟]*\w)[^.!?؟]*[.!?؟]+(?:[\"'”’)\]]|\s*»)*)(\s+|$|(?=[A-Z0-9]))"
+    r"((?=[^.!?؟。！？]*\w)[^.!?؟。！？]*(?:[.!?؟]+(?:[\"'”’)\]]|\s*»)*|[。！？]+[」』】）”\"']*))"
+    r"(\s+|$|(?=[A-Z0-9])|(?<=。)|(?<=！)|(?<=？)|(?<=」)|(?<=』))"
 )
-_HAS_STOP_RE = re.compile(r"[.!?؟]")
+_HAS_STOP_RE = re.compile(r"[.!?؟。！？]")
 
 
 def spoken_word_count(text: str) -> int:

@@ -1,0 +1,57 @@
+{
+  "nav.agents": "智能体",
+  "nav.actions": "操作",
+  "nav.snippets": "代码片段",
+  "nav.development": "开发",
+  "nav.calendar": "日历",
+  "nav.website": "官网",
+  "nav.docs": "文档",
+  "nav.discord": "Discord 社区",
+  "nav.settings": "设置",
+  "common.save": "保存",
+  "common.save_settings": "保存设置",
+  "common.cancel": "取消",
+  "common.close": "关闭",
+  "common.delete": "删除",
+  "common.edit": "编辑",
+  "common.add": "添加",
+  "common.create": "创建",
+  "common.search": "搜索",
+  "common.loading": "加载中...",
+  "common.saving": "正在保存...",
+  "common.saved": "已保存",
+  "common.error": "错误",
+  "common.enabled": "已启用",
+  "common.disabled": "已禁用",
+  "common.reset": "重置",
+  "common.refresh": "刷新",
+  "common.send": "发送",
+  "common.copy": "复制",
+  "common.online": "在线",
+  "common.offline": "离线",
+  "common.connected": "已连接",
+  "common.disconnected": "已断开",
+  "common.confirm": "确认",
+  "common.back": "返回",
+  "common.next": "下一步",
+  "api.settings_saved": "设置已保存，Oracle 已更新",
+  "api.voice_saved": "语音选择已保存",
+  "api.preferences_saved": "偏好设置已保存",
+  "api.invalid_language": "不支持的语言代码",
+  "api.invalid_remote_side": "远程控制位置必须为 'left' 或 'right'",
+  "count.items": {
+    "other": "{count} 项"
+  },
+  "count.agents": {
+    "other": "{count} 个智能体"
+  },
+  "count.snippets": {
+    "other": "{count} 个代码片段"
+  },
+  "count.actions": {
+    "other": "{count} 个操作"
+  },
+  "count.workflows": {
+    "other": "{count} 个工作流"
+  }
+}

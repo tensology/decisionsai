@@ -1564,8 +1564,9 @@ let _instantUiPrefsBound = false;
 function bindInstantUiPreferences() {
     if (_instantUiPrefsBound) return;
     const langSelect = document.getElementById('ui_language');
-    if (!langSelect) return;
+    if (!langSelect || langSelect.dataset.i18nBound === '1') return;
     _instantUiPrefsBound = true;
+    langSelect.dataset.i18nBound = '1';
 
     if (langSelect) {
         langSelect.addEventListener('change', async () => {

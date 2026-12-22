@@ -1,0 +1,62 @@
+{
+  "nav.agents": "Agenten",
+  "nav.actions": "Aktionen",
+  "nav.snippets": "Snippets",
+  "nav.development": "Entwicklung",
+  "nav.calendar": "Kalender",
+  "nav.website": "Website",
+  "nav.docs": "Dokumentation",
+  "nav.discord": "Discord-Community",
+  "nav.settings": "Einstellungen",
+  "common.save": "Speichern",
+  "common.save_settings": "Einstellungen speichern",
+  "common.cancel": "Abbrechen",
+  "common.close": "Schließen",
+  "common.delete": "Löschen",
+  "common.edit": "Bearbeiten",
+  "common.add": "Hinzufügen",
+  "common.create": "Erstellen",
+  "common.search": "Suchen",
+  "common.loading": "Wird geladen...",
+  "common.saving": "Wird gespeichert...",
+  "common.saved": "Gespeichert",
+  "common.error": "Fehler",
+  "common.enabled": "Aktiviert",
+  "common.disabled": "Deaktiviert",
+  "common.reset": "Zurücksetzen",
+  "common.refresh": "Aktualisieren",
+  "common.send": "Senden",
+  "common.copy": "Kopieren",
+  "common.online": "Online",
+  "common.offline": "Offline",
+  "common.connected": "Verbunden",
+  "common.disconnected": "Getrennt",
+  "common.confirm": "Bestätigen",
+  "common.back": "Zurück",
+  "common.next": "Weiter",
+  "api.settings_saved": "Einstellungen gespeichert und Oracle aktualisiert",
+  "api.voice_saved": "Stimmauswahl gespeichert",
+  "api.preferences_saved": "Präferenzen gespeichert",
+  "api.invalid_language": "Nicht unterstützter Sprachcode",
+  "api.invalid_remote_side": "Position der Remote-Steuerung muss 'left' oder 'right' sein",
+  "count.items": {
+    "one": "{count} Element",
+    "other": "{count} Elemente"
+  },
+  "count.agents": {
+    "one": "{count} Agent",
+    "other": "{count} Agenten"
+  },
+  "count.snippets": {
+    "one": "{count} Snippet",
+    "other": "{count} Snippets"
+  },
+  "count.actions": {
+    "one": "{count} Aktion",
+    "other": "{count} Aktionen"
+  },
+  "count.workflows": {
+    "one": "{count} Workflow",
+    "other": "{count} Workflows"
+  }
+}

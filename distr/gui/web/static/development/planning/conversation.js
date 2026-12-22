@@ -6057,6 +6057,7 @@ export function createPlanConversation(host, root) {
                     source_start: Number(settings.source_start) || 0,
                     muted: Boolean(settings.muted),
                     volume: settings.volume != null ? Number(settings.volume) : 1,
+                    ...(Array.isArray(settings.camera_keyframes) ? { camera_keyframes: settings.camera_keyframes } : {}),
                     content_type: settings.content_type || '',
                     fade_in: Number(settings.fade_in) || 0,
                     fade_out: Number(settings.fade_out) || 0,
