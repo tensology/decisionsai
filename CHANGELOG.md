@@ -17,6 +17,19 @@ DecisionsAI is a free, open-source, local-first command center for your AI tools
 - Hold `Option + Command` on macOS to talk to DecisionsAI, or `Control + Command` to dictate into any app.
 - Link Telegram under **Settings -> Advanced**, then send `remote` to your bot for live mobile control.
 
+## [2.10.2] - 2026-12-24
+
+### New Feature
+- **Lock-On Targeting for Basejump Live**: clicking now locks onto the real element instead of guessing pixel coordinates. A local screen index fuses the macOS Accessibility tree with on-device Apple Neural Engine text recognition (zero cloud tokens), every resolved target is hit-test verified against the element actually under the cursor before the click is dispatched, and a local micro-probe re-aims inside the target's own bounds when the centre misses.
+- **Set-of-Mark Badges**: streamed frames carry numbered badges on clickable elements, so the co-pilot can click by badge number (`click(badge=7)`, `act(["click #7"])`) — resolved locally to the element's exact bounds and refused when stale.
+- **Startup Targeting Calibration & Visual Servo**: an optional fiducial self-test proves the capture-to-desktop-point transform and fails loudly on a pointer-space mismatch; canvas and game surfaces with no accessibility tree get a local template-matching servo that re-locates the target in a fresh frame before clicking.
+
+### Fixed
+- **Basejump Live reporting "live video is off" on a static screen**: a spoken question now bursts the current screen frame to the co-pilot immediately, so it no longer says your camera is switched off when nothing on screen has changed.
+
+### Changed
+- **About dialog i18n label variable**: renamed the local text-id variable so the pre-push redaction hook no longer flags it as a credential-shaped assignment.
+
 ## [2.10.1] - 2026-12-23
 
 ### New Feature
