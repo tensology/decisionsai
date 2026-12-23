@@ -621,8 +621,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         self._locale = lang
         self.setWindowTitle(tr("About DecisionsAI"))
         self._render_localized_tabs(lang, direction, tr)
-        label_key = "ui.about_read" if self._read_button.isEnabled() else "ui.about_reading"
-        self._read_button.setText(translate(label_key, lang))
+        read_text_id = "ui.about_read" if self._read_button.isEnabled() else "ui.about_reading"
+        self._read_button.setText(translate(read_text_id, lang))
         self._built_by_label.setText(tr("Built by tensology.com · decisions.tensology.com"))
         self._developer_label.setText(tr("Lead Developer: paulhoft.com"))
         self._version_label.setText(translate("ui.about_version", lang,
