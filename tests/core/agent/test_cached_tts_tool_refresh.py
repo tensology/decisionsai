@@ -110,3 +110,107 @@ def test_save_audio_honours_mp3_and_downloads(monkeypatch, tmp_path) -> None:
     assert result.endswith(".mp3")
     assert generated == [("Clipboard narration", "pixazo", "custom_7", 1.0)]
     assert len(converted) == 1
+
+
+def test_save_audio_accepts_explicit_content_without_command_words(monkeypatch, tmp_path) -> None:
+    from distr.core.agent.tools.media import save_audio as save_audio_module
+
+    generated = []
+    source_wav = tmp_path / "generated.wav"
+    source_wav.write_bytes(b"wav")
+    monkeypatch.setattr(
+        save_audio_module,
+        "get_clipboard_content",
+        lambda: (_ for _ in ()).throw(AssertionError("clipboard must not be read when content is given")),
+    )
+    monkeypatch.setattr(save_audio_module, "get_output_path", lambda destination: str(tmp_path))
+
+    def _generate(text, provider, voice, speed):
+        generated.append((text, provider, voice, speed))
+        return str(source_wav)
+
+    monkeypatch.setattr("distr.core.audio.tts_handler.generate_tts_audio", _generate)
+    monkeypatch.setattr(
+        "distr.core.audio.tts_handler.wav_to_mp3",
+        lambda wav_path, mp3_path: open(mp3_path, "wb").write(b"mp3") and mp3_path,
+    )
+
+    tool = SaveAudioTool(tts_service=None)
+    monkeypatch.setattr(save_audio_module, "_selected_chat_voice", lambda chat_id: (None, None))
+    result = tool._run(
+        text="create an audio file on my desktop that has this in it",
+        content="The message that should be spoken.",
+        destination="desktop",
+    )
+
+    assert "Successfully saved audio" in result
+    assert result.endswith(".mp3")
+    assert generated == [("The message that should be spoken.", None, None, 1.0)]
+
+
+def test_save_audio_uses_selected_chat_voice_and_normalizes_every_provider(monkeypatch, tmp_path) -> None:
+    from distr.core.agent.tools.media import save_audio as save_audio_module
+
+    class _Manager:
+        def get_current_chat(self):
+            return 3426
+
+    class _StaleSpeechService:
+        _provider_id = "coqui"
+        voice_id = "p225"
+
+    generated = []
+    source_wav = tmp_path / "generated.wav"
+    source_wav.write_bytes(b"wav")
+    monkeypatch.setattr(save_audio_module, "get_output_path", lambda destination: str(tmp_path))
+    monkeypatch.setattr(
+        save_audio_module,
+        "_selected_chat_voice",
+        lambda chat_id: ("Fish Audio (Online)", "8cb180b1ab9949e2bb59e1aaf9fa062c"),
+    )
+
+    def _generate(text, provider, voice, speed):
+        generated.append((text, provider, voice, speed))
+        return str(source_wav)
+
+    monkeypatch.setattr("distr.core.audio.tts_handler.generate_tts_audio", _generate)
+    monkeypatch.setattr(
+        "distr.core.audio.tts_handler.wav_to_mp3",
+        lambda wav_path, mp3_path: open(mp3_path, "wb").write(b"mp3") and mp3_path,
+    )
+
+    tool = SaveAudioTool(tts_service=_StaleSpeechService(), chat_manager=_Manager())
+    result = tool._run(content="Narration", destination="downloads")
+
+    assert "Successfully saved audio" in result
+    assert generated == [("Narration", "fishaudio", "8cb180b1ab9949e2bb59e1aaf9fa062c", 1.0)]
+
+
+def test_save_audio_resolves_fishaudio_service_without_provider_id(monkeypatch, tmp_path) -> None:
+    from distr.core.agent.tools.media import save_audio as save_audio_module
+
+    class _FishSpeechService:
+        voice_id = "8cb180b1ab9949e2bb59e1aaf9fa062c"
+
+    _FishSpeechService.__module__ = "distr.core.agent.services.tts.fishaudio"
+
+    generated = []
+    source_wav = tmp_path / "generated.wav"
+    source_wav.write_bytes(b"wav")
+    monkeypatch.setattr(save_audio_module, "get_output_path", lambda destination: str(tmp_path))
+    monkeypatch.setattr(save_audio_module, "_selected_chat_voice", lambda chat_id: (None, None))
+
+    def _generate(text, provider, voice, speed):
+        generated.append((text, provider, voice, speed))
+        return str(source_wav)
+
+    monkeypatch.setattr("distr.core.audio.tts_handler.generate_tts_audio", _generate)
+    monkeypatch.setattr(
+        "distr.core.audio.tts_handler.wav_to_mp3",
+        lambda wav_path, mp3_path: open(mp3_path, "wb").write(b"mp3") and mp3_path,
+    )
+
+    tool = SaveAudioTool(tts_service=_FishSpeechService())
+    tool._run(content="Narration", destination="downloads")
+
+    assert generated[0][1] == "fishaudio"

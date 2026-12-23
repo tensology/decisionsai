@@ -59,6 +59,27 @@ def test_whisper_transcribe_calls_are_serialized_per_model_instance():
     assert model.max_active == 1
 
 
+def test_whisper_resets_pinned_decoder_language_when_returning_to_auto(monkeypatch):
+    import numpy as np
+    from distr.core.agent import language_detect
+    from distr.core import i18n
+
+    calls = []
+    model = SimpleNamespace(transcribe=lambda _, **options: calls.append(options))
+    service = _whisper_service_with_model(model)
+    pinned = iter((False, True))
+    monkeypatch.setattr(language_detect, "should_auto_detect_stt", lambda: next(pinned))
+    monkeypatch.setattr(i18n, "get_stt_language_code", lambda: "de")
+
+    service._transcribe_audio_np(np.zeros(16000))
+    service._transcribe_audio_np(np.zeros(16000))
+
+    assert calls == [
+        {"language": "de", "translate": False},
+        {"language": "", "translate": False},
+    ]
+
+
 class _ImmediateThread:
     def __init__(self, target, *args, **kwargs):
         self._target = target

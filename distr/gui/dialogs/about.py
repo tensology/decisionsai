@@ -12,7 +12,10 @@ import subprocess
 import sys
 import threading
 from datetime import datetime
+from html import escape
 from pathlib import Path
+from distr.core.i18n import get_catalog, get_ui_language, translate
+from distr.gui.i18n_qt import apply_qt_layout_direction
 
 # The Decisions chime belongs to the About window: it plays whenever the window
 # opens and never overlaps, however many times it is opened and closed.
@@ -164,6 +167,11 @@ def _html_paragraph(inner_html: str, *, margin: str = "10px 0", muted: bool = Fa
     )
 
 
+def _tr(text: str) -> str:
+    """Translate an About-dialog string into the active UI language (falls back to English)."""
+    return get_catalog()["phrases"].get(text, text)
+
+
 def _html_section_title(text: str) -> str:
     return (
         f'<p style="margin: 16px 0 8px 0; font-size: {_TAB_FONT_SIZE_PX}px; '
@@ -176,9 +184,9 @@ def _html_link(url: str, label: str) -> str:
     return f'<a href="{url}" style="color:{_TAB_LINK_COLOR}; text-decoration: underline;">{label}</a>'
 
 
-def _wrap_tab_html(inner_html: str) -> str:
+def _wrap_tab_html(inner_html: str, direction: str = "ltr") -> str:
     return (
-        f'<div style="color: {_TAB_TEXT_COLOR}; font-family: {_TAB_FONT_FAMILY}; '
+        f'<div dir="{direction}" style="color: {_TAB_TEXT_COLOR}; font-family: {_TAB_FONT_FAMILY}; '
         f'font-size: {_TAB_FONT_SIZE_PX}px; line-height: {_tab_line_height_css()};">{inner_html}</div>'
     )
 
@@ -246,6 +254,8 @@ class AboutWindow(QtWidgets.QMainWindow):
     credits, and additional information in a styled window.
     """
 
+    locale_changed = QtCore.pyqtSignal(str)
+
     def __init__(self, parent=None):
         """
         Initialize the about window with all components.
@@ -258,6 +268,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         self._setup_window()
         self._create_layout()
         self._setup_content()
+        self.locale_changed.connect(self._refresh_locale)
+        self._refresh_locale(get_ui_language())
         self.center_on_screen()
 
     def suppress_next_audio(self) -> None:
@@ -288,7 +300,7 @@ class AboutWindow(QtWidgets.QMainWindow):
     def _setup_window(self):
         """Configure main window properties and styling."""
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
-        self.setWindowTitle("About DecisionsAI")
+        self.setWindowTitle(_tr("About DecisionsAI"))
         self.setMinimumSize(1000, 650)
         self.setStyleSheet("""
             QMainWindow, QWidget {
@@ -348,7 +360,7 @@ class AboutWindow(QtWidgets.QMainWindow):
             layout (QVBoxLayout): Layout to add tabbed widget to
         """
         # Go up 4 levels: about.py -> dialogs -> gui -> distr -> project root
-        project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        project_root = Path(__file__).resolve().parents[3]
 
         # Create tabbed widget
         tab_widget = QtWidgets.QTabWidget()
@@ -429,14 +441,12 @@ class AboutWindow(QtWidgets.QMainWindow):
             "At your desk, hold Option and Command to talk to the floating Oracle, or Control and Command to dictate into any app. Turn on Basejump Live for a real-time screen co-pilot.",
             "Away from your desk, link Telegram to view your live screen and approve coding runs from your phone. Everything stays local-first, safe by default, and customizable down to the skins and voices.",
         ]
-        about_paragraphs = [_html_paragraph(p) for p in about_paragraphs_text]
-        about_content.setHtml(_wrap_tab_html("".join(about_paragraphs)))
         _embed_browser_with_back(about_layout, about_content)
 
         # Read about — centred under the copy; the agent speaks it aloud.
         read_row = QtWidgets.QHBoxLayout()
         read_row.setContentsMargins(12, 8, 12, 12)
-        read_button = QtWidgets.QPushButton("Read about")
+        read_button = QtWidgets.QPushButton(_tr("Read about"))
         read_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         read_button.setStyleSheet(
             "QPushButton { background-color: #ff8800; color: #101820; border: none;"
@@ -444,7 +454,6 @@ class AboutWindow(QtWidgets.QMainWindow):
             "QPushButton:hover { background-color: #ffa733; }"
             "QPushButton:pressed { background-color: #e07800; }"
         )
-        self._about_text = " ".join(about_paragraphs_text)
         self._read_button = read_button
         read_button.clicked.connect(self._on_read_about_clicked)
         # Re-enable once playback stops or finishes.
@@ -464,7 +473,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         read_row.addStretch()
         about_layout.addLayout(read_row)
 
-        tab_widget.addTab(about_tab, "About")
+        tab_widget.addTab(about_tab, _tr("About"))
         
         # Create Changelog tab - simple QTextBrowser with its own scrolling
         changelog_tab = QtWidgets.QWidget()
@@ -479,31 +488,9 @@ class AboutWindow(QtWidgets.QMainWindow):
         changelog_content.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Expanding)
         _configure_tab_browser(changelog_content)
         
-        # Load changelog file (CHANGELOG.md is in the project root)
-        changelog_path = os.path.join(project_root, "CHANGELOG.md")
-        if os.path.exists(changelog_path):
-            try:
-                with open(changelog_path, 'r', encoding='utf-8') as f:
-                    changelog_text = f.read()
-                # Keep it scannable: the most recent releases only.
-                import re as _re
-
-                sections = _re.split(r'(?m)^(?=## )', changelog_text)
-                if len(sections) > 8:
-                    changelog_text = sections[0] + "".join(sections[1:8]) + (
-                        "\n\n## Older releases\n\n"
-                        "The full history lives in CHANGELOG.md next to the app.\n"
-                    )
-                # Convert markdown to HTML for better display
-                changelog_html = self._markdown_to_html(changelog_text)
-                changelog_content.setHtml(changelog_html)
-            except Exception as e:
-                changelog_content.setPlainText(f"Error loading changelog: {str(e)}")
-        else:
-            changelog_content.setPlainText("Changelog file not found.")
         
         _embed_browser_with_back(changelog_layout, changelog_content)
-        tab_widget.addTab(changelog_tab, "Changelog")
+        tab_widget.addTab(changelog_tab, _tr("Changelog"))
         
         # Create Credits tab - simple QTextBrowser like changelog
         credits_tab = QtWidgets.QWidget()
@@ -564,26 +551,48 @@ class AboutWindow(QtWidgets.QMainWindow):
             "Krystalgy": "https://dribbble.com/Krystalgy/about",
         }
 
-        credits_parts = [
-            _html_paragraph(
-                "The whole thing stands on other people's work. Go and look at it, buy their "
-                "stuff, and tell them the South Africans sent you.",
-                muted=True,
-            )
-        ]
-        for section, entries in credits_sections.items():
-            credits_parts.append(_html_section_title(section))
-            for title, url in entries:
-                credits_parts.append(_html_paragraph(_html_link(url, title), margin="4px 0 4px 16px"))
-        credits_parts.append(_html_section_title("Oracle globe animation"))
-        for title, url in animation_credits.items():
-            credits_parts.append(
-                _html_paragraph(_html_link(url, title), margin="4px 0 4px 16px")
-            )
-
-        credits_content.setHtml(_wrap_tab_html("".join(credits_parts)))
         _embed_browser_with_back(credits_layout, credits_content)
-        tab_widget.addTab(credits_tab, "Credits")
+        tab_widget.addTab(credits_tab, _tr("Credits"))
+
+        def render_tabs(lang, direction, tr):
+            for index, title in enumerate(("About", "Changelog", "Credits")):
+                tab_widget.setTabText(index, tr(title))
+            tab_widget.setTabText(2, translate("ui.about_credits", lang))
+            paragraphs = [tr(paragraph) for paragraph in about_paragraphs_text]
+            self._about_text = " ".join(paragraphs)
+            about_content.setHtml(_wrap_tab_html(
+                "".join(_html_paragraph(escape(paragraph)) for paragraph in paragraphs), direction
+            ))
+
+            localized = project_root / "distr" / "core" / "locales" / lang / "CHANGELOG.md"
+            changelog_path = localized if localized.is_file() else project_root / "CHANGELOG.md"
+            try:
+                import re
+
+                text = changelog_path.read_text(encoding="utf-8")
+                sections = re.split(r'(?m)^(?=## )', text)
+                text = "".join(sections[:8]).rstrip()
+                text += f"\n\n[{tr('Full changelog')}](https://decisions.tensology.com/changelog?lang={lang})"
+                changelog_content.setHtml(self._markdown_to_html(text, direction=direction))
+            except FileNotFoundError:
+                changelog_content.setPlainText(tr("Changelog file not found."))
+            except OSError as error:
+                changelog_content.setPlainText(f"{tr('Error loading changelog:')} {error}")
+
+            credits = [_html_paragraph(escape(tr(
+                "The whole thing stands on other people's work. Go and look at it, buy their "
+                "stuff, and tell them the South Africans sent you."
+            )), muted=True)]
+            for section, entries in credits_sections.items():
+                credits.append(_html_section_title(escape(tr(section))))
+                for title, url in entries:
+                    credits.append(_html_paragraph(_html_link(url, escape(tr(title))), margin="4px 0 4px 16px"))
+            credits.append(_html_section_title(escape(tr("Oracle globe animation"))))
+            for title, url in animation_credits.items():
+                credits.append(_html_paragraph(_html_link(url, escape(title)), margin="4px 0 4px 16px"))
+            credits_content.setHtml(_wrap_tab_html("".join(credits), direction))
+
+        self._render_localized_tabs = render_tabs
         
         # Force tabs to left-align after all tabs are added
         tab_bar_layout = tab_bar.layout()
@@ -601,7 +610,25 @@ class AboutWindow(QtWidgets.QMainWindow):
         # The tab bar alignment is already set to left via CSS and tab_bar properties
         layout.addWidget(tab_widget)
 
-    def _markdown_to_html(self, markdown_text):
+    @QtCore.pyqtSlot(str)
+    def _refresh_locale(self, lang: str) -> None:
+        phrases = get_catalog(lang)["phrases"]
+
+        def tr(text: str) -> str:
+            return phrases.get(text, text)
+
+        direction = apply_qt_layout_direction(self, lang)
+        self._locale = lang
+        self.setWindowTitle(tr("About DecisionsAI"))
+        self._render_localized_tabs(lang, direction, tr)
+        key = "ui.about_read" if self._read_button.isEnabled() else "ui.about_reading"
+        self._read_button.setText(translate(key, lang))
+        self._built_by_label.setText(tr("Built by tensology.com · decisions.tensology.com"))
+        self._developer_label.setText(tr("Lead Developer: paulhoft.com"))
+        self._version_label.setText(translate("ui.about_version", lang,
+                                              version=self._version, year=self._version_year))
+
+    def _markdown_to_html(self, markdown_text, *, direction="ltr"):
         """
         Convert markdown text to HTML for display in QTextEdit.
         
@@ -739,7 +766,7 @@ class AboutWindow(QtWidgets.QMainWindow):
                 result.append(_html_paragraph(stripped))
         html = '\n'.join(result)
 
-        html = f'<body style="{body}">{html}</body>'
+        html = f'<body dir="{direction}" style="{body}">{html}</body>'
 
         return html
 
@@ -799,12 +826,12 @@ class AboutWindow(QtWidgets.QMainWindow):
         footer_layout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
         
         # Add footer labels - right aligned
-        current_year = datetime.now().year
+        self._version_year = datetime.now().year
         # Get version dynamically from CHANGELOG.md
-        version = self._get_version_from_changelog()
-        version_label = QtWidgets.QLabel(f"Version {version} ({current_year})")
-        version_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        footer_layout.addWidget(version_label)
+        self._version = self._get_version_from_changelog()
+        self._version_label = QtWidgets.QLabel()
+        self._version_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        footer_layout.addWidget(self._version_label)
         
         # Built by line with multiple links
         built_by_widget = QtWidgets.QWidget()
@@ -813,7 +840,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         built_by_layout.setSpacing(4)
         built_by_layout.addStretch()  # Push content to the right
         
-        built_by_label = QtWidgets.QLabel("Built by tensology.com · decisions.tensology.com")
+        built_by_label = QtWidgets.QLabel(_tr("Built by tensology.com · decisions.tensology.com"))
+        self._built_by_label = built_by_label
         built_by_label.setStyleSheet("font-size: 12px; color: #cccccc; line-height: 1.2;")
         built_by_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         built_by_layout.addWidget(built_by_label)
@@ -827,7 +855,8 @@ class AboutWindow(QtWidgets.QMainWindow):
         developer_layout.setSpacing(4)
         developer_layout.addStretch()  # Push content to the right
         
-        developer_label = QtWidgets.QLabel("Lead Developer: paulhoft.com")
+        developer_label = QtWidgets.QLabel(_tr("Lead Developer: paulhoft.com"))
+        self._developer_label = developer_label
         developer_label.setStyleSheet("font-size: 12px; color: #cccccc; line-height: 1.2;")
         developer_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         developer_layout.addWidget(developer_label)
@@ -869,7 +898,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         self._stop_current_read()
         if button is not None:
             button.setEnabled(False)
-            button.setText("Reading…")
+            button.setText(translate("ui.about_reading", getattr(self, "_locale", None)))
             # Reusable safety timer (restarted per click so an old click never cuts a new read short).
             timer = getattr(self, "_read_safety_timer", None)
             if timer is None and isinstance(self, QtCore.QObject):
@@ -898,7 +927,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         button = getattr(self, "_read_button", None)
         if button is not None:
             button.setEnabled(True)
-            button.setText("Read about")
+            button.setText(translate("ui.about_read", getattr(self, "_locale", None)))
 
     def _read_about_aloud(self, text: str) -> None:
         """Have the agent speak the About copy through the normal TTS path."""

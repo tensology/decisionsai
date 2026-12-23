@@ -12,12 +12,20 @@
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'TEXTAREA', 'NOSCRIPT', 'SVG']);
   const SKIP_SELECTOR = '[data-i18n], [data-no-i18n], #ui_language, .message-content, .markdown-body, .terminal-output, .xterm';
 
-  const originalTextMap = new WeakMap();
+  const textTranslations = new WeakMap();
+  const attributeTranslations = new WeakMap();
+  const observedAttributes = ['placeholder', 'title', 'aria-label'];
+  const observerOptions = {
+    childList: true, subtree: true, characterData: true,
+    attributes: true, attributeFilter: observedAttributes,
+  };
   let isApplying = false;
   let observer = null;
   let pendingRoots = new Set();
   let rafScheduled = false;
   let lastLocalSwitchAt = 0;
+  let catalogRequest = 0;
+  let languageSave = Promise.resolve();
 
   const state = {
     language: 'en',
@@ -196,25 +204,26 @@
       if (parent.closest && parent.closest(SKIP_SELECTOR)) continue;
       const raw = node.nodeValue || '';
       const trimmed = raw.trim();
-      if (!trimmed || trimmed.length > 160) continue;
+      if (!trimmed) continue;
 
-      if (!originalTextMap.has(node)) {
-        originalTextMap.set(node, raw);
+      let entry = textTranslations.get(node);
+      if (!entry || raw !== entry.rendered) {
+        if (trimmed.length > 420) continue;
+        entry = { source: raw, rendered: raw };
+        textTranslations.set(node, entry);
       }
-      const origRaw = originalTextMap.get(node);
-      if (isEnglish) {
-        if (node.nodeValue !== origRaw) node.nodeValue = origRaw;
-        continue;
-      }
-      const translated = lookupPhrase(origRaw);
+      const origRaw = entry.source;
+      const translated = isEnglish ? null : lookupPhrase(origRaw);
+      let nextVal = origRaw;
       if (translated) {
         const origTrimmed = origRaw.trim();
         const leadIdx = origRaw.indexOf(origTrimmed);
         const lead = leadIdx > 0 ? origRaw.slice(0, leadIdx) : '';
         const trail = leadIdx >= 0 ? origRaw.slice(leadIdx + origTrimmed.length) : '';
-        const nextVal = lead + translated + trail;
-        if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
+        nextVal = lead + translated + trail;
       }
+      entry.rendered = nextVal;
+      if (raw !== nextVal) node.nodeValue = nextVal;
     }
   }
 
@@ -224,28 +233,24 @@
     const hasPhrases = Object.keys(state.phrases).length > 0;
     if (!isEnglish && !hasPhrases) return;
 
-    const attrs = [
-      { attr: 'placeholder', explicit: 'data-i18n-placeholder', orig: 'i18nAutoPlaceholderOrig' },
-      { attr: 'title', explicit: 'data-i18n-title', orig: 'i18nAutoTitleOrig' },
-      { attr: 'aria-label', explicit: 'data-i18n-aria-label', orig: 'i18nAutoAriaOrig' },
-    ];
-
-    for (const spec of attrs) {
-      root.querySelectorAll(`[${spec.attr}]`).forEach((el) => {
-        if (el.hasAttribute(spec.explicit)) return;
+    for (const attr of observedAttributes) {
+      root.querySelectorAll(`[${attr}]`).forEach((el) => {
+        if (el.hasAttribute(`data-i18n-${attr}`)) return;
         if (el.closest && el.closest('[data-no-i18n]')) return;
-        const current = el.getAttribute(spec.attr) || '';
+        const current = el.getAttribute(attr) || '';
         if (!current.trim()) return;
-        if (!el.dataset[spec.orig]) el.dataset[spec.orig] = current;
-        const origVal = el.dataset[spec.orig];
-        if (isEnglish) {
-          if (current !== origVal) el.setAttribute(spec.attr, origVal);
-          return;
+        let entries = attributeTranslations.get(el);
+        if (!entries) {
+          entries = {};
+          attributeTranslations.set(el, entries);
         }
-        const translated = lookupPhrase(origVal);
-        if (translated && translated !== current) {
-          el.setAttribute(spec.attr, translated);
+        let entry = entries[attr];
+        if (!entry || current !== entry.rendered) {
+          entry = entries[attr] = { source: current, rendered: current };
         }
+        const next = (isEnglish ? null : lookupPhrase(entry.source)) ?? entry.source;
+        entry.rendered = next;
+        if (current !== next) el.setAttribute(attr, next);
       });
     }
   }
@@ -303,9 +308,10 @@
       for (const m of mutations) {
         if (m.type === 'childList') {
           for (const node of m.addedNodes) {
-            if (node.nodeType === 1) pendingRoots.add(node);
-            else if (node.nodeType === 3 && node.parentElement) pendingRoots.add(node.parentElement);
+            if (node.nodeType === 1 || node.nodeType === 3) pendingRoots.add(m.target);
           }
+        } else if (m.target.parentElement) {
+          pendingRoots.add(m.target.parentElement);
         }
       }
       if (pendingRoots.size && !rafScheduled) {
@@ -314,13 +320,18 @@
           rafScheduled = false;
           const roots = Array.from(pendingRoots);
           pendingRoots.clear();
-          for (const r of roots) {
-            if (document.body.contains(r)) apply(r);
+          observer.disconnect();
+          try {
+            for (const r of roots) {
+              if (document.body.contains(r)) apply(r);
+            }
+          } finally {
+            observer.observe(document.body, observerOptions);
           }
         });
       }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, observerOptions);
   }
 
   function readCachedCatalog(lang, version) {
@@ -343,6 +354,7 @@
   }
 
   async function refreshCatalog(lang, versionHint) {
+    const request = ++catalogRequest;
     const targetLang = lang || state.language || 'en';
     const cached = readCachedCatalog(targetLang, versionHint);
     if (cached && cached.messages) {
@@ -359,6 +371,7 @@
     const resp = await fetch(`/api/i18n${query}`, { cache: 'no-cache' });
     if (!resp.ok) throw new Error('Failed to load i18n catalog');
     const data = await resp.json();
+    if (request !== catalogRequest) return data;
     state.messages = {};
     state.phrases = {};
     state.phrasesLower = {};
@@ -404,20 +417,23 @@
     // Apply the new language catalog immediately for zero-latency UI switching,
     // while persisting + broadcasting in parallel.
     const catalogPromise = refreshCatalog(lang);
-    const savePromise = fetch('/api/preferences', {
+    const savePromise = languageSave.catch(() => {}).then(() => fetch('/api/preferences', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ui_language: lang }),
-    }).then(async (resp) => {
+    })).then(async (resp) => {
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
         throw new Error(err.detail || 'Failed to update language');
       }
       return resp.json();
     });
+    languageSave = savePromise;
     const [, saved] = await Promise.all([catalogPromise, savePromise]);
-    lastLocalSwitchAt = Date.now();
-    window.dispatchEvent(new CustomEvent('decisions:language-changed', { detail: { ...state } }));
+    if (languageSave === savePromise) {
+      lastLocalSwitchAt = Date.now();
+      window.dispatchEvent(new CustomEvent('decisions:language-changed', { detail: { ...state } }));
+    }
     return saved;
   }
 

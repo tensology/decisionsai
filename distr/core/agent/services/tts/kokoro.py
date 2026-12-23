@@ -2,7 +2,13 @@ import asyncio
 import logging
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
+import wave
+from pathlib import Path
 import numpy as np
 
 from distr.core.agent.libs import (
@@ -13,6 +19,7 @@ from distr.core.agent.libs import (
 
 # Import text cleaning utility to remove markdown formatting
 from distr.core.agent.services.llm.utils import clean_text_for_tts
+from distr.core.agent.language_detect import KOKORO_DEFAULT_VOICES, get_active_turn_language, kokoro_lang_code
 from distr.core.agent.services.tts.sentence_split import extract_complete_sentences
 from distr.core.agent.services.tts.tts_pipeline_mixin import TTSPipelineMixin
 
@@ -38,6 +45,25 @@ def _normalize_text_for_tts(text: str) -> str:
     if not text:
         return text
     return _SMART_APOSTROPHE.sub("'", text)
+
+
+def _synthesize_system_voice(text: str, language: str) -> tuple[np.ndarray, int]:
+    """Synthesize locally when Kokoro does not offer the requested language."""
+    with tempfile.TemporaryDirectory(prefix="decisions-speech-") as directory:
+        output = str(Path(directory) / "voice.wav")
+        if sys.platform == "darwin":
+            voice = {"ar": "Majed", "de": "Anna"}[language]
+            command = ["/usr/bin/say", "-v", voice, "-o", output, "--data-format=LEI16@24000", "-f", "-"]
+        else:
+            engine = shutil.which("espeak-ng")
+            if engine is None:
+                raise RuntimeError(f"No local voice engine is installed for {language}")
+            command = [engine, "-v", language, "-w", output, "--stdin"]
+        subprocess.run(command, input=text, encoding="utf-8", check=True, capture_output=True, timeout=20)
+        with wave.open(output, "rb") as speech:
+            sample_rate = speech.getframerate()
+            audio = np.frombuffer(speech.readframes(speech.getnframes()), dtype="<i2")
+            return audio.astype(np.float32) / 32768.0, sample_rate
 
 
 class KokoroTTSService(TTSPipelineMixin, TTSService):
@@ -283,6 +309,11 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
             # Clamp speed to Kokoro's supported range (0.5 to 2.0)
             # NOTE: We force speed to 1.0 here because time stretching is handled by the Transport layer now.
             clamped_speed = 1.0
+            language = get_active_turn_language()
+            default_voice = KOKORO_DEFAULT_VOICES.get(language)
+            voice = self.voice
+            if default_voice and language != "en" and not voice.startswith(default_voice[0]):
+                voice = default_voice
 
             frames_yielded_total = 0
 
@@ -292,24 +323,17 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
                     break
 
                 try:
-                    def _kokoro_synth(c=text_chunk):
-                        try:
-                            from distr.core.agent.language_detect import (
-                                get_active_turn_language,
-                                kokoro_lang_code,
-                            )
-
-                            k_lang = kokoro_lang_code(get_active_turn_language())
-                            if k_lang and k_lang != "en-us":
-                                try:
-                                    return self.kokoro.create(c, voice=self.voice, speed=clamped_speed, lang=k_lang)
-                                except Exception:
-                                    pass
-                        except Exception:
-                            pass
-                        return self.kokoro.create(c, voice=self.voice, speed=clamped_speed)
-
-                    audio, sample_rate = await loop.run_in_executor(None, _kokoro_synth)
+                    if default_voice:
+                        audio, sample_rate = await loop.run_in_executor(
+                            None,
+                            lambda: self.kokoro.create(
+                                text_chunk, voice=voice, speed=clamped_speed, lang=kokoro_lang_code(language)
+                            ),
+                        )
+                    else:
+                        audio, sample_rate = await loop.run_in_executor(
+                            None, _synthesize_system_voice, text_chunk, language
+                        )
                 except ValueError as e:
                     if "need at least one array to concatenate" in str(e):
                         logger.warning("TTS: No audio frames generated for sentence: %r", text_chunk[:50] if len(text_chunk) > 50 else text_chunk)

@@ -1142,6 +1142,9 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         
         self.player_window = PlayerWindow()
         self.about_window = AboutWindow()
+        from distr.gui.i18n_qt import register_language_listener
+
+        register_language_listener(lambda lang, _direction: self.about_window.locale_changed.emit(lang))
         # Initialize oracle window first (needed for EULA positioning)
         self.oracle_window = OracleWindow(
             self.about_window,

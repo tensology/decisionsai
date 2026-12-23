@@ -1,4 +1,9 @@
 {
+  "ui.about_credits": "Danksagungen",
+  "ui.about_read": "Vorlesen",
+  "ui.about_reading": "Wird vorgelesen…",
+  "ui.about_version": "Version {version} ({year})",
+  "ui.full_changelog": "Vollständiges Änderungsprotokoll",
   "ui.mermaid_history": "Mermaid-Verlauf",
   "ui.api_docs": "API-Docs",
   "ui.api_documentation": "API-Dokumentation",

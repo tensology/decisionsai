@@ -278,3 +278,24 @@ def test_plan_first_wrapper_does_not_block_requested_mutations() -> None:
         {"action": "merge_ticket", "keep_id": 344, "duplicate_id": 345},
         legacy,
     ) == ""
+
+
+def test_domain_tool_envelope_calls_are_keyed_by_inner_tool() -> None:
+    text = "Create the audio file on my desktop."
+    owner = _owner(text)
+    clipboard_call = {
+        "tool_name": "clipboard_action",
+        "arguments": {"action": "set", "content": "The message"},
+    }
+    save_call = {
+        "tool_name": "save_audio",
+        "arguments": {"content": "The message", "destination": "desktop"},
+    }
+
+    assert tool_execution_block_reason(owner, "call_domain_tool", clipboard_call, text) == ""
+    remember_successful_tool_call(
+        owner, "call_domain_tool", clipboard_call, text, "Clipboard updated (11 characters)."
+    )
+
+    # A different inner tool in the same envelope must not be blocked as a repeated mutation.
+    assert tool_execution_block_reason(owner, "call_domain_tool", save_call, text) == ""

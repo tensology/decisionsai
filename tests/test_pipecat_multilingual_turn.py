@@ -15,7 +15,7 @@ def test_detect_turn_language_all_eight_languages():
 
 
 def test_turn_language_switches_dynamically_in_auto_mode(monkeypatch):
-    monkeypatch.setattr(ld, "get_assistant_language", lambda: "auto")
+    monkeypatch.setattr(ld, "get_assistant_language_override", lambda: "auto")
     monkeypatch.setattr(ld, "get_ui_language", lambda: "en")
     ld.set_active_turn_language(None)
 
@@ -39,9 +39,24 @@ def test_turn_language_switches_dynamically_in_auto_mode(monkeypatch):
 
 
 def test_pinned_assistant_language_overrides_auto_detection(monkeypatch):
-    monkeypatch.setattr(ld, "get_assistant_language", lambda: "de")
+    monkeypatch.setattr(ld, "get_assistant_language_override", lambda: "de")
     monkeypatch.setattr(ld, "get_ui_language", lambda: "en")
     assert ld.should_auto_detect_stt() is False
     assert ld.update_turn_language_from_text("Bonjour merci") == "de"
     assert ld.get_active_turn_language() == "de"
+    ld.set_active_turn_language(None)
+
+
+def test_unset_assistant_language_detects_turns_independently_of_ui(monkeypatch):
+    monkeypatch.setattr(ld, "get_assistant_language_override", lambda: "")
+    monkeypatch.setattr(ld, "get_ui_language", lambda: "de")
+    ld.set_active_turn_language(None)
+
+    assert ld.should_auto_detect_stt() is True
+    assert ld.get_active_turn_language() == "de"
+    assert ld.update_turn_language_from_text("Bonjour, merci pour votre aide !") == "fr"
+
+    monkeypatch.setattr(ld, "get_assistant_language_override", lambda: "en")
+    assert ld.should_auto_detect_stt() is False
+    assert ld.update_turn_language_from_text("Bonjour, merci pour votre aide !") == "en"
     ld.set_active_turn_language(None)

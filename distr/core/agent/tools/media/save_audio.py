@@ -156,90 +156,146 @@ def get_output_path(destination: str) -> str:
     raise ValueError("Choose Downloads or Desktop as the audio destination.")
 
 
+def _normalize_provider(value: Optional[str]) -> Optional[str]:
+    """Normalize any display name or id through the registry-driven provider path.
+
+    Accepts every registered descriptor id (fishaudio, coqui, kokoro, pixazo,
+    supertonic, elevenlabs, openai, ...) and display labels such as
+    ``Fish Audio (Online)``. Empty input returns None.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        from distr.core.agent.constants import normalize_voice_provider
+
+        return normalize_voice_provider(raw) or None
+    except Exception:
+        logger.debug("Save audio: provider normalization failed for %r", raw, exc_info=True)
+        return raw.lower()
+
+
+def _selected_chat_voice(chat_id: Any) -> tuple[Optional[str], Optional[str]]:
+    """Return (voice_provider, voice_model) configured on the chat's root row."""
+    if chat_id is None:
+        return None, None
+    try:
+        from distr.core.agent.command_handler import _load_root_chat_voice
+
+        provider, voice = _load_root_chat_voice(chat_id)
+        return provider, voice
+    except Exception:
+        logger.debug("Save audio: could not read chat voice for chat %s", chat_id, exc_info=True)
+        return None, None
+
+
 class SaveAudioTool(BaseTool):
-    """Tool for saving clipboard content as audio file."""
+    """Tool for rendering text or clipboard content to a speech audio file."""
     
     name: str = "save_audio"
-    description: str = """EXECUTE saving clipboard content as audio file.
-    
-    CRITICAL: ONLY call this tool when the user EXPLICITLY says "save this as audio" or "save clipboard to audio".
-    DO NOT call this tool for:
-    - Conversational text or song lyrics
-    - General statements or quotes
-    - Questions or requests that don't explicitly mention saving audio
-    - Any text that doesn't contain "save" AND "audio" together
-    
-    The tool automatically:
-    - For "save this as audio": Copies current selection (Cmd+C), then gets clipboard content
-    - For "save clipboard to audio": Uses clipboard directly (no copy needed)
-    - Generates audio using TTS
-    - Saves an MP3 or WAV file to Downloads or Desktop
-    
-    REQUIRED CALLS (EXPLICIT COMMANDS ONLY):
-    - "save this as audio" -> CALL immediately
-    - "save clipboard to audio" -> CALL immediately
-    - "save the clipboard as audio" -> CALL immediately
-    
-    DO NOT CALL FOR:
-    - General conversation
-    - Song lyrics or quotes
-    - Questions about audio
-    - Any text without explicit "save" + "audio" command
-    
-    CALL THE TOOL - never describe it."""
+    description: str = """EXECUTE saving speech as an audio file (MP3 or WAV) on Desktop or Downloads.
+
+    Use this whenever the user asks to create/save an audio file, voice note, or spoken version of a message,
+    reply, or selection — for example "create an audio file on my desktop that has this in it",
+    "save this as audio", or "save clipboard to audio".
+
+    Arguments:
+    - content: the exact text to speak. Pass the message/reply content here when the user wants a specific text
+      turned into audio. Omit it to use the current clipboard (the tool copies the selection with Cmd+C).
+    - text: optional raw user request, used only to infer format (MP3/WAV) and destination (Desktop/Downloads).
+    - audio_format / destination / provider / voice: optional explicit overrides.
+
+    The audio is generated with the selected agent's configured TTS provider and voice (falling back to the global
+    voice settings), never a generic system voice.
+
+    CALL THE TOOL - never describe it or script it yourself."""
     
     tts_service: Optional[Any] = Field(default=None, exclude=True)
+    chat_manager: Optional[Any] = Field(default=None, exclude=True)
     
-    def __init__(self, tts_service=None, **kwargs):
+    def __init__(self, tts_service=None, chat_manager=None, **kwargs):
         super().__init__(**kwargs)
         self._tts_service = tts_service
+        self._chat_manager = chat_manager
 
     def set_tts_service(self, tts_service) -> None:
         """Refresh the runtime TTS dependency after the tool cache is warmed."""
         self._tts_service = tts_service
 
-    def _active_voice(self) -> tuple[Optional[str], Optional[str]]:
-        """Return provider and voice metadata from any active TTS service."""
+    def set_chat_manager(self, chat_manager) -> None:
+        """Refresh the chat manager after the tool cache is warmed."""
+        self._chat_manager = chat_manager
+
+    def _service_voice(self) -> tuple[Optional[str], Optional[str]]:
+        """Return provider and voice metadata from the injected TTS service."""
         service = self._tts_service
         if service is None:
             return None, None
         provider = getattr(service, "_provider_id", None)
         if not provider:
             module_name = type(service).__module__.rsplit(".", 1)[-1].lower()
-            provider = module_name if module_name in {
-                "coqui", "elevenlabs", "kokoro", "openai", "pixazo", "supertonic"
-            } else None
+            provider = module_name
+        provider = _normalize_provider(provider)
         voice = (
             getattr(service, "voice_id", None)
             or getattr(service, "voice", None)
             or getattr(service, "voice_name", None)
         )
         return provider, voice
+
+    def _current_chat_id(self) -> Optional[Any]:
+        manager = self._chat_manager
+        if manager is None:
+            return None
+        try:
+            return manager.get_current_chat()
+        except Exception:
+            return None
+
+    def _active_voice(
+        self,
+        provider: Optional[str] = None,
+        voice: Optional[str] = None,
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Resolve the provider/voice for the selected agent, then live service, then settings.
+
+        Explicit arguments win. Otherwise the selected agent's chat root voice config is used,
+        normalised through the registry so every provider (including Fish Audio) resolves.
+        """
+        explicit_provider = _normalize_provider(provider)
+        explicit_voice = str(voice or "").strip() or None
+
+        chat_provider, chat_voice = _selected_chat_voice(self._current_chat_id())
+        chat_provider = _normalize_provider(chat_provider)
+        chat_voice = str(chat_voice or "").strip() or None
+
+        service_provider, service_voice = self._service_voice()
+        service_voice = str(service_voice or "").strip() or None
+
+        resolved_provider = explicit_provider or chat_provider or service_provider
+        resolved_voice = explicit_voice or chat_voice or service_voice
+        return resolved_provider, resolved_voice
     
     def _run(
         self,
         text: str = "",
         audio_format: str = "mp3",
         destination: str = "downloads",
+        content: str = "",
+        provider: str = "",
+        voice: str = "",
         **kwargs,
     ) -> str:
         """Execute save audio action."""
         try:
-            # Validate that this is actually a save audio command
             text_lower = text.lower() if text else ""
-            has_save = "save" in text_lower
-            has_audio = "audio" in text_lower or "sound" in text_lower
-            
-            # Only proceed if both "save" and "audio" are present (explicit command)
-            if text_lower and not (has_save and has_audio):
-                logger.warning(f"Save audio: Invalid command - missing 'save' or 'audio' in: '{text}'")
-                return "Error: This tool should only be called for explicit 'save this as audio' or 'save clipboard to audio' commands."
-            
+            explicit_content = str(content or "").strip()
+
             # Check if user said "save clipboard to audio" - if so, skip copying step
             use_clipboard_directly = "clipboard" in text_lower and "save" in text_lower
             
-            # Step 1: Press Cmd+C to copy (unless using clipboard directly)
-            if not use_clipboard_directly:
+            # Step 1: Press Cmd+C to copy (unless an explicit content payload or clipboard-only request)
+            if not use_clipboard_directly and not explicit_content:
                 from distr.core.agent.tools.input.ui_sync import (
                     get_pasteboard_change_count,
                     wait_for_pasteboard_change,
@@ -261,21 +317,24 @@ class SaveAudioTool(BaseTool):
             else:
                 logger.info("Save audio: Using clipboard directly (no copy needed)")
             
-            # Step 2: Get clipboard content
-            clipboard_text = get_clipboard_content()
-            if not clipboard_text or not clipboard_text.strip():
-                logger.warning("Save audio: Clipboard is empty")
-                return "Error: Clipboard is empty. Make sure you have text selected before using this command."
-            
-            logger.info(f"Save audio: Got clipboard content ({len(clipboard_text)} chars)")
+            # Step 2: Resolve the text to speak (explicit content wins over clipboard)
+            if explicit_content:
+                text_to_save = explicit_content
+                logger.info(f"Save audio: Using explicit content ({len(text_to_save)} chars)")
+            else:
+                clipboard_text = get_clipboard_content()
+                if not clipboard_text or not clipboard_text.strip():
+                    logger.warning("Save audio: Clipboard is empty")
+                    return "Error: Clipboard is empty. Select text or pass the text in the 'content' argument."
+                text_to_save = clipboard_text.strip()
+                logger.info(f"Save audio: Got clipboard content ({len(text_to_save)} chars)")
             
             # Step 3: Generate audio through the shared provider registry.
             try:
-                text_to_save = clipboard_text.strip()
                 logger.info(f"Save audio: Generating audio for {len(text_to_save)} characters")
                 from distr.core.audio.tts_handler import wav_to_mp3
 
-                provider, voice = self._active_voice()
+                provider, voice = self._active_voice(provider=provider, voice=voice)
                 chunks = split_export_text(text_to_save)
                 generated_wavs = []
                 for index, chunk in enumerate(chunks, start=1):
@@ -344,6 +403,9 @@ class SaveAudioTool(BaseTool):
         text: str = "",
         audio_format: str = "mp3",
         destination: str = "downloads",
+        content: str = "",
+        provider: str = "",
+        voice: str = "",
         **kwargs,
     ) -> str:
         # Filter out any unexpected arguments
@@ -351,4 +413,7 @@ class SaveAudioTool(BaseTool):
             text=text,
             audio_format=audio_format,
             destination=destination,
+            content=content,
+            provider=provider,
+            voice=voice,
         )

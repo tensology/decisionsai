@@ -509,12 +509,6 @@ class OpenAIWhisperSTTService(BaseSTTService):
                 logger.info(f"TRANSCRIPTION [OpenAI {self.model}]: '{text}'")
 
                 if self._is_meaningful_text(text):
-                    try:
-                        from distr.core.agent.language_detect import update_turn_language_from_text
-
-                        update_turn_language_from_text(text)
-                    except Exception:
-                        pass
                     frame = TranscriptionFrame(text=text, user_id="", timestamp=time.time())
                     yield frame
                 else:

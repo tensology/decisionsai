@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_LANGUAGE = "en"
 DEFAULT_REMOTE_CONTROLS_SIDE = "right"
 VALID_REMOTE_CONTROLS_SIDES = ("left", "right")
-NAMESPACES: Tuple[str, ...] = ("common", "settings", "workspace", "ui_phrases")
+NAMESPACES: Tuple[str, ...] = ("common", "settings", "workspace", "ui_phrases", "app_strings")
 LOCALES_DIR = Path(__file__).resolve().parent / "locales"
 
 def _load_supported_languages() -> Dict[str, Dict[str, str]]:
@@ -227,6 +227,11 @@ def get_assistant_language() -> str:
     if override:
         return override
     return normalize_language(settings.get("ui_language"))
+
+
+def get_assistant_language_override() -> str:
+    """Return the saved assistant language, or an empty string when unset."""
+    return normalize_optional_language(_load_settings_safe().get("assistant_language"), allow_auto=True)
 
 
 def get_artifact_language() -> str:
@@ -467,10 +472,14 @@ def llm_language_instruction(lang: Optional[str] = None, *, for_artifacts: bool 
         if glossary_pairs
         else ""
     )
+    script_clause = (
+        " Write Chinese prose in Simplified Chinese characters (简体中文), even when the transcript uses Traditional Chinese."
+        if code == "zh" else ""
+    )
     return (
         f"Language preference: The user's interface language is {meta['name']} ({meta['native_name']}). "
         f"Respond naturally in {meta['name']} by default unless the user explicitly asks or writes in another language. "
-        f"Keep code, file paths, commands, and technical identifiers unchanged.{glossary_clause}"
+        f"Keep code, file paths, commands, and technical identifiers unchanged.{script_clause}{glossary_clause}"
     )
 
 

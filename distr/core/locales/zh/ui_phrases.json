@@ -1,4 +1,9 @@
 {
+  "ui.about_credits": "致谢",
+  "ui.about_read": "朗读",
+  "ui.about_reading": "正在朗读…",
+  "ui.about_version": "版本 {version}（{year}）",
+  "ui.full_changelog": "完整更新日志",
   "ui.mermaid_history": "Mermaid 历史",
   "ui.api_docs": "API 文档",
   "ui.api_documentation": "API 文档",

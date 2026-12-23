@@ -1,4 +1,9 @@
 {
+  "ui.about_credits": "クレジット",
+  "ui.about_read": "読み上げる",
+  "ui.about_reading": "読み上げ中…",
+  "ui.about_version": "バージョン {version}（{year}）",
+  "ui.full_changelog": "すべての変更履歴",
   "ui.mermaid_history": "Mermaid 履歴",
   "ui.api_docs": "API ドキュメント",
   "ui.api_documentation": "API ドキュメント",

@@ -1,4 +1,9 @@
 {
+  "ui.about_credits": "شكر وتقدير",
+  "ui.about_read": "اقرأ بصوت عالٍ",
+  "ui.about_reading": "تجري القراءة…",
+  "ui.about_version": "الإصدار {version} ({year})",
+  "ui.full_changelog": "سجل التغييرات الكامل",
   "ui.mermaid_history": "سجل Mermaid",
   "ui.api_docs": "توثيق API",
   "ui.api_documentation": "توثيق واجهة البرمجة",

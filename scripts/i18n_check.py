@@ -61,7 +61,7 @@ def _placeholders(value: str) -> Set[str]:
     return set(PLACEHOLDER_RE.findall(value))
 
 
-def validate_locales() -> List[str]:
+def validate_locales(*, allow_incomplete_app_strings: bool = False) -> List[str]:
     errors: List[str] = []
 
     glossary_path = LOCALES_DIR / "glossary.json"
@@ -89,8 +89,15 @@ def validate_locales() -> List[str]:
             loc_data = json.loads(loc_path.read_text(encoding="utf-8"))
             loc_keys = set(loc_data.keys())
 
-            for missing in sorted(en_keys - loc_keys):
-                errors.append(f"[{lang}/{ns}] Missing key: {missing}")
+            if ns == "app_strings":
+                present = len(loc_keys & en_keys)
+                coverage = f"{lang}/{ns}: {present}/{len(en_keys)}"
+                print(f"  coverage {coverage}")
+                if present != len(en_keys) and not allow_incomplete_app_strings:
+                    errors.append(f"[{lang}/{ns}] Missing {len(en_keys) - present} English keys")
+            else:
+                for missing in sorted(en_keys - loc_keys):
+                    errors.append(f"[{lang}/{ns}] Missing key: {missing}")
             for extra in sorted(loc_keys - en_keys):
                 errors.append(f"[{lang}/{ns}] Orphan key not in English: {extra}")
 
@@ -166,6 +173,8 @@ def build_pseudolocale() -> Dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate DecisionsAI locale catalogs.")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero on any violation.")
+    parser.add_argument("--allow-incomplete-app-strings", action="store_true",
+                        help="Validate a partial translation import while reporting its coverage.")
     parser.add_argument("--pseudo", action="store_true", help="Emit pseudolocalized en-XA catalog JSON.")
     args = parser.parse_args()
 
@@ -173,7 +182,7 @@ def main() -> int:
         print(json.dumps(build_pseudolocale(), indent=2, ensure_ascii=False))
         return 0
 
-    errors = validate_locales()
+    errors = validate_locales(allow_incomplete_app_strings=args.allow_incomplete_app_strings)
     if errors:
         print(f"i18n validation FAILED with {len(errors)} error(s):")
         for err in errors:
@@ -181,7 +190,8 @@ def main() -> int:
         return 1 if args.strict else 0
 
     langs_label = ", ".join(SUPPORTED_LANGUAGE_CODES)
-    print(f"i18n validation PASSED ({langs_label}: 100% key parity, placeholders, CLDR plurals, glossary lock).")
+    scope = "partial app strings permitted" if args.allow_incomplete_app_strings else "100% key parity"
+    print(f"i18n validation PASSED ({langs_label}: {scope}, placeholders, CLDR plurals, glossary lock).")
     return 0
 
 

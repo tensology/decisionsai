@@ -344,9 +344,31 @@ def get_tool_parameters(tool_name: str) -> dict:
         "save_audio": {
             "type": "object",
             "properties": {
+                "content": {
+                    "type": "string",
+                    "description": "The exact text to speak and save as audio (message, reply, note). Omit to use the current clipboard."
+                },
                 "text": {
                     "type": "string",
-                    "description": "The full user request text (optional, tool will copy clipboard automatically)"
+                    "description": "Optional. The raw user request text, used only to infer format (MP3/WAV) and destination (Desktop/Downloads)."
+                },
+                "audio_format": {
+                    "type": "string",
+                    "description": "Output format: 'mp3' (default) or 'wav'.",
+                    "enum": ["mp3", "wav"]
+                },
+                "destination": {
+                    "type": "string",
+                    "description": "Output folder: 'desktop' or 'downloads' (default).",
+                    "enum": ["desktop", "downloads"]
+                },
+                "provider": {
+                    "type": "string",
+                    "description": "Optional TTS provider override; omit to use the selected agent's configured voice provider."
+                },
+                "voice": {
+                    "type": "string",
+                    "description": "Optional voice override; omit to use the selected agent's configured voice."
                 }
             },
             "required": []

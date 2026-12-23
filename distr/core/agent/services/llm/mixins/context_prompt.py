@@ -550,9 +550,12 @@ class ContextPromptMixin:
 
         try:
             from distr.core.agent.language_detect import get_active_turn_language
-            from distr.core.i18n import llm_language_instruction
+            from distr.core.i18n import DEFAULT_LANGUAGE, llm_language_instruction
 
-            lang_block = llm_language_instruction(get_active_turn_language())
+            turn_language = get_active_turn_language()
+            lang_block = llm_language_instruction(turn_language)
+            if turn_language == DEFAULT_LANGUAGE:
+                lang_block = "Respond in English for this turn unless the user requests another language."
         except Exception:
             lang_block = ""
         if lang_block:

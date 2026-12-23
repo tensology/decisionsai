@@ -691,6 +691,32 @@ def ticket_creation_block_reason(
     )
 
 
+def _unwrap_domain_envelope(
+    tool_name: str,
+    arguments: dict[str, Any] | None,
+) -> tuple[str, dict[str, Any]]:
+    """Resolve call_domain_tool(tool_name, arguments) to the real tool and args.
+
+    Guards key mutations by tool/action scope, so an envelope call must be
+    classified as its inner tool. Otherwise a clipboard copy and a later
+    save_audio call both look like 'call_domain_tool' and the second is blocked
+    as a repeated mutation.
+    """
+    args = arguments if isinstance(arguments, dict) else {}
+    name = str(tool_name or "").strip().lower()
+    if name != "call_domain_tool":
+        return tool_name, args
+    try:
+        from distr.core.agent.services.llm.kv_prompt_compiler import unwrap_domain_tool_call
+
+        target, inner, _wire = unwrap_domain_tool_call(tool_name, args)
+        if target and str(target).strip().lower() != "call_domain_tool":
+            return target, inner
+    except Exception:
+        logger.debug("Could not unwrap call_domain_tool envelope", exc_info=True)
+    return tool_name, args
+
+
 def tool_execution_block_reason(
     owner: Any,
     tool_name: str,
@@ -704,7 +730,7 @@ def tool_execution_block_reason(
         set_approval_surface("telegram" if getattr(owner, "_is_telegram_request", False) else "web")
     except Exception:
         pass
-    args = arguments if isinstance(arguments, dict) else {}
+    tool_name, args = _unwrap_domain_envelope(tool_name, arguments)
     # Hard guard (2026-10-22): instructions never spawn chats, whatever the wording.
     if is_new_chat_tool_call(tool_name, args):
         return NEW_CHAT_BLOCK_REASON
@@ -799,7 +825,7 @@ def remember_successful_tool_call(
     result: Any,
 ) -> None:
     """Remember successful mutations keyed on instruction + observed precondition."""
-    args = arguments if isinstance(arguments, dict) else {}
+    tool_name, args = _unwrap_domain_envelope(tool_name, arguments)
     latest_user = _latest_user_instruction(user_text)
     remember_reply_read(
         owner, str(tool_name or "").strip().lower(), _action_name(args), args,

@@ -111,7 +111,7 @@ def _get_tool_definitions(
         # Clipboard Actions
         ("ClipboardActionTool", dict(chat_manager=chat_manager, llm_service=llm_service)),
         # Save Audio
-        ("SaveAudioTool", dict(tts_service=tts_service)),
+        ("SaveAudioTool", dict(tts_service=tts_service, chat_manager=chat_manager)),
         # Exit Application
         ("ExitAppTool", dict(llm_service=llm_service, event_queue=event_queue)),
         ("RestartAppTool", dict(llm_service=llm_service, event_queue=event_queue)),
@@ -694,7 +694,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "SummarizeClipboardTool": "Summarize the selected text or clipboard contents using an LLM and optionally paste or read the summary.",
     # media/
     "MediaControlTool": "Control media playback and audio volume: play, pause, stop, next track, previous track, what is playing, set exact or max Mac system volume or Spotify/Apple Music volume (0-100%), turn volume up or down, mute, unmute, check volume, or refresh a browser page.",
-    "SaveAudioTool": "Convert selected text or clipboard contents to speech and save the audio as a WAV file on the desktop.",
+    "SaveAudioTool": "Render text (the 'content' argument) or clipboard contents to speech in the selected agent's voice and save it as an MP3 or WAV audio file on Desktop or Downloads. Use for 'create an audio file on my desktop' / 'save this as audio'.",
     "AudioTranscriberTool": "Transcribe audio files like MP3, M4A, or WAV to text using AssemblyAI or Whisper.",
     "VideoTranscriberTool": "Extract audio from a video file and transcribe it to text with speaker diarization support.",
     "TranscriptionDoctorTool": (

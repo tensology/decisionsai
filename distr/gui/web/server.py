@@ -8,6 +8,7 @@ import re
 import os
 import shutil
 from fastapi import FastAPI, HTTPException
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -171,6 +172,21 @@ def create_app() -> FastAPI:
         Configured FastAPI app with both flow and board routes
     """
     app = FastAPI(title="Decisions AI GUI Server", redirect_slashes=False)
+
+    @app.exception_handler(HTTPException)
+    async def _localized_http_exception(request: Request, exc: HTTPException):
+        """Return API error details in the active UI language (falls back to English)."""
+        detail = exc.detail
+        if isinstance(detail, str):
+            try:
+                from distr.core.i18n import get_catalog, get_ui_language
+
+                detail = get_catalog(get_ui_language())["phrases"].get(detail, detail)
+            except Exception:
+                logger.debug("Could not localize HTTP error detail", exc_info=True)
+        if detail != exc.detail:
+            exc = HTTPException(status_code=exc.status_code, detail=detail, headers=exc.headers)
+        return await http_exception_handler(request, exc)
     app.state.internal_api_token = get_internal_api_token()
     os.environ.setdefault("DECISIONSAI_INTERNAL_API_TOKEN", app.state.internal_api_token)
 

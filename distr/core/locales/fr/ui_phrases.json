@@ -1,4 +1,9 @@
 {
+  "ui.about_credits": "Crédits",
+  "ui.about_read": "Lire à voix haute",
+  "ui.about_reading": "Lecture en cours…",
+  "ui.about_version": "Version {version} ({year})",
+  "ui.full_changelog": "Journal complet des versions",
   "ui.mermaid_history": "Historique Mermaid",
   "ui.api_docs": "Docs API",
   "ui.api_documentation": "Documentation API",

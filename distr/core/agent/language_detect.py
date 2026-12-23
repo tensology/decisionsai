@@ -16,7 +16,7 @@ from typing import Dict, Optional, Tuple
 from distr.core.i18n import (
     DEFAULT_LANGUAGE,
     SUPPORTED_LANGUAGES,
-    get_assistant_language,
+    get_assistant_language_override,
     get_ui_language,
     normalize_language,
 )
@@ -169,7 +169,7 @@ def set_active_turn_language(lang: Optional[str]) -> str:
 
 def get_active_turn_language() -> str:
     """Resolve the active language for the current LLM/TTS turn."""
-    pinned = get_assistant_language()
+    pinned = get_assistant_language_override()
     if pinned and pinned != "auto" and pinned in SUPPORTED_LANGUAGES:
         return pinned
     with _lock:
@@ -180,15 +180,12 @@ def get_active_turn_language() -> str:
 
 def should_auto_detect_stt() -> bool:
     """Return True when STT should auto-detect spoken language instead of forcing one."""
-    asst = get_assistant_language()
-    # Auto-detect when assistant_language is 'auto' OR when inheriting default English UI
-    # so users can speak any of the 8 supported languages naturally at any time.
-    return asst == "auto" or asst == DEFAULT_LANGUAGE
+    return get_assistant_language_override() in ("", "auto")
 
 
 def update_turn_language_from_text(text: str, *, stt_hint: Optional[str] = None) -> str:
     """Detect language from an incoming user message/transcript and update active turn state."""
-    pinned = get_assistant_language()
+    pinned = get_assistant_language_override()
     if pinned and pinned != "auto" and pinned in SUPPORTED_LANGUAGES:
         return set_active_turn_language(pinned)
 

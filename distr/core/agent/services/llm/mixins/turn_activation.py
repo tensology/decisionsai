@@ -411,12 +411,6 @@ class TurnActivationMixin:
                 return
 
             text_lower = text.lower().strip()
-            try:
-                from distr.core.agent.language_detect import update_turn_language_from_text
-
-                update_turn_language_from_text(text)
-            except Exception:
-                pass
 
             # Dictation is a text-entry mode. It must win before wake phrases,
             # voice commands, fast actions, duplicate tracking, or the
@@ -486,6 +480,10 @@ class TurnActivationMixin:
                     self._stop_dictation()
                 return
             self._last_ptt_transcription_text = text
+            from distr.core.agent.language_detect import update_turn_language_from_text
+
+            language = getattr(frame, "language", None)
+            update_turn_language_from_text(text, stt_hint=getattr(language, "value", language))
             self._last_ptt_transcription_mono = _now
 
             # Agent PTT / hands-free utterance — never keep stale interrupt flags.
