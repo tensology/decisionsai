@@ -336,7 +336,7 @@ def test_initiative_skips_orphaned_ide_bridge_fixture_rows(monkeypatch):
         started_at=datetime.utcnow() - timedelta(minutes=16),
         updated_at=datetime.utcnow() - timedelta(minutes=16),
         completed_at=None,
-        input_packet='{"project_name": "Demo IDE", "folder": "/private/var/folders/pytest-of-paul/pytest-999/demo"}',
+        input_packet='{"project_name": "Demo IDE", "folder": "/private/var/folders/pytest-of-alex/pytest-999/demo"}',
         output_packet=None,
     )
     fake_session = FakeSession(project_rows=[(row, None)], workflow_rows=[])
@@ -555,7 +555,7 @@ def test_waiting_workflow_is_recorded_in_active_chat_context(monkeypatch):
     )
     workflow = SimpleNamespace(
         id=430,
-        name="Sandbox: the owner open questions",
+        name="Sandbox: Alex open questions",
         workflow_type="instruction",
         context_rules=None,
     )
@@ -585,7 +585,7 @@ def test_waiting_workflow_is_recorded_in_active_chat_context(monkeypatch):
     assert notices, "waiting announcement should be recorded in the active chat"
     chat_id, message, hidden = notices[0]
     assert chat_id == 381
-    assert "Sandbox: the owner open questions" in message
+    assert "Sandbox: Alex open questions" in message
     # Plain words rather than the raw "waiting" state: what it wants to do, and how to answer.
     assert "approve or decline" in message.lower()
     assert hidden is True

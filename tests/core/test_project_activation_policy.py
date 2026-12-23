@@ -290,7 +290,7 @@ def test_context_prompt_invalidates_cache_on_deactivation_and_injects_ask_note(m
     class _Host(ContextPromptMixin):
         def __init__(self):
             self._agent_name = "Hayley"
-            self._username = "the owner"
+            self._username = "Alex"
             self._model_name = "deepseek/deepseek-v4.1-flash"
             self._persona = "You are Hayley."
             self._tools = {}

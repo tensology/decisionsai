@@ -184,7 +184,7 @@ def test_sweep_leaves_a_live_workflow_run_alone(development_db, monkeypatch):  #
 
 
 def test_sweep_pauses_a_run_waiting_on_review(development_db, monkeypatch):  # noqa: F811
-    # 2026-11-27: Orbit #257 billed hours while run 190 sat waiting for the owner's review.
+    # 2026-11-27: Orbit #257 billed hours while run 190 sat waiting for Alex's review.
     session, chat_id = development_db["session"], development_db["chat_id"]
     monkeypatch.setattr(control, "utc_now_naive", lambda: START + timedelta(hours=2))
     _idle_agent(monkeypatch)

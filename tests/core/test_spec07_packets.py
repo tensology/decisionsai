@@ -107,10 +107,10 @@ def test_missing_artifact_records_attempt_and_specific_mechanical_remedy(evidenc
 def test_report_redacts_paths_and_secrets_but_keeps_skip_reason():
     report = validation.render_report({"status": "complete", "items": [
         {"id": "2", "state": "skipped", "live": False,
-         "reason": "Awaiting review of ~/client/report.pdf"}], "for_owner": "Review the capture."})
+         "reason": "Awaiting review of ~/client/report.pdf"}], "for_alex": "Review the capture."})
     assert "/Users/demo" not in report
     assert "skipped; not live; Awaiting review of [local path]" in report
-    assert "For the owner: Review the capture." in report
+    assert "For Alex: Review the capture." in report
 
 
 @pytest.mark.parametrize("problem", [None, "stitched_quote", "wrong_message", "changed_ingestion"])
@@ -431,7 +431,7 @@ def test_landed_actions_bind_real_start_approval_config_and_post_action_read(evi
     result = SimpleNamespace(created_at=completed)
     packet["landed"]["actions"] = [{"event_id": 88, "owner_turn_id": 77}]
     interaction = {"run_id": 44, "step_id": 55, "kind": "pre_execution_approval", "status": "resolved",
-                   "resolved_action": "approve", "resolver_id": "paul", "response_source": "ui",
+                   "resolved_action": "approve", "resolver_id": "alex", "response_source": "ui",
                    "resolved_at": approved.timestamp(), "scope_json": json.dumps({
                        "owner": {"id": 44, "ticket_id": 335, "board_id": 2, "context": {"project_id": packet["project_id"]}},
                        "checkpoint": {"step_id": 55, "step_input": landing_actions.step_input_digest(step)}})}

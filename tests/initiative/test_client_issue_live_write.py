@@ -115,7 +115,7 @@ def test_approval_needs_an_accepted_proposal(filed):
             pipe.check_approval(501, rec, lambda i, s=status: proposal_row(filed, status=s, stored_status=s))
 
 
-def test_approval_needs_this_plan_and_the_tasks_paul_saw(filed):
+def test_approval_needs_this_plan_and_the_tasks_alex_saw(filed):
     rec = pipe.load_plan_record(501)
     with pytest.raises(pipe.ApprovalError):
         pipe.check_approval(501, rec, lambda i: proposal_row(filed, rationale="Plan fingerprint 0000000000000000."))

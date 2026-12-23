@@ -65,9 +65,9 @@ function mailAttachmentsHtml(item) {
 const evil = '<' + 'script>document.title="hacked"</' + 'script>';
 const item = {
   sender: 'Julie <julie@eurolux.example>',
-  recipient: 'paul@tensology.com',
-  html_body: '<p>Hi there,</p><p>Please <b>update the portal password</b> and clear the stuck quotes.</p><p><img src="https://tracker.example/pixel.png" width="1" height="1"><img src="cid:logo"></p>' + evil,
-  text: 'Hi there,\nPlease update the portal password and clear the stuck quotes.',
+  recipient: 'alex@tensology.com',
+  html_body: '<p>Hi Alex,</p><p>Please <b>update the portal password</b> and clear the stuck quotes.</p><p><img src="https://tracker.example/pixel.png" width="1" height="1"><img src="cid:logo"></p>' + evil,
+  text: 'Hi Alex,\nPlease update the portal password and clear the stuck quotes.',
   attachments: [
     { filename: 'quote.pdf', mime_type: 'application/pdf', size: 20480 },
     { filename: 'logo.png', mime_type: 'image/png', size: 4096, url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', content_id: 'logo' }

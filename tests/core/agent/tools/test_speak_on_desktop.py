@@ -21,7 +21,7 @@ def test_telegram_can_explicitly_request_desktop_speech(monkeypatch):
     queue = _Queue()
 
     try:
-        result = SpeakOnDesktopTool(event_queue=queue)._run("hey there, you are amazing!")
+        result = SpeakOnDesktopTool(event_queue=queue)._run("hey Alex, you are amazing!")
     finally:
         if previous is None:
             delattr(thread, "telegram_request")
@@ -29,7 +29,7 @@ def test_telegram_can_explicitly_request_desktop_speech(monkeypatch):
             thread.telegram_request = previous
 
     assert result == "Done"
-    assert queue.items == [("speak_on_desktop", {"text": "hey there, you are amazing!"})]
+    assert queue.items == [("speak_on_desktop", {"text": "hey Alex, you are amazing!"})]
 
 
 def test_telegram_desktop_speech_can_be_explicitly_disabled(monkeypatch):

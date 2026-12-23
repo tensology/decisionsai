@@ -144,12 +144,12 @@ def test_triage_prompt_includes_attachment_names_and_text():
 
     conversation = {
         "source": "gmail",
-        "participant": "the owner",
+        "participant": "Alex",
         "label": "Proposed support agreement",
         "items": [{
             "source_message_id": "msg-1",
             "created_at": "2026-11-11T13:06:18+00:00",
-            "sender": "the owner",
+            "sender": "Alex",
             "text": "Please review the draft.",
             "attachments": [{
                 "filename": "Example_Studio.pdf",
@@ -174,12 +174,12 @@ def test_proposal_from_triage_copies_mail_attachments():
     conversation = {
         "source": "gmail",
         "thread_id": "thread-9",
-        "participant": "the owner",
+        "participant": "Alex",
         "label": "Agreement",
         "items": [{
             "source_message_id": "msg-9",
             "created_at": "2026-11-11T13:06:18+00:00",
-            "sender": "the owner",
+            "sender": "Alex",
             "text": "See attached.",
             "direction": "inbound",
             "attachments": [{

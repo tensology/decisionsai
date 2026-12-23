@@ -75,7 +75,7 @@ def test_private_telegram_batch_reaches_agent_with_hidden_operational_context(op
     received = []
 
     def agent_sink(text, is_telegram, image, metadata):
-        # The LLM turn assembler adds a system message, preserving only the owner's actual words as the user turn.
+        # The LLM turn assembler adds a system message, preserving only Alex's actual words as the user turn.
         messages = [{"role": "system", "content": "Agent instructions"}]
         actual = remote_user_reply_text(text)
         refresh_operational_context(messages, actual, is_telegram=is_telegram, chat_id=metadata["chat_id"])
@@ -128,7 +128,7 @@ def test_paired_telegram_start_counts_as_go_without_widening_gate(operations, wr
     from distr.core.work_intake.service import ticket_execution_precondition_error, ticket_request_source
 
     # Yes: paired Telegram reaches the same visible, stored human turn gate as desktop.
-    # Only the actual imperative counts; context added by Decisions is not the owner's go.
+    # Only the actual imperative counts; context added by Decisions is not Alex's go.
     quote = "start ticket 362"
     stored = f"[Remote reply context]\nTicket: Different job\n\nUser reply:\n{quote}" if wrapped else quote
     with operations() as db:

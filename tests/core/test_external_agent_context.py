@@ -144,7 +144,7 @@ def test_codex_thread_context_reads_matching_rollout_transcript(tmp_path, monkey
             1770000000,
             1770000000000,
             "codex",
-            "~/development/WORK/EXAMPLE-STUDIO/dpp.sampleshop.co.za",
+            "~/development/WORK/EXAMPLE-STUDIO/dpp.sampleshop.example.com",
             "PAGES NOT RUNNING PROPERLY.",
             0,
             "PAGES NOT RUNNING PROPERLY.",
@@ -417,7 +417,7 @@ def test_agent_visibility_answer_is_conversational_not_raw_path_dump(monkeypatch
                     "title": "There are ways you can actually see all of the projects that are in codecs and cursor through their extensions, their plugins.",
                 },
                 {
-                    "cwd": "~/development/WORK/EXAMPLE-STUDIO/dpp.sampleshop.co.za",
+                    "cwd": "~/development/WORK/EXAMPLE-STUDIO/dpp.sampleshop.example.com",
                     "title": "PAGES NOT RUNNING PROPERLY.",
                 },
                 {

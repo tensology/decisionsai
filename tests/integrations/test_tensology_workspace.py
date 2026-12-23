@@ -271,8 +271,8 @@ def test_tensology_heartbeat_reports_machine_account_and_development_defaults():
             "project_cli_medium_backend": "codex",
             "project_cli_medium_model": "auto",
         }),
-        patch("distr.core.tensology_client.platform.node", return_value="the owner-MacBook"),
-        patch("distr.core.tensology_client.getpass.getuser", return_value="paul"),
+        patch("distr.core.tensology_client.platform.node", return_value="Alex-MacBook"),
+        patch("distr.core.tensology_client.getpass.getuser", return_value="alex"),
     ):
         send_tensology_heartbeat()
 
@@ -280,8 +280,8 @@ def test_tensology_heartbeat_reports_machine_account_and_development_defaults():
         "POST",
         "presence",
         body={
-            "machine_name": "the owner-MacBook",
-            "account_username": "paul",
+            "machine_name": "Alex-MacBook",
+            "account_username": "alex",
             "default_provider": "codex",
             "default_model": "auto",
         },

@@ -10,7 +10,7 @@ from tests.core.test_plan_db_discovery import RESOLVE
 from tests.core.test_planning_workspace import plan_workspace_db  # noqa: F401
 
 SECRET = "Sup3r$ecret pass"
-BASE = {"engine": "postgres", "host": "127.0.0.1", "database": "app_dev", "username": "paul"}
+BASE = {"engine": "postgres", "host": "127.0.0.1", "database": "app_dev", "username": "alex"}
 
 
 @pytest.fixture

@@ -27,7 +27,7 @@ def test_pdf_attachment_renders_once_and_preview_frame_loads(page, fixture_base,
     item = {
         'key': 'gmail:crystal', 'source': 'gmail', 'source_thread_id': 'crystal', 'source_message_id': 'crystal',
         'conversation_label': 'Proposed support agreement', 'subject': 'Proposed support agreement',
-        'sender': 'the owner <alex@example.com>', 'recipient': 'roland@example.com', 'created_at': '2026-11-11T13:06:18Z',
+        'sender': 'Alex <alex@example.com>', 'recipient': 'roland@example.com', 'created_at': '2026-11-11T13:06:18Z',
         'text': 'I have attached a draft agreement.', 'html_body': '<p>I have attached a draft agreement.</p>',
         'attachments': [{'filename': NAME, 'mime_type': 'application/pdf', 'size': 91370, 'attachment_id': 'ANG-1',
                          'content_id': '', 'inline': False, 'message_id': 'crystal', 'preview_url': PREVIEW}],

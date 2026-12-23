@@ -30,14 +30,14 @@ def _llm(messages):
 NOTE = chat_mod.SPOKEN_NOTE_PREFIX + "1746 ('t'): The funniest release is the Oracle Skins System."
 HISTORY = [
     {"role": "user", "content": "hi"},
-    {"role": "assistant", "content": "I'm here, the owner."},
+    {"role": "assistant", "content": "I'm here, Alex."},
     {"role": "assistant", "content": NOTE},
 ]
 
 
 def test_note_saved_after_chat_load_reaches_prompt_before_user_message():
     # Context was loaded at startup (before the note existed), exactly like the live repro.
-    llm = _llm([{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}, {"role": "assistant", "content": "I'm here, the owner."}])
+    llm = _llm([{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}, {"role": "assistant", "content": "I'm here, Alex."}])
     with patch.object(chat_mod.ChatService, "get_chat_history", return_value=HISTORY), \
          patch("distr.core.chat_manager.bind_active_chat_turn"), \
          patch("distr.core.agent.services.llm.core_mixin.signal_manager"):
@@ -55,7 +55,7 @@ def test_note_sync_on_web_persisted_skip_path_and_is_idempotent():
         llm._ensure_user_message_persisted("q", skip=True)
         llm._ensure_user_message_persisted("q", skip=True)
     assert sum(1 for m in llm._messages if m["content"] == NOTE) == 1
-    assert all(m["content"] != "I'm here, the owner." for m in llm._messages)  # only spoken rows are synced
+    assert all(m["content"] != "I'm here, Alex." for m in llm._messages)  # only spoken rows are synced
 
 
 def test_remote_input_keeps_its_source_label_when_persisted():

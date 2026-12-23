@@ -1,6 +1,6 @@
 """Project folder ready (orange) colour clears once its ready threads have been viewed.
 
-2026-11-12 (the owner, Storefront / 575 "Load latest Storefront DB"): the folder stayed orange
+2026-11-12 (Alex, Storefront / 575 "Load latest Storefront DB"): the folder stayed orange
 after every ready thread under it had been opened. Opening a thread POSTs
 acknowledge-ready; when that write fails (seeded zone-aware stamps raised TypeError
 server-side) nothing cleared the colour. The harness mock answers that POST with 404,

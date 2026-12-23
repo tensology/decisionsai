@@ -197,7 +197,7 @@ def test_telegram_status_extracts_nested_connection_user_id_and_app_user_id():
         "connection": {
             "app_user_id": "session_abc123",
             "user_id": 987654321,
-            "username": "paul",
+            "username": "alex",
         },
     }
 

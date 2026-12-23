@@ -22,7 +22,7 @@ from distr.core.workflow.dev_delegate_tools import MAX_DELEGATION_DEPTH, delegat
 def test_prefix_cache_splits_static_and_dynamic_and_sorts_tools():
     class DummyPromptHost(ContextPromptMixin):
         _persona = "You are DecisionsAI."
-        _username = "the owner"
+        _username = "Alex"
 
         def _get_provider_name(self):
             return "Anthropic"

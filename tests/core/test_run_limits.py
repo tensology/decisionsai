@@ -23,7 +23,7 @@ def test_limits_match_the_work_contract():
 
 
 def test_conflicting_explicit_overrides_choose_run():
-    # Spec 05 section 3: the owner's decided per-run > per-ticket > default rule.
+    # Spec 05 section 3: Alex's decided per-run > per-ticket > default rule.
     assert resolve_run_limits(ticket={"TOOL_ROUNDS_MAX": 41}, run={"TOOL_ROUNDS_MAX": 42}).tool_rounds == 42
 
 

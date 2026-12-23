@@ -6,7 +6,7 @@ _SIGNOFF_RE = re.compile(
     r'^(?:(?:good\s+)?(?:morning|afternoon|evening)[,!.\s]*)?'
     r'(?:hi|hey|hello)?[,!.\s]*'
     r'(?:many\s+thanks|thank\s+you(?:\s+so\s+much|\s+very\s+much)?|thanks(?:\s+a\s+lot|\s+so\s+much)?|thx|cheers|awesome|perfect|great|sorted|all\s+good|looks\s+good|works\s+now|got\s+it|appreciated)'
-    r'(?:[\s,!.\-]+(?:paul|team|all|everyone|mate|buddy|again|so\s+much|very\s+much|that\s+works|all\s+sorted|all\s+good|much\s+appreciated|have\s+a\s+great\s+\w+|have\s+a\s+good\s+\w+))*'
+    r'(?:[\s,!.\-]+(?:team|all|everyone|mate|buddy|again|so\s+much|very\s+much|that\s+works|all\s+sorted|all\s+good|much\s+appreciated|have\s+a\s+great\s+\w+|have\s+a\s+good\s+\w+))*'
     r'[\s!.\u2705\U0001f44d\U0001f64f]*$',
     re.I,
 )

@@ -312,7 +312,7 @@ def test_derive_from_design_builds_stable_frac_and_skips_manual_edits(env):
     assert "## FR-002 Sign up (`/signup`)" in items["frac"]["content"] and items["frac"]["origin"] == "new"
     assert items["architecture"]["content"] == erd  # existing data model is never replaced
     assert "customer {" in build_design_erd(design_screens(list(items.values())))
-    service.update_item(items["prd"]["id"], content="# PRD\n\nthe owner's own words", source="user", workspace_id=ws)
+    service.update_item(items["prd"]["id"], content="# PRD\n\nAlex's own words", source="user", workspace_id=ws)
     second = derive_from_design(ws)
     assert second["requirement_keys"] == ["FR-001", "FR-002"] and second["skipped_manual"] == ["prd"]
 
@@ -369,7 +369,7 @@ def test_plan_tools_resolve_project_and_protect_manual_edits(env):
     snap = plan_tools.plan_snapshot(project_folder=str(env.code / "apps"))  # nested folder resolves to the project
     assert snap["ok"] and snap["workspace_id"] == ws
     refused = plan_tools.plan_write_artifacts([{"id": item["id"], "content": "# Overwrite"}], project_folder=str(env.code))
-    assert not refused["ok"] and "edited by the owner" in refused["summary"]
+    assert not refused["ok"] and "edited by Alex" in refused["summary"]
     saved = plan_tools.plan_write_artifacts([{"item_type": "decision", "title": "Use Stripe", "content": "# Decision\n\nStripe."}],
                                             origin="derived", project_folder=str(env.code))
     assert saved["ok"] and saved["saved"][0]["item_type"] == "decision", saved

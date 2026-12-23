@@ -95,8 +95,8 @@ def test_socket_stat_on_temp_socket():
 
 
 BREW = """Name          Status  User File
-mysql@8.4     started paul ~/Library/LaunchAgents/homebrew.mxcl.mysql@8.4.plist
-postgresql@16 started paul ~/Library/LaunchAgents/homebrew.mxcl.postgresql@16.plist
+mysql@8.4     started alex ~/Library/LaunchAgents/homebrew.mxcl.mysql@8.4.plist
+postgresql@16 started alex ~/Library/LaunchAgents/homebrew.mxcl.postgresql@16.plist
 redis         none
 mariadb       stopped
 """

@@ -462,7 +462,7 @@ def test_actuator_reaims_click_before_dispatch_and_records_lock(tmp_path, monkey
             display_id="1",
             owner="Finder",
             is_frontmost=True,
-            tree_path="Finder > paul > AXRow['Downloads']",
+            tree_path="Finder > alex > AXRow['Downloads']",
         )
     ]
     wrong = HitElement(role="AXRow", label="Documents", x=120, y=180, width=160, height=26)
@@ -480,7 +480,7 @@ def test_actuator_reaims_click_before_dispatch_and_records_lock(tmp_path, monkey
         ax_collector=lambda _d: ax_items,
         foreground_inspector=lambda: {
             "frontmost_owner": "Finder",
-            "window_title": "paul",
+            "window_title": "alex",
             "pid": 500,
             "modal_surface": "",
         },
@@ -554,7 +554,7 @@ def test_actuator_keeps_original_point_when_lock_unverified(tmp_path, monkeypatc
             display_id="1",
             owner="Finder",
             is_frontmost=True,
-            tree_path="Finder > paul > AXButton['Refresh']",
+            tree_path="Finder > alex > AXButton['Refresh']",
         )
     ]
 
@@ -565,7 +565,7 @@ def test_actuator_keeps_original_point_when_lock_unverified(tmp_path, monkeypatc
         ax_collector=lambda _d: ax_items,
         foreground_inspector=lambda: {
             "frontmost_owner": "Finder",
-            "window_title": "paul",
+            "window_title": "alex",
             "pid": 500,
             "modal_surface": "",
         },

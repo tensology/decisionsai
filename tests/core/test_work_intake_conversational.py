@@ -1,6 +1,6 @@
 """Conversational remarks must not be routed as work (the "lost thread" bug).
 
-the owner, 2026-11-23: mid-conversation he said "…if you take a look at the changelog,
+Alex, 2026-11-23: mid-conversation he said "…if you take a look at the changelog,
 I mean, I'm not asking you to do that…" and Hayley answered "Booking Portal has
 no workflow linked, so I can't run this here. Which project or board should run
 it?" — the 'take a look at' work idiom plus a missing disclaimer guard routed a

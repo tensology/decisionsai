@@ -144,7 +144,7 @@ def test_spoken_result_summary_shortens_model_errors():
 def test_clean_text_for_tts_speaks_domain_like_names_in_full():
     from distr.core.agent.services.llm.text_utils import humanize_domain_like_names_for_tts
 
-    assert humanize_domain_like_names_for_tts("storefront.example.com") == "storefront dot co dot za"
+    assert humanize_domain_like_names_for_tts("storefront.example.com") == "storefront dot example dot com"
     assert humanize_domain_like_names_for_tts("site.co.today") == "site dot co dot today"
     assert humanize_domain_like_names_for_tts("www.orbit.co.za") == "www dot orbit dot co dot za"
 
@@ -152,14 +152,14 @@ def test_clean_text_for_tts_speaks_domain_like_names_in_full():
         "Project storefront.example.com startup terminals started.",
         spoken_prose=True,
     )
-    assert "storefront dot co dot za" in out
+    assert "storefront dot example dot com" in out
     assert out.startswith("Project storefront")
 
     www = clean_text_for_tts(
         "Project www.storefront.example.com startup terminals stopped.",
         spoken_prose=True,
     )
-    assert "www dot storefront dot co dot za" in www
+    assert "www dot storefront dot example dot com" in www
     # Elongation clamp must not crush hostname "www" into "ww".
     assert www.count("www") >= 1
 
@@ -167,5 +167,5 @@ def test_clean_text_for_tts_speaks_domain_like_names_in_full():
 def test_clean_text_for_tts_still_humanizes_filenames_before_domains():
     out = clean_text_for_tts("Saved to report.pdf for storefront.example.com", spoken_prose=True)
     assert "report PDF file" in out
-    assert "storefront dot co dot za" in out
+    assert "storefront dot example dot com" in out
 

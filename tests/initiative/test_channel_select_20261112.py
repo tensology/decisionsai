@@ -1,6 +1,6 @@
 """Same-channel rule for "Be my assistant" (12 Nov 2026, replaces intelligent channel selection).
 
-the owner: always reply on the channel the incoming message came from; never pick a "best" one.
+Alex: always reply on the channel the incoming message came from; never pick a "best" one.
 Every outbound path is mocked (Telegram manager, TTS queue, WhatsApp relay, MemPalace,
 orchestrator events). State goes to tmp. Nothing leaves the machine.
 """
@@ -122,8 +122,8 @@ def test_activity_signals_no_longer_pick_a_channel():
 
 # ----------------------------------------------------------------- delivery
 
-def test_proactive_suggestions_stay_in_the_app_however_active_paul_is(world):
-    cs.record_telegram_user_activity()  # the owner just wrote on Telegram: still not a reason to push there
+def test_proactive_suggestions_stay_in_the_app_however_active_alex_is(world):
+    cs.record_telegram_user_activity()  # Alex just wrote on Telegram: still not a reason to push there
     assert world.tick(datetime.now()) is True
     assert world.tg.sent == [] and world.voice == [] and world.whatsapp == []
     shown = of.assistant_nudges()

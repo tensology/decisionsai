@@ -24,7 +24,7 @@ STOREFRONT_1114 = (
     "Do not create another scheduler or recurring task."
 )
 DAILY_DECLARATION_CONTINUITY = (
-    "Run the daily Tensology work-planning check. Then prompt the owner concisely to confirm today's work.\n\n"
+    "Run the daily Tensology work-planning check. Then prompt Alex concisely to confirm today's work.\n\n"
     "Run continuity: use this automation's owned Development thread in DecisionsAI. Do not create a duplicate "
     "scheduler in Codex, Cursor, launchd, or cron.\n\n"
     "Avoid overlap: reuse the existing 09:00 Decisions Daily plan as the morning brief."

@@ -1,4 +1,4 @@
-"""Desktop messages.py: a Telegram group id must never replace the owner's personal chat_id (12 Nov 2026).
+"""Desktop messages.py: a Telegram group id must never replace Alex's personal chat_id (12 Nov 2026).
 
 No network, no DB, nothing reaches Telegram: reuses the fake harness from the groups test.
 """

@@ -357,7 +357,7 @@ def test_basejump_live_suppresses_routine_action_chatter_and_keeps_real_answers(
 
     # Must preserve real answers, questions, blockers, and structured screen breakdowns
     kept = [
-        "The top email is from the owner about the invoice.",
+        "The top email is from Alex about the invoice.",
         "Which of the two Inbox buttons did you mean?",
         "I couldn't find a Submit button on this page.",
         "Surf Report\n- 1.8m swell\n- Offshore wind at 12 knots",

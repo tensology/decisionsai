@@ -219,7 +219,7 @@ def test_loaded_agent_answers_first_and_delegates(ma):
     replies = ag.run_turn(group['id'], 'Plan dinner', generate=gen)
     assert [r['agent_name'] for r in replies] == ['Ada', 'Uncle Roger']
     messages = ag.group_messages(group['id'])['messages']
-    assert [m.get('agent_name') or 'the owner' for m in messages] == ['the owner', 'Ada', 'Uncle Roger']
+    assert [m.get('agent_name') or 'Alex' for m in messages] == ['Alex', 'Ada', 'Uncle Roger']
     ma['save']({'agent_current_chat_id': ids['Uncle Roger:chat']})
     replies = ag.run_turn(group['id'], 'Next question', generate=fake_generate({}))
     assert [r['agent_name'] for r in replies] == ['Uncle Roger']
@@ -253,12 +253,12 @@ def test_model_error_is_reported_not_replaced(ma):
 def test_group_stream_endpoint(ma, monkeypatch):
     from distr.core import agent_groups as ag
 
-    monkeypatch.setattr(ag, '_stream_agent', fake_generate({'Hayley': ['Hi there']}))
+    monkeypatch.setattr(ag, '_stream_agent', fake_generate({'Hayley': ['Hi Alex']}))
     group = ag.create_group([ma['ids']['Hayley'], ma['ids']['Ada']])
     with ma['client'].stream('POST', f"/api/groups/{group['id']}/messages", json={'message': 'hello'}) as resp:
         events = [json.loads(line) for line in resp.iter_lines() if line]
     assert [e['type'] for e in events] == ['message', 'start', 'token', 'done', 'end']
-    assert events[3]['content'] == 'Hi there'
+    assert events[3]['content'] == 'Hi Alex'
     assert ma['client'].get(f"/api/groups/{group['id']}").json()['messages'][-1]['agent_name'] == 'Hayley'
 
 
@@ -297,7 +297,7 @@ def test_private_memory_is_isolated_and_shared_stays_readable(ma):
     append_agent_memory(ids['Uncle Roger'], 'Roger likes MSG')
     assert 'Roger likes MSG' in agent_instructions(ids['Uncle Roger:chat'])
     assert 'Roger likes MSG' not in agent_instructions(ids['Hayley:chat'])
-    record_user_memory('the owner prefers metric units', category='user_preference', source_type='chat', source_id='x')
+    record_user_memory('Alex prefers metric units', category='user_preference', source_type='chat', source_id='x')
     extract_and_record_user_memories_from_text('Remember that I prefer tea over coffee.', source_type='chat',
                                               source_id='y', source_chat_id=ids['Uncle Roger:chat'])
     roger, hayley = build_memory_context(agent_id=ids['Uncle Roger']), build_memory_context(agent_id=ids['Hayley'])
@@ -361,7 +361,7 @@ def test_default_capabilities_and_enforcement(ma, monkeypatch):
     sid = json.loads(snippets_op('list', agent_id=ids['Hayley']))[0]['id']
     assert snippets_op('update', agent_id=ids['Uncle Roger'], snippet_id=sid, text='y').startswith('Not permitted')
     assert snippets_op('update', agent_id=ids['Hayley'], snippet_id=sid, text='hey') == f'Updated snippet {sid}.'
-    # Deletes need the owner's confirmation even for full-access agents
+    # Deletes need Alex's confirmation even for full-access agents
     assert snippets_op('delete', agent_id=ids['Hayley'], snippet_id=sid).startswith('Not deleted')
     assert snippets_op('delete', agent_id=ids['Uncle Roger'], snippet_id=sid, confirm=lambda s: True).startswith('Not permitted')
     assert snippets_op('delete', agent_id=ids['Hayley'], snippet_id=sid, confirm=lambda s: True) == f'Deleted snippet {sid}.'
@@ -426,7 +426,7 @@ def test_chat_browser_gating(ma, monkeypatch):
     # anyone can open (headless by default) without approval
     assert chat_browser('open', agent_id=ids['Uncle Roger'], url='https://example.com', transport=plain)['ok']
     assert ('open', False) in plain.calls
-    # limited agent: click needs the owner's approval
+    # limited agent: click needs Alex's approval
     denied = chat_browser('click', agent_id=ids['Uncle Roger'], selector='text=Next', transport=plain)
     assert not denied['ok'] and 'denied' in denied['summary']
     asked = []
@@ -554,13 +554,13 @@ def test_playwright_tool_fails_closed_and_follows_capabilities(ma, monkeypatch):
     assert 'not approved' in tool._safety_refusal(sensitive, 'x')          # unanswered card => no
     assert asked and 'Hayley wants to' in asked[-1]
     ma['save']({'initiative_ask_sensitive': False})  # 'Ask before sensitive actions' off
-    assert tool._safety_refusal(sensitive, 'x') == ''                       # the owner's setting honoured for full agents
+    assert tool._safety_refusal(sensitive, 'x') == ''                       # Alex's setting honoured for full agents
     # limited agent: clicking always asks, even with the setting off
     monkeypatch.setattr(ag, 'current_agent_id', lambda strict=False: ids['Uncle Roger'])
     assert tool._safety_refusal(read, 'x') == ''
     assert 'not approved' in tool._safety_refusal(click, 'x')
-    verdict['answer'] = lambda s: Decision(True, 'Approved by the owner.')
-    assert tool._safety_refusal(click, 'x') == ''                           # the owner clicked Approve
+    verdict['answer'] = lambda s: Decision(True, 'Approved by Alex.')
+    assert tool._safety_refusal(click, 'x') == ''                           # Alex clicked Approve
     def broken(s):
         raise RuntimeError('card failed')
     verdict['answer'] = broken

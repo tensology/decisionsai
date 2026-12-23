@@ -64,7 +64,7 @@ def test_new_chat_closes_originating_turn(monkeypatch):
     monkeypatch.setattr(ct, "complete_turn", lambda cid, **kw: closed.append((cid, kw)))
     cm = _CM()
     out = json.loads(NewChatTool(chat_manager=cm)._run(last_user_message="new chat"))
-    # routee2e 2026-10-22 (the owner): new_chat is now hard-refused for every instruction.
+    # routee2e 2026-10-22 (Alex): new_chat is now hard-refused for every instruction.
     assert out["status"] == "refused"
     assert cm.created == []
 

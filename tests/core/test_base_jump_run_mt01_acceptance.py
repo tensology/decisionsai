@@ -160,7 +160,7 @@ def _mailshot_inbox_ax() -> list[AXElement]:
         ),
         AXElement(
             role="AXButton",
-            label="Star Read summary Archive Ster-Kinekor Happy Birthday! - 96 HAPPY BIRTHDAY! Dear the owner",
+            label="Star Read summary Archive Ster-Kinekor Happy Birthday! - 96 HAPPY BIRTHDAY! Dear Alex",
             x=1088, y=370, width=1664, height=69,
             display_id="3", owner="Brave Browser", is_frontmost=True,
             tree_path=f"{prefix} > AXButton['Star Read summary Archive Ster-Kinekor']",

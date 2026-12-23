@@ -8,7 +8,7 @@ from distr.core.kanban.whatsapp_relay_sync import (
 
 
 def _connected_status():
-    return {"status": "connected", "phone": {"name": "the owner"}}
+    return {"status": "connected", "phone": {"name": "Alex"}}
 
 
 def test_build_whatsapp_sync_speech_new_messages():

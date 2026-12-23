@@ -6,11 +6,11 @@ from distr.core.agent.services.llm.text_utils import clean_text_for_tts
 
 
 def test_tts_symbol_pronunciation_makes_clipboard_markup_readable():
-    raw = "[the owner] | @design & ops {urgent}"
+    raw = "[Alex] | @design & ops {urgent}"
 
     spoken = clean_text_for_tts(raw, spoken_prose=True, speakable_symbols=True)
 
-    assert spoken == "the owner. at design and ops. urgent."
+    assert spoken == "Alex. at design and ops. urgent."
     assert "[" not in spoken
     assert "]" not in spoken
     assert "|" not in spoken
@@ -45,17 +45,17 @@ def test_clipboard_tts_speaks_cleaned_text_but_records_exact_clipboard_text():
             self.read_records.append((chat_id, label, text, user_text))
 
     harness = _Harness()
-    raw = "CLIPBOARD CONTENT:\n\n[the owner] | @design & ops {urgent}"
+    raw = "CLIPBOARD CONTENT:\n\n[Alex] | @design & ops {urgent}"
     fast_action = SimpleNamespace(original_text="read from clipboard")
 
     asyncio.run(harness._fa_handle_tts_clipboard(fast_action, 707, raw, tool=None))
 
-    assert harness.spoken == ["the owner. at design and ops. urgent."]
+    assert harness.spoken == ["Alex. at design and ops. urgent."]
     assert harness.read_records == [
-        (707, "Read from clipboard", "[the owner] | @design & ops {urgent}", "read from clipboard")
+        (707, "Read from clipboard", "[Alex] | @design & ops {urgent}", "read from clipboard")
     ]
     assert harness._messages[-1] == {
         "role": "tool",
         "name": "clipboard_action",
-        "content": "Clipboard content read aloud:\n[the owner] | @design & ops {urgent}",
+        "content": "Clipboard content read aloud:\n[Alex] | @design & ops {urgent}",
     }

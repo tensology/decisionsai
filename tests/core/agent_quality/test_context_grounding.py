@@ -1,6 +1,6 @@
 """Context: chat-scoped project, grounded state answers, 6,000-char sections.
 
-Replays the 12 Nov 22:50 SAST failure: in chat 1 the owner asked "Can you tell me
+Replays the 12 Nov 22:50 SAST failure: in chat 1 Alex asked "Can you tell me
 what project I'm currently working on?" and the agent answered "Tensology …
 the active Development thread is 'Daily work declaration and approvals'"
 (a scheduled automation thread) without calling any tool.

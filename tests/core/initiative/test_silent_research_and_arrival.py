@@ -53,7 +53,7 @@ def test_silent_research_stores_thought_silently_and_respects_interval(monkeypat
                     "should_research": True,
                     "topic": "WebRTC screen capture latency",
                     "query": "macOS ScreenCaptureKit low latency WebRTC 2026",
-                    "why": "the owner is improving remote desktop streaming",
+                    "why": "Alex is improving remote desktop streaming",
                 },
                 "openrouter",
                 "test-model",

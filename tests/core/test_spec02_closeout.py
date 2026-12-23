@@ -320,7 +320,7 @@ def test_pmc_normal_ticket_entry_starts_checked_runtime(preflight, monkeypatch):
     waiting = asyncio.run(registry.run_project_task(project, "Build synthetic page", ticket_id=ticket_id))
     assert waiting.waits_for_human and waiting.evidence["waiting_for"] == "owner_go"
     with session() as db:
-        record_ticket_request(db.get(KanbanTicket, ticket_id), "Build the synthetic PMC page", "synthetic-paul-go")
+        record_ticket_request(db.get(KanbanTicket, ticket_id), "Build the synthetic PMC page", "synthetic-alex-go")
     result = asyncio.run(registry.run_project_task(project, "Build synthetic page", ticket_id=ticket_id,
                          chat_id=7, turn_id=9, run_id=11, workflow_id=13, step_id=17, audit_id=19,
                          adapter_options={"model_provider": "ollama"}))

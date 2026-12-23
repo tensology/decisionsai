@@ -109,7 +109,7 @@ def _investigation(probe=None):
     return inv
 
 
-def test_the_proposal_states_cause_exact_change_and_what_waits_on_paul():
+def test_the_proposal_states_cause_exact_change_and_what_waits_on_alex():
     inv = _investigation()
     payload = pipe.proposal_payload({"thread_id": "t1", "message_id": "m1", "sender": "mia@client-b.example"}, inv["plan"], inv)
     assert payload["curated"] and payload["source"] == {"channel": "mailshot", "source_thread_id": "t1", "message_ids": ["m1"]}

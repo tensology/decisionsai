@@ -32,7 +32,7 @@ REAL_BATCH = (
     "(adapter DeepInfraBatchAdapter)"
 )
 
-# Mirrors the owner's settings shape: OpenRouter/OpenAI/Kilo/NVIDIA keyed, no backup set.
+# Mirrors Alex's settings shape: OpenRouter/OpenAI/Kilo/NVIDIA keyed, no backup set.
 KEYED_SETTINGS = {
     "openrouter_key": "sk-test-openrouter",
     "openai_key": "sk-test-openai",

@@ -76,7 +76,7 @@ def test_gmail_check_inbox_uses_encoded_params_and_falls_back_to_all_mail(monkey
                     "id": "msg_archived_1",
                     "from": "Roland <roland@example.com>",
                     "subject": "Archived note",
-                    "snippet": "Hello the owner",
+                    "snippet": "Hello Alex",
                     "date": "Fri, 4 Dec 2026",
                 }]
             return []

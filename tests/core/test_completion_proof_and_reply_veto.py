@@ -224,7 +224,7 @@ def test_green_proof_medium_risk_enters_veto_countdown_and_can_be_cancelled(db_f
     assert result["policy_action"] == "veto_countdown"
     assert sent == []
 
-    cancelled = reply_veto.cancel_reply_veto(result["veto_id"], reason="the owner held it")
+    cancelled = reply_veto.cancel_reply_veto(result["veto_id"], reason="Alex held it")
     assert cancelled["cancelled"] is True
     assert reply_veto.flush_reply_veto(result["veto_id"])["delivered"] is False
     assert sent == []

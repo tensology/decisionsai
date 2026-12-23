@@ -133,7 +133,7 @@ def test_situational_surfaces_needs_call_state():
         waiting_runs=[
             {
                 "run_id": 167,
-                "workflow": "Sandbox: the owner open questions",
+                "workflow": "Sandbox: Alex open questions",
                 "waiting_kind": "run_briefing",
                 "question": "Should I start?",
             }
@@ -147,7 +147,7 @@ def test_situational_surfaces_needs_call_state():
     block = format_situational_prompt_block(sit)
     assert "needs_your_call: 1 waiting run(s), 1 pending decision(s)" in block
     # The block now speaks in plain words (waiting_reason_phrase); the internal kind must not leak.
-    assert 'Sandbox: the owner open questions is waiting for your go-ahead to start: "Should I start?"' in block
+    assert 'Sandbox: Alex open questions is waiting for your go-ahead to start: "Should I start?"' in block
     assert "run_briefing" not in block
     assert "sprint labels" in block
 

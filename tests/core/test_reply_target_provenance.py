@@ -25,7 +25,7 @@ def test_known_mail_alias_preserves_exact_mailbox(alias):
     assert target.contact == 'client@example.com'
 
 
-@pytest.mark.parametrize('contact', ['Example contact', 'the owner Smith', 'a@', 'bad@@example.com',
+@pytest.mark.parametrize('contact', ['Example contact', 'Alex Smith', 'a@', 'bad@@example.com',
     'a@example.com,b@example.com', 'a@example.com, Name <b@example.com>',
     'a@example.com junk', 'mailto:a@example.com',
     'a@example.com\r\nBcc: other@example.com', 'Name <a@example.com> trailing'])

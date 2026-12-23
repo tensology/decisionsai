@@ -63,7 +63,7 @@ def test_linked_group_reply_is_one_relay_frame_to_that_group(relay):
     assert relay.private == []
 
 
-def test_group_last_seen_is_not_mistaken_for_owners_chat(relay):
+def test_group_last_seen_is_not_mistaken_for_alexs_chat(relay):
     relay.chat_id = int(OTHER_GROUP)  # messages.py tracks the last inbound chat, which can be a group
     with pytest.raises(ReplyPreflightError, match="can't reply to"):
         reply_delivery._send_telegram(target=OTHER_GROUP, body="Hi")
@@ -110,7 +110,7 @@ def test_link_is_rechecked_immediately_before_transport(relay):
 
 
 def test_send_to_chat_refuses_the_paired_chat_and_empty_text(relay):
-    relay.telegram_user_id = int(GROUP)  # defensive: never post "as a group" into the owner's own id
+    relay.telegram_user_id = int(GROUP)  # defensive: never post "as a group" into Alex's own id
     with pytest.raises(chat_send.GroupSendRefused):
         chat_send.send_to_chat(relay, GROUP, "Hi", link_check=lambda chat: True)
     relay.telegram_user_id = OWNER
@@ -132,7 +132,7 @@ def test_socket_refusal_is_reported_not_retried(relay):
 
 
 def test_group_send_stays_behind_the_posture_gate():
-    # Telegram replies to clients only go out under Own or a reply the owner confirmed (force=True).
+    # Telegram replies to clients only go out under Own or a reply Alex confirmed (force=True).
     assert reply_delivery.POSTURE_ADAPTERS["telegram"] is reply_delivery._send_telegram
     assert "telegram" not in reply_delivery.ADAPTERS
 
@@ -182,11 +182,11 @@ def test_classify_inbound(data, kind, reason):
     assert d.actionable is (kind == "linked_group")
 
 
-def test_linked_group_carries_its_projects_and_never_becomes_paul():
+def test_linked_group_carries_its_projects_and_never_becomes_alex():
     d = tpi.classify_inbound(msg(), paired_user_id=OWNER, index=LINKS)
     assert d.project_ids == frozenset({7}) and d.sender_label == "Anna" and d.from_owner is False
     mine = tpi.classify_inbound(msg(sender=OWNER), paired_user_id=OWNER, index=LINKS)
-    assert mine.kind == "linked_group" and mine.from_owner is True  # still a group, not the owner's channel
+    assert mine.kind == "linked_group" and mine.from_owner is True  # still a group, not Alex's channel
 
 
 def test_only_linked_groups_with_full_provenance_lead_to_one_heads_up(monkeypatch):
@@ -223,7 +223,7 @@ def test_heads_up_goes_to_one_place_through_the_channel_selector(monkeypatch, tm
     monkeypatch.setattr("distr.core.signals.speak_text_directly_event_queue", lambda text: voice.append(text) or True)
     monkeypatch.setattr(of, "_in_meeting_now", lambda now: False)
     monkeypatch.setattr(of, "_project_name_map", lambda: {7: "Shop"})
-    # Same-channel rule: the heads-up answers no message of the owner's, so it stays in the app.
+    # Same-channel rule: the heads-up answers no message of Alex's, so it stays in the app.
     monkeypatch.setattr(tpi, "_assistant_on", lambda: (True, {"initiative_level": "operate"}))
     tpi.handle_group_inbound(msg(), paired_user_id=OWNER, index=LINKS)
     shown = of.assistant_nudges()

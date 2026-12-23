@@ -195,7 +195,7 @@ def test_ignore_note_survives_more_than_five_memory_sections(tmp_path, env):
 
     root = tmp_path / "mem"
     root.mkdir()
-    sections = ["the owner: don't worry about the client Andy for now."]
+    sections = ["Alex: don't worry about the client Andy for now."]
     sections += [f"Note {i}: shipped the weekly report." for i in range(CTX_MEMORY_MAX_SECTIONS + 3)]
     memory_paths(root)["memory"].write_text("\n---\n".join(sections), encoding="utf-8")
     attention.ignore_client("andy@client.co", label="Andy")
@@ -206,7 +206,7 @@ def test_ignore_note_survives_more_than_five_memory_sections(tmp_path, env):
 
 def test_memory_palace_hints_change_attention(env):
     profile = attention.attention_profile(
-        ["the owner said FieldOps is on hold until January.", "The Storefront launch deadline is Friday."],
+        ["Alex said FieldOps is on hold until January.", "The Storefront launch deadline is Friday."],
         ["FieldOps", "Storefront", "Shop"])
     assert "FieldOps" in profile["quiet"] and profile["boost"].get("Storefront")
     assert "Shop" not in profile["quiet"] and "Shop" not in profile["boost"]

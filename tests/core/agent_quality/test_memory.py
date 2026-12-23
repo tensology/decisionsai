@@ -2,7 +2,7 @@
 
 Real cases:
   * Turn 1392 (15 Nov, Hayley Williams agent): "Hello, my name is Alex." →
-    "Hey the owner, good to meet you."
+    "Hey Alex, good to meet you."
   * Chat 1381: "MobileApp (jira) has 76 fetched items available for review"
     posted 16 times between 15 and 19 Nov.
   * decisions.log on 19 Nov: MemPalace searched all day, zero "recall" lines.
@@ -26,7 +26,7 @@ def _service(persona="You are Hayley Williams."):
 
     svc = LLMSharedMixin.__new__(LLMSharedMixin)
     svc._persona = persona
-    svc._username = "the owner"
+    svc._username = "Alex"
     svc._build_system_prompt_template = lambda **kwargs: "BASE TEMPLATE"
     svc._get_provider_name = lambda: "openrouter"
     svc._injected_context_prompt = lambda chat_id=None: ""
@@ -39,7 +39,7 @@ def test_owner_is_pinned_right_after_any_agent_persona():
     persona_at = message.index("You are Hayley Williams.")
     owner_at = message.index("## Owner")
     assert persona_at < owner_at < message.index("BASE TEMPLATE")
-    assert "the owner owns this Decisions install" in message
+    assert "Alex owns this Decisions install" in message
     assert "never as a first meeting" in message
     assert 'never say "nice to meet you" or "good to meet you"' in message
 

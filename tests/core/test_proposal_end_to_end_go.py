@@ -85,7 +85,7 @@ def test_notify_thread_needs_attention_calls_desktop_notification():
             project_name="Storefront",
             thread_title="Check whether 40 mailing tubes fit",
             status="waiting",
-            summary="25% done. Queued, waiting on the owner's go for ticket #475.",
+            summary="25% done. Queued, waiting on Alex's go for ticket #475.",
             chat_id=4023,
         )
     mock_show.assert_called_once()
@@ -93,7 +93,7 @@ def test_notify_thread_needs_attention_calls_desktop_notification():
     assert heading == "Waiting for input"
     assert "Storefront" in body
     assert "Check whether 40 mailing tubes fit" in body
-    assert "waiting on the owner's go" in body
+    assert "waiting on Alex's go" in body
 
 
 def test_whatsapp_503_not_connected_raises_preflight_not_unconfirmed():
@@ -159,10 +159,10 @@ def test_completed_ticket_allows_authorized_followup_dispatch(tmp_path, monkeypa
 def test_client_signoff_detector():
     from distr.core.incoming.followups import is_client_signoff_message
 
-    assert is_client_signoff_message({"evidence": [{"body": "Morning. Thank you the owner.", "direction": "inbound"}]}) is True
-    assert is_client_signoff_message({"evidence": [{"body": "Thanks the owner, all sorted!", "direction": "inbound"}]}) is True
+    assert is_client_signoff_message({"evidence": [{"body": "Morning. Thank you team.", "direction": "inbound"}]}) is True
+    assert is_client_signoff_message({"evidence": [{"body": "Thanks team, all sorted!", "direction": "inbound"}]}) is True
     assert is_client_signoff_message({"evidence": [{"body": "Thanks, can you also check Q1442W?", "direction": "inbound"}]}) is False
-    assert is_client_signoff_message({"evidence": [{"body": "Yes please the owner.", "direction": "inbound"}]}) is False
+    assert is_client_signoff_message({"evidence": [{"body": "Yes please team.", "direction": "inbound"}]}) is False
 
 
 def test_append_followup_amends_ticket_and_handles_client_signoff(tmp_path, monkeypatch):
@@ -184,7 +184,7 @@ def test_append_followup_amends_ticket_and_handles_client_signoff(tmp_path, monk
         "project_id": project_id,
         "title": "Re-quote Q1442W with smaller carton",
         "description": "Jordan confirmed re-quoting the last 8 tubes in a smaller carton.",
-        "evidence": [{"body": "Yes please the owner.", "direction": "inbound", "sender_name": "Jordan"}],
+        "evidence": [{"body": "Yes please team.", "direction": "inbound", "sender_name": "Jordan"}],
     }
     cmd = append_followup(chat_id, followup_proposal, start_work=False)
     assert cmd.get("status") == "queued"
@@ -209,9 +209,9 @@ def test_append_followup_amends_ticket_and_handles_client_signoff(tmp_path, monk
         "id": "tensology:186",
         "project_id": project_id,
         "project_name": "Storefront",
-        "title": "Thank you the owner",
-        "description": "Thank you the owner!",
-        "evidence": [{"body": "Thank you the owner!", "direction": "inbound", "sender_name": "Jordan"}],
+        "title": "Thank you team",
+        "description": "Thank you team!",
+        "evidence": [{"body": "Thank you team!", "direction": "inbound", "sender_name": "Jordan"}],
     }
     with patch("distr.core.tensology_notify.show_desktop_notification") as mock_notify:
         res = append_followup(chat_id, signoff_proposal, start_work=True)

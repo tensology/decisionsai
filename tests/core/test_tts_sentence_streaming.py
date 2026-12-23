@@ -396,8 +396,8 @@ def test_streaming_path_keeps_domain_names_after_tts_cleaning():
     emitted = _stream_sentences(chunks)
     joined = " ".join(emitted)
     assert "storefront" in joined.lower()
-    assert "co" in joined.lower()
-    assert "za" in joined.lower()
+    assert "example" in joined.lower()
+    assert "com" in joined.lower()
     # Leading www must survive cleaning (no longer crushed to "ww").
     assert "www" in joined.lower()
 

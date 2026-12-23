@@ -18,10 +18,10 @@ def install(page, fixture_base, width):
         'items': [
             {'key':'gmail:in', 'source':'gmail', 'source_thread_id':'mail-thread', 'source_message_id':'in',
              'conversation_label':'Client request', 'sender':'Client <client@example.com>',
-             'reply_to':'Support <support@example.com>', 'recipient':'the owner <alex@example.com>',
+             'reply_to':'Support <support@example.com>', 'recipient':'Alex <alex@example.com>',
              'text':'Please review the request.', 'created_at':'2026-11-10T09:00:00Z', 'attachments':[]},
             {'key':'gmail:out', 'source':'gmail', 'source_thread_id':'mail-thread', 'source_message_id':'out',
-             'conversation_label':'Client request', 'sender':'the owner <alex@example.com>',
+             'conversation_label':'Client request', 'sender':'Alex <alex@example.com>',
              'recipient':'Client <client@example.com>', 'from_me':True, 'labels':['SENT'],
              'text':'I will review it.', 'created_at':'2026-11-10T09:15:00Z', 'attachments':[]},
         ], 'links':[], 'channels':{'gmail':{'connected':True}},

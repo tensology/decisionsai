@@ -1,6 +1,6 @@
 """Regression tests: Jira board metadata & project-link visibility.
 
-Hayley (chat 1381, 2026-11-23) told the owner "There's no FieldOps board on the
+Hayley (chat 1381, 2026-11-23) told Alex "There's no FieldOps board on the
 Jira side at all" because every Jira board fetch dropped ``location.projectName``
 and only kept the raw board name ("STK board"). These tests pin the full fix
 across board fetch, listing, matching, list_jira_tickets, open_board, and

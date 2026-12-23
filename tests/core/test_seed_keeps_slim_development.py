@@ -1,6 +1,6 @@
 """Startup legacy retirement must not archive the slim "Development" built-in (2026-11-12).
 
-Live evidence: after the owner's 12:28 SAST restart, ensure_builtin_workflows created row 436
+Live evidence: after Alex's 12:28 SAST restart, ensure_builtin_workflows created row 436
 "Development" (development-implement-verify) and the startup migration's seed_workflows()
 archived it 3 s later because it shares the legacy pipeline's name. An archived built-in
 counts as present, so it was never recreated and GET /api/workflows showed only four.

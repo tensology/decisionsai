@@ -131,7 +131,7 @@ def test_heading_only_sentences_are_not_spoken():
     assert should_speak_sentence("Report ticket ids and what changed.") == ""
     assert should_speak_sentence("Move #343 to QA, blocked.") == "I couldn't move that ticket to QA."
     # Ordinary speech is left alone.
-    assert should_speak_sentence("Hey the owner, good to have you back.") == "Hey the owner, good to have you back."
+    assert should_speak_sentence("Hey Alex, good to have you back.") == "Hey Alex, good to have you back."
 
 
 def test_enums_ids_and_tool_names_are_stripped():

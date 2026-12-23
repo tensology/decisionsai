@@ -708,12 +708,12 @@ def test_realtime_transcripts_persist_and_emit_one_chat_turn():
             {"type": "response.output_audio_transcript.delta", "delta": "Hi "}
         )
         await bridge._handle_realtime_event(
-            {"type": "response.output_audio_transcript.delta", "delta": "the owner"}
+            {"type": "response.output_audio_transcript.delta", "delta": "Alex"}
         )
         await bridge._handle_realtime_event(
             {
                 "type": "response.output_audio_transcript.done",
-                "transcript": "Hi there",
+                "transcript": "Hi Alex",
             }
         )
         await bridge._handle_realtime_event({"type": "response.done", "response": {}})
@@ -721,7 +721,7 @@ def test_realtime_transcripts_persist_and_emit_one_chat_turn():
     asyncio.run(_run())
 
     assert chats.user == [(7, "Hello there")]
-    assert chats.assistant == [(7, "Hi there")]
+    assert chats.assistant == [(7, "Hi Alex")]
     event_names = [name for name, _data in queue.items]
     assert event_names.count("transcription_progress") == 1
     assert event_names.count("chat_message_added") == 1

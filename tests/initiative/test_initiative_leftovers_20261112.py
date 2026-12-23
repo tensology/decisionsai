@@ -73,7 +73,7 @@ def test_proposal_email_without_any_address_still_fails_closed(env, monkeypatch)
 
 def test_outbound_or_other_thread_messages_are_never_used_as_the_contact(env):
     # The latest message is ours (outbound): it isn't a primary message, so m1 (Bob) is the one we reply to.
-    proposal = _proposal(sender="the owner <paul@tensology.com>", direction="outbound", ids=("m1",))
+    proposal = _proposal(sender="Alex <alex@tensology.com>", direction="outbound", ids=("m1",))
     target = _target(env, _proposal_ticket(env, proposal))
     assert target.contact == "bob@other.co" and target.message_id == "m1"
     # A proposal for a different thread gives nothing.
@@ -101,7 +101,7 @@ def mail(env, monkeypatch):
         calls.resolved.append(source)
         return {"channel": "gmail", "to": ["andy@client.co"], "cc": [], "subject": "Re: Site update",
                 "recipient_names": ["Andy Smith"], "message_id": source["message_ids"][0], "thread_id": THREAD,
-                "in_reply_to": "<m2@mail>", "references": "", "from": "paul@tensology.com"}
+                "in_reply_to": "<m2@mail>", "references": "", "from": "alex@tensology.com"}
 
     def gate(tool, channel, args, approval_id, summary, **kw):
         calls.gates.append({"channel": channel, "approval_id": approval_id, "summary": summary})

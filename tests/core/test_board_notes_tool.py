@@ -30,9 +30,9 @@ def test_append_board_note_creates_when_missing(notes_file):
 
 def test_append_board_note_adds_to_existing_by_title(notes_file):
     create_board_note(title="Week focus", content="Start with Brightside")
-    note = append_board_note("Follow up with the owner", title="Week")
+    note = append_board_note("Follow up with Alex", title="Week")
     assert "Brightside" in note["content"]
-    assert "the owner" in note["content"]
+    assert "Alex" in note["content"]
     assert len(load_board_notes()) == 1
 
 
@@ -62,9 +62,9 @@ def test_board_notes_tool_update_and_delete(notes_file):
     from distr.core.agent.tools.system.board_notes import BoardNotesTool
 
     tool = BoardNotesTool()
-    created = tool._run(action="create", title="Billing", content="Invoice the owner")
+    created = tool._run(action="create", title="Billing", content="Invoice Alex")
     note_id = created.split("id=")[-1].rstrip(").")
-    updated = tool._run(action="update", note_id=note_id, title="Billing v2", content="Invoice the owner tomorrow")
+    updated = tool._run(action="update", note_id=note_id, title="Billing v2", content="Invoice Alex tomorrow")
     assert "Updated ticket board note" in updated
     assert "Billing v2" in updated
     deleted = tool._run(action="delete", title="Billing v2")

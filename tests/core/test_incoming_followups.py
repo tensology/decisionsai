@@ -1,5 +1,6 @@
 """Customer questions amend related work, preserving identity across retries."""
 import json
+import os
 from pathlib import Path
 from unittest.mock import Mock
 import pytest
@@ -15,9 +16,12 @@ def source(**changes):
 
 
 def test_same_policy_is_used_in_both_products():
-    portal = Path(__file__).resolve().parents[4] / 'DONE/www.tensology.com/backend/webapp/apps/main/incoming_followup_policy.py'
+    root = os.environ.get("TENSOLOGY_PORTAL_ROOT")
+    if not root:
+        pytest.skip("Set TENSOLOGY_PORTAL_ROOT to a Tensology portal checkout for cross-product policy parity.")
+    portal = Path(root) / "backend/webapp/apps/main/incoming_followup_policy.py"
     if not portal.is_file():
-        pytest.skip('The sibling Tensology checkout is required for cross-product policy parity.')
+        pytest.skip("The sibling Tensology checkout is required for cross-product policy parity.")
     assert portal.read_bytes() == Path(followups.__file__).with_name('followup_policy.py').read_bytes()
 
 

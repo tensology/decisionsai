@@ -58,7 +58,7 @@ def test_ensure_column_seeds_only_on_first_add(tmp_path):
     assert stamped[3] is None
 
 
-# 2026-11-12 (the owner, Storefront 575): the first-startup seed stored zone-aware stamps
+# 2026-11-12 (Alex, Storefront 575): the first-startup seed stored zone-aware stamps
 # ("2026-11-11T19:34:17.847Z") while run completed_at is naive UTC. Comparing them
 # raised TypeError, acknowledge-ready returned 500, and the project folder stayed
 # orange after every ready thread under it had been opened.

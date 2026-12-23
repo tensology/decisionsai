@@ -48,7 +48,7 @@ _NOISE_RE = re.compile(
     re.I,
 )
 # Our own messages (the owner), and simulated test traffic.
-_SELF_RE = re.compile(r"(^|\W)paul(\W|$)|demoowner|paulhoft", re.I)
+_SELF_RE = re.compile(r"(^|\W)(?:owner|demoowner)(\W|$)", re.I)
 _TEST_RE = re.compile(r"\bsimulated\b|fake jid", re.I)
 # A conversation that only ends in "thanks"/"ok" has no work left in it.
 _ACK_RE = re.compile(

@@ -256,7 +256,7 @@ def test_interceptor_headless_falls_back_to_in_chat_approval(monkeypatch, tmp_pa
     monkeypatch.setattr(
         chat_approvals,
         "request_in_chat",
-        lambda *a, **kw: chat_approvals.Decision(True, "Approved by the owner."),
+        lambda *a, **kw: chat_approvals.Decision(True, "Approved by Alex."),
     )
 
     allowed, _plan = interceptor.check_and_confirm_direct_file_operation(

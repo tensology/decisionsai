@@ -1,4 +1,4 @@
-"""Simulate Telegram callback handlers for the WA approval loop (no live the owner press)."""
+"""Simulate Telegram callback handlers for the WA approval loop (no live Alex press)."""
 
 from __future__ import annotations
 

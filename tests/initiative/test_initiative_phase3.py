@@ -303,7 +303,7 @@ def test_channel_columns_and_panel_wired():
 
 # ============================ 3. Recommendations observer ==================
 
-def _sources(monkeypatch, *, profile=("the owner cares most about shipping Shop and protecting family evenings",)):
+def _sources(monkeypatch, *, profile=("Alex cares most about shipping Shop and protecting family evenings",)):
     monkeypatch.setattr(of, "_project_observations", lambda now: (
         ["Shop: Fix checkout"],
         [of._rec("stuck", "1:5", "\u201cInvoice export\u201d in Ledger hasn't moved for 9 days.", project="Ledger", weight=3),
@@ -324,12 +324,12 @@ def _sources(monkeypatch, *, profile=("the owner cares most about shipping Shop 
     monkeypatch.setattr(of, "profile_hints", lambda limit=3: list(profile))
 
 
-def test_recommendations_rank_pinned_then_what_matters_to_paul(out, monkeypatch):
+def test_recommendations_rank_pinned_then_what_matters_to_alex(out, monkeypatch):
     _sources(monkeypatch)
     data = of.build_recommendations(STD, now=datetime(2026, 11, 12, 9))
     order = [r["project"] or r["area"] for r in data["recommendations"]]
     assert order[0] == "Brand"  # pinned first
-    assert order.index("Shop") < order.index("Ledger")  # matches the owner's stated priorities
+    assert order.index("Shop") < order.index("Ledger")  # matches Alex's stated priorities
     text = of.recommendations_digest(STD, now=datetime(2026, 11, 12, 9))
     assert "with your priorities in mind" in text
     for section in ("Worth a decision", "Waiting on you", "Done lately"):
@@ -355,9 +355,9 @@ def test_recommendations_degrade_without_memory_or_sources(out, monkeypatch):
 
 def test_mempalace_profile_is_read(monkeypatch):
     adapter = MagicMock()
-    adapter.search.return_value = {"results": [{"content": "the owner is a founder; prefers short updates."}]}
+    adapter.search.return_value = {"results": [{"content": "Alex is a founder; prefers short updates."}]}
     monkeypatch.setattr("distr.core.mempalace.adapter.get_adapter", lambda: adapter)
-    assert of.profile_hints() == ["the owner is a founder; prefers short updates."]
+    assert of.profile_hints() == ["Alex is a founder; prefers short updates."]
 
 
 def _world(monkeypatch, *, marker="m1", active=("Shop",), meeting=False):

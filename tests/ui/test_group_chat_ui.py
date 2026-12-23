@@ -82,7 +82,7 @@ def group_ui_server(monkeypatch, tmp_path):
     monkeypatch.setattr(signals, "signal_manager", Mock())
 
     with session_provider() as session:
-        session.add(Settings(selected_oracle="oracle", owner_display_name="the owner"))
+        session.add(Settings(selected_oracle="oracle", owner_display_name="Alex"))
 
     ids = {}
     for name, role in (("Hayley", "Lead coordinator"), ("Ada", "Backend reviewer")):

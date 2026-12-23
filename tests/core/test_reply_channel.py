@@ -58,14 +58,14 @@ def test_whatsapp_reply_has_no_greeting_or_signoff():
 def test_email_reply_gets_greeting_and_signoff():
     shaped = shape_reply("The invoice rounding is fixed.", "email", contact="Alex Morgan")
 
-    assert shaped.startswith("Hi there,")
+    assert shaped.startswith("Hi Alex,")
     assert shaped.rstrip().endswith("Thanks")
 
 
 def test_email_reply_does_not_double_greet():
-    shaped = shape_reply("Hi there,\n\nAll done.", "email", contact="Alex Morgan")
+    shaped = shape_reply("Hi Alex,\n\nAll done.", "email", contact="Alex Morgan")
 
-    assert shaped.count("Hi there") == 1
+    assert shaped.count("Hi Alex") == 1
 
 
 def test_email_address_contact_does_not_produce_a_greeting_name():
@@ -98,7 +98,7 @@ def test_promise_claims_are_detected():
 
 
 def test_reply_instruction_carries_channel_rules_and_thread():
-    ticket = {"source_provider": "whatsapp", "source_thread_id": "abc123", "source_contact": "the owner"}
+    ticket = {"source_provider": "whatsapp", "source_thread_id": "abc123", "source_contact": "Alex"}
     text = build_reply_instruction(ticket, result_summary="Fixed the 500.")
 
     assert "WHATSAPP" in text

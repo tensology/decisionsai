@@ -204,9 +204,9 @@ def test_self_serve_finds_repo_paths_and_ssh_routes(tmp_path):
     project.mkdir()
     other = tmp_path / "api3.example.com"
     other.mkdir()
-    (project / "deploy.sh").write_text("ssh paul@example-server 'tail -n 50 /var/log/app.log'\n")
+    (project / "deploy.sh").write_text("ssh alex@example-server 'tail -n 50 /var/log/app.log'\n")
     ssh_config = tmp_path / "ssh_config"
-    ssh_config.write_text("Host orbit-prod\n  HostName www.orbit.example\n  User paul\n")
+    ssh_config.write_text("Host orbit-prod\n  HostName www.orbit.example\n  User alex\n")
 
     facts = find_self_serve_facts(
         question="The repositories it needs are cut off; the v3 code is not here.",
@@ -265,7 +265,7 @@ def test_one_alert_per_incident(monkeypatch):
 
 # --- client voice --------------------------------------------------------------------
 
-def test_client_drafts_speak_as_paul_short_and_to_the_point():
+def test_client_drafts_speak_as_alex_short_and_to_the_point():
     from distr.core.client_voice import apply_client_voice, unverified_claims
     from distr.core.kanban.client_message_humanize import humanize_client_message
     from distr.core.workflow.reply_channel import find_promise_claims, humanize_reply
@@ -283,7 +283,7 @@ def test_client_drafts_speak_as_paul_short_and_to_the_point():
 
     claim = "Hi Julie, we've reproduced the checkout error and it's sorted."
     assert unverified_claims(claim, evidence="Root cause found in middleware; fix applied locally")
-    assert find_promise_claims(claim)  # held for the owner's approval before sending
+    assert find_promise_claims(claim)  # held for Alex's approval before sending
 
 
 def test_source_reply_prompt_carries_the_voice_rules_and_revises_claims(monkeypatch):

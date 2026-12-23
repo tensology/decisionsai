@@ -469,7 +469,7 @@ def test_orchestrator_rpc_double_escape_aborts_without_live_loop_or_mic_touch(tm
         ax_collector=lambda _d: [],
         foreground_inspector=lambda: {
             "frontmost_owner": "Finder",
-            "window_title": "paul",
+            "window_title": "alex",
             "pid": 500,
             "modal_surface": "",
         },

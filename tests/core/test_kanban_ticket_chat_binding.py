@@ -1,7 +1,7 @@
 """A chat may raise more than one ticket.
 
 The old unique index on kanban_tickets.source_chat_id made "create a ticket"
-fail with a constraint error whenever the chat already owned one (the owner,
+fail with a constraint error whenever the chat already owned one (Alex,
 2026-11-23: the dashboard reorder could not be ticketed from the chat because
 ticket #330 was already bound to it).
 """

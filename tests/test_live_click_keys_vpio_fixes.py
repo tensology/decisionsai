@@ -12,7 +12,7 @@ import pytest
 from distr.gui.oracle.live_panel import LiveDisplayOption
 from distr.gui.oracle.live_runtime import PointerConfinementError, map_action_to_opted_in_displays
 
-# the owner's real arrangement: LG left, DELL main, MacBook right.
+# Alex's real arrangement: LG left, DELL main, MacBook right.
 LG = LiveDisplayOption("5", "LG", 1920, 1080, -1920, 158, is_primary=False, scale_factor=1.0)
 DELL = LiveDisplayOption("3", "DELL", 1920, 1080, 0, 0, is_primary=True, scale_factor=1.0)
 MAC = LiveDisplayOption("1", "MacBook", 1512, 982, 1920, 281, is_primary=False, scale_factor=2.0)

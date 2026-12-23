@@ -35,7 +35,7 @@ def test_header_cluster_is_right_aligned_with_a_single_spacer():
     index = (TEMPLATES / 'index.html').read_text()
     order = [index.index(k) for k in ('class="task-breadcrumb"', 'id="development-header-context"', 'id="task-state"',
                                        'id="stop-run-button"', 'id="thread-terminal-button"', 'id="thread-more-button"', 'data-board-view-switch')]
-    # Ready dot, Stop, start/stop terminal, then ⋯ menu, then the view switcher (the owner's order).
+    # Ready dot, Stop, start/stop terminal, then ⋯ menu, then the view switcher (Alex's order).
     assert order == sorted(order)
 
 

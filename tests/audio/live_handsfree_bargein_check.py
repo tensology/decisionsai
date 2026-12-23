@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""LIVE hands-free echo + barge-in check (needs the owner at the mic).
+"""LIVE hands-free echo + barge-in check (needs Alex at the mic).
 
 Runs OUTSIDE the Decisions app with the same classes as the pipeline:
 ReferenceBuffer -> WebRTCAECFilter -> SileroVADAnalyzer (hands-free VADParams)
@@ -7,10 +7,10 @@ ReferenceBuffer -> WebRTCAECFilter -> SileroVADAnalyzer (hands-free VADParams)
 
 Phase 1 (echo only, no cue): plays the TTS clip through the speakers.
   PASS if no VAD user turn / barge-in fires.
-Phase 2 (barge-in over echo): prints + plays "the owner, start talking now"
+Phase 2 (barge-in over echo): prints + plays "Alex, start talking now"
   (rendered locally with macOS `say`, played through the same output stream
   and fed to the AEC reference so the cue is cancelled, and detection is armed
-  only after the cue ends), then loops the TTS clip. the owner talks over it.
+  only after the cue ends), then loops the TTS clip. Alex talks over it.
   PASS if a barge-in fires within --timeout seconds (default 20).
 
 Before running: pause listening / hands-free in Decisions so the app does not
@@ -35,7 +35,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..")))
 import vad_echo_harness as H  # noqa: E402
 
-CUE = "the owner, start talking now"
+CUE = "Alex, start talking now"
 OUT_DIR = "/tmp/vadecho_live"
 
 

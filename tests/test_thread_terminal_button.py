@@ -99,7 +99,7 @@ def test_static_markup_and_js():
     js = (WEB / "static/development/app.js").read_text()
     css = (WEB / "static/development/threads/styles.css").read_text()
     assert 'class="terminal-project-action start thread-terminal-button hidden"' in html
-    # the owner's order: stop/start terminal button before the ⋯ menu.
+    # Alex's order: stop/start terminal button before the ⋯ menu.
     assert html.index('id="thread-terminal-button"') < html.index('id="thread-more-button"')
     assert 'src="/static/development/app.js?v=' in html
     for needle in ("/terminal/status", "setTerminalProjectRunning", "Start terminal", "Stop terminal", "toggleThreadTerminal"):

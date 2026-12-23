@@ -29,8 +29,8 @@ TRADER = {"_id": "m-trader", "from": "bot@own.example", "subject": "[TRADER] imp
 ALERT = {"_id": "m-alert", "from": "alerts@fieldops.com", "subject": "[Django] ERROR (EXTERNAL IP): Internal Server Error: /admin/devices",
          "date": "2026-11-27T10:00:00.000Z"}
 BODIES = {
-    "m-una": "Hi there, thanks for the invoices. On invoice I0740 the filling cost on the first item is R850, it should be R605. Please correct and resend.",
-    "m-mia": "Hi there, on invoice I0738 page 3, last line FieldOps (Old), the unit cost is R 850.00 and should be R 550.00. Please correct and resubmit.",
+    "m-una": "Hi Alex, thanks for the invoices. On invoice I0740 the filling cost on the first item is R850, it should be R605. Please correct and resend.",
+    "m-mia": "Hi Alex, on invoice I0738 page 3, last line FieldOps (Old), the unit cost is R 850.00 and should be R 550.00. Please correct and resubmit.",
     "m-alert": "Internal Server Error: /admin/devices/device/ ...",
 }
 
@@ -172,7 +172,7 @@ def test_new_client_mail_after_the_baseline_raises_one_card_once(env):
     assert flow["kind"] == "client_issue" and flow["status"] == "awaiting_decision"
 
 
-def test_mail_paul_already_answered_raises_no_card(env):
+def test_mail_alex_already_answered_raises_no_card(env):
     answered = SENT + [{"from": "dev@own.example", "to": "una@client-a.example", "subject": "Re: Correction", "date": "2026-11-26T15:00:00.000Z"}]
     w.run_once(SETTINGS, client=client(), complete=model(), send=env.send, now=datetime(2026, 11, 26, 0, 0, tzinfo=timezone.utc))
     mail = FakeMailshot({"inbox": [URSULA], "sent": answered})

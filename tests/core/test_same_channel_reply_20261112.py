@@ -1,4 +1,4 @@
-"""Same-channel client replies (the owner, 12 Nov 2026 15:16 and 15:19 SAST).
+"""Same-channel client replies (Alex, 12 Nov 2026 15:16 and 15:19 SAST).
 
 WhatsApp in, WhatsApp out; Gmail in, Gmail out; Mailshot in, Mailshot out; Telegram in,
 Telegram out. Proposals too: once the thread work is done, the reply goes back to the client
@@ -95,7 +95,7 @@ def test_telegram_reply_goes_only_to_the_original_linked_group(monkeypatch):
 
 
 @pytest.mark.parametrize("target", [
-    {"channel": "telegram", "thread_id": "4242", "project_id": 9},     # a private chat (the owner's own)
+    {"channel": "telegram", "thread_id": "4242", "project_id": 9},     # a private chat (Alex's own)
     {"channel": "telegram", "thread_id": "-100777", "project_id": None},  # no project to check the link
     {"channel": "telegram", "thread_id": "", "project_id": 9},
 ])

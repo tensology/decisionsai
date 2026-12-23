@@ -198,7 +198,7 @@ def report_db(tmp_path, monkeypatch):
     test_root = tmp_path / "pi-sessions" / "--pytest--"
     test_root.mkdir()
     (test_root / "x.jsonl").write_text(json.dumps({"type": "session", "id": "t", "timestamp": "2026-10-15T06:00:00Z",
-                                                    "cwd": "/private/var/folders/T/pytest-of-paul/pytest-1/x"}) + "\n")
+                                                    "cwd": "/private/var/folders/T/pytest-of-alex/pytest-1/x"}) + "\n")
     return {"session": get_session, "ids": ids, "pi_root": tmp_path / "pi-sessions",
             "codex_root": tmp_path / "missing-codex"}
 

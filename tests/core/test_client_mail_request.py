@@ -19,7 +19,7 @@ from tests.core.test_job_progress_flow import Relay, _wait, world  # noqa: F401 
 NOW = datetime(2026, 11, 28, 9, 0, tzinfo=timezone.utc)
 SETTINGS = {"initiative_allow_telegram": True, "initiative_level": "operate"}
 GMAIL_ID = "1a221ad0032d80df"
-BODY = ("Hi there, thanks for all of this. Your checkout asked for the banking details: EFT goes to Examplebank, "
+BODY = ("Hi Alex, thanks for all of this. Your checkout asked for the banking details: EFT goes to Examplebank, "
         "Acme Print and Co, account 000111222, branch 123456, proof of payment to accounts@acme-print.example. "
         "Please change the checkout so customers see these details. Go ahead.")
 
@@ -39,7 +39,7 @@ class FakeGmail:
 
 GMAIL_MAIL = {"id": GMAIL_ID, "threadId": "t-9", "from": "Dana <dana@acme-print.example>",
               "subject": "RE: FW: Acme Print Statement SO283 - ordering experience", "date": "Sat, 28 Nov 2026 08:12:00 +0200",
-              "body": BODY, "snippet": "Hi there thanks for all of this", "attachments": []}
+              "body": BODY, "snippet": "Hi Alex thanks for all of this", "attachments": []}
 
 
 class FakeMailshot:
@@ -270,7 +270,7 @@ def test_mail_reference_comes_from_the_chat_that_just_read_it(monkeypatch):
 # --------------------------------------------------------------------------- 4. the original request, end to end
 
 def test_original_request_through_the_tool_narrates_to_telegram(world, env, monkeypatch, tmp_path):  # noqa: F811
-    """the owner, from Telegram: 'check that that's a proposal ... create it ... push it as a thread.'
+    """Alex, from Telegram: 'check that that's a proposal ... create it ... push it as a thread.'
     The previous turn read the mail in Gmail, so 'that' is resolved from the chat. Prints the sequence."""
     relay, _remote = world
     from distr.core.agent.tools.system.client_mail_proposal import ClientMailProposalTool
@@ -315,7 +315,7 @@ def test_original_request_through_the_tool_narrates_to_telegram(world, env, monk
     assert "answer sent; still waiting for your approval" in final     # the chat answer is done, the job is not
     seen = {line for _s, _r, text in relay.log for line in text.splitlines()}
     for expected in ("found: ", "assessing the problem", "Created proposal: filed in Incoming #77; Accept/Decline card sent to Telegram"):
-        assert any(expected in line for line in seen), expected      # milestones reach the owner (the message keeps the last 8 lines)
+        assert any(expected in line for line in seen), expected      # milestones reach Alex (the message keeps the last 8 lines)
     own = [(k, t, p) for k, t, p in env.steps if p is not None]       # the other lines come from the chat-turn bridge
     assert len(own) == 10 and {p for _k, _t, p in own} == {"turn:1381:2472"}   # the path joins the chat turn's one message   # the path joins the chat turn's one message
     assert len(env.published) == 1 and env.cards == [] and gmail.calls == [("get_email", GMAIL_ID)]

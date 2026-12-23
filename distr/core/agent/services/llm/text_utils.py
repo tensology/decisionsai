@@ -165,7 +165,7 @@ _DOMAIN_LIKE_NAME_RE = re.compile(
 
 
 def humanize_domain_like_names_for_tts(text: str) -> str:
-    """Speak domain-like names in full: ``storefront.example.com`` -> ``storefront dot co dot za``.
+    """Speak domain-like names in full: ``storefront.example.com`` -> ``storefront dot example dot com``.
 
     TTS sentence splitters and some engines treat internal dots as stops or URL
     markers and drop the leading labels (heard as only ".co.za"). Expanding the

@@ -117,7 +117,7 @@ def test_find_and_read_email_uses_targeted_query_and_returns_body(monkeypatch) -
                 {
                     "id": "wedding-message",
                     "from": "Kaneil",
-                    "to": "the owner",
+                    "to": "Alex",
                     "subject": "Wedding itinerary",
                     "date": "2026-10-04",
                     "body": "Padel from noon to two.",

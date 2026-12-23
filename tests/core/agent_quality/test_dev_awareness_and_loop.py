@@ -1,12 +1,12 @@
 """Development awareness (area 3) and agent loop (area 4).
 
-Reproduces the real cases from the owner's chat history:
+Reproduces the real cases from Alex's chat history:
   * 11 Nov, turn 1030: "No, read from the clipboard." — the turn stayed open for
     hours and five bank-statement workflow reports were filed under it.
   * 15 Nov, turn 1430: "I just want you to read it." (about Uncle Roger's chat)
     — read the clipboard aloud instead of the conversation.
   * 18 Nov, turn 1543: a Pi Development turn made 80+ Read/Grep/Ls calls with
-    no edit until the owner stopped it.
+    no edit until Alex stopped it.
 """
 
 from __future__ import annotations
@@ -194,7 +194,7 @@ def test_11_nov_workflow_run_from_a_clipboard_request_needs_confirmation():
     reason = confirmation_block_reason(owner, "run_workflow", {"name": "Run Tensology bank statement upload"}, CLIPBOARD_11_NOV)
     assert reason.startswith("Needs confirmation")
     assert confirmation_block_reason(owner, "play_action", {}, CLIPBOARD_11_NOV)
-    # the owner says yes → that tool is released once.
+    # Alex says yes → that tool is released once.
     assert confirmation_block_reason(owner, "play_action", {}, "Yes, go ahead") == ""
     # Explicit requests are never blocked.
     assert confirmation_block_reason(SimpleNamespace(), "run_workflow", {}, "Run the bank statement upload workflow") == ""
@@ -309,7 +309,7 @@ def test_18_nov_development_read_loop_is_stopped_with_a_plain_reason(monkeypatch
     result = asyncio.run(CliHarnessTurnRuntime().execute(request, on_event=events.append))
     assert result.success is False
     assert "going in circles" in result.error
-    assert len(relayed) < 82  # stopped before the owner had to
+    assert len(relayed) < 82  # stopped before Alex had to
     assert any((e.details or {}).get("read_loop_guard") == "nudge" for e in events)
 
 

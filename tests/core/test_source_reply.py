@@ -405,7 +405,7 @@ def test_reject_foreign_response_source_and_draft(thread):
 
 def test_reply_all_deduplicates_self_honors_reply_to_and_keeps_cc():
     target = replies.mail_target('gmail', {'id': 'm', 'from': 'Original <original@example.com>',
-        'reply_to': 'Support <support@example.com>', 'to': 'the owner <alex@example.com>, Friend <friend@example.com>',
+        'reply_to': 'Support <support@example.com>', 'to': 'Alex <alex@example.com>, Friend <friend@example.com>',
         'cc': 'friend@example.com, reviewer@example.com, alex@example.com', 'subject': 'Billing',
         'message_id_header': '<rfc@example.com>', 'threadId': 'thread'}, ['alex@example.com'], reply_all=True)
     assert target['to'] == ['support@example.com', 'friend@example.com']
@@ -617,7 +617,7 @@ def test_draft_greets_relevant_people_before_a_plain_language_update(monkeypatch
 def test_email_greeting_names_are_from_actual_recipients_only():
     target = replies.mail_target('gmail', {
         'from': 'Old Sender <old@example.com>', 'reply_to': 'Greg <greg@example.com>',
-        'to': [{'name': 'the owner', 'email': 'alex@example.com'}, {'name': 'Jane', 'email': 'jane@example.com'}],
+        'to': [{'name': 'Alex', 'email': 'alex@example.com'}, {'name': 'Jane', 'email': 'jane@example.com'}],
         'cc': 'Jane <jane@example.com>, unnamed@example.com'}, ['alex@example.com'], reply_all=True)
     assert target['recipient_names'] == ['Greg', 'Jane']
     assert 'unnamed@example.com' in target['cc']
@@ -680,7 +680,7 @@ def test_synthetic_merge_without_original_provenance_is_not_a_reply_destination(
 
 def test_reply_defaults_to_the_original_sender_only():
     message = {'id': 'm', 'from': 'Client <client@example.com>',
-        'to': 'the owner <alex@example.com>, Friend <friend@example.com>',
+        'to': 'Alex <alex@example.com>, Friend <friend@example.com>',
         'cc': 'Jane <jane@example.com>, reviewer@example.com', 'subject': 'Work'}
     target = replies.mail_target('gmail', message, ['alex@example.com'])
     assert target['to'] == ['client@example.com']

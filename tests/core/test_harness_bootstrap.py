@@ -80,7 +80,7 @@ def test_ui_ux_system_is_the_single_interface_authority():
     system_text = (root / "ui-ux-system" / "SKILL.md").read_text(encoding="utf-8")
     assert "single UI/UX authority" in system_text
     assert "## Order of authority" in system_text.replace("## 0. Order of authority", "## Order of authority")
-    assert "the owner's rules" in system_text
+    assert "Alex's rules" in system_text
     assert "Definition of Done - UI" in system_text
     assert "references/taste-log.md" in system_text
 

@@ -133,7 +133,7 @@ def test_ac1_actuator_constructs_and_acts_with_no_socket_and_no_mic_touch(tmp_pa
             display_id="1",
             owner="Finder",
             is_frontmost=True,
-            tree_path="Finder > paul > AXRow['Downloads']",
+            tree_path="Finder > alex > AXRow['Downloads']",
         )
     ]
 
@@ -144,7 +144,7 @@ def test_ac1_actuator_constructs_and_acts_with_no_socket_and_no_mic_touch(tmp_pa
         ax_collector=lambda _d: ax_items,
         foreground_inspector=lambda: {
             "frontmost_owner": "Finder",
-            "window_title": "paul",
+            "window_title": "alex",
             "pid": 500,
             "modal_surface": "",
         },
@@ -229,10 +229,10 @@ def test_ac3_unique_target_returns_acted_unverified_when_screen_does_not_change(
                 display_id="1",
                 owner="Finder",
                 is_frontmost=True,
-                tree_path="Finder > paul > AXButton['Refresh']",
+                tree_path="Finder > alex > AXButton['Refresh']",
             )
         ],
-        foreground_inspector=lambda: {"frontmost_owner": "Finder", "window_title": "paul", "pid": 500, "modal_surface": ""},
+        foreground_inspector=lambda: {"frontmost_owner": "Finder", "window_title": "alex", "pid": 500, "modal_surface": ""},
         pointer_pos_fn=lambda: (900, 600),
         diagnostic_root_dir=tmp_path,
     )

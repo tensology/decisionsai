@@ -339,7 +339,7 @@ def test_native_chat_ledger_reaches_session_review(env, monkeypatch):
         ("db:orchestrator_events:5", "user"),
     ]
     assert events[0]["ts"] == "2026-10-22T00:00:00+02:00"
-    assert review_detect.detect_owner_repeating(events)["evidence"] == [
+    assert review_detect.detect_alex_repeating_himself(events)["evidence"] == [
         "db:orchestrator_events:1", "db:orchestrator_events:5",
     ]
 
@@ -353,7 +353,7 @@ def test_repetition_does_not_pair_distinct_transcripts(env):
         {"ts": "2026-10-22T09:01:00+02:00", "ref": "fixture:2", "role": "user",
          "text": "Please update the synthetic charter schedule", "harness": "codex", "session": "two"},
     ])
-    assert review_detect.detect_owner_repeating(events) is None
+    assert review_detect.detect_alex_repeating_himself(events) is None
 
 
 def test_decisions_log_preserves_application_severity(env):
@@ -451,7 +451,7 @@ def test_detector_categories_complete_and_each_fires(env):
 
     assert set(review_detect.CATEGORIES) == {
         "wrong_or_fallback_dispatch", "work_outside_ticket_thread_timer", "skipped_approval_gate",
-        "unclear_or_needless_asks", "owner_repeating", "stt_phrase_misses", "tool_cap_hits",
+        "unclear_or_needless_asks", "alex_repeating_himself", "stt_phrase_misses", "tool_cap_hits",
         "stalls", "model_downgrades", "duplicate_deliveries", "errors"}
     base = _write_fixtures(env)
     rows = _rows()

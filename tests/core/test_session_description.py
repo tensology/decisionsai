@@ -164,7 +164,7 @@ def test_clean_description_strips_status_markers_and_markdown():
     ) == "The mail fix remains unresolved."
     assert month.clean_description('## Root cause of "not top-right"\nA global rule gives every button a minimum') == 'Root cause of "not top-right"'
     # A greeting/no-op session is not a work description.
-    assert month.clean_description("100% Done. Hello the owner. What would you like to work on?") == ""
+    assert month.clean_description("100% Done. Hello Alex. What would you like to work on?") == ""
 
 
 def test_reused_session_matches_each_intervals_full_instruction(tmp_path):

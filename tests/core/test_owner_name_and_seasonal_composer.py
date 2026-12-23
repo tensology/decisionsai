@@ -23,10 +23,10 @@ def test_owner_name_defaults_to_system_and_respects_settings_override(monkeypatc
     assert owner_identity.owner_label() == "Juan"
 
     # Settings override -> takes precedence over OS system name.
-    settings["owner_display_name"] = "the owner"
+    settings["owner_display_name"] = "Alex"
     save_settings_to_db(settings)
-    assert owner_identity.owner_name() == "the owner"
-    assert owner_identity.owner_label() == "the owner"
+    assert owner_identity.owner_name() == "Alex"
+    assert owner_identity.owner_label() == "Alex"
 
     # Explicit env override still wins when set.
     monkeypatch.setenv("DECISIONS_OWNER_NAME", "Commander")
@@ -47,17 +47,17 @@ def test_general_settings_route_roundtrips_owner_name_and_seasonal_theme(monkeyp
     client = TestClient(app)
 
     # Save override + Easter preview
-    payload = GeneralSettings(owner_display_name="the owner", seasonal_composer_theme="easter").model_dump()
+    payload = GeneralSettings(owner_display_name="Alex", seasonal_composer_theme="easter").model_dump()
     resp = client.post("/api/general", json=payload)
     assert resp.status_code == 200
 
     loaded = client.get("/api/general")
     assert loaded.status_code == 200
     data = loaded.json()
-    assert data["owner_display_name"] == "the owner"
+    assert data["owner_display_name"] == "Alex"
     assert data["resolved_system_name"] == "SystemAlex"
     assert data["seasonal_composer_theme"] == "easter"
-    assert owner_identity.owner_name() == "the owner"
+    assert owner_identity.owner_name() == "Alex"
 
     # Clear override -> reverts to OS system name
     payload["owner_display_name"] = ""

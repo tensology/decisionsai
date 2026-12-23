@@ -45,10 +45,10 @@ def test_native_oracle_shell_uds_rpc_fast_boot_and_state_transitions():
         assert boot["fps"] == 120
         assert boot_wall_ms < 500.0
 
-        r_listen = shell.set_state("listening", level=0.72, caption="Listening to the owner...")
+        r_listen = shell.set_state("listening", level=0.72, caption="Listening to Alex...")
         assert r_listen["ok"] is True
         assert r_listen["state"] == "listening"
-        assert r_listen["caption"] == "Listening to the owner..."
+        assert r_listen["caption"] == "Listening to Alex..."
 
         r_speak = shell.set_state("speaking", level=0.45, caption="All tests passed!")
         assert r_speak["ok"] is True

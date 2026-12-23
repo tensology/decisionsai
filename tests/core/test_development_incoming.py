@@ -69,7 +69,7 @@ def test_development_incoming_returns_whatsapp_and_readable_gmail_threads(monkey
             "subject": "Menu launch review",
             "from": "Client <client@example.com>",
             "reply_to": "Support <support@example.com>",
-            "to": "the owner <alex@example.com>",
+            "to": "Alex <alex@example.com>",
             "date": "Tue, 25 Aug 2026 11:00:00 +0000",
             "snippet": "Please review the launch copy",
             "body": "<p>Please review the <strong>launch copy</strong>.</p>",
@@ -85,7 +85,7 @@ def test_development_incoming_returns_whatsapp_and_readable_gmail_threads(monkey
             "thread_id": "mailshot-thread-1",
             "subject": "Tensology deployment",
             "from": "Ops <ops@tensology.com>",
-            "to": "the owner <paul@tensology.com>",
+            "to": "Alex <alex@tensology.com>",
             "date": "2026-08-25T08:30:00Z",
             "snippet": "The deployment report is ready",
             "body": "The deployment report is ready.",
@@ -111,7 +111,7 @@ def test_development_incoming_returns_whatsapp_and_readable_gmail_threads(monkey
         session.flush()
         session.add(WhatsAppPhoneLink(board_id=board.id, phone_jid="menu@g.us", contact_name="Menu client", auto_snapshot=False))
         session.add(WhatsAppMessage(message_id="wa-1", jid="menu@g.us", sender_push_name="Client", text="Add vegetarian filters", whatsapp_timestamp=100, from_me=False, processed=False, raw_data='{"id": 901}'))
-        session.add(WhatsAppMessage(message_id="wa-out", jid="menu@g.us", sender_push_name="the owner", text="I will handle it", whatsapp_timestamp=99, from_me=True, processed=True, media_type="audio", media_mime_type="audio/ogg"))
+        session.add(WhatsAppMessage(message_id="wa-out", jid="menu@g.us", sender_push_name="Alex", text="I will handle it", whatsapp_timestamp=99, from_me=True, processed=True, media_type="audio", media_mime_type="audio/ogg"))
         session.add(WhatsAppMessage(message_id="wa-2", jid="new-group@g.us", chat_type="group", sender_push_name="Member", text="Review the launch copy", raw_data='{"group_name":"Launch group"}', whatsapp_timestamp=200, from_me=False, processed=False))
 
     result = development_incoming.list_development_incoming(limit=1)
@@ -165,20 +165,20 @@ def test_mail_list_snippet_strips_html_for_gmail_and_mailshot():
 
     dirty = (
         "<html><head><style>.x{color:red}</style><title>Ignore</title></head>"
-        "<body><script>alert(1)</script><p>Hi&nbsp;<b>the owner</b> &amp; team</p></body></html>"
+        "<body><script>alert(1)</script><p>Hi&nbsp;<b>Alex</b> &amp; team</p></body></html>"
     )
     assert "<" not in _email_text(dirty)
     assert "alert" not in _email_text(dirty)
     assert "color:red" not in _email_text(dirty)
-    assert _email_text(dirty) == "Hi there & team"
-    assert _email_list_snippet(dirty) == "Hi there & team"
+    assert _email_text(dirty) == "Hi Alex & team"
+    assert _email_list_snippet(dirty) == "Hi Alex & team"
 
     gmail_text, gmail_html, gmail_snippet = _mail_plain_and_html({
         "body": dirty,
         "snippet": "<div>Gmail&nbsp;preview</div>",
     })
     assert gmail_html.startswith("<html>")
-    assert gmail_text == "Hi there & team"
+    assert gmail_text == "Hi Alex & team"
     assert gmail_snippet == "Gmail preview"
     assert "<" not in gmail_snippet
 
@@ -187,8 +187,8 @@ def test_mail_list_snippet_strips_html_for_gmail_and_mailshot():
         "body_html": dirty,
         "snippet": dirty,
     })
-    assert mailshot_text == "Hi there & team"
-    assert mailshot_snippet == "Hi there & team"
+    assert mailshot_text == "Hi Alex & team"
+    assert mailshot_snippet == "Hi Alex & team"
     assert "<style" not in mailshot_snippet
 
 

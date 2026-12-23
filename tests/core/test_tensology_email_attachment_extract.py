@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import io
+import os
 import sys
 from pathlib import Path
 
@@ -11,8 +12,10 @@ import pytest
 from PIL import Image, ImageDraw
 
 TENSOLOGY_MAIN = Path(
-    "DONE/www.tensology.com/backend/webapp/apps/main"
-)
+    os.environ.get("TENSOLOGY_PORTAL_ROOT", "")
+) / "backend/webapp/apps/main"
+if not (TENSOLOGY_MAIN / "incoming_attachment_text.py").is_file():
+    pytest.skip("Set TENSOLOGY_PORTAL_ROOT to a Tensology portal checkout to run these tests.", allow_module_level=True)
 
 
 def _load_extract_module():

@@ -194,7 +194,7 @@ def test_maybe_auto_draft_direct_reply_drafts_once_and_never_sends(monkeypatch):
         "message_ids": ["wamid_101"],
         "title": "Fix checkout rounding bug",
         "summary": "Checkout total was off by 1 cent.",
-        "latest_message": "Hey the owner, checkout is off by 1 cent.",
+        "latest_message": "Hey Alex, checkout is off by 1 cent.",
     }
     with get_session() as db:
         proj = Project(name="AutoDraft Test Project", folder_location="/tmp")
@@ -414,7 +414,7 @@ def test_full_proposal_e2e_remote_approval_to_auto_drafted_reply(monkeypatch):
             "project_id": proj_id,
             "title": "Fix invoice export",
             "summary": "PDF export fails on empty rows.",
-            "latest_message": "Hey the owner, invoice PDF export is failing.",
+            "latest_message": "Hey Alex, invoice PDF export is failing.",
         }
         root = Chat(
             title="Fix invoice export",

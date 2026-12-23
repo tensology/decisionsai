@@ -157,7 +157,7 @@ def test_reply_context_accepts_natural_draft_confirmations_and_ignores_stale_tel
     from types import SimpleNamespace
     from distr.core.agent.services.llm.reply_context import remember_reply_read, reply_tool_block_reason
 
-    # Turn 3903 -> 3904: Read Roland's Gmail message, assistant offered to draft a reply; the owner replied "Yeah, do it."
+    # Turn 3903 -> 3904: Read Roland's Gmail message, assistant offered to draft a reply; Alex replied "Yeah, do it."
     read_prompt = "Check my Gmail for Roland's voucher email."
     owner = SimpleNamespace(
         chat_manager=None,

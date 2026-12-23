@@ -1,4 +1,4 @@
-"""Regression tests reproducing the live 'Compose + write hello my name is paul' shutdown bugs (2026-12-21):
+"""Regression tests reproducing the live 'Compose + write hello my name is alex' shutdown bugs (2026-12-21):
 
 1. Unknown function_result call_id crash:
    In turn-scoped open_on_speech mode, a tool call lasting >0.4s triggered slow_tool_wait closing Socket #1;
@@ -218,7 +218,7 @@ def test_turn_scoped_speech_onset_primes_video_frame_before_audio_and_never_leak
 
 
 def test_bridge_keeps_single_gemini_socket_across_multistep_click_compose_then_type_text():
-    """LiveDesktopRuntimeBridge executes 'click Compose' -> fresh frame -> 'type hello my name is paul' on ONE socket without dropping context."""
+    """LiveDesktopRuntimeBridge executes 'click Compose' -> fresh frame -> 'type hello my name is alex' on ONE socket without dropping context."""
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     executed_tools: list[tuple[str, dict[str, Any]]] = []
@@ -248,7 +248,7 @@ def test_bridge_keeps_single_gemini_socket_across_multistep_click_compose_then_t
                 self.q.put_nowait(
                     LiveDuplexEvent(
                         "transcript_user",
-                        {"text": "Go into the compose and write hello my name is paul", "final": True},
+                        {"text": "Go into the compose and write hello my name is alex", "final": True},
                     )
                 )
                 self.q.put_nowait(
@@ -266,7 +266,7 @@ def test_bridge_keeps_single_gemini_socket_across_multistep_click_compose_then_t
                 self.q.put_nowait(
                     LiveDuplexEvent(
                         "tool_call",
-                        {"call_id": "step-2-type", "name": "type_text", "arguments": {"text": "hello my name is paul"}},
+                        {"call_id": "step-2-type", "name": "type_text", "arguments": {"text": "hello my name is alex"}},
                     )
                 )
             elif call_id == "step-2-type":
@@ -360,7 +360,7 @@ def test_bridge_keeps_single_gemini_socket_across_multistep_click_compose_then_t
             time.sleep(0.03)
         assert errors_seen == [], f"Unexpected Live errors: {errors_seen}"
         assert [t[0] for t in executed_tools] == ["click", "type_text"]
-        assert executed_tools[1][1]["text"] == "hello my name is paul"
+        assert executed_tools[1][1]["text"] == "hello my name is alex"
         assert len(created_sockets) == 1, f"Expected 1 continuous turn socket across both steps, got {len(created_sockets)}"
     finally:
         bridge.stop("test_done")
@@ -438,10 +438,10 @@ def test_window_control_type_text_falls_back_to_pid_unicode_for_gmail_contentedi
     monkeypatch.setattr(wc, "safe", lambda: True)
     monkeypatch.setattr(WindowControl, "_matches", classmethod(lambda _cls, w, wid: w is win_obj and wid == 99))
 
-    out = wc.keyboard("type_text", {"text": "hello my name is paul"})
+    out = wc.keyboard("type_text", {"text": "hello my name is alex"})
     assert out == {"ok": True, "via": "pid-unicode"}
     keydown_chunks = "".join(chunk for pid, chunk, down in posted_unicode if pid == 4242 and down)
-    assert keydown_chunks == "hello my name is paul"
+    assert keydown_chunks == "hello my name is alex"
 
     # Password / secure fields must still fail closed (return None, zero events posted)
     posted_unicode.clear()

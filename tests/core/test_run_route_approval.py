@@ -282,7 +282,7 @@ def test_free_model_selection_preserves_visible_codex_escalation(tmp_path, monke
         MagicMock(return_value={"success": True}),
     )
 
-    result = apply_run_provider_model_selection(run_id, 0, approved_by="web UI user paul")
+    result = apply_run_provider_model_selection(run_id, 0, approved_by="web UI user alex")
 
     assert result["success"] is True
     assert result["execution_route"]["paid_fallback_route"]["backend"] == "codex"

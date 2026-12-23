@@ -234,7 +234,7 @@ def test_group_tool_extraction_nested_json_preamble_cap_and_new_tools(env, monke
 
     # read_conversation reads group thread with speaker attribution
     group = ag.create_group([ids["Sarah Dev"], ids["Ada"]], title="Spec Chat")
-    ag._append_row(group["id"], user_text="the owner asked")
+    ag._append_row(group["id"], user_text="Alex asked")
     ag._append_row(group["id"], agent=sarah_dev, text="Dev answered")
     conv_out = json.loads(ag._execute_group_tool(ada, "read_conversation", {"chat_id": group["id"]}, is_orchestrator=False))
     assert conv_out["ok"] is True and conv_out["is_group"] is True

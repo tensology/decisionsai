@@ -114,7 +114,7 @@ def test_spawn_workflow_for_ticket_creates_steps_and_links(db_factory, monkeypat
 
     assert result["success"] is True
     assert result["reused"] is False
-    # Spec 01 P0a (line 18): a source-less ticket waits until the owner's go/UI start.
+    # Spec 01 P0a (line 18): a source-less ticket waits until Alex's go/UI start.
     assert result["run_id"] is None
     assert result["status"] == "queued" and result["waiting_for"] == "owner_go"
     assert not dispatched

@@ -36,12 +36,12 @@ def test_real_approver_rejects_placeholders(value, expected):
 def test_interaction_approver_uses_resolver_identity():
     from distr.core.workflow.interactions import interaction_approver
     assert interaction_approver('telegram_callback', '42') == 'telegram user 42 via telegram_callback'
-    assert interaction_approver('web', 'paul') == 'paul via web'
+    assert interaction_approver('web', 'alex') == 'alex via web'
     assert interaction_approver('telegram_text', '') == ''
 
 
 def test_web_approver_names_local_user():
-    assert rp.web_approver('the owner', '127.0.0.1') == 'the owner via web UI'
+    assert rp.web_approver('Alex', '127.0.0.1') == 'Alex via web UI'
     assert rp.web_approver('', '127.0.0.1').startswith('web UI user ')
 
 

@@ -126,7 +126,7 @@ class _LiveStorageGuard:
 
 
 # Install during conftest import, before collection can import application code.
-# Protect the owner's home even when the launcher already redirected HOME.
+# Protect Alex's home even when the launcher already redirected HOME.
 _live_storage_guard = _LiveStorageGuard(
     Path(__file__).resolve().parents[1] / "db" / "settings.db",
     "~/.decisions",
@@ -192,13 +192,13 @@ except Exception:
     pass
 # Tests must never reach the running Decisions app on 127.0.0.1:8765. Without this,
 # approval requests (chat_approvals / dev_approvals) posted real Approve/Deny cards
-# into the owner's live Chat thread and then waited 15 minutes for a click.
+# into Alex's live Chat thread and then waited 15 minutes for a click.
 if os.environ.get("DECISIONS_TESTS_ALLOW_LIVE_APP") != "1":
     os.environ["DECISIONS_API_BASE"] = "http://127.0.0.1:9"  # discard port: refused at once
     os.environ.setdefault("DECISIONSAI_INTERNAL_TOKEN_FILE", os.path.join(
         _test_directory.name, "token", "internal_api_token"))
     os.environ.pop("DECISIONSAI_INTERNAL_API_TOKEN", None)
-    # Nor the owner's real MemPalace: workflow tests dual-wrote into it and hung on the hub.
+    # Nor Alex's real MemPalace: workflow tests dual-wrote into it and hung on the hub.
     # MemPalace tests opt back in with monkeypatch.setenv(..., "1").
     os.environ.setdefault("DECISIONS_MEMPALACE_MEMORY_BACKEND", "0")
 

@@ -499,7 +499,7 @@ def test_jira_ticket_thread_draft_downloads_files_and_writes_comments(tmp_path, 
                 "comment": {},
             }})
         if url.endswith("/rest/api/3/issue/DEV-99/comment"):
-            return FakeResponse({"comments": [{"author": {"displayName": "the owner"}, "created": "2026-08-27T10:00:00Z", "body": "Keep it compact."}], "total": 1})
+            return FakeResponse({"comments": [{"author": {"displayName": "Alex"}, "created": "2026-08-27T10:00:00Z", "body": "Keep it compact."}], "total": 1})
         if url == "https://jira.example/attachment/7":
             return FakeResponse(content=b"png", headers={"content-type": "image/png", "content-length": "3"})
         raise AssertionError(url)

@@ -53,7 +53,7 @@ def test_shared_contact_is_routed_by_context_and_outgoing_reply_is_context(monke
     monkeypatch.setattr(proposals, '_candidate_projects', lambda: [{'id': 8, 'name': 'Northwind'}, {'id': 10, 'name': 'FieldOps'}, {'id': 4, 'name': 'MobileApp'}, {'id': 2, 'name': 'Storefront'}])
     base = {'source': 'whatsapp', 'source_thread_id': 'greg', 'project_ids': [8, 10, 4]}
     items = [{**base, 'source_message_id': 'm1', 'text': 'Please fix the tracking report', 'sender': 'Greg', 'created_at': '2026-11-10T08:00:00'},
-             {**base, 'source_message_id': 'm2', 'text': 'This is for FieldOps', 'sender': 'the owner', 'direction': 'outbound', 'from_me': True, 'created_at': '2026-11-10T08:01:00'}]
+             {**base, 'source_message_id': 'm2', 'text': 'This is for FieldOps', 'sender': 'Alex', 'direction': 'outbound', 'from_me': True, 'created_at': '2026-11-10T08:01:00'}]
     def complete(provider, model, messages, settings):
         payload = json.loads(messages[1]['content'])
         assert {row['id'] for row in payload['candidate_projects']} == {8, 10, 4}

@@ -1,6 +1,6 @@
-"""the owner's Telegram instructions, end to end through the deterministic routing layers.
+"""Alex's Telegram instructions, end to end through the deterministic routing layers.
 
-the owner, 26 Nov 2026: "I will be talking to Telegram a lot about the tickets and what
+Alex, 26 Nov 2026: "I will be talking to Telegram a lot about the tickets and what
 needs to be done ... I don't know if my instructions are going to go to the right
 project. I don't know if it's going to be able to read WhatsApp and respond."
 
@@ -105,7 +105,7 @@ def world(monkeypatch):
 
 def _telegram(text: str, *, voice: bool = False) -> WorkIntake:
     return WorkIntake(source="telegram", user_text="" if voice else text, transcript=text if voice else "",
-                      source_user_id="paul", source_thread_id="paul",
+                      source_user_id="alex", source_thread_id="alex",
                       metadata={"source_turn_id": "fixture-telegram-turn"})
 
 
@@ -165,7 +165,7 @@ def test_any_new_proposals_lists_incoming_with_evidence(text, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 2. Work goes to the right project, or the owner is asked
+# 2. Work goes to the right project, or Alex is asked
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("text", "project", "voice"), [
@@ -252,10 +252,10 @@ def test_new_instruction_is_not_fed_to_another_projects_checkpoint(world, monkey
     monkeypatch.setattr(interactions, "resolve_interaction", resolve)
     monkeypatch.setattr(interactions, "_run_project_id", lambda run_id: world["ids"]["Northwind"], raising=False)
     assert interactions.handle_telegram_workflow_reply(
-        "fix the CAPTCHA on Storefront registration", chat_id="paul") is None
+        "fix the CAPTCHA on Storefront registration", chat_id="alex") is None
     resolve.assert_not_called()
     # Guidance that is about the paused run itself still reaches it.
-    interactions.handle_telegram_workflow_reply("use the Northwind staging API instead", chat_id="paul")
+    interactions.handle_telegram_workflow_reply("use the Northwind staging API instead", chat_id="alex")
     resolve.assert_called_once()
 
 
@@ -275,7 +275,7 @@ def test_not_done_feedback_only_steers_the_flow_it_is_about(world, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 4. Nothing goes to a client without the owner's approval
+# 4. Nothing goes to a client without Alex's approval
 # ---------------------------------------------------------------------------
 
 def test_agent_whatsapp_send_leaves_a_draft_instead_of_sending(monkeypatch):

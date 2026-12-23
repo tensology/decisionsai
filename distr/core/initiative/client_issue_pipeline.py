@@ -32,6 +32,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
 
+from distr.core.agent.owner_identity import owner_label
+
 logger = logging.getLogger(__name__)
 
 SSH_TARGET_KEY = "client_issue_ssh_target"
@@ -447,7 +449,7 @@ def draft_reply(flow: dict[str, Any], plan: dict[str, Any], execution: dict[str,
         what = "; ".join(f"'{l['name']}' is now {_r(l['unit_to'])} an hour (it was {_r(l['unit_from'])})" for l in ls)
         parts.append(f"on {num} {what}, so the total is now {_r(inv['after']['total'])} instead of {_r(inv['before']['total'])}")
     body = (f"Hi {first},\n\nSorry about that. I've corrected it: " + "; and ".join(parts) + ". "
-            f"The corrected invoice{'s are' if len(invs) > 1 else ' is'} attached.\n\nthe owner")
+            f"The corrected invoice{'s are' if len(invs) > 1 else ' is'} attached.\n\n{owner_label()}")
     return {"text": body, "attachments": [Path(i["pdf"]["path"]).name for i in invs.values() if "path" in (i.get("pdf") or {})],
             "based_on": {"lines": [l["id"] for l in lines], "invoices": list(invs)}}
 

@@ -27,7 +27,7 @@ def test_describe_pixazo_tts_failure_includes_http_500_reason():
 def test_build_pixazo_fallback_text_says_it_will_retry_and_continues_response():
     spoken = build_pixazo_fallback_text(
         RuntimeError("Pixazo request failed (500): Internal Server Error"),
-        "Hey the owner, nice to meet you.",
+        "Hey Alex, nice to meet you.",
     )
 
     assert spoken == (
@@ -35,7 +35,7 @@ def test_build_pixazo_fallback_text_says_it_will_retry_and_continues_response():
         "Pixazo did not provide a more specific reason. "
         "I'll try Pixazo again on the next response. "
         "Continuing with the fallback voice now. "
-        "Hey the owner, nice to meet you."
+        "Hey Alex, nice to meet you."
     )
 
 

@@ -33,7 +33,7 @@ def test_developer_context_includes_board_notes(monkeypatch, tmp_path):
 def test_initiative_bundle_includes_board_notes(monkeypatch, tmp_path):
     notes_file = tmp_path / "kanban_board_notes.json"
     monkeypatch.setattr(board_notes_module, "BOARD_NOTES_FILE", notes_file)
-    save_board_notes([{"id": "2", "title": "Calls", "content": "Follow up with the owner"}])
+    save_board_notes([{"id": "2", "title": "Calls", "content": "Follow up with Alex"}])
     bundle = ContextAssembler().build({})
     assert bundle.board_notes
     assert bundle.board_notes[0]["title"] == "Calls"

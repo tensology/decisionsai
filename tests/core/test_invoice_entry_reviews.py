@@ -185,7 +185,7 @@ def test_routine_billing_decision_is_exact_interval_and_preserves_evidenced_work
     original = {**block(), 'project_id': 21, 'description_status': 'ready', 'invoice_status': 'ready'}
     later = {**block(datetime(2026, 10, 24, 12)), 'project_id': 21, 'description_status': 'ready', 'invoice_status': 'ready'}
     path = tmp_path / 'policy.json'
-    decision = {'mode': 'non_billable', 'decided_at': '2026-11-09', 'evidence': [{'id': 'execution:1', 'quote': 'Automation continuity'}], 'basis': 'the owner confirmed routine automation is non-billable.'}
+    decision = {'mode': 'non_billable', 'decided_at': '2026-11-09', 'evidence': [{'id': 'execution:1', 'quote': 'Automation continuity'}], 'basis': 'Alex confirmed routine automation is non-billable.'}
     path.write_text(json.dumps({'schema': 1, 'activity_billing': {entry_key(original): decision}}))
     before = [(b['start'], b['end'], b['title'], b['project_id']) for b in (original, later)]
     rows = apply_billing_policy([original, later], path=path)

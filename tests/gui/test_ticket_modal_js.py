@@ -18,7 +18,7 @@ def test_json_note_round_trips_to_identical_json():
 import assert from 'node:assert/strict';
 const h = await import(SOURCE);
 const samples = [
-  '{"goal":"Ship","steps":[{"id":1,"done":false,"notes":null},{"id":2,"tags":["a","b"]}],"meta":{"owner":"the owner","nested":{"deep":"ü 日本 🚀"}},"empty":{},"none":[]}',
+  '{"goal":"Ship","steps":[{"id":1,"done":false,"notes":null},{"id":2,"tags":["a","b"]}],"meta":{"owner":"Alex","nested":{"deep":"ü 日本 🚀"}},"empty":{},"none":[]}',
   '{\n  "b": 2,\n  "a": {\n    "z": true,\n    "y": 1.5\n  }\n}',
   '[1, "two", {"three": 3}]',
 ];

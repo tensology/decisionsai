@@ -3038,7 +3038,7 @@ def test_live_caption_pill_worker_thread_chunks_spacing_autohide_reset_and_stop(
     bridge2.start(sel)
     try:
         from_worker_b = lambda evs: [bridge2._dispatch_event(e) for e in evs]
-        t = threading.Thread(target=from_worker_b, args=([LiveDuplexEvent("transcript_model", {"text": "Hello the owner", "final": False})],))
+        t = threading.Thread(target=from_worker_b, args=([LiveDuplexEvent("transcript_model", {"text": "Hello Alex", "final": False})],))
         t.start(); t.join(timeout=3.0)
         assert _wait(app, lambda: _caption_visible(bridge2))
         t = threading.Thread(target=lambda: bridge2.stop("double_escape"))
@@ -3112,7 +3112,7 @@ def test_live_menu_toggle_speak_replies_follows_live_tts_enabled(monkeypatch):
 _S5_WINDOWS = [
     {"pid": 24176, "process_name": "Brave Browser", "title": "Mailshot", "is_foreground": True},
     {"pid": 97922, "process_name": "Finder", "title": "media", "is_foreground": False},
-    {"pid": 829, "process_name": "Warp", "title": "paul", "is_foreground": False},
+    {"pid": 829, "process_name": "Warp", "title": "alex", "is_foreground": False},
 ]
 _S5_APPS = [
     {"pid": 24176, "process_name": "Brave Browser", "bundle_id": "com.brave.Browser"},

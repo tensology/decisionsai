@@ -177,7 +177,7 @@ def test_replacement_message_is_used_verbatim():
     assert compose_rework_text(JORDAN, f'say: {replacement}', client="Jordan") == replacement
     assert compose_rework_text(JORDAN, f'"{replacement}"', client="Jordan") == replacement
     assert compose_rework_text(JORDAN, f"Rather update the message to say {replacement}") == replacement
-    # Replacement text still gets the owner's voice rules, never a greeting or "we".
+    # Replacement text still gets Alex's voice rules, never a greeting or "we".
     assert compose_rework_text(JORDAN, "Jordan, we've asked Yoco and we'll chase it on Monday.") == (
         "Jordan, I've asked Yoco and I'll chase it on Monday."
     )

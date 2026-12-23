@@ -221,7 +221,7 @@ def test_automatic_intake_reports_a_capacity_hold(monkeypatch):
 
 
 def test_wa_classify_stages_tg_yes_no_add_then_ready_creates_ticket(monkeypatch, tmp_path):
-    """Furthest local dry-run without live the owner Telegram presses."""
+    """Furthest local dry-run without live Alex Telegram presses."""
     engine = _iso(monkeypatch, tmp_path)
     monkeypatch.setenv("DECISIONSAI_WHATSAPP_INTAKE_APPROVAL", "1")
     monkeypatch.setenv("DECISIONSAI_WHATSAPP_DRY_RUN", "1")
