@@ -1945,6 +1945,10 @@ class BaseJumpRunRecorder:
             outcome_dict["goal_verified"] = bool(verifier_record.get("goal_verified"))
             outcome_dict["detail"] = str(verifier_record.get("detail") or "")
             outcome_dict["verifier"] = verifier_record
+        if isinstance(res_map.get("lock"), Mapping):
+            outcome_dict["lock"] = dict(res_map["lock"])
+        if isinstance(res_map.get("servo"), Mapping):
+            outcome_dict["servo"] = dict(res_map["servo"])
 
         action_log: dict[str, Any] = {
             "timestamp": _utc_iso(handle.started_wall_t),

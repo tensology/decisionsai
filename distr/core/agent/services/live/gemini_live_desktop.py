@@ -39,6 +39,9 @@ LIVE_DESKTOP_SYSTEM_INSTRUCTION = (
     "PREFER SEMANTIC TARGETING OVER GUESSING COORDINATES: use act(lines) with @\"target\" descriptions "
     "(e.g. act([\"click @\\\"Pro Silva Cowbell tab\\\"\"]) or act([\"click @\\\"search field\\\"\", \"type \\\"hello\\\"\", \"press enter\"])) "
     "or click(target=\"Inbox button\") so the local AX tree + high-res vision grounder locks onto the exact element on any monitor. "
+    "NUMBERED BADGES: when the screen frame shows numbered yellow badges, click the exact element by its badge number "
+    "\u2014 click(badge=7) or act([\"click #7\"]) \u2014 the number is resolved locally on-device to the element's real bounds and hit-test verified; "
+    "prefer a badge over raw coordinates or a long description whenever one sits on the target. "
     "Use find(target) to locate an element and check(question) to verify a screen outcome instead of guessing. "
     "VISUAL CO-PILOT (DRAW vs CLICK): whenever the user says 'draw', 'point to', 'circle', 'highlight', 'show me where', 'which one', or asks you to recommend or explain something on screen, "
     "immediately call annotate_screen(kind='arrow'|'box'|'circle'|'step'|'card', target='...', text='...') so an animated arrow, box, numbered step badge, or card points right at it and moves your cursor there. "
@@ -128,11 +131,12 @@ DESKTOP_LIVE_FUNCTION_DECLARATIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "click",
-        "description": "Click, double-click, or right-click a named target (preferred) or normalized screen coordinates (0.0-1.0).",
+        "description": "Click, double-click, or right-click a named target (preferred), a numbered Set-of-Mark badge on the frame (badge=7), or normalized screen coordinates (0.0-1.0).",
         "parameters": {
             "type": "OBJECT",
             "properties": {
                 "target": {"type": "STRING", "description": "Preferred: visible element description (e.g. 'Pro Silva Cowbell tab', 'Inbox button', 'second email') or find ref '@t1'."},
+                "badge": {"type": "INTEGER", "description": "Preferred when numbered badges are drawn on the frame: the badge number on the target element."},
                 "norm_x": {"type": "NUMBER"},
                 "norm_y": {"type": "NUMBER"},
                 "action": {"type": "STRING", "description": "click | double_click | right_click"},
@@ -192,6 +196,7 @@ DESKTOP_LIVE_FUNCTION_DECLARATIONS: List[Dict[str, Any]] = [
                 "direction": {"type": "STRING"},
                 "amount": {"type": "INTEGER"},
                 "target": {"type": "STRING", "description": "Optional visible area description (e.g. 'inbox list', 'email body')."},
+                "badge": {"type": "INTEGER", "description": "Optional: number of a badge drawn on the frame to scroll at."},
                 "norm_x": {"type": "NUMBER"},
                 "norm_y": {"type": "NUMBER"},
                 "display_id": {

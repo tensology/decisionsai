@@ -14,6 +14,7 @@ from collections import deque
 from collections.abc import AsyncIterable, Awaitable, Callable, Mapping, Sequence
 import inspect
 import json
+import logging
 import math
 import re
 import sys
@@ -28,6 +29,8 @@ from distr.core.safety.commands import Command
 from distr.core.safety.computer_gate import GateVerdict, SafetyGate
 from distr.gui.copilot_overlay import CopilotAnnotationState
 from .gemini_live_duplex import LiveDuplexEvent, ZERO_PCM_100MS
+
+logger = logging.getLogger(__name__)
 
 _VISUAL_ONLY_TOOLS = frozenset({"annotate_screen", "clear_annotations", "find", "check"})
 _MUTATING_DESKTOP_TOOLS = frozenset(
@@ -406,6 +409,7 @@ async def run_live_desktop(
     display_bounds: Mapping[str, int] | None = None,
     interrupt_event: asyncio.Event | None = None,
     stop_signal: asyncio.Event | None = None,
+    badge_preparer: Callable[[Any, Mapping[str, int] | None], Any] | None = None,
 ) -> LiveSocketMetricsTracker:
     """Run a fresh create_live_s2s_session result until stop, disconnect or cancellation.
 
@@ -462,6 +466,7 @@ async def run_live_desktop(
     ptt_audio_uncommitted = False
     last_sent_frame_sig: bytes | None = None
     budget_stop_triggered = False
+    video_burst_requested = False
 
     async def _trigger_budget_stop(report: Mapping[str, Any]) -> None:
         nonlocal budget_stop_triggered
@@ -495,6 +500,25 @@ async def run_live_desktop(
             return not WindowControl.visual_changed(prev_sig, new_sig)
         except Exception:
             return False
+
+    def _request_video_burst(sess: Any = None) -> None:
+        """Force the model's next frame to deliver the current screen (speech onset / user turn).
+
+        A static screen otherwise sends zero frames after the first one (ChangeGate heartbeat
+        frames are skipped as unchanged, and the session's idle scheduler suppresses them), so
+        a spoken question arrived with no fresh video and the model replied that live video
+        was off.  A burst pushes the current screen immediately, at zero extra cloud calls.
+        """
+        nonlocal video_burst_requested
+        video_burst_requested = True
+        targets = [sess] if sess is not None else [cur_session, session]
+        for t in targets:
+            fn = getattr(t, "trigger_video_burst", None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
 
     async def _await_ready_for_session(s: Any, *, ready_ev: asyncio.Event) -> None:
         if ready_ev.is_set():
@@ -620,6 +644,8 @@ async def run_live_desktop(
                     last_model_activity_t = metrics.now()
                 elif event.kind == "transcript_user":
                     last_user_activity_t = metrics.now()
+                    if bool((event.data or {}).get("final")):
+                        _request_video_burst(s)
                     if _is_explicit_correction_utterance(str((event.data or {}).get("text") or "")):
                         await _cancel_active_action("user_correction")
                 elif event.kind == "created":
@@ -787,7 +813,17 @@ async def run_live_desktop(
                     )
         if result.get("secure_rects") is None:
             return None
-        return frames.prepare(result)
+        prepared = frames.prepare(result, force=video_burst_requested)
+        if prepared is not None and badge_preparer is not None:
+            # Set-of-Mark (Pillar B): publish a local ScreenIndex for the clean frame
+            # and return the same frame with numbered badges drawn on it.
+            try:
+                badged = badge_preparer(prepared, display_bounds)
+                if badged is not None:
+                    prepared = badged
+            except Exception:
+                logger.debug("badge_preparer skipped", exc_info=True)
+        return prepared
 
     async def _prime_initial_turn_frame(s: Any) -> None:
         """Guarantee Frame #1 is sent on a newly opened turn socket BEFORE speech audio chunks."""
@@ -1157,6 +1193,8 @@ async def run_live_desktop(
             if event.kind == "created":
                 ready.set()
             elif event.kind == "transcript_user":
+                if bool((event.data or {}).get("final")):
+                    _request_video_burst(cur_session)
                 if _is_explicit_correction_utterance(str((event.data or {}).get("text") or "")):
                     await _cancel_active_action("user_correction")
             elif event.kind == "barge_in":
@@ -1254,12 +1292,17 @@ async def run_live_desktop(
 
     async def _forward_audio_stream_continuous(stream: AsyncIterable[bytes]) -> None:
         await asyncio.wait_for(ready.wait(), timeout=15)
+        was_speech = False
         async for chunk in stream:
             if stop_event.is_set():
                 return
             if len(chunk) % 2:
                 raise ValueError("Incomplete PCM16 sample")
-            if pcm16_rms(chunk) >= speech_rms_threshold:
+            is_speech = pcm16_rms(chunk) >= speech_rms_threshold
+            if is_speech and not was_speech:
+                _request_video_burst(cur_session)
+            was_speech = is_speech
+            if is_speech:
                 metrics.note_audio_in(len(chunk))
             await cur_session.send_audio_pcm(chunk)
 
@@ -1268,6 +1311,7 @@ async def run_live_desktop(
         preroll: deque[bytes] = deque()
         preroll_bytes = 0
         was_ptt = False
+        was_voice_active = False
         async for chunk in stream:
             if stop_event.is_set():
                 return
@@ -1276,6 +1320,10 @@ async def run_live_desktop(
             rms = pcm16_rms(chunk)
             is_speech = rms >= speech_rms_threshold
             is_ptt = bool(ptt_active_fn()) if callable(ptt_active_fn) else False
+            voice_active = bool(is_speech or is_ptt)
+            if voice_active and not was_voice_active:
+                _request_video_burst()
+            was_voice_active = voice_active
 
             if ptt_gated and allow_wake:
                 if is_ptt:
@@ -1346,7 +1394,7 @@ async def run_live_desktop(
                     await s_now.send_audio_pcm(chunk)
 
     async def send_frames_continuous():
-        nonlocal last_sent_frame_sig
+        nonlocal last_sent_frame_sig, video_burst_requested
         await ready.wait()
         while not stop_event.is_set():
             try:
@@ -1366,15 +1414,18 @@ async def run_live_desktop(
                 if annotation_state is not None:
                     annotation_state.update_backdrop_frame(image, display_bounds=display_bounds)
                 new_sig = await asyncio.to_thread(_compute_frame_sig, image)
-                if _frame_is_unchanged(last_sent_frame_sig, new_sig):
+                burst_now = video_burst_requested
+                if not burst_now and _frame_is_unchanged(last_sent_frame_sig, new_sig):
                     metrics.note_video_frame_skipped()
-                elif await _send_frame_to_session(cur_session, image):
+                elif await _send_frame_to_session(cur_session, image, force=burst_now):
+                    if burst_now:
+                        video_burst_requested = False
                     last_sent_frame_sig = new_sig
                     metrics.note_video_frame_sent()
             await asyncio.sleep(interval)
 
     async def send_frames_turn_scoped():
-        nonlocal needs_initial_turn_frame, last_sent_frame_sig
+        nonlocal needs_initial_turn_frame, last_sent_frame_sig, video_burst_requested
         while not stop_event.is_set():
             if not socket_open_evt.is_set() or cur_session is None:
                 try:
@@ -1421,12 +1472,14 @@ async def run_live_desktop(
             if image is not None and cur_session is s_now:
                 if annotation_state is not None:
                     annotation_state.update_backdrop_frame(image, display_bounds=display_bounds)
-                force_now = needs_initial_turn_frame
+                force_now = bool(needs_initial_turn_frame or video_burst_requested)
                 needs_initial_turn_frame = False
                 new_sig = await asyncio.to_thread(_compute_frame_sig, image)
                 if not force_now and _frame_is_unchanged(last_sent_frame_sig, new_sig):
                     metrics.note_video_frame_skipped()
                 elif await _send_frame_to_session(s_now, image, force=force_now):
+                    if force_now and video_burst_requested:
+                        video_burst_requested = False
                     last_sent_frame_sig = new_sig
                     metrics.note_video_frame_sent()
             await asyncio.sleep(interval)

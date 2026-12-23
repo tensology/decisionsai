@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 import inspect
 import json
@@ -68,6 +68,8 @@ from distr.core.agent.services.live.input_monitor import (
     LiveKeyboardMonitor,
 )
 from distr.core.agent.services.live.live_control import WindowControl
+from distr.core.agent.services.live.screen_index import lock_resolved_target
+from distr.core.agent.services.live.targeting_calibration import visual_servo_point
 from distr.core.agent.services.live.target_resolver import (
     AXElement,
     EmptyVisionResponseError,
@@ -576,6 +578,7 @@ class BaseJumpActuator:
         stale_idle_threshold_s: float = 10.0,
         max_run_cost_usd: Optional[float] = None,
         max_run_steps: Optional[int] = None,
+        hit_test_fn: Optional[Callable[[int, int], Any]] = None,
     ) -> None:
         self._lock = threading.RLock()
         self.displays: tuple[LiveDisplayOption, ...] = (
@@ -586,6 +589,7 @@ class BaseJumpActuator:
         self._tool_executor = tool_executor
         self._background_input = background_input
         self._background_input_default = (background_input is None and tool_executor is None)
+        self._hit_test_fn = hit_test_fn
         self._ax_collector = ax_collector
         self._vision_caller = vision_caller
         self._verifier_caller = verifier_caller
@@ -2167,6 +2171,11 @@ class BaseJumpActuator:
             jpeg_bytes = encode_masked_video_frame(img_obj, secure_rects=rects or None)
             return base64.b64encode(jpeg_bytes).decode("ascii"), 1290
 
+        # Lock-On (Phase 1) pre-dispatch hit-test lock result for this step (read by _finalize_response).
+        step_lock_info: Optional[dict[str, Any]] = None
+        # Lock-On (Pillar C) visual-servo fallback result for this step (read by _finalize_response).
+        step_servo_info: Optional[dict[str, Any]] = None
+
         def _finalize_response(
             *,
             ok: bool,
@@ -2231,6 +2240,10 @@ class BaseJumpActuator:
                 rec_res["interrupted"] = dict(interrupted_info)
             if vision_error is not None:
                 rec_res["vision_error"] = dict(vision_error)
+            if step_lock_info is not None:
+                rec_res["lock"] = dict(step_lock_info)
+            if step_servo_info is not None:
+                rec_res["servo"] = dict(step_servo_info)
             if unexpected_foreground:
                 rec_res["unexpected_foreground"] = True
             finished = rec.finish_step(
@@ -2381,6 +2394,10 @@ class BaseJumpActuator:
                 payload["observed_context"] = observed_context
             if vision_error is not None:
                 payload["vision_error"] = dict(vision_error)
+            if step_lock_info is not None:
+                payload["lock"] = dict(step_lock_info)
+            if step_servo_info is not None:
+                payload["servo"] = dict(step_servo_info)
 
             eff_next_step = next_step
             if eff_next_step is None and (status.startswith("refused_") or status == "vision_unavailable"):
@@ -3089,6 +3106,64 @@ class BaseJumpActuator:
                         agent_behavior="stopped",
                         goal_gate_record=gate_pre,
                     )
+
+                # --- Lock-On (Phase 1): verify the resolved click point against the real AX
+                # element under it (sub-ms, $0) and micro-probe inside the target's own bounds
+                # if the centre misses, instead of clicking blindly and readjusting later.
+                if found is not None and tool_name in (
+                    "click",
+                    "double_click",
+                    "right_click",
+                    "drag",
+                    "scroll",
+                    "type_text",
+                    "fill",
+                    "annotate_screen",
+                ):
+                    try:
+                        l_info, (lx, ly) = lock_resolved_target(found, hit_test=self._hit_test_fn)
+                        step_lock_info = l_info
+                        if l_info.get("status") == "matched" and (lx, ly) != (int(found.x), int(found.y)):
+                            found = replace(found, x=int(lx), y=int(ly))
+                    except Exception as lock_exc:
+                        logger.debug("Lock-On hit-test skipped: %s", lock_exc)
+
+                # --- Lock-On (Pillar C): visual-servo fallback for no-AX surfaces ---
+                # When the hit-test cannot verify the point (no accessibility element under the
+                # target — canvas / games / custom-drawn UIs), re-capture a fresh frame, find the
+                # target patch near the resolved point and correct the point locally
+                # (observe -> measure error -> move). Zero cloud tokens.
+                if (
+                    found is not None
+                    and step_lock_info is not None
+                    and step_lock_info.get("status") == "unverified"
+                    and tool_name in ("click", "double_click", "right_click", "scroll", "drag")
+                    and pre_img is not None
+                    and cap_fn is not None
+                ):
+                    try:
+                        servo_raw = await _race_abort(asyncio.to_thread(cap_fn), phase="servo_capture")
+                        servo_img, _servo_rects = self._decode_pil(servo_raw)
+                        if servo_img is not None:
+                            union_b_servo = compute_union_bounds(self.displays)
+                            if union_b_servo:
+                                sres = await asyncio.to_thread(
+                                    visual_servo_point,
+                                    pre_img,
+                                    servo_img,
+                                    bounds=union_b_servo,
+                                    point=(int(found.x), int(found.y)),
+                                )
+                                step_servo_info = sres.to_dict()
+                                step_servo_info["label"] = str(found.label or "")
+                                step_servo_info["original_x"] = int(found.x)
+                                step_servo_info["original_y"] = int(found.y)
+                                if sres.reason in ("ok", "shifted") and (int(sres.x), int(sres.y)) != (int(found.x), int(found.y)):
+                                    found = replace(found, x=int(sres.x), y=int(sres.y))
+                    except _ActuatorAbortedError:
+                        raise
+                    except Exception as servo_exc:
+                        logger.debug("visual servo skipped: %s", servo_exc)
 
                 assigned_ref = (
                     _normalize_ref_id(step.get("ref_id"))

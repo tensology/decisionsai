@@ -1288,6 +1288,10 @@ def parse_act_line(line: str) -> Optional[tuple[str, dict[str, Any]]]:
             ambig_override = m_pol.group(1).lower()
             rest = (rest[: m_pol.start()] + rest[m_pol.end() :]).strip()
         extra_ambig = {"on_ambiguity": ambig_override} if ambig_override else {}
+        # Numbered Set-of-Mark badge: "click #7", "double badge 7", "right_click badge=7"
+        m_badge = re.match(r"^(?:#|badge[=\s]+)(\d{1,3})\b", rest, flags=re.IGNORECASE)
+        if m_badge:
+            return ("click", {"action": action, "badge": int(m_badge.group(1)), **extra_ambig})
         m_ref = _ACT_LINE_REF_RE.search(rest)
         if m_ref:
             target_str = m_ref.group(1) or m_ref.group(2) or f"@{m_ref.group(3)}"
@@ -1309,6 +1313,11 @@ def parse_act_line(line: str) -> Optional[tuple[str, dict[str, Any]]]:
         if m_ref:
             target_str = m_ref.group(1) or m_ref.group(2) or f"@{m_ref.group(3)}"
             rest = rest[m_ref.end():].strip()
+        badge_num: Optional[int] = None
+        m_badge = re.search(r"(?:#|badge[=\s]+)(\d{1,3})\b", rest, flags=re.IGNORECASE)
+        if m_badge:
+            badge_num = int(m_badge.group(1))
+            rest = (rest[: m_badge.start()] + rest[m_badge.end() :]).strip()
         direction = "down"
         amount = 3
         low = rest.lower()
@@ -1328,6 +1337,8 @@ def parse_act_line(line: str) -> Optional[tuple[str, dict[str, Any]]]:
         elif len(nums) == 1:
             amount = max(1, min(12, abs(nums[0])))
         out: dict[str, Any] = {"direction": direction, "amount": amount}
+        if badge_num is not None:
+            out["badge"] = badge_num
         if target_str:
             out["target"] = target_str
         return ("scroll", out)

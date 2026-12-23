@@ -85,7 +85,7 @@ class LiveFrames:
     def __init__(self):
         self.gate = ChangeGate()
 
-    def prepare(self, result: Mapping[str, Any]) -> Image.Image | None:
+    def prepare(self, result: Mapping[str, Any], *, force: bool = False) -> Image.Image | None:
         supplied = result.get("secure_rects", [])
         if not isinstance(supplied, (list, tuple)):
             return None
@@ -132,5 +132,7 @@ class LiveFrames:
                     image = mask_secure_fields(raw, rects)
 
         keep, _, _ = self.gate.check(image, monotonic())
+        if force:
+            keep = True
         cap = 1920 if (image.width / max(1, image.height)) > 2.5 else 1280
         return downscale_image(image, cap) if keep else None

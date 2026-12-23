@@ -63,6 +63,8 @@ from distr.core.agent.services.live.diagnostic_log import (
     resolve_run_budget_limits,
 )
 from distr.core.agent.services.live.live_control import LiveHistory, WindowControl
+from distr.core.agent.services.live.screen_index import BadgeRegistry
+from distr.core.agent.services.live.targeting_calibration import run_fiducial_self_test
 from distr.core.agent.services.live.target_resolver import (
     LiveTargetResolver,
     _call_configured_cheap_text_model,
@@ -933,6 +935,7 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
         chat_context_provider: Optional[Callable[[Optional[int]], str]] = None,
         chat_turn_sink: Optional[Callable[[dict[str, Any]], Any]] = None,
         sync_with_active_chat: Optional[bool] = None,
+        startup_calibration: Optional[bool] = None,
     ) -> None:
         super().__init__(parent)
         self._session_factory = session_factory or create_live_s2s_session
@@ -953,6 +956,19 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
         self._last_caption_anchor_rect: Optional[tuple[int, int, int, int]] = None
         self._last_caption_anchor_ts: float = 0.0
         self._pinned_executor: Optional[Callable[..., Any]] = None
+        self._target_resolver: Optional[Any] = None
+        self._badge_registry = BadgeRegistry()
+        # Startup fiducial self-test (Lock-On Pillar C). Off unless explicitly enabled.
+        if startup_calibration is None:
+            startup_calibration = os.environ.get("DECISIONS_BASEJUMP_STARTUP_CALIBRATION", "").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
+        self._startup_calibration = bool(startup_calibration)
+        self.last_calibration_report: Optional[dict[str, Any]] = None
+        self._calibration_ok: Optional[bool] = None
         self._speculative_frame_provider: Optional[Callable[[], Any]] = None
         self._speculative_bounds: Optional[dict[str, int]] = None
         self._speculative_last_ts: float = 0.0
@@ -1695,6 +1711,16 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
             self._recorder = recorder
             self._last_recorder = recorder
         wrapped_executor = self._build_pinned_executor(selection, capture_fn=capture_fn, recorder=recorder)
+        badge_preparer_fn = (
+            self._make_badge_preparer(opted_displays, display_bounds) if selection.desktop_control else None
+        )
+        if self._startup_calibration and selection.desktop_control and capture_fn is not None and opted_displays:
+            try:
+                calib = self.run_startup_calibration(opted_displays, capture_fn=capture_fn)
+                if calib is not None:
+                    logger.info("Basejump startup calibration: ok=%s max_error_px=%s reason=%s", calib.get("ok"), calib.get("max_error_px"), calib.get("reason"))
+            except Exception:
+                logger.debug("startup calibration skipped", exc_info=True)
         with self._lock:
             self._pinned_executor = wrapped_executor
             self._last_instant_scroll = None
@@ -1760,6 +1786,7 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
                         confirm_action=confirm_cb,
                         annotation_state=self.annotation_state,
                         display_bounds=display_bounds,
+                        badge_preparer=badge_preparer_fn,
                         interrupt_event=interrupt_ev,
                         stop_signal=stop_ev,
                     )
@@ -2249,6 +2276,159 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
             return False
         return approved is True
 
+    @staticmethod
+    def _decode_capture_image(payload: Any) -> Any:
+        """Decode a capture payload (base64 PNG/JPEG or POSIX shm frame) to a PIL image."""
+        if not isinstance(payload, Mapping):
+            return None
+        shm_meta = payload.get("shm_frame")
+        if isinstance(shm_meta, Mapping):
+            try:
+                from distr.core.agent.tools.input.sidecar_http import read_shm_frame_as_pil
+
+                raw_shm = read_shm_frame_as_pil(shm_meta)
+                if raw_shm is not None:
+                    return raw_shm.convert("RGB")
+            except Exception:
+                pass
+        b64 = payload.get("data") or payload.get("image") or payload.get("image_base64")
+        if not b64:
+            return None
+        try:
+            with Image.open(BytesIO(base64.b64decode(b64))) as im:
+                return im.convert("RGB")
+        except Exception:
+            return None
+
+    def run_startup_calibration(
+        self,
+        displays: Sequence[LiveDisplayOption],
+        *,
+        capture_fn: Optional[Callable[[], Any]],
+        pointer_probe: Optional[Callable[[int, int], Optional[tuple[int, int]]]] = None,
+        save: bool = True,
+    ) -> Optional[dict[str, Any]]:
+        """Run the startup fiducial self-test: prove the capture<->desktop-point transform.
+
+        Paints magenta fiducial points on the overlay, captures the shared display(s),
+        detects the marker centroids, fits the affine transform and records the report
+        on ``self.last_calibration_report``. Never raises; returns ``None`` when there
+        is nothing to calibrate.
+        """
+        if not displays or capture_fn is None:
+            return None
+        from types import SimpleNamespace
+
+        if len(displays) == 1:
+            target: Any = displays[0]
+        else:
+            min_x = min(int(d.x) for d in displays)
+            min_y = min(int(d.y) for d in displays)
+            max_x = max(int(d.x) + int(d.width) for d in displays)
+            max_y = max(int(d.y) + int(d.height) for d in displays)
+            target = SimpleNamespace(
+                display_id="union",
+                x=min_x,
+                y=min_y,
+                width=max(1, max_x - min_x),
+                height=max(1, max_y - min_y),
+            )
+
+        def _show(points: Sequence[tuple[int, int]]) -> None:
+            for i, (x, y) in enumerate(points):
+                try:
+                    self.annotation_state.show_annotation(
+                        "point",
+                        int(x),
+                        int(y),
+                        w=24,
+                        h=24,
+                        label="",
+                        semantic_color="#ff00ff",
+                        ttl_s=6.0,
+                        annotation_id=f"calib-{i}",
+                    )
+                except Exception:
+                    pass
+
+        def _hide() -> None:
+            try:
+                self.annotation_state.clear(clear_backdrop=False)
+            except Exception:
+                pass
+
+        def _capture() -> Any:
+            return self._decode_capture_image(capture_fn())
+
+        report = run_fiducial_self_test(
+            target,
+            show_fiducials=_show,
+            capture=_capture,
+            hide_fiducials=_hide,
+            pointer_probe=pointer_probe,
+            save=save,
+        )
+        rep = report.to_dict()
+        self.last_calibration_report = rep
+        self._calibration_ok = bool(rep.get("ok"))
+        return rep
+
+    def _make_badge_preparer(
+        self,
+        displays: Sequence[LiveDisplayOption],
+        display_bounds: Optional[Mapping[str, int]],
+    ) -> Callable[[Any, Optional[Mapping[str, int]]], Any]:
+        """Return the frame hook that indexes each streamed frame and draws numbered badges.
+
+        Runs locally on-device, zero cloud tokens: AX tree (bounded) + Apple Vision
+        ANE OCR -> ``ScreenIndex`` published to ``self._badge_registry`` -> numbered
+        Set-of-Mark badges drawn on the clean frame that the model receives. The
+        input image is never mutated.
+        """
+        from distr.core.agent.services.live.screen_index import index_from_frame, render_index_badges
+
+        def _prepare(image: Any, bounds: Optional[Mapping[str, int]] = None) -> Any:
+            if image is None:
+                return image
+            eff_bounds = dict(bounds or display_bounds or compute_union_bounds(displays) or {})
+            if not eff_bounds:
+                return image
+            resolver = getattr(self, "_target_resolver", None)
+            ax_collector = getattr(resolver, "_ax_collector", None) if resolver is not None else None
+            ax_elements: list[Any] = []
+            try:
+                if callable(ax_collector):
+                    ax_elements = list(ax_collector(displays) or ())
+                else:
+                    from distr.core.agent.services.live.target_resolver import collect_macos_ax_elements
+
+                    ax_elements = list(
+                        collect_macos_ax_elements(
+                            displays,
+                            max_windows=1,
+                            max_nodes_per_window=140,
+                            frontmost_max_nodes=500,
+                            max_elapsed_s=0.30,
+                        )
+                        or ()
+                    )
+            except Exception:
+                ax_elements = []
+            try:
+                idx = index_from_frame(
+                    image,
+                    displays=displays,
+                    image_bounds=eff_bounds,
+                    ax_elements=ax_elements,
+                )
+                self._badge_registry.publish(idx)
+                return render_index_badges(image, idx, image_bounds=eff_bounds)
+            except Exception:
+                logger.debug("badge frame preparation skipped", exc_info=True)
+                return image
+
+        return _prepare
+
     def _build_pinned_executor(
         self,
         selection: LiveSessionSelection,
@@ -2378,6 +2558,7 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
             get_other_display_frames=_fresh_other_display_frames,
             ambiguity_policy=self._ambiguity_policy,
         )
+        self._target_resolver = resolver
         failed_text = False
         last_click = None
         run_any_state_changed = False
@@ -3135,7 +3316,54 @@ class LiveDesktopRuntimeBridge(QtCore.QObject):
             _GENERIC_SCROLL_TARGETS = re.compile(
                 r"(?i)^(?:the\s+)?(?:email\s+body|body|page|screen|window|document|content|main(?:\s+area|\s+content)?|inbox(?:\s+list)?|list|view|thread|article|feed|pane)$"
             )
+            badge_raw = resolved_args.get("badge", resolved_args.get("object_index"))
             if (
+                badge_raw is not None
+                and str(badge_raw).strip() != ""
+                and tool in ("click", "double_click", "right_click", "scroll", "move", "hover")
+                and "norm_x" not in resolved_args
+                and "norm_y" not in resolved_args
+            ):
+                badge_hit = self._badge_registry.lookup(badge_raw)
+                if badge_hit is None:
+                    return {
+                        "ok": False,
+                        "reason": "badge_not_found",
+                        "error": (
+                            f"Badge #{badge_raw} is not in the current screen index (stale or unknown). "
+                            "Use the latest badge number, target=\"...\", or norm_x/norm_y."
+                        ),
+                    }
+                b_obj, b_rev = badge_hit
+                b_disp = _display_containing_point(opted_displays, b_obj.x, b_obj.y)
+                if b_disp is None:
+                    return {
+                        "ok": False,
+                        "reason": "badge_outside_shared_displays",
+                        "error": f"Badge #{badge_raw} is outside shared displays.",
+                    }
+                resolved_args["display_id"] = str(b_disp.display_id)
+                resolved_args["norm_x"] = (b_obj.x - int(b_disp.x)) / float(max(1, int(b_disp.width)))
+                resolved_args["norm_y"] = (b_obj.y - int(b_disp.y)) / float(max(1, int(b_disp.height)))
+                resolved_args["verified_target"] = b_obj.label
+                resolved_args["target_verified"] = True
+                resolved_args["badge"] = int(b_obj.index)
+                prov["targeting_source"] = "tree" if b_obj.source == "ax" else ("vision" if b_obj.source == "vision" else "fallback")
+                prov["badge_source"] = b_obj.source
+                prov["badge_revision"] = b_rev
+                prov["chosen_target_name"] = str(b_obj.label or f"badge #{b_obj.index}")
+                prov["chosen_target_role"] = str(b_obj.role or "")
+                prov["target_match_status"] = "unique"
+                prov["selector_or_tree_path"] = str(b_obj.tree_path or f"badge:{b_obj.index}@{b_rev}")
+                args = resolved_args
+                try:
+                    fw = max(24, int(b_obj.width or 120))
+                    fh = max(24, int(b_obj.height or 36))
+                    self._last_caption_anchor_rect = (int(b_obj.x) - fw // 2, int(b_obj.y) - fh // 2, fw, fh)
+                    self._last_caption_anchor_ts = time.monotonic()
+                except Exception:
+                    pass
+            elif (
                 tool == "scroll"
                 and str(resolved_args.get("target") or "").strip()
                 and _GENERIC_SCROLL_TARGETS.match(str(resolved_args.get("target") or "").strip())
