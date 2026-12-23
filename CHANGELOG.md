@@ -20,15 +20,15 @@ DecisionsAI is a free, open-source, local-first command center for your AI tools
 ## [2.10.2] - 2026-12-24
 
 ### New Feature
-- **Lock-On Targeting for Basejump Live**: clicking now locks onto the real element instead of guessing pixel coordinates. A local screen index fuses the macOS Accessibility tree with on-device Apple Neural Engine text recognition (zero cloud tokens), every resolved target is hit-test verified against the element actually under the cursor before the click is dispatched, and a local micro-probe re-aims inside the target's own bounds when the centre misses.
-- **Set-of-Mark Badges**: streamed frames carry numbered badges on clickable elements, so the co-pilot can click by badge number (`click(badge=7)`, `act(["click #7"])`) — resolved locally to the element's exact bounds and refused when stale.
-- **Startup Targeting Calibration & Visual Servo**: an optional fiducial self-test proves the capture-to-desktop-point transform and fails loudly on a pointer-space mismatch; canvas and game surfaces with no accessibility tree get a local template-matching servo that re-locates the target in a fresh frame before clicking.
+- **Basejump Live Clicks Land on Target**: Basejump Live now locks onto the exact button, tab, or row you ask for instead of guessing a spot on screen. It checks what is actually under the cursor before clicking, nudges the click onto the element when it is a few pixels off, and still finds targets in canvas and game windows that do not expose their controls. All of this runs locally, so it costs nothing extra.
+- **Numbered Badges on Screen**: The co-pilot now sees small numbered badges on clickable elements and can simply pick the number to click, so asking for "badge 7" lands on the right element the first time.
+- **Startup Screen Check**: An optional check at start-up verifies the screen is being read at the right scale and position and catches a pointer that does not match where it is drawn, so clicking keeps working after resolution changes and on multi-monitor setups.
 
 ### Fixed
-- **Basejump Live reporting "live video is off" on a static screen**: a spoken question now bursts the current screen frame to the co-pilot immediately, so it no longer says your camera is switched off when nothing on screen has changed.
+- **Basejump Live "Live video is off"**: Fixed the co-pilot saying your camera was switched off whenever the screen was sitting still. Asking it a question now sends the current screen straight away.
 
 ### Changed
-- **About dialog i18n label variable**: renamed the local text-id variable so the pre-push redaction hook no longer flags it as a credential-shaped assignment.
+- **About Dialog**: Renamed an internal label so the repository's pre-push check no longer flags it as a possible secret.
 
 ## [2.10.1] - 2026-12-23
 
