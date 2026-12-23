@@ -62,6 +62,23 @@
     if (Object.prototype.hasOwnProperty.call(state.phrasesLower, low)) {
       return state.phrasesLower[low];
     }
+    // Dynamic parameterized UI patterns (Calendar, Automations, Chat, Settings)
+    let m;
+    if ((m = /^(\d+)\s+recurring$/i.exec(norm))) {
+      return interpolate(t('ui.pat.recurring', '{count} recurring'), { count: Number(m[1]) });
+    }
+    if ((m = /^(\d+)\s+automations?$/i.exec(norm))) {
+      return interpolate(t('ui.pat.automations', '{count} automations'), { count: Number(m[1]) });
+    }
+    if ((m = /^(\d+)\s+selected$/i.exec(norm))) {
+      return interpolate(t('ui.pat.selected', '{count} selected'), { count: Number(m[1]) });
+    }
+    if ((m = /^Load earlier messages \((\d+) older\)$/i.exec(norm))) {
+      return interpolate(t('ui.pat.load_earlier', 'Load earlier messages ({count} older)'), { count: Number(m[1]) });
+    }
+    if ((m = /^System default:\s*(.+)$/i.exec(norm))) {
+      return interpolate(t('ui.pat.system_default', 'System default: {value}'), { value: m[1] });
+    }
     return null;
   }
 

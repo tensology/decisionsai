@@ -292,10 +292,24 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
                     break
 
                 try:
-                    audio, sample_rate = await loop.run_in_executor(
-                        None,
-                        lambda c=text_chunk: self.kokoro.create(c, voice=self.voice, speed=clamped_speed)
-                    )
+                    def _kokoro_synth(c=text_chunk):
+                        try:
+                            from distr.core.agent.language_detect import (
+                                get_active_turn_language,
+                                kokoro_lang_code,
+                            )
+
+                            k_lang = kokoro_lang_code(get_active_turn_language())
+                            if k_lang and k_lang != "en-us":
+                                try:
+                                    return self.kokoro.create(c, voice=self.voice, speed=clamped_speed, lang=k_lang)
+                                except Exception:
+                                    pass
+                        except Exception:
+                            pass
+                        return self.kokoro.create(c, voice=self.voice, speed=clamped_speed)
+
+                    audio, sample_rate = await loop.run_in_executor(None, _kokoro_synth)
                 except ValueError as e:
                     if "need at least one array to concatenate" in str(e):
                         logger.warning("TTS: No audio frames generated for sentence: %r", text_chunk[:50] if len(text_chunk) > 50 else text_chunk)

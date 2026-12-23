@@ -818,24 +818,36 @@ class MenuTrayMixin:
             ],
         ]
         self._preferences_section_actions: list[QAction] = []
+        try:
+            from distr.core.i18n import get_catalog
+            from distr.gui.i18n_qt import apply_qt_layout_direction, qt_t
+
+            _qt_phrases = get_catalog().get("phrases") or {}
+            apply_qt_layout_direction(self.menu)
+            apply_qt_layout_direction(self.preferences_submenu)
+        except Exception:
+            _qt_phrases = {}
+            qt_t = lambda k, default=None, **kw: default or k  # noqa: E731
+
         for group_index, group in enumerate(preference_section_groups):
             if group_index > 0:
                 self.preferences_submenu.addSeparator()
             for label, url in group:
-                action = QAction(label, self.preferences_submenu)
+                loc_label = _qt_phrases.get(label, label)
+                action = QAction(loc_label, self.preferences_submenu)
                 action.triggered.connect(lambda checked=False, path=url: self._open_web_url(path))
                 self.preferences_submenu.addAction(action)
                 self._preferences_section_actions.append(action)
 
         self.menu.addSeparator()
 
-        self.about_action = QAction("About DecisionsAI", self.menu)
+        self.about_action = QAction(qt_t("ui.show_about", "About DecisionsAI"), self.menu)
         self.about_action.triggered.connect(self._show_about_from_menu)
         self.menu.addAction(self.about_action)
 
         self.menu.addSeparator()
 
-        self.exit_action = QAction("Quit", self.menu)
+        self.exit_action = QAction(qt_t("common.close", "Quit"), self.menu)
         # QAction.triggered emits (checked: bool); do not pass it to exit_app(confirm=...)
         self.exit_action.triggered.connect(lambda: self.exit_app())
         self.menu.addAction(self.exit_action)

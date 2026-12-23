@@ -91,14 +91,19 @@ class WhisperSTTService(BaseSTTService):
 
     def _transcribe_audio_np(self, audio_np: np.ndarray):
         with self._get_model_transcribe_lock():
+            lang = None
             try:
+                from distr.core.agent.language_detect import should_auto_detect_stt
                 from distr.core.i18n import get_stt_language_code
 
-                lang = get_stt_language_code()
+                if not should_auto_detect_stt():
+                    lang = get_stt_language_code()
             except Exception:
-                lang = "en"
+                lang = None
             try:
-                return self.model.transcribe(audio_np, language=lang)
+                if lang:
+                    return self.model.transcribe(audio_np, language=lang)
+                return self.model.transcribe(audio_np)
             except TypeError:
                 return self.model.transcribe(audio_np)
 

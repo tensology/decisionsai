@@ -199,8 +199,20 @@ class OpenAITTSService(TTSPipelineMixin, TTSService):
             "input": text,
             "speed": 1.0,
         }
-        if self.instructions and openai_tts_supports_instructions(self.model):
-            kwargs["instructions"] = self.instructions
+        if openai_tts_supports_instructions(self.model):
+            instr_parts = [self.instructions] if self.instructions else []
+            try:
+                from distr.core.agent.language_detect import get_active_turn_language
+                from distr.core.i18n import SUPPORTED_LANGUAGES
+
+                turn_lang = get_active_turn_language()
+                if turn_lang and turn_lang != "en" and turn_lang in SUPPORTED_LANGUAGES:
+                    lang_name = SUPPORTED_LANGUAGES[turn_lang]["name"]
+                    instr_parts.append(f"Speak naturally in {lang_name} with native pronunciation.")
+            except Exception:
+                pass
+            if instr_parts:
+                kwargs["instructions"] = " ".join(instr_parts)
         return kwargs
 
     def _generate_audio(self, text: str):

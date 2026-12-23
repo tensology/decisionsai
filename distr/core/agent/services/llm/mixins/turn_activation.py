@@ -411,6 +411,12 @@ class TurnActivationMixin:
                 return
 
             text_lower = text.lower().strip()
+            try:
+                from distr.core.agent.language_detect import update_turn_language_from_text
+
+                update_turn_language_from_text(text)
+            except Exception:
+                pass
 
             # Dictation is a text-entry mode. It must win before wake phrases,
             # voice commands, fast actions, duplicate tracking, or the

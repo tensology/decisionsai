@@ -1425,8 +1425,17 @@ def run_analysis(snapshot: dict, *, provider: str, model: str, project_hint: int
                           next(iter(projects), None))
     if project_id is None:
         raise ValueError("Create a project before building a report.")
+    system_instruction = ANALYSIS_INSTRUCTION
+    try:
+        from distr.core.i18n import llm_language_instruction
+
+        artifact_lang_note = llm_language_instruction(for_artifacts=True)
+        if artifact_lang_note:
+            system_instruction = f"{ANALYSIS_INSTRUCTION}\n\n{artifact_lang_note}"
+    except Exception:
+        pass
     messages = [
-        {"role": "system", "content": ANALYSIS_INSTRUCTION},
+        {"role": "system", "content": system_instruction},
         {"role": "user", "content": json.dumps(analysis_payload(snapshot), ensure_ascii=False)
          + f"\n{REPORT_MARKER} Write the report JSON for this period."},
     ]

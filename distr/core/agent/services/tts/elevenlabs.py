@@ -344,23 +344,32 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
                 },
             )
 
-        return self.client.text_to_speech.stream(
-            text=text,
-            voice_id=self.voice_id,
-            model_id=model_id,
-            output_format="pcm_24000",
-            voice_settings={
+        stream_kwargs = {
+            "text": text,
+            "voice_id": self.voice_id,
+            "model_id": model_id,
+            "output_format": "pcm_24000",
+            "voice_settings": {
                 "stability": self._stability,
                 "similarity_boost": self._similarity_boost,
                 "style": self._style,
                 "use_speaker_boost": self._use_speaker_boost,
                 "speed": 1.0,
             },
-            request_options={
+            "request_options": {
                 "timeout_in_seconds": _ELEVENLABS_STREAM_TIMEOUT_SECONDS,
                 "max_retries": 0,
             },
-        )
+        }
+        try:
+            from distr.core.agent.language_detect import get_active_turn_language
+
+            turn_lang = get_active_turn_language()
+            if turn_lang and model_id in ("eleven_flash_v2_5", "eleven_turbo_v2_5"):
+                stream_kwargs["language_code"] = turn_lang
+        except Exception:
+            pass
+        return self.client.text_to_speech.stream(**stream_kwargs)
 
     def _pcm_frame(self, audio: bytes):
         """Apply the configured volume once and wrap provider PCM for Pipecat."""

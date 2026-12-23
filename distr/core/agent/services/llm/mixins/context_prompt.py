@@ -549,9 +549,10 @@ class ContextPromptMixin:
             )
 
         try:
+            from distr.core.agent.language_detect import get_active_turn_language
             from distr.core.i18n import llm_language_instruction
 
-            lang_block = llm_language_instruction()
+            lang_block = llm_language_instruction(get_active_turn_language())
         except Exception:
             lang_block = ""
         if lang_block:
