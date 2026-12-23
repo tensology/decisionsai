@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
+import difflib
 import hashlib
 import json
 import logging
@@ -92,12 +93,17 @@ def score_ocr_label_match(query: str, label: str) -> float:
     q_set = set(q_toks)
     l_set = set(l_toks)
     inter = len(q_set & l_set)
-    if inter == 0:
-        return 0.0
-    recall = inter / len(q_set)
-    precision = inter / len(l_set)
-    f1 = (2.0 * recall * precision) / max(1e-9, recall + precision)
-    return round(f1 * 0.92, 4)
+    if inter > 0:
+        recall = inter / len(q_set)
+        precision = inter / len(l_set)
+        f1 = (2.0 * recall * precision) / max(1e-9, recall + precision)
+        return round(f1 * 0.92, 4)
+    # Tight 1-char OCR typo tolerance (e.g. "DecisionsAl" vs "DecisionsAI", "Credlts" vs "Credits")
+    if len(q_joined) >= 4 and len(l_joined) >= 4:
+        ratio = difflib.SequenceMatcher(None, q_joined, l_joined).ratio()
+        if ratio >= 0.80:
+            return round(ratio * 0.92, 4)
+    return 0.0
 
 
 @dataclass(frozen=True)
@@ -332,44 +338,67 @@ class AneOcrGrounder:
         min_score: float = 0.78,
     ) -> list[LocalGroundedCandidate]:
         """Locate matching text UI targets in screen pixel coordinates locally on Apple Neural Engine."""
-        boxes, ocr_ms = self.scan_image(image_or_path)
-        if not boxes:
-            return []
-        bx = int(bounds.get("x", 0))
-        by = int(bounds.get("y", 0))
-        bw = max(1, int(bounds.get("width", 1)))
-        bh = max(1, int(bounds.get("height", 1)))
-
-        matches: list[LocalGroundedCandidate] = []
-        for box in boxes:
-            txt = str(box.get("text") or "").strip()
-            if not txt:
-                continue
-            score = score_ocr_label_match(query, txt)
-            if score < min_score:
-                continue
-            nx = float(box.get("x", 0.0))
-            ny = float(box.get("y", 0.0))
-            nw = float(box.get("w", 0.0))
-            nh = float(box.get("h", 0.0))
-            px = bx + int(round((nx + nw * 0.5) * bw))
-            py = by + int(round((ny + nh * 0.5) * bh))
-            ew = max(8, int(round(nw * bw)))
-            eh = max(8, int(round(nh * bh)))
-            raw_vconf = max(0.0, min(1.0, float(box.get("confidence", 0.95))))
-            conf = round(min(0.99, score * (0.90 + 0.10 * raw_vconf)), 3)
-            matches.append(
-                LocalGroundedCandidate(
-                    label=txt,
-                    x=px,
-                    y=py,
-                    width=ew,
-                    height=eh,
-                    confidence=conf,
-                    ocr_ms=ocr_ms,
+        def _match_boxes(boxes: list[dict[str, Any]], ocr_ms: float) -> list[LocalGroundedCandidate]:
+            if not boxes:
+                return []
+            bx = int(bounds.get("x", 0))
+            by = int(bounds.get("y", 0))
+            bw = max(1, int(bounds.get("width", 1)))
+            bh = max(1, int(bounds.get("height", 1)))
+            found: list[LocalGroundedCandidate] = []
+            for box in boxes:
+                txt = str(box.get("text") or "").strip()
+                if not txt:
+                    continue
+                score = score_ocr_label_match(query, txt)
+                if score < min_score:
+                    continue
+                nx = float(box.get("x", 0.0))
+                ny = float(box.get("y", 0.0))
+                nw = float(box.get("w", 0.0))
+                nh = float(box.get("h", 0.0))
+                px = bx + int(round((nx + nw * 0.5) * bw))
+                py = by + int(round((ny + nh * 0.5) * bh))
+                ew = max(8, int(round(nw * bw)))
+                eh = max(8, int(round(nh * bh)))
+                raw_vconf = max(0.0, min(1.0, float(box.get("confidence", 0.95))))
+                conf = round(min(0.99, score * (0.90 + 0.10 * raw_vconf)), 3)
+                found.append(
+                    LocalGroundedCandidate(
+                        label=txt,
+                        x=px,
+                        y=py,
+                        width=ew,
+                        height=eh,
+                        confidence=conf,
+                        ocr_ms=ocr_ms,
+                    )
                 )
-            )
-        matches.sort(key=lambda m: m.confidence, reverse=True)
+            found.sort(key=lambda m: m.confidence, reverse=True)
+            return found
+
+        # Skip ultra-squashed multi-monitor composite strips for accurate OCR (per-display frames handle those).
+        is_ultra_wide_strip = False
+        try:
+            iw = int(getattr(image_or_path, "width", 0) or 0)
+            ih = int(getattr(image_or_path, "height", 0) or 0)
+            if iw > 0 and ih > 0 and (iw / float(ih)) > 3.2 and ih < 600:
+                is_ultra_wide_strip = True
+        except Exception:
+            pass
+
+        boxes_fast, ms_fast = self.scan_image(image_or_path, accurate=False)
+        matches = _match_boxes(boxes_fast, ms_fast)
+        if matches and matches[0].confidence >= 0.84:
+            return matches
+
+        # Apple Vision .fast frequently mangles small dark-mode UI buttons ("Changelog" -> "CharvJelog");
+        # automatically escalate to .accurate on normal single-monitor frames (~60-150ms warm, 0 cloud tokens).
+        if not is_ultra_wide_strip:
+            boxes_acc, ms_acc = self.scan_image(image_or_path, accurate=True)
+            acc_matches = _match_boxes(boxes_acc, ms_acc)
+            if acc_matches:
+                return acc_matches
         return matches
 
 

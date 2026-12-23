@@ -24,7 +24,8 @@ func recognizeTextBoxes(cgImage: CGImage, accurate: Bool = false) -> OCRResult {
     let t0 = DispatchTime.now().uptimeNanoseconds
     let req = VNRecognizeTextRequest()
     req.recognitionLevel = accurate ? .accurate : .fast
-    req.usesLanguageCorrection = false
+    req.usesLanguageCorrection = true
+    req.minimumTextHeight = 0.008
 
     let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
     do {
