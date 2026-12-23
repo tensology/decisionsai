@@ -1,6 +1,6 @@
 """Regression tests for Phase 3:
 - Unified complexity-aware execution_router (preview == submit, high-complexity proposal escalation)
-- Generalized single-writer working-directory lease beyond Plan my Charter
+- Generalized single-writer working-directory lease beyond Booking Portal
   (blocks competing writers on same folder, allows separate git worktrees & read-only runs)
 - Isolated LiveProjectCliSession per chat_id alongside backward-compatible project/board keys
 """

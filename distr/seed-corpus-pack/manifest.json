@@ -4,8 +4,7 @@
   "created_at_local": "2026-10-02 SAST",
   "root": "distr/seed-corpus-pack",
   "profiles": [
-    "profiles/ecommerce.json",
-    "profiles/trading-robot.json"
+    "profiles/ecommerce.json"
   ],
   "sections": [
     {
@@ -56,7 +55,7 @@
     {
       "id": "domains",
       "load": true,
-      "summary": "Storefront + trading extracts"
+      "summary": "Sample ecommerce starter"
     },
     {
       "id": "profiles",
@@ -67,16 +66,6 @@
       "id": "vendor",
       "load": true,
       "summary": "ecommerce-foundations + open-dashboard"
-    },
-    {
-      "id": "external",
-      "load": false,
-      "summary": "Vision2Web subset on demand"
-    },
-    {
-      "id": "copied-skills",
-      "load": false,
-      "summary": "Curated skills; load via profile/gate"
     }
   ],
   "load_order_default": "profiles/ecommerce.json",
@@ -94,7 +83,6 @@
     "model_inference": "01-entity-domain/MODEL-INFERENCE.md"
   },
   "mempalace_status": "done",
-  "mempalace_drawers": 7916,
   "bundled_for": "DecisionsAI",
   "palace_path_default": "~/.decisions/mempalace/palace"
 }

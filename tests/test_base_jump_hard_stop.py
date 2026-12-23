@@ -58,7 +58,7 @@ from distr.core.safety.acting_lease import desktop_acting_lease
 from distr.gui.oracle.live_panel import LiveDisplayOption
 
 RETAINED_FIXTURE_DIR = Path(
-    "/Users/demo/.gemini/antigravity/brain/4fa4e0c6-1685-4d56-bc5c-9d3cdef512d5/live_panel_fixtures"
+    "~/.gemini/antigravity/brain/4fa4e0c6-1685-4d56-bc5c-9d3cdef512d5/live_panel_fixtures"
 )
 
 

@@ -84,7 +84,7 @@ def test_format_value_card_telegram_strips_dashes_and_local_paths():
         {
             "kind": "site_health",
             "title": "Site outage \u2014 brightside.example.com",
-            "text": "Checked from /Users/demo/dev/app.py \u2013 HTTP 503 returned.",
+            "text": "Checked from ~/dev/app.py \u2013 HTTP 503 returned.",
         }
     )
     assert "\u2014" not in text

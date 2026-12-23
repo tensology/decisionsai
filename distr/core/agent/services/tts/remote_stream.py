@@ -14,7 +14,7 @@ Per provider:
   provider's ``generate_audio`` for one sentence at a time.
 
 Sentence splitting uses ``extract_complete_sentences`` so hostnames such as
-``storefront.example.com`` are never cut at their dots.
+``example.com`` are never cut at their dots.
 """
 
 from __future__ import annotations

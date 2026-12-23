@@ -121,7 +121,7 @@ def test_default_storage_is_temporary(live_storage_guard):
         path = Path(os.environ[name]).resolve()
         live_storage_guard.check(path)
         assert any(prefix in str(path) for prefix in ("decisions-tests-", "decisions-storage"))
-    assert live_storage_guard.home_data == "/Users/demo/.decisions"
+    assert live_storage_guard.home_data == "~/.decisions"
 
 
 @pytest.mark.parametrize("module", ["distr.core.paths", "distr.core.db"])

@@ -129,7 +129,7 @@ class _LiveStorageGuard:
 # Protect the owner's home even when the launcher already redirected HOME.
 _live_storage_guard = _LiveStorageGuard(
     Path(__file__).resolve().parents[1] / "db" / "settings.db",
-    "/Users/demo/.decisions",
+    "~/.decisions",
 )
 sys.addaudithook(_live_storage_guard)
 # shortcut: child processes inherit temporary paths, not Python audit hooks;

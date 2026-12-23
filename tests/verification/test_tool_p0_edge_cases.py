@@ -207,8 +207,8 @@ def test_file_operations_full_path_without_dot_not_clobbered_to_desktop() -> Non
     from distr.core.agent.tools.files.file_operations import FileOperationsTool
 
     tool = FileOperationsTool()
-    resolved = tool._resolve_path("/Users/demo/Desktop/myproject")
-    assert resolved == "/Users/demo/Desktop/myproject"
+    resolved = tool._resolve_path("~/Desktop/myproject")
+    assert resolved == "~/Desktop/myproject"
 
 
 def test_web_search_does_not_hijack_tech_or_travel_queries_to_weather() -> None:

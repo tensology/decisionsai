@@ -459,14 +459,14 @@ def test_history_keeps_real_fields_and_drops_invented_execution_names(report_db)
 def test_project_matcher_resolves_alias_paths_to_one_project():
     matcher = month.ProjectMatcher({
         9: {"id": 9, "name": "DecisionsAI", "folder": "/work/DECISIONS/DecisionsAI", "triggers": ["decisions"]},
-        10: {"id": 10, "name": "FieldOps", "folder": "/work/FIELDOPS/www.fieldops.com", "triggers": ["new fieldops"]},
-        7: {"id": 7, "name": "FieldOps (Old)", "folder": "/work/FIELDOPS/OLD/www.fieldops.com/webapp", "triggers": ["old fieldops"]},
+        10: {"id": 10, "name": "FieldOps", "folder": "/work/FIELDOPS/www.fieldops.example.com", "triggers": ["new fieldops"]},
+        7: {"id": 7, "name": "FieldOps (Old)", "folder": "/work/FIELDOPS/OLD/www.fieldops.example.com/webapp", "triggers": ["old fieldops"]},
     })
     assert matcher.match("/work/DECISIONS/DecisionsAI/examples/pizza-house") == 9  # folder prefix still wins
     assert matcher.match("/work/DECISIONS") == 9            # parent path resolves by trigger
     assert matcher.match("/work/FIELDOPS") == 10          # parent path resolves by exact name, not (Old)
-    assert matcher.match("/work/FIELDOPS/OLD/www.fieldops.com") == 7  # ancestor of exactly one folder
-    assert matcher.match("/Users/demo/Downloads") is None    # unrelated path is never guessed
+    assert matcher.match("/work/FIELDOPS/OLD/www.fieldops.example.com") == 7  # ancestor of exactly one folder
+    assert matcher.match("~/Downloads") is None    # unrelated path is never guessed
 
 
 def test_project_matcher_refuses_an_ambiguous_alias():
@@ -531,8 +531,8 @@ def test_explicit_project_correction_is_applied_before_project_filter(report_db,
 def test_throwaway_working_directories_are_not_counted_as_work():
     assert month._is_test_cwd("/private/tmp/decisionsai-local-worker-proof-2/project")
     assert month._is_test_cwd("/work/sandbox/scratch")
-    assert month._is_test_cwd("/Users/demo/.decisions/work/email-action-items")
-    assert not month._is_test_cwd("/Users/demo/development/TENSOLOGY/DECISIONS/DecisionsAI")
+    assert month._is_test_cwd("~/.decisions/work/email-action-items")
+    assert not month._is_test_cwd("DecisionsAI")
 
 
 def test_short_local_activity_keeps_exact_elapsed_time_and_never_pads():

@@ -61,7 +61,7 @@ def test_storefront_failure_summary_surfaces_real_cause_without_duplicate_boiler
     report = (
         "I couldn't finish this one.\n"
         "Check Mailgun and send Mailshot alert didn't clear: Ticket and project preflight failed. "
-        "Working directory not found: /Users/demo/.decisionsai/automations/storefront-mailgun"
+        "Working directory not found: ~/.decisionsai/automations/storefront-mailgun"
     )
     records.record_run_update(run_id=230, event_type="workflow_run_failed", status="failed", summary=report)
     drain()

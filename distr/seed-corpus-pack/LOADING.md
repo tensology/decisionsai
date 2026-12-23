@@ -26,7 +26,7 @@ pick page stencil(s) → scaffold → premium gate → verify → done
 ## 4. Optional MemPalace
 
 ```bash
-cd /Users/demo/development/TENSOLOGY/DECISIONS/reference/mempalace
+cd reference/mempalace
 uv run python -m mempalace wake-up --wing seed-corpus-pack
 uv run python -m mempalace search "page stencil customer portal"
 ```

@@ -1,7 +1,7 @@
 {
   "vendor": "agent-reach",
   "source_repo": "https://github.com/Panniantong/Agent-Reach",
-  "reference_path": "/Users/demo/development/TENSOLOGY/DECISIONS/reference/agent-reach",
+  "reference_path": "reference/agent-reach",
   "synced_at": "2026-06-30T09:02:50.689048+00:00",
   "commit": "e87bcdb17713c24513f6151d508f701b87dfd797",
   "skill_id": "agent-reach"

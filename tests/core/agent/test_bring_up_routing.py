@@ -31,7 +31,7 @@ def test_bring_up_named_board_keeps_board_name():
     result = _detect("Bring up the Mobile App ticket board")
     assert result.tool_name == "create_ticket"
     assert result.tool_args.get("action") == "open_board"
-    assert "player one" in result.tool_args.get("board_name", "").lower()
+    assert "mobile app" in result.tool_args.get("board_name", "").lower()
 
 
 def test_bring_up_project_goes_to_open_project():

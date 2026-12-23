@@ -165,13 +165,13 @@ def run_deterministic_suite() -> SuiteReport:
         "checkpoint_step_id": None,
         "elapsed_seconds": 588.255,
         "last_tool": {"name": "bash", "arguments": {"cmd": "pytest"}},
-        "last_file": {"path": "/Users/demo/dev/app.py"},
+        "last_file": {"path": "~/dev/app.py"},
         "last_test": None,
     }
     raw_msg = (
         "Execution #1350 INCOMPLETE (stale). Run INCOMPLETE (stale).\n"
         "Checkpoint step: unavailable. Elapsed seconds: 588.255.\n"
-        "Last tool: {'name': 'bash'}. Last file: /Users/demo/dev/app.py."
+        "Last tool: {'name': 'bash'}. Last file: ~/dev/app.py."
     )
     human_stop = run_control._human_stop_notice(raw_report, raw_msg)
     stop_grade = grade_response(human_stop, surface="tts")

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ARTIFACT_DIR = Path(
     os.environ.get(
         "WAVE1_SCREENSHOT_DIR",
-        "/Users/demo/.gemini/antigravity/brain/0bceb6e1-bf57-412f-aca3-07969d201cfc",
+        "~/.gemini/antigravity/brain/0bceb6e1-bf57-412f-aca3-07969d201cfc",
     )
 )
 

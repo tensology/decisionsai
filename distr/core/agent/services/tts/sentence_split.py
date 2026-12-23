@@ -18,7 +18,7 @@ _ABBREV_RE = re.compile(
     r")\.",
     re.IGNORECASE,
 )
-# Hostnames / domain-like project folder names ("storefront.example.com", "site.co.today").
+# Hostnames / domain-like project folder names ("example.com", "site.co.today").
 # Protect every internal dot so sentence splitting cannot treat them as stops and
 # drop the leading labels (heard as only ".co.za"). Require 2+ dots or a common
 # lowercase TLD so "immediately.Gamma" stays a real sentence boundary.
@@ -95,7 +95,7 @@ def extract_complete_sentences(text: str) -> tuple[list[str], str]:
         protected = replaced
 
     # Protect hostnames before abbreviations: otherwise \bCo. inside
-    # "storefront.example.com" is treated as the company abbreviation and only the
+    # "example.com" is treated as the company abbreviation and only the
     # trailing ".co.za" fragment survives as a spoken sentence.
     protected = _DOMAIN_LIKE_RE.sub(
         lambda match: match.group(0).replace(".", _PLACEHOLDER),
@@ -116,7 +116,7 @@ def extract_complete_sentences(text: str) -> tuple[list[str], str]:
         if not match:
             break
         # search() can match after the current cursor (false boundary dots). Keep
-        # the skipped prefix so "Project storefront.example.com started." is not reduced
+        # the skipped prefix so "Project example.com started." is not reduced
         # to "co.za started."
         absolute_end = pos + match.end()
         sentence = (protected[pos:pos + match.start()] + match.group(1)).strip()

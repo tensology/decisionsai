@@ -76,7 +76,7 @@ def test_user_named_completion_evidence_is_still_a_real_requirement():
 REAL_1282_TASK = """Check the Instagram conversation for reel or post shares since the latest Timestamp Local in the canonical CSV.
 At the start of the run, record SESSION_START=$(date +%s) and do not save screenshots, PDFs, contact exports, or browser downloads to disk unless required to read a share URL. Prefer reading the page in the browser without downloading media. Never write visualizations under ~/.codex/visualizations for this job. Never leave files in ~/Downloads.
 On every run, resume the catalog pipeline even when no newly observed Instagram shares exist:
-  cd /Users/demo/development/TRADING/Instagram && npm run update:richard-daily
+  cd ~/development/TRADING/Instagram && npm run update:richard-daily
 That command runs the incremental catalog pipeline and then writes media and metadata under the archive, not the project repo.
 Do NOT run RAG rebuilds, master catalog/workbook rebuilds, plan-richard-actions, build-richard-daily-actions, or organize-richard-library. Transcript + visual OCR are required for classification only.
 """

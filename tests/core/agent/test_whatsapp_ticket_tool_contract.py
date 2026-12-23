@@ -262,7 +262,7 @@ def test_project_whatsapp_feed_resolves_project_board_and_asks_for_snapshot(monk
     assert "whatsapp_project_snapshot_to_ticket" in result
 
 
-def test_project_whatsapp_feed_resolves_spoken_merit_pack_alias(monkeypatch):
+def test_project_whatsapp_feed_resolves_spoken_storefront_alias(monkeypatch):
     message = _DetachedAfterCloseRow(
         id=101,
         jid="120363339060471282@g.us",
@@ -403,7 +403,7 @@ def test_project_whatsapp_feed_anchors_recent_slice_on_styled_jordan_sender(monk
     assert "change the address" in result
 
 
-def test_default_create_ticket_routes_mp_web_dev_correction_to_whatsapp_feed(monkeypatch):
+def test_default_create_ticket_routes_storefront_web_correction_to_whatsapp_feed(monkeypatch):
     message = _DetachedAfterCloseRow(
         id=301,
         jid="120363339060471282@g.us",

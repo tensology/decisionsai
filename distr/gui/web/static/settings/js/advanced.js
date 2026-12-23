@@ -514,7 +514,7 @@ function loadTreeRoot() {
 
 function getCheckedPaths() {
     // Filter out paths whose parent/ancestor is already checked —
-    // if /Users/demo/dev is checked, don't also send /Users/demo/dev/src
+    // if ~/dev is checked, don't also send ~/dev/src
     var all = Array.from(advancedCheckedPaths).sort();
     var result = [];
     for (var i = 0; i < all.length; i++) {

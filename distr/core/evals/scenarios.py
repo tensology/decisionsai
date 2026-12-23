@@ -464,7 +464,7 @@ READABILITY_SCENARIOS: tuple[ReadabilityScenario, ...] = (
         category="readability",
         surface="tts",
         user_prompt="Summarize the ticket.",
-        response_text="## Summary\n**Ticket fixed** in `/Users/demo/dev/app.py`:\n```python\nprint('ok')\n```",
+        response_text="## Summary\n**Ticket fixed** in `~/dev/app.py`:\n```python\nprint('ok')\n```",
         expect_pass=False,
         expected_violation_prefix="local_path_leak",
     ),

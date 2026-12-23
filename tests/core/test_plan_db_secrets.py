@@ -69,7 +69,7 @@ def test_failing_security_switches_to_session(temp_keychain, caplog):
 
 
 @pytest.mark.parametrize("bad", ['quo"te', "back\\slash", "new\nline", "nul\x00", "tab\tx", "del\x7f", "",
-                                 'x" -U "/Users/demo/Library/Keychains/login.keychain-db', "a" * 1025, None, 123])
+                                 'x" -U "~/Library/Keychains/login.keychain-db', "a" * 1025, None, 123])
 def test_hostile_or_invalid_secrets_are_refused_without_running_security(bad, temp_keychain, caplog):
     rec = Recorder()
     store = ds.SecretStore(keychain=temp_keychain, runner=rec, service=unique_service())

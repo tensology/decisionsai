@@ -5,7 +5,7 @@
 - `../copied-skills/decisionsai/{decisions-design-references,decisions-design-aesthetics,decisions-open-design,decisions-ui-ideation,decisions-visual-plan,frontend-design}/`
 - `../copied-skills/builderio/{visual-plan,plan-arbiter,stay-within-limits,read-the-damn-docs}/`
 - `../copied-skills/gstack/{DESIGN.md,ETHOS.md,design-html,design-consultation}/`
-- Live: `/Users/demo/development/TENSOLOGY/DECISIONS/reference/open-design`
-- Live: `/Users/demo/development/TENSOLOGY/DECISIONS/reference/taste-skill`
-- Live: `/Users/demo/development/TENSOLOGY/DECISIONS/reference/awesome-design-skills`
-- Live: `/Users/demo/development/TENSOLOGY/DECISIONS/reference/builderio-skills`
+- Live: `reference/open-design`
+- Live: `reference/taste-skill`
+- Live: `reference/awesome-design-skills`
+- Live: `reference/builderio-skills`

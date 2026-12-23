@@ -219,21 +219,21 @@ def test_email_address_link_routes_mail_and_flags_edge_cases(env, monkeypatch):
 
     a, b = _project(env, "Storefront"), _project(env, "Shop")
     monkeypatch.setattr(project_links, "source_project_index", lambda refresh=False: {})
-    attention.link_address("orders@storefront.example.com", a)
+    attention.link_address("orders@example.com", a)
     items = [
-        {"source": "gmail", "source_thread_id": "t1", "sender": "Orders <orders@storefront.example.com>",
+        {"source": "gmail", "source_thread_id": "t1", "sender": "Orders <orders@example.com>",
          "subject": "Label reprint", "created_at": "2026-11-12T06:00:00"},
-        {"source": "gmail", "source_thread_id": "t1", "sender": "orders@storefront.example.com",
+        {"source": "gmail", "source_thread_id": "t1", "sender": "orders@example.com",
          "subject": "Re: New quote for boxes", "created_at": "2026-11-12T07:00:00"},
         {"source": "gmail", "source_thread_id": "t2", "sender": "Kim <kim@other.co>", "subject": "Fwd: Label reprint"},
     ]
     project_links.apply_project_links(items)
-    assert items[0]["project_id"] == a and items[0]["project_link_via"] == "email:orders@storefront.example.com"
+    assert items[0]["project_id"] == a and items[0]["project_link_via"] == "email:orders@example.com"
     assert items[1].get("topic_drift") is True
     assert items[2].get("needs_link") is True and items[2]["suggested_project_ids"] == [a]
-    attention.link_address("orders@storefront.example.com", b)
+    attention.link_address("orders@example.com", b)
     conflict = project_links.apply_project_links([{"source": "gmail", "source_thread_id": "t9",
-                                                   "sender": "orders@storefront.example.com", "subject": "Hi"}])[0]
+                                                   "sender": "orders@example.com", "subject": "Hi"}])[0]
     assert conflict["project_link_conflict"]["project_ids"] == sorted([a, b]) and "project_id" not in conflict
     assert {f["kind"] for f in attention.link_flags()} >= {"conflict", "topic_drift", "needs_link"}
 
@@ -351,8 +351,8 @@ def test_attention_tool_ignores_a_client_and_links_an_email(env):
     tool = InitiativeAttentionTool()
     out = tool._run(action="ignore_client", client="Andy <andy@client.co>")
     assert "Andy" in out and attention.client_ignored("andy@client.co")
-    out = tool._run(action="link_email", email="orders@storefront.example.com", project="Storefront")
-    assert "Storefront" in out and attention.address_project_ids("orders@storefront.example.com")[0] == {pid}
+    out = tool._run(action="link_email", email="orders@example.com", project="Storefront")
+    assert "Storefront" in out and attention.address_project_ids("orders@example.com")[0] == {pid}
 
 
 def test_attention_routes_are_registered_and_write_locally(env):
@@ -368,8 +368,8 @@ def test_attention_routes_are_registered_and_write_locally(env):
     paths = {(r.path, tuple(sorted(r.methods))) for r in router.routes}
     assert ("/initiative/attention", ("GET",)) in paths
     post = next(r.endpoint for r in router.routes if r.path == "/initiative/attention/email-links" and "POST" in r.methods)
-    resp = asyncio.run(post(routes._EmailLinkPayload(address="@storefront.example.com", project="Storefront")))
-    assert resp.status_code == 200 and "domain:storefront.example.com" in attention.address_links()
+    resp = asyncio.run(post(routes._EmailLinkPayload(address="@example.com", project="Storefront")))
+    assert resp.status_code == 200 and "domain:example.com" in attention.address_links()
 
 
 def test_attention_tool_is_registered_and_intent_routed():

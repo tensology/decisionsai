@@ -874,9 +874,9 @@ def test_macos_permissions_direct_items_and_tcc_host_identity() -> None:
     sample_report = {
         "supported": True,
         "platform": "Darwin",
-        "python_executable": "/Users/demo/.virtualenvs/decisions/bin/python",
+        "python_executable": "~/.virtualenvs/decisions/bin/python",
         "tcc_host": {
-            "python_executable": "/Users/demo/.virtualenvs/decisions/bin/python",
+            "python_executable": "~/.virtualenvs/decisions/bin/python",
             "app_bundle": "/Applications/Antigravity.app",
             "toggle_label": "/Applications/Antigravity.app",
         },

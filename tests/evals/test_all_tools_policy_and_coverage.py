@@ -385,8 +385,8 @@ def test_read_only_exec_allowlist_permits_read_only_git_date_and_venv_pytest():
         "git branch --show-current",
         "git rev-parse HEAD",
         'date "+%Y-%m-%d"',
-        "/Users/demo/.virtualenvs/decisions/bin/pytest tests/evals/ -q",
-        "/Users/demo/.virtualenvs/decisions/bin/python -m pytest tests/evals/",
+        "~/.virtualenvs/decisions/bin/pytest tests/evals/ -q",
+        "~/.virtualenvs/decisions/bin/python -m pytest tests/evals/",
         "node node_modules/.bin/tsc --noEmit",
     ):
         assert is_safe(allowed), f"Safe read-only command was blocked: {allowed!r}"

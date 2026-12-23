@@ -52,17 +52,17 @@ def test_owner_block_survives_without_a_persona_and_for_local_models():
     assert message.startswith("## Owner")
 
 
-def test_1392_my_name_is_paul_is_recognised_as_the_owner(monkeypatch):
+def test_my_name_is_alex_is_recognised_as_the_owner(monkeypatch):
     monkeypatch.delenv("DECISIONS_OWNER_NAME", raising=False)
-    name = owner_name("the owner")
-    assert name == "the owner"
+    name = owner_name("Alex")
+    assert name == "Alex"
     assert introduces_as_owner("Hello, my name is Alex.", name)
-    assert introduces_as_owner("hey it's paul", name)
+    assert introduces_as_owner("hey it's alex", name)
     assert not introduces_as_owner("My name is Sarah.", name)
-    monkeypatch.setenv("DECISIONS_OWNER_NAME", "Alex Morgan")
-    assert owner_name("paul") == "the owner"
+    monkeypatch.setenv("DECISIONS_OWNER_NAME", "Alex")
+    assert owner_name("alex") == "Alex"
     assert owner_identity_block("") == ""
-    assert owner_name("root") == "the owner"  # configured name wins over a generic OS account
+    assert owner_name("root") == "Alex"  # configured name wins over a generic OS account
 
 
 class _Records(logging.Handler):

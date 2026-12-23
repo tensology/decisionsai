@@ -60,7 +60,7 @@ def test_run_control_publish_incomplete_humanizes_desktop_chat_notice(monkeypatc
         "checkpoint_step_id": None,
         "elapsed_seconds": 588.255,
         "last_tool": {"name": "bash", "arguments": {"cmd": "pytest"}},
-        "last_file": "/Users/demo/dev/app.py",
+        "last_file": "~/dev/app.py",
         "last_test": None,
     }
     run_control.publish_incomplete(report)
@@ -83,7 +83,7 @@ def test_harvester_extracts_and_anonymizes_real_failures(tmp_path):
     )
     cur.execute(
         "INSERT INTO chats VALUES (12, 10, ?, ?, ?, datetime('now'))",
-        ("Reload.", "Execution #99 INCOMPLETE (failed). Checkpoint step: unavailable. /Users/demo/secret.py", "{}"),
+        ("Reload.", "Execution #99 INCOMPLETE (failed). Checkpoint step: unavailable. ~/secret.py", "{}"),
     )
     cur.execute(
         "INSERT INTO chat_turn_events VALUES (1, 11, 'turn_failed', 'failed', 'Provider run incomplete', 'Run INCOMPLETE (interrupted).', datetime('now'))"

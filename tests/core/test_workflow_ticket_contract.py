@@ -366,7 +366,7 @@ def test_workflow_voice_text_keeps_the_decision_and_drops_internal_telemetry():
     spoken = prepare_workflow_voice_text(
         "Workflow run #108 for ticket #178 reached step 3 of 7 at 2026-07-19 14:05. "
         "I need your approval before switching to the recommended free model. "
-        "Elapsed 12m 4s. Details: /Users/demo/project/settings_local.py"
+        "Elapsed 12m 4s. Details: ~/project/settings_local.py"
     )
 
     assert spoken == (

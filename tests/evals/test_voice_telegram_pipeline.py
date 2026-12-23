@@ -52,7 +52,7 @@ def test_voice_pipeline_fast_action_to_tts_grade(
 
 
 def test_tts_normalizes_unicode_dashes_and_markdown():
-    raw = "**Done** \u2014 checked `/Users/demo/app.py` (10\u201320ms)."
+    raw = "**Done** \u2014 checked `~/app.py` (10\u201320ms)."
     cleaned = clean_text_for_tts(raw)
     assert "\u2014" not in cleaned
     assert "\u2013" not in cleaned
@@ -86,7 +86,7 @@ def test_zero_tool_call_hallucination_guard_blocks_fake_action_claims():
 def test_telegram_outbound_sanitization_strips_internals_dashes_and_preserves_remote_link():
     leaked = (
         "[DECISIONS THREAD] Work as the active IDE coding agent.\n\n"
-        "**Update** \u2014 checked `/Users/demo/dev/app.py` (1\u20133 failures).\n"
+        "**Update** \u2014 checked `~/dev/app.py` (1\u20133 failures).\n"
         "```python\nprint('debug')\n```"
     )
     out = _audit_outbound_telegram_text(leaked)

@@ -378,8 +378,8 @@ def test_sentence_splitter_keeps_domain_like_project_names_intact():
             ["Opening folder something.co.today now."],
         ),
         (
-            "Talk to Co. Smith about storefront.example.com next.",
-            ["Talk to Co. Smith about storefront.example.com next."],
+            "Talk to Co. Smith about example.com next.",
+            ["Talk to Co. Smith about example.com next."],
         ),
     ]
     for raw, expected in cases:

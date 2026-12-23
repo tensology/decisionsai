@@ -11,7 +11,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 TENSOLOGY_MAIN = Path(
-    "/Users/demo/development/TENSOLOGY/DONE/www.tensology.com/backend/webapp/apps/main"
+    "DONE/www.tensology.com/backend/webapp/apps/main"
 )
 
 

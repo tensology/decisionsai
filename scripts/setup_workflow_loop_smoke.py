@@ -17,7 +17,7 @@ from pathlib import Path
 SMOKE_MARKER = "[dai-smoke-loop-fixture]"
 DEFAULT_PROJECT_NAME = "Bean & Byte Coffee Co"
 DEFAULT_DOMAIN = "beanandbyte.test"
-DEFAULT_FOLDER = "/Users/demo/development/WORK/SMOKE/beanandbyte.test"
+DEFAULT_FOLDER = "~/development/WORK/SMOKE/beanandbyte.test"
 DEFAULT_MODELS = [
     "nvidia/llama-3.1-nemotron-ultra-253b-v1",
     "nvidia/nemotron-3-super-120b-a12b",

@@ -35,10 +35,10 @@ def db():
 
     with factory() as s:
         s.add_all([
-            Project(id=1, name="DecisionsAI", folder_location="/Users/demo/development/TENSOLOGY/DECISIONS/DecisionsAI",
+            Project(id=1, name="DecisionsAI", folder_location="DecisionsAI",
                     additional_trigger_words=json.dumps(["orchestrator", "kanban"])),
-            Project(id=2, name="Storefront", folder_location="/Users/demo/dev/storefront", additional_trigger_words=json.dumps(["packaging", "invoice"])),
-            Project(id=3, name="FieldOps", folder_location="/Users/demo/dev/fieldops", additional_trigger_words="[]", in_use=True),
+            Project(id=2, name="Storefront", folder_location="~/dev/storefront", additional_trigger_words=json.dumps(["packaging", "invoice"])),
+            Project(id=3, name="FieldOps", folder_location="~/dev/fieldops", additional_trigger_words="[]", in_use=True),
         ])
         s.add(Settings(development_hot_corner_pinned_project_ids="[2]"))
         s.commit()
@@ -73,7 +73,7 @@ def test_classify_by_name_keyword_and_path(db):
     assert r.project_name == "DecisionsAI" and r.confidence > 0.6
     r = svc.classify("New packaging invoice template please", cands, assess=no_laya)
     assert r.project_name == "Storefront" and "keywords" in r.reason
-    r = svc.classify("look at /Users/demo/dev/fieldops/app.py", cands, assess=no_laya)
+    r = svc.classify("look at ~/dev/fieldops/app.py", cands, assess=no_laya)
     assert r.project_name == "FieldOps" and "path" in r.reason
 
 

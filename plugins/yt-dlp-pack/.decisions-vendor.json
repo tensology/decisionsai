@@ -1,7 +1,7 @@
 {
   "vendor": "yt-dlp",
   "source_repo": "https://github.com/yt-dlp/yt-dlp",
-  "reference_path": "/Users/demo/development/TENSOLOGY/DECISIONS/reference/yt-dlp",
+  "reference_path": "reference/yt-dlp",
   "commit": "e584a65f2a0feee0c6c363b3309e9ebd6065f6b4",
   "synced_at": "2026-06-30T09:02:50.993849+00:00"
 }

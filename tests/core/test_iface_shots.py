@@ -60,7 +60,7 @@ def test_production_url_comes_from_a_hostname_folder():
     from distr.core.planning.iface_shots import production_url
     assert production_url("/tmp/www.storefront.example.com") == "https://www.storefront.example.com"
     assert production_url("/tmp/DecisionsAI") == ""
-    assert production_url("/tmp/app", "open https://shop.example.com") == "https://shop.example.com"
+    assert production_url("/tmp/app", "open https://www.storefront.example.com") == "https://www.storefront.example.com"
 
 
 def test_capture_plan_falls_back_to_production_when_terminals_are_down():

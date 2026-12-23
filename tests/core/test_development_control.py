@@ -300,11 +300,11 @@ def test_thread_controls_archive_export_and_redacted_snapshot(development_db):
         item = db.query(DevelopmentWorkItem).filter_by(chat_id=development_db["chat_id"]).one()
         assert item.workflow_id == workflow_id
 
-    control.enqueue_command(development_db["chat_id"], "Use token=sk-thismustberedacted and inspect /Users/demo/private/file")
+    control.enqueue_command(development_db["chat_id"], "Use token=sk-thismustberedacted and inspect ~/private/file")
     exported = control.thread_export(development_db["chat_id"])
     exported_text = json.dumps(exported)
     assert "sk-thismustberedacted" not in exported_text
-    assert "/Users/demo/private/file" not in exported_text
+    assert "~/private/file" not in exported_text
 
     shared = control.create_shared_snapshot(development_db["chat_id"])
     assert control.get_shared_snapshot(shared["token"])["thread"]["id"] == development_db["chat_id"]

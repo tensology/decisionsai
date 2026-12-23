@@ -17,7 +17,7 @@ def events(failed=False):
          'status': 'failed' if failed else 'completed', 'title': 'Bash',
          'summary': 'Database restore failed.' if failed else 'Database restore completed.',
          'detail': 'ERROR: missing pg_dump' if failed else 'Restored local database.\nExit code: 0',
-         'metadata': {'tool_name': 'bash', 'command': '/Users/demo/.virtualenvs/brightside/bin/python scripts/sync_database.py'}},
+         'metadata': {'tool_name': 'bash', 'command': '~/.virtualenvs/brightside/bin/python scripts/sync_database.py'}},
     ]
 
 

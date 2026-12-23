@@ -14,4 +14,4 @@
 - `../copied-skills/mattpocock/domain-modeling/`
 
 ## Live reference (not copied wholesale)
-- `/Users/demo/development/TENSOLOGY/DECISIONS/DecisionsAI/skills/domain-modeling`
+- `DecisionsAI/skills/domain-modeling`

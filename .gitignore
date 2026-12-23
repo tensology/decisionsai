@@ -24,7 +24,19 @@
 /.fallow/
 /.fallowrc.json
 /AGENTS.md
+/AGENTS.override.md
 /CLAUDE.md
+/.agents/
+/.pi/
+/.impeccable/
+/.planning/
+/plans/
+/pipeline/
+/output/
+/artifacts/
+/agent.md
+/ACCEPTANCE_CRITERIA.md
+/distr/gui/web/static/development/planning/captures/
 
 # Project acceptance fixtures and hosted CI belong outside the product source.
 /examples/pizza-house/
@@ -112,7 +124,6 @@ scripts/*
 !scripts/harness_doctor.py
 !scripts/prefetch_local_models.py
 !scripts/preflight_local.py
-!scripts/backup_paul.py
 !scripts/setup_tts_voices.py
 !scripts/setup_project_clis.sh
 !scripts/setup_workflow_loop_smoke.py
@@ -125,11 +136,7 @@ scripts/*
 !scripts/summarize_pytest_junit.py
 
 # --- Generated QA and benchmark evidence ---
-# Keep generated evidence out of source control. The one retained screenshot is
-# referenced by README.md and remains part of the canonical documentation.
 /artifacts/**
-!/artifacts/development-refactor-2026-09-05/
-!/artifacts/development-refactor-2026-09-05/threads-1440.png
 
 # --- Databases ---
 db/*
@@ -170,6 +177,8 @@ docs/skills/*
 scratch_e2e_thread_style/
 test.js
 server.log
+node_modules/
+*.log
 
 # --- Installer build artifacts ---
 installer/build/

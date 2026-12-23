@@ -401,7 +401,7 @@ def clean_text_for_tts(
     # Speak filenames and extensions as words before any punctuation is stripped.
     text = humanize_filenames_for_tts(text)
     # Then expand remaining domain-like dotted names so splitters/engines cannot
-    # drop leading labels ("storefront.example.com" must not become ".co.za").
+    # drop leading labels ("example.com" must not become ".co.za").
     text = humanize_domain_like_names_for_tts(text)
     if speakable_symbols:
         text = _make_symbols_speakable_for_tts(text)

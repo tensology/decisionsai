@@ -63,7 +63,7 @@ You may still include a ` ```mermaid ` fenced block in markdown. Chat renders an
 
 ### In Cursor (this IDE)
 
-For standalone analytical artifacts in Cursor chat, a [canvas](file:///Users/demo/.cursor/skills-cursor/canvas/SKILL.md) may still be appropriate for data-heavy output. For classic Mermaid node/graph diagrams in DecisionsAI, use `show_mermaid_diagram` or fenced mermaid blocks.
+For standalone analytical artifacts in Cursor chat, a [canvas](file://~/.cursor/skills-cursor/canvas/SKILL.md) may still be appropriate for data-heavy output. For classic Mermaid node/graph diagrams in DecisionsAI, use `show_mermaid_diagram` or fenced mermaid blocks.
 
 ## Mermaid quality bar
 

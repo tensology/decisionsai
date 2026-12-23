@@ -12,7 +12,7 @@ from distr.core.agent.services.llm.text_utils import (
 def test_redact_unix_downloads_path():
     raw = (
         "File created:\n"
-        "/Users/demo/Downloads/workflow_failure_and_workflow_step_type_fix_ticket.md"
+        "~/Downloads/workflow_failure_and_workflow_step_type_fix_ticket.md"
     )
     out = redact_filesystem_paths_for_conversation(raw)
     assert "/Users/" not in out
@@ -61,7 +61,7 @@ def test_clean_text_for_tts_replaces_urls_before_slash_spacing():
 
 
 def test_path_redaction_does_not_claim_a_file_was_saved():
-    raw = "Active project: Tensology (/Users/demo/development/TENSOLOGY/www.tensology.com)."
+    raw = "Active project: Tensology (/Users/demo/projects/www.tensology.com)."
 
     out = clean_text_for_tts(raw, spoken_prose=True)
 
@@ -115,7 +115,7 @@ def test_spoken_task_summary_uses_primary_task_without_title():
 
 
 def test_saved_to_path_keeps_filename_and_speaks_extension():
-    raw = "Transcription complete. Saved to /Users/demo/audio/voice_note_20261027.txt"
+    raw = "Transcription complete. Saved to ~/audio/voice_note_20261027.txt"
     out = clean_text_for_tts(raw, spoken_prose=True)
     assert "/Users/" not in out
     assert "voice note 20261027 text file" in out

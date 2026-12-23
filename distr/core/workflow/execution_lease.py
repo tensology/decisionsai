@@ -1,6 +1,6 @@
 """Working-directory single-writer execution lease for multi-thread Development.
 
-Generalizes single-writer workspace safety beyond Plan my Charter to every
+Generalizes single-writer workspace safety beyond Booking Portal to every
 project while preserving safe parallelism:
 - Read-only / audit / browser verification executions never block or get blocked.
 - Concurrent threads operating in **separate git worktrees** have distinct

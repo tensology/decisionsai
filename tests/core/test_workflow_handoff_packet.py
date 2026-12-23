@@ -30,7 +30,7 @@ def test_reporting_context_preserves_concrete_test_evidence_via_semantic_aliases
     report = """Status: completed
 Summary: Ran the exact named suite.
 Tests run:
-`/Users/demo/.virtualenvs/decisions/bin/python -m pytest tests/core/test_example.py`
+`~/.virtualenvs/decisions/bin/python -m pytest tests/core/test_example.py`
 7 passed in 0.55s
 Exit code: `0`
 Drift check: None.

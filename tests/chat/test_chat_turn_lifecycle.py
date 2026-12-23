@@ -277,7 +277,7 @@ def test_redaction_and_bounded_metadata(monkeypatch):
         "tool_started",
         turn_id=turn_id,
         title="Calling API",
-        detail="Authorization: Bearer abcdefghijklmnop /Users/demo/private/file.txt",
+        detail="Authorization: Bearer abcdefghijklmnop ~/private/file.txt",
         metadata={
             "api_key": "sk-super-secret-value",
             "arguments": {"password": "hunter2"},

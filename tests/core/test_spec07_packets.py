@@ -107,7 +107,7 @@ def test_missing_artifact_records_attempt_and_specific_mechanical_remedy(evidenc
 def test_report_redacts_paths_and_secrets_but_keeps_skip_reason():
     report = validation.render_report({"status": "complete", "items": [
         {"id": "2", "state": "skipped", "live": False,
-         "reason": "Awaiting review of /Users/demo/client/report.pdf"}], "for_owner": "Review the capture."})
+         "reason": "Awaiting review of ~/client/report.pdf"}], "for_owner": "Review the capture."})
     assert "/Users/demo" not in report
     assert "skipped; not live; Awaiting review of [local path]" in report
     assert "For the owner: Review the capture." in report

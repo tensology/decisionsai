@@ -42,7 +42,7 @@ DOC_BODY = f"# {TITLE}\n\n{P1}\n\n{P2_OLD}\n\n{P3}\n"
 PROMPT = (
     f"In the {TITLE} document, change the second paragraph to say: {P2_NEW}"
 )
-ARTIFACTS = Path("/Users/demo/agent-tools")
+ARTIFACTS = Path("~/agent-tools")
 VIDEO_PATH = ARTIFACTS / "doc-edit-e2e.webm"
 MID_PATH = ARTIFACTS / "doc-edit-e2e-mid.png"
 FRAMES_DIR = ARTIFACTS / "doc-edit-e2e-frames"

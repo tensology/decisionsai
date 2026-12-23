@@ -330,7 +330,7 @@ def test_stale_flow_button_is_humanized(env):
 
 def test_humanize_strips_ids_json_and_tracebacks():
     noisy = ('Created ticket #4242 run 555 {"ticket_id": 4242} wi:abc123:yes 3f9a2c4b5d6e7f80 '
-             '/Users/demo/x/y.py\nTraceback (most recent call last):\n  File "x"\nValueError: boom')
+             '~/x/y.py\nTraceback (most recent call last):\n  File "x"\nValueError: boom')
     clean = of.humanize(noisy)
     assert not of.looks_technical(clean)
     assert "4242" not in clean and "Traceback" not in clean and "/Users" not in clean

@@ -351,7 +351,7 @@ class KanbanTicketTool(
 
             if action == "create_ticket" and not has_explicit_ticket_content and any(
                 phrase in text_norm
-                for phrase in ("mp web dev", "store front", "store front", "storefront")
+                for phrase in ("storefront web", "store front", "storefront")
             ) and any(
                 phrase in text_norm
                 for phrase in ("group", "chat", "message", "photo", "screenshot", "screen shot")

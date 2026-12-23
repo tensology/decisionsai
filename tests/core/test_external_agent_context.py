@@ -144,7 +144,7 @@ def test_codex_thread_context_reads_matching_rollout_transcript(tmp_path, monkey
             1770000000,
             1770000000000,
             "codex",
-            "/Users/demo/development/WORK/EXAMPLE-STUDIO/dpp.sampleshop.co.za",
+            "~/development/WORK/EXAMPLE-STUDIO/dpp.sampleshop.co.za",
             "PAGES NOT RUNNING PROPERLY.",
             0,
             "PAGES NOT RUNNING PROPERLY.",
@@ -214,7 +214,7 @@ def test_codex_thread_context_generic_conversation_request_uses_latest_thread(tm
             1770000100,
             1770000100000,
             "codex",
-            "/Users/demo/development/TENSOLOGY/DECISIONS",
+            "DECISIONS",
             "Newest DecisionsAI task",
             0,
             "",
@@ -248,7 +248,7 @@ def test_codex_thread_context_tool_returns_voice_first_reference(monkeypatch):
             "found": True,
             "thread": {
                 "id": "thread-1",
-                "cwd": "/Users/demo/development/TENSOLOGY/DECISIONS",
+                "cwd": "DECISIONS",
                 "title": "Codex conversation handoff",
             },
             "project_name": "DecisionsAI",
@@ -272,14 +272,14 @@ def test_cursor_workspaces_are_read_from_workspace_storage(tmp_path, monkeypatch
     workspace = storage / "abc123"
     workspace.mkdir(parents=True)
     (workspace / "workspace.json").write_text(
-        json.dumps({"folder": "file:///Users/demo/development/TENSOLOGY/DECISIONS/DecisionsAI"}),
+        json.dumps({"folder": "file://DecisionsAI"}),
         encoding="utf-8",
     )
     monkeypatch.setenv("CURSOR_WORKSPACE_STORAGE", str(storage))
 
     workspaces = list_cursor_workspaces(limit=1)
 
-    assert workspaces[0]["folder"] == "/Users/demo/development/TENSOLOGY/DECISIONS/DecisionsAI"
+    assert workspaces[0]["folder"] == "DecisionsAI"
 
 
 def test_cursor_threads_are_read_from_local_agent_transcripts(tmp_path, monkeypatch):
@@ -406,28 +406,28 @@ def test_agent_visibility_answer_is_conversational_not_raw_path_dump(monkeypatch
     context = SimpleNamespace(
         active_project=SimpleNamespace(
             name="Tensology",
-            folder_location="/Users/demo/development/TENSOLOGY/www.tensology.com",
+            folder_location="www.tensology.com",
         ),
         active_workflows=[],
         active_executions=[],
         external_agent_context={
             "codex_threads": [
                 {
-                    "cwd": "/Users/demo/development/TENSOLOGY/DECISIONS",
+                    "cwd": "DECISIONS",
                     "title": "There are ways you can actually see all of the projects that are in codecs and cursor through their extensions, their plugins.",
                 },
                 {
-                    "cwd": "/Users/demo/development/WORK/EXAMPLE-STUDIO/dpp.sampleshop.co.za",
+                    "cwd": "~/development/WORK/EXAMPLE-STUDIO/dpp.sampleshop.co.za",
                     "title": "PAGES NOT RUNNING PROPERLY.",
                 },
                 {
-                    "cwd": "/Users/demo/development/TENSOLOGY/DECISIONS",
+                    "cwd": "DECISIONS",
                     "title": "Fix ElevenLabs TTS crackle",
                 },
             ],
             "cursor_workspaces": [
-                {"folder": "/Users/demo/development/TENSOLOGY/www.tensology.com"},
-                {"folder": "/Users/demo/development/WORK/EXAMPLE-STUDIO/www.mobileapp.example.com"},
+                {"folder": "www.tensology.com"},
+                {"folder": "~/development/WORK/EXAMPLE-STUDIO/www.mobileapp.example.com"},
             ],
         },
     )

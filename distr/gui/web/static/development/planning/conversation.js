@@ -6479,7 +6479,7 @@ export function createPlanConversation(host, root) {
             onRenderBlender3d: (spec) => api(path(session, '/blender-3d-layers/render'), { method: 'POST', body: spec }),
             onExportMp4: exportTimelineMp4,
             onPreviewEdit: body => api(path(session, '/cutroom-preview'), {
-                method: 'POST', body: { ...body, provider: session.provider, model: session.model },
+                method: 'POST', body: body?.kind === 'voice' ? body : { ...body, provider: session.provider, model: session.model },
             }),
             onApplyEdit: saveLayers,
             onAiSuggestLayers: ({ addLayers }) => openAiLayerSuggestDrawer({

@@ -15,12 +15,12 @@ from distr.core.workflow import development_harness as harness
 from tests.core.test_development_harness import _database
 
 STOREFRONT_1114 = (
-    "In /Users/demo/development/WORK/EXAMPLE-STUDIO/www.storefront.example.com/backend/webapp, run the Storefront virtualenv "
-    "Python command `/Users/demo/.virtualenvs/storefront/bin/python /Users/demo/development/WORK/EXAMPLE-STUDIO/"
+    "In ~/development/WORK/EXAMPLE-STUDIO/www.storefront.example.com/backend/webapp, run the Storefront virtualenv "
+    "Python command `~/.virtualenvs/storefront/bin/python ~/development/WORK/EXAMPLE-STUDIO/"
     "www.storefront.example.com/backend/webapp/manage.py load_latest_db`. Report whether it completed successfully, and "
     "include any important stdout/stderr if it fails.\n\n"
     "Run continuity: read and update the retained Decisions automation memory at "
-    "/Users/demo/.codex/automations/.decisions-state/load-latest-storefront-db/memory.md. "
+    "~/.codex/automations/.decisions-state/load-latest-storefront-db/memory.md. "
     "Do not create another scheduler or recurring task."
 )
 DAILY_DECLARATION_CONTINUITY = (
