@@ -12,13 +12,21 @@ import os
 from pathlib import Path
 from typing import Any
 
+from distr.core.incoming.injection_firewall import sanitize_external_payload
 from distr.core.incoming.reply_contract import ReplyContract, build_verified_reply_draft
+from distr.core.trust.blind_verifier import verify_patch_blindly
+from distr.core.trust.earned_autonomy import EarnedAutonomyStore
+from distr.core.trust.shadow_replay import build_shadow_and_rollback_proof
+from distr.core.trust.taint_gate import check_tainted_tool_call
+from distr.core.trust.worktree_pool import WarmWorktreePool
 from distr.core.trust.worktree_sandbox import EphemeralWorktree
+from distr.core.turn_runtime.speculative_race import run_speculative_race
 from distr.core.turn_runtime.tiered_router import (
     route_on_provider_error,
     score_coding_complexity,
     select_execution_tier,
 )
+from distr.core.work_intake.acceptance_compiler import AcceptanceContract, compile_acceptance_contract
 from distr.core.work_intake.capability_lease import (
     IMPLEMENTATION_CAPABILITIES,
     READ_ONLY_CAPABILITIES,
@@ -26,6 +34,7 @@ from distr.core.work_intake.capability_lease import (
     issue_lease,
 )
 from distr.core.work_intake.ledger import IllegalStateTransition, WorkItemLedger
+from distr.core.work_intake.project_invariants import ProjectInvariantStore
 
 logger = logging.getLogger(__name__)
 
@@ -386,6 +395,88 @@ def record_draft_outcome(
     return {"work_item_id": wid, "state": state, "updated": True}
 
 
+def prepare_frontier_work_item(
+    *,
+    ticket_id: int | None = None,
+    chat_id: int | None = None,
+    project_key: str = "default",
+    task_class: str = "general",
+    raw_request: str,
+    source_channel: str = "gmail",
+    sender: str = "",
+    audit_only: bool = False,
+    db_path: str | Path | None = None,
+    invariants_db: str | Path | None = None,
+    trust_db: str | Path | None = None,
+) -> dict[str, Any]:
+    """Unified F1+F2+F5+W1-W4 entry point: sanitize, pull invariants, compile contract, issue lease."""
+    wid = _work_item_id(ticket_id=ticket_id, chat_id=chat_id)
+    firewall = sanitize_external_payload(raw_request, source_channel=source_channel, sender=sender)
+    with ProjectInvariantStore(invariants_db) as inv_store:
+        invariants = inv_store.relevant_invariants(project_key, prompt=firewall["clean_text"])
+    with EarnedAutonomyStore(trust_db) as trust_store:
+        trust = trust_store.trust_profile(project_key, task_class)
+
+    contract = compile_acceptance_contract(
+        work_item_id=wid,
+        raw_request=firewall["clean_text"],
+        source_channel=source_channel,
+        project_invariants=invariants,
+        audit_only=audit_only,
+    )
+    intake = record_intake_and_lease(
+        ticket_id=ticket_id,
+        chat_id=chat_id,
+        source_channel=source_channel,
+        quote=firewall["clean_text"],
+        audit_only=audit_only,
+        db_path=db_path,
+    )
+    if contract.needs_clarification:
+        record_needs_you(
+            ticket_id=ticket_id,
+            chat_id=chat_id,
+            reason="preflight_clarification_required",
+            details={"question": contract.clarification_question},
+            db_path=db_path,
+        )
+    return {
+        **intake,
+        "firewall": firewall,
+        "contract": contract,
+        "invariants": invariants,
+        "trust_profile": trust,
+    }
+
+
+def verify_frontier_worktree(
+    *,
+    worktree_path: str | Path,
+    original_request: str,
+    contract: AcceptanceContract,
+    test_passed: bool,
+    audit_only: bool = False,
+    shadow_probe: Any = None,
+    adversarial_probe: Any = None,
+) -> dict[str, Any]:
+    """Unified F1+F4 verification gate: Shadow Replay + 1-Click Rollback Proof + Blind Verifier."""
+    shadow = build_shadow_and_rollback_proof(worktree_path, shadow_probe=shadow_probe)
+    blind = verify_patch_blindly(
+        original_request=original_request,
+        contract=contract,
+        git_diff=shadow["rollback_patch"],
+        test_passed=test_passed,
+        audit_only=audit_only,
+        adversarial_probe=adversarial_probe,
+    )
+    approved = bool(blind["approved_for_qa"] and shadow["ready_to_land"])
+    return {
+        "approved_for_qa": approved,
+        "blind_verifier": blind,
+        "shadow_replay": shadow,
+    }
+
+
 def resume_in_flight_work_items(db_path: str | Path | None = None) -> list[dict[str, Any]]:
     """Return all crash-interrupted SCOPED/RUNNING/VERIFYING work items for startup resume."""
     with _ledger(db_path) as ledger:
@@ -393,8 +484,16 @@ def resume_in_flight_work_items(db_path: str | Path | None = None) -> list[dict[
 
 
 __all__ = [
+    "AcceptanceContract",
+    "EarnedAutonomyStore",
     "EphemeralWorktree",
+    "ProjectInvariantStore",
+    "WarmWorktreePool",
     "authorize_or_propose_action",
+    "build_shadow_and_rollback_proof",
+    "check_tainted_tool_call",
+    "compile_acceptance_contract",
+    "prepare_frontier_work_item",
     "record_draft_outcome",
     "record_execution_started",
     "record_intake_and_lease",
@@ -402,6 +501,10 @@ __all__ = [
     "record_verified_draft_ready",
     "resume_in_flight_work_items",
     "route_on_provider_error",
+    "run_speculative_race",
+    "sanitize_external_payload",
     "score_coding_complexity",
     "select_execution_tier",
+    "verify_frontier_worktree",
+    "verify_patch_blindly",
 ]
