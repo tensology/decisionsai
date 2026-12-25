@@ -69,7 +69,10 @@ export function createThreadLiveUpdates({
                     onExecutionDelta?.(id, message.execution);
                     const status = String(message.execution.status || '').toLowerCase();
                     if (TERMINAL_DELTA_STATUSES.has(status)) {
-                        scheduleRefresh(id, 140);
+                        scheduleRefresh(id, 120);
+                        window.setTimeout(() => {
+                            if (isActive(id)) refresh();
+                        }, 700);
                     }
                     return;
                 }

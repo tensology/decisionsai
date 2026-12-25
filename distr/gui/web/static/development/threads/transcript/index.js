@@ -1607,11 +1607,30 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         if (!streamPaintTimer) streamPaintTimer = window.setTimeout(paintStreamDraft, 40);
     }
 
-    function syncStreamFromRun() {
+    function hasPersistedReplyForLatestUser(chat) {
+        const msgs = Array.isArray(chat?.messages) ? chat.messages : [];
+        let lastUserIdx = -1;
+        let lastAssistantIdx = -1;
+        msgs.forEach((m, idx) => {
+            const role = String(m?.role || 'assistant').toLowerCase();
+            if (role === 'user') lastUserIdx = idx;
+            else if (role === 'assistant' && !m?.spoken && !ticketMovePresentation(m) && String(m?.content || '').trim()) {
+                lastAssistantIdx = idx;
+            }
+        });
+        return lastUserIdx < 0 || lastAssistantIdx > lastUserIdx;
+    }
+
+    function syncStreamFromRun(chat) {
         const run = context.currentRun || {};
         const active = ['initializing', 'queued', 'running'].includes(String(run.status || '').toLowerCase());
         const official = String(run.streamed_output || '');
         if (!active) {
+            // Do not wipe the live streamed response on terminal execution_delta
+            // until the persisted assistant message has arrived in chat.messages.
+            if (streamText && !hasPersistedReplyForLatestUser(chat || context.currentChat)) {
+                return;
+            }
             streamText = '';
             if (streamPaintTimer) {
                 window.clearTimeout(streamPaintTimer);
@@ -1719,6 +1738,9 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
         const activeEvents = [...(Array.isArray(active?.events) ? active.events : []), ...liveLegacyActivityEvents(chat)];
         const assistantIdentity = window.DecisionsAssistantIdentity?.html() || '<span class="assistant-avatar-fallback" aria-hidden="true"></span>';
         if (!runActive) {
+            if (streamText && !hasPersistedReplyForLatestUser(chat)) {
+                return `<article class="studio-message active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body"><div class="active-turn-draft message-markdown" data-thread-stream>${assistantMarkdown(streamText)}</div></div></article>`;
+            }
             return runStatus === 'blocked' && proactiveSummary
                 ? `<article class="studio-message active-turn"><div class="message-avatar" data-assistant-identity>${assistantIdentity}</div><div class="message-body" role="status">${actions.escapeHtml(proactiveSummary)}</div></article>`
                 : '';
@@ -1778,14 +1800,18 @@ const ROUTINE_SHELL_TOOLS = new Set(['bash', 'sh', 'zsh', 'shell', 'run_shell', 
     }
 
     function syncDurableTurnActivity() {
-        syncStreamFromRun();
+        syncStreamFromRun(context.currentChat);
         if (!context.currentChat) return;
         const list = el('message-list'); list.__lastRenderedHtml = null; // in-place edit: next full render must not be skipped
         const focusedKey = captureActivityState(list);
         const current = list.querySelector('.active-turn');
         const html = durableTurnActivity(context.currentChat);
         if (!html) {
-            if (current) current.remove();
+            // Keep the streamed draft visible across the gap between terminal
+            // execution_delta and the full refresh carrying the persisted reply.
+            if (current && !(streamText && !hasPersistedReplyForLatestUser(context.currentChat))) {
+                current.remove();
+            }
         } else if (current) {
             current.outerHTML = html;
         } else {
