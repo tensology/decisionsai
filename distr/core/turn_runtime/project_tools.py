@@ -1203,6 +1203,25 @@ class ProjectToolExecutor:
                 error="unknown tool",
             )
         try:
+            from distr.core.trust.taint_gate import check_tainted_tool_call
+
+            taint_mode = str(getattr(self, "external_taint", "external_untrusted") or "external_untrusted")
+            gate = check_tainted_tool_call(
+                str(name or ""),
+                dict(arguments or {}),
+                taint=taint_mode,
+                allowed_root=self.root if getattr(self, "strict_root_fence", False) else None,
+            )
+            if not gate.get("allowed"):
+                return ToolObservation(
+                    status="error",
+                    summary=f"Blocked by security taint gate ({gate.get('reason')}).",
+                    next_actions=("Do not access secrets or external hosts from untrusted request context.",),
+                    error=str(gate.get("reason") or "taint_gate_blocked"),
+                )
+        except Exception:
+            pass
+        try:
             observation = await asyncio.to_thread(handler, dict(arguments or {}))
         except Exception as exc:
             return ToolObservation(

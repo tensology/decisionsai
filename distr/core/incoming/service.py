@@ -404,10 +404,13 @@ def ingest_gmail_as_work(
     attachments: Any = None,
 ) -> dict[str, Any]:
     """Create a WorkIntake(source=gmail) decision, mirroring Telegram channel intake."""
+    from distr.core.incoming.injection_firewall import sanitize_external_payload
     from distr.core.incoming.mail_attachments import work_intake_attachments
     from distr.core.work_intake import WorkIntake, get_work_intake_service
 
-    text_body = str(body or "").strip() or str(subject or "").strip() or "Incoming Gmail message"
+    raw_body = str(body or "").strip() or str(subject or "").strip() or "Incoming Gmail message"
+    fw = sanitize_external_payload(raw_body, source_channel="gmail", sender=str(sender or ""))
+    text_body = fw["clean_text"] or str(subject or "").strip() or "Incoming Gmail message"
     subject_clean = str(subject or "").strip()
     intake_attachments = work_intake_attachments(attachments)
     if force_ticket and not text_body.lower().startswith(("create a ticket", "create ticket")):
@@ -424,7 +427,14 @@ def ingest_gmail_as_work(
             board_hint=str(board_hint or ""),
             project_hint=str(project_hint or ""),
             attachments=intake_attachments,
-            metadata={"subject": subject_clean, "channel": "gmail", "attachment_count": len(intake_attachments)},
+            metadata={
+                "subject": subject_clean,
+                "channel": "gmail",
+                "attachment_count": len(intake_attachments),
+                "taint": fw["taint"],
+                "injection_detected": fw["injection_detected"],
+                "injection_signals": fw["signals"],
+            },
         )
     )
     return decision.to_dict()

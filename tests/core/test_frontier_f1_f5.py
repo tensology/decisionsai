@@ -171,3 +171,58 @@ def test_f4_f5_shadow_rollback_invariants_earned_autonomy_and_unified_pipeline(t
         assert gate["blind_verifier"]["verdict"] == "unbroken"
     finally:
         pool.shutdown()
+
+
+def test_production_hot_paths_live_taint_gate_and_live_qa_gate(tmp_path: Path) -> None:
+    import asyncio
+    from distr.core.turn_runtime.project_tools import ProjectToolExecutor
+    from distr.core.work_intake.engine_v2 import enforce_live_qa_gate, get_warm_worktree_pool
+
+    repo = tmp_path / "live_repo"
+    _init_git_repo(repo)
+    (repo / ".env").write_text("SECRET_KEY=super-secret-value\n", encoding="utf-8")
+
+    # 1. Live ProjectToolExecutor.execute physically blocks reading .env under F2 taint gate
+    tools = ProjectToolExecutor(repo)
+    obs = asyncio.run(tools.execute("read_file", {"path": str(repo / ".env")}))
+    assert obs.status == "error"
+    assert "tainted_secret_path_blocked" in str(obs.error)
+
+    # 2. Live QA gate blocks a diff containing a leaked API key or skipped test
+    (repo / "app.py").write_text("VALUE = 2\nKEY = 'sk-1234567890123456789012345'\n", encoding="utf-8")
+    trust_db = tmp_path / "live_trust.db"
+    inv_db = tmp_path / "live_inv.db"
+    blocked = enforce_live_qa_gate(
+        ticket_id=701,
+        project_key="liveproj",
+        project_folder=repo,
+        ticket_text="Update VALUE in app.py",
+        invariants_db=inv_db,
+        trust_db=trust_db,
+    )
+    assert blocked["approved_for_qa"] is False
+    assert blocked["findings"]
+
+    # 3. Clean diff passes live QA gate with verified rollback proof and updates trust score
+    (repo / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
+    approved = enforce_live_qa_gate(
+        ticket_id=701,
+        project_key="liveproj",
+        project_folder=repo,
+        ticket_text="Update VALUE in app.py",
+        invariants_db=inv_db,
+        trust_db=trust_db,
+    )
+    assert approved["approved_for_qa"] is True
+    assert approved["rollback_verified"] is True
+    assert approved["patch_hash"]
+
+    # 4. Warm pool registry works for the live repo
+    pool = get_warm_worktree_pool(repo, pool_size=1)
+    try:
+        assert pool.warm() >= 1
+        wt = pool.acquire()
+        assert wt["pool_hit"] is True
+        pool.release(wt["path"], reuse=False)
+    finally:
+        pool.shutdown()

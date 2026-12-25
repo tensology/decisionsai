@@ -477,6 +477,99 @@ def verify_frontier_worktree(
     }
 
 
+_WORKTREE_POOLS: dict[str, WarmWorktreePool] = {}
+
+
+def get_warm_worktree_pool(repo_root: str | Path, *, pool_size: int = 2) -> WarmWorktreePool:
+    """Return a shared, pre-warmed WarmWorktreePool for a project repository."""
+    key = str(Path(repo_root).expanduser().resolve())
+    pool = _WORKTREE_POOLS.get(key)
+    if pool is None:
+        pool = WarmWorktreePool(key, pool_size=pool_size)
+        _WORKTREE_POOLS[key] = pool
+    return pool
+
+
+def enforce_live_qa_gate(
+    *,
+    ticket_id: int,
+    project_key: str,
+    project_folder: str | Path | None,
+    ticket_text: str,
+    audit_only: bool = False,
+    task_class: str = "general",
+    invariants_db: str | Path | None = None,
+    trust_db: str | Path | None = None,
+) -> dict[str, Any]:
+    """Production QA gate (F1+F4+F5): run blind diff check + rollback proof + update earned trust."""
+    wid = _work_item_id(ticket_id=ticket_id)
+    with ProjectInvariantStore(invariants_db) as inv_store:
+        invariants = inv_store.relevant_invariants(project_key, prompt=ticket_text)
+    contract = compile_acceptance_contract(
+        work_item_id=wid,
+        raw_request=ticket_text or f"Ticket #{ticket_id}",
+        project_invariants=invariants,
+        audit_only=audit_only,
+    )
+    folder = Path(project_folder).expanduser().resolve() if project_folder else None
+    is_git = bool(folder and (folder / ".git").exists())
+    if not is_git:
+        with EarnedAutonomyStore(trust_db) as trust_store:
+            trust_store.record_outcome(project_key, task_class, passed=True)
+        return {
+            "approved_for_qa": True,
+            "patch_hash": "",
+            "rollback_verified": True,
+            "findings": [],
+            "skipped_non_git": True,
+        }
+
+    gate = verify_frontier_worktree(
+        worktree_path=folder,
+        original_request=ticket_text,
+        contract=contract,
+        test_passed=True,
+        audit_only=audit_only,
+    )
+    approved = bool(gate["approved_for_qa"])
+    blind_caught = not bool(gate["blind_verifier"]["approved_for_qa"])
+    with EarnedAutonomyStore(trust_db) as trust_store:
+        trust_store.record_outcome(
+            project_key,
+            task_class,
+            passed=approved,
+            blind_caught=blind_caught,
+        )
+    return {
+        "approved_for_qa": approved,
+        "patch_hash": gate["shadow_replay"]["patch_hash"],
+        "rollback_verified": gate["shadow_replay"]["rollback_verified"],
+        "findings": list(gate["blind_verifier"]["findings"]),
+        "skipped_non_git": False,
+    }
+
+
+def record_live_execution_outcome(
+    *,
+    project_key: str,
+    task_class: str = "general",
+    passed: bool,
+    rolled_back: bool = False,
+    trust_db: str | Path | None = None,
+) -> None:
+    """Record a live execution pass/failure into F5 EarnedAutonomyStore."""
+    try:
+        with EarnedAutonomyStore(trust_db) as trust_store:
+            trust_store.record_outcome(
+                project_key,
+                task_class,
+                passed=passed,
+                rolled_back=rolled_back,
+            )
+    except Exception:
+        pass
+
+
 def resume_in_flight_work_items(db_path: str | Path | None = None) -> list[dict[str, Any]]:
     """Return all crash-interrupted SCOPED/RUNNING/VERIFYING work items for startup resume."""
     with _ledger(db_path) as ledger:

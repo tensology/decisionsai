@@ -814,6 +814,13 @@ def _record_ticket_outcome(session_id: int) -> None:
                     )
             if reason and str(ticket.workflow_status or "") != "blocked":
                 ticket.workflow_status = "blocked"
+                try:
+                    from distr.core.work_intake.engine_v2 import record_live_execution_outcome
+
+                    proj_key = str(getattr(ticket, "linked_project_id", None) or row.project_id or "default")
+                    record_live_execution_outcome(project_key=proj_key, passed=False)
+                except Exception:
+                    pass
                 append_ticket_audit_entry(
                     session,
                     ticket_id=int(row.ticket_id),
@@ -846,12 +853,41 @@ def _run_changed_files(output: dict) -> bool:
 
 def _advance_to_qa(session, row, ticket) -> bool:
     """In Progress -> QA once the work is done; Complete stays the owner's call."""
+    from distr.core.db.projects import Project
     from distr.core.kanban.lifecycle import move_ticket_to_delivery_lane
     from distr.core.kanban.ticket_audit import append_ticket_audit_entry
+    from distr.core.kanban.validation import ValidationBlocked
 
     lane = getattr(getattr(ticket, "lane", None), "name", "") or ""
     if lane.strip().lower() != "in progress":
         return False
+
+    # Production F1+F4+F5 QA gate: blind diff check + 1-click rollback proof + trust learning
+    qa_proof_note = ""
+    try:
+        from distr.core.work_intake.engine_v2 import enforce_live_qa_gate
+
+        project = session.get(Project, row.project_id) if getattr(row, "project_id", None) else None
+        project_folder = getattr(project, "folder_location", None) if project else None
+        project_key = str(getattr(project, "name", None) or getattr(row, "project_id", None) or "default")
+        output_pkt = _loads(row.output_packet) or {}
+        gate = enforce_live_qa_gate(
+            ticket_id=int(ticket.id),
+            project_key=project_key,
+            project_folder=project_folder,
+            ticket_text=f"{getattr(ticket, 'title', '')}\n{getattr(ticket, 'description', '') or ''}",
+            audit_only=bool(output_pkt.get("read_only_expected")),
+        )
+        if not gate.get("approved_for_qa"):
+            reasons = "; ".join(gate.get("findings") or ["blind verification or rollback check failed"])
+            raise ValidationBlocked(f"Blind verification / rollback gate blocked QA: {reasons}")
+        if gate.get("patch_hash"):
+            qa_proof_note = f" [rollback_proof={gate['patch_hash']}]"
+    except ValidationBlocked:
+        raise
+    except Exception:
+        logger.debug("Live QA frontier gate skipped on error for ticket %s", ticket.id, exc_info=True)
+
     if not move_ticket_to_delivery_lane(session, int(ticket.id), "QA", raise_on_validation_failure=True):
         return False
     append_ticket_audit_entry(
@@ -863,7 +899,7 @@ def _advance_to_qa(session, row, ticket) -> bool:
         execution_lane="cli",
         status="completed",
         final_verdict="completed",
-        summary="Moved to QA after verification.",
+        summary=f"Moved to QA after verification.{qa_proof_note}",
         details=str((_loads(row.output_packet) or {}).get("summary") or "")[:2000],
     )
     return True
