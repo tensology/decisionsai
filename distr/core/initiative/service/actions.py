@@ -439,8 +439,8 @@ class InitiativeActionMixin:
                 return
         except Exception:
             logger.debug("Initiative notice dedup check failed", exc_info=True)
-        msg = f"{msg}{self._situational_suffix()}"
-        # Chat gets a notice, not "Suggestion: <task brief>" (that reads like a reply to injection).
+        # Keep user-facing Telegram and chat notices clean: never append raw
+        # internal handoff paths, cycle timings, or unrelated desktop app titles.
         self._log_to_chat(msg, settings)
         if action.action_type in ("board_triage", "message_triage", "email_triage") and not settings.get("initiative_telegram_notify_suggestions", False):
             logger.info(

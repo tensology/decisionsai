@@ -404,3 +404,32 @@ def test_orchestrator_triage_reply_can_show_numbered_decisions(monkeypatch, tmp_
     assert "Pending items:" in sent
     assert "Hermes" not in sent
     assert "1. Create a ticket from Telegram?" in sent
+
+
+def test_deliver_suggestion_never_appends_internal_handoff_or_desktop_noise(tmp_path):
+    from distr.core.initiative.proposed_action import ProposedAction
+    from distr.core.initiative.tiers import PermissionTier
+
+    svc = _service(tmp_path)
+    svc._cycle_situational = {
+        "last_cycle_age": "35s",
+        "handoff_peek": "- Pack key custody distr/core/packs/keycustody.py: macOS Keychain",
+        "desktop": {"app": "QuickTime Player", "title": ""},
+    }
+    sent_messages: list[str] = []
+    svc._log_to_chat = MagicMock()
+    svc._send_telegram_if_allowed = lambda msg, *_a, **_kw: sent_messages.append(msg)
+
+    action = ProposedAction(
+        action_type="suggestion",
+        description="Ticket #519 failed on PayFast checkout and needs your retry.",
+        draft="Ticket #519 failed on PayFast checkout and needs your retry.",
+        payload={"state_fingerprint": "ticket-519-failed-clean"},
+    )
+    svc._deliver_suggestion(action, {"initiative_telegram_notify_suggestions": True}, tier=None)
+
+    assert len(sent_messages) == 1
+    assert "handoff:" not in sent_messages[0]
+    assert "QuickTime Player" not in sent_messages[0]
+    assert "last cycle" not in sent_messages[0]
+    assert "Ticket #519" in sent_messages[0]

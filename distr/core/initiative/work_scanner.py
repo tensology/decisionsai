@@ -440,19 +440,10 @@ def _scan_external_boards(scan: dict[str, Any]) -> None:
             ],
         }
         scan["boards"].append(board_row)
-        total = sum(lane.get("ticket_count", 0) for lane in board_row["lanes"])
-        if total:
-            scan["proposals"].append({
-                "action_type": "board_triage",
-                "description": f"{board_row['name']} ({provider}) has {_count_phrase(total, 'fetched item')} available for review.",
-                "payload": {
-                    "source": provider,
-                    "board_id": board_row["id"],
-                    "external_board_id": ext_id,
-                    "confidence": 0.64,
-                    "risk_level": "low",
-                },
-            })
+        # Do not emit generic "has N fetched items available for review" bulk-count
+        # spam for synced external boards. Initiative nudges should only fire for
+        # concrete actionable items (failed/blocked runs, dormant In Progress work,
+        # or new proposals/drafts needing approval).
 
 
 def _ticket_row(ticket: Any, lane_name: str, board: Any) -> dict[str, Any]:
