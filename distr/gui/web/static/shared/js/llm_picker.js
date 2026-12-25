@@ -260,17 +260,20 @@
     function ensureModalDom() {
         ensureStyles();
         var el = document.getElementById('llm_benchmark_modal');
-        if (el) return el;
-        el = document.createElement('div');
-        el.id = 'llm_benchmark_modal';
+        if (el && el.dataset && el.dataset.bmUpgraded === '1') return el;
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'llm_benchmark_modal';
+            document.body.appendChild(el);
+        }
         el.className = 'llm-bm-modal hidden';
         el.setAttribute('aria-hidden', 'true');
+        el.dataset.bmUpgraded = '1';
         el.innerHTML =
             '<div class="llm-bm-modal__backdrop" data-bm-close="1"></div>' +
             '<div class="llm-bm-modal__dialog" role="dialog" aria-modal="true" aria-label="LLM Leaderboard & Cost Comparison">' +
-            '<div id="llm_benchmark_modal_content" style="display:flex;flex-direction:column;height:100%;min-height:0;"></div>' +
+            '<div id="llm_benchmark_modal_content" style="display:flex;flex-direction:column;max-height:100%;min-height:0;"></div>' +
             '</div>';
-        document.body.appendChild(el);
 
         el.addEventListener('click', function (ev) {
             if (ev.target && ev.target.getAttribute('data-bm-close') === '1') {

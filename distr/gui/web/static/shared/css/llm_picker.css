@@ -19,7 +19,8 @@
     position: relative;
     z-index: 1;
     width: min(1120px, 100%);
-    max-height: min(88vh, 860px);
+    height: auto;
+    max-height: min(88vh, 820px);
     display: flex;
     flex-direction: column;
     background: #11183c;
