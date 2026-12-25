@@ -48,15 +48,15 @@
     <!-- Navigation Header -->
     <nav class="app-nav bg-[#1b2140]/95 backdrop-blur-md border-b border-white/10 sticky top-0 z-50" aria-label="Primary navigation">
         <div class="app-nav-shell w-full px-5">
-            <div class="app-nav-inner flex items-center justify-between h-12">
+            <div class="app-nav-inner flex items-center justify-between h-14">
                 <!-- Left: Brand -->
-                <div class="app-nav-left flex items-center space-x-8">
-                    <a href="/agents/" class="app-brand flex items-center cursor-pointer group relative font-['Quicksand',sans-serif]" style="margin-right: 16px;" title="DecisionsAI v{{ app_version or 'dev' }}" aria-label="DecisionsAI v{{ app_version or 'dev' }}">
-                        <span class="text-xl font-bold text-white tracking-tight" style="margin-right: 10px;">Decisions</span>
-                        <div class="relative inline-flex items-center justify-center overflow-visible" style="width: 26px; height: 26px; flex-shrink: 0;">
+                <div class="app-nav-left flex items-center" style="gap: 32px;">
+                    <a href="/agents/" class="app-brand flex items-center cursor-pointer group relative font-['Quicksand',sans-serif]" style="gap: 12px;" title="DecisionsAI v{{ app_version or 'dev' }}" aria-label="DecisionsAI v{{ app_version or 'dev' }}">
+                        <span class="font-bold text-white" style="font-size: 24px; letter-spacing: -1px; line-height: 1;">Decisions</span>
+                        <div class="relative inline-flex items-center justify-center overflow-visible" style="width: 32px; height: 32px; flex-shrink: 0;">
                             <img src="/assets/img/bolt.png" alt="" class="app-brand-bolt absolute z-0 pointer-events-none" style="left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(15deg);">
-                            <div class="relative z-10 rounded-full flex items-center justify-center shadow-lg" style="width: 26px; height: 26px; background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-secondary) 50%, var(--color-accent) 100%); box-shadow: 0 8px 12px -3px rgba(var(--color-primary-rgb), 0.2); opacity: 0.8;">
-                                <span class="text-white font-bold" style="font-size: 11px; line-height: 1;">AI</span>
+                            <div class="relative z-10 rounded-full flex items-center justify-center" style="width: 32px; height: 32px; background: linear-gradient(135deg, #f97316, #dc2626, #fb923c); opacity: 0.8;">
+                                <span class="text-white font-bold" style="font-size: 14px; line-height: 1;">AI</span>
                             </div>
                         </div>
                     </a>
