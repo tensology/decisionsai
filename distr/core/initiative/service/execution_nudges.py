@@ -253,7 +253,7 @@ class InitiativeNudgeMixin:
         prefix = f"{backend_label} has been quiet on {project_name} for {minutes} minutes."
         if instruction:
             prefix += f" It was working on: {instruction}."
-        return f"{prefix} Ask me to check it when you want me to step in."
+        return f"{prefix} Reply or tell me to restart it, check what stalled, or switch approach."
 
     def _execution_waiting_text(self, backend_label: str, project_name: str, instruction: str) -> str:
         prefix = f"{backend_label} for {project_name} is waiting for input."
@@ -271,13 +271,36 @@ class InitiativeNudgeMixin:
     ) -> str:
         if status == "completed":
             text = f"{backend_label} finished {project_name}."
-        else:
-            text = f"{backend_label} ran into an issue on {project_name}."
+            if instruction:
+                text += f" It was working on: {instruction}."
+            if result:
+                text += f" Result: {result}."
+            return text
+
+        from distr.core.workflow.billing_guard import is_billing_wall_error
+
+        if is_billing_wall_error(result):
+            text = f"{backend_label} stopped on {project_name} because the provider hit a credit limit."
+            if instruction:
+                text += f" Task: {instruction}."
+            return f"{text} Top up credits or tell me to retry it on a backup or local model."
+
+        text = f"{backend_label} failed on {project_name}."
         if instruction:
-            text += f" It was working on: {instruction}."
+            text += f" Task: {instruction}."
         if result:
-            text += f" Result: {result}."
-        return text
+            text += f" Reason: {result}."
+        return f"{text} Reply or tell me to retry it, inspect the failure, or switch approach."
+
+    @staticmethod
+    def _dormant_in_progress_text(
+        project_name: str,
+        ticket_id: int | str,
+        title: str,
+        reason: str,
+    ) -> str:
+        base = f"{project_name} ticket #{ticket_id} ({title}) is still In Progress but {reason}."
+        return f"{base} Reply or tell me to retry #{ticket_id}, inspect it, or switch models."
 
     def _looks_like_test_runtime_artifact(self, *values: Any) -> bool:
         raw = " ".join(str(value or "") for value in values).lower()
@@ -437,9 +460,11 @@ class InitiativeNudgeMixin:
                                     return
 
                 for run, workflow in workflow_rows:
-                    if workflow is not None and self._workflow_is_quiet_surface(workflow):
-                        continue
                     status = (run.status or "").strip().lower()
+                    # Quiet surfaces (automations, audits) suppress routine completions only,
+                    # never real failures or blocks that need the owner's attention.
+                    if workflow is not None and self._workflow_is_quiet_surface(workflow) and status == "completed":
+                        continue
                     workflow_name = self._short_label(getattr(workflow, "name", "") or f"workflow {run.workflow_id}")
                     if status in {"completed", "failed", "cancelled"}:
                         age_s = self._dt_age_s(run.completed_at or run.started_at)
@@ -632,5 +657,89 @@ class InitiativeNudgeMixin:
                                 sent_this_tick += 1
                                 if sent_this_tick >= max_notices:
                                     return
+
+                # Dormant / failed In-Progress ticket scan (strictly ignores QA, Done, Backlog)
+                sent_this_tick = self._maybe_nudge_dormant_in_progress_tickets(
+                    session, settings, max_notices=max_notices, sent_this_tick=sent_this_tick
+                )
         except Exception:
             logger.debug("InitiativeService: execution nudge scan failed", exc_info=True)
+
+    @staticmethod
+    def _is_in_progress_lane_only(lane_name: str) -> bool:
+        norm = " ".join(str(lane_name or "").strip().lower().split())
+        if norm in {"qa", "review", "done", "complete", "completed", "backlog", "archive", "archived"}:
+            return False
+        return norm in _WORKING_LANE_NAMES or norm == "in progress"
+
+    def _maybe_nudge_dormant_in_progress_tickets(
+        self,
+        session,
+        settings: dict,
+        *,
+        max_notices: int = 1,
+        sent_this_tick: int = 0,
+    ) -> int:
+        if sent_this_tick >= max_notices:
+            return sent_this_tick
+        from distr.core.db.kanban import KanbanBoard, KanbanLane, KanbanTicket, ProjectExecutionSession
+        from distr.core.workflow.billing_guard import is_billing_wall_error
+
+        dormant_after_s = float(getattr(self, "_dormant_ticket_after_s", 1800.0))
+        rows = (
+            session.query(KanbanTicket, KanbanLane.name, KanbanBoard.name)
+            .join(KanbanLane, KanbanLane.id == KanbanTicket.lane_id)
+            .join(KanbanBoard, KanbanBoard.id == KanbanLane.board_id)
+            .filter(KanbanTicket.merged_into_ticket_id.is_(None))
+            .order_by(KanbanTicket.id.desc())
+            .limit(40)
+            .all()
+        )
+        for ticket, lane_name, board_name in rows:
+            if not self._is_in_progress_lane_only(lane_name):
+                continue
+            latest = (
+                session.query(ProjectExecutionSession)
+                .filter(ProjectExecutionSession.ticket_id == ticket.id)
+                .order_by(ProjectExecutionSession.updated_at.desc())
+                .first()
+            )
+            status = str(getattr(latest, "status", "") or "").strip().lower() if latest else ""
+            age_s = self._dt_age_s(getattr(latest, "updated_at", None) if latest else getattr(ticket, "modified_date", None))
+            reason = ""
+            if latest is not None and status in {"failed", "blocked", "cancelled", "interrupted"}:
+                err = str(getattr(latest, "error", "") or "")
+                if is_billing_wall_error(err):
+                    reason = "stopped on a provider credit limit"
+                else:
+                    reason = f"its last run ended as '{status}'"
+            elif status in {"running", "queued", "dispatched", "observed"}:
+                if age_s is not None and age_s >= dormant_after_s:
+                    reason = f"has been idle for {int(age_s // 60)} minutes with no worker progress"
+            elif age_s is not None and age_s >= dormant_after_s:
+                reason = f"has been sitting dormant for {int(age_s // 60)} minutes with no active worker"
+            if not reason:
+                continue
+            key = f"ticket_dormant:{ticket.id}:{status or 'none'}"
+            if not self._notice_allowed(key):
+                continue
+            text = self._dormant_in_progress_text(
+                self._short_label(board_name or "Board"),
+                ticket.id,
+                self._short_label(ticket.title or f"Ticket #{ticket.id}"),
+                reason,
+            )
+            self._send_telegram_if_allowed(
+                text,
+                settings,
+                kind="dormant_in_progress_nudge",
+                subject_type="kanban_ticket",
+                subject_id=str(ticket.id),
+                state_fingerprint=f"dormant:{ticket.id}:{status or 'none'}",
+                requires_response=True,
+                allow_voice=True,
+            )
+            sent_this_tick += 1
+            if sent_this_tick >= max_notices:
+                break
+        return sent_this_tick
