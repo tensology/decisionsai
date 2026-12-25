@@ -7,8 +7,8 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import QThread, QTimer
-from PyQt6.QtGui import QColor, QGuiApplication, QImage
+from PySide6.QtCore import QThread, QTimer
+from PySide6.QtGui import QColor, QGuiApplication, QImage
 
 from distr.gui.oracle import webm_player as webm
 from distr.gui.oracle.animation_player import AnimationPlayer

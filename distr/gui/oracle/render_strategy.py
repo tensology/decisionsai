@@ -14,14 +14,14 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from PyQt6.QtCore import Qt, QRect
-from PyQt6.QtGui import (
+from PySide6.QtCore import Qt, QRect
+from PySide6.QtGui import (
     QBrush,
     QColor,
     QPainter,
     QRegion,
 )
-from PyQt6.QtWidgets import QMainWindow
+from PySide6.QtWidgets import QMainWindow
 
 from distr.core.skin_config import SkinConfig
 

@@ -714,3 +714,27 @@ def test_saved_contact_name_beats_whatsapp_profile_name():
         assert _linked_whatsapp_contact_name(db, "333@lid") == ""
     finally:
         db.close()
+
+
+def test_drafts_for_source_lists_draft_for_incoming_reader(thread):
+    from fastapi import APIRouter, FastAPI
+    from fastapi.testclient import TestClient
+    from distr.gui.web.routes.development.incoming import register_routes
+
+    draft = make(thread)
+    rows = replies.drafts_for_source('whatsapp:fixture@g.us')
+    assert [row['id'] for row in rows] == [draft['id']]
+    assert rows[0]['chat_id'] == thread[0]
+    assert rows[0]['status'] == 'draft'
+    assert rows[0]['text'] == draft['text']
+    assert replies.drafts_for_source('whatsapp:someone-else@g.us') == []
+    assert replies.drafts_for_source('not-a-source') == []
+
+    app, router = FastAPI(), APIRouter()
+    register_routes(router, None)
+    app.include_router(router)
+    client = TestClient(app)
+    response = client.get('/workflows/studio/incoming/source-replies', params={'source_key': 'whatsapp:fixture@g.us'})
+    assert response.status_code == 200
+    assert response.json()['drafts'][0]['id'] == draft['id']
+    assert client.get('/workflows/studio/incoming/source-replies').status_code == 422

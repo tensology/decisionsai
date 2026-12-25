@@ -1,0 +1,9 @@
+{
+  "skill_id": "google-cloud-recipe-onboarding",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/google-cloud-recipe-onboarding",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "2351d51857fec9ac9de7dc75d86fd645857391eec30f2a9f4942aae5997878ec",
+  "localHash": "e3a3aa782401e6b55a2b418b566ff33a870327795ed0a1aa4c1447760ce4b584",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

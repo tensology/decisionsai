@@ -18,3 +18,10 @@ An editor opens one chapter or the continuous program, plays it, adjusts a selec
 Open chapter > play or scrub > select clip or layer > edit or propose > preview > apply or cancel > replay > render.
 
 The picture sits above the transport. Captions have their own optional preview. The existing chat and notes stay alongside the picture. Track controls remain in the timeline. Keep the old media until a replacement passes review.
+
+## Sign-off record
+
+See [cutroom-tutorial-acceptance-signoff.md](cutroom-tutorial-acceptance-signoff.md) for the
+2026-12-24 exercise on board `decisions:64` (95/107 assertions pass; checks 1, 2, 4, 5, 6 signed
+off; check 3, check 7 and check 8 carry open gaps). Evidence is in
+`DecisionsAI_Tutorials/.planning/acceptance/`.

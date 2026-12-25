@@ -3,8 +3,7 @@
 # Rebuilt against whisper.cpp master by scripts/install_pywhispercpp.sh.
 # This pin is the binding (2026-08-22). Its submodule is still whisper.cpp f24588a.
 pywhispercpp @ git+https://github.com/absadiki/pywhispercpp@f7bf62118c0a33a43cf8aabb58eef16cea5d16c4
-PyQt6
-PyQt6-WebEngine
+PySide6
 vosk
 # On-device CPU speech-to-text (Parakeet v3 / Canary / quantized Whisper on ONNX Runtime)
 onnx-asr==0.13.0
@@ -12,13 +11,12 @@ pyautogui
 pyaudio
 sentence-transformers
 scikit-learn>=1.3.0
-fuzzywuzzy
+rapidfuzz
 setuptools-rust
 sqlalchemy
 # Local Postgres/MySQL schema linking for Plan (read-only introspection, loopback only)
 psycopg[binary]==3.3.7
 PyMySQL==1.2.3
-python-Levenshtein
 beautifulsoup4
 transformers>=4.45.0,<5.0.0
 lxml
@@ -59,7 +57,6 @@ scipy
 # SECURITY: litellm 1.82.7 and 1.82.8 were compromised (supply chain attack, March 24 2026).
 # Both versions have been removed from PyPI. Pin to exclude them explicitly.
 litellm>=1.80.0,<2.0.0,!=1.82.7,!=1.82.8
-PyQt6-QScintilla
 elevenlabs==2.65.0
 anthropic>=0.25.0
 # Pin pydantic to avoid pydantic-core versions that lack pre-built Windows wheels
@@ -165,3 +162,7 @@ caldav==1.6.0
 icalendar==7.3.0
 # Stream retained Codex session archives without extracting them.
 zstandard>=0.25.0
+# Shared code graph: TS/JS parsing (Python uses stdlib ast; these are guarded imports with a regex fallback).
+tree_sitter>=0.23
+tree_sitter_typescript>=0.23
+tree_sitter_javascript>=0.23

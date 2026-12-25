@@ -1,0 +1,26 @@
+{
+  "skill_name": "decisions-design-capture",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Capture this page's design system and produce a DESIGN.md we can implement from",
+        "top_k": 3
+      },
+      {
+        "prompt": "Extract the design tokens from this URL and check our UI against it with a visual diff",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Send an email with Gmail",
+        "owner": "gws-gmail-send"
+      },
+      {
+        "prompt": "Download a YouTube video transcript with yt-dlp",
+        "owner": "decisions-yt-dlp"
+      }
+    ]
+  },
+  "evals": []
+}

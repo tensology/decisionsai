@@ -610,6 +610,19 @@ def _finalize_terminal_run(run_id: int, workflow_id: int, status: str) -> None:
     except Exception:
         _d().logger.error("WorkflowAgentBridge notification failed for run %d", run_id, exc_info=True)
 
+    if chat_id:
+        try:
+            from distr.core.workflow.chunk_scheduler import advance_work_item_after_workflow
+
+            advance_work_item_after_workflow(
+                run_id,
+                status=status,
+                summary=str((run_result or {}).get("summary") or "")[:2000] if isinstance(run_result, dict) else "",
+                error=str((run_result or {}).get("error") or "")[:2000] if isinstance(run_result, dict) else "",
+                chat_id=int(chat_id),
+            )
+        except Exception:
+            _d().logger.debug("WorkItem workflow advance failed for run %d", run_id, exc_info=True)
     if status == "completed":
         _d()._complete_ticket_queue_handoff(run_id, workflow_id)
     if chat_id and not approval_definition_changed:

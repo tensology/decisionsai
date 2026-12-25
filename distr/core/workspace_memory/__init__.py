@@ -1,6 +1,30 @@
 """Agent workspace memory — companion filesystem store and repo projection."""
 
 from .paths import WORKSPACES_ROOT, companion_root, projection_root
+from .brief import (
+    DEFAULT_CHAR_BUDGET,
+    Brief,
+    compile_brief,
+    refresh_pickup_brief,
+)
+from .state import (
+    SCHEMA_VERSION,
+    add_decision,
+    add_invariant,
+    add_note,
+    apply_memory_delta,
+    bootstrap_state_from_legacy,
+    closure_gate,
+    compact_state,
+    ensure_state_file,
+    evidence_gate,
+    is_claim_verified,
+    load_state,
+    record_evidence,
+    save_state,
+    state_digest,
+    upsert_open_work,
+)
 from .pickup_handoff import (
     build_pickup_brief,
     is_handoff_keyword,
@@ -33,6 +57,26 @@ from .sync import sync_projection_for_project, write_repo_redirectors
 __all__ = [
     "WORKSPACES_ROOT",
     "WorkspaceContext",
+    "Brief",
+    "DEFAULT_CHAR_BUDGET",
+    "SCHEMA_VERSION",
+    "add_decision",
+    "add_invariant",
+    "add_note",
+    "apply_memory_delta",
+    "bootstrap_state_from_legacy",
+    "closure_gate",
+    "compact_state",
+    "compile_brief",
+    "ensure_state_file",
+    "evidence_gate",
+    "is_claim_verified",
+    "load_state",
+    "record_evidence",
+    "refresh_pickup_brief",
+    "save_state",
+    "state_digest",
+    "upsert_open_work",
     "bootstrap_board",
     "bootstrap_org",
     "bootstrap_project",

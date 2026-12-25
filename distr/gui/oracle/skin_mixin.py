@@ -1,5 +1,5 @@
 """Oracle skin loading, direct skin changes, event hooks, and geometry."""
-from PyQt6.QtCore import QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, Qt, QPoint, pyqtProperty
+from PySide6.QtCore import QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, Qt, QPoint, Property
 from distr.core.utils import load_settings_from_db, save_settings_to_db, get_screens_hash
 from distr.core.appearance_defaults import (
     DEFAULT_ORACLE_SIZE_PX,
@@ -28,9 +28,9 @@ from distr.gui.oracle.hidden_voice_indicator import HiddenVoiceIndicator
 from distr.gui.oracle.menu import MenuTrayMixin, get_available_skins_for_menu
 from distr.gui.oracle.lifecycle import LifecycleMixin
 from distr.gui.oracle.render_strategy import create_renderer
-from PyQt6 import QtWidgets, QtGui, QtCore
+from PySide6 import QtWidgets, QtGui, QtCore
 import sys
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 import logging
 import os
 import platform

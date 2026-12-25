@@ -14,9 +14,9 @@ import os
 # Add project root to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 
-from PyQt6.QtWidgets import QApplication, QListWidget, QListWidgetItem
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QPainter, QColor, QPixmap, QFont
+from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPainter, QColor, QPixmap, QFont
 from distr.gui.chat import sanitize_text_for_qpainter, ChatItemDelegate
 
 def test_sanitization():

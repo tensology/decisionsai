@@ -17,7 +17,10 @@ try:
 except Exception:
     pyautogui = None
 
-from fuzzywuzzy import fuzz
+try:
+    from rapidfuzz import fuzz
+except ImportError:
+    from fuzzywuzzy import fuzz
 
 logger = logging.getLogger(__name__)
 

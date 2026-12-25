@@ -1,0 +1,18 @@
+{
+  "skill_name": "cloud-run-basics",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Deploy a container to Cloud Run",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Download a YouTube video transcript with yt-dlp",
+        "owner": "decisions-yt-dlp"
+      }
+    ]
+  },
+  "evals": []
+}

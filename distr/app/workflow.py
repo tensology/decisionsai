@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Dict, Optional
 
-from PyQt6.QtCore import QTimer
+from PySide6.QtCore import QTimer
 
 from distr.core.settings import load_settings_from_db
 from distr.core.signals import signal_manager
@@ -108,7 +108,7 @@ class WorkflowOrchestrationMixin:
             use_nonblocking_stagger = False
             if len(due_automations) > 1 and timer_obj is not None:
                 try:
-                    from PyQt6.QtCore import QCoreApplication, QTimer as _QtTimer
+                    from PySide6.QtCore import QCoreApplication, QTimer as _QtTimer
 
                     use_nonblocking_stagger = QCoreApplication.instance() is not None
                 except Exception:

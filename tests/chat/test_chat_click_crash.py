@@ -90,9 +90,9 @@ start_mock.get_session.return_value = mock_session
 start_mock.Chat = MockChat
 start_mock.Settings = MockSettings
 
-# Now import PyQt6 and chat module
-from PyQt6.QtWidgets import QApplication, QListWidgetItem
-from PyQt6.QtCore import Qt
+# Now import PySide6 and chat module
+from PySide6.QtWidgets import QApplication, QListWidgetItem
+from PySide6.QtCore import Qt
 
 # Create QApplication before importing chat module
 if not QApplication.instance():
@@ -336,9 +336,9 @@ class TestChatListWidgetMousePress(unittest.TestCase):
         window.chat_list.parent_window = None
         
         # Create a mock event
-        from PyQt6.QtGui import QMouseEvent
-        from PyQt6.QtCore import QPointF
-        from PyQt6.QtCore import Qt as QtCore_Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtCore import QPointF
+        from PySide6.QtCore import Qt as QtCore_Qt
         
         event = MagicMock()
         event.pos.return_value = QPointF(10, 10).toPoint()

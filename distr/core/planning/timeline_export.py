@@ -361,8 +361,22 @@ def _render_browser_layer_overlay(
         frame_dir.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            cw = max(1, min(4096, int(layer.get("canvas_width") or ow)))
-            ch = max(1, min(4096, int(layer.get("canvas_height") or oh)))
+            cw_val = layer.get("canvas_width")
+            ch_val = layer.get("canvas_height")
+            if kind == "hyperframe" and (not cw_val or not ch_val):
+                try:
+                    from distr.core.planning.tutorial_import import list_hyperframe_compositions
+                    slug_k = str(layer.get("composition_slug") or layer.get("slug") or "").strip()
+                    if project_folder is not None and slug_k:
+                        hfs = list_hyperframe_compositions(Path(project_folder) / "media")
+                        meta = next((h for h in hfs if h.get("slug") == slug_k), None)
+                        if meta:
+                            cw_val = cw_val or meta.get("width")
+                            ch_val = ch_val or meta.get("height")
+                except Exception:
+                    pass
+            cw = max(1, min(4096, int(cw_val or (1280 if kind == "hyperframe" else ow))))
+            ch = max(1, min(4096, int(ch_val or (800 if kind == "hyperframe" else oh))))
             context = browser.new_context(viewport={"width": cw, "height": ch}, device_scale_factor=1)
             page = context.new_page()
             _install_export_page_isolation(page, project_folder)
@@ -899,10 +913,11 @@ def export_storyboard_mp4(
         tmp_dir = Path(tmp)
         segment_paths: list[Path] = []
         segment_meta: list[tuple[Path, float, float, float]] = []
-        vf = (
+        base_vf = (
             f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=#0b1120,setsar=1,format=yuv420p"
         )
+        vf = f"{base_vf},tpad=stop_mode=clone:stop_duration=1"
         rendered_frames = 0
         for idx, clip in enumerate(clips):
             _report(5 + int(35 * (idx / max(1, len(clips)))), f"Processing clip {idx + 1} of {len(clips)}")
@@ -910,7 +925,8 @@ def export_storyboard_mp4(
             clip_start = total_duration
             rendered_end = round((total_duration + dur) * fps)
             total_duration += dur
-            dur = (rendered_end - rendered_frames) / fps
+            clip_frames = max(1, rendered_end - rendered_frames)
+            dur = clip_frames / fps
             rendered_frames = rendered_end
             src_start = max(0.0, float(clip.get("source_start") or 0.0))
             vid = _safe_media_path(proj_root, clip.get("media_path"))
@@ -918,7 +934,6 @@ def export_storyboard_mp4(
                 raise ValueError(f"Missing media for clip {idx + 1}")
             seg = tmp_dir / f"seg_{idx:03d}.mp4"
             if vid is not None and vid.suffix.lower() in VIDEO_EXTS:
-                seg_vf = vf
                 vid_info: dict[str, Any] = {}
                 try:
                     vid_info = probe_video_info(vid) or {}
@@ -926,16 +941,15 @@ def export_storyboard_mp4(
                     vid_info = {}
                 src_dur = float(vid_info.get("duration_s") or vid_info.get("duration") or 0.0)
                 avail = max(0.0, src_dur - src_start) if src_dur > 0 else 0.0
-                if src_dur > 0 and dur > avail + 0.05:
-                    pad_s = max(0.1, dur - avail + 0.15)
-                    seg_vf = f"tpad=stop_mode=clone:stop_duration={pad_s:.3f},{vf}"
+                pad_s = max(1.0, (dur - avail) + 0.5) if avail > 0 else max(1.0, dur + 0.5)
+                seg_vf = f"{base_vf},tpad=stop_mode=clone:stop_duration={pad_s:.3f}"
                 cam_zp = _build_camera_zoompan_filter(clip.get("camera_keyframes"), width=width, height=height, fps=fps)
                 if cam_zp:
-                    seg_vf = f"{seg_vf},{cam_zp}"
+                    seg_vf = f"{seg_vf},fps={fps},{cam_zp}"
                 cmd = [
                     ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                     "-ss", f"{src_start:.3f}", "-i", str(vid),
-                    "-t", f"{dur:.3f}",
+                    "-frames:v", str(clip_frames),
                     "-an", "-r", str(fps), "-vf", seg_vf,
                     "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                     str(seg),
@@ -959,7 +973,8 @@ def export_storyboard_mp4(
                 if img is not None:
                     cmd = [
                         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                        "-loop", "1", "-framerate", str(fps), "-t", f"{dur:.3f}", "-i", str(img),
+                        "-loop", "1", "-framerate", str(fps), "-i", str(img),
+                        "-frames:v", str(clip_frames),
                         "-an", "-r", str(fps), "-vf", vf,
                         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                         str(seg),
@@ -967,7 +982,8 @@ def export_storyboard_mp4(
                 else:
                     cmd = [
                         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                        "-f", "lavfi", "-i", f"color=c=#0b1120:s={width}x{height}:r={fps}:d={dur:.3f}",
+                        "-f", "lavfi", "-i", f"color=c=#0b1120:s={width}x{height}:r={fps}",
+                        "-frames:v", str(clip_frames),
                         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                         str(seg),
                     ]

@@ -200,6 +200,32 @@ def dispatch_work_item(
         or group_scope.get("project_id", scope["project_id"]) != scope["project_id"]
     ):
         return {"status": "blocked", "error": "The queued launch does not match its selected board or project."}
+    from distr.core.trust.gate import PolicyDenied
+    from distr.core.workflow.canonical_execution import authorize_workflow
+
+    try:
+        authorization = authorize_workflow(
+            workflow_id=int(workflow_id),
+            context=str(context or ""),
+            workflow_name=str(scope.get("title") or title or ""),
+            project_id=scope.get("project_id"),
+            thread_id=chat_id,
+            ticket_id=ticket_id,
+            source=str(source_type or "workflow"),
+            source_ref=str(source_ref or ""),
+            metadata=dict(run_metadata or {}) if isinstance(run_metadata, dict) else {},
+            entry_point="work_dispatch.dispatch_work_item",
+        )
+        trust_contract = authorization["contract"]
+        trust_gate = authorization["gate"]
+    except PolicyDenied as exc:
+        return {
+            "success": False,
+            "status": "blocked",
+            "error": str(exc),
+            "code": "trust_gate_denied",
+            "policy": exc.decision,
+        }
     # Ticket-triggered paths must reuse the ticket's durable Development
     # thread.  Older callers only supplied ticket_id, which allowed each
     # retry/spawn path to create a fresh ordinary Chat containing the brief.
@@ -302,6 +328,8 @@ def dispatch_work_item(
         sync_thread_files_safely(int(chat_id), int(ticket_id))
 
     metadata = dict(run_metadata or {})
+    metadata["trust_contract"] = trust_contract
+    metadata["trust_contract_id"] = str(trust_contract.get("id") or "")
     if save_prompt:
         metadata["expected_thread_project_id"] = project_id
     routing_assessment = (

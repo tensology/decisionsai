@@ -182,7 +182,7 @@ def test_slice2_copilot_overlay_pins_on_init_show_and_cursor_visibility(monkeypa
     import os
     import sys
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication
     from distr.gui import copilot_overlay as co
 
     app = QApplication.instance() or QApplication(sys.argv)
@@ -217,7 +217,7 @@ def test_slice2_copilot_overlay_native_nswindow_pinned_on_real_cocoa():
 import os, sys
 os.environ.pop("QT_QPA_PLATFORM", None)
 sys.path.insert(0, os.getcwd())
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 app = QApplication(sys.argv)
 if app.platformName() != "cocoa":
     print("SKIP_NO_COCOA"); sys.exit(0)
@@ -378,7 +378,7 @@ def test_caption_pill_never_calls_raise_and_openrouter_uses_ga_schema(monkeypatc
     """Caption pill stays non-activating (no raise_()), and OpenRouter sends output_modalities."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication
     from distr.gui import copilot_overlay as co
     from distr.core.agent.services.s2s.realtime_live import build_realtime_session_update
 

@@ -1,0 +1,22 @@
+{
+  "skill_name": "compliance-popia-review",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Review POPIA privacy compliance for our South African data processing activities",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Refactor the payments module for caching",
+        "owner": ""
+      },
+      {
+        "prompt": "Generate a product logo concept",
+        "owner": ""
+      }
+    ]
+  },
+  "evals": []
+}

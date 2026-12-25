@@ -598,7 +598,39 @@ class FileOperationsTool(BaseTool):
              filename: Optional[str] = None, **kwargs) -> str:
         """Execute file operation."""
         operation = operation.lower()
-        
+        from distr.core.trust.context import enforce_active_capability
+
+        try:
+            if operation in {'create'}:
+                reason = enforce_active_capability(
+                    'write', entry_point='agent.tools.files.file_operations', path=path,
+                )
+            elif operation == 'delete':
+                reason = enforce_active_capability(
+                    'delete', entry_point='agent.tools.files.file_operations', path=path,
+                )
+            elif operation in {'copy', 'move'}:
+                reason = enforce_active_capability(
+                    'read', entry_point='agent.tools.files.file_operations', path=path,
+                )
+                if not reason and destination:
+                    reason = enforce_active_capability(
+                        'write', entry_point='agent.tools.files.file_operations', path=destination,
+                    )
+            else:
+                reason = enforce_active_capability(
+                    'read', entry_point='agent.tools.files.file_operations', path=path,
+                )
+        except Exception as exc:
+            try:
+                from distr.core.trust.gate import trust_kernel_mode
+
+                reason = str(exc) if trust_kernel_mode() == 'enforce' else ''
+            except Exception:
+                reason = ''
+        if reason:
+            return f"Error: Trust Gate refused {operation}: {reason}"
+
         if operation == 'find':
             return self._find_files(path, filename)
         elif operation == 'list':

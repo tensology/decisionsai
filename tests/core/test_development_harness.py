@@ -1503,7 +1503,7 @@ def test_auto_development_route_preserves_configured_free_fallback(monkeypatch):
     project = SimpleNamespace(id=2, coding_backend="cursor", coding_backend_model="")
     monkeypatch.setattr(
         "distr.core.pi_preflight.resolve_coding_cli_config",
-        lambda project_id=None: ("ollama", "ornith:9b", "/tmp/project"),
+        lambda project_id=None: ("ollama", "qwen4", "/tmp/project"),
     )
     monkeypatch.setattr(
         "distr.core.kanban.ticket_policy.resolve_ticket_cli_route",

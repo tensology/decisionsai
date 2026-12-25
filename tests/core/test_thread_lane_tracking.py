@@ -308,10 +308,10 @@ def test_project_cli_session_does_not_start_canonical_timer_before_worker(db, mo
 @pytest.mark.parametrize(("request_options", "expected_status", "expected_detail"), [
     ({}, 409, "fixture-provider/fixture-model"),
     ({"model": "fixture-model"}, 409, "fixture-provider/fixture-model"),
-    ({"model_provider": "ollama", "model": "ornith:9b"}, 409, "ollama/ornith:9b"),
+    ({"model_provider": "ollama", "model": "qwen4"}, 409, "ollama/qwen4"),
     ({"model_provider": "ollama"}, 422, "exact model"),
     ({"model_provider": "ollama", "model": "auto"}, 422, "exact model"),
-    ({"backend_id": "codex", "model_provider": "ollama", "model": "ornith:9b"}, 422, "Pi"),
+    ({"backend_id": "codex", "model_provider": "ollama", "model": "qwen4"}, 422, "Pi"),
 ])
 def test_direct_cli_rejects_invalid_or_unavailable_route_before_dispatch(
     db, monkeypatch, request_options, expected_status, expected_detail,
@@ -470,7 +470,7 @@ def test_direct_cli_can_start_when_three_tickets_are_active_on_the_board(db, mon
      "Implement the ticket. Keep production read-only.", False),
     ({"backend_id": "codex", "model": "gpt-5.4"}, "codex", "openai", "gpt-5.4",
      "Run the named tests in read-only mode. Do not edit files.", True),
-    ({"model_provider": " Ollama ", "model": "ornith:9b"}, "pi", "ollama", "ornith:9b",
+    ({"model_provider": " Ollama ", "model": "qwen4"}, "pi", "ollama", "qwen4",
      "Run the named tests in read-only mode. Do not edit files.", True),
     ({}, "pi", "openrouter", "vendor/pi-model", "Implement the ticket.", False),
 ])

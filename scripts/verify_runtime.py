@@ -17,14 +17,14 @@ REQUIRED_IMPORTS = (
     "fastapi",
     "browser_use",
     "pydantic",
-    "PyQt6",
+    "PySide6",
     "sqlalchemy",
     "pipecat",
     "PIL",
     "playwright",
 )
 PACKAGE_NAMES = {
-    "PyQt6": "PyQt6",
+    "PySide6": "PySide6",
     "PIL": "Pillow",
     "pipecat": "pipecat-ai",
 }

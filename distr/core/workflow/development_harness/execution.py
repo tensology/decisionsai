@@ -3,24 +3,15 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import datetime, timedelta
-import hashlib
 import json
 import logging
-import mimetypes
-import os
-from pathlib import Path
-import re
-import subprocess
 import threading
 import time
-from types import SimpleNamespace
 from typing import Any
 import uuid
 
 from distr.core.chat import ChatService, _append_user_turn, _chat_params, record_chat_audit_event
 from distr.core.db import Chat, get_session
-from distr.core.db.projects import Project
 from distr.core.db.time import utc_now_naive
 from distr.core.workflow.development_threads import (
     development_board,
@@ -33,29 +24,11 @@ from ._runtime import dh as _dh
 logger = logging.getLogger("distr.core.workflow.development_harness")
 
 
-def _schedule_direct_proposal_reply_draft(chat_id: int, response_id: int) -> None:
-    """When a direct proposal thread completes, auto-draft its client reply asynchronously (draft-only)."""
-    try:
-        from distr.core.incoming.source_reply import has_reply_source, maybe_auto_draft_direct_reply
-
-        with _dh().get_session() as db:
-            root = db.get(Chat, int(chat_id))
-            if root is None or root.parent_id is not None or not has_reply_source(root):
-                return
-    except Exception:
-        return
-
-    def _worker() -> None:
-        try:
-            maybe_auto_draft_direct_reply(int(chat_id), int(response_id))
-        except Exception:
-            logger.debug("Background direct proposal reply auto-draft failed for chat %s", chat_id, exc_info=True)
-
-    threading.Thread(
-        target=_worker,
-        name=f"proposal-reply-draft-{chat_id}-{response_id}",
-        daemon=True,
-    ).start()
+from .turn_receipts import (
+    _schedule_direct_proposal_reply_draft,
+    collect_turn_action_receipts,
+    record_turn_trust_receipt,
+)
 
 from .local_workers import (
     ACTIVE_EXECUTION_STATUSES,
@@ -173,6 +146,8 @@ async def _run_execution(
     autonomy_level: str,
     tool_event_id: str | None,
     recovery: dict[str, Any] | None = None,
+    trust_contract: dict[str, Any] | None = None,
+    trust_token: Any = None,
 ) -> None:
     from distr.core.chat_turns import complete_turn, create_event, finish_tool, start_tool, terminal_turn, update_event
     from distr.core.turn_runtime import (
@@ -185,6 +160,14 @@ async def _run_execution(
         execute_turn,
         select_turn_runtime_id,
     )
+    from distr.core.trust.gate import PolicyDenied, trust_kernel_mode
+
+    if trust_kernel_mode() == "enforce" and not isinstance(trust_contract, dict):
+        raise PolicyDenied(
+            "start_turn",
+            ["A direct Development turn requires a TrustContract in enforce mode."],
+            entry_point="development_harness._run_execution",
+        )
 
     backend, model, adapter_options, complexity = selected_route
     if assessment.get("bounded_automation") == "email_action_items":
@@ -214,6 +197,18 @@ async def _run_execution(
         receipt_git_before = capture_git_snapshot(str(project.folder_location or ""))
     except Exception:
         receipt_git_before = {}
+    trust_receipts_on = False
+    repo_state_before = {}
+    try:
+        from distr.core.trust.receipts import receipts_enabled
+
+        trust_receipts_on = bool(receipts_enabled())
+        if trust_receipts_on:
+            from distr.core.trust.provenance import capture_repo_state
+
+            repo_state_before = capture_repo_state(str(project.folder_location or ""))
+    except Exception:
+        trust_receipts_on = False
     # 2026-11-12 agent-conversational: mid-task updates lead with a monotonic percent.
     mid_task_progress: dict[str, int] = {}
     bounded = str(
@@ -409,6 +404,8 @@ async def _run_execution(
                 ),
                 "untrusted_external_input": assessment.get("operational_state") == "external_untrusted",
                 "use_playwright": bool(use_playwright),
+                "trust_contract": trust_contract if isinstance(trust_contract, dict) else None,
+                "trust_token": trust_token.to_dict() if hasattr(trust_token, "to_dict") else trust_token,
                 "change_expected": (
                     False
                     if assessment.get("bounded_automation")
@@ -620,18 +617,18 @@ async def _run_execution(
             should_retry_receipt_failure,
         )
 
+        # Only flag no-ops and demand git change receipts when a real git baseline is observable.
+        git_baseline = _git_project_root(str(project.folder_location or "")) is not None
         step_contract = build_step_contract(
             explicit=request.metadata.get("step_contract") if isinstance(request.metadata.get("step_contract"), dict) else None,
-            requires_file_change=bool(change_expected and not audit_only),
+            requires_file_change=bool(change_expected and not audit_only and git_baseline),
             requires_commit=bool(request.metadata.get("requires_commit")),
             requires_push=bool(request.metadata.get("requires_push")),
             required_checks=request.metadata.get("required_checks"),
             allowed_paths=request.metadata.get("allowed_paths"),
             max_retries=int(request.metadata.get("max_retries", 1) or 1),
-            allow_noop=bool(audit_only or not change_expected),
+            allow_noop=bool(audit_only or not change_expected or not git_baseline),
         )
-        # Only flag no-ops when we could observe a real git baseline in the project folder.
-        git_baseline = _git_project_root(str(project.folder_location or "")) is not None
         noop = bool(
             change_expected
             and success
@@ -681,40 +678,18 @@ async def _run_execution(
         repo_dir = str(project.folder_location or "")
 
         def _collect_and_record_turn_receipts(turn_output: str) -> list[dict[str, Any]]:
-            receipt_git_after = capture_git_snapshot(repo_dir) if receipt_git_before.get("is_git_repo") else {}
-            check_remote = bool(step_contract.get("requires_push") or output_claims_push(turn_output))
-            collected = collect_git_receipts(
-                receipt_git_before,
-                receipt_git_after,
-                repo_dir,
-                check_remote=check_remote,
-                shared_tree=bool(turn_writer_state.get("shared_tree")),
-                external_writers=list(turn_writer_state.get("external_writers") or []),
+            return collect_turn_action_receipts(
+                repo_dir=repo_dir,
+                receipt_git_before=receipt_git_before,
+                turn_output=turn_output,
+                step_contract=step_contract,
+                turn_writer_state=turn_writer_state,
+                result=result,
+                project=project,
+                ticket_id=ticket_id,
+                chat_id=int(chat_id),
+                turn_id=turn_id,
             )
-            if collected:
-                record_receipts(
-                    collected,
-                    execution_session_id=result.execution_session_id,
-                    project_id=getattr(project, "id", None),
-                    ticket_id=ticket_id,
-                )
-                try:
-                    from distr.core.receipts import format_receipt_footer
-                    from distr.core.workflow.chat_trace import record_chat_workflow_event
-
-                    footer = format_receipt_footer(collected)
-                    details = "; ".join(r["summary"] for r in collected if r.get("summary"))
-                    card_status = "failed" if any(r.get("status") == "failed" for r in collected) else "completed"
-                    record_chat_workflow_event(
-                        int(chat_id),
-                        "receipt",
-                        status=card_status,
-                        summary=f"{footer} | {details}" if details else footer,
-                        turn_id=turn_id,
-                    )
-                except Exception:
-                    logger.debug("Could not record receipt chat_trace card", exc_info=True)
-            return collected
 
         try:
             action_receipts = _collect_and_record_turn_receipts(output)
@@ -749,7 +724,7 @@ async def _run_execution(
                         attempt=retry_attempt,
                         max_retries=int(step_contract.get("max_retries", 1)),
                     )
-                    retry_request = replace(request, prompt=f"{request.prompt}\n\n{correction_prompt}")
+                    retry_request = replace(request, instruction=f"{request.instruction}\n\n{correction_prompt}")
                     retry_result = await execute_turn(
                         retry_request,
                         on_event=on_event,
@@ -892,7 +867,7 @@ async def _run_execution(
 
                     settle_finished_thread_time(int(chat_id))
                 except Exception:
-                    pass
+                    logger.debug("Settle thread time failed for waiting session on chat %s", chat_id, exc_info=True)
         if tool_event_id:
             finish_tool(
                 tool_event_id,
@@ -910,6 +885,40 @@ async def _run_execution(
             complete_turn(chat_id, turn_id=turn_id, display_text=response)
         else:
             terminal_turn(chat_id, "turn_failed", turn_id=turn_id, summary=response.split("\n\n", 1)[0] or error)
+        if status in {"completed", "completed_noop", "failed", "blocked"}:
+            try:
+                from distr.core.workflow.chunk_scheduler import advance_work_item_after_turn
+
+                changed_paths = [
+                    str(item.get("path"))
+                    for item in (changes.get("files") or [])
+                    if isinstance(item, dict) and item.get("path")
+                ]
+                advance_work_item_after_turn(
+                    int(chat_id),
+                    state.get("turn_id"),
+                    passed=bool(success and status in {"completed", "completed_noop"}),
+                    summary=response[:2000],
+                    error=error[:2000],
+                    verification=verification,
+                    changed_paths=changed_paths,
+                )
+            except Exception:
+                logger.debug("WorkItem chunk advance failed for chat %s", chat_id, exc_info=True)
+        if trust_receipts_on:
+            record_turn_trust_receipt(
+                trust_contract=trust_contract,
+                verification=verification,
+                repo_state_before=repo_state_before,
+                project_folder=str(project.folder_location or ""),
+                chat_id=int(chat_id),
+                turn_id=turn_id,
+                state=state if isinstance(state, dict) else None,
+                success=success,
+                status=status,
+                response=response,
+                error=error,
+            )
         if status in {"waiting", "blocked", "failed"}:
             try:
                 from distr.core.tensology_notify import notify_thread_needs_attention
@@ -956,6 +965,8 @@ async def _run_execution(
         cancelled = isinstance(exc, TurnCancelled)
         status = "cancelled" if cancelled else "failed"
         message = "Stopped by the user." if cancelled else str(exc) or "The development agent failed to start."
+        if not cancelled:
+            logger.error("Development execution failed for chat %s: %s", chat_id, exc, exc_info=True)
         details = {} if cancelled else {
             "error": message,
             "turn_response": message,
@@ -993,222 +1004,10 @@ async def _run_execution(
         terminal_turn(chat_id, "turn_failed", turn_id=turn_id, summary=message)
 
 
-def _owned_automation_schedule_from_prompt(prompt: str, current: dict[str, Any]) -> dict[str, Any] | None:
-    text = str(prompt or "").strip().lower()
-    prefix = re.match(
-        r"^(?:please\s+)?(?:(?:change|set|make)\s+"
-        r"(?:(?:the|this|its)\s+)?(?:schedule|run time|it)\s+(?:to|for)\s+"
-        r"|(?:run|schedule)\s+(?:it\s+)?(?=(?:every|once|hourly|daily|weekly|monthly|weekday|weekdays|at|on)\b))",
-        text,
-    )
-    if not prefix:
-        return None
-    lowered = text[prefix.end():].rstrip(".!")
-    if re.search(r"[\n.!?;]", lowered):
-        return None
-    time_value = str(current.get("time") or "09:00")
-    match = re.search(r"(?:\bat\s+|^)(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", lowered)
-    if match:
-        hour = int(match.group(1))
-        minute = int(match.group(2) or 0)
-        suffix = str(match.group(3) or "")
-        if suffix == "pm" and hour < 12:
-            hour += 12
-        elif suffix == "am" and hour == 12:
-            hour = 0
-        if hour > 23 or minute > 59:
-            raise ValueError("Invalid schedule time.")
-        time_value = f"{hour:02d}:{minute:02d}"
-    timezone_name = str(current.get("timezone") or "")
-    interval = re.search(r"\bevery\s+(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b", lowered)
-    if interval:
-        value = int(interval.group(1))
-        unit = interval.group(2)
-        if unit.startswith(("hour", "hr")):
-            value *= 60
-            unit = "minutes"
-        else:
-            unit = "seconds" if unit.startswith("sec") else "minutes"
-        return {"kind": "interval", "interval": value, "interval_unit": unit, "timezone": timezone_name}
-    one_time_day = re.search(r"\b(today|tomorrow)\b", lowered)
-    explicit_date = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", lowered)
-    if "once" in lowered or one_time_day or explicit_date:
-        if explicit_date:
-            run_date = datetime.strptime(explicit_date.group(1), "%Y-%m-%d").date()
-        elif one_time_day:
-            run_date = (datetime.now() + timedelta(days=1 if one_time_day.group(1) == "tomorrow" else 0)).date()
-        else:
-            current_run_at = str(current.get("run_at") or "")
-            run_date = datetime.fromisoformat(current_run_at.replace("Z", "+00:00")).date() if current_run_at else datetime.now().date()
-        return {"kind": "once", "run_at": f"{run_date.isoformat()}T{time_value}", "timezone": timezone_name}
-    if "weekday" in lowered or "monday to friday" in lowered:
-        return {"kind": "weekly", "time": time_value, "days": "1,2,3,4,5", "timezone": timezone_name}
-    day_map = {
-        "monday": "1",
-        "tuesday": "2",
-        "wednesday": "3",
-        "thursday": "4",
-        "friday": "5",
-        "saturday": "6",
-        "sunday": "0",
-    }
-    named_day = next((number for name, number in day_map.items() if name in lowered), None)
-    if named_day:
-        return {"kind": "weekly", "time": time_value, "days": named_day, "timezone": timezone_name}
-    if "hourly" in lowered or "every hour" in lowered:
-        return {"kind": "hourly", "timezone": timezone_name}
-    if "monthly" in lowered or "every month" in lowered:
-        month_day = re.search(r"\b(?:day|on the)\s+(\d{1,2})(?:st|nd|rd|th)?\b", lowered)
-        days = month_day.group(1) if month_day else str(current.get("days") or "1")
-        return {"kind": "monthly", "time": time_value, "days": days, "timezone": timezone_name}
-    if "daily" in lowered or "every day" in lowered:
-        return {"kind": "daily", "time": time_value, "timezone": timezone_name}
-    if match:
-        kind = str(current.get("kind") or "daily")
-        if kind == "once":
-            current_run_at = str(current.get("run_at") or "")
-            run_date = current_run_at.split("T", 1)[0] if "T" in current_run_at else datetime.now().date().isoformat()
-            return {**current, "kind": "once", "run_at": f"{run_date}T{time_value}", "timezone": timezone_name}
-        return {**current, "kind": kind, "time": time_value, "timezone": timezone_name}
-    return None
-
-
-def _handle_owned_automation_control(
-    chat_id: int,
-    prompt: str,
-    metadata: dict[str, Any],
-    *,
-    assessment: dict[str, Any],
-) -> dict[str, Any] | None:
-    if assessment.get("source") == "automation_import_configuration":
-        return None
-    if str(metadata.get("source_type") or "").lower() != "automation":
-        return None
-    automation_id = str(metadata.get("source_ref") or "").strip()
-    if not automation_id:
-        return None
-    from distr.core.automation.store import delete_automation, get_automation, update_automation
-    from distr.core.chat_turns import complete_turn, latest_active_turn_id
-
-    automation = get_automation(automation_id)
-    if not automation:
-        return None
-    lowered = str(prompt or "").strip().lower()
-    current_turn_id = int(latest_active_turn_id(chat_id) or 0)
-
-    def reply(message: str) -> dict[str, str]:
-        _dh()._write_response(chat_id, current_turn_id or None, message)
-        if current_turn_id:
-            complete_turn(chat_id, turn_id=current_turn_id, display_text=message)
-        return {"message": message}
-
-    with _dh().get_session() as db:
-        root = db.get(Chat, int(chat_id))
-        params = _chat_params(root.params) if root is not None else {}
-        pending = params.get("automation_delete_confirmation")
-    pending = pending if isinstance(pending, dict) else {}
-    try:
-        pending_expires_at = datetime.fromisoformat(str(pending.get("expires_at") or ""))
-    except ValueError:
-        pending_expires_at = None
-    pending_valid = bool(
-        pending.get("automation_id") == automation_id
-        and pending_expires_at is not None
-        and pending_expires_at > utc_now_naive()
-    )
-
-    def clear_pending_confirmation() -> None:
-        with _dh().get_session() as db:
-            selected = db.get(Chat, int(chat_id))
-            if selected is None:
-                return
-            selected_params = _chat_params(selected.params)
-            selected_params.pop("automation_delete_confirmation", None)
-            selected.params = json.dumps(selected_params, ensure_ascii=False, default=str)
-            db.commit()
-
-    if pending and not pending_valid:
-        clear_pending_confirmation()
-        pending = {}
-    confirms_pending = bool(
-        pending_valid
-        and current_turn_id > int(pending.get("requested_turn_id") or 0)
-        and (
-            re.fullmatch(r"(?:yes|confirm(?:ed)?)(?:[, ]+(?:delete|remove)(?:\s+(?:it|(?:this|the) (?:automation|schedule|scheduled task)))?)?[.!]?", lowered)
-        )
-    )
-    if confirms_pending:
-        deleted = delete_automation(automation_id)
-        return {
-            "status": "completed" if deleted else "failed",
-            "direct": True,
-            "execution_mode": "automation_control",
-            "automation_control": "delete",
-            "automation_id": automation_id,
-            "deleted": deleted,
-        }
-    if pending_valid and current_turn_id > int(pending.get("requested_turn_id") or 0):
-        rejected = bool(
-            lowered in {"no", "cancel", "do not delete", "don't delete", "keep it"}
-            or re.search(r"\b(no|cancel|keep)\b.*\b(delete|remove|schedule|automation|it)\b", lowered)
-        )
-        clear_pending_confirmation()
-        if rejected:
-            return {
-                "status": "completed",
-                "direct": True,
-                "execution_mode": "automation_control",
-                "automation_control": "delete_cancelled",
-                "automation_id": automation_id,
-                **reply("Deletion cancelled. The scheduled task is still available."),
-            }
-    control = re.fullmatch(
-        r"(?:please\s+)?(delete|remove|pause|resume|unpause)\s+"
-        r"(?:(?:this|the|my)\s+)?(?:schedule|automation|scheduled task)[.!]?",
-        lowered,
-    )
-    action = control.group(1) if control else ""
-    if action in {"delete", "remove"}:
-        with _dh().get_session() as db:
-            root = db.get(Chat, int(chat_id))
-            if root is None:
-                raise LookupError("Automation thread not found.")
-            params = _chat_params(root.params)
-            params["automation_delete_confirmation"] = {
-                "automation_id": automation_id,
-                "requested_turn_id": current_turn_id,
-                "expires_at": (utc_now_naive() + timedelta(minutes=5)).isoformat(),
-            }
-            root.params = json.dumps(params, ensure_ascii=False, default=str)
-            db.commit()
-        message = "Please confirm in a new message that you want to delete this scheduled task and its thread."
-        return {
-            "status": "waiting",
-            "direct": True,
-            "execution_mode": "automation_control",
-            "automation_control": "delete_confirmation",
-            "automation_id": automation_id,
-            **reply(message),
-        }
-    if action == "pause":
-        updated = update_automation(automation_id, status="paused")
-        return {"status": "completed", "direct": True, "execution_mode": "automation_control",
-                "automation": updated, **reply("This scheduled task is paused.")}
-    if action in {"resume", "unpause"}:
-        updated = update_automation(automation_id, status="active")
-        return {"status": "completed", "direct": True, "execution_mode": "automation_control",
-                "automation": updated, **reply("This scheduled task is active again.")}
-    if re.fullmatch(r"(?:please\s+)?run\s+(?:(?:it|this\s+(?:schedule|automation|task))\s+)?now[.!]?", lowered):
-        from distr.core.automation_orchestrator import dispatch_automation_to_current_chat
-
-        return dispatch_automation_to_current_chat(automation, manual=True)
-    schedule = _owned_automation_schedule_from_prompt(prompt, automation.get("schedule") or {})
-    if schedule is not None:
-        updated = update_automation(automation_id, schedule=schedule)
-        return {"status": "completed", "direct": True, "execution_mode": "automation_control",
-                "automation": updated, **reply("The schedule has been updated.")}
-    return None
-
+from .automation_control import (
+    _handle_owned_automation_control,
+    _owned_automation_schedule_from_prompt,
+)
 
 def dispatch_development_prompt(
     chat_id: int,
@@ -1308,6 +1107,21 @@ def dispatch_development_prompt(
         control_result = _dh()._handle_owned_automation_control(int(chat_id), clean, metadata, assessment=assessment)
         if control_result is not None:
             return control_result
+    from distr.core.workflow.canonical_execution import authorize_direct_turn
+
+    authorization = authorize_direct_turn(
+        chat_id=int(chat_id),
+        prompt=clean,
+        project_id=int(project.id) if project is not None else None,
+        ticket_id=ticket_id,
+        metadata=metadata,
+        read_only=bool(audit_only),
+        autonomy_level=autonomy_level,
+        source="development_turn",
+        entry_point="development_harness.dispatch_development_prompt",
+    )
+    trust_contract = authorization["contract"]
+    trust_gate = authorization["gate"]
     from distr.core.workflow.execution_mode import assess_development_request, choose_development_execution_mode
 
     persistent_attachments = _dh()._linked_ticket_attachments(ticket_id)
@@ -1406,6 +1220,8 @@ def dispatch_development_prompt(
         ),
         recovery_original_turn_id=original_turn_id if recovery else None,
         work_mode='audit' if audit_only else 'implementation',
+        trust_contract_id=str(trust_contract.get("id") or ""),
+        trust_contract_read_only=bool(trust_contract.get("read_only")),
         route_receipt={
             **_dh()._route_receipt(
                 metadata,
@@ -1448,6 +1264,8 @@ def dispatch_development_prompt(
             "use_playwright": bool(use_playwright),
             "autonomy_level": autonomy_level,
             "tool_event_id": tool_event_id,
+            "trust_contract": trust_contract,
+            "trust_token": trust_gate.get("token") if isinstance(trust_gate, dict) else None,
         }
         if recovery:
             kwargs["recovery"] = recovery
@@ -1571,7 +1389,7 @@ def stop_development_execution(chat_id: int, *, expected_session_id: int | None 
         for run_id in run_ids:
             cancelled_workflow = cancel_run(run_id, cancel_source="operator") or cancelled_workflow
     except Exception:
-        pass
+        logger.debug("Cancel scoped workflow runs failed for chat %s", chat_id, exc_info=True)
 
     if str(state.get("status") or "").lower() not in ACTIVE_EXECUTION_STATUSES:
         if cancelled_workflow:
@@ -1580,7 +1398,7 @@ def stop_development_execution(chat_id: int, *, expected_session_id: int | None 
 
                 pause_thread_time(int(chat_id))
             except Exception:
-                pass
+                logger.debug("Pause thread time failed after workflow cancel for chat %s", chat_id, exc_info=True)
             return {**state, "stopped": True, "workflow_cancelled": True}
         return {**state, "stopped": False}
     from distr.core.chat_turns import terminal_turn
@@ -1608,7 +1426,7 @@ def stop_development_execution(chat_id: int, *, expected_session_id: int | None 
                 status="cancelled",
             )
         except Exception:
-            pass
+            logger.debug("Complete execution session failed during stop for chat %s", chat_id, exc_info=True)
     updated = _dh()._update_execution(
         int(chat_id),
         job_id=str(state.get("job_id") or "") or None,
@@ -1629,7 +1447,7 @@ def stop_development_execution(chat_id: int, *, expected_session_id: int | None 
 
         pause_thread_time(int(chat_id))
     except Exception:
-        pass
+        logger.debug("Pause thread time failed during stop for chat %s", chat_id, exc_info=True)
     return {
         **updated,
         "direct": True,

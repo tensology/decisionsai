@@ -1,7 +1,8 @@
 """Planning HTTP boundary. Existing URLs remain compatible."""
 from pathlib import Path
+from typing import Any
 
-from fastapi import Depends, File, Request, UploadFile
+from fastapi import Body, Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 import asyncio
@@ -1746,6 +1747,28 @@ def register_routes(router, templates):
 
         return await _plan_call(lambda: cancel_final_render_job(_final_render_board(workspace_id, board_id)[0], board_id=board_id, version=version))
 
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/broadcast")
+    async def workflow_studio_plan_final_render_broadcast(workspace_id: int, board_id: int, version: str):
+        from distr.core.planning.cutroom_broadcast import export_multi_aspect
+        from distr.core.planning.final_render import _validate_version, _version_dir
+
+        def run():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            ver = _validate_version(version)
+            vdir = _version_dir(pdir, board_id, ver)
+            master = vdir / "final.mp4"
+            if not master.is_file():
+                raise LookupError(f"Final render MP4 for {ver} was not found.")
+            res = export_multi_aspect(
+                master,
+                vdir / "broadcast",
+                aspects=("16:9", "9:16", "1:1"),
+                normalize_audio=True,
+            )
+            return {"version": ver, **res}
+
+        return await _plan_call(run)
+
     @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/reassemble")
     async def workflow_studio_plan_final_render_reassemble(
         workspace_id: int, board_id: int, version: str, payload: FinalRenderReassembleRequest
@@ -1817,6 +1840,75 @@ def register_routes(router, templates):
             previz = latest_previz(pdir, board_id)
             previz_mp4 = (previz_vdir(pdir, board_id, previz["version"]) / "previz.mp4") if previz and previz.get("version") else None
             return audit_final_render(pdir, board_id=board_id, version=version, audio_path=audio, previz_mp4=previz_mp4, dry_run=payload.dry_run)
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/patch-range")
+    async def workflow_studio_plan_final_render_patch_range(
+        workspace_id: int, board_id: int, version: str, payload: dict[str, Any] = Body(default_factory=dict)
+    ):
+        from distr.core.planning.cutroom_patch import patch_final_range
+
+        def run():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            return patch_final_range(
+                pdir,
+                board_id=board_id,
+                base_version=version,
+                start_s=float(payload.get("start_s") or 0.0),
+                end_s=float(payload.get("end_s") or 3.0),
+                model_id=str(payload.get("model_id") or "kie:kling-4.0/flash-reference-to-video:720p"),
+                prompt=str(payload.get("prompt") or "").strip(),
+                ref_keys=list(payload.get("ref_keys") or []),
+                use_previz_guide=bool(payload.get("use_previz_guide", True)),
+                dry_run=bool(payload.get("dry_run", False)),
+            )
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/extend-tail")
+    async def workflow_studio_plan_final_render_extend_tail(
+        workspace_id: int, board_id: int, version: str, payload: dict[str, Any] = Body(default_factory=dict)
+    ):
+        from distr.core.planning.cutroom_patch import extend_final_tail
+
+        def run():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            return extend_final_tail(
+                pdir,
+                board_id=board_id,
+                base_version=version,
+                extend_s=float(payload.get("extend_s") or 2.0),
+                model_id=str(payload.get("model_id") or "kie:kling-2.6/image-to-video"),
+                prompt=str(payload.get("prompt") or "Subtle living idle hold: gentle breathing, tiny ear flicks, soft ambient light reflection, locked camera framing.").strip(),
+                dry_run=bool(payload.get("dry_run", False)),
+            )
+
+        return await _plan_call(run)
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/promote")
+    async def workflow_studio_plan_final_render_promote(workspace_id: int, board_id: int, version: str):
+        from distr.core.planning.cutroom_promote import promote_final_to_storyboard
+
+        def run():
+            _final_render_board(workspace_id, board_id)
+            return promote_final_to_storyboard(workspace_id, board_id, version)
+
+        return await _plan_call(run)
+
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/final-render/{board_id}/jobs/{version}/qa-pins")
+    async def workflow_studio_plan_final_render_qa_pins(workspace_id: int, board_id: int, version: str):
+        from distr.core.planning.cutroom_cinetic import extract_qa_pins
+
+        def run():
+            pdir, _ = _final_render_board(workspace_id, board_id)
+            pins_file = pdir / "final-renders" / f"board-{int(board_id)}" / version / "qa_pins.json"
+            if pins_file.is_file():
+                try:
+                    return {"version": version, "pins": json.loads(pins_file.read_text(encoding="utf-8"))}
+                except Exception:
+                    pass
+            return {"version": version, "pins": extract_qa_pins(pdir, board_id, version)}
 
         return await _plan_call(run)
 

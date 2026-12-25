@@ -344,7 +344,7 @@ class TestAnimationCacheBudget:
 
 def test_chroma_key_despills_only_subject_edges():
     import numpy as np
-    from PyQt6.QtGui import QImage
+    from PySide6.QtGui import QImage
 
     from distr.gui.oracle.webm_player import _apply_chroma_key_to_image
 

@@ -1,0 +1,9 @@
+{
+  "skill_id": "google-cloud-recipe-auth",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/google-cloud-recipe-auth",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "f4bd6a69b45a5eb099a392e5c7a7f82aa2e5430dbbb2348c8251f29f85760d82",
+  "localHash": "4c1a32bf865fb3e480854f6b48925bdfebeca2955b2aa7b59d8f380e0e4ea119",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

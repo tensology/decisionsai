@@ -8,9 +8,9 @@ import os
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PyQt6.QtWidgets import QApplication, QMainWindow, QListWidget, QListWidgetItem, QMenu, QVBoxLayout, QWidget
-from PyQt6.QtCore import Qt, QPoint
-from PyQt6.QtGui import QContextMenuEvent
+from PySide6.QtWidgets import QApplication, QMainWindow, QListWidget, QListWidgetItem, QMenu, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QPoint
+from PySide6.QtGui import QContextMenuEvent
 import hashlib
 
 class TestChatListWidget(QListWidget):

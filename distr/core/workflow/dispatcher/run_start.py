@@ -49,6 +49,32 @@ def start_workflow_run(
         run_ctx: Structured context from the parent session, including
                  recent conversation, user intent, and project linkage.
     """
+    from distr.core.trust.gate import PolicyDenied
+    from distr.core.workflow.canonical_execution import authorize_workflow
+
+    gate_metadata = dict(run_metadata or {}) if isinstance(run_metadata, dict) else {}
+    try:
+        authorization = authorize_workflow(
+            workflow_id=int(workflow_id),
+            context=str(context or ""),
+            workflow_name=str(gate_metadata.get("ticket_title") or gate_metadata.get("workflow_name") or ""),
+            project_id=gate_metadata.get("project_id") or getattr(run_ctx, "active_project_id", None),
+            thread_id=gate_metadata.get("chat_id"),
+            ticket_id=ticket_id if ticket_id is not None else gate_metadata.get("ticket_id"),
+            source=str(gate_metadata.get("source_type") or "workflow"),
+            source_ref=str(gate_metadata.get("source_ref") or ""),
+            metadata=gate_metadata,
+            entry_point="dispatcher.start_workflow_run",
+        )
+        trust_contract = authorization["contract"]
+    except PolicyDenied as exc:
+        return {
+            "success": False,
+            "status": "blocked",
+            "error": str(exc),
+            "code": "trust_gate_denied",
+            "policy": exc.decision,
+        }
     with (_d().get_session() if _approval_session is None else nullcontext(_approval_session)) as db:
         from distr.core.planning.prerequisites import PlanPrerequisiteError, execution_ticket_id, require_plan_prerequisites
         from distr.core.planning.ownership import current_owner, owner_is_gone
@@ -209,6 +235,8 @@ def start_workflow_run(
 
         run_settings = _d()._workflow_run_settings(wf)
         normalized_metadata = dict(run_metadata or {})
+        normalized_metadata["trust_contract"] = trust_contract
+        normalized_metadata["trust_contract_id"] = str(trust_contract.get("id") or "")
         normalized_metadata.pop("inbox_launch_ref", None)
         if _inbox_launch_ref:
             normalized_metadata["inbox_launch_ref"] = _inbox_launch_ref
@@ -401,6 +429,51 @@ def start_workflow_run(
         )
         risk_profile = infer_risk_profile(risk_text)
         normalized_metadata.setdefault("risk_profile", risk_profile)
+        thread_permission_mode = ""
+        if normalized_metadata.get("chat_id") is not None:
+            try:
+                from distr.core.db import Chat
+
+                chat_row = db.get(Chat, int(normalized_metadata["chat_id"]))
+                seen_chats: set[int] = set()
+                while chat_row is not None and chat_row.parent_id is not None and int(chat_row.id) not in seen_chats:
+                    seen_chats.add(int(chat_row.id))
+                    chat_row = db.get(Chat, int(chat_row.parent_id))
+                if chat_row is not None:
+                    params = json.loads(chat_row.params or "{}") or {}
+                    development = params.get("development") if isinstance(params, dict) else {}
+                    profile = development.get("permission_profile") if isinstance(development, dict) else {}
+                    if isinstance(profile, dict):
+                        thread_permission_mode = str(profile.get("mode") or "").strip().lower()
+                    elif profile:
+                        thread_permission_mode = str(profile).strip().lower()
+            except Exception:
+                thread_permission_mode = ""
+        if thread_permission_mode in {"careful", "standard", "trusted"}:
+            normalized_metadata["thread_permission_mode"] = thread_permission_mode
+        routine_low_risk = False
+        if risk_profile.get("level") == "low":
+            try:
+                from distr.core.workflow.phases import workflow_weight_class
+                from distr.core.workflow.run_briefing import routine_low_risk_workflow
+
+                workflow_weight = workflow_weight_class(getattr(wf, "run_settings", None)) or ""
+                workflow_text = "\n".join(
+                    part for part in (str(getattr(wf, "name", "") or ""), str(getattr(wf, "description", "") or "")) if part
+                )
+                routine_low_risk = routine_low_risk_workflow(
+                    risk_text=risk_text,
+                    workflow_text=workflow_text,
+                    steps=sorted_steps,
+                    requested_policy=normalized_metadata.get("requested_execution_policy")
+                    if isinstance(normalized_metadata.get("requested_execution_policy"), dict) else {},
+                    ticket_complexity=str(normalized_metadata.get("ticket_complexity") or ""),
+                    workflow_weight=str(workflow_weight or ""),
+                )
+            except Exception:
+                _d().logger.debug("start_workflow_run: routine low-risk classification failed", exc_info=True)
+                routine_low_risk = False
+        normalized_metadata["routine_low_risk"] = bool(routine_low_risk)
         normalized_metadata.setdefault(
             "ticket_execution_profile",
             dict(risk_profile.get("execution_profile") or {}),

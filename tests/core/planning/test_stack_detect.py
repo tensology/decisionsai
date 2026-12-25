@@ -39,7 +39,7 @@ def _react(tmp_path, dep="react"):
 
 def _pyqt(tmp_path):
     (tmp_path / "main.py").write_text(
-        "from PyQt6.QtWidgets import QMainWindow\nclass W(QMainWindow):\n    pass\n"
+        "from PySide6.QtWidgets import QMainWindow\nclass W(QMainWindow):\n    pass\n"
     )
 
 

@@ -1,0 +1,18 @@
+{
+  "skill_name": "gke-basics",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "GKE basics: create a Kubernetes cluster and node pools",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Send an email with Gmail",
+        "owner": "gws-gmail-send"
+      }
+    ]
+  },
+  "evals": []
+}

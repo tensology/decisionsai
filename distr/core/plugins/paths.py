@@ -15,6 +15,7 @@ COMPETITION_PACK_DIR = PLUGINS_ROOT / "competition-pack"
 AGENT_REACH_PACK_DIR = PLUGINS_ROOT / "agent-reach-pack"
 COMMUNITY_SKILLS_PACK_DIR = PLUGINS_ROOT / "community-skills-pack"
 VISUAL_PLAN_PACK_DIR = PLUGINS_ROOT / "visual-plan-pack"
+OPEN_PENCIL_CLI_DIR = PLUGINS_ROOT / "open-pencil-cli"
 
 # Installed plugin folder names (under the user's home directory).
 CODEX_PLUGIN_NAME = "decisions-codex"
@@ -67,11 +68,11 @@ def agent_reach_skills_root() -> Path:
 
 
 def agent_reach_reference_dir() -> Path:
-    return _PROJECT_ROOT.parent / "reference" / "agent-reach"
+    return _PROJECT_ROOT.parent / "references" / "Video, Media & Browser" / "agent-reach"
 
 
 def yt_dlp_reference_dir() -> Path:
-    return _PROJECT_ROOT.parent / "reference" / "yt-dlp"
+    return _PROJECT_ROOT.parent / "references" / "Video, Media & Browser" / "yt-dlp"
 
 
 def community_skills_dir() -> Path:
@@ -83,18 +84,18 @@ def visual_plan_skills_dir() -> Path:
 
 
 def builderio_skills_reference_dir() -> Path:
-    return _PROJECT_ROOT.parent / "reference" / "builderio-skills"
+    return _PROJECT_ROOT.parent / "references" / "Skills & Prompt Packs" / "builderio-skills"
 
 
 def open_design_reference_dir() -> Path:
-    return _PROJECT_ROOT.parent / "reference" / "open-design"
+    return _PROJECT_ROOT.parent / "references" / "Design & UI" / "open-design"
 
 
 def open_pencil_reference_dir() -> Path:
-    """OpenPencil (open-pencil/open-pencil, MIT) reference clone, pinned; not Open Design."""
-    return _PROJECT_ROOT.parent / "reference" / "open-pencil"
+    """Optional upstream OpenPencil reference clone (not required at runtime)."""
+    return _PROJECT_ROOT.parent / "references" / "Design & UI" / "open-pencil"
 
 
 def open_pencil_cli_dir() -> Path:
-    """Exact-version @open-pencil/cli install used by distr.core.open_pencil."""
-    return _PROJECT_ROOT.parent / "reference" / "open-pencil-cli"
+    """Self-contained exact-version @open-pencil/cli install inside DecisionsAI."""
+    return OPEN_PENCIL_CLI_DIR

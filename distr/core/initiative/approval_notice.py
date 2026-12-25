@@ -177,7 +177,8 @@ def announce_decision(*, approved: bool, ticket_id: Any, title: str = "", source
                         key=f"decision:{key or ticket_id}", surface=surface)
 
 
-def _deliver(surface: str, spoken: str, written: str, *, data: dict[str, Any] | None = None) -> bool:
+def _deliver(surface: str, spoken: str, written: str, *, data: dict[str, Any] | None = None,
+             reply_markup: dict[str, Any] | None = None) -> bool:
     try:
         if surface == "remote":
             from distr.core.integrations.telegram.remote_tts_delivery import enqueue_remote_tts_delivery
@@ -194,6 +195,8 @@ def _deliver(surface: str, spoken: str, written: str, *, data: dict[str, Any] | 
         if surface == "telegram":
             from distr.core.initiative.outcome_flow import send_telegram
 
+            if reply_markup:
+                return bool(send_telegram(written, require_toggle=False, reply_markup=reply_markup))
             return bool(send_telegram(written, require_toggle=False))
         return False
     except Exception:
@@ -202,7 +205,8 @@ def _deliver(surface: str, spoken: str, written: str, *, data: dict[str, Any] | 
 
 
 def ask_once(key: str, text: str, voice: str | None = None, *, deliver: bool = True,
-             surface: str | None = None, data: dict[str, Any] | None = None) -> dict[str, Any]:
+             surface: str | None = None, data: dict[str, Any] | None = None,
+             reply_markup: dict[str, Any] | None = None) -> dict[str, Any]:
     """Tell the user once what is waiting for approval on the active surface.
 
     The Telegram card (and Tensology copy) exist already; this adds the plain-words ask on the remote app or
@@ -215,7 +219,13 @@ def ask_once(key: str, text: str, voice: str | None = None, *, deliver: bool = T
         if key in _ledger():
             logger.info("approval ask %s: already asked, not nudging again", key)
             return {"surface": chosen, "sent": False, "first": False}
-        sent = _deliver(chosen, voice or text, text, data=data) if deliver else False
+        if deliver:
+            if reply_markup is not None:
+                sent = _deliver(chosen, voice or text, text, data=data, reply_markup=reply_markup)
+            else:
+                sent = _deliver(chosen, voice or text, text, data=data)
+        else:
+            sent = False
         if sent:
             _claim(key, chosen)
     logger.info("approval ask %s: surface=%s delivered=%s", key, chosen, sent)

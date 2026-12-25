@@ -65,9 +65,29 @@ export function mountPlanPreview(container, { renderWireframe, onOpenPage = () =
     root.innerHTML = '';
     root.classList.add('plan-preview');
 
+    const headerRow = document.createElement('div');
+    headerRow.className = 'plan-preview-header';
+    headerRow.style.display = 'flex';
+    headerRow.style.alignItems = 'center';
+    headerRow.style.justifyContent = 'space-between';
+    headerRow.style.gap = '8px';
+
     const summary = document.createElement('p');
     summary.className = 'plan-preview-summary';
     summary.setAttribute('role', 'status');
+
+    const auditBtn = document.createElement('button');
+    auditBtn.type = 'button';
+    auditBtn.className = 'header-button';
+    auditBtn.textContent = 'Audit Page';
+    auditBtn.hidden = true;
+
+    const auditStatus = document.createElement('p');
+    auditStatus.className = 'plan-preview-summary';
+    auditStatus.setAttribute('role', 'status');
+    auditStatus.hidden = true;
+
+    headerRow.append(summary, auditBtn);
 
     const list = document.createElement('ul');
     list.className = 'plan-preview-pages';
@@ -83,7 +103,33 @@ export function mountPlanPreview(container, { renderWireframe, onOpenPage = () =
     empty.className = 'plan-preview-empty';
     empty.textContent = 'Nothing in the plan yet. Drop a page template from the Library to start.';
 
-    root.append(summary, empty, list, frame);
+    root.append(headerRow, auditStatus, empty, list, frame);
+
+    let currentHtml = '';
+    auditBtn.addEventListener('click', async () => {
+        if (!currentHtml) return;
+        auditBtn.disabled = true;
+        auditStatus.hidden = false;
+        auditStatus.textContent = 'Auditing tokens, accessibility, and craft...';
+        try {
+            const headers = { 'Content-Type': 'application/json' };
+            const token = window.__DECISIONS_INTERNAL_TOKEN || '';
+            if (token) headers['X-Decisions-Token'] = token;
+            const resp = await fetch('/workflows/studio/planning/designs/audit', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ html: currentHtml }),
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data?.detail || `Audit failed (${resp.status})`);
+            const label = data.ok ? 'Pass' : `${data.error_count} error${data.error_count === 1 ? '' : 's'}`;
+            auditStatus.textContent = `Planning Quality: ${data.score}/100 · ${label}`;
+        } catch (err) {
+            auditStatus.textContent = err?.message || 'Audit request failed.';
+        } finally {
+            auditBtn.disabled = false;
+        }
+    });
 
     function paint(plan) {
         const stats = planSummary(plan);
@@ -107,6 +153,9 @@ export function mountPlanPreview(container, { renderWireframe, onOpenPage = () =
         }
 
         const html = previewHtml(plan, renderWireframe);
+        currentHtml = html;
+        auditBtn.hidden = !html;
+        auditStatus.hidden = true;
         empty.hidden = Boolean(html);
         list.hidden = !rows.length;
         if (html) {

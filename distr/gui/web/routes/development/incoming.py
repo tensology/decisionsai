@@ -61,45 +61,13 @@ def proposal_review_document() -> str:
 
 
 def register_routes(router, templates):
+    from .incoming_support_routes import register_incoming_support_routes
+
+    register_incoming_support_routes(router, templates)
     @router.get("/workflows/studio/incoming/proposals/review-surface")
     async def workflow_studio_proposal_review_surface():
         return JSONResponse({"version": 1, "document": await asyncio.to_thread(proposal_review_document)},
                             headers={"Cache-Control": "no-store"})
-
-    @router.put("/workflows/studio/incoming/proposals/auto-accept")
-    async def set_proposal_auto_accept(request: Request):
-        try:
-            body = await request.json()
-        except ValueError:
-            return JSONResponse({"error": "A JSON setting is required"}, status_code=422)
-        if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
-            return JSONResponse({"error": "enabled must be true or false"}, status_code=422)
-        from distr.core.db import Settings, get_session
-
-        # One targeted setting write, preserving every other stored setting.
-        with get_session() as db:
-            settings = db.query(Settings).first()
-            if settings is None:
-                settings = Settings()
-                db.add(settings)
-            settings.incoming_proposals_auto_accept = body["enabled"]
-            db.commit()
-        from distr.core.incoming.proposals import invalidate_proposals_list_cache
-        invalidate_proposals_list_cache()
-        return JSONResponse({"auto_accept": body["enabled"]})
-
-    @router.get("/workflows/intake/inbox")
-    async def workflow_intake_inbox(limit: int = 40):
-        """Mission Control inbox for channel WorkIntake decisions."""
-        try:
-            from distr.core.work_intake import get_work_intake_service
-
-            items = await asyncio.to_thread(get_work_intake_service().list_inbox, limit=clamp_limit(limit, default=40))
-            return JSONResponse({"items": items})
-        except Exception as e:
-            logger.error("Workflow intake inbox failed: %s", e, exc_info=True)
-            return JSONResponse({"detail": str(e)}, status_code=500)
-
 
     @router.get("/workflows/studio/incoming")
     async def workflow_studio_incoming(limit: int = 100):
@@ -232,11 +200,41 @@ def register_routes(router, templates):
                     specific_check = True
             except ValueError:
                 return JSONResponse({'success': False, 'error': 'Choose only supported incoming sources.'}, status_code=400)
+
+        local_status = None
+        if request.method == 'POST':
+            # Local linked conversations are checked even when Tensology is the
+            # canonical proposal store; its check may skip conversations it cannot
+            # classify. Local candidates are reconciled/uploaded afterwards.
+            try:
+                started = await asyncio.to_thread(start_mail_check)
+                local_status = started if isinstance(started, dict) and started else {}
+            except Exception:
+                logger.exception('Could not start local incoming proposal check')
+                local_status = {'source_state': 'failed', 'recalibration': {'updated': 0}}
+
+        def _with_local(payload):
+            result = dict(payload) if isinstance(payload, dict) else {}
+            checks = dict(result.get('checks') or {})
+            if request.method == 'POST':
+                if local_status is not None:
+                    checks['local_mail'] = local_status
+            else:
+                current = mail_check_status()
+                if current:
+                    checks['local_mail'] = current
+            result['checks'] = checks
+            return result
+
         try:
             client = configured_tensology_client(source='incoming-manual-check')
         except TensologyApiError as exc:
             if exc.code == 'not_configured' and not specific_check:
-                local = await asyncio.to_thread(start_mail_check) if request.method == 'POST' else mail_check_status()
+                if request.method == 'POST':
+                    return JSONResponse({'success': True, 'checks': {
+                        'local_mail': local_status or {}, 'tensology': {'source_state': 'failed'},
+                    }})
+                local = mail_check_status()
                 if local:
                     return JSONResponse({'success': True, 'checks': {
                         'local_mail': local, 'tensology': {'source_state': 'failed'},
@@ -253,7 +251,7 @@ def register_routes(router, templates):
                     {'sources': sources}, idempotency_key='incoming-check-' + uuid.uuid4().hex)
             else:
                 result = await asyncio.to_thread(client.get, 'incoming/check')
-            return JSONResponse({'success': True, **result})
+            return JSONResponse(_with_local({'success': True, **result}))
         except Exception:
             return JSONResponse({'success': False, 'error': 'Tensology source checking is unavailable.'}, status_code=503)
 

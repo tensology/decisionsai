@@ -5,7 +5,7 @@ Exposes pyqtSignals for desktop GUI consumption while delegating all
 logic to the pure-Python ChatManagerCore.
 """
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PySide6.QtCore import QObject, Signal
 from distr.core.chat_manager import ChatManagerCore
 
 import logging
@@ -20,11 +20,11 @@ class ChatManagerQt(QObject):
     to react.  All actual logic lives in ChatManagerCore.
     """
 
-    chat_created = pyqtSignal(int)
-    chat_updated = pyqtSignal(int)
-    chat_cleared = pyqtSignal(int)
-    chat_deleted = pyqtSignal(int)
-    current_chat_changed = pyqtSignal(int)
+    chat_created = Signal(int)
+    chat_updated = Signal(int)
+    chat_cleared = Signal(int)
+    chat_deleted = Signal(int)
+    current_chat_changed = Signal(int)
 
     def __init__(self, core: ChatManagerCore, parent=None):
         super().__init__(parent)

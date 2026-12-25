@@ -1,0 +1,33 @@
+{
+  "skill_name": "gemini-api",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Use the Gemini API with the Python SDK",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Send an email with Gmail",
+        "owner": "gws-gmail-send"
+      },
+      {
+        "prompt": "Query a BigQuery dataset table",
+        "owner": ""
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Write a Python snippet calling Gemini with structured output.",
+      "expected_output": "Uses the current Google Gen AI SDK and a current model id",
+      "files": [],
+      "expectations": [
+        "Imports google.genai (not legacy vertexai)",
+        "Names a current model id"
+      ]
+    }
+  ]
+}

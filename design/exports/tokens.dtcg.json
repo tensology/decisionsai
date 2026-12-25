@@ -1,0 +1,164 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "colors": {
+    "bg": {
+      "$value": "#0d1642",
+      "$type": "color"
+    },
+    "panel": {
+      "$value": "#1b2140",
+      "$type": "color"
+    },
+    "raised": {
+      "$value": "#202852",
+      "$type": "color"
+    },
+    "raised-2": {
+      "$value": "#28315e",
+      "$type": "color"
+    },
+    "line": {
+      "$value": "rgba(255, 255, 255, 0.20)",
+      "$type": "color"
+    },
+    "line-soft": {
+      "$value": "rgba(255, 255, 255, 0.10)",
+      "$type": "color"
+    },
+    "text": {
+      "$value": "#ececf1",
+      "$type": "color"
+    },
+    "muted": {
+      "$value": "#a5acc5",
+      "$type": "color"
+    },
+    "dim": {
+      "$value": "#727b9a",
+      "$type": "color"
+    },
+    "accent": {
+      "$value": "#f97316",
+      "$type": "color"
+    },
+    "accent-soft": {
+      "$value": "rgba(249, 115, 22, 0.16)",
+      "$type": "color"
+    },
+    "accent-light": {
+      "$value": "#fb923c",
+      "$type": "color"
+    },
+    "green": {
+      "$value": "#22c55e",
+      "$type": "color"
+    },
+    "success-text": {
+      "$value": "#4ade80",
+      "$type": "color"
+    },
+    "success-soft": {
+      "$value": "#16321f",
+      "$type": "color"
+    },
+    "amber": {
+      "$value": "#f59e0b",
+      "$type": "color"
+    },
+    "warning-text": {
+      "$value": "#fbbf24",
+      "$type": "color"
+    },
+    "warning-soft": {
+      "$value": "#3a2c10",
+      "$type": "color"
+    },
+    "red": {
+      "$value": "#ef4444",
+      "$type": "color"
+    },
+    "danger-text": {
+      "$value": "#fca5a5",
+      "$type": "color"
+    },
+    "danger-soft": {
+      "$value": "#3a1d24",
+      "$type": "color"
+    }
+  },
+  "typography": {
+    "body": {
+      "$value": {
+        "fontFamily": "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
+        "fontSize": "14px"
+      },
+      "$type": "typography"
+    },
+    "heading": {
+      "$value": {
+        "fontFamily": "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
+        "fontSize": "24px"
+      },
+      "$type": "typography"
+    },
+    "label": {
+      "$value": {
+        "fontFamily": "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
+        "fontSize": "12px"
+      },
+      "$type": "typography"
+    },
+    "mono": {
+      "$value": {
+        "fontFamily": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        "fontSize": "12px"
+      },
+      "$type": "typography"
+    }
+  },
+  "borderRadius": {
+    "sm": {
+      "$value": "8px",
+      "$type": "dimension"
+    },
+    "md": {
+      "$value": "12px",
+      "$type": "dimension"
+    },
+    "pill": {
+      "$value": "999px",
+      "$type": "dimension"
+    }
+  },
+  "spacing": {
+    "xs": {
+      "$value": "4px",
+      "$type": "dimension"
+    },
+    "sm": {
+      "$value": "8px",
+      "$type": "dimension"
+    },
+    "md": {
+      "$value": "12px",
+      "$type": "dimension"
+    },
+    "lg": {
+      "$value": "20px",
+      "$type": "dimension"
+    },
+    "xl": {
+      "$value": "32px",
+      "$type": "dimension"
+    }
+  },
+  "motion": {
+    "fast": {
+      "$value": {
+        "duration": "150ms",
+        "timingFunction": "ease-out"
+      },
+      "$type": "duration"
+    }
+  }
+}

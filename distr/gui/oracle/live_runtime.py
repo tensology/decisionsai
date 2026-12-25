@@ -33,7 +33,7 @@ from typing import Any, Optional
 
 import numpy as np
 from PIL import Image
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from distr.core.agent.services.live.gemini_live_desktop import (
     DESKTOP_LIVE_FUNCTION_DECLARATIONS,
@@ -879,15 +879,15 @@ class _AgentTtsClauseStreamer:
 class LiveDesktopRuntimeBridge(QtCore.QObject):
     """Bridges ``LiveDesktopPanel`` Start/Stop/Interrupt/Confirm to ``run_live_desktop``."""
 
-    event_received = QtCore.pyqtSignal(object)  # LiveDuplexEvent
-    confirmation_requested = QtCore.pyqtSignal(str, str, dict, str)  # req_id, tool_name, args, reason
-    confirmation_cleared = QtCore.pyqtSignal()
-    jank_tagged = QtCore.pyqtSignal(dict)  # Layer 3 jank tag payload
-    chat_turn_synced = QtCore.pyqtSignal(dict)  # Completed Live turn persisted to active agent chat
-    _keyboard_signal = QtCore.pyqtSignal(str)
+    event_received = QtCore.Signal(object)  # LiveDuplexEvent
+    confirmation_requested = QtCore.Signal(str, str, dict, str)  # req_id, tool_name, args, reason
+    confirmation_cleared = QtCore.Signal()
+    jank_tagged = QtCore.Signal(dict)  # Layer 3 jank tag payload
+    chat_turn_synced = QtCore.Signal(dict)  # Completed Live turn persisted to active agent chat
+    _keyboard_signal = QtCore.Signal(str)
     # Overlay GUI calls requested from a worker thread run on the bridge's (main) thread.
-    _overlay_call = QtCore.pyqtSignal(object)
-    _caption_event = QtCore.pyqtSignal(object)  # LiveDuplexEvent, marshalled to the Qt main thread
+    _overlay_call = QtCore.Signal(object)
+    _caption_event = QtCore.Signal(object)  # LiveDuplexEvent, marshalled to the Qt main thread
 
     def __init__(
         self,

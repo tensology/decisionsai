@@ -10,8 +10,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QTimer as _QtQTimer
-from PyQt6 import QtWidgets
+from PySide6.QtCore import QTimer as _QtQTimer
+from PySide6 import QtWidgets
 
 from distr.core.signals import signal_manager as _default_signal_manager
 
@@ -823,8 +823,11 @@ class EventsChatAudioMixin:
             if str(data.get("speech_source") or "").startswith("background:") and not data.get("_turn_gate_released"):
                 from distr.core.speech_turn_gate import submit_background
                 submit_background(self, data)
-            else:
+            elif data.get("_arbiter_delivered"):
                 self._send_command_to_agent('speak_text_directly', data)
+            else:
+                from distr.core.turn_runtime.arbiter import submit_speech as submit_arbiter_speech
+                submit_arbiter_speech(self, data)
         elif event == 'speak_on_desktop':
             text = data.get('text', '')
             logger.info(f"[EVENT QUEUE] Received speak_on_desktop event: {text}")

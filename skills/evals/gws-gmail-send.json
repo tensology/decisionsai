@@ -1,0 +1,18 @@
+{
+  "skill_name": "gws-gmail-send",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Send an email with Gmail",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Create calendar events from a sheet",
+        "owner": "recipe-create-events-from-sheet"
+      }
+    ]
+  },
+  "evals": []
+}

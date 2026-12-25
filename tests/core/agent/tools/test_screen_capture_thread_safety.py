@@ -23,7 +23,7 @@ def test_capture_all_screens_off_main_thread_never_creates_qapplication(tmp_path
     with (
         patch("distr.core.agent.tools.vision.screen_capture.platform.system", return_value="Darwin"),
         patch("subprocess.run", side_effect=_fake_run) as mock_run,
-        patch("PyQt6.QtWidgets.QApplication", side_effect=AssertionError("Must not instantiate QApplication")),
+        patch("PySide6.QtWidgets.QApplication", side_effect=AssertionError("Must not instantiate QApplication")),
     ):
         with ThreadPoolExecutor(max_workers=1) as pool:
             paths = pool.submit(capture_all_screens, str(tmp_path)).result(timeout=10)

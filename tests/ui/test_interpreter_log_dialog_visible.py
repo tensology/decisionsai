@@ -21,10 +21,10 @@ def test_dialog_appears():
     print("=" * 70)
     
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QCoreApplication, QTimer
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QCoreApplication, QTimer
     except ImportError:
-        print("⚠️  PyQt6 not available - cannot test dialog")
+        print("⚠️  PySide6 not available - cannot test dialog")
         return False
     
     # Create QApplication if needed
@@ -129,10 +129,10 @@ def test_open_interpreter_tool_dialog():
     print("=" * 70)
     
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QCoreApplication, QTimer
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QCoreApplication, QTimer
     except ImportError:
-        print("⚠️  PyQt6 not available - cannot test")
+        print("⚠️  PySide6 not available - cannot test")
         return False
     
     # Create QApplication if needed
@@ -154,7 +154,7 @@ def test_open_interpreter_tool_dialog():
     print("\nSimulating open_interpreter.py dialog creation logic...")
     
     try:
-        from PyQt6.QtCore import QTimer, QCoreApplication
+        from PySide6.QtCore import QTimer, QCoreApplication
         
         app_instance = QCoreApplication.instance()
         print(f"  App instance: {type(app_instance).__name__}")
@@ -165,7 +165,7 @@ def test_open_interpreter_tool_dialog():
         
         # Check if it's QApplication
         try:
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
             is_qapplication = isinstance(app_instance, QApplication)
             print(f"  Is QApplication: {is_qapplication}")
         except ImportError:

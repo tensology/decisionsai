@@ -177,6 +177,15 @@ class WebFetchTool(BaseTool):
         try:
             # Normalize URL
             url = self._normalize_url(url)
+            from distr.core.trust.context import enforce_active_capability
+            from urllib.parse import urlparse
+
+            host = urlparse(url).hostname or url
+            trust_reason = enforce_active_capability(
+                "network", entry_point="agent.tools.web.web_fetch", network_host=host,
+            )
+            if trust_reason:
+                return f"Trust Gate refused network access: {trust_reason}"
             
             logger.info(f"WebFetch: Fetching content from '{url}'")
             

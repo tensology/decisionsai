@@ -1,0 +1,31 @@
+kind: resource
+name: design-system
+uri: decisions://design/design-system.html
+description: Canonical DecisionsAI --studio-* component contract (design-system.html).
+path: design-system.html
+mimeType: text/html
+maxBytes: 65536
+---
+kind: resource
+name: context-router
+uri: decisions://context/router
+description: Project router (.decisions/router.md) with project id, board, and harness routes.
+path: .decisions/router.md
+mimeType: text/markdown
+maxBytes: 16384
+---
+kind: resource
+name: memory-handoff
+uri: decisions://memory/handoff
+description: Latest session handoff notes (.decisions/memory/handoff.md).
+path: .decisions/memory/handoff.md
+mimeType: text/markdown
+maxBytes: 32768
+---
+kind: resource
+name: server-snapshot
+uri: decisions://server/snapshot
+description: Lightweight server snapshot (version, indexed skills, profile, generated time).
+impl: snapshot
+mimeType: application/json
+maxBytes: 4096

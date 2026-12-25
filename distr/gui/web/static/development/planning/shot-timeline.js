@@ -503,6 +503,12 @@ export function createShotTimeline(host, {
             <img data-tl-next-image alt="" aria-hidden="true" hidden>
             <video data-tl-clip-video playsinline preload="auto" hidden aria-label="Shot video preview"></video>
             <video data-tl-previz-video playsinline preload="auto" muted hidden aria-label="Blender previz preview"></video>
+            <video data-tl-final-video playsinline preload="auto" hidden aria-label="Final rendered video preview"></video>
+            <div class="shot-tl-split-overlay" data-tl-split-overlay hidden>
+                <span class="shot-tl-split-badge is-left">Previz</span>
+                <span class="shot-tl-split-badge is-right">Final</span>
+                <div class="shot-tl-split-handle" data-tl-split-handle role="slider" tabindex="0" aria-label="Split wipe position" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50"><span></span></div>
+            </div>
             <div class="shot-tl-stage-overlays" data-tl-stage-overlays aria-label="Stage overlays">
                 <div class="shot-tl-stage-guide-x" data-tl-stage-guide-x hidden></div>
                 <div class="shot-tl-stage-guide-y" data-tl-stage-guide-y hidden></div>
@@ -511,7 +517,9 @@ export function createShotTimeline(host, {
             <p class="shot-tl-noimage" data-tl-noimage role="status" hidden>No image for this shot yet</p>
             <div class="erd-dock erd-dock-right shot-tl-preview-mode" data-tl-preview-mode hidden role="group" aria-label="Preview source">
                 <button type="button" class="erd-dock-button" data-tl-mode="stills" aria-pressed="true">Program</button>
-                <button type="button" class="erd-dock-button" data-tl-mode="previz" aria-pressed="false">Previz</button>
+                <button type="button" class="erd-dock-button" data-tl-mode="previz" aria-pressed="false" hidden>Previz</button>
+                <button type="button" class="erd-dock-button" data-tl-mode="final" aria-pressed="false" hidden>Final</button>
+                <button type="button" class="erd-dock-button" data-tl-mode="split" aria-pressed="false" hidden title="Compare Previz and Final side by side">Split</button>
             </div>
             <div class="erd-dock erd-dock-left shot-tl-transport" role="group" aria-label="Playback">
                 <button type="button" class="erd-dock-button" data-tl-prev aria-label="Previous shot" title="Previous shot"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2.5 3h1.8v10H2.5zM13 3v10L5 8z"/></svg></button>
@@ -599,25 +607,111 @@ export function createShotTimeline(host, {
     const clipVideo = $('[data-tl-clip-video]');
     const stageOverlays = $('[data-tl-stage-overlays]');
     const vttCaptionEl = $('[data-tl-vtt-caption]');
-    const previzVideo = $('[data-tl-previz-video]'), previewModeDock = $('[data-tl-preview-mode]');
+    const previzVideo = $('[data-tl-previz-video]'), finalVideo = $('[data-tl-final-video]'), previewModeDock = $('[data-tl-preview-mode]');
+    const previzModeBtn = previewModeDock?.querySelector('[data-tl-mode="previz"]');
+    const finalModeBtn = previewModeDock?.querySelector('[data-tl-mode="final"]');
+    const splitModeBtn = previewModeDock?.querySelector('[data-tl-mode="split"]');
+    const splitOverlay = $('[data-tl-split-overlay]');
+    const splitHandle = $('[data-tl-split-handle]');
     let previewMode = 'stills';
+    let splitPct = 50;
     let previzInfo = null;
+    let finalInfo = null;
+    let qaPins = [];
+    let onQaPinClick = null;
+    const applySplitVisual = () => {
+        if (splitHandle) {
+            splitHandle.style.left = `${splitPct}%`;
+            splitHandle.setAttribute('aria-valuenow', String(Math.round(splitPct)));
+        }
+        if (finalVideo) {
+            finalVideo.style.clipPath = previewMode === 'split' ? `inset(0 0 0 ${splitPct}%)` : '';
+        }
+    };
+    const syncPreviewModeDock = () => {
+        const hasPreviz = Boolean(previzInfo?.url && previzVideo?.getAttribute('src'));
+        const hasFinal = Boolean(finalInfo?.url && finalVideo?.getAttribute('src'));
+        if (previzModeBtn) {
+            previzModeBtn.hidden = !hasPreviz;
+            previzModeBtn.title = previzInfo?.version ? `Watch Blender previz (${previzInfo.version})` : 'Watch Blender previz';
+        }
+        if (finalModeBtn) {
+            finalModeBtn.hidden = !hasFinal;
+            finalModeBtn.title = finalInfo?.version ? `Watch final render (${finalInfo.version})` : 'Watch final render';
+        }
+        if (splitModeBtn) {
+            splitModeBtn.hidden = !(hasPreviz && hasFinal);
+        }
+        if (previewModeDock) previewModeDock.hidden = !hasPreviz && !hasFinal;
+    };
     const syncPrevizMute = () => {
-        if (!previzVideo) return;
-        previzVideo.muted = Boolean(audioEl || genAudio.size || muted);
+        const usesFinalAudio = previewMode === 'final' || previewMode === 'split';
+        if (previzVideo) previzVideo.muted = usesFinalAudio ? true : Boolean(audioEl || genAudio.size || muted);
+        if (finalVideo) finalVideo.muted = usesFinalAudio ? Boolean(muted) : true;
+        if (audioEl) audioEl.muted = usesFinalAudio ? true : Boolean(muted);
+        if (usesFinalAudio) {
+            genAudio.forEach((entry) => { entry.el.muted = true; });
+        } else {
+            genAudio.forEach((entry) => { entry.el.muted = Boolean(muted || entry.layer?.muted); });
+        }
     };
     const setPreviewMode = (mode) => {
         const canPreviz = Boolean(previzInfo?.url && previzVideo?.getAttribute('src'));
-        previewMode = mode === 'previz' && canPreviz ? 'previz' : 'stills';
+        const canFinal = Boolean(finalInfo?.url && finalVideo?.getAttribute('src'));
+        if (mode === 'split' && canPreviz && canFinal) {
+            previewMode = 'split';
+        } else if (mode === 'final' && canFinal) {
+            previewMode = 'final';
+        } else if (mode === 'previz' && canPreviz) {
+            previewMode = 'previz';
+        } else {
+            previewMode = 'stills';
+        }
         previewModeDock?.querySelectorAll('[data-tl-mode]').forEach((btn) => {
             btn.setAttribute('aria-pressed', String(btn.dataset.tlMode === previewMode));
         });
-        if (previewMode !== 'previz' && previzVideo) {
+        if (splitOverlay) splitOverlay.hidden = previewMode !== 'split';
+        applySplitVisual();
+        if (previewMode !== 'previz' && previewMode !== 'split' && previzVideo) {
             try { previzVideo.pause(); } catch {}
         }
+        if (previewMode !== 'final' && previewMode !== 'split' && finalVideo) {
+            try { finalVideo.pause(); } catch {}
+        }
         syncPrevizMute();
+        if (playing) {
+            const vids = previewMode === 'split' ? [previzVideo, finalVideo] : previewMode === 'final' ? [finalVideo] : previewMode === 'previz' ? [previzVideo] : [];
+            for (const v of vids) {
+                if (!v?.getAttribute('src')) continue;
+                try {
+                    v.playbackRate = playbackRate;
+                    v.currentTime = Math.min(v.duration || time, time);
+                } catch {}
+                v.play().catch(() => {});
+            }
+        }
         paint();
     };
+    splitHandle?.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        splitHandle.setPointerCapture?.(e.pointerId);
+        const onMove = (ev) => {
+            const r = previewEl.getBoundingClientRect();
+            splitPct = Math.max(5, Math.min(95, ((ev.clientX - r.left) / Math.max(1, r.width)) * 100));
+            applySplitVisual();
+        };
+        const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+    });
+    splitHandle?.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft') { splitPct = Math.max(5, splitPct - 5); applySplitVisual(); e.preventDefault(); }
+        if (e.key === 'ArrowRight') { splitPct = Math.min(95, splitPct + 5); applySplitVisual(); e.preventDefault(); }
+    });
     previewModeDock?.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-tl-mode]');
         if (!btn) return;
@@ -773,12 +867,24 @@ export function createShotTimeline(host, {
                 `;
             }).join('')}</div>`).join('');
         }
-        const hasAudio = Boolean(currentAudio?.url || genAudio.size || hasShotVideoAudio);
+        const hasAudio = Boolean(currentAudio?.url || genAudio.size || hasShotVideoAudio || finalInfo?.url);
         const muteBtn = $('[data-tl-mute]');
         const muteDivider = $('[data-tl-mute-divider]');
         if (muteBtn) muteBtn.hidden = !hasAudio;
         if (muteDivider) muteDivider.hidden = !hasAudio;
-        markersLayer.innerHTML = markers.map((m) => `<button type="button" class="shot-tl-marker" data-tl-marker-id="${esc(m.id)}" style="left:${pct(m.time)}" title="${esc(m.title || 'Beat marker')} (${formatTimelineSnapTime(m.time)}) - Right-click for options"><span></span></button>`).join('');
+        markersLayer.innerHTML = markers.map((m) => `<button type="button" class="shot-tl-marker" data-tl-marker-id="${esc(m.id)}" style="left:${pct(m.time)}" title="${esc(m.title || 'Beat marker')} (${formatTimelineSnapTime(m.time)}) - Right-click for options"><span></span></button>`).join('')
+            + qaPins.map((p) => `<button type="button" class="shot-tl-qa-pin is-${esc(p.severity || 'warn')}" data-tl-qa-pin="${esc(p.id)}" style="left:${pct(Number(p.time_s || 0))}" title="${esc(p.message || 'QA defect')} - Click to inspect or patch"><span></span></button>`).join('');
+        markersLayer.querySelectorAll('[data-tl-qa-pin]').forEach((btn) => {
+            btn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                const pin = qaPins.find((x) => x.id === btn.dataset.tlQaPin);
+                if (!pin) return;
+                if (playing) stop();
+                seek(Number(pin.time_s || 0));
+                if (finalInfo?.url) setPreviewMode('final');
+                onQaPinClick?.(pin);
+            });
+        });
         if (scenesLayer) {
             const spans = computeSceneSpans(scenesList, clips);
             scenesLayer.hidden = spans.length === 0;
@@ -874,20 +980,34 @@ export function createShotTimeline(host, {
     }
 
     const seekHyperframeIframe = (iframe, localT) => {
+        let handled = false;
         try {
             const win = iframe.contentWindow;
-            if (!win) return;
-            const timelines = win.__timelines;
-            if (timelines && typeof timelines === 'object') {
-                const tlObj = timelines.main || Object.values(timelines)[0];
-                if (tlObj && typeof tlObj.seek === 'function') {
-                    tlObj.pause?.();
-                    tlObj.seek(localT);
-                    return;
+            if (win) {
+                const timelines = win.__timelines;
+                if (timelines && typeof timelines === 'object') {
+                    const tlObj = timelines.main || Object.values(timelines)[0];
+                    if (tlObj && typeof tlObj.seek === 'function') {
+                        tlObj.pause?.();
+                        tlObj.seek(localT);
+                        handled = true;
+                    }
                 }
             }
-            win.postMessage({ type: 'hf-seek', time: localT }, '*');
-        } catch {}
+        } catch (e) {
+            // sandboxed iframe (allow-scripts, no allow-same-origin): fall back to postMessage
+        }
+        if (!handled) {
+            try { iframe.contentWindow?.postMessage({ type: 'hf-seek', time: localT }, '*'); } catch {}
+        }
+    };
+    const hyperframeDims = (layer) => {
+        if (!layer) return [1280, 800];
+        const slug = layer.composition_slug || layer.slug || '';
+        const meta = (mediaState.hyperframes || []).find((h) => h && h.slug === slug);
+        const w = Number(layer.canvas_width) || Number(meta?.width) || Number(meta?.canvas_width) || 1280;
+        const h = Number(layer.canvas_height) || Number(meta?.height) || Number(meta?.canvas_height) || 800;
+        return [w, h];
     };
 
     let stageDrag = null;
@@ -1380,8 +1500,7 @@ export function createShotTimeline(host, {
             if (layer.kind === 'hyperframe') {
                 const iframe = node.querySelector('iframe.shot-tl-hf-frame');
                 if (iframe) {
-                    const w = Number(layer.canvas_width) || 1280;
-                    const h = Number(layer.canvas_height) || 720;
+                    const [w, h] = hyperframeDims(layer);
                     if (!node.style.height) node.style.aspectRatio = w + '/' + h;
                     const nw = node.clientWidth || 1;
                     const nh = node.clientHeight || Math.max(1, nw * (h / w));
@@ -1558,8 +1677,10 @@ export function createShotTimeline(host, {
         const frame = shotFrameAt(stills, progress, clip?.end_hold, clip?.duration);
         const first = frame.first?.src || '';
         const next = frame.next?.src || '';
+        const showSplit = previewMode === 'split' && Boolean(previzVideo?.getAttribute('src')) && Boolean(finalVideo?.getAttribute('src'));
         const showPreviz = previewMode === 'previz' && Boolean(previzVideo?.getAttribute('src'));
-        if (showPreviz) {
+        const showFinal = previewMode === 'final' && Boolean(finalVideo?.getAttribute('src'));
+        if (showSplit) {
             frameImg.hidden = true;
             nextImage.hidden = true;
             noImage.hidden = true;
@@ -1567,13 +1688,37 @@ export function createShotTimeline(host, {
             if (stageOverlays) stageOverlays.hidden = true;
             if (vttCaptionEl) vttCaptionEl.hidden = true;
             previzVideo.hidden = false;
-            try {
-                const targetTime = Math.min(previzVideo.duration || time, time);
-                const drift = Math.abs((previzVideo.currentTime || 0) - targetTime);
-                if (playing ? drift > 0.14 : drift > 0.04) previzVideo.currentTime = targetTime;
-            } catch { /* metadata not ready yet */ }
+            finalVideo.hidden = false;
+            if (splitOverlay) splitOverlay.hidden = false;
+            applySplitVisual();
+            for (const v of [previzVideo, finalVideo]) {
+                try {
+                    const targetTime = Math.min(v.duration || time, time);
+                    const drift = Math.abs((v.currentTime || 0) - targetTime);
+                    if (playing ? drift > 0.14 : drift > 0.04) v.currentTime = targetTime;
+                } catch {}
+            }
         } else {
-            if (previzVideo) previzVideo.hidden = true;
+            if (splitOverlay) splitOverlay.hidden = true;
+            const activePreviewVideo = showFinal ? finalVideo : showPreviz ? previzVideo : null;
+            if (activePreviewVideo) {
+                frameImg.hidden = true;
+                nextImage.hidden = true;
+                noImage.hidden = true;
+                if (clipVideo) { try { clipVideo.pause(); } catch {} clipVideo.hidden = true; }
+                if (stageOverlays) stageOverlays.hidden = true;
+                if (vttCaptionEl) vttCaptionEl.hidden = true;
+                if (previzVideo && previzVideo !== activePreviewVideo) previzVideo.hidden = true;
+                if (finalVideo && finalVideo !== activePreviewVideo) finalVideo.hidden = true;
+                activePreviewVideo.hidden = false;
+                try {
+                    const targetTime = Math.min(activePreviewVideo.duration || time, time);
+                    const drift = Math.abs((activePreviewVideo.currentTime || 0) - targetTime);
+                    if (playing ? drift > 0.14 : drift > 0.04) activePreviewVideo.currentTime = targetTime;
+                } catch { /* metadata not ready yet */ }
+            } else {
+                if (previzVideo) previzVideo.hidden = true;
+                if (finalVideo) finalVideo.hidden = true;
             if (stageOverlays) stageOverlays.hidden = false;
             const usingClipVideo = syncClipVideo(clip);
             if (usingClipVideo) {
@@ -1599,6 +1744,7 @@ export function createShotTimeline(host, {
             syncStageOverlays();
             syncCaptions();
             if (clipVideoFailed) vttCaptionEl.hidden = true;
+            }
         }
         if (scenesLayer && !scenesLayer.hidden) {
             const spans = computeSceneSpans(scenesList, clips);
@@ -1656,6 +1802,7 @@ export function createShotTimeline(host, {
         raf = 0;
         if (audioEl) { try { audioEl.pause(); } catch {} }
         if (previzVideo) { try { previzVideo.pause(); } catch {} }
+        if (finalVideo) { try { finalVideo.pause(); } catch {} }
         if (clipVideo) { try { clipVideo.pause(); } catch {} }
         stageOverlays?.querySelectorAll('video.shot-tl-blender3d-video').forEach((v) => { try { v.pause(); } catch {} });
         syncGenAudio();
@@ -1665,7 +1812,10 @@ export function createShotTimeline(host, {
         b.title = 'Play (Space)';
     };
 
-    const playbackEnd = () => Math.max(total, audioDur || 0, layerEnd());
+    const playbackEnd = () => {
+        const finalDur = previewMode === 'final' && Number.isFinite(finalVideo?.duration) && finalVideo.duration > 0 ? finalVideo.duration : 0;
+        return Math.max(total, audioDur || 0, layerEnd(), finalDur);
+    };
     const tick = (now) => {
         const playEnd = playbackEnd();
         const ceiling = sceneStopAt != null ? Math.min(playEnd, sceneStopAt) : playEnd;
@@ -1688,6 +1838,7 @@ export function createShotTimeline(host, {
         try { if (audioEl) audioEl.playbackRate = rate; } catch {}
         try { if (clipVideo) clipVideo.playbackRate = rate; } catch {}
         try { if (previzVideo) previzVideo.playbackRate = rate; } catch {}
+        try { if (finalVideo) finalVideo.playbackRate = rate; } catch {}
         for (const a of genAudio.values()) { try { a.playbackRate = rate; } catch {} }
         stageOverlays?.querySelectorAll('video.shot-tl-blender3d-video').forEach((v) => { try { v.playbackRate = rate; } catch {} });
     };
@@ -1759,13 +1910,21 @@ export function createShotTimeline(host, {
             syncAudioTime();
             audioEl.play().catch(() => {});
         }
-        if (previewMode === 'previz' && previzVideo?.getAttribute('src')) {
+        if ((previewMode === 'previz' || previewMode === 'split') && previzVideo?.getAttribute('src')) {
             syncPrevizMute();
             try {
                 previzVideo.playbackRate = playbackRate;
                 previzVideo.currentTime = Math.min(previzVideo.duration || time, time);
             } catch {}
             previzVideo.play().catch(() => {});
+        }
+        if ((previewMode === 'final' || previewMode === 'split') && finalVideo?.getAttribute('src')) {
+            syncPrevizMute();
+            try {
+                finalVideo.playbackRate = playbackRate;
+                finalVideo.currentTime = Math.min(finalVideo.duration || time, time);
+            } catch {}
+            finalVideo.play().catch(() => {});
         }
         syncGenAudio();
         paint();
@@ -2657,24 +2816,52 @@ export function createShotTimeline(host, {
         setPrevizVideo(info, { switchToPreviz = false } = {}) {
             if (!info?.url || !previzVideo) {
                 previzInfo = null;
-                if (previewModeDock) previewModeDock.hidden = true;
                 if (previzVideo) {
                     try { previzVideo.pause(); } catch {}
                     previzVideo.removeAttribute('src');
                     previzVideo.hidden = true;
                 }
-                setPreviewMode('stills');
+                syncPreviewModeDock();
+                if (previewMode === 'previz') setPreviewMode('stills');
                 return;
             }
             previzInfo = { ...info };
             if (previzVideo.getAttribute('src') !== info.url) {
                 previzVideo.src = info.url;
             }
-            if (previewModeDock) previewModeDock.hidden = false;
+            syncPreviewModeDock();
             syncPrevizMute();
             if (switchToPreviz || previewMode === 'previz') {
                 setPreviewMode('previz');
             }
+        },
+        setFinalVideo(info, { switchToFinal = false } = {}) {
+            if (!info?.url || !finalVideo) {
+                finalInfo = null;
+                if (finalVideo) {
+                    try { finalVideo.pause(); } catch {}
+                    finalVideo.removeAttribute('src');
+                    finalVideo.hidden = true;
+                }
+                syncPreviewModeDock();
+                if (previewMode === 'final') setPreviewMode('stills');
+                return;
+            }
+            finalInfo = { ...info };
+            if (finalVideo.getAttribute('src') !== info.url) {
+                finalVideo.src = info.url;
+            }
+            syncPreviewModeDock();
+            syncPrevizMute();
+            renderTracks();
+            if (switchToFinal || previewMode === 'final') {
+                setPreviewMode('final');
+            }
+        },
+        setQaPins(pins, { onPinClick = null } = {}) {
+            qaPins = Array.isArray(pins) ? pins : [];
+            onQaPinClick = typeof onPinClick === 'function' ? onPinClick : null;
+            renderTracks();
         },
         setProjectMedia(nextMedia) {
             mediaState = {
@@ -2701,6 +2888,7 @@ export function createShotTimeline(host, {
             if (audioEl) { releaseMediaEl(audioEl); audioEl = null; }
             if (clipVideo) { releaseMediaEl(clipVideo); }
             if (previzVideo) { releaseMediaEl(previzVideo); }
+            if (finalVideo) { releaseMediaEl(finalVideo); }
             stageOverlays?.querySelectorAll('video').forEach((v) => releaseMediaEl(v));
             genAudio.forEach((entry) => releaseMediaEl(entry.el));
             genAudio.clear();

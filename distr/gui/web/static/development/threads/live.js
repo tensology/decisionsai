@@ -48,6 +48,11 @@ export function createThreadLiveUpdates({
             try {
                 const message = JSON.parse(event.data);
                 if (message.type === 'pong' || Number(message.chat_id || id) !== id) return;
+                try {
+                    window.dispatchEvent(new CustomEvent('decisionsai-thread-event', {
+                        detail: { chatId: id, event: String(message.event || ''), message },
+                    }));
+                } catch (_) { /* Optional event bus for secondary panels. */ }
                 if (message.event === 'stream_token' && message.token) {
                     onStreamToken?.(id, String(message.token));
                     return;

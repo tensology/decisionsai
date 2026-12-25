@@ -385,7 +385,7 @@ def validate_flow_sidecar(content, content_format, *, asset_ids=None):
         if not isinstance(meta, dict):
             raise PlanValidationError(f'Flow metadata for "{node_id}" must be an object.')
         for field in meta:
-            if field in (*SHOT_FRAME_FIELDS, "end_hold", "media_path", "source_start", "muted", "volume") and content_format == "wire":
+            if field in (*SHOT_FRAME_FIELDS, "end_hold", "media_path", "source_start", "muted", "volume", "camera_keyframes") and content_format == "wire":
                 continue
             if field not in ("shape", "image", "note", "links", "start_s", "end_s", "model", "refs", "source", "rating", "order"):
                 raise PlanValidationError(f'Unknown flow metadata field "{field}".')
@@ -407,6 +407,19 @@ def validate_flow_sidecar(content, content_format, *, asset_ids=None):
             hold = meta["end_hold"]
             if type(hold) not in (int, float) or not 0 <= hold <= 0.95:
                 raise PlanValidationError(f'Flow metadata "end_hold" for "{node_id}" must be a number between 0 and 0.95.')
+        if "camera_keyframes" in meta:
+            keys = meta["camera_keyframes"]
+            if not isinstance(keys, list) or len(keys) > 64:
+                raise PlanValidationError(f'Flow metadata "camera_keyframes" for "{node_id}" must be a list of at most 64 keyframes.')
+            for kf in keys:
+                if not isinstance(kf, dict) or set(kf) - {"t", "zoom", "x", "y", "ease"}:
+                    raise PlanValidationError(f'Flow metadata "camera_keyframes" for "{node_id}" has an unknown keyframe field.')
+                for coord in ("t", "zoom", "x", "y"):
+                    val = kf.get(coord)
+                    if type(val) not in (int, float) or not math.isfinite(val):
+                        raise PlanValidationError(f'Flow metadata "camera_keyframes" for "{node_id}" needs finite numeric "{coord}".')
+                if kf["t"] < 0 or not 0.5 <= kf["zoom"] <= 6 or not 0 <= kf["x"] <= 100 or not 0 <= kf["y"] <= 100:
+                    raise PlanValidationError(f'Flow metadata "camera_keyframes" for "{node_id}" is outside the supported range.')
         if "model" in meta and (not isinstance(meta["model"], str) or len(meta["model"]) > 120):
             raise PlanValidationError(f'Flow metadata "model" for "{node_id}" must be text of at most 120 characters.')
         # Storyboard shots: the Assets-pool slots linked to the shot, and the board's manual frame order (0-based position).

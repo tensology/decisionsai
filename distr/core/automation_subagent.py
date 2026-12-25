@@ -113,7 +113,7 @@ def _speak_orchestrator(text: str) -> bool:
 
 def _telegram_connected() -> bool:
     try:
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
 
         app = QApplication.instance()
         manager = getattr(app, "telegram_manager", None) if app else None

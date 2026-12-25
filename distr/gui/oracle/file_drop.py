@@ -33,7 +33,7 @@ class FileDropMixin:
         """Handle file/directory drop events and make them available to file operations and execute_code tools."""
         import time
         import threading
-        from PyQt6.QtCore import QThread
+        from PySide6.QtCore import QThread
         
         # Accept the drop action
         event.acceptProposedAction()
@@ -626,7 +626,7 @@ class FileDropMixin:
             notification_message = "\n".join(notification_parts)
             
             from distr.core.signals import signal_manager
-            from PyQt6 import QtWidgets
+            from PySide6 import QtWidgets
 
             # Add to chat if chat_manager is available (save to database but hide from UI)
             if hasattr(self, 'chat_manager') and self.chat_manager:

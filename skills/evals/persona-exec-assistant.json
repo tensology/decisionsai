@@ -1,0 +1,18 @@
+{
+  "skill_name": "persona-exec-assistant",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Executive assistant: manage my calendar and inbox",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Query a BigQuery dataset table",
+        "owner": "bigquery-basics"
+      }
+    ]
+  },
+  "evals": []
+}

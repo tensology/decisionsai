@@ -53,7 +53,7 @@ def is_whatsapp_account_connected() -> bool:
 def get_whatsapp_manager():
     """Return the desktop WhatsApp manager when the Qt app is running."""
     try:
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
 
         app = QApplication.instance()
         return getattr(app, "whatsapp_manager", None) if app else None

@@ -1,0 +1,9 @@
+{
+  "skill_id": "gke-basics",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/gke-basics",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "0d04a564a97b3d75d20e13fe72d3ab6eff697ac52b872f01d67203b612f5170b",
+  "localHash": "6df368ab65d27543e45756fdbdaf0048370b009992b1112cf01cd5673cc935b7",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

@@ -13,8 +13,8 @@ from __future__ import annotations
 import os
 from typing import Callable, Optional
 
-from PyQt6 import QtCore, QtGui, QtWidgets
-from PyQt6.QtGui import QIcon, QPixmap
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtGui import QIcon, QPixmap
 
 from distr.core.paths import ASSETS_DIR, ICONS_DIR
 

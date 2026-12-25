@@ -1,0 +1,9 @@
+{
+  "skill_id": "cloud-sql-basics",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/cloud-sql-basics",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "335f1d5a3f3b3dde53b235a27f914ad2cb294775dafbc07700f0c58f40f78c05",
+  "localHash": "2ecf6067553f5df990a6b06e8c9e434f072c4c1d90e517c52ca92285fddef174",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

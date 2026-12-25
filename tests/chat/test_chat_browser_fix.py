@@ -14,8 +14,8 @@ import unittest
 
 import pytest
 
-pytest.importorskip("PyQt6.QtCore")
-from PyQt6.QtCore import QUrl
+pytest.importorskip("PySide6.QtCore")
+from PySide6.QtCore import QUrl
 
 _QT_APP = None
 
@@ -78,10 +78,10 @@ def test_handle_chat_browser_source_table(url_str, handled):
 
 # QTextBrowser wiring — kept light; skips cleanly under incomplete Qt stubs.
 def test_qtextbrowser_set_source_delegates_when_possible():
-    from PyQt6.QtWidgets import QApplication, QTextBrowser
-    from PyQt6.QtGui import QTextDocument
+    from PySide6.QtWidgets import QApplication, QTextBrowser
+    from PySide6.QtGui import QTextDocument
 
-    qc = __import__("PyQt6.QtCore", fromlist=["*"])
+    qc = __import__("PySide6.QtCore", fromlist=["*"])
     if getattr(qc, "_decisions_stub", False):
         pytest.skip("QTextBrowser is stubbed; logic covered by scheme tests above")
 

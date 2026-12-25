@@ -1,4 +1,4 @@
-"""Click-through transparent PyQt6 screen annotation overlay.
+"""Click-through transparent PySide6 screen annotation overlay.
 
 Subscribes to ``ScreenAnnotationBus`` and draws floating labels, bounding boxes,
 arrows, and live checklists directly on top of any macOS/desktop application
@@ -19,9 +19,9 @@ _MAIN_THREAD_DISPATCHER = None
 _DISPATCHER_LOCK = threading.Lock()
 
 try:
-    from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-    from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
-    from PyQt6.QtWidgets import QApplication, QWidget
+    from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+    from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
+    from PySide6.QtWidgets import QApplication, QWidget
     _HAS_QT = True
 except Exception:
     _HAS_QT = False
@@ -31,7 +31,7 @@ if _HAS_QT:
     class ScreenAnnotationOverlay(QWidget):
         """Full-screen transparent click-through annotation layer."""
 
-        _annotations_updated = pyqtSignal(list)
+        _annotations_updated = Signal(list)
 
         def __init__(self, parent=None):
             super().__init__(parent)
@@ -174,18 +174,18 @@ if _HAS_QT:
 
 
 if _HAS_QT:
-    from PyQt6.QtCore import QObject, QThread, pyqtSlot
+    from PySide6.QtCore import QObject, QThread, Slot
 
     class _MainThreadDispatcher(QObject):
         """Lives on the Qt main thread; runs queued overlay creation there."""
 
-        requested = pyqtSignal()
+        requested = Signal()
 
         def __init__(self) -> None:
             super().__init__()
             self.requested.connect(self._create, Qt.ConnectionType.QueuedConnection)
 
-        @pyqtSlot()
+        @Slot()
         def _create(self) -> None:
             try:
                 _create_overlay_on_gui_thread()

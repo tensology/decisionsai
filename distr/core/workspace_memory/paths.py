@@ -31,6 +31,7 @@ WORKER_HANDOFF_FILE = "worker-handoff.md"
 PICKUP_FILE = "pickup.md"
 ACTIVE_FILE = "active.md"
 LEDGER_FILE = "ledger.jsonl"
+STATE_FILE = "state.json"
 
 ROOT_AGENTS_FILE = "AGENTS.md"
 ROOT_CLAUDE_FILE = "CLAUDE.md"

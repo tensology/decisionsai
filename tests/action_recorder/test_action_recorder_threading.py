@@ -213,15 +213,15 @@ def test_action_recorder_in_thread():
 
 
 def test_pynput_with_pyqt6():
-    """Test pynput with PyQt6 event loop running"""
+    """Test pynput with PySide6 event loop running"""
     pytest.importorskip("pynput")
-    pytest.importorskip("PyQt6")
+    pytest.importorskip("PySide6")
     mouse_listener = None
     keyboard_listener = None
-    print("\n=== Test 5: Pynput with PyQt6 Event Loop ===")
+    print("\n=== Test 5: Pynput with PySide6 Event Loop ===")
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QTimer
         from pynput import mouse, keyboard
         
         app = QApplication.instance()
@@ -278,7 +278,7 @@ def test_pynput_with_pyqt6():
         # Delay startup
         QTimer.singleShot(100, start_listeners)
         
-        print("Running PyQt6 event loop...")
+        print("Running PySide6 event loop...")
         app.exec()
         
         assert test_result[0], "Listeners didn't start"
@@ -302,7 +302,7 @@ if __name__ == '__main__':
     results.append(("Background Thread", test_pynput_in_background_thread()))
     results.append(("ActionRecorder Direct", test_action_recorder_direct()))
     results.append(("ActionRecorder in Thread", test_action_recorder_in_thread()))
-    results.append(("Pynput with PyQt6", test_pynput_with_pyqt6()))
+    results.append(("Pynput with PySide6", test_pynput_with_pyqt6()))
     
     print("\n" + "=" * 80)
     print("TEST RESULTS")

@@ -1,0 +1,15 @@
+# Sandboxed shell default: shell tools ask unless the mode is yolo.
+
+[[rule]]
+name = "sandbox-shell-ask"
+toolName = "shell*"
+decision = "ask_user"
+priority = 300
+modes = ["default", "write", "plan"]
+
+[[rule]]
+name = "sandbox-yolo-allows-mutations"
+toolName = "*"
+decision = "allow"
+priority = 600
+modes = ["yolo"]

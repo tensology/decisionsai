@@ -13,8 +13,8 @@ import pytest
 
 pytest.importorskip("pynput")
 
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QTimer
 from pynput import keyboard, mouse
 
 def test_pynput_in_thread_with_qt():

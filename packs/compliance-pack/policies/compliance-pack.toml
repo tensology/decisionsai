@@ -1,0 +1,7 @@
+# Example policy pack file (installed under .decisions/pack-policies/<pack>/; not auto-activated).
+
+[[rule]]
+name = "pack-compliance-privacy-ask"
+toolName = "privacy.*"
+decision = "ask_user"
+priority = 100

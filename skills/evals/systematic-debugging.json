@@ -1,0 +1,22 @@
+{
+  "skill_name": "systematic-debugging",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Debug a failing test and find the root cause",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Review this pull request before I merge it",
+        "owner": "code-review-and-quality"
+      },
+      {
+        "prompt": "Send an email with Gmail",
+        "owner": ""
+      }
+    ]
+  },
+  "evals": []
+}

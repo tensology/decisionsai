@@ -1,0 +1,18 @@
+{
+  "skill_name": "decisions-agent-reach",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Internet research on competitors: social posts, articles, GitHub and RSS scans",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Download a YouTube video transcript with yt-dlp",
+        "owner": "decisions-yt-dlp"
+      }
+    ]
+  },
+  "evals": []
+}

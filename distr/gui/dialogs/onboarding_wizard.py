@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6 import QtGui, QtWidgets
-from PyQt6.QtCore import QPointF, Qt
+from PySide6 import QtGui, QtWidgets
+from PySide6.QtCore import QPointF, Qt
 
 from distr.core.accounts_discovery import LocalAccountsReport, detect_local_accounts
 from distr.core.audio.onnx_local_speech import recommend_local_stt_spec

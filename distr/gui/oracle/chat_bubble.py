@@ -9,9 +9,9 @@ Requirements: 5.5, 5.6, 6.2, 6.5
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QRect, QRectF, QPointF
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QFontMetrics
-from PyQt6.QtWidgets import QApplication, QWidget
+from PySide6.QtCore import Qt, QRect, QRectF, QPointF
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QFontMetrics
+from PySide6.QtWidgets import QApplication, QWidget
 
 
 # Layout constants

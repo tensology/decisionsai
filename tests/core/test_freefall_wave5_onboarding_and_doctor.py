@@ -66,8 +66,8 @@ def test_accounts_discovery_rejects_untrusted_binaries_strips_secrets_and_recomm
     assert (prov, mod) == ("chatgpt", "codex-default")
 
     # Fallback cascade: Ollama when codex missing, Demo when neither exists
-    ollama_rep = LocalAccountsReport(cli_statuses={"codex": MISSING}, ollama_models=["ornith:9b"])
-    assert ollama_rep.recommend_zero_key_route()[:2] == ("ollama", "ornith:9b")
+    ollama_rep = LocalAccountsReport(cli_statuses={"codex": MISSING}, ollama_models=["qwen4"])
+    assert ollama_rep.recommend_zero_key_route()[:2] == ("ollama", "qwen4")
     demo_rep = LocalAccountsReport(cli_statuses={"codex": MISSING}, ollama_models=[])
     assert demo_rep.recommend_zero_key_route()[:2] == ("demo", "offline-practice")
 
@@ -163,7 +163,7 @@ def test_first_run_zero_key_auto_mode_and_dialogs_instantiate_offscreen(
     wizard_path = Path(__file__).resolve().parents[2] / "bin" / "first_run.py"
     wiz = runpy.run_path(str(wizard_path))["run"].__globals__
 
-    fake_accounts = LocalAccountsReport(cli_statuses={"codex": SIGNED_IN}, ollama_models=["ornith:9b"])
+    fake_accounts = LocalAccountsReport(cli_statuses={"codex": SIGNED_IN}, ollama_models=["qwen4"])
     monkeypatch.setattr("distr.core.accounts_discovery.detect_local_accounts", lambda **_k: fake_accounts)
 
     # Select choice 4 (Zero-Key Setup) -> default Parakeet v3 -> default TTS off -> Install
@@ -172,9 +172,9 @@ def test_first_run_zero_key_auto_mode_and_dialogs_instantiate_offscreen(
     assert profile.chat_provider == "chatgpt"
     assert profile.stt_provider == "parakeet:v3"
 
-    # Offscreen PyQt6 smoke test for both restyled dialogs (isolated from ~/.decisions)
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtWidgets import QApplication
+    # Offscreen PySide6 smoke test for both restyled dialogs (isolated from ~/.decisions)
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
     from distr.core import macos_permissions as mp_mod
     from distr.gui.dialogs.macos_permissions import MacOSPermissionsDialog
     from distr.gui.dialogs.onboarding_wizard import OnboardingWizardDialog

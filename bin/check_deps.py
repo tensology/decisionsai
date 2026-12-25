@@ -16,7 +16,7 @@ os.environ.setdefault("LOGURU_LEVEL", "ERROR")
 # package_name: import_name (for packages where they differ)
 CRITICAL = [
     ("numpy", "numpy"),
-    ("PyQt6", "PyQt6"),
+    ("PySide6", "PySide6"),
     ("torch", "torch"),
     ("transformers", "transformers"),
     ("langchain", "langchain"),
@@ -37,7 +37,7 @@ CRITICAL = [
     ("pynput", "pynput"),
     ("pyautogui", "pyautogui"),
     ("pyaudio", "pyaudio"),
-    ("fuzzywuzzy", "fuzzywuzzy"),
+    ("rapidfuzz", "rapidfuzz"),
     ("resampy", "resampy"),
     ("syntok", "syntok"),
     ("colorama", "colorama"),

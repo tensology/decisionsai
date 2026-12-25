@@ -33,12 +33,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, Any
 
-from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot, QTimer, QUrl
+from PySide6.QtCore import QObject, Signal, Slot, QTimer, QUrl
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 try:
-    from PyQt6.QtWebSockets import QWebSocket
+    from PySide6.QtWebSockets import QWebSocket
 except ImportError:
     QWebSocket = None
 
@@ -183,10 +183,10 @@ class WhatsAppWebSocketManager(IntegrationReconnectMixin, QObject):
     """
 
     # Signals
-    message_received = pyqtSignal(dict)
-    connection_status_changed = pyqtSignal(bool, str)  # connected, status_text
-    qr_code_received = pyqtSignal(str)  # QR code string for scanning
-    _open_socket_requested = pyqtSignal(str)
+    message_received = Signal(dict)
+    connection_status_changed = Signal(bool, str)  # connected, status_text
+    qr_code_received = Signal(str)  # QR code string for scanning
+    _open_socket_requested = Signal(str)
     _voice_transcription_executor = ThreadPoolExecutor(
         max_workers=1,
         thread_name_prefix="whatsapp-voice-stt",
@@ -462,7 +462,7 @@ class WhatsAppWebSocketManager(IntegrationReconnectMixin, QObject):
             with self._connect_lock:
                 self._connect_worker_running = False
 
-    @pyqtSlot(str)
+    @Slot(str)
     def _open_socket_on_main_thread(self, ws_url: str):
         """Open QWebSocket only from the QObject's owning thread."""
         if self.socket is None:

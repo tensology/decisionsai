@@ -17,7 +17,7 @@ def test_ollama_probe_rejects_reasoning_without_a_text_answer():
     }).encode()
 
     with patch("distr.core.pi_preflight.urllib.request.urlopen", return_value=response):
-        ok, message = _probe_ollama_model("ornith:9b")
+        ok, message = _probe_ollama_model("qwen4")
 
     assert ok is False
     assert "without returning a text answer" in message
@@ -31,7 +31,7 @@ def test_ollama_probe_allows_reasoning_budget_and_accepts_a_text_answer():
     }).encode()
 
     with patch("distr.core.pi_preflight.urllib.request.urlopen", return_value=response) as call:
-        assert _probe_ollama_model("ornith:9b") == (True, "")
+        assert _probe_ollama_model("qwen4") == (True, "")
 
     assert json.loads(call.call_args.args[0].data)["options"]["num_predict"] == 256
 
@@ -47,7 +47,7 @@ def test_openrouter_free_router_repairs_global_ollama_provider():
 
 
 def test_local_model_keeps_ollama_provider():
-    assert infer_project_model_provider("ollama", "ornith:35b") == "ollama"
+    assert infer_project_model_provider("ollama", "qwen4:35b") == "ollama"
 
 
 def test_explicit_non_ollama_provider_is_not_rewritten():

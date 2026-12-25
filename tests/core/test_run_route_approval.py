@@ -67,13 +67,13 @@ def test_apply_run_route_approval_approve_updates_execution_route(
             run_data=json.dumps(
                 {
                     "waiting_kind": "provider_preflight",
-                    "provider_preflight": {"ready": False, "message": "Ollama model ornith:35b is not loaded"},
+                    "provider_preflight": {"ready": False, "message": "Ollama model qwen4:35b is not loaded"},
                     "waiting_prompt": "Use Codex?",
                     "waiting_result": "Use Codex?",
                     "waiting_passed": True,
                     "execution_route": {
                         "backend": "pi",
-                        "model": "ornith:35b",
+                        "model": "qwen4:35b",
                         "model_provider": "ollama",
                         "source": "policy",
                     },
@@ -85,7 +85,7 @@ def test_apply_run_route_approval_approve_updates_execution_route(
                     "step_routes": {
                         str(step.id): {
                             "backend": "pi",
-                            "model": "ornith:35b",
+                            "model": "qwen4:35b",
                             "model_provider": "ollama",
                         },
                         "99": {
@@ -94,7 +94,7 @@ def test_apply_run_route_approval_approve_updates_execution_route(
                         },
                     },
                     "step_role_routes": {
-                        "planning": {"backend": "pi", "model": "ornith:35b"},
+                        "planning": {"backend": "pi", "model": "qwen4:35b"},
                         "review": {"backend": "pi", "model": "independent-review-model"},
                     },
                     "ticket_group_common_metadata": {
@@ -149,7 +149,7 @@ def test_apply_run_route_approval_approve_updates_execution_route(
         assert data["step_role_routes"]["review"]["model"] == "independent-review-model"
         assert {k: data["approved_provider_replacements"][-1][k] for k in ("from_backend", "from_model", "to_backend", "to_model")} == {
             "from_backend": "pi",
-            "from_model": "ornith:35b",
+            "from_model": "qwen4:35b",
             "to_backend": "codex",
             "to_model": "auto",
         }
@@ -241,10 +241,10 @@ def test_free_model_selection_preserves_visible_codex_escalation(tmp_path, monke
             current_step_id=step.id,
             run_data=json.dumps({
                 "waiting_kind": "provider_preflight",
-                "provider_preflight": {"ready": False, "message": "Ollama model ornith:35b is not loaded"},
+                "provider_preflight": {"ready": False, "message": "Ollama model qwen4:35b is not loaded"},
                 "execution_route": {
                     "backend": "pi",
-                    "model": "ornith:35b",
+                    "model": "qwen4:35b",
                     "fallback_chain": [
                         {"backend": "codex", "model": "auto", "automatic": True}
                     ],

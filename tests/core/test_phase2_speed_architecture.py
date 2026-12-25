@@ -114,7 +114,7 @@ def test_notifying_event_queue_wakes_across_spawn_process_and_coalesces_bursts()
 
 def test_notifying_event_queue_triggers_qt_qsocketnotifier():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtCore import QCoreApplication, QSocketNotifier, QTimer
+    from PySide6.QtCore import QCoreApplication, QSocketNotifier, QTimer
 
     app = QCoreApplication.instance() or QCoreApplication([])
     q = NotifyingEventQueue()

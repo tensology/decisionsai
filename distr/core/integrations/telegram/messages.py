@@ -18,7 +18,7 @@ try:
 except ImportError:
     requests = None
 
-from PyQt6.QtCore import pyqtSlot
+from PySide6.QtCore import Slot
 
 from distr.core.integrations.telegram.utils import (
     hash_channel_id,
@@ -1712,7 +1712,7 @@ class TelegramMessagesMixin:
             downloaded_file=file,
         )
 
-    @pyqtSlot(object)
+    @Slot(object)
     def _finish_telegram_file_download(self, result):
         # Download threads return immutable results. The Qt thread owns the batch and pending files.
         file, path = result
@@ -1819,7 +1819,7 @@ class TelegramMessagesMixin:
             # Send typing indicator again before transcription
             # (loop is already running, no need for one-shot)
 
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
             app = QApplication.instance()
 
             if app and hasattr(app, "agent_command_queue"):
@@ -1897,7 +1897,7 @@ class TelegramMessagesMixin:
 
     def _download_and_forward_file(self, media: dict, file: _DownloadedTelegramFile):
         """Background thread: download file → save → forward to agent."""
-        from PyQt6.QtCore import QMetaObject, Qt, Q_ARG
+        from PySide6.QtCore import QMetaObject, Qt, Q_ARG
 
         path = ""
         media_type = media.get("type") or "document"

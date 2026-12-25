@@ -25,7 +25,7 @@ from distr.core.project_cli_backends.timing import (
         ("deepseek/deepseek-v4-pro", "openrouter", "openrouter"),
         ("nvidia/nemotron-3.5-lightning:free", "kilocode", "kilocode"),
         ("gpt-5.6-luna", "openai", "openai"),
-        ("ornith:35b", "ollama", "ollama"),
+        ("qwen4:35b", "ollama", "ollama"),
     ],
 )
 def test_resolve_pi_model_provider(model, configured, expected):
@@ -89,10 +89,10 @@ def test_drop_retired_openrouter_free_models(monkeypatch):
     models = [
         {"id": "openai/gpt-oss-120b:free", "provider": "openrouter"},
         {"id": "thinkingmachines/inkling-small:free", "provider": "openrouter"},
-        {"id": "ornith:35b", "provider": "ollama"},
+        {"id": "qwen4:35b", "provider": "ollama"},
     ]
     kept = [m["id"] for m in model_policy._drop_retired_openrouter_free_models(models)]
-    assert kept == ["thinkingmachines/inkling-small:free", "ornith:35b"]
+    assert kept == ["thinkingmachines/inkling-small:free", "qwen4:35b"]
 
 
 def test_drop_retired_keeps_list_when_catalogue_unknown(monkeypatch):

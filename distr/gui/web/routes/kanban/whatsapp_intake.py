@@ -1284,7 +1284,7 @@ def register_whatsapp_intake_routes(router: APIRouter) -> None:
     async def get_whatsapp_messages(jid_phone: str = "", limit: int = 50, offset: int = 0, unprocessed_only: bool = False, sort: str = "asc"):
         """Get WhatsApp messages stored in the local database."""
         try:
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
             _app = QApplication.instance()
             whatsapp_manager = getattr(_app, 'whatsapp_manager', None) if _app else None
             if not whatsapp_manager:

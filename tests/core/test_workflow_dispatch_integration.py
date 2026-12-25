@@ -33,8 +33,8 @@ except ImportError:
     _mock_signals = MagicMock()
     _mock_signals.signal_manager = MagicMock()
     sys.modules.setdefault("distr.core.signals", _mock_signals)
-    sys.modules.setdefault("PyQt6.QtCore", MagicMock())
-    sys.modules.setdefault("PyQt6", MagicMock())
+    sys.modules.setdefault("PySide6.QtCore", MagicMock())
+    sys.modules.setdefault("PySide6", MagicMock())
 
 
 def _make_engine(path):

@@ -72,12 +72,12 @@ def test_auto_health_counts_only_route_readiness_failures():
 def test_openrouter_rate_limit_cooldown_prefers_available_local_route():
     routes = [
         {"model_provider": "openrouter", "model": "cloud:free"},
-        {"model_provider": "ollama", "model": "ornith:35b", "local": True},
+        {"model_provider": "ollama", "model": "qwen4:35b", "local": True},
     ]
 
     available = _apply_provider_health(routes, openrouter_free_cooldown=True)
 
-    assert [route["model"] for route in available] == ["ornith:35b"]
+    assert [route["model"] for route in available] == ["qwen4:35b"]
     assert available[0]["provider_health"] == "healthy"
 
 
@@ -202,7 +202,7 @@ def policy_db(monkeypatch):
                 "usable": True,
             },
             {
-                "id": "ornith:35b",
+                "id": "qwen4:35b",
                 "provider": "ollama",
                 "free": True,
                 "local": True,
@@ -254,7 +254,7 @@ def test_auto_preview_resolves_every_step_without_mutating(policy_db):
     ]
     assert all(item["route"]["model"] for item in plan["workflow"]["steps"])
     assert plan["catalog"]["candidate_count"] == 3
-    assert plan["workflow"]["steps"][1]["route"]["model"] == "ornith:35b"
+    assert plan["workflow"]["steps"][1]["route"]["model"] == "qwen4:35b"
     assert plan["workflow"]["steps"][2]["route"]["model"] == "free/reviewer:free"
     assert plan["workflow"]["steps"][1]["route"]["model"] != plan["workflow"]["steps"][2]["route"]["model"]
     with factory() as db:
@@ -273,8 +273,8 @@ def test_auto_preview_can_prefer_local_planning_before_remote_free(policy_db):
         prefer_local=True,
     )
 
-    assert plan["role_routes"]["planning"]["model"] == "ornith:35b"
-    assert plan["role_routes"]["implementation"]["model"] == "ornith:35b"
+    assert plan["role_routes"]["planning"]["model"] == "qwen4:35b"
+    assert plan["role_routes"]["implementation"]["model"] == "qwen4:35b"
     assert plan["role_routes"]["review"]["model_provider"] == "openrouter"
 
 
@@ -304,7 +304,7 @@ def test_pinned_policy_is_editable_configuration_not_source_code(policy_db):
         assignments={
             "roles": {
                 "planning": {"backend": "codex", "model": "gpt-current"},
-                "implementation": {"backend": "pi", "provider": "ollama", "model": "ornith:35b"},
+                "implementation": {"backend": "pi", "provider": "ollama", "model": "qwen4:35b"},
                 "review": {"backend": "pi", "provider": "openrouter", "model": "vendor/new-reviewer"},
             }
         },
@@ -315,7 +315,7 @@ def test_pinned_policy_is_editable_configuration_not_source_code(policy_db):
         workflow = db.query(AutoWorkflow).filter(AutoWorkflow.id == workflow_id).one()
         configs = [json.loads(step.config) for step in workflow.steps]
         assert configs[0]["execution_route"]["route_snapshot"]["model"] == "gpt-current"
-        assert configs[1]["execution_route"]["route_snapshot"]["model"] == "ornith:35b"
+        assert configs[1]["execution_route"]["route_snapshot"]["model"] == "qwen4:35b"
         assert configs[2]["execution_route"]["route_snapshot"]["model"] == "vendor/new-reviewer"
         assert json.loads(workflow.run_settings)["auto_route_models"] is False
 
@@ -429,7 +429,7 @@ def test_auto_role_policy_keeps_final_polish_local_until_gate_fails(monkeypatch)
         "hosted_ui_escalation_after_failures": 2,
     })})()
     route = apply_auto_step_role_policy(
-        {"backend": "pi", "model": "ornith:35b", "model_provider": "ollama", "complexity": "high"},
+        {"backend": "pi", "model": "qwen4:35b", "model_provider": "ollama", "complexity": "high"},
         workflow=workflow,
         config={},
         settings={},

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("PyQt6")
+pytest.importorskip("PySide6")
 
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from distr.gui.player import (  # noqa: E402
     BASE_HEIGHT,
@@ -156,7 +156,7 @@ def test_avatar_helper_matches_the_width_helper():
 
 @pytest.fixture()
 def menu_stub(app, monkeypatch):
-    from PyQt6.QtGui import QAction
+    from PySide6.QtGui import QAction
     from distr.gui.oracle.menu import MenuTrayMixin
 
     class _Stub(MenuTrayMixin):
@@ -199,8 +199,8 @@ def test_player_restores_the_saved_visualisation_and_mode(app, monkeypatch):
     The settings store is stubbed: what matters here is that the player reads the
     saved mode on open and writes the mode back on every change.
     """
-    from PyQt6.QtCore import QPoint, Qt
-    from PyQt6.QtTest import QTest
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
 
     from distr.core import appearance
 
@@ -239,8 +239,8 @@ def test_player_restores_the_saved_visualisation_and_mode(app, monkeypatch):
 def test_a_held_rotation_style_is_not_the_rotation(app, monkeypatch):
     """Landing on the rotation style by clicking holds it, so the next start must
     not come back rotating."""
-    from PyQt6.QtCore import QPoint, Qt
-    from PyQt6.QtTest import QTest
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
 
     from distr.core import appearance
 

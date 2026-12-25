@@ -115,7 +115,7 @@ class IntegrationReconnectMixin:
         Subclasses must implement ``is_connected()`` and ``_send_websocket_message``.
         Any inbound WebSocket frame should call ``_mark_socket_heartbeat_seen()``.
         """
-        from PyQt6.QtCore import QTimer
+        from PySide6.QtCore import QTimer
 
         self._socket_heartbeat_label = label
         self._socket_heartbeat_interval_ms = interval_ms

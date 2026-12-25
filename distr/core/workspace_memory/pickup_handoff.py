@@ -193,8 +193,43 @@ def build_pickup_brief(
     entity_id: int | str,
     decisions: dict[str, Any] | None = None,
     title: str = "",
+    char_budget: int | None = None,
 ) -> str:
-    """Assemble read-only continuity brief for pick up codeword."""
+    """Assemble read-only continuity brief for pick up codeword.
+
+    Compiles the bounded brief from typed state (see ``brief.compile_brief``).
+    Falls back to the legacy handoff/active assembly if compilation fails.
+    """
+    try:
+        from .brief import DEFAULT_CHAR_BUDGET, compile_brief
+
+        compiled = compile_brief(
+            entity_type=entity_type,
+            entity_id=entity_id,
+            decisions=decisions,
+            title=title,
+            char_budget=char_budget or DEFAULT_CHAR_BUDGET,
+        )
+        if compiled.text.strip():
+            return compiled.text
+    except Exception:
+        pass
+    return _legacy_pickup_brief(
+        entity_type=entity_type,
+        entity_id=entity_id,
+        decisions=decisions,
+        title=title,
+    )
+
+
+def _legacy_pickup_brief(
+    *,
+    entity_type: str,
+    entity_id: int | str,
+    decisions: dict[str, Any] | None = None,
+    title: str = "",
+) -> str:
+    """Pre-state brief format, kept as a fallback."""
     lines = ["# Pick up brief", ""]
     if title:
         lines.append(f"## Focus: {title}")

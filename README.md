@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/cba7775e-f61e-4625-aefd-76417e72ca33
   <a href="CHANGELOG.md"><strong>Changelog</strong></a>
 </p>
 
-**Current version: 2.10.2.** DecisionsAI is a free, open-source, local-first command center for your AI tools, coding agents, and desktop work. Drive it by voice at your desk or live from your phone. See the [changelog](CHANGELOG.md) for full release notes.
+**Current version: 2.11.0.** DecisionsAI is a free, open-source, local-first command center for your AI tools, coding agents, and desktop work. Drive it by voice at your desk or live from your phone. See the [changelog](CHANGELOG.md) for full release notes.
 
 ## Why DecisionsAI exists
 

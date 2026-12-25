@@ -1,7 +1,7 @@
 import sys
 import os
 import logging
-from PyQt6 import QtWidgets, QtCore
+from PySide6 import QtWidgets, QtCore
 
 # Add project root to path
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))

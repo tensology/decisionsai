@@ -1,8 +1,8 @@
 
 import sys
 import unittest
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
 
 # Import necessary modules (mocking db if needed or using test db)
 from distr.gui.action import ActionWindow

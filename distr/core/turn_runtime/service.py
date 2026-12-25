@@ -189,6 +189,8 @@ def get_turn_runtime(runtime_id: str = "", *, request: TurnRequest | None = None
             pmc_preflight=deepcopy(pmc_preflight),
             autonomy_level=request.autonomy_level,
             subagent_depth=int(request.metadata.get("subagent_depth") or 0),
+            trust_contract=request.metadata.get("trust_contract") if isinstance(request.metadata.get("trust_contract"), dict) else None,
+            trust_token=request.metadata.get("trust_token"),
         )
         if tools.pmc_preflight is not None:
             # The executor updates its file hashes after edits. Keep the verified launch snapshot.
@@ -349,6 +351,7 @@ async def execute_turn(
     token = CancellationToken()
     chat_id = int(request.scope.chat_id)
     selected = select_turn_runtime_id(request, runtime_id)
+    from distr.core.trust.context import capability_context
 
     def mark_applied(event_ids: tuple[str, ...]) -> None:
         from distr.core.chat_turns import mark_steering_applied
@@ -494,12 +497,13 @@ async def execute_turn(
         forced_fallback_request = None
         forced_fallback_runtime_id = ""
         try:
-            result = await runtime.execute(
-                request,
-                on_event=relay,
-                cancellation=token,
-                steering=steering,
-            )
+            with capability_context(request.metadata.get("trust_token")):
+                result = await runtime.execute(
+                    request,
+                    on_event=relay,
+                    cancellation=token,
+                    steering=steering,
+                )
         except TurnCancelled:
             raise
         except Exception as native_exc:
@@ -541,12 +545,13 @@ async def execute_turn(
                     _emit_failover_notice(request, provider_request, native_exc, on_event, fallback_runtime_id)
                     fallback_runtime = get_turn_runtime(fallback_runtime_id, request=provider_request)
                     active.runtime = fallback_runtime
-                    return await fallback_runtime.execute(
-                        provider_request,
-                        on_event=on_event,
-                        cancellation=token,
-                        steering=steering,
-                    )
+                    with capability_context(provider_request.metadata.get("trust_token")):
+                        return await fallback_runtime.execute(
+                            provider_request,
+                            on_event=on_event,
+                            cancellation=token,
+                            steering=steering,
+                        )
                 if execution_session_id:
                     from distr.core.kanban.project_execution import complete_execution_session
 
@@ -581,12 +586,13 @@ async def execute_turn(
                         )
                     )
                 fallback = get_turn_runtime("cli_harness", request=request)
-                return await fallback.execute(
-                    request,
-                    on_event=on_event,
-                    cancellation=token,
-                    steering=steering,
-                )
+                with capability_context(request.metadata.get("trust_token")):
+                    return await fallback.execute(
+                        request,
+                        on_event=on_event,
+                        cancellation=token,
+                        steering=steering,
+                    )
         stopped_by_provider = selected == "native" and "finish_reason" in result.evidence
         if not result.success and not (
             native_mutation_started or native_output_started or stopped_by_provider or request.metadata.get("resume_session_id")
@@ -652,12 +658,13 @@ async def execute_turn(
                 _emit_failover_notice(request, fallback_request, result.error or result.output, on_event, fallback_runtime_id)
                 fallback_runtime = get_turn_runtime(fallback_runtime_id, request=fallback_request)
                 active.runtime = fallback_runtime
-                result = await fallback_runtime.execute(
-                    fallback_request,
-                    on_event=relay,
-                    cancellation=token,
-                    steering=steering,
-                )
+                with capability_context(fallback_request.metadata.get("trust_token")):
+                    result = await fallback_runtime.execute(
+                        fallback_request,
+                        on_event=relay,
+                        cancellation=token,
+                        steering=steering,
+                    )
                 result = replace(
                     result,
                     evidence={

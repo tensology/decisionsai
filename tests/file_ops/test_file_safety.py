@@ -24,8 +24,8 @@ def test_touch_and_delete():
     # Create QApplication safely for GUI dialogs
     app = None
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QCoreApplication
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QCoreApplication
         
         # Check if QApplication already exists
         existing_app = QCoreApplication.instance()
@@ -42,7 +42,7 @@ def test_touch_and_delete():
             print("⚠️  Only QCoreApplication exists - dialogs may not work")
             app = None
     except ImportError:
-        print("⚠️  PyQt6 not available - dialogs cannot be shown")
+        print("⚠️  PySide6 not available - dialogs cannot be shown")
         app = None
     except Exception as e:
         print(f"⚠️  Error setting up QApplication: {e}")
@@ -197,20 +197,20 @@ def test_touch_and_delete():
         
         # Step 5: Test with open_interpreter (if available)
         print(f"\n5. Testing with open_interpreter tool...")
-        print("   Note: This will require GUI confirmation if PyQt6 is available")
+        print("   Note: This will require GUI confirmation if PySide6 is available")
         print("   If no GUI, operations will be blocked for safety")
         
         try:
             from distr.core.agent.tools.open_interpreter import OpenInterpreterTool
-            from PyQt6.QtWidgets import QApplication
-            from PyQt6.QtCore import QCoreApplication
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtCore import QCoreApplication
             
             # Check if we have QApplication
             app_instance = QCoreApplication.instance()
             has_gui = False
             if app_instance:
                 try:
-                    from PyQt6.QtWidgets import QApplication
+                    from PySide6.QtWidgets import QApplication
                     has_gui = isinstance(app_instance, QApplication)
                 except:
                     pass
@@ -423,11 +423,11 @@ def main():
             print("\n" + "=" * 70)
             print("BUS ERROR / SEGFAULT DETECTED")
             print("=" * 70)
-            print("This is often caused by PyQt6/QApplication issues.")
+            print("This is often caused by PySide6/QApplication issues.")
             print("Try:")
-            print("  1. Make sure no other PyQt6 applications are running")
+            print("  1. Make sure no other PySide6 applications are running")
             print("  2. Run the test in a clean environment")
-            print("  3. Check if PyQt6 is properly installed")
+            print("  3. Check if PySide6 is properly installed")
             print("=" * 70)
         
         return 1

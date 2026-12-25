@@ -240,15 +240,40 @@ def _notify_dev_approval_request(row: Any) -> None:
     if not row or row.status != "pending":
         return
     try:
+        from distr.core.workflow.queue_metrics import record_event
+
+        record_event(
+            "human_interrupt",
+            thread_id=row.chat_id,
+            request_id=row.request_id,
+            tool=row.tool,
+            action=row.action,
+        )
+    except Exception:
+        pass
+    try:
         from distr.core.initiative.approval_notice import ask_once
 
         summary = str(row.summary or f"{row.tool} {row.action}").strip()
         short_summary = summary[:200]
-        written = (
-            f"Permission required in Development ({row.tool} {row.action}): {short_summary}. "
-            "Open the Development thread in Decisions to approve or deny."
-        )
-        spoken = f"Permission needed in Development: {short_summary}. Open the thread to approve or deny."
+        managed = _managed_details(row) is not None
+        if managed:
+            written = (
+                f"Permission required in Development ({row.tool} {row.action}): {short_summary}. "
+                "Open the Development thread in Decisions to approve or deny."
+            )
+            spoken = f"Permission needed in Development: {short_summary}. Open the thread to approve or deny."
+            reply_markup = None
+        else:
+            written = (
+                f"Permission required in Development ({row.tool} {row.action}): {short_summary}. "
+                "Tap Approve or Deny, or reply approve or deny."
+            )
+            spoken = f"Permission needed in Development: {short_summary}. Reply approve or deny."
+            reply_markup = {"inline_keyboard": [[
+                {"text": "Approve", "callback_data": f"devapr:approve:{row.request_id}"},
+                {"text": "Deny", "callback_data": f"devapr:deny:{row.request_id}"},
+            ]]}
         ask_once(
             key=f"dev_approval:{row.request_id}",
             text=written,
@@ -259,6 +284,7 @@ def _notify_dev_approval_request(row: Any) -> None:
                 "tool": row.tool,
                 "action": row.action,
             },
+            reply_markup=reply_markup,
         )
     except Exception:
         pass
@@ -302,7 +328,8 @@ def _post_card(row: Any) -> Optional[str]:
     try:
         from distr.core.chat_turns import create_event
         ev = create_event(int(row.chat_id), "tool_started", turn_id=row.turn_id, status="pending",
-                          title=f"Approval needed: {row.tool} {row.action}", summary=row.summary[:1000],
+                          title=(f"Auto-approved: {row.tool} {row.action}" if row.status == "approved" else f"Approval needed: {row.tool} {row.action}"),
+                          summary=row.summary[:1000],
                           metadata={"tool_name": row.tool, "approval_request": _view(row)},
                           event_id=f'closing-review:{row.request_id}' if _managed_details(row) is not None else None)
         return (ev or {}).get("event_id")
@@ -373,8 +400,44 @@ async def create_request(request: Request):
                     existing.event_id = _post_card(existing)
                     session.commit()
                 return JSONResponse(_view(existing), headers=_NO_STORE)
+        auto_secret = None
+        if details is None:
+            try:
+                from distr.core.workflow.dev_auto_approve import (
+                    auto_approval_marker,
+                    evaluate_routine_auto_approval,
+                )
+
+                decision = evaluate_routine_auto_approval(
+                    session,
+                    tool=row.tool,
+                    action=row.action,
+                    details=body.get("details") if isinstance(body.get("details"), dict) else {},
+                    chat_id=row.chat_id,
+                )
+                if decision.get("allowed"):
+                    auto_secret = "apr_" + secrets.token_urlsafe(18)
+                    row.approval_id_hash = _sha(auto_secret)
+                    row.signature = _sign(row, row.approval_id_hash)
+                    row.status = "approved"
+                    row.decided_date = _now()
+                    row.expires_at = _now() + APPROVAL_TTL
+                    try:
+                        stored = json.loads(row.details_json or "{}")
+                    except (TypeError, ValueError):
+                        stored = {}
+                    stored = stored if isinstance(stored, dict) else {}
+                    stored["_auto_approval"] = auto_approval_marker(decision)
+                    row.details_json = json.dumps(stored, default=str)[:20000]
+            except Exception:
+                auto_secret = None
         session.add(row)
         session.commit()
+        if auto_secret:
+            _PENDING_HANDOUT[row.request_id] = auto_secret
+            row.event_id = _post_card(row)
+            session.commit()
+            return JSONResponse(_view(row), headers=_NO_STORE)
         row.event_id = _post_card(row)
         session.commit()
         _notify_dev_approval_request(row)

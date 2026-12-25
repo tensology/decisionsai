@@ -207,11 +207,11 @@ def test_explicit_user_settings_win():
 
 
 def test_ram_tiers(caplog):
-    assert sr.recommend_ollama_defaults(36)["conversational"] == "ornith:9b"
-    assert sr.recommend_ollama_defaults(16)["conversational"] == "ornith:9b"
+    assert sr.recommend_ollama_defaults(36)["conversational"] == "qwen4"
+    assert sr.recommend_ollama_defaults(16)["conversational"] == "qwen4"
     with caplog.at_level("WARNING", logger="distr.core.system_resources"):
-        assert sr.recommend_ollama_defaults(8)["conversational"] == "ornith:9b"
-    assert "below the 16 GB minimum" in caplog.text
+        assert sr.recommend_ollama_defaults(8)["conversational"] == "qwen4"
+    assert "below the 40 GB minimum" in caplog.text
     assert sr.recommend_ollama_defaults(8)["vision"] == "qwen3-vl:235b-cloud"
 
 
@@ -239,12 +239,12 @@ def test_only_one_slow_retry_cycle_is_scheduled(clock):
 
 @pytest.fixture(scope='module')
 def qt_app():
-    from PyQt6 import QtCore
+    from PySide6 import QtCore
     assert not getattr(QtCore, '_decisions_stub', False), 'These checks require real Qt'
     # Later widget tests reuse this singleton; QGuiApplication cannot host QWidget.
     import os
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication
     app = QtCore.QCoreApplication.instance() or QApplication([])
     assert isinstance(app, QApplication)
     yield app
@@ -265,7 +265,7 @@ def drain_qt(qt_app, predicate, timeout=1.0):
 @pytest.mark.parametrize('delay', [0.0, 0.01])
 def test_real_scheduler_hops_worker_callbacks_to_qt_main_thread(qt_app, delay):
     import threading
-    from PyQt6.QtCore import QThread
+    from PySide6.QtCore import QThread
     called = []
     app = AgentLifecycleMixin()
     worker = threading.Thread(target=lambda: app._schedule_agent_restart(
@@ -319,11 +319,11 @@ def test_actual_manual_reload_cancels_real_qtimer_backoff(clock, qt_app, monkeyp
 def test_registered_qt_slot_candidate_keeps_worker_callbacks_on_main(qt_app, monkeypatch, delay):
     """Validate the proposed decorator without modifying lifecycle product code."""
     import threading
-    from PyQt6.QtCore import QThread, pyqtSlot
+    from PySide6.QtCore import QThread, Slot
     from distr.app import agent_lifecycle as lifecycle
 
     class RegisteredInvoker(lifecycle._MainThreadInvoker):
-        @pyqtSlot(object)
+        @Slot(object)
         def _run(self, fn):
             super()._run(fn)
     monkeypatch.setattr(lifecycle, '_MainThreadInvoker', RegisteredInvoker)

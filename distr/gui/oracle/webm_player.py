@@ -14,8 +14,8 @@ from math import ceil, isfinite
 from threading import Event
 from typing import List, Tuple
 
-from PyQt6.QtCore import QObject, QRunnable, QSize, QThreadPool, QTimer, Qt, pyqtSignal
-from PyQt6.QtGui import QImage, QPixmap
+from PySide6.QtCore import QObject, QRunnable, QSize, QThreadPool, QTimer, Qt, Signal
+from PySide6.QtGui import QImage, QPixmap
 
 
 # ---------------------------------------------------------------------------
@@ -224,9 +224,9 @@ def _extract_frames_cv2(path: str, prepare_frame=None) -> Tuple[List[QImage], fl
 # ---------------------------------------------------------------------------
 
 class _DecodeSignals(QObject):
-    first_frame = pyqtSignal(int, QImage)
-    next_frame = pyqtSignal(int, QImage)
-    finished = pyqtSignal(int, object, float)
+    first_frame = Signal(int, QImage)
+    next_frame = Signal(int, QImage)
+    finished = Signal(int, object, float)
 
 
 class _DecodeCancelled(Exception):
@@ -296,8 +296,8 @@ _decode_pool = None
 class WebMPlayer(QObject):
     """Plays WebM animations with ping-pong looping via frame extraction."""
 
-    frame_ready = pyqtSignal(QPixmap)
-    loaded = pyqtSignal()
+    frame_ready = Signal(QPixmap)
+    loaded = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)

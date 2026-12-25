@@ -37,7 +37,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from PIL import Image, ImageDraw
-from PyQt6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtWidgets
 import pytest
 
 from distr.core.agent.services.live.actuator import BaseJumpActuator

@@ -6,9 +6,9 @@ audio input and output devices during initial application setup.
 """
 
 import logging
-from PyQt6.QtCore import Qt
-from PyQt6 import QtWidgets
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt
+from PySide6 import QtWidgets
+from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
     QTabWidget, QTableWidget, QHeaderView, QAbstractItemView
 )

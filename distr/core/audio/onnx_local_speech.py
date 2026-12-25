@@ -502,6 +502,9 @@ class OnnxSpeechEngine:
         import onnxruntime as ort
 
         canonical = normalize_onnx_spec(spec) or spec
+        err = problem(canonical, root=root)
+        if err:
+            raise RuntimeError(err)
         meta = MODELS[canonical]
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = min(THREADS, os.cpu_count() or 1)

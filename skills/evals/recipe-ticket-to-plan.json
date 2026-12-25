@@ -1,0 +1,26 @@
+{
+  "skill_name": "recipe-ticket-to-plan",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Turn this ticket into a step-by-step plan with verifiable tasks",
+        "top_k": 3
+      },
+      {
+        "prompt": "Write an implementation plan for this ticket before coding",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Send an email with Gmail",
+        "owner": "gws-gmail-send"
+      },
+      {
+        "prompt": "Download a YouTube video transcript with yt-dlp",
+        "owner": "decisions-yt-dlp"
+      }
+    ]
+  },
+  "evals": []
+}

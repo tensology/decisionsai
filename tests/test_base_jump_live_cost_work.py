@@ -28,7 +28,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
 import pytest
-from PyQt6 import QtWidgets
+from PySide6 import QtWidgets
 from sqlalchemy import create_engine, text
 
 from distr.core.agent.services.live import background_input as bi

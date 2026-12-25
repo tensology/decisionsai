@@ -519,7 +519,7 @@ def _resolve_live_llm_client(model_override: str = "", provider_override: str = 
     conv_model = str(settings.get("conversational_llm_model") or "").strip()
     if forced_provider == "ollama":
         ollama_url = str(settings.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
-        model = model_override or str(settings.get("ollama_model") or "ornith:9b")
+        model = model_override or str(settings.get("ollama_model") or "qwen4")
         return OpenAI(api_key="ollama", base_url=f"{ollama_url}/v1"), model
     openrouter_key = str(
         settings.get("openrouter_api_key") or settings.get("openrouter_key") or ""
@@ -537,7 +537,7 @@ def _resolve_live_llm_client(model_override: str = "", provider_override: str = 
         model = model_override or conv_model or str(settings.get("openrouter_model") or "deepseek/deepseek-v4.1-flash-1214")
         return OpenAI(api_key=openrouter_key, base_url="https://openrouter.ai/api/v1"), model
     ollama_url = str(settings.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
-    model = model_override or (conv_model if "ollama" in provider and conv_model else "") or str(settings.get("ollama_model") or "ornith:9b")
+    model = model_override or (conv_model if "ollama" in provider and conv_model else "") or str(settings.get("ollama_model") or "qwen4")
     return OpenAI(api_key="ollama", base_url=f"{ollama_url}/v1"), model
 
 

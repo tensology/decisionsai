@@ -51,11 +51,50 @@ _ADD_PREFIX_RE = re.compile(
 
 
 def whatsapp_intake_approval_enabled() -> bool:
-    """Default ON. Opt out with DECISIONSAI_WHATSAPP_INTAKE_APPROVAL=0|false|no|off."""
-    raw = os.environ.get("DECISIONSAI_WHATSAPP_INTAKE_APPROVAL", "1").strip().lower()
-    if raw in {"0", "false", "no", "off"}:
+    """Ask before turning WhatsApp requests into tickets (default ON).
+
+    An explicit DECISIONSAI_WHATSAPP_INTAKE_APPROVAL env value still overrides the
+    saved Settings toggle so existing deployments and tests keep working.
+    """
+    raw = os.environ.get("DECISIONSAI_WHATSAPP_INTAKE_APPROVAL")
+    if raw is not None and raw.strip() != "":
+        return raw.strip().lower() not in {"0", "false", "no", "off"}
+    try:
+        from distr.core.settings import load_settings_from_db
+
+        value = (load_settings_from_db() or {}).get("whatsapp_intake_approval_enabled", True)
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return True if value is None else bool(value)
+    except Exception:
+        return True
+
+# Narrow review guard for owner-linked project channels: ordinary support reports
+# proceed straight to ticket + thread, while money/security/destructive asks still
+# come to the owner first.
+_LINKED_REVIEW_PATTERN = re.compile(
+    r"(?ix)(?:\$\s?\d|\bR\s?\d[\d,. ]*\b|\b\d[\d,.]*\s?(?:usd|zar|eur|gbp|rand)\b"
+    r"|\b(?:refund\w*|invoices?|billing|charge\w*|pricing|subscription\w*|payroll|payout\w*)\b"
+    r"|\b(?:delete|drop(?:s|ped|ping)?\b|destroy\w*|truncate|wipe|purge|rm\s+-rf|migrat\w*|force[\s-]?push"
+    r"|deploy\w*|go[\s-]live|release\s+to\s+prod\w*|prod(?:uction)?\s+deploy\w*|security|vulnerab\w*|exploit"
+    r"|credentials?|passwords?|api[\s-]?keys?|secrets?|legal|contracts?|gdpr|popia)\b)"
+)
+
+
+def linked_intake_needs_approval(pending: dict[str, Any]) -> bool:
+    """False when a linked project batch is routine (or the intake gate is off)."""
+    if not whatsapp_intake_approval_enabled():
         return False
-    return True
+    text = " ".join(str(pending.get(key) or "") for key in ("draft_text", "classified_reason"))
+    return bool(_LINKED_REVIEW_PATTERN.search(text))
+
+
+def execute_linked_intake(pending: dict[str, Any]) -> dict[str, Any]:
+    """Run a staged linked batch directly, through the same durable claim as Yes."""
+    token = str(pending.get("token") or "").strip()
+    if not token:
+        return {"handled": True, "action": "ready_failed", "text": "That inbound request had no staging token."}
+    return _execute_ready(token, chat_id=None)
 
 
 def ensure_tables() -> None:

@@ -1,0 +1,9 @@
+{
+  "skill_id": "google-cloud-waf-reliability",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/google-cloud-waf-reliability",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "0e60afad114bee8bdb29df56759e7eb1872a7e88fe0bf6c7c9a881004a619493",
+  "localHash": "7453a0e77b98a87acb7835f32dd2f0f42a90d3f3f28121934d19b34eeab6d2eb",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

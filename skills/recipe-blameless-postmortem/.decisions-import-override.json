@@ -1,0 +1,9 @@
+{
+  "skill_id": "recipe-post-mortem-setup",
+  "source": "googleworkspace-cli",
+  "sourcePath": "googleworkspace-cli/skills/recipe-post-mortem-setup",
+  "commit": "a03c82b813732736e64d62910fd98f48b01a40c7",
+  "upstreamHash": "14a95cc0a036191f0f3294e9523e529be44c9795f289623501edcdf2a77f6129",
+  "localHash": "3e063e8440444967bf30eb9ee2757578deb7a9e8eb71ced9a24b3a1baa39dde5",
+  "recordedAt": "2026-12-24T19:32:17+00:00"
+}

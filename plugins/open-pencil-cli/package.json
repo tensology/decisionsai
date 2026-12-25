@@ -1,0 +1,8 @@
+{
+  "name": "decisions-open-pencil-cli-pin",
+  "private": true,
+  "description": "Pinned OpenPencil CLI for the DecisionsAI read-side bridge. Exact version, never a dist-tag.",
+  "dependencies": {
+    "@open-pencil/cli": "0.17.0-beta.4"
+  }
+}

@@ -752,7 +752,7 @@ def register_whatsapp_routes(router, relay_auth_headers, load_or_create_device_i
     async def get_whatsapp_chats(limit: int = 100, offset: int = 0, search: str = ""):
         """Get the WhatsApp chat list from the Baileys service."""
         try:
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
 
             _app = QApplication.instance()
             whatsapp_manager = getattr(_app, "whatsapp_manager", None) if _app else None
@@ -1337,7 +1337,7 @@ def register_whatsapp_routes(router, relay_auth_headers, load_or_create_device_i
         if _wa_sse_hooked:
             return
         try:
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
 
             _app = QApplication.instance()
             whatsapp_manager = getattr(_app, "whatsapp_manager", None) if _app else None

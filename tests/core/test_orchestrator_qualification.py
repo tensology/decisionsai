@@ -589,10 +589,10 @@ def test_provider_unknown_is_not_eligible_for_unattended_work(tmp_path):
     store = ProviderCertificationStore(tmp_path / "certifications.json")
 
     assert not store.is_eligible(
-        "ollama", "ornith:35b", required_capabilities=["code"], unattended=True
+        "ollama", "qwen4:35b", required_capabilities=["code"], unattended=True
     )
     assert store.is_eligible(
-        "ollama", "ornith:35b", required_capabilities=["code"], unattended=False
+        "ollama", "qwen4:35b", required_capabilities=["code"], unattended=False
     )
 
 
@@ -1429,14 +1429,14 @@ def test_persisted_run_evidence_fails_closed_and_detects_cross_project_session()
             "project_id": 7,
             "intake_action": "run_workflow",
             "intake_reason": "Explicit request to execute work through a workflow",
-            "execution_route": {"backend": "pi", "model": "ornith:35b"},
+            "execution_route": {"backend": "pi", "model": "qwen4:35b"},
             "terminal_receipt": {"status": "completed"},
         },
         "sessions": [
             {
                 "project_id": 99,
                 "route_backend": "pi",
-                "selected_model": "ornith:35b",
+                "selected_model": "qwen4:35b",
                 "status": "completed",
             }
         ],
@@ -1733,7 +1733,7 @@ def test_snapshot_is_single_source_for_autonomy_provider_and_scenario_status(tmp
     record_provider_probe(
         certifications,
         provider="ollama",
-        model="ornith:35b",
+        model="qwen4:35b",
         capability="code",
         ready=True,
     )
@@ -1799,12 +1799,12 @@ def test_auto_catalog_hides_model_with_failed_text_readiness_for_project_work(tm
     routes = _apply_provider_certification(
         [
             {"model_provider": "openrouter", "model": "retired:free"},
-            {"model_provider": "ollama", "model": "ornith:35b"},
+            {"model_provider": "ollama", "model": "qwen4:35b"},
         ],
         capability="project_execution",
     )
 
-    assert [route["model"] for route in routes] == ["ornith:35b"]
+    assert [route["model"] for route in routes] == ["qwen4:35b"]
 
 
 def test_recent_health_hides_provider_capacity_exhaustion_after_one_real_failure(tmp_path, monkeypatch):
@@ -1956,7 +1956,7 @@ def test_real_execution_certifies_success_and_distinguishes_quality_from_route_f
     record_provider_execution(
         store,
         provider="ollama",
-        model="ornith:35b",
+        model="qwen4:35b",
         capabilities=["code", "files"],
         success=True,
         route_failure=False,
@@ -1981,6 +1981,6 @@ def test_real_execution_certifies_success_and_distinguishes_quality_from_route_f
         evidence={"http_status": 429},
     )
 
-    assert store.get("ollama", "ornith:35b", "code").status is CertificationStatus.CERTIFIED
+    assert store.get("ollama", "qwen4:35b", "code").status is CertificationStatus.CERTIFIED
     assert store.get("openrouter", "reviewer:free", "code_review").status is CertificationStatus.LIMITED
     assert store.get("openrouter", "offline:free", "code").status is CertificationStatus.UNAVAILABLE

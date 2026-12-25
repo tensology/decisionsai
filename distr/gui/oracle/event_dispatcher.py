@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from PyQt6.QtCore import QObject, pyqtSignal, QTimer
+from PySide6.QtCore import QObject, Signal, QTimer
 
 from distr.core.skin_config import EventResponse, SkinConfig
 
@@ -51,7 +51,7 @@ class EventHookDispatcher(QObject):
     visible, preventing stale states from returning later.
     """
 
-    event_hook_fired = pyqtSignal(str, str)  # (new_hook, previous_hook)
+    event_hook_fired = Signal(str, str)  # (new_hook, previous_hook)
 
     # Maximum time (ms) to stay in 'thinking' before auto-reverting to idle
     THINKING_TIMEOUT_MS = 120_000  # 2 minutes

@@ -996,9 +996,23 @@ def _route_development_input(session, params):
         if chat is None:
             raise LookupError("The requested conversation is unavailable. Please select it again.")
         development = is_development_thread(db, chat)
+        project_id = int(chat.project_id) if chat.project_id is not None else None
     if not development:
         return False
-    command = enqueue_command(chat_id, params.get("text", ""),
+    text = str(params.get("text", "") or "")
+    source = params.get("external_surface") or ("telegram" if params.get("is_telegram") else "desktop")
+    if text.strip():
+        from distr.core.workflow.canonical_execution import authorize_direct_turn
+
+        authorize_direct_turn(
+            chat_id=chat_id,
+            prompt=text,
+            project_id=project_id,
+            source=str(source or "external_input"),
+            metadata={"source_type": "external_input"},
+            entry_point="agent.command_handler._route_development_input",
+        )
+    command = enqueue_command(chat_id, text,
                               source=params.get("external_surface") or ("telegram" if params.get("is_telegram") else "desktop"),
                               source_ref=params.get("external_request_id"))
     delivery = dispatch_command(int(command["id"]))
@@ -1213,6 +1227,14 @@ def _discard_chat_voice_capture(session, previous_chat_id):
     tts = getattr(session, 'tts_service', None)
     if tts is not None and hasattr(tts, 'set_ptt_active'):
         tts.set_ptt_active(False)
+    try:
+        from .speech_gate_processor import speech_gate_for
+
+        gate = speech_gate_for(session)
+        if gate is not None:
+            gate.on_cancel()
+    except Exception:
+        pass
     s2s = getattr(session, 's2s_service', None)
     if s2s is not None:
         s2s.discard_voice_capture()
@@ -1256,6 +1278,16 @@ def _cmd_push_to_talk_start(session, params):
     # flag can remain true while an asynchronous dictation transcript drains;
     # using it at release time can therefore reject a later, valid agent PTT.
     session._ptt_for_dictation = for_dictation
+    try:
+        from .speech_gate_processor import speech_gate_for
+
+        gate = speech_gate_for(session)
+        if gate is not None:
+            # Dictation parks the response for replay after release; agent PTT
+            # interrupts the old response because the user is asking anew.
+            gate.on_capture_started(park=for_dictation)
+    except Exception:
+        pass
     if not for_dictation and hasattr(session, 'llm_service') and session.llm_service and hasattr(session.llm_service, 'set_ptt_active'):
         session.llm_service.set_ptt_active(True)
     # Resume mic forwarding before STT arms capture or pipeline interruption runs.
@@ -1374,6 +1406,14 @@ def _finish_ptt_stop(session):
     session._ptt_release_handle = None
     session.ptt_active = False
     session._ptt_for_dictation = False
+    try:
+        from .speech_gate_processor import speech_gate_for
+
+        gate = speech_gate_for(session)
+        if gate is not None:
+            gate.on_capture_ended()
+    except Exception:
+        pass
     if not was_dictation_ptt and hasattr(session, 'llm_service') and session.llm_service and hasattr(session.llm_service, 'set_ptt_active'):
         session.llm_service.set_ptt_active(
             False,
@@ -1486,6 +1526,14 @@ def _cmd_dictation_hotkey_released(session, params):
     s2s = getattr(session, 's2s_service', None)
     if s2s and hasattr(s2s, 'set_dictating'):
         s2s.set_dictating(False)
+    try:
+        from .speech_gate_processor import speech_gate_for
+
+        gate = speech_gate_for(session)
+        if gate is not None:
+            gate.on_capture_ended()
+    except Exception:
+        pass
 
 
 
@@ -1518,6 +1566,14 @@ def _cmd_cancel_chat_turn(session, params):
 
 def _cmd_interrupt_tts(session, params):
     session.logger.info("⏹ TTS interrupted")
+    try:
+        from .speech_gate_processor import speech_gate_for
+
+        gate = speech_gate_for(session)
+        if gate is not None:
+            gate.on_cancel()
+    except Exception:
+        pass
     # A replay of the same text right after Stop must not be swallowed by the
     # direct-TTS duplicate guard.
     session._last_direct_tts_text = ''
@@ -2386,6 +2442,36 @@ def _cmd_current_chat_changed(session, params):
 # Command dispatch table
 # ---------------------------------------------------------------------------
 
+def _cmd_harness_improve(session, params):
+    """Product action: improve the harness for a task (model-backed recursion).
+
+    Runs in a background thread so the agent command worker stays responsive; emits a
+    ``harness_improve_result`` event when done. ``sync`` is honoured for tests/CLI embedding.
+    """
+    payload = dict(params or {})
+    sync = bool(payload.pop("sync", False))
+
+    def _run():
+        try:
+            from distr.core.harness.action import run_harness_action
+
+            result = run_harness_action(payload)
+        except Exception as exc:  # noqa: BLE001
+            result = {"ok": False, "error": type(exc).__name__, "message": str(exc)[:400]}
+        try:
+            if session.event_queue:
+                session.event_queue.put(("harness_improve_result", result), block=False)
+        except Exception:
+            session.logger.debug("harness_improve_result emit failed", exc_info=True)
+
+    if sync:
+        _run()
+        return
+    import threading
+
+    threading.Thread(target=_run, name="harness-improve", daemon=True).start()
+
+
 _COMMAND_MAP = {
     # Lifecycle
     'shutdown': _cmd_shutdown,
@@ -2398,6 +2484,7 @@ _COMMAND_MAP = {
     'hot_swap_tts': _cmd_hot_swap_tts,
     'update_stt_model': _cmd_update_stt_model,
     'refresh_tool_settings': _cmd_refresh_tool_settings,
+    'harness_improve': _cmd_harness_improve,
     # Audio
     'update_audio_devices': _cmd_update_audio_devices,
     'set_playback_speed': _cmd_set_playback_speed,

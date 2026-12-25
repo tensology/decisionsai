@@ -230,7 +230,7 @@ def test_resolve_execution_route_falls_back_when_backend_unavailable(
         {"backend": "codex", "model": "auto", "complexity": "medium"},
         {
             "backend": "pi",
-            "model": "ornith:35b",
+            "model": "qwen4:35b",
             "model_provider": "ollama",
             "complexity": "medium",
         },
@@ -259,7 +259,7 @@ def test_resolve_execution_route_falls_back_when_backend_unavailable(
     )
 
     assert decision.backend_id == "pi"
-    assert decision.model == "ornith:35b"
+    assert decision.model == "qwen4:35b"
     assert decision.model_provider == "ollama"
     assert decision.source == "fallback"
 

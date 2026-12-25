@@ -1,0 +1,56 @@
+kind: tool
+name: decisions_route_skills
+type: native
+group: skills
+description: Route a task or ticket text to the best catalog skills (returns top-N ids + why).
+readOnly: true
+maxBytes: 4096
+params:
+  type: object
+  properties:
+    query:
+      type: string
+    limit:
+      type: integer
+  required: [query]
+---
+kind: tool
+name: decisions_retrieve_instructions
+type: native
+group: skills
+description: Return the short operating contract for a tool/skill group; omit group to list groups.
+readOnly: true
+maxBytes: 4096
+params:
+  type: object
+  properties:
+    group:
+      type: string
+---
+kind: tool
+name: decisions_fetch
+type: native
+group: skills
+description: Fetch the full payload behind a truncation handle returned by any tool.
+readOnly: true
+maxBytes: 16384
+params:
+  type: object
+  properties:
+    handle:
+      type: string
+  required: [handle]
+---
+kind: group
+name: skills
+title: Skills routing, loading and instruction handover
+description: Route tasks to catalog skills, load group contracts on demand, fetch truncated payloads.
+tools: [decisions_route_skills, decisions_retrieve_instructions, decisions_fetch]
+contract: |
+  # skills group
+  1. Call decisions_route_skills with the task/ticket text before loading any skill.
+  2. Load at most 3 returned skills; prefer the built-in workflow if none fit.
+  3. Call decisions_retrieve_instructions(group) instead of reading a whole skill when you
+     only need the rules for a tool group.
+  4. A skill's description is a trigger contract: if its skip condition matches, do not use it.
+  5. When a tool response is clipped (truncated: true), call decisions_fetch(handle) for the rest.

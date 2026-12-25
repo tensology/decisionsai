@@ -20,7 +20,7 @@ def test_center_dialog_position_clamps_dialog_larger_than_screen():
 
 def test_quit_dialog_is_centered_on_oracle_screen_not_on_oracle_window(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtWidgets
 
     from distr.gui.oracle.lifecycle import LifecycleMixin
 
@@ -66,7 +66,7 @@ def test_quit_dialog_is_centered_on_oracle_screen_not_on_oracle_window(monkeypat
 
 
 def test_oracle_target_screen_uses_greatest_window_overlap(monkeypatch):
-    from PyQt6 import QtCore
+    from PySide6 import QtCore
 
     import distr.gui.oracle.lifecycle as lifecycle
 
@@ -104,7 +104,7 @@ def test_oracle_target_screen_uses_greatest_window_overlap(monkeypatch):
 
 def test_exit_confirmation_uses_one_modal_presentation(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
 
     from distr.gui.oracle.lifecycle import LifecycleMixin
 
@@ -139,7 +139,7 @@ def test_exit_confirmation_uses_one_modal_presentation(monkeypatch):
 
 def test_positioned_message_box_places_itself_from_show_event(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     positioned_while_visible = []

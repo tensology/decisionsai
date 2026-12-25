@@ -59,6 +59,26 @@ _ACK_RE = re.compile(
 )
 _ACK_EMOJI_RE = re.compile(r"^[\s👍👌🙏✅❤\ufe0f\U0001f3fb-\U0001f3ff.!]+$")
 _CHANNELS = {"whatsapp", "gmail", "mailshot", "telegram"}
+_PRIORITY_ALIASES = {
+    "normal": "medium",
+    "default": "medium",
+    "moderate": "medium",
+    "standard": "medium",
+    "critical": "high",
+    "asap": "urgent",
+    "immediate": "urgent",
+    "emergency": "urgent",
+    "lowest": "low",
+    "highest": "urgent",
+}
+_VALID_PRIORITIES = {"low", "medium", "high", "urgent"}
+
+
+def normalize_priority(value):
+    """Map model/provider priority words onto the canonical proposal scale."""
+    key = str(value or "").strip().lower()
+    key = _PRIORITY_ALIASES.get(key, key)
+    return key if key in _VALID_PRIORITIES else "medium"
 
 
 def _parse_iso(text: Any) -> datetime | None:
@@ -221,7 +241,7 @@ def _from_tensology(row: dict[str, Any], project_map: dict[str, int] | None = No
         "title": str(row.get("title") or "").strip(),
         "description": str(row.get("description") or "").strip(),
         "tasks": _normalize_tasks(row.get("source_task_details") or row.get("tasks")),
-        "priority": str(row.get("priority") or "medium").lower(),
+        "priority": normalize_priority(row.get("priority")),
         "updated_at": row.get("updated_at"),
         "details_edited_at": row.get("details_edited_at"),
         "merge_revision": row.get("merge_revision"),
@@ -538,17 +558,37 @@ def _proposal_text(proposal: dict[str, Any]) -> str:
     return "\n".join(str(p) for p in parts if p)
 
 
+def auto_accept_projects_setting(settings: dict[str, Any] | None = None) -> list[Any]:
+    """Configured allowlist for auto-accept; empty falls back to the built-in own projects."""
+    settings = settings if isinstance(settings, dict) else {}
+    raw = settings.get("incoming_proposals_auto_accept_projects")
+    if isinstance(raw, (list, tuple)) and raw:
+        return list(raw)
+    return list(AUTO_ACCEPT_DEFAULT_PROJECTS)
+
+
 def auto_accept_skip_reason(proposal: dict[str, Any], settings: dict[str, Any]) -> str:
     """Empty when every enforced limit passes; otherwise why it still needs a human."""
     if str(proposal.get("origin") or "").lower() != "local":
         return "not a local proposal (Tensology/client requests always need review)"
     if not proposal.get("project_id"):
         return "no linked project"
-    allow = settings.get("incoming_proposals_auto_accept_projects")
-    if not isinstance(allow, (list, tuple)) or not allow:
-        allow = AUTO_ACCEPT_DEFAULT_PROJECTS
-    allowed = {_norm_project(name) for name in allow if _norm_project(name)}
-    if _norm_project(proposal.get("project_name")) not in allowed:
+    allow = auto_accept_projects_setting(settings)
+    allowed_names: set[str] = set()
+    allowed_ids: set[int] = set()
+    for item in allow:
+        text = str(item).strip()
+        if text.isdigit():
+            allowed_ids.add(int(text))
+        elif _norm_project(text):
+            allowed_names.add(_norm_project(text))
+    if not allowed_names and not allowed_ids:
+        allowed_names = {_norm_project(name) for name in AUTO_ACCEPT_DEFAULT_PROJECTS}
+    try:
+        proposal_id = int(proposal.get("project_id"))
+    except (TypeError, ValueError):
+        proposal_id = None
+    if proposal_id not in allowed_ids and _norm_project(proposal.get("project_name")) not in allowed_names:
         return f"project {proposal.get('project_name') or '?'!r} is not on the own-projects allowlist"
     text = _proposal_text(proposal)
     for key in ("cost", "amount", "estimated_amount", "price", "estimated_cost_usd", "budget"):
@@ -959,6 +999,7 @@ def list_incoming_proposals(*, limit: int = 100, refresh_local: bool = True, for
         "proposals": proposals,
         "counts": counts,
         "auto_accept": auto_accept,
+        "auto_accept_projects": auto_accept_projects_setting(settings),
         "sync": {**(sync_result or last_result()), "state": "partial", "error": tensology_error} if tensology_error else sync_result or last_result(),
         "tensology": {"error": tensology_error, "count": sum(1 for p in proposals if p["origin"] == "tensology")},
     }

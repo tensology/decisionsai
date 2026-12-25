@@ -30,6 +30,9 @@ export function apiErrorText(value) {
 }
 
 export function createApiClient({ token }) {
+    // Coalesce identical in-flight GET reads (poll bursts, Overview + panel refresh).
+    const inFlightGet = new Map();
+
     async function api(path, options) {
         const config = Object.assign({}, options || {});
         config.headers = Object.assign({}, config.headers || {});
@@ -38,23 +41,34 @@ export function createApiClient({ token }) {
             config.headers['Content-Type'] = 'application/json';
             config.body = JSON.stringify(config.body);
         }
-        const response = await fetch(path.startsWith('/api') ? path : `/api${path}`, config);
-        const text = await response.text();
-        let data = {};
-        if (text) {
-            try {
-                data = JSON.parse(text);
-            } catch (_) {
-                data = { detail: text };
+        const method = String(config.method || 'GET').toUpperCase();
+        const url = path.startsWith('/api') ? path : `/api${path}`;
+        const dedupeKey = method === 'GET' && !config.signal && config.dedupe !== false ? url : '';
+        if (dedupeKey && inFlightGet.has(dedupeKey)) return inFlightGet.get(dedupeKey);
+        const request = (async () => {
+            const response = await fetch(url, config);
+            const text = await response.text();
+            let data = {};
+            if (text) {
+                try {
+                    data = JSON.parse(text);
+                } catch (_) {
+                    data = { detail: text };
+                }
             }
+            if (!response.ok) {
+                const error = new Error(apiErrorText(data.detail) || apiErrorText(data.error) || apiErrorText(data.message) || `Request failed (${response.status})`);
+                error.status = response.status;
+                error.data = data;
+                throw error;
+            }
+            return data;
+        })();
+        if (dedupeKey) {
+            inFlightGet.set(dedupeKey, request);
+            request.finally(() => { if (inFlightGet.get(dedupeKey) === request) inFlightGet.delete(dedupeKey); }).catch(() => {});
         }
-        if (!response.ok) {
-            const error = new Error(apiErrorText(data.detail) || apiErrorText(data.error) || apiErrorText(data.message) || `Request failed (${response.status})`);
-            error.status = response.status;
-            error.data = data;
-            throw error;
-        }
-        return data;
+        return request;
     }
 
     async function terminalActionApi(path, options, timeoutMs) {

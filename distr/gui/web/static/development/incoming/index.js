@@ -27,6 +27,8 @@ import {
 import { createFilePreviewController } from './file-preview.js';
 import { createDismissedController } from './dismissed.js';
 import { createProactiveSuggestions } from './proactive.js';
+import { patchChildren } from '../shell/dom-patch.js?v=20261224-perf-r3';
+import { recordRender } from '../shell/render-metrics.js?v=20261224-perf-r3';
 
 export {
     compareIncomingMessagesNewestFirst,
@@ -48,6 +50,10 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
     const proposalSpokenText = new Map();
     const quickReplyDrafts = new Map();
     const whatsappReaders = new Map();
+    const incomingSourceDrafts = new Map();
+    const incomingSourceDraftLoads = new Map();
+    const incomingDraftTrust = new Map();
+    const incomingDraftTrustLoads = new Set();
     let proposalReadRequest = null;
     let incomingOperation = '';
     let manualCheckBusy = false;
@@ -140,8 +146,66 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         selectedIncomingConversationKey: '',
         incomingLinkConversationKey: '',
         selectedGmailThreadKey: '',
-        selectedMailshotThreadKey: ''
+        selectedMailshotThreadKey: '',
+        incomingWhatsAppLimit: 80,
+        incomingGmailLimit: 80,
+        incomingMailshotLimit: 80,
     };
+    const INCOMING_FILTERS = new Set(['proposals', 'proactive', 'whatsapp', 'gmail', 'mailshot']);
+
+    function incomingSelectedKeyForFilter(filter = state.incomingFilter) {
+        if (filter === 'whatsapp') return state.selectedIncomingConversationKey || '';
+        if (filter === 'gmail') return state.selectedGmailThreadKey || '';
+        if (filter === 'mailshot') return state.selectedMailshotThreadKey || '';
+        return '';
+    }
+
+    function incomingLocationPath() {
+        const params = new URLSearchParams();
+        const currentParams = new URLSearchParams(window.location.search);
+        const proposalKey = currentParams.get('proposal_key');
+        if (proposalKey && state.incomingFilter === 'proposals') params.set('proposal_key', proposalKey);
+        if (INCOMING_FILTERS.has(state.incomingFilter) && state.incomingFilter !== 'proposals') {
+            params.set('folder', state.incomingFilter);
+        }
+        const selectedKey = incomingSelectedKeyForFilter();
+        if (selectedKey) params.set('conversation', selectedKey);
+        const search = params.toString();
+        return `/development/incoming/${search ? `?${search}` : ''}`;
+    }
+
+    function syncIncomingUrl({ replace = false } = {}) {
+        if (context.embeddedProposalReview || typeof window === 'undefined') return;
+        const path = incomingLocationPath();
+        const current = window.location.pathname + window.location.search;
+        if (current === path) return;
+        if (actions.setLocation) actions.setLocation(path, { replace });
+        else window.history[replace ? 'replaceState' : 'pushState']({}, '', path);
+    }
+
+    function readIncomingUrlState() {
+        if (context.embeddedProposalReview || typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        const folder = params.get('folder') || params.get('filter') || '';
+        if (INCOMING_FILTERS.has(folder)) state.incomingFilter = folder;
+        const conversation = params.get('conversation') || params.get('thread') || '';
+        if (!conversation) return;
+        const source = conversation.split(':')[0];
+        if (source === 'whatsapp') {
+            state.selectedIncomingConversationKey = conversation;
+            state.incomingMobileDetail = true;
+            if (!INCOMING_FILTERS.has(folder)) state.incomingFilter = 'whatsapp';
+        } else if (source === 'gmail') {
+            state.selectedGmailThreadKey = conversation;
+            state.incomingMobileDetail = true;
+            if (!INCOMING_FILTERS.has(folder)) state.incomingFilter = 'gmail';
+        } else if (source === 'mailshot') {
+            state.selectedMailshotThreadKey = conversation;
+            state.incomingMobileDetail = true;
+            if (!INCOMING_FILTERS.has(folder)) state.incomingFilter = 'mailshot';
+        }
+    }
+    if (!context.embeddedProposalReview) readIncomingUrlState();
     function incomingBoardOptions(selectedId) {
         const localBoards = context.boards.filter((board) => board.provider === 'decisions');
         return (
@@ -294,12 +358,15 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         try { localStorage.setItem(INCOMING_SEEN_KEY, JSON.stringify(map)); } catch (_) { /* In-memory acknowledgement still works. */ }
     }
 
-    function selectIncomingConversation(key) {
+    function selectIncomingConversation(key, { updateUrl = true } = {}) {
         state.selectedIncomingConversationKey = key || '';
         const conversation = incomingConversations('whatsapp').find(row => row.key === key);
         if (conversation) markConversationSeen(key, conversation);
         state.incomingMobileDetail = true;
+        if (updateUrl) syncIncomingUrl();
+        if (key) void ensureIncomingSourceDrafts(key, { force: true });
         renderIncomingWorkspace();
+        window.requestAnimationFrame(() => scrollIncomingWhatsAppToLatest());
     }
 
     function proposalsForWhatsAppThread(conversation) {
@@ -477,7 +544,7 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         const selected = state.selectedIncomingConversationKey === conversation.key;
         const direction = latest.from_me ? 'You: ' : '';
         const showDot = conversationShowsNewDot(conversation);
-        return `<button type="button" class="incoming-conversation-row${showDot ? ' pending' : ''}${selected ? ' selected' : ''}" data-incoming-conversation="${actions.escapeHtml(conversation.key)}" aria-pressed="${selected}">${incomingAvatarHtml(conversation)}<span class="incoming-row-copy"><span class="incoming-row-title"><strong>${actions.escapeHtml(conversation.label)}</strong><time>${actions.escapeHtml(actions.formatDateTime(latest.created_at))}</time></span><span class="incoming-row-preview">${actions.escapeHtml(direction + (latest.text || (latest.media_type ? `${latest.media_type} attachment` : 'No message text')))}</span><span class="incoming-row-meta">${incomingLinkPillsHtml(conversation.links)}${showDot ? `<span class="incoming-new-dot" data-incoming-mark-seen="${actions.escapeHtml(conversation.key)}" role="button" tabindex="0" title="Mark as seen" aria-label="Mark conversation as seen"></span>` : ''}</span></span><span class="incoming-row-more" data-incoming-manage aria-label="Manage ${actions.escapeHtml(conversation.label)}" title="View information or link to a board">•••</span></button>`;
+        return `<button type="button" class="incoming-conversation-row${showDot ? ' pending' : ''}${selected ? ' selected' : ''}" data-patch-key="${actions.escapeHtml(conversation.key)}" data-incoming-conversation="${actions.escapeHtml(conversation.key)}" aria-pressed="${selected}">${incomingAvatarHtml(conversation)}<span class="incoming-row-copy"><span class="incoming-row-title"><strong>${actions.escapeHtml(conversation.label)}</strong><time>${actions.escapeHtml(actions.formatDateTime(latest.created_at))}</time></span><span class="incoming-row-preview">${actions.escapeHtml(direction + (latest.text || (latest.media_type ? `${latest.media_type} attachment` : 'No message text')))}</span><span class="incoming-row-meta">${incomingLinkPillsHtml(conversation.links)}${showDot ? `<span class="incoming-new-dot" data-incoming-mark-seen="${actions.escapeHtml(conversation.key)}" role="button" tabindex="0" title="Mark as seen" aria-label="Mark conversation as seen"></span>` : ''}</span></span><span class="incoming-row-more" data-incoming-manage aria-label="Manage ${actions.escapeHtml(conversation.label)}" title="View information or link to a board">•••</span></button>`;
     }
 
     function incomingMediaHtml(item) {
@@ -491,6 +558,133 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             return `<audio class="incoming-media-audio" controls preload="none" src="${url}&format=m4a"></audio>`;
         if (type === 'video' || mime.startsWith('video/')) return `<video class="incoming-media-video" controls preload="metadata" src="${url}"></video>`;
         return `<a class="incoming-media-file" href="${url}" target="_blank" rel="noopener">Open ${actions.escapeHtml(item.media_filename || `${type || 'file'} attachment`)}</a>`;
+    }
+
+    function incomingSourceDraftState(key) {
+        if (!incomingSourceDrafts.has(key)) {
+            incomingSourceDrafts.set(key, { drafts: [], loaded: false, loading: false, error: '' });
+        }
+        return incomingSourceDrafts.get(key);
+    }
+
+    async function ensureIncomingSourceDrafts(key, { force = false } = {}) {
+        if (!key || context.embeddedProposalReview) return;
+        const entry = incomingSourceDraftState(key);
+        if (entry.loading) return incomingSourceDraftLoads.get(key);
+        if (entry.loaded && !force) return;
+        entry.loading = true;
+        const request = actions.api(`/workflows/studio/incoming/source-replies?${new URLSearchParams({ source_key: key })}`, { cache: 'no-store' })
+            .then((result) => {
+                entry.drafts = Array.isArray(result?.drafts) ? result.drafts : [];
+                entry.error = '';
+            })
+            .catch((error) => {
+                entry.error = error?.message || 'Could not load the draft.';
+            })
+            .finally(() => {
+                entry.loading = false;
+                entry.loaded = true;
+                incomingSourceDraftLoads.delete(key);
+                repaintSelectedWhatsApp(key, 'preserve');
+            });
+        incomingSourceDraftLoads.set(key, request);
+        return request;
+    }
+
+    async function ensureIncomingDraftTrust(chatId, conversationKey) {
+        const id = Number(chatId || 0);
+        if (!id || incomingDraftTrust.has(id) || incomingDraftTrustLoads.has(id)) return;
+        incomingDraftTrustLoads.add(id);
+        try {
+            const resp = await actions.api(`/workflows/studio/tasks/${id}/trust`).catch(() => null);
+            const status = String(resp?.scorecard?.status || 'incomplete').toLowerCase();
+            incomingDraftTrust.set(id, ['verified', 'blocked', 'incomplete'].includes(status) ? status : 'incomplete');
+        } catch (_) {
+            incomingDraftTrust.set(id, 'incomplete');
+        } finally {
+            incomingDraftTrustLoads.delete(id);
+            repaintSelectedWhatsApp(conversationKey, 'preserve');
+        }
+    }
+
+    function incomingSourceDraftHtml(conversation) {
+        const entry = incomingSourceDraftState(conversation.key);
+        const draft = (entry.drafts || []).find((row) => ['draft', 'sending', 'unconfirmed'].includes(row.status));
+        if (!draft) return '';
+        const locked = draft.status !== 'draft';
+        const statusLabel = draft.status === 'sending' ? 'Sending — await confirmation'
+            : draft.status === 'unconfirmed' ? 'Send unconfirmed — check the conversation'
+                : 'Draft — not sent';
+        const actionLabel = locked ? 'Open in thread' : 'Approve and send';
+        const trustStatus = incomingDraftTrust.get(Number(draft.chat_id)) || '';
+        const trustLabel = trustStatus === 'verified' ? 'Proof verified' : trustStatus === 'blocked' ? 'Proof blocked' : trustStatus === 'incomplete' ? 'Proof incomplete' : 'Checking proof';
+        return `<section class="incoming-source-draft" data-incoming-source-draft data-draft-id="${actions.escapeHtml(draft.id)}" data-draft-chat="${Number(draft.chat_id)}">
+            <header><strong>Draft reply</strong><span class="incoming-source-draft-badge">${actions.escapeHtml(statusLabel)}</span><span class="incoming-source-draft-trust status-${actions.escapeHtml(trustStatus || 'checking')}">${actions.escapeHtml(trustLabel)}</span></header>
+            <textarea rows="4" aria-label="Draft reply"${locked ? ' readonly' : ''}>${actions.escapeHtml(draft.text || '')}</textarea>
+            <div class="incoming-source-draft-actions">
+                <button type="button" class="proposal-btn ghost" data-incoming-draft-open>Open in thread</button>
+                <button type="button" class="proposal-btn ghost" data-incoming-draft-copy>Copy</button>
+                ${locked ? '' : '<button type="button" class="proposal-btn ghost" data-incoming-draft-cancel>Discard</button>'}
+                ${locked ? '' : `<button type="button" class="proposal-btn primary" data-incoming-draft-approve>${actionLabel}</button>`}
+            </div>
+            <p class="incoming-source-draft-status" role="status"></p>
+        </section>`;
+    }
+
+    function bindIncomingSourceDraft(reader, conversation) {
+        const panel = reader?.querySelector('[data-incoming-source-draft]');
+        if (!panel) return;
+        const draft = (incomingSourceDraftState(conversation.key).drafts || []).find((row) => row.id === panel.dataset.draftId);
+        if (!draft) return;
+        void ensureIncomingDraftTrust(draft.chat_id, conversation.key);
+        const text = panel.querySelector('textarea');
+        const status = panel.querySelector('.incoming-source-draft-status');
+        const showStatus = (message, error = false) => {
+            if (!status) return;
+            status.textContent = message || '';
+            status.classList.toggle('error', Boolean(error));
+        };
+        panel.querySelector('[data-incoming-draft-copy]')?.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(text?.value || draft.text || '');
+                actions.toast('Draft copied.');
+            } catch (_) {
+                actions.toast('Could not copy the draft. Check clipboard permissions and try again.', 'error');
+            }
+        });
+        panel.querySelector('[data-incoming-draft-open]')?.addEventListener('click', async () => {
+            await actions.loadChat(Number(draft.chat_id));
+        });
+        panel.querySelector('[data-incoming-draft-cancel]')?.addEventListener('click', async () => {
+            showStatus('Discarding draft...');
+            try {
+                await actions.api(`/workflows/studio/tasks/${Number(draft.chat_id)}/source-replies/${encodeURIComponent(draft.id)}/cancel`, { method: 'POST', body: {} });
+                const entry = incomingSourceDraftState(conversation.key);
+                entry.drafts = entry.drafts.filter((row) => row.id !== draft.id);
+                repaintSelectedWhatsApp(conversation.key, 'preserve');
+            } catch (error) {
+                showStatus(error.message || 'Could not discard the draft.', true);
+            }
+        });
+        panel.querySelector('[data-incoming-draft-approve]')?.addEventListener('click', async () => {
+            const approvedText = (text?.value || '').trim();
+            if (!approvedText) { showStatus('Reply text is required.', true); return; }
+            showStatus('Sending...');
+            try {
+                const result = await actions.api(`/workflows/studio/tasks/${Number(draft.chat_id)}/source-replies/${encodeURIComponent(draft.id)}/approve`, {
+                    method: 'POST', body: { approved: true, text: approvedText },
+                });
+                const entry = incomingSourceDraftState(conversation.key);
+                entry.drafts = entry.drafts.filter((row) => row.id !== draft.id);
+                repaintSelectedWhatsApp(conversation.key, 'preserve');
+                actions.toast(result?.already_sent ? 'This reply was already sent.' : 'Reply sent.');
+            } catch (error) {
+                showStatus(error.message || 'Could not send the reply. Check the original conversation.', true);
+            }
+        });
+        if (text && draft.status === 'draft') {
+            text.addEventListener('input', () => showStatus(''));
+        }
     }
 
     function whatsappReaderState(key) {
@@ -525,7 +719,8 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
                 </div>
                 <p role="status" class="${view.sendError ? 'error' : ''}">${actions.escapeHtml(view.sending ? 'Sending...' : view.sendStatus || '')}</p>
             </form>` : '';
-        return `<header class="incoming-whatsapp-reader-header">${incomingAvatarHtml(conversation, true)}<div><h3>${actions.escapeHtml(conversation.label)}</h3><p>${conversation.chatType === 'group' ? 'WhatsApp group' : 'WhatsApp contact'}</p></div><button type="button" data-incoming-manage aria-label="Manage ${actions.escapeHtml(conversation.label)}">•••</button></header><div class="incoming-whatsapp-messages"><div class="incoming-whatsapp-history">${older}${view.historyError ? `<p class="error" role="status">${actions.escapeHtml(view.historyError)}</p>` : ''}</div>${messages}</div>${reply}`;
+        const draftPanel = incomingSourceDraftHtml(conversation);
+        return `<header class="incoming-whatsapp-reader-header">${incomingAvatarHtml(conversation, true)}<div><h3>${actions.escapeHtml(conversation.label)}</h3><p>${conversation.chatType === 'group' ? 'WhatsApp group' : 'WhatsApp contact'}</p></div><button type="button" data-incoming-manage aria-label="Manage ${actions.escapeHtml(conversation.label)}">•••</button></header><div class="incoming-whatsapp-messages"><div class="incoming-whatsapp-history">${older}${view.historyError ? `<p class="error" role="status">${actions.escapeHtml(view.historyError)}</p>` : ''}</div>${messages}</div>${draftPanel}${reply}`;
     }
 
     function paintWhatsAppReader(conversation, scroll = 'preserve') {
@@ -540,12 +735,19 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         reader.dataset.thread = conversation?.key || '';
         reader.innerHTML = incomingWhatsAppReaderHtml(conversation);
         bindIncomingActions(reader);
+        bindIncomingSourceDraft(reader, conversation);
         const messages = reader.querySelector('.incoming-whatsapp-messages');
         if (!messages) return;
         messages.addEventListener('scroll', () => maybeClearWhatsAppUnreadFromVisibility(), { passive: true });
         if (sameThread && scroll === 'older') messages.scrollTop = top + messages.scrollHeight - height;
         else if (sameThread && scroll === 'preserve' && !atBottom) messages.scrollTop = top;
-        else scrollIncomingWhatsAppToLatest();
+        else {
+            messages.scrollTop = messages.scrollHeight;
+            scrollIncomingWhatsAppToLatest();
+        }
+        if (!context.embeddedProposalReview && conversation?.key) {
+            void ensureIncomingSourceDrafts(conversation.key);
+        }
         const form = reader.querySelector('[data-wa-compose]');
         if (form) {
             const input = form.querySelector('textarea');
@@ -727,14 +929,20 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
     }
 
     function scrollIncomingWhatsAppToLatest() {
-        const messages = el('incoming-whatsapp-reader')?.querySelector('.incoming-whatsapp-messages');
-        if (!messages) return;
+        const reader = el('incoming-whatsapp-reader');
+        if (!reader) return;
         const scroll = () => {
+            const messages = reader.querySelector('.incoming-whatsapp-messages');
+            if (!messages) return;
             messages.scrollTop = messages.scrollHeight;
             maybeClearWhatsAppUnreadFromVisibility();
         };
+        scroll();
         window.requestAnimationFrame(scroll);
-        messages.querySelectorAll('img, video').forEach((media) => {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(scroll));
+        window.setTimeout(scroll, 120);
+        const messages = reader.querySelector('.incoming-whatsapp-messages');
+        messages?.querySelectorAll('img, video').forEach((media) => {
             media.addEventListener(media.tagName === 'VIDEO' ? 'loadedmetadata' : 'load', scroll, { once: true });
         });
         // Short threads that already fit still count as "latest visible".
@@ -745,15 +953,18 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         const latest = conversation.latest || {};
         const preview = latest.snippet || latest.text || 'No message text';
         const project = conversation.projectName ? `<small class="incoming-mail-project-name">${actions.escapeHtml(conversation.projectName)}</small>` : '';
-        return `<button type="button" class="incoming-gmail-thread${conversation.pendingCount ? ' unread' : ''}${selectedKey === conversation.key ? ' selected' : ''}" ${dataAttribute}="${actions.escapeHtml(conversation.key)}"><span><strong>${actions.escapeHtml(conversation.label || '(No subject)')}</strong><time>${actions.escapeHtml(actions.formatDateTime(latest.created_at))}</time></span><small>${actions.escapeHtml(latest.sender || 'Unknown sender')}</small><p>${actions.escapeHtml(preview)}</p>${project}</button>`;
+        return `<button type="button" class="incoming-gmail-thread${conversation.pendingCount ? ' unread' : ''}${selectedKey === conversation.key ? ' selected' : ''}" data-patch-key="${actions.escapeHtml(conversation.key)}" ${dataAttribute}="${actions.escapeHtml(conversation.key)}"><span><strong>${actions.escapeHtml(conversation.label || '(No subject)')}</strong><time>${actions.escapeHtml(actions.formatDateTime(latest.created_at))}</time></span><small>${actions.escapeHtml(latest.sender || 'Unknown sender')}</small><p>${actions.escapeHtml(preview)}</p>${project}</button>`;
     }
 
     function bindMailThread(button, source) {
+        if (!button || button.dataset.incomingThreadBound === '1') return;
+        button.dataset.incomingThreadBound = '1';
         const config = MAIL_CHANNELS[source];
         const key = button.dataset[config.dataKey];
         button.addEventListener('click', () => {
             state[config.stateKey] = key;
             state.incomingMobileDetail = true;
+            syncIncomingUrl();
             renderIncomingWorkspace();
         });
         button.addEventListener('contextmenu', event => {
@@ -920,6 +1131,8 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             }
         });
         root.querySelectorAll('[data-incoming-avatar]').forEach((photo) => {
+            if (photo.dataset.incomingAvatarBound === '1') return;
+            photo.dataset.incomingAvatarBound = '1';
             const show = () => photo.classList.toggle('loaded', photo.naturalWidth > 0);
             photo.addEventListener('load', show, { once: true });
             photo.addEventListener('error', () => photo.remove(), { once: true });
@@ -947,6 +1160,8 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             button.addEventListener('click', () => openIncomingTicket(Number(button.dataset.boardId), Number(button.dataset.incomingOpenTicket)))
         );
         root.querySelectorAll('[data-incoming-mark-seen]').forEach((dot) => {
+            if (dot.dataset.incomingSeenBound === '1') return;
+            dot.dataset.incomingSeenBound = '1';
             const clear = (event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -2415,6 +2630,8 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
     }
 
     function renderIncomingWorkspace() {
+        const renderStarted = performance.now();
+        let patchStats = { inserted: 0, updated: 0, removed: 0 };
         // Keep navigation aligned after dismiss, restore, merge and thread creation.
         const sidebarCount = el('sidebar-incoming-count');
         if (sidebarCount) sidebarCount.textContent = String(incomingProposalCount());
@@ -2572,19 +2789,27 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
                 });
             });
         }
-        if (!whatsappConversations.some((conversation) => conversation.key === state.selectedIncomingConversationKey)) {
+        if (whatsappConversations.length && !whatsappConversations.some((conversation) => conversation.key === state.selectedIncomingConversationKey)) {
             state.selectedIncomingConversationKey =
                 whatsappConversations.find((conversation) => conversation.links.length)?.key || whatsappConversations[0]?.key || '';
         }
-        const linkedConversations = whatsappConversations.filter((conversation) => conversation.links.length);
-        const otherConversations = whatsappConversations.filter((conversation) => !conversation.links.length);
+        const whatsappLimit = Math.max(20, Number(state.incomingWhatsAppLimit || 80));
+        const shownWhatsApp = whatsappConversations.slice(0, whatsappLimit);
+        const linkedConversations = shownWhatsApp.filter((conversation) => conversation.links.length);
+        const otherConversations = shownWhatsApp.filter((conversation) => !conversation.links.length);
+        const whatsappMore = whatsappConversations.length > shownWhatsApp.length
+            ? `<button type="button" class="incoming-show-more" data-incoming-show-more="whatsapp">Show more (${whatsappConversations.length - shownWhatsApp.length} remaining)</button>`
+            : '';
         const refreshWarning = state.incomingError
             ? `<div class="incoming-channel-error" role="status"><p>${actions.escapeHtml(state.incomingError)}</p></div>`
             : '';
-        list.innerHTML = refreshWarning + (whatsappConversations.length
-              ? `${linkedConversations.map(incomingConversationRowHtml).join('')}${otherConversations.length ? `<section class="incoming-channel-section other"><header><h2>Other conversations</h2><small>${otherConversations.length}</small></header><div>${otherConversations.map(incomingConversationRowHtml).join('')}</div></section>` : ''}`
-              : refreshWarning ? '' : '<div class="development-empty">No WhatsApp conversations are available.</div>');
+        const whatsappHtml = `<div class="incoming-patch-list" data-patch-key="whatsapp-list">${refreshWarning}${whatsappConversations.length
+              ? `${linkedConversations.map(incomingConversationRowHtml).join('')}${otherConversations.length ? `<section class="incoming-channel-section other" data-patch-key="other-conversations"><header><h2>Other conversations</h2><small>${otherConversations.length}</small></header><div>${otherConversations.map(incomingConversationRowHtml).join('')}</div></section>` : ''}${whatsappMore}`
+              : refreshWarning ? '' : '<div class="development-empty">No WhatsApp conversations are available.</div>'}</div>`;
+        Object.assign(patchStats, patchChildren(list, whatsappHtml));
         list.querySelectorAll('[data-incoming-conversation]').forEach((button) => {
+            if (button.dataset.incomingRowBound === '1') return;
+            button.dataset.incomingRowBound = '1';
             button.addEventListener('click', () => {
                 selectIncomingConversation(button.dataset.incomingConversation);
             });
@@ -2593,26 +2818,51 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
                 openIncomingLinkDialog(button.dataset.incomingConversation || '');
             });
         });
+        const whatsappMoreButton = list.querySelector('[data-incoming-show-more="whatsapp"]');
+        if (whatsappMoreButton && whatsappMoreButton.dataset.incomingShowMoreBound !== '1') {
+            whatsappMoreButton.dataset.incomingShowMoreBound = '1';
+            whatsappMoreButton.addEventListener('click', () => {
+                state.incomingWhatsAppLimit = whatsappLimit + 80;
+                renderIncomingWorkspace();
+            });
+        }
         bindIncomingActions(list);
         const selectedWhatsApp = whatsappConversations.find((conversation) => conversation.key === state.selectedIncomingConversationKey) || null;
         paintWhatsAppReader(selectedWhatsApp);
 
-        if (!gmailConversations.some((conversation) => conversation.key === state.selectedGmailThreadKey)) {
+        if (gmailConversations.length && !gmailConversations.some((conversation) => conversation.key === state.selectedGmailThreadKey)) {
             state.selectedGmailThreadKey = gmailConversations[0]?.key || '';
         }
         const gmailList = el('incoming-gmail-list-content');
         const gmailStatus = state.incomingChannels.gmail || {};
         const managedGmail = gmailStatus.authority === 'tensology';
-        const gmailRows = gmailConversations
+        const gmailLimit = Math.max(20, Number(state.incomingGmailLimit || 80));
+        const shownGmail = gmailConversations.slice(0, gmailLimit);
+        const gmailRows = shownGmail
             .map(conversation => mailThreadButtonHtml(conversation, state.selectedGmailThreadKey, 'data-incoming-gmail-thread'))
             .join('');
+        const gmailMore = gmailConversations.length > shownGmail.length
+            ? `<button type="button" class="incoming-show-more" data-incoming-show-more="gmail">Show more (${gmailConversations.length - shownGmail.length} remaining)</button>`
+            : '';
         const gmailWarning = !gmailStatus.error ? '' : managedGmail
             ? `<div class="incoming-channel-error" role="status"><strong>Gmail sync paused</strong><p>${actions.escapeHtml(gmailStatus.error)}</p></div>`
             : `<div class="incoming-channel-error"><strong>${gmailStatus.connected ? 'Reconnect Gmail' : 'Connect Gmail'}</strong><p>${actions.escapeHtml(gmailStatus.error)}</p><button type="button" data-google-reconnect>${gmailStatus.connected ? 'Reconnect Google' : 'Connect Google'}</button></div>`;
-        gmailList.innerHTML = refreshWarning + gmailWarning
-            + (gmailRows || (refreshWarning || gmailWarning ? '' : '<div class="development-empty">No Gmail inbox threads are available.</div>'));
+        const gmailHtml = `<div class="incoming-patch-list" data-patch-key="gmail-list">${refreshWarning}${gmailWarning}${gmailRows}${gmailMore}${gmailRows || refreshWarning || gmailWarning ? '' : '<div class="development-empty">No Gmail inbox threads are available.</div>'}</div>`;
+        Object.assign(patchStats, patchChildren(gmailList, gmailHtml));
         gmailList.querySelectorAll('[data-incoming-gmail-thread]').forEach(button => bindMailThread(button, 'gmail'));
-        gmailList.querySelectorAll('[data-google-reconnect]').forEach((button) => button.addEventListener('click', reconnectGoogleFromIncoming));
+        gmailList.querySelectorAll('[data-google-reconnect]').forEach((button) => {
+            if (button.dataset.reconnectBound === '1') return;
+            button.dataset.reconnectBound = '1';
+            button.addEventListener('click', reconnectGoogleFromIncoming);
+        });
+        const gmailMoreButton = gmailList.querySelector('[data-incoming-show-more="gmail"]');
+        if (gmailMoreButton && gmailMoreButton.dataset.incomingShowMoreBound !== '1') {
+            gmailMoreButton.dataset.incomingShowMoreBound = '1';
+            gmailMoreButton.addEventListener('click', () => {
+                state.incomingGmailLimit = gmailLimit + 80;
+                renderIncomingWorkspace();
+            });
+        }
         const selectedGmailThread = gmailConversations.find((conversation) => conversation.key === state.selectedGmailThreadKey) || null;
         el('incoming-gmail-reader').innerHTML = gmailStatus.error && !selectedGmailThread
             ? `<div class="incoming-reader-empty"><strong>Gmail is not available</strong><p>${managedGmail ? 'Check Gmail sync in Tensology.' : 'Reconnect the account to open and read inbox threads here.'}</p></div>`
@@ -2622,25 +2872,42 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         const mailshotStatus = state.incomingChannels.mailshot || {};
         const mailshotTab = el('incoming-folder-mailshot');
         mailshotTab.classList.remove('hidden');
-        if (!mailshotConversations.some((conversation) => conversation.key === state.selectedMailshotThreadKey)) {
+        if (mailshotConversations.length && !mailshotConversations.some((conversation) => conversation.key === state.selectedMailshotThreadKey)) {
             state.selectedMailshotThreadKey = mailshotConversations[0]?.key || '';
         }
         const mailshotList = el('incoming-mailshot-list-content');
         const mailshotSettings = mailshotStatus.error_code !== 'refresh_failed'
             ? '<a href="/settings#advanced">Open Settings</a>' : '';
-        mailshotList.innerHTML = refreshWarning + (mailshotStatus.error
+        const mailshotLimit = Math.max(20, Number(state.incomingMailshotLimit || 80));
+        const shownMailshot = mailshotConversations.slice(0, mailshotLimit);
+        const mailshotRows = shownMailshot.map((conversation) => mailThreadButtonHtml(conversation, state.selectedMailshotThreadKey, 'data-incoming-mailshot-thread')).join('');
+        const mailshotMore = mailshotConversations.length > shownMailshot.length
+            ? `<button type="button" class="incoming-show-more" data-incoming-show-more="mailshot">Show more (${mailshotConversations.length - shownMailshot.length} remaining)</button>`
+            : '';
+        const mailshotHtml = `<div class="incoming-patch-list" data-patch-key="mailshot-list">${refreshWarning}${mailshotStatus.error
             ? `<div class="incoming-channel-error"><strong>Mailshot needs attention</strong><p>${actions.escapeHtml(mailshotStatus.error)}</p>${mailshotSettings}</div>`
-            : mailshotConversations.length
-              ? mailshotConversations
-                    .map((conversation) => mailThreadButtonHtml(conversation, state.selectedMailshotThreadKey, 'data-incoming-mailshot-thread'))
-                    .join('')
-              : refreshWarning ? '' : '<div class="development-empty">No Tensology Mailshot messages are available.</div>');
+            : mailshotRows + mailshotMore}${ !mailshotStatus.error && !mailshotConversations.length && !refreshWarning ? '<div class="development-empty">No Tensology Mailshot messages are available.</div>' : ''}</div>`;
+        Object.assign(patchStats, patchChildren(mailshotList, mailshotHtml));
         mailshotList.querySelectorAll('[data-incoming-mailshot-thread]').forEach(button => bindMailThread(button, 'mailshot'));
+        const mailshotMoreButton = mailshotList.querySelector('[data-incoming-show-more="mailshot"]');
+        if (mailshotMoreButton && mailshotMoreButton.dataset.incomingShowMoreBound !== '1') {
+            mailshotMoreButton.dataset.incomingShowMoreBound = '1';
+            mailshotMoreButton.addEventListener('click', () => {
+                state.incomingMailshotLimit = mailshotLimit + 80;
+                renderIncomingWorkspace();
+            });
+        }
         const selectedMailshotThread = mailshotConversations.find((conversation) => conversation.key === state.selectedMailshotThreadKey) || null;
         el('incoming-mailshot-reader').innerHTML = selectedMailshotThread && !mailshotStatus.error
             ? gmailReaderHtml(selectedMailshotThread) : '';
         bindIncomingActions(el('incoming-mailshot-reader'));
-
+        syncIncomingUrl({ replace: true });
+        recordRender('incoming.workspace', {
+            durationMs: performance.now() - renderStarted,
+            patch: true,
+            ...patchStats,
+            filter: state.incomingFilter,
+        });
     }
 
     const pendingUnlinks = new Set();
@@ -3341,6 +3608,53 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
         }
     }
 
+    let autoAcceptProjectsCache = null;
+
+    function _autoAcceptProjectKey(name) {
+        return String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    }
+
+    async function loadAutoAcceptProjects(configured) {
+        const list = el('incoming-auto-accept-projects-list');
+        if (!list) return;
+        if (!autoAcceptProjectsCache) {
+            try {
+                const projects = await actions.api('/api/projects');
+                autoAcceptProjectsCache = Array.isArray(projects) ? projects : [];
+            } catch (_) {
+                autoAcceptProjectsCache = [];
+            }
+        }
+        const raw = Array.isArray(configured) ? configured : [];
+        const ids = new Set(raw.filter((value) => /^\d+$/.test(String(value))).map((value) => Number(value)));
+        const names = new Set(raw.filter((value) => !/^\d+$/.test(String(value))).map(_autoAcceptProjectKey).filter(Boolean));
+        list.innerHTML = autoAcceptProjectsCache.length
+            ? autoAcceptProjectsCache.map((project) => {
+                const selected = ids.has(Number(project.id)) || names.has(_autoAcceptProjectKey(project.name));
+                return `<label class="incoming-auto-accept-project"><input type="checkbox" data-incoming-auto-accept-project value="${Number(project.id)}"${selected ? ' checked' : ''}><span>${actions.escapeHtml(project.name || `Project #${project.id}`)}</span></label>`;
+            }).join('')
+            : '<span class="incoming-auto-accept-hint">No projects available.</span>';
+    }
+
+    async function saveAutoAcceptSettings({ enabled, projects } = {}) {
+        const control = el('incoming-auto-accept');
+        const targetEnabled = enabled === undefined ? control?.checked === true : enabled === true;
+        const listEl = el('incoming-auto-accept-projects-list');
+        const selected = Array.from(listEl?.querySelectorAll('[data-incoming-auto-accept-project]:checked') || []).map((cb) => Number(cb.value));
+        const body = { enabled: targetEnabled };
+        if (projects !== undefined) {
+            body.projects = projects;
+        } else if (listEl && listEl.querySelector('[data-incoming-auto-accept-project]')) {
+            body.projects = selected;
+        }
+        const result = await actions.api('/workflows/studio/incoming/proposals/auto-accept', {
+            method: 'PUT', body
+        });
+        if (control) control.checked = result.auto_accept === true;
+        await loadAutoAcceptProjects(result.auto_accept_projects || body.projects || selected);
+        return result;
+    }
+
     function refreshIncomingData(options) {
         if (dismissExpiredBusy) return Promise.resolve();
         if (state.incomingLoad && !options?.force) return state.incomingLoad;
@@ -3373,6 +3687,7 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
                 actions.renderSidebar();
                 const autoAccept = el('incoming-auto-accept');
                 if (autoAccept && !autoAccept.disabled) autoAccept.checked = result.auto_accept === true;
+                loadAutoAcceptProjects(result.auto_accept_projects || []);
                 setResyncBusy(false);
                 if (context.workspaceMode === 'incoming') renderIncomingWorkspace();
             }, () => {
@@ -3425,9 +3740,17 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             button.addEventListener('click', () => {
                 state.incomingFilter = button.dataset.incomingFilter || 'all';
                 state.incomingMobileDetail = false;
+                syncIncomingUrl();
                 renderIncomingWorkspace();
             })
         );
+        if (!context.embeddedProposalReview) {
+            window.addEventListener('popstate', () => {
+                if (context.workspaceMode !== 'incoming') return;
+                readIncomingUrlState();
+                renderIncomingWorkspace();
+            });
+        }
         document.querySelectorAll('[data-incoming-back]').forEach((button) => button.addEventListener('click', () => {
             state.incomingMobileDetail = false;
             el('incoming-workspace').classList.remove('incoming-detail-open');
@@ -3448,16 +3771,30 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             const enabled = control.checked;
             control.disabled = true;
             try {
-                const result = await actions.api('/workflows/studio/incoming/proposals/auto-accept', {
-                    method: 'PUT', body: { enabled }
-                });
-                control.checked = result.auto_accept === true;
-                actions.toast(enabled ? 'Auto-accept enabled for all projects.' : 'Auto-accept disabled.');
+                await saveAutoAcceptSettings({ enabled });
+                actions.toast(enabled ? 'Auto-accept enabled for the selected projects.' : 'Auto-accept disabled.');
             } catch (error) {
                 control.checked = !enabled;
                 actions.toast(error.message || 'Could not save auto-accept.', 'error');
             } finally {
                 control.disabled = false;
+            }
+            refreshIncomingData({ force: true });
+        });
+        el('incoming-auto-accept-projects-list')?.addEventListener('change', async (event) => {
+            const checkbox = event.target.closest?.('[data-incoming-auto-accept-project]');
+            if (!checkbox) return;
+            checkbox.disabled = true;
+            try {
+                const result = await saveAutoAcceptSettings();
+                actions.toast(result.auto_accept === true
+                    ? 'Saved auto-accept projects.'
+                    : 'Projects saved. Auto-accept is off until you switch it on.', 'success');
+            } catch (error) {
+                checkbox.checked = !checkbox.checked;
+                actions.toast(error.message || 'Could not save auto-accept projects.', 'error');
+            } finally {
+                checkbox.disabled = false;
             }
             refreshIncomingData({ force: true });
         });

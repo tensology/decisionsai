@@ -19,9 +19,9 @@ import { mountErdItem, isErdMermaid, erdIsDirty } from './erd/mount.js?v=2026111
 import { availableBottom, fillToWindow, createCallout, advancedButton, pinDock, openDrawer } from './canvas-chrome.js?v=20261103-ifaces3';
 import { readSidecar, nodeIds, writeSidecar, slugId, ensureScreenId, updateNodeMeta, updateFramesMeta } from './flow-meta.js?v=20261214-cutroom3';
 import { buildIfaceModel, focusIfaceJourney, layoutIface, newScreenSource, storyboardOrder, SHAPE_KIND, LANES } from './iface-model.js?v=20261213-affine-p2';
-import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261216-cutroom1';
+import { createShotTimeline, DEFAULT_END_HOLD, layoutShots } from './shot-timeline.js?v=20261225-100x1';
 import { openAiLayerSuggestDrawer, openContinuityQaDrawer, openBrandKitDrawer, openProgramRenderDrawer } from './layer-editor.js?v=20261216-cutroom1';
-import { openFinalRender } from './final-render.js?v=20261213-previz3d';
+import { openFinalRender } from './final-render.js?v=20261225-100x1';
 import { openBlenderPreviz } from './blender-previz.js?v=20261213-previz3d';
 import { buildSitemapPdf, buildStoryboardPdf, printPlanPdf, planPdfDateLabel } from './export-pdf.js?v=20261212-export-pdf';
 import { createIfaceCanvas } from './iface-canvas.js?v=20261213-affine-p2';
@@ -3575,7 +3575,7 @@ export function createPlanConversation(host, root) {
         { id: 'ollama:x/flux2-klein:latest', name: 'Ollama Local · Flux2 Klein', cost_usd: 0, cost_label: '$0.00 (Local)', supports_refs: false, available: true, notes: 'Runs locally via Ollama ($0).' },
         { id: 'openai:gpt-image-1-mini:low', name: 'OpenAI · GPT Image 1 Mini (low)', cost_usd: 0.005, cost_label: '~$0.005 / frame', supports_refs: true, available: true, notes: 'Cheapest paid model with reference-image consistency.' },
         { id: 'openai:gpt-image-1:low', name: 'OpenAI · GPT Image 1 (low)', cost_usd: 0.011, cost_label: '~$0.011 / frame', supports_refs: true, available: true, notes: 'Fast OpenAI reference-image edit.' },
-        { id: 'kie:nano-banana-pro', name: 'Kie.ai · Nano Banana Pro', cost_usd: 0.02, cost_label: '~$0.020 / frame', supports_refs: true, available: true, notes: 'Exact Lepton/Kie.ai Nano Banana Pro keyframe model.' },
+        { id: 'kie:nano-banana-pro', name: 'Kie.ai · Nano Banana Pro', cost_usd: 0.02, cost_label: '~$0.020 / frame', supports_refs: true, available: true, notes: 'Cutroom / Kie.ai Nano Banana Pro keyframe model.' },
         { id: 'pixazo:nano-banana-2', name: 'Pixazo · Nano Banana 2', cost_usd: 0.03, cost_label: '~$0.030 / frame', supports_refs: false, available: true, notes: 'Closest visual match to Nano Banana style.' },
         { id: 'openrouter:google/gemini-2.5-flash-image-preview', name: 'OpenRouter · Gemini 2.5 Flash Image', cost_usd: 0.039, cost_label: '~$0.039 / frame', supports_refs: true, available: true, notes: 'Strong character/style continuity with image refs.' },
         { id: 'openai:gpt-image-1:medium', name: 'OpenAI · GPT Image 1 (medium)', cost_usd: 0.042, cost_label: '~$0.042 / frame', supports_refs: true, available: true, notes: 'High-detail OpenAI render with reference-image locks.' },
@@ -6824,16 +6824,32 @@ export function createPlanConversation(host, root) {
                     refs: clip.refs || [],
                 }));
                 const textLayerCount = layers.filter((l) => l.kind !== 'audio' && String(l.text || l.name || '').trim()).length;
-                openFinalRender({
+                const openRenderDrawerWithRange = (initialPatchRange = null) => openFinalRender({
                     opener: renderButton, title: primaryBoard.title, models: catalog.models || [], duration,
                     shots: finalShots, context,
                     candidates: [...candidates.values()], defaultRefs: [...new Set([first, finish].filter(Boolean))],
                     audio: soundtrack?.name, audioLayerCount, textLayerCount, closing,
                     latest: previous.render, versions: previous.versions || [], director: previous.director || null,
                     api, endpointBase: endpoint, toast: host.toast,
+                    initialPatchRange,
                     submit: (body) => api(endpoint, { method: 'POST', body }),
                     videoUrl: (key) => `/api${path(session, `/generative-video/${encodeURIComponent(key)}`)}`,
+                    onFinalReady: (job) => {
+                        if (!alive || !job) return;
+                        const ver = job.version;
+                        const href = ver && /^v\d{3}$/.test(String(ver))
+                            ? `/api${endpoint}/jobs/${encodeURIComponent(ver)}/media?t=${encodeURIComponent(job.completed_at || job.created_at || Date.now())}`
+                            : (job.screen_key ? `/api${path(session, `/generative-video/${encodeURIComponent(job.screen_key)}`)}` : '');
+                        if (href) tl.setFinalVideo({ url: href, version: ver || job.screen_key });
+                        if (Array.isArray(job.qa_pins)) {
+                            tl.setQaPins(job.qa_pins, { onPinClick: (pin) => openRenderDrawerWithRange(pin.suggested_patch || null) });
+                        }
+                    },
+                    onPromoted: () => {
+                        if (alive) refreshTimelineFrames();
+                    },
                 });
+                openRenderDrawerWithRange(null);
             } catch (error) {
                 host.toast?.(error?.message || 'Could not load the final render.', 'error');
             } finally {
@@ -6887,10 +6903,6 @@ export function createPlanConversation(host, root) {
         };
         renderButton.onclick = async () => {
             const mode = resolveProdMode();
-            if (mode === 'cinematic_3d') {
-                await openAiVideoRender();
-                return;
-            }
             renderButton.disabled = true;
             try {
                 const pf = await api(path(session, '/preflight')).catch(() => session.cutroomPreflight || null);
@@ -6965,6 +6977,32 @@ export function createPlanConversation(host, root) {
                     const latest = previzState?.latest;
                     if (alive && latest?.version && latest?.has_video) {
                         tl.setPrevizVideo({ url: previzMediaUrl(latest.version, 'video', latest.created_at), version: latest.version });
+                    }
+                } catch {}
+            }
+            if (alive && primaryBoard) {
+                const finalEndpoint = path(session, `/final-render/${primaryBoard.id}`);
+                try {
+                    const finalState = await api(finalEndpoint);
+                    const render = finalState?.render;
+                    if (alive && render) {
+                        const ver = render.version;
+                        const href = ver && render.has_video && /^v\d{3}$/.test(String(ver))
+                            ? `/api${finalEndpoint}/jobs/${encodeURIComponent(ver)}/media?t=${encodeURIComponent(render.completed_at || render.created_at || '')}`
+                            : (render.screen_key ? `/api${path(session, `/generative-video/${encodeURIComponent(render.screen_key)}`)}` : '');
+                        if (href) tl.setFinalVideo({ url: href, version: ver || render.screen_key });
+                        if (ver && /^v\d{3}$/.test(String(ver))) {
+                            try {
+                                const qaRes = await api(`${finalEndpoint}/jobs/${encodeURIComponent(ver)}/qa-pins`);
+                                if (alive && Array.isArray(qaRes?.pins)) {
+                                    tl.setQaPins(qaRes.pins, {
+                                        onPinClick: (pin) => {
+                                            host.toast?.(`${pin.message || 'QA pin'} - Open Render final -> Patch range (${(pin.suggested_patch || []).join('s-')}s)`, 'info');
+                                        },
+                                    });
+                                }
+                            } catch {}
+                        }
                     }
                 } catch {}
             }

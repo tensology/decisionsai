@@ -1,0 +1,77 @@
+kind: group
+name: memory
+title: Project memory and decision history
+description: Project router, handoff notes, and shared memory conventions.
+tools: []
+contract: |
+  # memory group
+  1. Read .decisions/router.md and memory/handoff.md before acting on project context.
+  2. Search shared memory (mempalace) before answering past-work questions.
+  3. Never store secrets, tokens, passwords or personal data in memory.
+---
+kind: group
+name: policy
+title: Policy, approvals, and mutation safety
+description: Tiered tool policy evaluation and approval conventions.
+tools: [decisions_policy_check]
+contract: |
+  # policy group
+  1. Irreversible actions (deploy, delete, send, pay, out-of-repo writes) require explicit approval.
+  2. Non-interactive runs must never ask a question and wait; they fail closed and report.
+  3. Policy rules are tiered: admin > user > workspace > extension > default.
+  4. Phase 3 lands declarative TOMLs and checksum-bound confirmation tokens; until then use
+     the existing approval flow and state the exact action you are asking for.
+---
+kind: group
+name: design
+title: Design contract and UI work
+description: Design-system tokens and UI quality gates.
+tools: []
+contract: |
+  # design group
+  1. Inspect design-system.html (--studio-* tokens) before adding components.
+  2. Do not invent colours, spacing or typography outside the design contract.
+  3. Phase 7 adds DESIGN.md lint/diff gating; until then cite the token you reused.
+---
+kind: group
+name: browser
+title: Browser automation and QA
+description: Browser automation and verification playbooks.
+tools: []
+contract: |
+  # browser group
+  1. Prefer headless, scripted interactions over screenshot loops.
+  2. Capture evidence (screenshot path, console errors, network failures) for every finding.
+  3. Verify focus, overflow, themes and hit targets before calling UI work done.
+---
+kind: group
+name: media
+title: Media generation and editing (Cutroom, audio, video)
+description: Media generation, editing and verification.
+tools: []
+contract: |
+  # media group
+  1. Use specialist media skills with declared allowed-tools once available.
+  2. Keep recipes (ffmpeg/generation parameters) in data files, not prose.
+  3. Verify output duration, codecs and loudness before attaching to a ticket.
+---
+kind: group
+name: cloud
+title: Google Cloud / Workspace / Firebase operations
+description: Google product operations conventions.
+tools: []
+contract: |
+  # cloud group
+  1. Route Google product questions with decisions_route_skills; load one product skill at a time.
+  2. Prefer read-only discovery (list/get) before any mutating command.
+  3. Never print credentials; use the configured auth path.
+---
+kind: group
+name: deploy
+title: Deployment (planned - Phase 3/8)
+description: Deployment preview and confirmation conventions.
+tools: []
+contract: |
+  # deploy group
+  1. Deployment is a mutating action: preview first, then confirm with an explicit approval.
+  2. Phase 3 adds checksum-bound propose-and-confirm tokens for deploy.commit.

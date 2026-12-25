@@ -1,0 +1,9 @@
+{
+  "skill_id": "persona-project-manager",
+  "source": "googleworkspace-cli",
+  "sourcePath": "googleworkspace-cli/skills/persona-project-manager",
+  "commit": "a03c82b813732736e64d62910fd98f48b01a40c7",
+  "upstreamHash": "4c3a5a4cff582f196ccafa407a5450fb72d50405ba87d4f3a5e23183e49120f0",
+  "localHash": "54b7113b44eb14bb6a49728730676dbe2dfc69d13caa69c006a7953b293a1f58",
+  "recordedAt": "2026-12-24T19:32:17+00:00"
+}

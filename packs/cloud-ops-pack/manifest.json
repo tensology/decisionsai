@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "cloud-ops-pack",
+  "name": "Google Cloud Operations Pack",
+  "version": "1.0.0",
+  "publisher": "decisionsai",
+  "tier": "cloud",
+  "description": "Deployment checklists and cost-review recipes for Google Cloud teams.",
+  "license": "MIT",
+  "skills": [
+    "cloud-cost-review",
+    "cloud-deploy-checklist"
+  ],
+  "evals": [
+    "evals/cloud-cost-review.json",
+    "evals/cloud-deploy-checklist.json"
+  ],
+  "policies": [],
+  "signed_at": "2026-12-25T11:48:56Z",
+  "pack_hash": "b72a2b4159d40430f198e0b0eeae28ec032d812e48f21b6422817e2d07f06c69",
+  "signature_scheme": "ed25519",
+  "signing_key_fingerprint": "ba71f08d34285737",
+  "signature": "sLUGy0xPFdD1XelQp6BtDTY6tnbcpGg1qsOZhcBA/jaPW7vqf4Wbo60M4qpwpyXsQH2FRykdQOvb8wziGhpIDg=="
+}

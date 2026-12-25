@@ -651,6 +651,9 @@ export function openLayerEditor({
             next.composition_slug = form.elements.composition_slug.value.trim();
             next.in_offset = Math.max(0, Number(form.elements.in_offset.value) || 0);
             if (!next.composition_slug) { showErr('Select or create a HyperFrame composition.'); return; }
+            const hfMeta = hyperframes.find((h) => h.slug === next.composition_slug);
+            next.canvas_width = Number(next.canvas_width) || Number(hfMeta?.width) || Number(hfMeta?.canvas_width) || 1280;
+            next.canvas_height = Number(next.canvas_height) || Number(hfMeta?.height) || Number(hfMeta?.canvas_height) || 800;
         } else if (kind === 'blender_3d') {
             next.content_type = form.elements.content_type?.value || 'hybrid';
             next.entity_kind = form.elements.entity_kind?.value || 'device';

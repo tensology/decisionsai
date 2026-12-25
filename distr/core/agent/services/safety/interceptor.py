@@ -521,7 +521,7 @@ def check_and_confirm_code_execution(
         else:
             # No inter-process communication - try to show dialog directly
             try:
-                from PyQt6.QtWidgets import QApplication
+                from PySide6.QtWidgets import QApplication
                 if QApplication.instance():
                     confirmed = show_rename_preview(rename_operations, title=f"Rename {len(rename_operations)} File(s)")
                     plan = {
@@ -581,8 +581,8 @@ def check_and_confirm_code_execution(
         
         # Show confirmation dialog with generic plan
         try:
-            from PyQt6.QtWidgets import QApplication
-            from PyQt6.QtCore import QCoreApplication
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtCore import QCoreApplication
             
             app_instance = QCoreApplication.instance()
             qapp_instance = None
@@ -686,8 +686,8 @@ def check_and_confirm_code_execution(
     
     # Show confirmation dialog
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QCoreApplication
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QCoreApplication
         
         app_instance = QCoreApplication.instance()
         qapp_instance = None
@@ -912,8 +912,8 @@ def check_and_confirm_direct_file_operation(
     })
     
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QCoreApplication, QThread
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QCoreApplication, QThread
         import threading
         
         # Try to get QApplication instance - may be in different thread
@@ -1008,7 +1008,7 @@ def check_and_confirm_direct_file_operation(
         else:
             # Not in main thread - use QTimer to schedule in main thread
             logger.debug(f"[GUARDRAIL] Not in main thread - scheduling dialog in main thread using QTimer")
-            from PyQt6.QtCore import QTimer
+            from PySide6.QtCore import QTimer
             timer = QTimer()
             timer.setSingleShot(True)
             timer.timeout.connect(show_dialog_in_main_thread)

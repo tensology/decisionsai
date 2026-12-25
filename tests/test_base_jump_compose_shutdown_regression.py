@@ -34,7 +34,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
 import pytest
-from PyQt6 import QtWidgets
+from PySide6 import QtWidgets
 
 from distr.core.agent.services.live.target_resolver import AXElement, rank_ax_elements
 from distr.core.agent.services.s2s.desktop import LiveSocketMetricsTracker, run_live_desktop

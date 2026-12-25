@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "media-pack",
+  "name": "Media & Cutroom Pack",
+  "version": "1.0.0",
+  "publisher": "decisionsai",
+  "tier": "media",
+  "description": "Storyboarding and audio loudness checks for Cutroom video production.",
+  "license": "MIT",
+  "skills": [
+    "media-audio-loudness-check",
+    "media-cutroom-storyboard"
+  ],
+  "evals": [
+    "evals/media-audio-loudness-check.json",
+    "evals/media-cutroom-storyboard.json"
+  ],
+  "policies": [],
+  "signed_at": "2026-12-25T11:48:56Z",
+  "pack_hash": "d88cf2ee4b44b462eccabf3f370069f6f6d2714aaef5950bfd908630ba2aaab9",
+  "signature_scheme": "ed25519",
+  "signing_key_fingerprint": "ba71f08d34285737",
+  "signature": "+rxH1yj9cGOfJeJnmBn4cS9E95AiRkWWDD5yHaCbkna36MHWiAXhZ7dczmB4bjkcTcbUxd7omJJNP05K9ovZCg=="
+}

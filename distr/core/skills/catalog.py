@@ -94,6 +94,29 @@ def skills_registry_path() -> Path:
     return _REGISTRY_FILE
 
 
+def _ecc_proficiency() -> dict[str, dict[str, Any]]:
+    path = _SKILLS_DIR / "ecc_proficiency.json"
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    entries = payload.get("skills") if isinstance(payload, dict) and isinstance(payload.get("skills"), list) else []
+    return {str(e.get("id")): e for e in entries if isinstance(e, dict) and e.get("id")}
+
+
+def _default_tier(skill_id: Any) -> str:
+    sid = str(skill_id or "").strip().lower()
+    if sid.startswith(("persona-", "gws-persona")):
+        return "persona"
+    if sid.startswith("recipe-"):
+        return "recipe"
+    if sid.startswith("gws-workflow"):
+        return "workflow"
+    return "atomic"
+
+
 def _canonical_id(value: str) -> str:
     text = re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower())
     return text.strip("-")
@@ -192,6 +215,10 @@ def _unregistered_local_rows(existing_ids: set[str]) -> list[dict[str, Any]]:
                 "source": "local",
                 "editable": True,
                 "tags": ["local"],
+                "category": "general",
+                "tier": _default_tier(skill_dir.name),
+                "publisher": "decisionsai",
+                "source_path": f"skills/{skill_dir.name}/SKILL.md",
             }
         )
         existing_ids.add(key)
@@ -241,6 +268,10 @@ def _external_capability_rows(existing_ids: set[str]) -> list[dict[str, Any]]:
                 "description": _body_excerpt(skill_file),
                 "path": str(skill_dir),
                 "source": "external",
+                "category": "capabilities",
+                "tier": _default_tier(skill_id),
+                "publisher": "external",
+                "source_path": str(skill_file),
                 "editable": False,
                 "tags": ["external", "capabilities"],
             }
@@ -277,6 +308,12 @@ def _vendor_registry_rows(scan: Any, existing_ids: set[str], metadata: dict[str,
                 "description": description,
                 "path": _relative_path(entry.path),
                 "source": "ecc_vendor",
+                "category": "ecc",
+                "tier": _default_tier(entry.canonical_id),
+                "proficiency": _ecc_proficiency().get(entry.canonical_id, {}).get("proficiency", "untested"),
+                "publisher": "ecc",
+                "source_path": _relative_path(entry.path / "SKILL.md"),
+                "hash": entry.content_hash,
                 "vendor": _vendor_payload(entry, metadata),
                 "provenance": {
                     "repo": str(metadata.get("source") or "https://github.com/affaan-m/ecc"),
@@ -354,6 +391,10 @@ def _community_pack_rows(existing_ids: set[str]) -> list[dict[str, Any]]:
                 "description": description or _body_excerpt(skill_file),
                 "path": _relative_path(skill_dir),
                 "source": "community_vendor",
+                "category": "community",
+                "tier": _default_tier(skill_id),
+                "publisher": "community",
+                "source_path": _relative_path(skill_file),
                 "editable": False,
                 "tags": ["community", "skills-pack"],
                 "conflict_policy": "local_preferred",
@@ -507,6 +548,8 @@ def orchestrator_skill_catalog(*, limit: int = 80, source: str | None = None) ->
     elif limit and rows:
         ecc_rows = [r for r in rows if str(r.get("source") or "").lower() in _VENDOR_SOURCES]
         native_rows = [r for r in rows if str(r.get("source") or "").lower() not in _VENDOR_SOURCES]
+        # Native DecisionsAI skills lead the compact catalog; imported reference skills fill the rest.
+        native_rows.sort(key=lambda r: 0 if str(r.get("source") or "").lower() == "local" else 1)
         if ecc_rows and native_rows:
             preferred_ecc = {
                 "react-patterns": 0,

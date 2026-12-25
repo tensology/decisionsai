@@ -15,12 +15,12 @@ from functools import partial
 from urllib.parse import quote
 
 # Qt Imports
-from PyQt6.QtCore import QObject, pyqtSignal, QTimer, QUrl
+from PySide6.QtCore import QObject, Signal, QTimer, QUrl
 
 try:
-    from PyQt6.QtWebSockets import QWebSocket
+    from PySide6.QtWebSockets import QWebSocket
 except ImportError:
-    from PyQt6.QtWebSockets import QWebSocket
+    from PySide6.QtWebSockets import QWebSocket
 
 import requests
 
@@ -200,28 +200,28 @@ class TelegramWebSocketManager(
     """
 
     # Signals
-    message_received = pyqtSignal(
+    message_received = Signal(
         dict
     )  # Emitted when a message (including voice) is received
-    connection_status_changed = pyqtSignal(
+    connection_status_changed = Signal(
         bool, str
     )  # Emitted when connection status changes (connected/disconnected, status_text)
 
     # Remote Control Signals
-    _send_ws_text_signal = pyqtSignal(
+    _send_ws_text_signal = Signal(
         str
     )  # Thread-safe signal to send text message via WebSocket
-    _send_ws_binary_signal = pyqtSignal(
+    _send_ws_binary_signal = Signal(
         bytes
     )  # Thread-safe signal to send binary data via WebSocket
-    remote_control_command_received = pyqtSignal(
+    remote_control_command_received = Signal(
         dict
     )  # Emitted when a remote control command is received
     _request_screen_update_signal = (
-        pyqtSignal()
+        Signal()
     )  # Signal to request screen info update on main thread
-    _ws_token_ready_signal = pyqtSignal(int, object)
-    _group_links_ready = pyqtSignal(object, object)
+    _ws_token_ready_signal = Signal(int, object)
+    _group_links_ready = Signal(object, object)
 
     def __init__(self, server_url: str = "wss://decisions.tensology.com/ws/telegram"):
         super().__init__()
@@ -249,7 +249,7 @@ class TelegramWebSocketManager(
         # On some macOS setups, PAC/proxy resolution causes intermittent
         # HostNotFound/Can't assign requested address errors for long-lived WS.
         try:
-            from PyQt6.QtNetwork import QNetworkProxy, QNetworkProxyFactory
+            from PySide6.QtNetwork import QNetworkProxy, QNetworkProxyFactory
 
             use_system_proxy = str(os.environ.get("TELEGRAM_USE_SYSTEM_PROXY", "")).strip().lower() in ("1", "true", "yes", "on")
             if not use_system_proxy:
@@ -1688,14 +1688,14 @@ class TelegramWebSocketManager(
 
     def _send_binary_from_signal(self, data: bytes):
         """Slot to send binary data from the signal (runs on main thread)."""
-        from PyQt6.QtCore import QByteArray
+        from PySide6.QtCore import QByteArray
         if self.socket and self.is_connected():
             self.socket.sendBinaryMessage(QByteArray(data))
 
     def _send_websocket_binary(self, data: bytes):
         """Send raw binary data via WebSocket (thread-safe)."""
         import threading
-        from PyQt6.QtCore import QByteArray
+        from PySide6.QtCore import QByteArray
         if self.socket and self.is_connected():
             if threading.current_thread() is threading.main_thread():
                 self.socket.sendBinaryMessage(QByteArray(data))

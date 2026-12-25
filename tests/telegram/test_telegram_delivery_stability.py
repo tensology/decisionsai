@@ -1360,7 +1360,7 @@ def test_batch_original_text_is_durable_before_conversational_handoff(monkeypatc
 
 
 def _qt_telegram_messages():
-    from PyQt6.QtCore import QCoreApplication, QObject
+    from PySide6.QtCore import QCoreApplication, QObject
 
     class QtMessages(DummyTelegramMessages, QObject):
         def __init__(self):
@@ -1370,7 +1370,7 @@ def _qt_telegram_messages():
     # GUI-capable (offscreen) so the process-wide app still supports later QPixmap tests.
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtGui import QGuiApplication
+    from PySide6.QtGui import QGuiApplication
     app = QCoreApplication.instance() or QGuiApplication([])
     manager = QtMessages()
     manager.telegram_user_id = 12345

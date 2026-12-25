@@ -712,7 +712,7 @@ def consume_step_replan(
     new_route = dict(previous)
     reason = "Cleared deferred replan marker after confirming the current allocation."
 
-    free_local = {"free", "local", "ornith", "ollama", "local_model", "free_model"}
+    free_local = {"free", "local", "qwen4", "ollama", "local_model", "free_model"}
     _thread_route = _dict(run_data.get("thread_route"))
     if _thread_route.get("backend") and preference not in {"codex", "cursor", "claude_code"}:
         # fix2: free/local replans never displace an inherited thread route.
@@ -732,7 +732,7 @@ def consume_step_replan(
                 _free_eligible_model(
                     settings,
                     complexity=complexity,
-                    prefer_local=preference in {"local", "ornith", "ollama", "local_model"},
+                    prefer_local=preference in {"local", "qwen4", "ollama", "local_model"},
                 )
             )
             if resolved.get("provider") and not resolved.get("model_provider"):

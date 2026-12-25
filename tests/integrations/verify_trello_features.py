@@ -1,7 +1,7 @@
 import sys
 import os
 from sqlalchemy import inspection
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 
 # Add project root to path
 _project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))

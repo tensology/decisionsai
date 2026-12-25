@@ -10,9 +10,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-# PyQt6 is not available in the test environment.
-# Build a minimal mock that replicates pyqtSignal descriptor behaviour:
-# - At class level, pyqtSignal() returns a descriptor placeholder.
+# PySide6 is not available in the test environment.
+# Build a minimal mock that replicates Signal descriptor behaviour:
+# - At class level, Signal() returns a descriptor placeholder.
 # - On instances, attribute access returns a "bound signal" object with
 #   .connect() and .emit() methods.
 # We only need enough fidelity to prove __getattr__ forwarding works.
@@ -21,7 +21,7 @@ _mock_qt = MagicMock()
 
 
 class _FakeSignal:
-    """Minimal pyqtSignal stand-in that produces unique bound signals per name."""
+    """Minimal Signal stand-in that produces unique bound signals per name."""
 
     def __init__(self, *args, **kwargs):
         self._args = args
@@ -41,10 +41,10 @@ class _FakeSignal:
 
 
 _mock_qt.QtCore.QObject = object
-_mock_qt.QtCore.pyqtSignal = _FakeSignal
+_mock_qt.QtCore.Signal = _FakeSignal
 
-sys.modules.setdefault("PyQt6", _mock_qt)
-sys.modules.setdefault("PyQt6.QtCore", _mock_qt.QtCore)
+sys.modules.setdefault("PySide6", _mock_qt)
+sys.modules.setdefault("PySide6.QtCore", _mock_qt.QtCore)
 
 # Now import the real module — it will pick up our fakes.
 from distr.core.signals import SignalManager
@@ -96,7 +96,7 @@ class TestSignalForwarding:
             warnings.simplefilter("ignore", DeprecationWarning)
             old_signal = getattr(sm, old_name)
         new_signal = getattr(sm, new_name)
-        # Real PyQt6: compare underlying `.signal`. Headless tests use MagicMock
+        # Real PySide6: compare underlying `.signal`. Headless tests use MagicMock
         # bound signals without `.signal`; aliases still forward to the same object.
         if hasattr(old_signal, "signal") and hasattr(new_signal, "signal"):
             assert old_signal.signal == new_signal.signal
@@ -125,7 +125,7 @@ class TestSignalForwarding:
 class TestConnectAndEmitThroughAlias:
     """connect() and emit() called on the alias affect the new signal.
 
-    With real PyQt6 bound signals we cannot use MagicMock.assert_called_with
+    With real PySide6 bound signals we cannot use MagicMock.assert_called_with
     on .connect/.emit (they are C++ builtins). Instead we verify behaviour:
     connecting a handler via the alias means emitting on the *new* signal
     invokes that handler, and vice-versa.

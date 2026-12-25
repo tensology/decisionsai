@@ -101,7 +101,7 @@ def inspect_document(
     max_depth: int = DEFAULT_MAX_DEPTH,
     max_nodes: int = DEFAULT_MAX_NODES,
     timeout: float = 120.0,
-    require_reference: bool = True,
+    require_reference: bool = False,
 ) -> dict:
     """Return a structured, read-only inspection of one OpenPencil document."""
     status = require_pin(require_reference=require_reference)

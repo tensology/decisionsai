@@ -9,8 +9,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QTimer
-from PyQt6 import QtWidgets
+from PySide6.QtCore import QTimer
+from PySide6 import QtWidgets
 
 from distr.core.signals import signal_manager
 from distr.core.runtime_lifecycle import append_runtime_event
@@ -852,7 +852,7 @@ class EventsTelegramMixin:
         file_already_sent = (screenshot_path_from_event and os.path.exists(screenshot_path_from_event))
         if not file_already_sent:
             try:
-                from PyQt6.QtWidgets import QApplication
+                from PySide6.QtWidgets import QApplication
                 app = QApplication.instance()
                 if app and hasattr(app, 'agent_session') and app.agent_session:
                     if hasattr(app.agent_session, 'llm_service') and app.agent_session.llm_service:
@@ -869,7 +869,7 @@ class EventsTelegramMixin:
         thread_file_sent = hasattr(threading.current_thread(), 'telegram_file_sent') and threading.current_thread().telegram_file_sent
         tts_file_sent = False
         try:
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
             app = QApplication.instance()
             if app and hasattr(app, 'agent_session') and app.agent_session:
                 if hasattr(app.agent_session, 'llm_service') and app.agent_session.llm_service:

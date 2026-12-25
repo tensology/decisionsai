@@ -105,9 +105,9 @@ def _diagnose(root: Path):
 
 def schedule_packaged_support(app):
     """Run network probes off the Qt thread, retain non-modal notices on app."""
-    from PyQt6.QtCore import QTimer, QUrl
-    from PyQt6.QtGui import QDesktopServices
-    from PyQt6.QtWidgets import QMessageBox
+    from PySide6.QtCore import QTimer, QUrl
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QMessageBox
     from distr.core.packaged_stt import install_speech_menu
     install_speech_menu(app)
     results = queue.Queue()

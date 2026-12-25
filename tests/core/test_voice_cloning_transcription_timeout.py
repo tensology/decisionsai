@@ -21,8 +21,8 @@ def test_loaded_agent_stt_wait_is_short_by_default(monkeypatch, tmp_path):
     class _App:
         agent_command_queue = _QueueNoResult()
 
-    qt_mod = types.ModuleType("PyQt6")
-    widgets_mod = types.ModuleType("PyQt6.QtWidgets")
+    qt_mod = types.ModuleType("PySide6")
+    widgets_mod = types.ModuleType("PySide6.QtWidgets")
 
     class _QApplication:
         @staticmethod
@@ -30,8 +30,8 @@ def test_loaded_agent_stt_wait_is_short_by_default(monkeypatch, tmp_path):
             return _App()
 
     widgets_mod.QApplication = _QApplication
-    monkeypatch.setitem(sys.modules, "PyQt6", qt_mod)
-    monkeypatch.setitem(sys.modules, "PyQt6.QtWidgets", widgets_mod)
+    monkeypatch.setitem(sys.modules, "PySide6", qt_mod)
+    monkeypatch.setitem(sys.modules, "PySide6.QtWidgets", widgets_mod)
     monkeypatch.setattr(threading, "Event", _NoResultEvent)
 
     audio_path = tmp_path / "voice.ogg"

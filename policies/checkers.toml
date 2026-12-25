@@ -1,0 +1,20 @@
+# In-process safety checkers composed with rule matching.
+# A matching checker escalates the rule decision (deny beats ask_user).
+
+[[safety_checker]]
+name = "secret_leak"
+toolName = "*"
+priority = 100
+decision = "deny"
+
+[[safety_checker]]
+name = "destructive_api"
+toolName = "*"
+priority = 90
+decision = "deny"
+
+[[safety_checker]]
+name = "network_egress"
+toolName = "*"
+priority = 80
+decision = "ask_user"

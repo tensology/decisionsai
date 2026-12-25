@@ -11,7 +11,7 @@ import time
 # Add parent directory to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..'))
 
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 from distr.gui.action import ActionWindow
 from distr.core.db import get_session, Action
 from distr.core.action_player import ActionPlayer

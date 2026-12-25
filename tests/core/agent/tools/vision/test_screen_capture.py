@@ -53,12 +53,12 @@ def test_qt_all_screens_does_not_recapture_primary(monkeypatch, tmp_path):
         commands.append(command)
         return SimpleNamespace(returncode=0, stdout="Resolution:", stderr="")
 
-    qt_widgets = types.ModuleType("PyQt6.QtWidgets")
+    qt_widgets = types.ModuleType("PySide6.QtWidgets")
     qt_widgets.QApplication = FakeApplication
-    qt_gui = types.ModuleType("PyQt6.QtGui")
+    qt_gui = types.ModuleType("PySide6.QtGui")
     qt_gui.QScreen = FakeQScreen
-    monkeypatch.setitem(sys.modules, "PyQt6.QtWidgets", qt_widgets)
-    monkeypatch.setitem(sys.modules, "PyQt6.QtGui", qt_gui)
+    monkeypatch.setitem(sys.modules, "PySide6.QtWidgets", qt_widgets)
+    monkeypatch.setitem(sys.modules, "PySide6.QtGui", qt_gui)
     monkeypatch.setattr(screen_capture.platform, "system", lambda: "Darwin")
     monkeypatch.setattr("subprocess.run", run)
 

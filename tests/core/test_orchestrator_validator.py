@@ -63,7 +63,7 @@ def test_planned_independent_validators_run_in_parallel_and_require_consensus(
     ]
     step = MagicMock(id=9, validation_type="rule_based", validation_prompt="Evidence is required")
     routes = [
-        {"backend": "pi", "model_provider": "ollama", "model": "ornith:35b"},
+        {"backend": "pi", "model_provider": "ollama", "model": "qwen4:35b"},
         {"backend": "pi", "model_provider": "openrouter", "model": "tencent/hy3-preview"},
     ]
 

@@ -12,10 +12,13 @@ Key Features:
 - Error handling and logging
 """
 
+import copy
 import logging
 import os
 import platform
 import re
+import threading
+import time
 from typing import Dict, Any
 
 # Import database utilities
@@ -46,6 +49,25 @@ DEFAULT_SETTINGS = {
     'notification_sound': 'bell',
     'incoming_proposal_sound_enabled': True,
     'incoming_proposals_auto_accept': False,
+    'whatsapp_intake_approval_enabled': True,
+    'workflow_routine_skip_checkpoints': True,
+    # Altitude-depth one-shot engine (Phases 1-7)
+    'work_contract_v2_enabled': True,
+    'turn_arbiter_enabled': True,
+    'work_readiness_gate_enabled': True,
+    # Trust Kernel: off | shadow | enforce. Env override: DECISIONS_TRUST_KERNEL.
+    'trust_kernel_mode': 'off',
+    'trust_verifier_enabled': True,
+    'trust_sandbox_backend': 'auto',
+    'outcome_routing_enabled': True,
+    'work_auto_repair_enabled': True,
+    'work_auto_repair_max_attempts': 2,
+    'trust_receipt_retention_days': 365,
+    'recon_scout_enabled': True,
+    'adversarial_review_enabled': True,
+    'speculative_candidates_enabled': False,
+    'speculative_candidate_count': 2,
+    'speculative_cost_cap_usd': 2.0,
     # Own projects only; Tensology/client proposals are never auto-accepted.
     'incoming_proposals_auto_accept_projects': ['Orbit', 'Storefront', 'Brightside', 'Northwind', 'MobileApp', 'FieldOps', 'BookingPortal', 'DecisionsAI'],
     'show_about': False,
@@ -110,6 +132,7 @@ DEFAULT_SETTINGS = {
     'kie_key': '',
     'dev_files_enabled': True,
     'dev_browser_enabled': False,
+    'dev_routine_auto_approve_projects': [],
     'dev_calendar_provider': 'auto',
     'icloud_apple_id': '',
     'icloud_app_password': '',
@@ -264,6 +287,54 @@ def _migrate_legacy_oracle_setting(settings: dict) -> dict:
     return settings
 
 
+_settings_wrapper_lock = threading.RLock()
+_settings_wrapper_cache: Dict[str, Any] | None = None
+_settings_wrapper_key: tuple | None = None
+_settings_wrapper_at: float = 0.0
+_settings_wrapper_hits: int = 0
+_settings_wrapper_loads: int = 0
+_settings_revision: int = 0
+
+
+def get_settings_revision() -> int:
+    with _settings_wrapper_lock:
+        return int(_settings_revision)
+
+
+def _settings_wrapper_cache_enabled() -> bool:
+    raw = os.environ.get("DECISIONS_SETTINGS_CACHE", "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+
+
+def _settings_wrapper_ttl() -> float:
+    try:
+        return max(0.0, float(os.environ.get("DECISIONS_SETTINGS_CACHE_TTL", "2.0")))
+    except ValueError:
+        return 2.0
+
+
+def invalidate_settings_wrapper_cache() -> None:
+    global _settings_wrapper_cache, _settings_wrapper_key, _settings_wrapper_at, _settings_revision
+    with _settings_wrapper_lock:
+        _settings_wrapper_cache = None
+        _settings_wrapper_key = None
+        _settings_wrapper_at = 0.0
+        _settings_revision += 1
+
+
+def get_settings_wrapper_cache_stats() -> Dict[str, int]:
+    with _settings_wrapper_lock:
+        return {
+            "hits": _settings_wrapper_hits,
+            "db_loads": _settings_wrapper_loads,
+            "total_calls": _settings_wrapper_hits + _settings_wrapper_loads,
+        }
+
+
 def load_settings_from_db() -> Dict[str, Any]:
     """
     Load settings from the database.
@@ -271,6 +342,24 @@ def load_settings_from_db() -> Dict[str, Any]:
     Returns:
         Dict[str, Any]: Loaded settings dictionary
     """
+    global _settings_wrapper_cache, _settings_wrapper_key, _settings_wrapper_at
+    global _settings_wrapper_hits, _settings_wrapper_loads, _settings_revision
+    if _settings_wrapper_cache_enabled():
+        key = (
+            os.environ.get("DECISIONS_DB_DIR", ""),
+            os.environ.get("HOME", ""),
+            os.environ.get("DECISIONSAI_SETTINGS_SECRET", ""),
+        )
+        ttl = _settings_wrapper_ttl()
+        now = time.monotonic()
+        with _settings_wrapper_lock:
+            if (
+                _settings_wrapper_cache is not None
+                and _settings_wrapper_key == key
+                and (now - _settings_wrapper_at) <= ttl
+            ):
+                _settings_wrapper_hits += 1
+                return copy.deepcopy(_settings_wrapper_cache)
     try:
         from distr.core.utils import load_settings_from_db as core_load_settings
         # Use the core utility to load settings
@@ -293,6 +382,17 @@ def load_settings_from_db() -> Dict[str, Any]:
         # Log EULA status for debugging
         if 'accepted_eula' in merged_settings:
             logging.debug(f"Loaded settings: accepted_eula={merged_settings.get('accepted_eula')}")
+        if _settings_wrapper_cache_enabled():
+            with _settings_wrapper_lock:
+                _settings_wrapper_loads += 1
+                _settings_wrapper_cache = copy.deepcopy(merged_settings)
+                _settings_wrapper_key = (
+                    os.environ.get("DECISIONS_DB_DIR", ""),
+                    os.environ.get("HOME", ""),
+                    os.environ.get("DECISIONSAI_SETTINGS_SECRET", ""),
+                )
+                _settings_wrapper_at = time.monotonic()
+                _settings_revision += 1
         return merged_settings
     except Exception as e:
         logging.error(f"Error loading settings from database: {str(e)}")
@@ -309,6 +409,7 @@ def save_settings_to_db(settings: Dict[str, Any]) -> None:
         from distr.core.utils import save_settings_to_db as core_save_settings
         # Use the core utility to save settings
         core_save_settings(settings)
+        invalidate_settings_wrapper_cache()
         logging.debug("Settings saved successfully to database")
     except Exception as e:
         logging.error(f"Error saving settings to database: {str(e)}")

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("PyQt6")
+pytest.importorskip("PySide6")
 
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from distr.gui.voice_wave import COLUMNS, VoiceWaveDisplay  # noqa: E402
 
@@ -212,8 +212,8 @@ def _isolated_player_signals(monkeypatch):
 
 
 def test_click_cycles_and_double_click_restores_rotation(app):
-    from PyQt6.QtCore import QPoint, Qt
-    from PyQt6.QtTest import QTest
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
 
     from distr.gui.voice_wave import ROTATION_KEY, STYLES
 
@@ -234,8 +234,8 @@ def test_click_cycles_and_double_click_restores_rotation(app):
 
 
 def test_double_click_blends_from_voice_note_without_a_single_click(app):
-    from PyQt6.QtCore import QPoint, Qt
-    from PyQt6.QtTest import QTest
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
 
     wave = VoiceWaveDisplay()
     wave.setFixedSize(300, 60)
@@ -270,8 +270,8 @@ def test_rotation_wraps_through_every_effect_and_restarts_after_stop(app):
 
 
 def test_stopping_cancels_an_unresolved_click(app):
-    from PyQt6.QtCore import QPoint, Qt
-    from PyQt6.QtTest import QTest
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
 
     wave = VoiceWaveDisplay()
     wave.setFixedSize(300, 60)

@@ -19,7 +19,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from PIL import Image
-from PyQt6 import QtWidgets
+from PySide6 import QtWidgets
 
 from distr.core.agent.services.live.diagnostic_log import (
     GOAL_EXTRACTION_TOKEN_CEILING,

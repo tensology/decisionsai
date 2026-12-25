@@ -24,7 +24,7 @@ class WorkerTimingPolicy:
 
 
 def model_parameter_billions(model: str) -> float | None:
-    """Extract a model-size hint such as ``35`` from ``ornith:35b``."""
+    """Extract a model-size hint such as ``35`` from ``qwen4:35b``."""
     matches = re.findall(r"(?<![a-z0-9])(\d+(?:\.\d+)?)\s*b(?:\b|$)", str(model or "").lower())
     if not matches:
         return None
@@ -134,7 +134,7 @@ def ollama_model_loaded(model: str, *, timeout_seconds: float = 0.6) -> bool | N
         if loaded == model_id:
             return True
         # A base-name match is safe only when one side omits a tag. Distinct
-        # sizes such as ornith:9b and ornith:35b are different resident models.
+        # sizes such as qwen4 and qwen4:35b are different resident models.
         if (not requested_has_tag or ":" not in loaded) and loaded.split(":", 1)[0] == requested_base:
             return True
     return False

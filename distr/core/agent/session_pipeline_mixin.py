@@ -404,18 +404,24 @@ class SessionPipelineMixin:
         if self.s2s_service is not None:
             self.s2s_service.set_audio_out(self.transport.output())
 
+        # Capture-aware gate between LLM and TTS: holds response frames while
+        # dictating/PTT and replays them after release; explicit Stop cancels.
+        try:
+            from .speech_gate_processor import TurnSpeechGateProcessor
+
+            self.speech_gate_processor = TurnSpeechGateProcessor(self)
+        except Exception as exc:
+            self.logger.warning("Speech gate processor unavailable: %s", exc)
+            self.speech_gate_processor = None
+
         # Create pipeline — S2S sits before STT so agent talk can skip the STT chain
         processors = [self.transport.input()]
         if self.s2s_service is not None:
             processors.append(self.s2s_service)
-        processors.extend(
-            [
-                self.stt_service,
-                self.llm_service,
-                self.tts_service,
-                self.transport.output(),
-            ]
-        )
+        processors.extend([self.stt_service, self.llm_service])
+        if self.speech_gate_processor is not None:
+            processors.append(self.speech_gate_processor)
+        processors.extend([self.tts_service, self.transport.output()])
         self.pipeline = Pipeline(processors)
         self.llm_service._audio_transport_output = self.transport.output()
         

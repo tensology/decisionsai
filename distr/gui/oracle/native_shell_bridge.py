@@ -1,7 +1,7 @@
 """Optional native Swift/AppKit + Metal 120 Hz Oracle shell bridge (Phase 5).
 
 Allows DecisionsAI to drive the lightweight native macOS Metal orb (`<100 ms` boot,
-`~15 MB` RAM) over a persistent Unix domain socket without requiring PyQt6 repaint timers.
+`~15 MB` RAM) over a persistent Unix domain socket without requiring PySide6 repaint timers.
 """
 
 from __future__ import annotations

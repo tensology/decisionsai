@@ -280,7 +280,7 @@ def _free_eligible_model(
         )
         # In Auto, a configured 9B conversational/coding default is a
         # preference, not a complexity-blind pin. High-complexity work must use
-        # the strongest eligible installed local model (for example Ornith
+        # the strongest eligible installed local model (for example Qwen 4
         # 35B) when the configured default is below the high tier. Manual mode
         # and the step dropdown remain the actual pinning mechanisms.
         configured_is_sufficient = (

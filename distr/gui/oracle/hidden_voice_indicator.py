@@ -7,7 +7,7 @@ import math
 import platform
 import time
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 
 def _macos_cursor_visible() -> bool:

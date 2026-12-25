@@ -1,0 +1,9 @@
+{
+  "skill_id": "alloydb-basics",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/alloydb-basics",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "658d3521d41897ac148d373e06785e72df27077faa32e5f46b866a1c62f8e5f5",
+  "localHash": "8f22414debd9e93be12b609742b651ff9db05ffa2da1ff0442095aeced021b41",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

@@ -780,6 +780,29 @@ class OrchestratorIntakeService:
                 WorkIntakeAction.ANSWER_DIRECTLY,
                 "Text explicitly disclaims a request; keep it conversational",
             )
+        try:
+            from distr.core.workflow.actionability import classify_actionability
+
+            gate = classify_actionability(
+                value,
+                surface=str(getattr(intake.source, "value", intake.source) or "intake"),
+                project_id=(intake.metadata or {}).get("project_id"),
+            )
+        except Exception:
+            gate = {}
+        if gate.get("kind") == "remark" and not _has_strong_work_signal(value):
+            return WorkIntakeDecision(
+                WorkIntakeAction.ANSWER_DIRECTLY,
+                "Acknowledgement or thanks; keep it conversational",
+            )
+        if gate.get("kind") == "status" and not (
+            _EXECUTE_RE.search(value) or _TICKET_RE.search(value)
+            or _UPDATE_RE.search(value) or _STEER_RE.search(value)
+        ):
+            return WorkIntakeDecision(
+                WorkIntakeAction.ANSWER_DIRECTLY,
+                "Status or progress question; keep it conversational",
+            )
         if (
             _NON_PROJECT_RE.search(value)
             and not _EXECUTE_RE.search(value)
@@ -874,6 +897,39 @@ class OrchestratorIntakeService:
                 WorkIntakeAction.ANSWER_DIRECTLY,
                 "Open-ended prose write-up request; keep it conversational",
             )
+        if gate.get("kind") == "work_candidate" and gate.get("needs_clarification") and not intake.attachments:
+            return WorkIntakeDecision(
+                WorkIntakeAction.ASK_MISSING_INFO,
+                "Vague work request; ask for a concrete outcome before creating work",
+                confidence=0.6,
+                response_text=str(gate.get("reply") or "What specifically should I change, and what result should I verify?"),
+            )
+        structured_plan = (
+            "\n" in value
+            and ("- [ ]" in value or "acceptance" in value.lower() or value.count("\n") >= 2)
+        )
+        if gate.get("kind") == "work_execute" and work_intent and not casual and structured_plan:
+            try:
+                from distr.core.workflow.readiness import evaluate_readiness, readiness_gate_enabled
+                from distr.core.workflow.work_item import compile_work_item
+
+                if readiness_gate_enabled():
+                    candidate_item = compile_work_item(
+                        goal=value,
+                        source=str(getattr(intake.source, "value", intake.source) or "intake"),
+                        project_id=(intake.metadata or {}).get("project_id"),
+                    )
+                    readiness = evaluate_readiness(candidate_item)
+                    if readiness.get("action") != "dispatch":
+                        return WorkIntakeDecision(
+                            WorkIntakeAction.ASK_MISSING_INFO,
+                            f"Readiness gate: {', '.join(readiness.get('missing') or ['clarification'])}",
+                            confidence=0.7,
+                            response_text=str(readiness.get("question") or "What specifically should I change, and what result should I verify?"),
+                            diagnostics={"readiness": readiness},
+                        )
+            except Exception:
+                pass
         if project_scope and work_intent and not casual:
             if _is_lightweight_project_change(value):
                 return WorkIntakeDecision(

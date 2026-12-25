@@ -1,0 +1,32 @@
+kind: tool
+name: decisions_status
+type: native
+group: core
+description: Decisions server status and connected vendor MCP servers.
+readOnly: true
+maxBytes: 2048
+params:
+  type: object
+  properties: {}
+---
+kind: tool
+name: decisions_list_mcp_servers
+type: native
+group: core
+description: List configured vendor MCP servers (no secrets).
+readOnly: true
+maxBytes: 4096
+params:
+  type: object
+  properties: {}
+---
+kind: group
+name: core
+title: Server status
+description: Server identity, version, and configured vendor MCP servers (never secrets).
+tools: [decisions_status, decisions_list_mcp_servers]
+contract: |
+  # core group
+  1. decisions_status reports the server name, version, relay flag and connected vendor servers.
+  2. decisions_list_mcp_servers lists configured vendor servers (name/enabled/transport/connected only).
+  3. This group never returns secrets, command lines, env vars or headers.

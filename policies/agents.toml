@@ -1,0 +1,8 @@
+# Subagent invocation policy (ported from gemini-cli agents.toml).
+
+[[rule]]
+name = "allow-invoke-agent"
+toolName = "invoke_agent"
+decision = "allow"
+priority = 50
+modes = ["default", "yolo", "autoEdit"]

@@ -21,7 +21,7 @@ _PROJECT_ROOT = str(Path(__file__).resolve().parents[3])
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ def _disable_splash_video_in_settings() -> bool:
 
 
 class StartupSplash(QtWidgets.QWidget):
-    finished = QtCore.pyqtSignal()
+    finished = QtCore.Signal()
 
     def __init__(self, message: str = "", video_path: str | None = None):
         super().__init__(
@@ -210,8 +210,8 @@ class StartupSplash(QtWidgets.QWidget):
             self._show_fallback("Starting Decisions…")
             return
         try:
-            from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
-            from PyQt6.QtMultimediaWidgets import QVideoWidget
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            from PySide6.QtMultimediaWidgets import QVideoWidget
 
             self._video = QVideoWidget(self._card)
             self._video.setFixedSize(_VIDEO_WIDTH, _VIDEO_HEIGHT)
@@ -285,7 +285,7 @@ class StartupSplash(QtWidgets.QWidget):
         self._apply_window_mask()
 
     def _on_status(self, status) -> None:
-        from PyQt6.QtMultimedia import QMediaPlayer
+        from PySide6.QtMultimedia import QMediaPlayer
 
         if status in (
             QMediaPlayer.MediaStatus.LoadedMedia,

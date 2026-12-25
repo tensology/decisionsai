@@ -1,7 +1,7 @@
 """
 agent_worker.py - Agent subprocess entry point.
 
-This module is intentionally kept free of PyQt6 GUI imports so that
+This module is intentionally kept free of PySide6 GUI imports so that
 multiprocessing spawn workers can import it without triggering Qt
 initialisation in a headless subprocess.
 """
@@ -85,7 +85,7 @@ def run_agent_session(settings, input_device=None, output_device=None,
         os._exit(0)
 
     # Create a QCoreApplication (no GUI) so Qt signals work in this process
-    from PyQt6.QtCore import QCoreApplication
+    from PySide6.QtCore import QCoreApplication
     if not QCoreApplication.instance():
         QCoreApplication(sys.argv)
 

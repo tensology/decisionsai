@@ -60,7 +60,7 @@ def _workflow(*, adaptive: bool | None = True, name: str = "Development"):
 def _fake_role_policy(route, *, step_role="execution", **_kwargs):
     workers = {
         "planning": ("codex", "auto"),
-        "implementation": ("pi", "ornith:35b"),
+        "implementation": ("pi", "qwen4:35b"),
         "review": ("pi", "tencent/hy3-preview"),
     }
     backend, model = workers.get(step_role, ("pi", "auto"))
@@ -78,7 +78,7 @@ def _fake_free_validators(_settings):
         {
             "backend": "pi",
             "model_provider": "ollama",
-            "model": "ornith:9b",
+            "model": "qwen4",
             "source": "coordination_independent_evaluator",
         },
         {
@@ -115,13 +115,13 @@ def test_coordination_plan_allocates_the_whole_workflow_without_mutating_it(monk
     assert plan["immutable_workflow"] is True
     assert plan["strategy"] == "adaptive_dual_review"
     assert plan["assignments"]["12"]["depends_on"] == [11]
-    assert plan["assignments"]["12"]["primary_route"]["model"] == "ornith:35b"
+    assert plan["assignments"]["12"]["primary_route"]["model"] == "qwen4:35b"
     assert len(plan["assignments"]["13"]["evaluation_routes"]) == 2
     assert [step.__dict__ for step in workflow.steps] == original
 
     step_routes, role_routes = coordination_plan_routes(plan)
     assert step_routes["11"]["backend"] == "codex"
-    assert role_routes["implementation"]["model"] == "ornith:35b"
+    assert role_routes["implementation"]["model"] == "qwen4:35b"
 
 
 def test_coordination_plan_preserves_explicit_scoped_step_routes():
@@ -252,7 +252,7 @@ def test_coordination_map_marks_current_step_and_shows_every_assignment(monkeypa
     assert "· 1. Plan the implementation" in rendered
     assert "→ 2. Implement the plan" in rendered
     assert "· 3. Independent review" in rendered
-    assert "ornith:35b" in rendered
+    assert "qwen4:35b" in rendered
 
 
 def test_visual_evidence_ticket_routes_review_to_configured_vision_model(monkeypatch):
@@ -291,9 +291,9 @@ def test_visual_evidence_ticket_routes_review_to_configured_vision_model(monkeyp
 def test_repeated_step_failure_records_evidence_without_switching_workers(pending_steering):
     plan = {
         "assignments": {
-            "11": {"status": "planned", "primary_route": {"backend": "pi", "model": "ornith:35b"}},
-            "12": {"status": "planned", "revision": 0, "primary_route": {"backend": "pi", "model": "ornith:35b"}},
-            "13": {"status": "planned", "revision": 0, "primary_route": {"backend": "pi", "model": "ornith:35b"}},
+            "11": {"status": "planned", "primary_route": {"backend": "pi", "model": "qwen4:35b"}},
+            "12": {"status": "planned", "revision": 0, "primary_route": {"backend": "pi", "model": "qwen4:35b"}},
+            "13": {"status": "planned", "revision": 0, "primary_route": {"backend": "pi", "model": "qwen4:35b"}},
         },
         "revisions": [],
     }
@@ -382,7 +382,7 @@ def test_actual_fallback_route_is_preserved_and_same_model_review_is_replanned(m
     planned_implementation = {
         "backend": "pi",
         "model_provider": "ollama",
-        "model": "ornith:35b",
+        "model": "qwen4:35b",
     }
     actual_implementation = {
         "backend": "pi",
@@ -410,7 +410,7 @@ def test_actual_fallback_route_is_preserved_and_same_model_review_is_replanned(m
                     {
                         "backend": "pi",
                         "model_provider": "ollama",
-                        "model": "ornith:9b",
+                        "model": "qwen4",
                     },
                     {
                         "backend": "kilocode",
@@ -439,7 +439,7 @@ def test_actual_fallback_route_is_preserved_and_same_model_review_is_replanned(m
     assert completed["executed_route"] == actual_implementation
     assert completed["primary_route"] == actual_implementation
     assert review["planned_route"]["model"] == "tencent/hy3-preview"
-    assert review["primary_route"]["model"] == "ornith:9b"
+    assert review["primary_route"]["model"] == "qwen4"
     assert review["primary_route"]["source"] == "coordination_actual_route_replan"
     assert review["independent_from_route"] == actual_implementation
     assert all(
@@ -451,9 +451,9 @@ def test_actual_fallback_route_is_preserved_and_same_model_review_is_replanned(m
 
     step_routes, role_routes = coordination_plan_routes(revised)
     assert step_routes["12"]["model"] == "tencent/hy3-preview"
-    assert step_routes["13"]["model"] == "ornith:9b"
+    assert step_routes["13"]["model"] == "qwen4"
     assert role_routes["implementation"]["model"] == "tencent/hy3-preview"
-    assert role_routes["review"]["model"] == "ornith:9b"
+    assert role_routes["review"]["model"] == "qwen4"
 
 
 def test_consume_step_replan_resolves_free_preference_and_clears_flag(monkeypatch):
@@ -461,7 +461,7 @@ def test_consume_step_replan_resolves_free_preference_and_clears_flag(monkeypatc
         return {
             "backend": "pi",
             "model_provider": "ollama" if prefer_local else "openrouter",
-            "model": "ornith:9b" if prefer_local else "deepseek/deepseek-r1:free",
+            "model": "qwen4" if prefer_local else "deepseek/deepseek-r1:free",
             "source": "workflow_policy_free_local" if prefer_local else "workflow_policy_free_eligible",
         }
 
@@ -487,7 +487,7 @@ def test_consume_step_replan_resolves_free_preference_and_clears_flag(monkeypatc
     assert revision is not None
     assert revision["type"] == "dispatch_replan"
     assert revised["assignments"]["12"]["needs_replan"] is False
-    assert revised["assignments"]["12"]["primary_route"]["model"] == "ornith:9b"
+    assert revised["assignments"]["12"]["primary_route"]["model"] == "qwen4"
     assert revised["assignments"]["12"]["primary_route"]["source"] == "coordination_replan_dispatch"
 
 

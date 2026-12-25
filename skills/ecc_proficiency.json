@@ -1,0 +1,216 @@
+{
+  "suite": "ecc_skill_audit",
+  "generated_at": "2026-12-24T19:31:18Z",
+  "date": "2026-12-24",
+  "selection_basis": "shared-root projections first, then ECC registry order",
+  "evaluated": 20,
+  "proficiency_counts": {
+    "verified": 20
+  },
+  "verified": [
+    "frontend-design-direction",
+    "accessibility",
+    "agent-architecture-audit",
+    "agent-eval",
+    "agent-harness-construction",
+    "agent-introspection-debugging",
+    "agent-payment-x402",
+    "agent-sort",
+    "agentic-engineering",
+    "agentic-os",
+    "ai-first-engineering",
+    "ai-regression-testing",
+    "android-clean-architecture",
+    "angular-developer",
+    "api-connector-builder",
+    "api-design",
+    "architecture-decision-records",
+    "article-writing",
+    "automation-audit-ops",
+    "autonomous-agent-harness"
+  ],
+  "redundant": [],
+  "skills": [
+    {
+      "id": "frontend-design-direction",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "accessibility",
+      "proficiency": "verified",
+      "fire_accuracy": 0.5,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "agent-architecture-audit",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "agent-eval",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "agent-harness-construction",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "agent-introspection-debugging",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "agent-payment-x402",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "agent-sort",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "agentic-engineering",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "agentic-os",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "ai-first-engineering",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "ai-regression-testing",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "android-clean-architecture",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "angular-developer",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "api-connector-builder",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "api-design",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "architecture-decision-records",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "article-writing",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "automation-audit-ops",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    },
+    {
+      "id": "autonomous-agent-harness",
+      "proficiency": "verified",
+      "fire_accuracy": 1.0,
+      "false_fire_rate": 0.0,
+      "positive_probes": 2,
+      "negative_probes": 10,
+      "conflict": false
+    }
+  ],
+  "dry_run": false
+}

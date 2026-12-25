@@ -1,0 +1,17 @@
+# Read-only mode: declared read-only tools run; mutating tools are denied.
+
+[[rule]]
+name = "read-only-tools-allowed"
+toolName = "*"
+decision = "allow"
+priority = 500
+modes = ["read-only"]
+readOnly = true
+
+[[rule]]
+name = "read-only-denies-mutations"
+toolName = "*"
+decision = "deny"
+priority = 400
+modes = ["read-only"]
+readOnly = false

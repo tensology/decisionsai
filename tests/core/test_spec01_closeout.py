@@ -398,7 +398,7 @@ def test_legacy_automation_is_queued_before_any_worker(monkeypatch, execution_st
     result = asyncio.run(registry.run_project_task(SimpleNamespace(id=9), "automated retry", ticket_id=tid))
     assert result.waits_for_human and not result.error
     assert result.evidence == {"status": "queued", "waiting_for": "owner_go", "ticket_id": tid,
-                               "message": f"Queued, waiting on Alex's go for ticket #{tid}."}
+                               "message": f"Queued, waiting on the owner's go for ticket #{tid}."}
     assert result.output == result.evidence["message"]
 
 
@@ -630,7 +630,7 @@ def test_ineligible_ticket_does_not_wait_for_or_record_approval(execution_store,
 
 
 def test_design_coverage_does_not_count_merged_duplicates(execution_store):
-    from distr.gui.web.routes.development.open_pencil import _board_tickets
+    from distr.gui.web.routes.development.planning_designs import _board_tickets
 
     session, tid = execution_store
     with session() as db:
@@ -709,7 +709,7 @@ def test_native_direct_boundary_rejects_missing_source(monkeypatch, execution_st
                           route=ModelRoute(), scope=TurnScope(chat_id=7, project_id=9, ticket_id=tid))
     result = asyncio.run(service.execute_turn(request))
     assert result.status == "queued" and result.waits_for_human and not result.error
-    assert result.output == f"Queued, waiting on Alex's go for ticket #{tid}."
+    assert result.output == f"Queued, waiting on the owner's go for ticket #{tid}."
 
 
 def test_native_timer_failure_releases_only_unused_dispatch_claim(monkeypatch, execution_store):
@@ -903,7 +903,7 @@ def test_legacy_queued_outcome_survives_cli_handoff_without_worker(monkeypatch, 
     assert result.status == "queued" and result.waits_for_human
     assert not result.success and not result.error
     assert result.evidence["status"] == "queued" and result.evidence["waiting_for"] == "owner_go"
-    assert result.output == f"Queued, waiting on Alex's go for ticket #{tid}."
+    assert result.output == f"Queued, waiting on the owner's go for ticket #{tid}."
 
 
 def test_ui_start_preserves_existing_original_request_and_turn(execution_store):

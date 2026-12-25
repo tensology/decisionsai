@@ -844,3 +844,64 @@ def delete_subagent(chat_id: int, subagent_id: str) -> list[dict[str, Any]]:
     _, subs = _mutate_subagents(int(chat_id), _remove)
     _publish_subagent_event(int(chat_id), "deleted", {"id": target_id})
     return subs
+
+
+def execute_chunk_worker(
+    chat_id: int,
+    *,
+    project_id: int | None = None,
+    instruction: str,
+    route: dict[str, Any],
+    working_dir: str,
+    read_only: bool = False,
+) -> dict[str, Any]:
+    """Run one WorkItem chunk in an isolated working directory using the real worker runtime."""
+    from distr.core.db import Chat, get_session
+    from distr.core.db.projects import Project
+    from distr.core.workflow.development_threads import development_board, development_thread_metadata
+
+    with get_session() as db:
+        chat = db.get(Chat, int(chat_id)) if chat_id else None
+        pid = project_id if project_id is not None else (chat.project_id if chat is not None else None)
+        project = db.get(Project, int(pid)) if pid else None
+        meta = development_thread_metadata(chat) if chat is not None else {}
+        board = (
+            development_board(db, ticket_id=meta.get("ticket_id"), board_key=meta.get("board_key"))
+            if chat is not None else None
+        )
+        board_id = int(board.id) if board is not None else None
+        project_folder = str(getattr(project, "folder_location", "") or "")
+        if project is not None:
+            db.expunge(project)
+    if project is None:
+        return {
+            "ok": False,
+            "summary": "Chunk execution requires a linked project.",
+            "output": "",
+            "error": "Chunk execution requires a linked project.",
+        }
+    active = _ActiveSubagent(
+        chat_id=int(chat_id),
+        subagent_id=f"chunk-{uuid.uuid4().hex[:8]}",
+        token=CancellationToken(),
+        steering=SteeringChannel(),
+        read_only=bool(read_only),
+        worktree_path=working_dir,
+        project_folder=project_folder,
+    )
+    try:
+        return _execute_real_subagent(
+            chat_id=int(chat_id),
+            project=project,
+            board_id=board_id,
+            subagent_id=active.subagent_id,
+            role="Chunk worker",
+            task=str(instruction or ""),
+            route=dict(route or {}),
+            read_only=bool(read_only),
+            working_dir=str(working_dir or project_folder),
+            depth=0,
+            active=active,
+        )
+    except Exception as exc:
+        return {"ok": False, "summary": str(exc)[:500], "output": "", "error": str(exc)[:1000]}

@@ -620,10 +620,24 @@ def persist_execution_feedback(row: ProjectExecutionSession, packet: dict[str, A
         pass
 
 
-def cancel_execution_session(session_id: int | None, *, reason: str = "Stopped by the user.") -> None:
+def cancel_execution_session(
+    session_id: int | None,
+    *,
+    reason: str = "Stopped by the user.",
+    confirmation_token: str | None = None,
+    confirmation_session: str | None = None,
+) -> None:
     """Close a direct execution session without recording a provider failure."""
     if not session_id:
         return
+    from distr.core.trust.mutations import enforce_or_legacy
+
+    enforce_or_legacy(
+        "board.cancel",
+        {"session_id": int(session_id), "reason": str(reason or "Stopped by the user.")},
+        confirmation_token,
+        session_id=confirmation_session,
+    )
     ensure_project_execution_tables()
     safe_reason = str(_redact_persisted_execution_value(reason or "Stopped by the user."))
     now = utc_now_naive()

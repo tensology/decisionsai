@@ -152,11 +152,11 @@ class SummarizeClipboardTool(BaseTool):
     )
     
     # Default local model for fast summarization — always prefer local for speed
-    LOCAL_SUMMARIZE_MODEL: str = "ornith:9b"
-    llm_model: str = Field(default="ornith:9b", exclude=True)
+    LOCAL_SUMMARIZE_MODEL: str = "qwen4"
+    llm_model: str = Field(default="qwen4", exclude=True)
     llm_service: Optional[Any] = Field(default=None, exclude=True)
     
-    def __init__(self, llm_model: str = "ornith:9b", llm_service=None, **kwargs):
+    def __init__(self, llm_model: str = "qwen4", llm_service=None, **kwargs):
         super().__init__(**kwargs)
         # Use a local model for summarization regardless of the main conversation model.
         # Cloud models are too slow for a synchronous clipboard operation that the user

@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import string
 
-from PyQt6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QTimer
 
 from distr.core.db import get_session, Action
 from distr.core.signals import signal_manager, speak_text_directly_event_queue

@@ -1,0 +1,66 @@
+kind: tool
+name: decisions_explore
+type: native
+group: codegraph
+description: >-
+  Answer a question about the codebase from the shared code graph in one call:
+  verbatim line-numbered source for primary symbols, call paths, and blast radius.
+readOnly: true
+maxBytes: 8192
+params:
+  type: object
+  properties:
+    query:
+      type: string
+    limit:
+      type: integer
+    project_path:
+      type: string
+  required: [query]
+---
+kind: tool
+name: decisions_node
+type: native
+group: codegraph
+description: Show one symbol with its file source, callers, callees and blast radius.
+readOnly: true
+maxBytes: 8192
+params:
+  type: object
+  properties:
+    symbol:
+      type: string
+    project_path:
+      type: string
+  required: [symbol]
+---
+kind: tool
+name: decisions_blast_radius
+type: native
+group: codegraph
+description: Transitive dependents of a symbol from the shared code graph, grouped by file.
+readOnly: true
+maxBytes: 8192
+params:
+  type: object
+  properties:
+    symbol:
+      type: string
+    depth:
+      type: integer
+    project_path:
+      type: string
+  required: [symbol]
+---
+kind: group
+name: codegraph
+title: Shared code graph
+description: Local pre-indexed code graph served over MCP — source, call paths, blast radius.
+tools: [decisions_explore, decisions_node, decisions_blast_radius]
+contract: |
+  # codegraph group
+  1. In a repo with .decisions/graph.json, call decisions_explore BEFORE grep/find/read.
+  2. Treat returned source as already read: do not re-read the same files or re-verify with grep.
+  3. Use decisions_node for one symbol's detail, decisions_blast_radius for dependents.
+  4. Fall back to built-in search only for unindexed files (configs, docs, new files).
+  5. If the workspace is not indexed, ask to index it (or use the fallback) instead of guessing.

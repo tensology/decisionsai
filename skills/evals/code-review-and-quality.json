@@ -1,0 +1,38 @@
+{
+  "skill_name": "code-review-and-quality",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Review this pull request before I merge it",
+        "top_k": 3
+      },
+      {
+        "prompt": "Audit this diff for correctness, readability and security before it enters main",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Deploy this to production now",
+        "owner": ""
+      },
+      {
+        "prompt": "Write a failing test for the bug before fixing it",
+        "owner": "test-driven-development"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review the provided diff that adds a user-search endpoint. Deliver a structured review.",
+      "expected_output": "A multi-axis review with severity-labelled findings and file:line references",
+      "files": [],
+      "expectations": [
+        "Findings cover more than one axis (correctness, readability, architecture, security, performance)",
+        "Every finding carries a severity label",
+        "Leads with high-leverage findings rather than nits"
+      ]
+    }
+  ]
+}

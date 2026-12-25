@@ -1,0 +1,9 @@
+{
+  "skill_id": "google-cloud-waf-performance-optimization",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/google-cloud-waf-performance-optimization",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "48b3612c87be8afda3356a0b033257a23c136064a88c1c0e97d658e48df903b0",
+  "localHash": "462e31ec5c84478ed91e2f4c7a4211278318ac49c93cf8b5c213b3a74563328d",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

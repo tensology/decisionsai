@@ -68,3 +68,101 @@ def check(planning, item_id, version, compare=None):
     return dict(previews=[_inspect(*pair) for pair in inputs],
                 limitation="Tracking covers a fraction of motion. Compare flagged frames visually. "
                            "Audio stream offset does not measure acting or sync to a reference.")
+
+
+def extract_qa_pins(planning_dir: Path, board_id: int, version: str) -> list[dict]:
+    """Run local $0 cadence + optical-flow seam check on a final render and return timeline ruler pins."""
+    import cv2
+    import numpy as np
+
+    pdir = Path(planning_dir)
+    vdir = pdir / "final-renders" / f"board-{int(board_id)}" / str(version)
+    final_mp4 = vdir / "final.mp4"
+    pins_path = vdir / "qa_pins.json"
+    if not final_mp4.is_file():
+        return []
+
+    pins: list[dict] = []
+    cap = cv2.VideoCapture(str(final_mp4))
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 24.0)
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        prev_gray = None
+        deltas: list[tuple[int, float]] = []
+        for idx in range(total):
+            ok, bgr = cap.read()
+            if not ok:
+                break
+            gray = cv2.cvtColor(cv2.resize(bgr, (160, 90)), cv2.COLOR_BGR2GRAY).astype(np.float32)
+            if prev_gray is not None:
+                diff = float(np.mean(np.abs(gray - prev_gray)) / 255.0)
+                deltas.append((idx, diff))
+            prev_gray = gray
+
+        if deltas:
+            vals = np.array([d for _, d in deltas], dtype=np.float32)
+            med = float(np.median(vals))
+            mad = float(np.median(np.abs(vals - med))) or 0.005
+            spike_thresh = max(0.18, med + 8.0 * mad)
+            last_pin_frame = -int(fps)
+            for idx, diff in deltas:
+                if diff >= spike_thresh and (idx - last_pin_frame) >= int(fps * 0.5):
+                    t = round(idx / fps, 3)
+                    pins.append({
+                        "id": f"qa-spike-{idx}",
+                        "frame": idx,
+                        "time_s": t,
+                        "severity": "error" if diff >= spike_thresh * 1.4 else "warn",
+                        "category": "seam_or_flash",
+                        "message": f"Abrupt frame delta ({diff:.3f}) at F{idx:03d} ({t:.2f}s)",
+                        "suggested_patch": [round(max(0.0, t - 0.75), 2), round(min(total / fps, t + 1.25), 2)],
+                    })
+                    last_pin_frame = idx
+    finally:
+        cap.release()
+
+    # Merge any existing Cinetic report.json findings if present
+    cinetic_report = vdir / "cinetic" / "report.json"
+    if cinetic_report.is_file():
+        try:
+            rep = json.loads(cinetic_report.read_text(encoding="utf-8"))
+            fps_r = float(rep.get("fps") or 24.0)
+            dur_r = float(rep.get("seconds") or 10.0)
+            insp = rep.get("inspect") or {}
+            for fidx in (insp.get("isolated_spikes") or [])[:8]:
+                t = round(int(fidx) / fps_r, 3)
+                pins.append({
+                    "id": f"cinetic-spike-{fidx}",
+                    "frame": int(fidx),
+                    "time_s": t,
+                    "severity": "warn",
+                    "category": "cinetic_spike",
+                    "message": f"Cinetic isolated spike at F{int(fidx):03d} ({t:.2f}s)",
+                    "suggested_patch": [round(max(0.0, t - 0.5), 2), round(min(dur_r, t + 1.5), 2)],
+                })
+            for run in (insp.get("possible_doubled_frames") or [])[:6]:
+                fidx = int(run[0] if isinstance(run, list) else run)
+                t = round(fidx / fps_r, 3)
+                pins.append({
+                    "id": f"cinetic-dup-{fidx}",
+                    "frame": fidx,
+                    "time_s": t,
+                    "severity": "warn",
+                    "category": "doubled_frame",
+                    "message": f"Possible doubled/frozen frame at F{fidx:03d} ({t:.2f}s)",
+                    "suggested_patch": [round(max(0.0, t - 0.5), 2), round(min(dur_r, t + 1.5), 2)],
+                })
+        except Exception:
+            pass
+
+    # Deduplicate by frame proximity
+    pins.sort(key=lambda p: (p["time_s"], 0 if p["severity"] == "error" else 1))
+    deduped: list[dict] = []
+    for pin in pins:
+        if deduped and abs(pin["time_s"] - deduped[-1]["time_s"]) < 0.25:
+            continue
+        deduped.append(pin)
+
+    pins_path.write_text(json.dumps(deduped, indent=2), encoding="utf-8")
+    return deduped
+

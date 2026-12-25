@@ -3,7 +3,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import threading
 import time
 import pytest
-from PyQt6 import QtCore, QtWidgets, QtTest
+from PySide6 import QtCore, QtWidgets, QtTest
 from distr.gui import development_hot_corner as panel_module
 from tests.gui.test_development_hot_corner import _app
 

@@ -158,6 +158,9 @@ def ensure_memory_scaffold(entity_type: str, entity_id: int | str) -> None:
     ledger.parent.mkdir(parents=True, exist_ok=True)
     if not ledger.exists():
         ledger.write_text("", encoding="utf-8")
+    from .state import ensure_state_file
+
+    ensure_state_file(entity_type, entity_id)
 
 
 def org_router_md(

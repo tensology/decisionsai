@@ -75,7 +75,7 @@ class TestBugConditionUnfixed:
         On UNFIXED code this raises ValueError: Unsupported TTS engine: mockprovider
 
         We inspect the source code of create_tts_service to verify the bug
-        condition without requiring PyQt6 and other heavy dependencies.
+        condition without requiring PySide6 and other heavy dependencies.
         """
         import importlib
         import ast

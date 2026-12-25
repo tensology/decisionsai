@@ -294,7 +294,7 @@ class RemoteControlCommandsMixin:
                         pending_queue[-1] if pending_queue else None
                     )
 
-                    from PyQt6.QtWidgets import QApplication
+                    from PySide6.QtWidgets import QApplication
 
                     app = QApplication.instance()
                     if not app or not hasattr(app, "agent_command_queue"):
@@ -1487,7 +1487,7 @@ class RemoteControlCommandsMixin:
                                         logger.warning("ffmpeg error: %s, using original", e)
 
                                 # Send to agent's STT via command queue
-                                from PyQt6.QtWidgets import QApplication
+                                from PySide6.QtWidgets import QApplication
                                 app = QApplication.instance()
                                 if not app or not hasattr(app, "agent_command_queue"):
                                     self._send_websocket_message({

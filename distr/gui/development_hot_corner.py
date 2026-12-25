@@ -12,7 +12,7 @@ from ctypes import c_void_p
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from distr.core.db import Chat, get_session
 from distr.core.db.kanban import KanbanBoard
@@ -488,9 +488,9 @@ class ThreadActivityWidget(QtWidgets.QWidget):
 
 
 class DevelopmentProjectTree(QtWidgets.QTreeWidget):
-    toggleRequested = QtCore.pyqtSignal(QtCore.QModelIndex)
-    threadOpenRequested = QtCore.pyqtSignal(QtCore.QModelIndex)
-    rowActivateRequested = QtCore.pyqtSignal(object, int)
+    toggleRequested = QtCore.Signal(QtCore.QModelIndex)
+    threadOpenRequested = QtCore.Signal(QtCore.QModelIndex)
+    rowActivateRequested = QtCore.Signal(object, int)
 
     def _project_at(self, event):
         item = self.itemAt(event.position().toPoint())

@@ -19,6 +19,8 @@
         askExternalComms: 'initiative_ask_external_comms',
         askFileChanges: 'initiative_ask_file_changes',
         askSensitive: 'initiative_ask_sensitive',
+        whatsappIntakeApproval: 'whatsapp_intake_approval_enabled',
+        routineSkipCheckpoints: 'workflow_routine_skip_checkpoints',
         triageTelegram: 'initiative_telegram_notify_suggestions',
         recommendations: 'initiative_recommendations',
         ownChannel: 'initiative_own_channel',
@@ -266,6 +268,8 @@
             setChecked(FIELDS.askExternalComms, data.initiative_ask_external_comms !== false);
             setChecked(FIELDS.askFileChanges, data.initiative_ask_file_changes !== false);
             setChecked(FIELDS.askSensitive, data.initiative_ask_sensitive !== false);
+            setChecked(FIELDS.whatsappIntakeApproval, data.whatsapp_intake_approval_enabled !== false);
+            setChecked(FIELDS.routineSkipCheckpoints, data.workflow_routine_skip_checkpoints !== false);
             setChecked(FIELDS.triageTelegram, !!data.initiative_telegram_notify_suggestions);
             setChecked(FIELDS.recommendations, !!data.initiative_recommendations);
             syncRecommendationsAvailability(normalizeLevel(data.initiative_level || 'operate'));
@@ -304,6 +308,8 @@
             initiative_ask_external_comms: !!(document.getElementById(FIELDS.askExternalComms) || {}).checked,
             initiative_ask_file_changes: document.getElementById(FIELDS.askFileChanges) ? !!document.getElementById(FIELDS.askFileChanges).checked : false,
             initiative_ask_sensitive: !!(document.getElementById(FIELDS.askSensitive) || {}).checked,
+            whatsapp_intake_approval_enabled: document.getElementById(FIELDS.whatsappIntakeApproval) ? !!document.getElementById(FIELDS.whatsappIntakeApproval).checked : true,
+            workflow_routine_skip_checkpoints: document.getElementById(FIELDS.routineSkipCheckpoints) ? !!document.getElementById(FIELDS.routineSkipCheckpoints).checked : true,
             initiative_telegram_notify_suggestions: !!(document.getElementById(FIELDS.triageTelegram) || {}).checked,
             initiative_recommendations: !!(document.getElementById(FIELDS.recommendations) || {}).checked,
             initiative_own_channel: getOwnChannel(),

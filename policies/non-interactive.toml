@@ -1,0 +1,28 @@
+# Non-interactive runs may never ask a question and wait: the ask_user tool is
+# denied outright, mutating tools are denied, only declared read-only tools run.
+# (The engine also converts any rule-level ask_user decision to deny when the
+# session is non-interactive, so nothing can hang on a prompt.)
+
+[[rule]]
+name = "non-interactive-forbids-ask-user-tool"
+toolName = "ask_user"
+decision = "deny"
+priority = 999
+interactive = false
+modes = ["non-interactive", "default", "write", "plan", "read-only"]
+
+[[rule]]
+name = "non-interactive-read-only-allowed"
+toolName = "*"
+decision = "allow"
+priority = 500
+interactive = false
+readOnly = true
+
+[[rule]]
+name = "non-interactive-mutations-denied"
+toolName = "*"
+decision = "deny"
+priority = 400
+interactive = false
+readOnly = false

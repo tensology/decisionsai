@@ -17,6 +17,23 @@ DecisionsAI is a free, open-source, local-first command center for your AI tools
 - Hold `Option + Command` on macOS to talk to DecisionsAI, or `Control + Command` to dictate into any app.
 - Link Telegram under **Settings -> Advanced**, then send `remote` to your bot for live mobile control.
 
+## [2.11.0] - 2026-12-25
+
+### New Feature
+- **Planning Page Quality Audit & Reference Capture**: Added a one-click **Audit Page** button in Planning preview that checks any generated or edited page against your `DESIGN.md` color tokens, accessibility rules (missing labels, alt text, skipped headings, landmarks, non-interactive click targets), and placeholder copy, returning a 0-100 score on the spot. Also added a one-call reference capture route that turns a URL or local HTML file into a checked `DESIGN.md` with CSS, Tailwind, and DTCG token exports.
+- **Cutroom Social Broadcast Export & Automated QA**: Added a one-click **Export Social (16:9 / 9:16 / 1:1)** button inside Cutroom's Final Render drawer. One master clip now exports YouTube/web (`16:9`), Reels/Shorts/TikTok (`9:16`), and LinkedIn/square (`1:1`) variants locally via FFmpeg with `-14 LUFS` loudness balancing, web-ready faststart, and automatic black-frame, codec, resolution, and audio checks.
+- **Local Code Graph & Faster Agent Context**: Built a local SQLite + FTS5 code graph that maps symbols, call paths, and blast radius across your workspace so coding agents find the right code in one call instead of burning turns grepping. Added sub-second single-file refresh after edits and structural lossless output compression that trims oversized test logs, diffs, and JSON payloads by 70-80% while keeping a handle to fetch the untouched original.
+- **Native Harness Panel, Trust Kernel & Proof-Carrying Closeout**: Added the built-in `/harness/` control panel inside the app with live scorecards, benchmark leaderboards, nightly ops status, shared experience library, and confirmation-gated actions. Layered in TOML policy tiers, single-use propose-and-confirm tokens for sensitive mutations, Keychain-backed Ed25519 pack signing, a ticket closeout gate that blocks unproven completion claims, and a desktop action guard that yields control immediately whenever you move the mouse or type and blocks unattended input into password managers.
+- **Self-Contained Design-File Inspection**: Bundled the pinned `.fig` and `.pen` design-file CLI directly inside the repository so fresh installs work out of the box with no external sibling folders required.
+
+### Changed
+- **Commercial-Friendly Desktop & Utility Dependencies**: Switched desktop UI bindings across 163 files from PyQt6 (GPL-3.0) to official PySide6 (Qt for Python, LGPL-3.0) with identical Qt 6 windowing and WebEngine behavior, dropped unused QScintilla, replaced GPL `fuzzywuzzy` and `python-Levenshtein` with MIT `rapidfuzz`, updated the About Credits tab, and added `THIRD_PARTY_LICENSES.md`.
+- **Unified Planning & Cutroom Naming**: Cleaned up user-facing routes, settings copy, and error messages so website and software design surfaces live cleanly under **Planning** and video production surfaces live cleanly under **Cutroom**, with no third-party vendor names leaking into the UI.
+- **Leaner Core Skills Catalog & Repo Hygiene**: Pruned 390 non-core cloud and mobile skills out of the core repository (shrinking `skills/` from 48 MB to 20 MB while keeping all evals and doctor checks clean), trimmed 46 MB of temporary evidence folders, removed 17 one-off evidence scripts, and kept pack signing keys outside the repository.
+
+### Fixed
+- **Fresh-Install & Test Isolation**: Fixed pack tests so they never write to the live macOS Keychain or overwrite published keys, updated stale ticket queue wording checks, and verified real end-to-end Code, Planning, and Cutroom pillars.
+
 ## [2.10.2] - 2026-12-24
 
 ### New Feature

@@ -20,7 +20,7 @@ _avatar_state_timer: Optional[threading.Timer] = None
 def _resolve_telegram_manager():
     """Return the connected Telegram relay manager when available."""
     try:
-        from PyQt6.QtCore import QCoreApplication
+        from PySide6.QtCore import QCoreApplication
     except Exception:
         return None
 

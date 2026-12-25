@@ -1,6 +1,6 @@
 """Agent-specific fixtures (retrieval, ``request_tool`` integration).
 
-Headless stubs live in ``tests/conftest.py`` (PyQt6, settings).
+Headless stubs live in ``tests/conftest.py`` (PySide6, settings).
 """
 
 from __future__ import annotations
@@ -9,15 +9,15 @@ import pytest
 
 
 def _require_fuzzy_library() -> None:
-    """``core_mixin`` uses thefuzz, else fuzzywuzzy (see project requirements)."""
-    for _name in ("thefuzz", "fuzzywuzzy"):
+    """``tool_wiring`` uses rapidfuzz (MIT), falling back to thefuzz/fuzzywuzzy."""
+    for _name in ("rapidfuzz", "thefuzz", "fuzzywuzzy"):
         try:
             __import__(_name)
             return
         except ImportError:
             continue
     pytest.skip(
-        "request_tool integration needs thefuzz or fuzzywuzzy (pip install -r requirements.txt)",
+        "request_tool integration needs rapidfuzz (pip install -r requirements.txt)",
     )
 
 

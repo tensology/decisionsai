@@ -39,8 +39,8 @@ for attr in ['MODEL_COMBO', 'CHAT_LIST', 'SEARCH_INPUT', 'MAIN_WINDOW',
 sys.modules['distr.gui.styles.chatwindowstyles'] = MagicMock()
 sys.modules['distr.gui.styles.chatwindowstyles'].ChatWindowStyles = mock_styles
 
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt, QTimer
 from distr.gui.oracle import OracleWindow
 from distr.gui.chat import ChatWindow
 

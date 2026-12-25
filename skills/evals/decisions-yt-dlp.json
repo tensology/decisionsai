@@ -1,0 +1,18 @@
+{
+  "skill_name": "decisions-yt-dlp",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Download a YouTube video transcript with yt-dlp",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Send an email with Gmail",
+        "owner": "gws-gmail-send"
+      }
+    ]
+  },
+  "evals": []
+}

@@ -12,12 +12,12 @@ logger = logging.getLogger(__name__)
 # Model tiers ordered by RAM requirement (ascending).
 # Each entry: (min_ram_gb, model_name, approx_vram_gb, label)
 # NOTE: min_ram_gb accounts for ~5 GB app overhead (PyQt, pipecat, whisper, torch).
-# Ornith 9B needs ~16 GB total RAM in practice (model ~6-10 GB resident + app).
+# Qwen 4 (35B-A3B, Q4_K_M) is a ~37 GB model: budget ~40 GB total RAM with the app.
 # No smaller local chat tier is bundled yet, so machines below the minimum still
 # fall back to it (see recommend_model) but with a logged warning.
-ORNITH_9B_MIN_RAM_GB = 16
+QWEN4_MIN_RAM_GB = 40
 OLLAMA_MODEL_TIERS = [
-    (ORNITH_9B_MIN_RAM_GB, "ornith:9b", 6, "local default"),
+    (QWEN4_MIN_RAM_GB, "qwen4", 35, "local default"),
 ]
 
 # Vision model tiers
@@ -27,7 +27,7 @@ OLLAMA_VISION_TIERS = [
 
 # Coding model tiers
 OLLAMA_CODING_TIERS = [
-    (ORNITH_9B_MIN_RAM_GB, "ornith:9b", 6, "local default"),
+    (QWEN4_MIN_RAM_GB, "qwen4", 35, "local default"),
 ]
 
 # Ollama keep_alive: -1 (stay loaded, today's behaviour) unless total RAM is below
@@ -103,7 +103,7 @@ def recommend_ollama_defaults(ram_gb: float = None) -> dict:
     """Return a dict of recommended Ollama models keyed by role.
 
     >>> recommend_ollama_defaults(16)
-    {'conversational': 'ornith:9b', 'coding': 'ornith:9b', 'vision': 'qwen3-vl:235b-cloud'}
+    {'conversational': 'qwen4', 'coding': 'qwen4', 'vision': 'qwen3-vl:235b-cloud'}
     """
     if ram_gb is None:
         ram_gb = get_total_ram_gb()

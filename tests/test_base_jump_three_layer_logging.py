@@ -25,7 +25,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from PIL import Image
-from PyQt6 import QtWidgets
+from PySide6 import QtWidgets
 
 from distr.core.agent.services.live.diagnostic_log import (
     BaseJumpRunRecorder,

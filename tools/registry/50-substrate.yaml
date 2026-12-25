@@ -1,0 +1,19 @@
+kind: tool
+name: decisions_policy_check
+type: native
+group: policy
+description: Evaluate the tiered tool policy for a tool call (allow / ask_user / deny + reasons).
+readOnly: true
+maxBytes: 4096
+params:
+  type: object
+  properties:
+    tool:
+      type: string
+    args:
+      type: object
+    mode:
+      type: string
+    interactive:
+      type: boolean
+  required: [tool]

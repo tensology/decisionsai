@@ -2,7 +2,7 @@ import { bindWorkflowStepNumbers, nextWorkflowLoopId, workflowLoopHtml, workflow
 import { shortModelName } from '../../../shared/model_variant.js?v=20261022-composer6';
 import { splitProposalSourceContext } from './source-context.js?v=20261110-readable1';
 import { splitClientDraft } from './client-draft.js?v=20261112-message-client';
-import { patchChildren } from '../../shell/dom-patch.js?v=20261222-wave1';
+import { patchChildren } from '../../shell/dom-patch.js?v=20261224-perf-r3';
 // Owns threads transcript rendering, interactions, and private view state.
 export function createThreadsTranscript({ context, actions, el, token }) {
     const activityDisclosureState = new Map();
@@ -650,7 +650,7 @@ export function createThreadsTranscript({ context, actions, el, token }) {
             const head = `<tr><th></th>${before ? '<th>Current</th>' : ''}<th>${after ? (before ? 'Proposed' : 'New') : 'After'}</th></tr>`;
             return `<table class="dev-approval-diff">${head}${rows}</table>`;
         }
-        const rest = Object.entries(d).filter(([k]) => !['provider', 'action'].includes(k));
+        const rest = Object.entries(d).filter(([k]) => !['provider', 'action'].includes(k) && !k.startsWith('_'));
         if (!rest.length) return '';
         return `<table class="dev-approval-diff">${rest.map(([k, v]) => `<tr><th>${actions.escapeHtml(k)}</th><td>${actions.escapeHtml(approvalValue(v))}</td></tr>`).join('')}</table>`;
     }

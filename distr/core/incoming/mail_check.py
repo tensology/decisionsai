@@ -1,4 +1,4 @@
-"""Check explicitly linked mail in Decisions AI using the original message IDs."""
+"""Check explicitly linked mail and local channel conversations for proposals."""
 from email.utils import parseaddr
 import logging
 import re
@@ -18,42 +18,71 @@ def mail_check_status():
 
 
 def start_mail_check():
-    from distr.core.initiative.attention import address_links
-
+    """Queue one local linked-proposal check (mail + WhatsApp/Telegram + authority sync)."""
     with _lock:
         if _status.get("source_state") in {"queued", "running"}:
             return dict(_status)
         links = mail_project_links()
-        from .project_links import project_links
-        discover = bool(address_links()) or any(row.get('source') == 'mail_sender' and row.get('projects') for row in project_links())
-        if not links and not discover:
-            return {}
         _status.update(source_state="queued", recalibration={"updated": 0})
-        threading.Thread(target=_run, args=(links, discover), name="incoming-linked-mail", daemon=True).start()
+        threading.Thread(target=_run, args=(links,), name="incoming-linked-check", daemon=True).start()
         return dict(_status)
 
 
-def _run(links, discover):
+def _run(links):
     from .events import publish_incoming_change
     from .proposals import invalidate_proposals_list_cache
 
     with _lock:
         _status["source_state"] = "running"
     updated, failed = 0, False
-    if discover:
-        try:
-            discovered, failed = _discover_linked_mail()
-            links = {**discovered, **links}
-        except Exception:
-            failed = True
-            logger.exception("Could not discover mail linked by sender")
+    settings = {}
+    try:
+        from distr.core.settings import load_settings_from_db
+
+        settings = load_settings_from_db() or {}
+    except Exception:
+        settings = {}
+
+    try:
+        discovered, discover_failed = _discover_linked_mail()
+        failed |= discover_failed
+        links = {**discovered, **links}
+    except Exception:
+        failed = True
+        logger.exception("Could not discover linked incoming conversations")
+
     try:
         if links:
-            updated, check_failed = check_linked_mail(links)
+            mail_updated, check_failed = check_linked_mail(links)
+            updated += mail_updated
             failed |= check_failed
     except Exception:
         failed = True
         logger.exception("Could not check linked incoming mail")
+
+    remote_rows = []
+    try:
+        from .proposal_sync import proposal_authority, fetch_remote_proposals
+
+        if proposal_authority(settings):
+            remote_rows = fetch_remote_proposals()
+    except Exception:
+        logger.debug("Could not read canonical proposals before local check", exc_info=True)
+
+    try:
+        updated += check_linked_local_proposals(settings, remote_rows=remote_rows)
+    except Exception:
+        failed = True
+        logger.exception("Could not check linked local channel conversations")
+
+    try:
+        sync_updated, sync_failed = sync_local_proposals_to_authority(settings, remote_rows=remote_rows)
+        updated += sync_updated
+        failed |= sync_failed
+    except Exception:
+        failed = True
+        logger.exception("Could not synchronize local proposals")
+
     invalidate_proposals_list_cache()
     with _lock:
         _status.update(source_state="failed" if failed else "complete", recalibration={"updated": updated})
@@ -61,27 +90,27 @@ def _run(links, discover):
 
 
 def _discover_linked_mail():
-    from distr.core.initiative.attention import address_project_ids
     from .service import list_development_incoming
-    from .project_links import project_links, _sender_projects
-    senders = _sender_projects(project_links())
 
-    incoming = list_development_incoming(limit=150)
+    incoming = list_development_incoming(limit=250)
     links = {}
-    # Inbox items arrive newest first. Use the newest matching inbound item as
-    # the anchor, then read the verified original from its provider.
+    # Inbox items arrive newest first. Use the newest inbound item anchor per
+    # linked conversation, including canonical server links from project_links.
     for item in incoming.get("items", []):
         source = item.get("source")
-        thread, message, project = (item.get(key) for key in ("source_thread_id", "source_message_id", "project_id"))
-        if source not in {"gmail", "mailshot"} or item.get("from_me") or not (thread and message and project):
+        thread, message = item.get("source_thread_id"), item.get("source_message_id")
+        if source not in {"gmail", "mailshot"} or item.get("from_me") or not (thread and message):
             continue
-        _, sender = parseaddr(str(item.get("sender") or ""))
-        if sender.lower() in senders:
-            targets = {row.get('decisions_project_id') for row in senders[sender.lower()]}
-        else:
-            targets, _ = address_project_ids(sender)
-        if targets == {project}:
-            links.setdefault((source, thread), (project, message))
+        project = item.get("project_id")
+        project_ids = item.get("project_ids")
+        if isinstance(project_ids, list):
+            unique = {int(value) for value in project_ids if type(value) is int or str(value).isdigit()}
+            if len(unique) != 1:
+                continue
+            project = next(iter(unique))
+        if not project:
+            continue
+        links.setdefault((source, thread), (int(project), str(message)))
     failed = any((incoming.get("channels", {}).get(source) or {}).get("error") for source in ("gmail", "mailshot"))
     return links, failed
 
@@ -163,3 +192,89 @@ def check_linked_mail(links):
             failed = True
             logger.warning("Could not check a linked %s conversation", source, exc_info=True)
     return updated, failed
+
+
+def _covered_message_ids(proposals_module, remote_rows):
+    covered = proposals_module._dismissed_message_coverage()
+    for row in remote_rows or []:
+        if not isinstance(row, dict):
+            continue
+        source = row.get("source")
+        thread = (row.get("source_conversation") or {}).get("thread_id")
+        if source and thread:
+            covered.setdefault(f"{source}:{thread}", set()).update(map(str, row.get("source_message_ids") or []))
+    return covered
+
+
+def check_linked_local_proposals(settings, *, remote_rows=None):
+    """Triage linked WhatsApp/Telegram conversations not already covered remotely."""
+    from .service import list_development_incoming
+    from . import proposals as inc
+
+    incoming = list_development_incoming(limit=250, network=False)
+    items = incoming.get("items") or []
+    covered = _covered_message_ids(inc, remote_rows)
+    fresh = []
+    for item in items:
+        source = str(item.get("source") or "").lower()
+        if source not in {"whatsapp", "telegram"}:
+            continue
+        if not item.get("project_ids") and not item.get("project_id"):
+            continue
+        source_thread = item.get("source_thread_id")
+        message_id = str(item.get("source_message_id") or "")
+        if source_thread and message_id in covered.get(f"{source}:{source_thread}", ()):  # pragma: no cover - defensive
+            continue
+        fresh.append(item)
+    if not fresh:
+        return 0
+    classified = inc._triage_conversations(fresh, settings, strict=False)
+    # A newly linked chat can contain months of history. Keep proposals anchored
+    # to the latest unhandled inbound window instead of backfilling stale work.
+    recent_inbound = {}
+    inbound_rows = sorted(
+        (item for item in fresh if not item.get("from_me") and item.get("direction") != "outbound"),
+        key=lambda row: str(row.get("created_at") or ""),
+        reverse=True,
+    )
+    for item in inbound_rows:
+        source = str(item.get("source") or "").lower()
+        thread = str(item.get("source_thread_id") or "")
+        key = (source, thread)
+        bucket = recent_inbound.setdefault(key, [])
+        message_id = str(item.get("source_message_id") or "")
+        if message_id and message_id not in bucket and len(bucket) < 3:
+            bucket.append(message_id)
+    recent_ids = {mid for bucket in recent_inbound.values() for mid in bucket}
+    if recent_ids:
+        classified = [
+            proposal for proposal in classified
+            if not proposal.get("message_ids") or set(map(str, proposal.get("message_ids") or [])) & recent_ids
+        ]
+    scoped = inc._scoped_proposals(inc.apply_project_corrections(classified))
+    inc._record_local_proposals(scoped)
+    return len(scoped)
+
+
+def sync_local_proposals_to_authority(settings, *, remote_rows=None):
+    """Upload saved local proposals to Tensology when it is the configured authority."""
+    from . import proposals as inc
+    from .proposal_sync import proposal_authority, reconcile
+
+    if not proposal_authority(settings):
+        return 0, False
+    saved = inc.apply_project_corrections(inc._saved_local_proposals())
+    if not saved:
+        return 0, False
+    remote = remote_rows
+    if remote is None:
+        from .proposal_sync import fetch_remote_proposals
+
+        remote = fetch_remote_proposals()
+    _, result = reconcile(saved, remote)
+    uploaded = int(result.get("uploaded") or 0) + int(result.get("updated") or 0)
+    failed = bool(result.get("error")) or any(
+        isinstance(row, dict) and row.get("reason", "").startswith("This proposal's project is not linked")
+        for row in result.get("conflicts") or []
+    )
+    return uploaded, failed

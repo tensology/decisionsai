@@ -11,7 +11,7 @@ import time
 from typing import Any, Optional
 import uuid
 
-from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from distr.core.human_engagement import (
     EngagementIntent,
@@ -392,6 +392,8 @@ class InitiativeActionMixin:
         ):
             try:
                 from distr.core.kanban.whatsapp_intake_approval import (
+                    execute_linked_intake,
+                    linked_intake_needs_approval,
                     notify_telegram_approval,
                     stage_linked_email_batch,
                     stage_linked_whatsapp_batch,
@@ -403,13 +405,20 @@ class InitiativeActionMixin:
                     else stage_linked_whatsapp_batch(payload)
                 )
                 if not pending.get("deduplicated"):
-                    notify_telegram_approval(pending)
-                    self._log_to_chat(
-                        action.telegram_message or action.description,
-                        settings,
-                    )
+                    if linked_intake_needs_approval(pending):
+                        notify_telegram_approval(pending)
+                        self._log_to_chat(
+                            action.telegram_message or action.description,
+                            settings,
+                        )
+                    else:
+                        # Linked project channels skip the pre-work card for routine
+                        # requests; money/security/destructive ones still ask.
+                        outcome = execute_linked_intake(pending)
+                        text = str((outcome or {}).get("text") or action.description)
+                        self._log_to_chat(text, settings)
             except Exception:
-                logger.exception("Linked WhatsApp batch approval could not be staged")
+                logger.exception("Linked inbound batch could not be handled")
             return
         msg = format_initiative_notice(
             description=action.description,

@@ -92,9 +92,9 @@ def test_normal_implementation_gets_adaptive_review_allocation(monkeypatch):
     def _fake_role_policy(route, *, step_role="execution", **_kwargs):
         workers = {
             "planning": ("codex", "auto", "openai"),
-            "implementation": ("pi", "ornith:35b", "ollama"),
+            "implementation": ("pi", "qwen4:35b", "ollama"),
             "review": ("pi", "tencent/hy3-preview", "openrouter"),
-            "reporting": ("pi", "ornith:9b", "ollama"),
+            "reporting": ("pi", "qwen4", "ollama"),
         }
         backend, model, provider = workers.get(step_role, ("pi", "auto", "ollama"))
         return {
@@ -114,7 +114,7 @@ def test_normal_implementation_gets_adaptive_review_allocation(monkeypatch):
         lambda _settings: [{
             "backend": "pi",
             "model_provider": "ollama",
-            "model": "ornith:9b",
+            "model": "qwen4",
             "source": "coordination_independent_evaluator",
         }],
     )

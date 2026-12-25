@@ -1,0 +1,22 @@
+{
+  "skill_name": "compliance-privacy-notice-audit",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Audit our privacy notice for consent retention and data-subject rights requirements",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Fix a CSS layout overflow bug",
+        "owner": ""
+      },
+      {
+        "prompt": "Summarize the quarterly sales pipeline",
+        "owner": ""
+      }
+    ]
+  },
+  "evals": []
+}

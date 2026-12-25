@@ -54,21 +54,21 @@ def test_minimal_recorder():
 
 
 def test_recorder_with_pyqt6():
-    """Test recorder with PyQt6 app running"""
+    """Test recorder with PySide6 app running"""
     print("\n" + "=" * 80)
     print("ACTION RECORDER WITH PYQT6 TEST")
     print("=" * 80)
     
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QTimer
         from distr.core.actions.recorder import ActionRecorder
         
         app = QApplication.instance()
         if not app:
             app = QApplication([])
         
-        print("\n1. PyQt6 app created")
+        print("\n1. PySide6 app created")
         
         recorder = None
         test_passed = [False]
@@ -139,11 +139,11 @@ if __name__ == '__main__':
     result1 = test_minimal_recorder()
     
     if result1:
-        print("\nMinimal test passed, testing with PyQt6...")
+        print("\nMinimal test passed, testing with PySide6...")
         result2 = test_recorder_with_pyqt6()
         sys.exit(0 if (result1 and result2) else 1)
     else:
-        print("\nMinimal test failed - skipping PyQt6 test")
+        print("\nMinimal test failed - skipping PySide6 test")
         sys.exit(1)
 
 

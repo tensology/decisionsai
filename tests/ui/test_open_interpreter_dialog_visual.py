@@ -23,8 +23,8 @@ def test_show_confirmation_dialog():
     print("=" * 70)
     
     # Create QApplication
-    from PyQt6.QtWidgets import QApplication
-    from PyQt6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QTimer
     
     app = QApplication.instance()
     if app is None:
@@ -109,8 +109,8 @@ def test_show_interpreter_log_dialog():
     print("VISUAL TEST: Interpreter Log Dialog")
     print("=" * 70)
     
-    from PyQt6.QtWidgets import QApplication
-    from PyQt6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QTimer
     
     app = QApplication.instance()
     if app is None:

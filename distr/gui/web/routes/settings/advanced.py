@@ -421,7 +421,7 @@ def register_routes(router, templates):
         import asyncio
         from distr.core.settings import load_settings_from_db as _load
         settings = _load()
-        model_name = settings.get('agent_model', 'ornith:9b') or 'ornith:9b'
+        model_name = settings.get('agent_model', 'qwen4') or 'qwen4'
         exclude_text = settings.get('excluded_files', '')
         exclude_extensions = None
         if exclude_text:
@@ -1269,7 +1269,7 @@ def register_routes(router, templates):
 
     def _ensure_desktop_relay_ws(app_user_id):
         try:
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
             app = QApplication.instance()
             mgr = getattr(app, "telegram_manager", None) if app else None
             if mgr and not mgr.is_connected():
@@ -1279,7 +1279,7 @@ def register_routes(router, templates):
 
     def _disconnect_desktop_relay_ws():
         try:
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
             app = QApplication.instance()
             mgr = getattr(app, "telegram_manager", None) if app else None
             if mgr and hasattr(mgr, "disconnect"):

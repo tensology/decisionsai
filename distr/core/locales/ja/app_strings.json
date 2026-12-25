@@ -2785,7 +2785,7 @@
   "Project update must be an object": "プロジェクト更新はオブジェクトである必要があります",
   "Project updated": "プロジェクトが更新されました",
   "Provide input, response or is_hidden": "入力、応答、または is_hidden を提供",
-  "Pull started for ornith:9b": "ornith:9b のプルが開始されました",
+  "Pull started for qwen4": "qwen4 のプルが開始されました",
   "Recording countdown started": "録音のカウントダウンが開始されました",
   "Recording stopped": "録音が停止されました",
   "Replayed Slack request": "Slack リクエストが再実行されました",

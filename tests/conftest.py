@@ -1,6 +1,6 @@
 """Root pytest hooks for the whole ``tests/`` tree.
 
-Headless CI often lacks PyQt6. Stub minimal Qt *before* ``distr.core.signals`` can
+Headless CI often lacks PySide6. Stub minimal Qt *before* ``distr.core.signals`` can
 import, and stub ``distr.core.settings`` before code paths that pull GUI deps.
 
 Cost: a few ``sys.modules`` assignments once per pytest process (negligible).
@@ -266,8 +266,8 @@ if "distr.core.settings" not in sys.modules:
 
 _QTCORE_IMPORT_NAMES = (
     "QObject",
-    "pyqtSignal",
-    "pyqtSlot",
+    "Signal",
+    "Slot",
     "QTimer",
     "QThread",
     "QUrl",
@@ -288,7 +288,7 @@ def _qtcore_complete(mod: object | None) -> bool:
 
 def _qtwebsockets_complete() -> bool:
     try:
-        import PyQt6.QtWebSockets as ws  # noqa: PLC0415
+        import PySide6.QtWebSockets as ws  # noqa: PLC0415
     except ImportError:
         return False
     return hasattr(ws, "QWebSocket")
@@ -296,7 +296,7 @@ def _qtwebsockets_complete() -> bool:
 
 def _install_pyqt6_stub() -> None:
     """Headless-friendly Qt: enough for ``TelegramWebSocketManager`` import chain."""
-    qtcore = types.ModuleType("PyQt6.QtCore")
+    qtcore = types.ModuleType("PySide6.QtCore")
     qtcore._decisions_stub = True
 
     class QObject:
@@ -325,10 +325,10 @@ def _install_pyqt6_stub() -> None:
                 if callable(cb):
                     cb(*args)
 
-    def pyqtSignal(*types):
+    def Signal(*types):
         return _StubSignal(*types)
 
-    def pyqtSlot(*types, **kwargs):
+    def Slot(*types, **kwargs):
         def wrap(fn):
             return fn
 
@@ -336,8 +336,8 @@ def _install_pyqt6_stub() -> None:
             return types[0]
         return wrap
 
-    def pyqtProperty(*args, **kwargs):  # noqa: N802  — Qt naming
-        """Minimal decorator so oracle/widgets using ``@pyqtProperty`` import under stubs."""
+    def Property(*args, **kwargs):  # noqa: N802  — Qt naming
+        """Minimal decorator so oracle/widgets using ``@Property`` import under stubs."""
 
         def deco(fn):
             return fn
@@ -551,9 +551,9 @@ def _install_pyqt6_stub() -> None:
         """Enough for isinstance checks; behaves like bytes."""
 
     qtcore.QObject = QObject
-    qtcore.pyqtSignal = pyqtSignal
-    qtcore.pyqtSlot = pyqtSlot
-    qtcore.pyqtProperty = pyqtProperty
+    qtcore.Signal = Signal
+    qtcore.Slot = Slot
+    qtcore.Property = Property
     qtcore.QParallelAnimationGroup = QParallelAnimationGroup
     qtcore.QPropertyAnimation = QPropertyAnimation
     qtcore.QEasingCurve = QEasingCurve
@@ -571,13 +571,13 @@ def _install_pyqt6_stub() -> None:
     qtcore.QByteArray = QByteArray
     qtcore.QPoint = QPoint
 
-    pyqt_pkg = types.ModuleType("PyQt6")
+    pyqt_pkg = types.ModuleType("PySide6")
     pyqt_pkg.__path__ = []
     pyqt_pkg._decisions_stub_pkg = True
-    sys.modules["PyQt6"] = pyqt_pkg
-    sys.modules["PyQt6.QtCore"] = qtcore
+    sys.modules["PySide6"] = pyqt_pkg
+    sys.modules["PySide6.QtCore"] = qtcore
 
-    qt_widgets = types.ModuleType("PyQt6.QtWidgets")
+    qt_widgets = types.ModuleType("PySide6.QtWidgets")
 
     class QWidget:
         """Headless QWidget with geometry + attributes for ``ChatBubbleWidget`` tests."""
@@ -680,9 +680,9 @@ def _install_pyqt6_stub() -> None:
     )
     for _name in _widget_exports:
         setattr(qt_widgets, _name, MagicMock(name=_name))
-    sys.modules["PyQt6.QtWidgets"] = qt_widgets
+    sys.modules["PySide6.QtWidgets"] = qt_widgets
 
-    qt_gui = types.ModuleType("PyQt6.QtGui")
+    qt_gui = types.ModuleType("PySide6.QtGui")
 
     class QFont:
         def __init__(self, family="", pointSize=-1, *args, **kwargs) -> None:
@@ -799,7 +799,7 @@ def _install_pyqt6_stub() -> None:
     for _name in _gui_exports:
         _clean = _name.strip()
         setattr(qt_gui, _clean, MagicMock(name=_clean))
-    sys.modules["PyQt6.QtGui"] = qt_gui
+    sys.modules["PySide6.QtGui"] = qt_gui
 
     class _WsSignal:
         def connect(self, *a, **k) -> None:
@@ -826,11 +826,11 @@ def _install_pyqt6_stub() -> None:
         def setProxy(self, *a, **k) -> None:
             pass
 
-    qt_ws = types.ModuleType("PyQt6.QtWebSockets")
+    qt_ws = types.ModuleType("PySide6.QtWebSockets")
     qt_ws.QWebSocket = QWebSocket
-    sys.modules["PyQt6.QtWebSockets"] = qt_ws
+    sys.modules["PySide6.QtWebSockets"] = qt_ws
 
-    qt_net = types.ModuleType("PyQt6.QtNetwork")
+    qt_net = types.ModuleType("PySide6.QtNetwork")
 
     class QNetworkProxy:
         class ProxyType:
@@ -849,18 +849,18 @@ def _install_pyqt6_stub() -> None:
     qt_net.QSslConfiguration = MagicMock()
     qt_net.QSslSocket = MagicMock()
     qt_net.QSsl = MagicMock()
-    sys.modules["PyQt6.QtNetwork"] = qt_net
+    sys.modules["PySide6.QtNetwork"] = qt_net
 
 
 def _ensure_pyqt_minimal_stubs() -> None:
-    """Prefer real PyQt6 when complete; else stub enough for imports + Telegram package."""
-    qc = sys.modules.get("PyQt6.QtCore")
+    """Prefer real PySide6 when complete; else stub enough for imports + Telegram package."""
+    qc = sys.modules.get("PySide6.QtCore")
     if qc is not None and getattr(qc, "_decisions_stub", False):
         return
 
     real_core = None
     try:
-        import PyQt6.QtCore as real_core  # noqa: PLC0415
+        import PySide6.QtCore as real_core  # noqa: PLC0415
     except ImportError:
         pass
 
@@ -868,7 +868,7 @@ def _ensure_pyqt_minimal_stubs() -> None:
         return
 
     for key in list(sys.modules.keys()):
-        if key == "PyQt6" or key.startswith("PyQt6."):
+        if key == "PySide6" or key.startswith("PySide6."):
             del sys.modules[key]
 
     _install_pyqt6_stub()

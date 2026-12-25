@@ -14,9 +14,9 @@ import random
 from collections import deque
 from dataclasses import dataclass
 
-from PyQt6.QtCore import QPointF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QApplication, QWidget
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QApplication, QWidget
 
 from distr.core.agent.tts_level import BATCH_SEC, WINDOW_SEC
 
@@ -423,7 +423,7 @@ class VoiceWaveDisplay(QWidget):
     Click the wave to cycle the look; the stop button keeps its own clicks.
     """
 
-    style_changed = pyqtSignal(str)
+    style_changed = Signal(str)
 
     def __init__(self, parent: QWidget | None = None, style_index: int = DEFAULT_STYLE) -> None:
         super().__init__(parent)

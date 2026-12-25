@@ -235,7 +235,7 @@ def _model_display_name(model_id: str) -> str:
     display_names = {
         "minimax-m2.5": "MiniMax M2.5",
         "glm-5.1": "GLM 5.1",
-        "ornith": "Ornith 9B",
+        "ornith": "Qwen 4",
         "qwen3.5": "Qwen 3.5 397B",
         "qwen3-coder-next": "Qwen3 Coder Next",
         "qwen3-vl": "Qwen3 VL",
@@ -265,7 +265,7 @@ def setup_pi_cli(ram_gb=None, rec=None):
             from distr.core.system_resources import recommend_ollama_defaults
             rec = recommend_ollama_defaults(ram_gb)
         except Exception:
-            rec = {"conversational": "ornith:9b", "coding": "ornith:9b", "vision": "qwen3-vl:235b-cloud"}
+            rec = {"conversational": "qwen4", "coding": "qwen4", "vision": "qwen3-vl:235b-cloud"}
 
     conv_model = rec["conversational"]
     code_model = rec["coding"]
@@ -299,7 +299,7 @@ def setup_pi_cli(ram_gb=None, rec=None):
                     {"id": code_model, "name": _model_display_name(code_model)},
                     {"id": "qwen3-coder-next:cloud", "name": "Qwen3 Coder Next"},
                     {"id": "qwen3.5:397b-cloud", "name": "Qwen 3.5 397B"},
-                    {"id": "ornith:9b", "name": "Ornith 9B"},
+                    {"id": "qwen4", "name": "Qwen 4"},
                     {"id": "minimax-m2.5:cloud", "name": "MiniMax M2.5"},
                     {"id": "glm-5.1:cloud", "name": "GLM 5.1"},
                     {"id": "qwen3-vl:235b-cloud", "name": "Qwen3 VL"},
@@ -456,7 +456,7 @@ def setup(skip_model_pull=False, install_optional=False):
     except Exception as _e:
         print(f"Could not detect RAM ({_e}), using defaults for 16 GB")
         ram_gb = 16.0
-        rec = {"conversational": "ornith:9b", "coding": "ornith:9b", "vision": "qwen3-vl:235b-cloud"}
+        rec = {"conversational": "qwen4", "coding": "qwen4", "vision": "qwen3-vl:235b-cloud"}
 
     # Write recommended models to a file so the DB can pick them up on first creation
     try:
@@ -690,6 +690,22 @@ def setup(skip_model_pull=False, install_optional=False):
         print(f"  Plugins verified: {stack.get('plugins')}")
     except Exception as e:
         print(f"  Warning: Harness stack setup skipped: {e}")
+
+    # Install pinned OpenPencil CLI inside plugins/open-pencil-cli if missing
+    try:
+        from distr.core.plugins.paths import open_pencil_cli_dir
+        cli_dir = open_pencil_cli_dir()
+        cli_bin = cli_dir / "node_modules" / ".bin" / "openpencil"
+        if (cli_dir / "package.json").is_file() and not cli_bin.exists():
+            print("Installing pinned OpenPencil CLI (plugins/open-pencil-cli)...")
+            cmd = ["npm", "ci"] if (cli_dir / "package-lock.json").is_file() else ["npm", "install"]
+            res = subprocess.run(cmd, cwd=str(cli_dir), capture_output=True, text=True, timeout=180)
+            if res.returncode == 0:
+                print("  ✓ OpenPencil CLI installed.")
+            else:
+                print(f"  ⚠ OpenPencil CLI install failed: {(res.stderr or res.stdout)[:200]}")
+    except Exception as e:
+        print(f"  Warning: OpenPencil CLI setup skipped: {e}")
 
     print("All models have been downloaded and set up successfully.")
 

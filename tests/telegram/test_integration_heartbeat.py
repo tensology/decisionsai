@@ -71,7 +71,7 @@ class _HeartbeatHarness(IntegrationReconnectMixin):
 
 def _install_fake_qtimer(monkeypatch):
     _FakeTimer.instances = []
-    qtcore = sys.modules["PyQt6.QtCore"]
+    qtcore = sys.modules["PySide6.QtCore"]
     monkeypatch.setattr(qtcore, "QTimer", _FakeTimer)
 
 

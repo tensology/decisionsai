@@ -1,0 +1,42 @@
+/* Generated from DESIGN.md — do not edit by hand. */
+:root {
+  --color-bg: #0d1642;
+  --color-panel: #1b2140;
+  --color-raised: #202852;
+  --color-raised-2: #28315e;
+  --color-line: rgba(255, 255, 255, 0.20);
+  --color-line-soft: rgba(255, 255, 255, 0.10);
+  --color-text: #ececf1;
+  --color-muted: #a5acc5;
+  --color-dim: #727b9a;
+  --color-accent: #f97316;
+  --color-accent-soft: rgba(249, 115, 22, 0.16);
+  --color-accent-light: #fb923c;
+  --color-green: #22c55e;
+  --color-success-text: #4ade80;
+  --color-success-soft: #16321f;
+  --color-amber: #f59e0b;
+  --color-warning-text: #fbbf24;
+  --color-warning-soft: #3a2c10;
+  --color-red: #ef4444;
+  --color-danger-text: #fca5a5;
+  --color-danger-soft: #3a1d24;
+  --font-body-fontfamily: ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif;
+  --font-body-fontsize: 14px;
+  --font-heading-fontfamily: ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif;
+  --font-heading-fontsize: 24px;
+  --font-label-fontfamily: ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif;
+  --font-label-fontsize: 12px;
+  --font-mono-fontfamily: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono-fontsize: 12px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-pill: 999px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 20px;
+  --space-xl: 32px;
+  --motion-fast-duration: 150ms;
+  --motion-fast-timingfunction: ease-out;
+}

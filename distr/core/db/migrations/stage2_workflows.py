@@ -757,9 +757,9 @@ def run_stage2_migrations():
                     'gemma4:e2b', 'deepseek-v4-pro:cloud', 'minimax-m2.5:cloud',
                 )
                 if settings.conversational_llm_model in old_conv or settings.llm_model in old_conv or settings.agent_model in old_conv:
-                    settings.conversational_llm_model = 'ornith:9b'
-                    settings.llm_model = 'ornith:9b'
-                    settings.agent_model = 'ornith:9b'
+                    settings.conversational_llm_model = 'qwen4'
+                    settings.llm_model = 'qwen4'
+                    settings.agent_model = 'qwen4'
                     changed = True
                 old_code_models = ('glm-5.1:cloud',)
                 old_code_prefixes = ('qwen2.5-coder:', 'codegemma')
@@ -771,12 +771,12 @@ def run_stage2_migrations():
                     or any(coding_model.startswith(p) for p in old_code_prefixes)
                     or any(code_model.startswith(p) for p in old_code_prefixes)
                 ):
-                    settings.coding_llm_model = 'ornith:9b'
-                    settings.code_model = 'ornith:9b'
+                    settings.coding_llm_model = 'qwen4'
+                    settings.code_model = 'qwen4'
                     changed = True
                 if changed:
                     session.commit()
-                    logger.info("Migrated default Ollama models to ornith:9b")
+                    logger.info("Migrated default Ollama models to qwen4")
     except Exception as e:
         logger.debug(f"Cloud model migration: {e}")
 

@@ -61,7 +61,7 @@ def _seed_turn() -> tuple[int, int, str]:
         root = Chat(
             title=now_title,
             provider="Ollama",
-            model_name="ornith:9b",
+            model_name="qwen4",
             voice_provider="kokoro",
             voice_model="af_heart",
         )

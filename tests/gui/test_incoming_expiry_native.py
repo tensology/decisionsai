@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtWidgets
 from distr.gui.development_hot_corner import DevelopmentHotCornerPanel, _ExpiredProposalRibbon
 
 

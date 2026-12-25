@@ -1,0 +1,29 @@
+kind: profile
+name: default
+description: Full server surface (all groups, plus relayed vendor tools when relay is on).
+groups: [core, skills, board, codegraph, memory, policy, design, browser, media, cloud, deploy, harness]
+---
+kind: profile
+name: minimal
+description: Slim surface (<= 8 tools) for tight-context hosts.
+groups: [core, skills, codegraph]
+---
+kind: profile
+name: dev
+description: "Development work: core + skills + board + memory."
+groups: [core, skills, board, memory, codegraph]
+---
+kind: profile
+name: design
+description: "Design/UI work: core + skills + design + browser."
+groups: [core, skills, design, browser, codegraph]
+---
+kind: profile
+name: media
+description: "Media work: core + skills + media."
+groups: [core, skills, media, codegraph]
+---
+kind: profile
+name: cloud
+description: "Cloud operations: core + skills + cloud."
+groups: [core, skills, cloud, codegraph]

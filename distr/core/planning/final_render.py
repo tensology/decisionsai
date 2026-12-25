@@ -889,6 +889,12 @@ def _run_job_worker(
         job["status"] = "completed"
         job["completed_at"] = _now_iso()
         job["has_video"] = True
+        try:
+            from distr.core.planning.cutroom_cinetic import extract_qa_pins
+
+            job["qa_pins"] = extract_qa_pins(pdir, board_id, version)
+        except Exception:
+            pass
         _write_json_atomic(job_path, job)
     except Exception as exc:
         job = _read_job(vdir) or {}

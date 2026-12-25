@@ -128,6 +128,7 @@ export function reviewSelection({layer, time, instruction, request, apply, uploa
                 const change = {...original,...result.patch};
                 populate(change);
                 update();
+                if (candidate) status.textContent = 'Preview ready. Review the proposed value, then Apply.';
             }
         } catch (e) { status.textContent = e.message; }
         finally { preview.disabled = false; if (!voice && candidate) save.disabled = JSON.stringify(candidate)===JSON.stringify(original); }

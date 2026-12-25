@@ -54,6 +54,17 @@ def test_storyboard_shot_fields_are_accepted():
     assert validate_flow_sidecar(shots + side(meta), "wire", asset_ids=set()) == []
 
 
+def test_storyboard_camera_keyframes_are_accepted():
+    """Screen-Studio camera push-in keyframes live on the wire shot node and must survive Cutroom saves."""
+    shots = 'screen "Intro (0.0s-2.0s)" id=shot_1 route=/shot/1\n  heading "Intro"\n'
+    keys = [{"t": 0.0, "zoom": 1.0, "x": 50, "y": 50}, {"t": 2.2, "zoom": 1.55, "x": 45, "y": 62}]
+    meta = {"shot_1": {"start_s": 0, "end_s": 2.5, "camera_keyframes": keys}}
+    assert validate_flow_sidecar(shots + side(meta), "wire", asset_ids=set()) == []
+    bad = {"shot_1": {"start_s": 0, "end_s": 2.5, "camera_keyframes": [{"t": 0, "zoom": 99, "x": 50, "y": 50}]}}
+    with pytest.raises(PlanValidationError):
+        validate_flow_sidecar(shots + side(bad), "wire", asset_ids=set())
+
+
 def test_valid_sidecar_and_orphan_warnings_only():
     ok = PAGE + side({"customers": {"shape": "diamond", "image": "7", "note": "Admins", "links": {"saved": "on save"}}})
     assert validate_flow_sidecar(ok, "wire", asset_ids={"7"}) == []

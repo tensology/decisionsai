@@ -1,0 +1,22 @@
+{
+  "skill_name": "cloud-cost-review",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Review Google Cloud spend for cost optimization opportunities",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Debug a failing React component",
+        "owner": ""
+      },
+      {
+        "prompt": "Download a video transcript from YouTube",
+        "owner": ""
+      }
+    ]
+  },
+  "evals": []
+}

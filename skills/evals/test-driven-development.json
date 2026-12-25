@@ -1,0 +1,33 @@
+{
+  "skill_name": "test-driven-development",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Implement this feature test-first: write a failing test, then the minimal code to pass, then refactor",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Debug a failing test and find the root cause",
+        "owner": "debugging-and-error-recovery"
+      },
+      {
+        "prompt": "Deploy this to production now",
+        "owner": ""
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Implement a new paging helper. Work red-green-refactor.",
+      "expected_output": "A failing test committed/first, minimal implementation, refactor step, suite green",
+      "files": [],
+      "expectations": [
+        "Writes a failing test before implementation code",
+        "Commits per task"
+      ]
+    }
+  ]
+}

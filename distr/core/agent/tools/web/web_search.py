@@ -348,6 +348,13 @@ class WebSearchTool(BaseTool):
             return "What would you like me to search for?"
         
         try:
+            from distr.core.trust.context import enforce_active_capability
+
+            trust_reason = enforce_active_capability(
+                "network", entry_point="agent.tools.web.web_search", network_host="web_search",
+            )
+            if trust_reason:
+                return f"Trust Gate refused network access: {trust_reason}"
             # Play search sound
             logger.info(f"WEB SEARCH: '{query}'")
             play_search_sound()

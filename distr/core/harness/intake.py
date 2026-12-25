@@ -181,3 +181,23 @@ def classify_intake(text: str, *, file_count: int = 0, todo_count: int = 0) -> d
         "route_pressure": route_pressure,
         "reasons": reasons,
     }
+
+
+def intake_with_graph(
+    text: str,
+    *,
+    workspace: str | None = None,
+    file_count: int = 0,
+    todo_count: int = 0,
+) -> dict:
+    """Classify intake text and attach blast-radius context from the code graph when indexed."""
+    entry = classify_intake(text, file_count=file_count, todo_count=todo_count)
+    try:
+        from distr.core.harness.graph_context import graph_context_for_text
+
+        context = graph_context_for_text(text, workspace=workspace)
+        if context:
+            entry["graph"] = context
+    except Exception:
+        pass
+    return entry

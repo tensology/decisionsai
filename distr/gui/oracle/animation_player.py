@@ -13,8 +13,8 @@ from collections import OrderedDict
 
 import time
 
-from PyQt6.QtCore import QObject, QSize, QTimer, Qt, pyqtSignal
-from PyQt6.QtGui import QPixmap, QMovie
+from PySide6.QtCore import QObject, QSize, QTimer, Qt, Signal
+from PySide6.QtGui import QPixmap, QMovie
 
 
 # ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@ class GifPlayer(QObject):
     backward, repeating).
     """
 
-    frame_ready = pyqtSignal(QPixmap)
+    frame_ready = Signal(QPixmap)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -141,7 +141,7 @@ class AnimationPlayer(QObject):
     internal player.  Emits ``frame_ready`` with each new QPixmap frame.
     """
 
-    frame_ready = pyqtSignal(QPixmap)
+    frame_ready = Signal(QPixmap)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)

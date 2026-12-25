@@ -18,14 +18,14 @@ from pathlib import Path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
-# Try to import PyQt6 (optional for testing)
+# Try to import PySide6 (optional for testing)
 try:
-    from PyQt6.QtWidgets import QApplication
-    from PyQt6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QTimer
     PYQT6_AVAILABLE = True
 except ImportError:
     PYQT6_AVAILABLE = False
-    print("Note: PyQt6 not available - GUI tests will be skipped")
+    print("Note: PySide6 not available - GUI tests will be skipped")
 
 import logging
 
@@ -306,8 +306,8 @@ def test_confirmation_dialog():
     print("="*80)
     
     if not PYQT6_AVAILABLE:
-        print("  ⚠ Skipping GUI tests - PyQt6 not available")
-        print("  To test dialogs, run this in an environment with PyQt6 installed")
+        print("  ⚠ Skipping GUI tests - PySide6 not available")
+        print("  To test dialogs, run this in an environment with PySide6 installed")
         return
     
     try:

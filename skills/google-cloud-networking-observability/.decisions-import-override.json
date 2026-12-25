@@ -1,0 +1,9 @@
+{
+  "skill_id": "google-cloud-networking-observability",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/google-cloud-networking-observability",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "1e69b540237409805e94d4e69c37f75fb3503ec787a3eda253aa1b3627bb06ca",
+  "localHash": "df8efb9121f1342df7c02ee1f5a712f8a8ad574bfabd6e8f712274b57bb7314d",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

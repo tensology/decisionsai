@@ -3,7 +3,7 @@
 Streams continuous resized desktop video frames (0.5-2.0 fps) and live PCM audio
 or text steering directly into Gemini's BidiGenerateContent WebSocket, and
 dispatches incoming tool calls immediately to the native Go sidecar and the
-click-through PyQt6 ``ScreenAnnotationOverlay``.
+click-through PySide6 ``ScreenAnnotationOverlay``.
 """
 
 from __future__ import annotations

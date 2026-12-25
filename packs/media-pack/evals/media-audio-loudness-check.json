@@ -1,0 +1,22 @@
+{
+  "skill_name": "media-audio-loudness-check",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Check audio loudness LUFS targets and clipping before the podcast export",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Paint a landscape watercolor of a lighthouse",
+        "owner": ""
+      },
+      {
+        "prompt": "Create a spreadsheet budget forecast",
+        "owner": ""
+      }
+    ]
+  },
+  "evals": []
+}

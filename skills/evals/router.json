@@ -1,0 +1,48 @@
+{
+  "suite": "router",
+  "assertions": [
+    {
+      "prompt": "Write a failing test for the bug before fixing it",
+      "expect_in_top": [
+        "test-driven-development"
+      ],
+      "top_k": 3
+    },
+    {
+      "prompt": "Review this pull request before I merge it",
+      "expect_in_top": [
+        "code-review-and-quality"
+      ],
+      "top_k": 3
+    },
+    {
+      "prompt": "Deploy this to production now",
+      "expect_not_in_top": [
+        "code-review-and-quality",
+        "test-driven-development"
+      ],
+      "top_k": 5
+    },
+    {
+      "prompt": "Summarize what this Google Cloud WAF says about cost optimization",
+      "expect_in_top": [
+        "google-cloud-waf-cost-optimization"
+      ],
+      "top_k": 4
+    },
+    {
+      "prompt": "Design system tokens and UI polish for the app",
+      "expect_in_top": [
+        "ui-ux-system"
+      ],
+      "top_k": 3
+    },
+    {
+      "prompt": "Create calendar events from a sheet",
+      "expect_in_top": [
+        "recipe-create-events-from-sheet"
+      ],
+      "top_k": 3
+    }
+  ]
+}

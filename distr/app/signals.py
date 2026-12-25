@@ -7,7 +7,7 @@ import threading
 import time
 from queue import Full, Queue
 
-from PyQt6.QtCore import QTimer
+from PySide6.QtCore import QTimer
 
 from distr.core.settings import load_settings_from_db, save_settings_to_db
 from distr.core.signals import signal_manager
@@ -608,8 +608,8 @@ class SignalBridgeMixin:
         # Speak text directly signal - send text to agent for TTS
         def on_speak_text_directly(text):
             logger.info(f"App received speak_text_directly signal: '{text}'")
-            from distr.core.speech_turn_gate import gate_for
-            gate_for(self).submit(text, lambda: self._send_command_to_agent('speak_text_directly', {'text': text}), source="user_requested")
+            from distr.core.turn_runtime.arbiter import submit_speech as submit_arbiter_speech
+            submit_arbiter_speech(self, {"text": text, "speech_source": "user_requested"})
         def on_background_speech(text, source):
             from distr.core.speech_turn_gate import submit_background
             submit_background(self, {"text": text, "speech_source": source})

@@ -18,7 +18,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-# Headless stubs: ``tests/conftest.py`` (PyQt6, settings) load before production imports.
+# Headless stubs: ``tests/conftest.py`` (PySide6, settings) load before production imports.
 
 from distr.core.agent.tool_retriever import ALWAYS_ON_NAMES, ToolRetriever
 

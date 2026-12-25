@@ -42,8 +42,8 @@ class _Host(TelegramRemoteControlMixin):
 
 
 def _install_fake_qt(monkeypatch, app_obj):
-    qt_mod = types.ModuleType("PyQt6")
-    qt_widgets_mod = types.ModuleType("PyQt6.QtWidgets")
+    qt_mod = types.ModuleType("PySide6")
+    qt_widgets_mod = types.ModuleType("PySide6.QtWidgets")
 
     class _QApplication:
         @staticmethod
@@ -51,8 +51,8 @@ def _install_fake_qt(monkeypatch, app_obj):
             return app_obj
 
     qt_widgets_mod.QApplication = _QApplication
-    monkeypatch.setitem(sys.modules, "PyQt6", qt_mod)
-    monkeypatch.setitem(sys.modules, "PyQt6.QtWidgets", qt_widgets_mod)
+    monkeypatch.setitem(sys.modules, "PySide6", qt_mod)
+    monkeypatch.setitem(sys.modules, "PySide6.QtWidgets", qt_widgets_mod)
 
 
 def _install_fake_signals(monkeypatch, emit_fn):
@@ -423,7 +423,7 @@ def test_voice_transcribe_ogg_normalizes_to_wav(monkeypatch):
     _install_fake_qt(monkeypatch, _App(host))
     monkeypatch.setattr("subprocess.run", _fake_ffmpeg)
 
-    app = sys.modules["PyQt6.QtWidgets"].QApplication.instance()
+    app = sys.modules["PySide6.QtWidgets"].QApplication.instance()
     host._handle_remote_control_command(_voice_payload(mime_type="audio/ogg;codecs=opus"))
 
     assert ffmpeg_calls

@@ -204,7 +204,7 @@ def _promote_pending(receipt):
 
 
 def _manager():
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance()
     return getattr(app, "telegram_manager", None) if app else None

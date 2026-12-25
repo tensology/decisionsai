@@ -467,7 +467,7 @@ class AgentCursorState:
 
 
 class CopilotAnnotationState:
-    """Headless-safe annotation state store driving the transparent PyQt6 overlay."""
+    """Headless-safe annotation state store driving the transparent PySide6 overlay."""
 
     def __init__(self, *, default_ttl_s: float = 4.0, backdrop_max_age_s: float = 5.0) -> None:
         self.default_ttl_s = max(0.5, float(default_ttl_s))
@@ -759,10 +759,10 @@ def create_qt_copilot_overlay(
     *,
     display_bounds: Optional[Mapping[str, int]] = None,
 ):
-    """Create a transparent click-through PyQt6 overlay bound to ``display_bounds`` (or primary screen)."""
-    from PyQt6.QtCore import QRect, QRectF, Qt, QTimer
-    from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen
-    from PyQt6.QtWidgets import QApplication, QWidget
+    """Create a transparent click-through PySide6 overlay bound to ``display_bounds`` (or primary screen)."""
+    from PySide6.QtCore import QRect, QRectF, Qt, QTimer
+    from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
+    from PySide6.QtWidgets import QApplication, QWidget
 
     if QApplication.instance() is None:
         return None
@@ -908,8 +908,8 @@ def create_qt_copilot_overlay(
                     painter.drawText(QRectF(lx - r, ly - r, r * 2, r * 2), Qt.AlignmentFlag.AlignCenter, str(max(1, it.step_num or 1)))
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                 elif it.kind == "arrow":
-                    from PyQt6.QtCore import QPointF
-                    from PyQt6.QtGui import QPainterPath, QPolygonF
+                    from PySide6.QtCore import QPointF
+                    from PySide6.QtGui import QPainterPath, QPolygonF
 
                     dx = float(lx2 - lx)
                     dy = float(ly2 - ly)
@@ -999,8 +999,8 @@ def create_qt_copilot_overlay(
             painter.end()
 
         def _paint_agent_cursor(self, painter, cursor) -> None:
-            from PyQt6.QtCore import QPointF
-            from PyQt6.QtGui import QPainterPath, QPolygonF, QRadialGradient
+            from PySide6.QtCore import QPointF
+            from PySide6.QtGui import QPainterPath, QPolygonF, QRadialGradient
 
             cx = float(cursor["x"]) - self._origin_x
             cy = float(cursor["y"]) - self._origin_y
@@ -1096,7 +1096,7 @@ def _pin_macos_overlay_window(widget) -> bool:
     if _platform.system() != "Darwin":
         return False
     try:
-        from PyQt6.QtGui import QGuiApplication
+        from PySide6.QtGui import QGuiApplication
 
         if QGuiApplication.platformName() != "cocoa":
             return False
@@ -1268,9 +1268,9 @@ def compute_anchored_caption_rect(
 
 def create_qt_live_caption(max_width: int = LIVE_CAPTION_MAX_WIDTH):
     """Create the click-through, non-activating Live caption pill (call on the Qt main thread)."""
-    from PyQt6.QtCore import QRect, QRectF, Qt, QTimer, QPropertyAnimation, QEasingCurve
-    from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QBrush
-    from PyQt6.QtWidgets import QApplication, QWidget
+    from PySide6.QtCore import QRect, QRectF, Qt, QTimer, QPropertyAnimation, QEasingCurve
+    from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QBrush
+    from PySide6.QtWidgets import QApplication, QWidget
 
     if QApplication.instance() is None:
         return None

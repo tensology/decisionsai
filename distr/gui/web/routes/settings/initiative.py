@@ -24,6 +24,8 @@ INITIATIVE_FIELDS = [
     "initiative_ask_external_comms",
     "initiative_ask_file_changes",
     "initiative_ask_sensitive",
+    "whatsapp_intake_approval_enabled",
+    "workflow_routine_skip_checkpoints",
     "initiative_telegram_notify_suggestions",
     "initiative_recommendations",
     "initiative_own_channel",
@@ -55,6 +57,8 @@ DEFAULTS = {
     "initiative_ask_external_comms": True,
     "initiative_ask_file_changes": True,
     "initiative_ask_sensitive": True,
+    "whatsapp_intake_approval_enabled": True,
+    "workflow_routine_skip_checkpoints": True,
     "initiative_telegram_notify_suggestions": False,
     "initiative_recommendations": False,
     "initiative_own_channel": "",
@@ -86,6 +90,8 @@ class _InitiativePayload(BaseModel):
     initiative_ask_external_comms: bool = True
     initiative_ask_file_changes: bool = True
     initiative_ask_sensitive: bool = True
+    whatsapp_intake_approval_enabled: bool = True
+    workflow_routine_skip_checkpoints: bool = True
     initiative_telegram_notify_suggestions: bool = False
     initiative_recommendations: bool = False
     initiative_own_channel: str = ""
@@ -347,7 +353,7 @@ def register_routes(router, templates):
     async def get_initiative_status():
         """Return current initiative service cycle status (for debugging)."""
         try:
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
             app = QApplication.instance()
             svc = getattr(app, "initiative_service", None)
             if svc is None:

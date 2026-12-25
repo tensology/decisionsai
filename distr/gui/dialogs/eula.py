@@ -6,8 +6,8 @@ This module provides a standalone EULA window that forces the user to accept
 the End User License Agreement before using the application.
 """
 
-from PyQt6 import QtWidgets, QtCore
-from PyQt6.QtCore import Qt
+from PySide6 import QtWidgets, QtCore
+from PySide6.QtCore import Qt
 from distr.core.settings import load_settings_from_db, save_settings_to_db
 from distr.core.signals import signal_manager
 import logging
@@ -25,7 +25,7 @@ class EulaWindow(QtWidgets.QDialog):
     """
     
     # Signal emitted when EULA is accepted
-    eula_accepted = QtCore.pyqtSignal(bool)
+    eula_accepted = QtCore.Signal(bool)
     
     def __init__(self, oracle_window=None, parent=None):
         """

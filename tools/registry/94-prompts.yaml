@@ -1,0 +1,75 @@
+kind: prompt
+name: plan
+description: Plan a task into small, atomic, verifiable steps before code.
+arguments:
+  - name: task
+    required: true
+template: |
+  Plan this task into small, atomic, verifiable steps before any implementation:
+
+  {{task}}
+
+  Rules: start from the acceptance criteria; list files/symbols to touch; one commit per task;
+  call out irreversible steps that need explicit approval; stop and ask if the spec is ambiguous.
+  Name the verification command that will prove each task before implementation.
+  List the three riskiest assumptions and how you will test each one.
+---
+
+kind: prompt
+name: review
+description: Review a change across correctness, readability, architecture, security, performance.
+arguments:
+  - name: task
+    required: false
+template: |
+  Review the pending change across five axes: correctness, readability, architecture, security,
+  performance. Lead with high-leverage findings; every finding carries a severity and a
+  file:line reference. Context: {{task}}
+
+  Do not approve on prose alone: cite tests or evidence.
+  Separate defects introduced by this change from older issues already in the base.
+  State what you could not verify and why, so the reader knows the verification limits.
+---
+
+kind: prompt
+name: ship
+description: "Pre-ship checklist: tests, evidence, rollback, and approval for mutations."
+arguments:
+  - name: task
+    required: false
+template: |
+  Pre-ship checklist for: {{task}}
+  1. Tests pass and were observed passing (paste the summary line).
+  2. No irreversible step runs without explicit approval.
+  3. Rollback path exists (revert-by-track once available).
+  4. Completion note lists what changed, what was verified, and anything skipped.
+  Run a post-ship smoke or health check and record its output.
+  State the monitoring window and what would trigger a rollback.
+---
+
+kind: prompt
+name: triage
+description: Classify an incoming request into a lane (conversation, direct task, project pipeline, initiative).
+arguments:
+  - name: task
+    required: true
+template: |
+  Classify this request and justify the lane (conversation, direct_task, project_pipeline,
+  initiative): {{task}}
+
+  Then list the minimal next action. Ask a clarifying question only if the lane or the action
+  changes materially.
+  State which tools the chosen lane may use and which tools it must not use.
+---
+
+kind: prompt
+name: intake
+description: Turn a rough request into a ticket with acceptance criteria and blast-radius questions.
+arguments:
+  - name: task
+    required: true
+template: |
+  Turn this request into a ticket: {{task}}
+  Include: title, problem, acceptance criteria (testable), non-goals, risks, and the questions
+  that must be answered before work starts.
+  Add a rough size estimate (S/M/L) with the reasoning.

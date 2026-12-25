@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "compliance-pack",
+  "name": "Compliance & Privacy Pack",
+  "version": "1.0.0",
+  "publisher": "decisionsai",
+  "tier": "compliance",
+  "description": "POPIA review and privacy-notice auditing recipes with an example policy file.",
+  "license": "MIT",
+  "skills": [
+    "compliance-popia-review",
+    "compliance-privacy-notice-audit"
+  ],
+  "evals": [
+    "evals/compliance-popia-review.json",
+    "evals/compliance-privacy-notice-audit.json"
+  ],
+  "policies": [
+    "compliance-pack.toml"
+  ],
+  "signed_at": "2026-12-25T11:48:56Z",
+  "pack_hash": "35a4d244fb5f0704f978d7f6f33a5f73c981e4389ef04c2767d47cb2e0bbe9da",
+  "signature_scheme": "ed25519",
+  "signing_key_fingerprint": "ba71f08d34285737",
+  "signature": "kvyzneMgK+5rDKZLk6fowiBw6j6rxI/agCwMZili8XGRh1XlYwJc8DG67k8RP+TB6QANB1/8sCXupYUgqeyHCg=="
+}

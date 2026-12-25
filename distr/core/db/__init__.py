@@ -107,6 +107,23 @@ class Settings(Base):
     notification_sound = Column(String, default='bell')
     incoming_proposal_sound_enabled = Column(Boolean, default=True)
     incoming_proposals_auto_accept = Column(Boolean, default=False)
+    whatsapp_intake_approval_enabled = Column(Boolean, default=True)
+    workflow_routine_skip_checkpoints = Column(Boolean, default=True)
+    work_contract_v2_enabled = Column(Boolean, default=True)
+    turn_arbiter_enabled = Column(Boolean, default=True)
+    work_readiness_gate_enabled = Column(Boolean, default=True)
+    trust_kernel_mode = Column(String, default='off')
+    trust_verifier_enabled = Column(Boolean, default=True)
+    trust_sandbox_backend = Column(String, default='auto')
+    outcome_routing_enabled = Column(Boolean, default=True)
+    work_auto_repair_enabled = Column(Boolean, default=True)
+    work_auto_repair_max_attempts = Column(Integer, default=2)
+    trust_receipt_retention_days = Column(Integer, default=365)
+    recon_scout_enabled = Column(Boolean, default=True)
+    adversarial_review_enabled = Column(Boolean, default=True)
+    speculative_candidates_enabled = Column(Boolean, default=False)
+    speculative_candidate_count = Column(Integer, default=2)
+    speculative_cost_cap_usd = Column(Float, default=2.0)
     welcome_greet_me = Column(Boolean, default=True)
     telegram_send_online_notice = Column(Boolean, default=False)
     load_on_startup = Column(Boolean, default=True)
@@ -188,20 +205,20 @@ class Settings(Base):
     tts_provider = Column(String, default='Kokoro (Offline)')
     tts_voice = Column(String, default='')
     agent_provider = Column(String, default='Ollama')
-    agent_model = Column(String, default='ornith:9b')
+    agent_model = Column(String, default='qwen4')
     code_provider = Column(String, default='Ollama')
-    code_model = Column(String, default='ornith:9b')
+    code_model = Column(String, default='qwen4')
     input_speech = Column(String, default='Vosk')
     transcription_model = Column(String, default='Whisper.cpp (Local & Offline)')
     
     # Multiple LLM Settings (Conversational, Coding, Vision, Image)
     # llm_provider/model: Standardized names used by ChatManager for hot-reload
     llm_provider = Column(String, default='Ollama')
-    llm_model = Column(String, default='ornith:9b')
+    llm_model = Column(String, default='qwen4')
     conversational_llm_provider = Column(String, default='Ollama')
-    conversational_llm_model = Column(String, default='ornith:9b')
+    conversational_llm_model = Column(String, default='qwen4')
     coding_llm_provider = Column(String, default='Ollama')
-    coding_llm_model = Column(String, default='ornith:9b')
+    coding_llm_model = Column(String, default='qwen4')
     step_runner_llm_provider = Column(String, default='')
     step_runner_llm_model = Column(String, default='')
     vision_llm_provider = Column(String, default='Ollama')
@@ -329,6 +346,7 @@ class Settings(Base):
     pixazo_dit_steps = Column(Integer, default=6)
     dev_files_enabled = Column(Boolean, default=True)
     dev_browser_enabled = Column(Boolean, default=False)
+    dev_routine_auto_approve_projects = Column(String, default='[]')
     dev_calendar_provider = Column(String, default='auto')
     # NULL = never chosen (Development treats that as on); only an explicit False turns it off.
     dev_play_opens_terminals = Column(Boolean, nullable=True)
@@ -1038,6 +1056,7 @@ try:
                 ("pixazo_dit_steps", "INTEGER DEFAULT 6"),
                 ("dev_files_enabled", "BOOLEAN DEFAULT 1"),
                 ("dev_browser_enabled", "BOOLEAN DEFAULT 0"),
+                ("dev_routine_auto_approve_projects", "VARCHAR DEFAULT '[]'"),
                 ("dev_calendar_provider", "VARCHAR DEFAULT 'auto'"),
                 ("dev_play_opens_terminals", "BOOLEAN"),
                 ("icloud_apple_id", "VARCHAR DEFAULT ''"),
@@ -1087,6 +1106,23 @@ try:
                 ("notification_sound", "VARCHAR DEFAULT 'bell'"),
                 ("incoming_proposal_sound_enabled", "BOOLEAN DEFAULT 1"),
                 ("incoming_proposals_auto_accept", "BOOLEAN DEFAULT 0"),
+                ("whatsapp_intake_approval_enabled", "BOOLEAN DEFAULT 1"),
+                ("workflow_routine_skip_checkpoints", "BOOLEAN DEFAULT 1"),
+                ("work_contract_v2_enabled", "BOOLEAN DEFAULT 1"),
+                ("turn_arbiter_enabled", "BOOLEAN DEFAULT 1"),
+                ("work_readiness_gate_enabled", "BOOLEAN DEFAULT 1"),
+                ("trust_kernel_mode", "VARCHAR DEFAULT 'off'"),
+                ("trust_verifier_enabled", "BOOLEAN DEFAULT 1"),
+                ("trust_sandbox_backend", "VARCHAR DEFAULT 'auto'"),
+                ("outcome_routing_enabled", "BOOLEAN DEFAULT 1"),
+                ("work_auto_repair_enabled", "BOOLEAN DEFAULT 1"),
+                ("work_auto_repair_max_attempts", "INTEGER DEFAULT 2"),
+                ("trust_receipt_retention_days", "INTEGER DEFAULT 365"),
+                ("recon_scout_enabled", "BOOLEAN DEFAULT 1"),
+                ("adversarial_review_enabled", "BOOLEAN DEFAULT 1"),
+                ("speculative_candidates_enabled", "BOOLEAN DEFAULT 0"),
+                ("speculative_candidate_count", "INTEGER DEFAULT 2"),
+                ("speculative_cost_cap_usd", "FLOAT DEFAULT 2.0"),
                 # Monk Mode
                 ("monk_mode_enabled", "BOOLEAN DEFAULT 0"),
                 ("monk_sites", "TEXT DEFAULT '[]'"),
@@ -1328,7 +1364,7 @@ def init_db():
                 from distr.core.system_resources import recommend_ollama_defaults, get_total_ram_gb
                 _rec = recommend_ollama_defaults(get_total_ram_gb())
             except Exception:
-                _rec = {"conversational": "ornith:9b", "coding": "ornith:9b", "vision": "qwen3-vl:235b-cloud"}
+                _rec = {"conversational": "qwen4", "coding": "qwen4", "vision": "qwen3-vl:235b-cloud"}
 
             # Also consume the setup.py JSON if it exists (may have more accurate values)
             _model_defaults_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'installer', '.model_defaults.json')
@@ -1360,19 +1396,19 @@ def init_db():
                 voice_provider='kokoro',
                 kokoro_voice='af_heart',
                 agent_provider='Ollama',
-                agent_model=_rec.get('conversational', 'ornith:9b'),
+                agent_model=_rec.get('conversational', 'qwen4'),
                 llm_provider='Ollama',
-                llm_model=_rec.get('conversational', 'ornith:9b'),
+                llm_model=_rec.get('conversational', 'qwen4'),
                 conversational_llm_provider='Ollama',
-                conversational_llm_model=_rec.get('conversational', 'ornith:9b'),
+                conversational_llm_model=_rec.get('conversational', 'qwen4'),
                 coding_llm_provider='Ollama',
-                coding_llm_model=_rec.get('coding', 'ornith:9b'),
+                coding_llm_model=_rec.get('coding', 'qwen4'),
                 vision_llm_provider='Ollama',
                 vision_llm_model=_rec.get('vision', 'qwen3-vl:235b-cloud'),
                 image_llm_provider='Ollama',
                 image_llm_model='x/flux2-klein:latest',
                 code_provider='Ollama',
-                code_model=_rec.get('coding', 'ornith:9b'),
+                code_model=_rec.get('coding', 'qwen4'),
                 input_speech='Vosk',
                 transcription_model='Whisper.cpp (Local & Offline)',
                 indexed_folders='[]',

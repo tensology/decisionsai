@@ -176,8 +176,8 @@ def get_all_screens_info():
         List of screen info dicts
     """
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtGui import QScreen
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtGui import QScreen
         
         app = QApplication.instance()
         if not app:

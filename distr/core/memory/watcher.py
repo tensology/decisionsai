@@ -35,9 +35,9 @@ class MemoryFilesWatcher:
 
         base = self._root if self._root is not None else default_memory_dir()
         try:
-            from PyQt6.QtCore import QFileSystemWatcher
+            from PySide6.QtCore import QFileSystemWatcher
         except ImportError:
-            logger.debug("MemoryFilesWatcher: PyQt6.QtCore unavailable — skip")
+            logger.debug("MemoryFilesWatcher: PySide6.QtCore unavailable — skip")
             return False
 
         watcher = QFileSystemWatcher()

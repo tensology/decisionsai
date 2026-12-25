@@ -1,8 +1,8 @@
 from distr.core.paths import MODELS_DIR
 from distr.core.db import Session, Settings, ScreenPosition
 from distr.core.db import get_session
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import QPoint
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QPoint
 from types import MappingProxyType
 from typing import Dict, Any, Mapping
 import base64
@@ -292,6 +292,7 @@ def save_settings_to_db(settings_dict: Dict[str, Any]) -> None:
             'monk_schedule',
             'development_hot_corner_pinned_project_ids',
             'incoming_proposals_auto_accept_projects',
+            'dev_routine_auto_approve_projects',
         ):
             if json_list_field in normalized_settings and not isinstance(normalized_settings[json_list_field], str):
                 normalized_settings[json_list_field] = json.dumps(normalized_settings[json_list_field])
@@ -540,6 +541,7 @@ def _load_settings_from_db_uncached() -> Dict[str, Any]:
                         'monk_schedule',
                         'development_hot_corner_pinned_project_ids',
                         'incoming_proposals_auto_accept_projects',
+                        'dev_routine_auto_approve_projects',
                     ] and value:
                         try:
                             value = json.loads(value)

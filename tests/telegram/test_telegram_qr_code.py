@@ -109,11 +109,11 @@ def test_qr_code_fetch():
                     print(f"   File size: {os.path.getsize(tmp_path)} bytes")
                     print(f"   File exists: {os.path.exists(tmp_path)}")
                     
-                    # Try to load with PyQt6
-                    print(f"\n8. Testing PyQt6 QPixmap loading...")
+                    # Try to load with PySide6
+                    print(f"\n8. Testing PySide6 QPixmap loading...")
                     try:
-                        from PyQt6.QtGui import QPixmap
-                        from PyQt6.QtWidgets import QApplication
+                        from PySide6.QtGui import QPixmap
+                        from PySide6.QtWidgets import QApplication
                         
                         # Create QApplication if it doesn't exist
                         app = QApplication.instance()
@@ -144,9 +144,9 @@ def test_qr_code_fetch():
                             print(f"\n10. ✓ Cleaned up temp file")
                         
                     except ImportError:
-                        print(f"   ✗ ERROR: PyQt6 not available for testing")
+                        print(f"   ✗ ERROR: PySide6 not available for testing")
                     except Exception as e:
-                        print(f"   ✗ ERROR loading with PyQt6: {e}")
+                        print(f"   ✗ ERROR loading with PySide6: {e}")
                         import traceback
                         traceback.print_exc()
                         # Clean up

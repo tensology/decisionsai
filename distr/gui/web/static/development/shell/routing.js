@@ -94,10 +94,24 @@ export function developmentRoute(developmentModePaths) {
               : parts[1] === 'terminals'
                 ? 'terminals_home'
                 : parts[1];
-    if (mode === 'incoming' && query.has('proposal_key')) {
-        const proposalKey = query.get('proposal_key');
-        const path = `/development/incoming/?${new URLSearchParams({ proposal_key: proposalKey })}`;
-        return { kind: 'workspace', mode, proposalKey, path };
+    if (mode === 'incoming') {
+        const proposalKey = query.has('proposal_key') ? query.get('proposal_key') : undefined;
+        const folder = String(query.get('folder') || query.get('filter') || '');
+        const conversation = String(query.get('conversation') || query.get('thread') || '');
+        const params = new URLSearchParams();
+        if (proposalKey !== undefined) params.set('proposal_key', proposalKey);
+        if (['proposals', 'proactive', 'whatsapp', 'gmail', 'mailshot'].includes(folder)) params.set('folder', folder);
+        if (conversation) params.set('conversation', conversation);
+        const search = params.toString();
+        const path = `/development/incoming/${search ? `?${search}` : ''}`;
+        return {
+            kind: 'workspace',
+            mode,
+            proposalKey,
+            ...(folder ? { folder } : {}),
+            ...(conversation ? { conversation } : {}),
+            path,
+        };
     }
     if ((mode === 'automations' || mode === 'automation_rules' || mode === 'calendar') && query.get('automation')) {
         const automationId = query.get('automation');

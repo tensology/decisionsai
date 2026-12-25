@@ -155,6 +155,8 @@ class ProjectToolExecutor:
         pmc_preflight: dict | None = None,
         autonomy_level: str = "full",
         subagent_depth: int = 0,
+        trust_contract: dict[str, Any] | None = None,
+        trust_token: Any = None,
     ) -> None:
         root = Path(project_folder).expanduser().resolve()
         if not root.is_dir():
@@ -164,6 +166,8 @@ class ProjectToolExecutor:
         self.execution_session_id = None
         self.autonomy_level = str(autonomy_level or "full").strip().lower()
         self.subagent_depth = max(0, int(subagent_depth or 0))
+        self.trust_contract = dict(trust_contract) if isinstance(trust_contract, dict) else None
+        self.trust_token = self._resolve_trust_token(trust_token)
         from distr.core.workflow.pmc_contract import is_pmc_project, validate_preflight
         self.pmc_preflight = (validate_preflight(root, pmc_preflight)
                               if (pmc_preflight is not None or is_pmc_project(folder=str(root))) and not read_only else None)
@@ -236,6 +240,53 @@ class ProjectToolExecutor:
                 for name, handler in self._handlers.items()
                 if name in {"list_attachments", "read_attachment"}
             }
+
+    def _resolve_trust_token(self, token: Any) -> Any:
+        if token is not None:
+            return token
+        if not isinstance(self.trust_contract, dict):
+            return None
+        try:
+            from distr.core.trust.gate import trust_kernel_mode
+
+            if trust_kernel_mode() == "off":
+                return None
+            from distr.core.trust.gate import authorize_execution
+
+            result = authorize_execution(
+                self.trust_contract, action="start_turn",
+                entry_point="turn_runtime.project_tools",
+            )
+            return result.get("token")
+        except Exception:
+            return None
+
+    def _trust_error(self, action: str, **kwargs: Any) -> str:
+        try:
+            from distr.core.trust.context import tool_capability_error
+
+            return tool_capability_error(
+                self.trust_token, action,
+                entry_point="turn_runtime.project_tools",
+                **kwargs,
+            )
+        except Exception as exc:
+            # A broken capability layer fails closed for mutating actions.
+            try:
+                from distr.core.trust.gate import trust_kernel_mode
+
+                return str(exc) if trust_kernel_mode() == "enforce" else ""
+            except Exception:
+                return ""
+
+    @staticmethod
+    def _trust_refusal(action: str, reason: str) -> ToolObservation:
+        return ToolObservation(
+            status="error",
+            summary=f"Trust Gate refused {action}: {reason}",
+            next_actions=("Stay inside the contract's declared capabilities, or request a new contract.",),
+            error=f"trust_gate_denied: {reason}",
+        )
 
     def definitions(self) -> list[dict[str, Any]]:
         if self.untrusted_external:
@@ -749,6 +800,9 @@ class ProjectToolExecutor:
         path = self._path(arguments.get("path"), must_exist=True)
         if not path.is_file():
             raise ValueError("The requested project path is not a file.")
+        reason = self._trust_error("read", path=self._relative(path))
+        if reason:
+            return self._trust_refusal("read", reason)
         if is_secret_file(path):
             return ToolObservation(
                 status="error",
@@ -770,6 +824,9 @@ class ProjectToolExecutor:
 
     def _list_files(self, arguments: dict[str, Any]) -> ToolObservation:
         base = self._path(arguments.get("path") or ".", must_exist=True, directory=True)
+        reason = self._trust_error("read", path=self._relative(base))
+        if reason:
+            return self._trust_refusal("read", reason)
         pattern = str(arguments.get("pattern") or "*")
         limit = max(1, min(int(arguments.get("limit") or 500), 1000))
         rows: list[str] = []
@@ -793,6 +850,9 @@ class ProjectToolExecutor:
         if not query:
             raise ValueError("search_files requires a query.")
         base = self._path(arguments.get("path") or ".", must_exist=True)
+        reason = self._trust_error("read", path=self._relative(base))
+        if reason:
+            return self._trust_refusal("read", reason)
         limit = max(1, min(int(arguments.get("limit") or 200), 500))
         import shutil
 
@@ -825,6 +885,9 @@ class ProjectToolExecutor:
 
     def _replace_text(self, arguments: dict[str, Any]) -> ToolObservation:
         path = self._path(arguments.get("path"), must_exist=True)
+        reason = self._trust_error("write", path=self._relative(path))
+        if reason:
+            return self._trust_refusal("write", reason)
         self._check_pmc_edit(path)
         old = str(arguments.get("old_text") or "")
         new = str(arguments.get("new_text") or "")
@@ -853,6 +916,9 @@ class ProjectToolExecutor:
 
     def _write_file(self, arguments: dict[str, Any]) -> ToolObservation:
         path = self._path(arguments.get("path"))
+        reason = self._trust_error("write", path=self._relative(path))
+        if reason:
+            return self._trust_refusal("write", reason)
         self._check_pmc_edit(path)
         overwrite = bool(arguments.get("overwrite", False))
         if path.exists() and not overwrite:
@@ -876,6 +942,9 @@ class ProjectToolExecutor:
         command = str(arguments.get("command") or "").strip()
         if not command:
             raise ValueError("run_command requires a command.")
+        reason = self._trust_error("command", command=command)
+        if reason:
+            return self._trust_refusal("command", reason)
         if any(pattern.search(command) for pattern in _DESTRUCTIVE_COMMAND_PATTERNS):
             return ToolObservation(
                 status="error",

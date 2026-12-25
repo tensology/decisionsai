@@ -272,7 +272,15 @@ def create_app() -> FastAPI:
                     path.startswith("/static/development/planning/")
                     or path in {"/static/development/styles.css", "/static/development/app.js"}
                 )
-                if request.query_params.get("v") and not always_revalidate:
+                requested_version = request.query_params.get("v") or ""
+                valid_static_token = True
+                if path.startswith("/static/") and requested_version:
+                    # Internal ES module imports use hand-maintained ?v= tokens.
+                    # Only cache immutably when the token matches the file's mtime;
+                    # otherwise revalidate so a stale token never pins old JS/CSS.
+                    relative_static = path[len("/static/"):]
+                    valid_static_token = requested_version == _static_mtime_token(relative_static)
+                if requested_version and not always_revalidate and valid_static_token:
                     response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
                     if "pragma" in response.headers:
                         del response.headers["Pragma"]
@@ -597,6 +605,14 @@ def create_app() -> FastAPI:
     async def diagram_page_with_slash(request: Request):
         return page_templates.TemplateResponse(request, "diagram/diagram.html", _template_context(request, "/diagram"))
 
+    @app.get("/harness", response_class=HTMLResponse)
+    async def harness_page_no_slash(request: Request):
+        return page_templates.TemplateResponse(request, "harness/index.html", _template_context(request, "/harness"))
+
+    @app.get("/harness/", response_class=HTMLResponse)
+    async def harness_page_with_slash(request: Request):
+        return page_templates.TemplateResponse(request, "harness/index.html", _template_context(request, "/harness"))
+
     @app.get("/downloads", response_class=HTMLResponse)
     async def downloads_page_no_slash(request: Request):
         return RedirectResponse(url="/settings#downloads", status_code=307)
@@ -710,6 +726,13 @@ def create_app() -> FastAPI:
         logger.info("Laya submission API mounted at /api/laya/submissions")
     except Exception as e:
         logger.error("Failed to load Laya submission routes: %s", e, exc_info=True)
+
+    try:
+        from distr.gui.web.routes.harness import router as harness_panel_router
+        app.include_router(harness_panel_router, tags=["harness"])
+        logger.info("Harness panel API mounted at /api/harness/panel")
+    except Exception as e:
+        logger.error("Failed to load Harness panel routes: %s", e, exc_info=True)
 
     try:
         from distr.gui.web.routes.selfimprove import router as selfimprove_router

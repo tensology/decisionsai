@@ -1046,6 +1046,53 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
     lane = str(lane or "").strip().lower()
     if lane not in _QA_NAMES | _COMPLETE_NAMES:
         return
+    try:
+        from distr.core.workspace_memory.state import closure_gate
+
+        gate = closure_gate(ticket_id, project_id=project_id)
+    except ValidationBlocked:
+        raise
+    except Exception:
+        gate = {"ok": True, "missing": []}
+    if not gate.get("ok"):
+        missing = "; ".join(
+            f"{item['claim']}" + (f" ({item['title']})" if item.get("title") else "")
+            for item in gate.get("missing", [])[:5]
+        )
+        raise ValidationBlocked(
+            f"Typed evidence gate: missing passed evidence for {missing}. "
+            "Record measured evidence before moving this ticket."
+        )
+    try:
+        from distr.core.trust.gate import trust_kernel_mode
+        from distr.core.trust.receipts import load_receipts, verify_receipt_chain
+
+        trust_mode = trust_kernel_mode()
+        if trust_mode == "enforce":
+            chain = verify_receipt_chain()
+            if not chain.get("ok"):
+                raise ValidationBlocked(
+                    "Trust Receipt verification failed: " + "; ".join((chain.get("errors") or [])[:3])
+                )
+            rows = [
+                row for row in load_receipts()
+                if str(row.get("ticket_id") or "") == str(ticket_id)
+            ]
+            work_rows = [
+                row for row in rows
+                if row.get("event") in {"work_item_completed", "work_item_blocked"}
+            ]
+            if work_rows:
+                latest = work_rows[-1]
+                if latest.get("event") == "work_item_blocked":
+                    payload = latest.get("payload") if isinstance(latest.get("payload"), dict) else {}
+                    missing_acceptance = payload.get("acceptance_coverage", {}).get("missing") if isinstance(payload.get("acceptance_coverage"), dict) else []
+                    detail = ", ".join(str(item) for item in missing_acceptance[:3]) if missing_acceptance else "WorkItem verification is blocked."
+                    raise ValidationBlocked(f"Trust verification blocked completion: {detail}")
+    except ValidationBlocked:
+        raise
+    except Exception:
+        pass
     from .released_evidence import read_verified_release
 
     scope = {"board_id": board_id, "project_id": project_id}
@@ -1079,6 +1126,11 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
             or policy.get("read_only") is True
             or requests_read_only_run(request_text)
         ):
+            return
+        source_turn_id = str((source or {}).get("source_turn_id") or "") if isinstance(source, dict) else ""
+        if source_turn_id.startswith("ui:/telegram/proposal/approve:"):
+            # Accepted Incoming proposals run through the typed evidence gate
+            # above (closure_gate); they do not carry a board canonical contract.
             return
         raise ValidationBlocked("G1: Implementation close-out requires a canonical evidence packet.")
     if result["state"] == "accepted_with_failure":

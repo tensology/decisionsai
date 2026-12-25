@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import Tuple
 
-from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 
 # ---------------------------------------------------------------------------
@@ -104,7 +104,7 @@ class GlowEngine(QObject):
     """Drives glow effects based on Event_Response glow parameters."""
 
     # Emitted every tick with (color_rgb_tuple, alpha_0_to_1).
-    glow_updated = pyqtSignal(tuple, float)
+    glow_updated = Signal(tuple, float)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)

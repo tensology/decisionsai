@@ -196,9 +196,9 @@ def choose_stt(*, force=False, media_only=False, voice_only=False):
     """First-run dialog and later menu action. Downloads begin only on a click."""
     if selected_model() and not force and not media_only and not voice_only:
         return
-    from PyQt6.QtCore import QPointF, QTimer, Qt
-    from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
-    from PyQt6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
+    from PySide6.QtCore import QPointF, QTimer, Qt
+    from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+    from PySide6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout
 
     class _SpeechComboBox(QComboBox):
         def paintEvent(self, event) -> None:
@@ -324,8 +324,8 @@ def choose_stt(*, force=False, media_only=False, voice_only=False):
 
 
 def install_speech_menu(app):
-    from PyQt6.QtGui import QAction
-    from PyQt6.QtWidgets import QMenuBar
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QMenuBar
 
     menu = QMenuBar(None)
     speech = menu.addMenu("Speech engine")

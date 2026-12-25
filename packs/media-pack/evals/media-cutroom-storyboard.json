@@ -1,0 +1,22 @@
+{
+  "skill_name": "media-cutroom-storyboard",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Create a storyboard shot list with scene beats and b-roll for the product launch video",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Book a haircut appointment for Tuesday afternoon",
+        "owner": ""
+      },
+      {
+        "prompt": "Summarize quarterly asteroid telemetry",
+        "owner": ""
+      }
+    ]
+  },
+  "evals": []
+}

@@ -11,7 +11,7 @@ import time
 from typing import Any, Optional
 import uuid
 
-from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from distr.core.human_engagement import (
     EngagementIntent,

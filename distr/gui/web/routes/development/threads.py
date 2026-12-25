@@ -16,6 +16,9 @@ from distr.gui.web.security import require_internal_token_dependency, require_in
 
 
 def register_routes(router, templates):
+    from .trust_routes import register_trust_routes
+
+    register_trust_routes(router, templates)
     @router.get("/workflows/studio/tasks/{chat_id}/lifecycle",
                 dependencies=[Depends(require_internal_token_dependency)])
     async def thread_lifecycle_status(chat_id: int):
@@ -1605,6 +1608,31 @@ def register_routes(router, templates):
             logger.error("Studio skill capture failed: %s", e, exc_info=True)
             return JSONResponse({"detail": str(e)}, status_code=500)
 
+
+    @router.get("/workflows/studio/tasks/{chat_id}/work-items")
+    async def workflow_studio_work_items(chat_id: int):
+        try:
+            from distr.core.workflow.chunk_scheduler import list_thread_work_items
+
+            items = await asyncio.to_thread(list_thread_work_items, int(chat_id))
+            return JSONResponse({"success": True, "chat_id": int(chat_id), "work_items": items})
+        except Exception as e:
+            logger.error("List thread WorkItems failed: %s", e, exc_info=True)
+            return JSONResponse({"detail": str(e)}, status_code=500)
+
+    @router.get("/workflows/studio/telemetry")
+    async def workflow_studio_telemetry(limit: int = Query(default=5000, ge=1, le=50000)):
+        try:
+            from distr.core.workflow.queue_metrics import snapshot
+
+            from distr.core.perf import span as perf_span
+
+            with perf_span("api.threads.telemetry", limit=int(limit)):
+                data = await asyncio.to_thread(snapshot, limit=int(limit))
+            return JSONResponse({"success": True, **data})
+        except Exception as e:
+            logger.error("Workflow telemetry failed: %s", e, exc_info=True)
+            return JSONResponse({"detail": str(e)}, status_code=500)
 
     @router.get("/workflows/studio/tasks/{chat_id}/subagents")
     async def workflow_studio_list_subagents(chat_id: int):

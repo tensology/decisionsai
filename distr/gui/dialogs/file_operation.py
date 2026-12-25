@@ -7,11 +7,11 @@ import logging
 import os
 from pathlib import Path
 from typing import List, Tuple, Dict, Optional
-from PyQt6.QtWidgets import (
+from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
     QTextEdit, QMessageBox, QLineEdit, QCheckBox
 )
-from PyQt6.QtCore import Qt
+from PySide6.QtCore import Qt
 
 logger = logging.getLogger(__name__)
 
@@ -442,8 +442,8 @@ class FileOperationConfirmationDialog(QDialog):
     def _center_on_screen(self):
         """Center the dialog on the same screen as the parent window (Oracle), or primary screen if no parent."""
         try:
-            from PyQt6.QtWidgets import QApplication
-            from PyQt6.QtCore import QPoint
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtCore import QPoint
             
             app = QApplication.instance()
             if app:
@@ -533,8 +533,8 @@ class FileOperationConfirmationDialog(QDialog):
         # from within the button click handler, which can cause crashes when
         # the dialog is shown via exec() from a QTimer callback
         try:
-            from PyQt6.QtCore import QTimer
-            from PyQt6.QtWidgets import QDialog
+            from PySide6.QtCore import QTimer
+            from PySide6.QtWidgets import QDialog
             
             # Use QTimer to defer the accept() call to the next event loop iteration
             # This prevents nested event loop issues that can crash the application
@@ -566,7 +566,7 @@ class FileOperationConfirmationDialog(QDialog):
             except Exception as e2:
                 logger.error(f"Error calling dialog.accept() in fallback: {e2}", exc_info=True)
                 try:
-                    from PyQt6.QtWidgets import QDialog
+                    from PySide6.QtWidgets import QDialog
                     self.done(QDialog.DialogCode.Accepted)
                 except Exception:
                     try:
@@ -680,8 +680,8 @@ def confirm_file_operations(operations: List[Tuple[str, str, List[str]]],
         return True  # No operations to confirm
     
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QCoreApplication
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QCoreApplication
         
         # Check if we have QApplication
         app_instance = QCoreApplication.instance()
@@ -783,8 +783,8 @@ def confirm_file_operations_with_plan(plan: Dict,
         logger.debug(f"Could not check file operation confirmation setting: {e}")
     
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QCoreApplication
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QCoreApplication
         
         # Check if we have QApplication
         app_instance = QCoreApplication.instance()
@@ -817,7 +817,7 @@ def confirm_file_operations_with_plan(plan: Dict,
             # Use provided parent_window, or try to find the main window as parent
             if parent_window is None:
                 try:
-                    from PyQt6.QtWidgets import QApplication
+                    from PySide6.QtWidgets import QApplication
                     app = QApplication.instance()
                     if app:
                         # Try to find the main window
@@ -860,7 +860,7 @@ def confirm_file_operations_with_plan(plan: Dict,
             result = None
             try:
                 # Ensure we're in the main thread before calling exec()
-                from PyQt6.QtCore import QThread
+                from PySide6.QtCore import QThread
                 current_thread = QThread.currentThread()
                 main_thread = app_instance.thread()
                 
@@ -952,7 +952,7 @@ def confirm_file_operations_with_plan(plan: Dict,
             logger.error(f"Error creating/showing dialog: {dialog_error}", exc_info=True)
             # Try to show a simple message box as fallback
             try:
-                from PyQt6.QtWidgets import QMessageBox
+                from PySide6.QtWidgets import QMessageBox
                 msg = QMessageBox()
                 msg.setIcon(QMessageBox.Icon.Warning)
                 msg.setWindowTitle("File Operation Confirmation")

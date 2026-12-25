@@ -193,7 +193,7 @@ _STOP_RE = re.compile(
     re.IGNORECASE,
 )
 _ROUTE_RE = re.compile(
-    r"\b(codex|cursor|claude(?:\s+code)?|ornith|ollama|openrouter|local\s+model|"
+    r"\b(codex|cursor|claude(?:\s+code)?|qwen4|ollama|openrouter|local\s+model|"
     r"free\s+model|provider|swap\s+(?:the\s+)?model|change\s+(?:the\s+)?model)\b",
     re.IGNORECASE,
 )
@@ -215,7 +215,7 @@ def classify_steering(message: str) -> SteeringDecision:
         token = route_match.group(1).lower()
         preference = (
             "claude_code" if token.startswith("claude") else
-            "local" if token in {"ornith", "ollama", "local model"} else
+            "local" if token in {"qwen4", "ollama", "local model"} else
             "free" if token == "free model" else
             token.replace(" ", "_")
         )

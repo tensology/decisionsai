@@ -438,7 +438,7 @@ def test_memory_projection_does_not_include_provider_or_model():
 def test_free_policy_preserves_explicit_board_scoped_local_model():
     route = {
         "backend": "pi",
-        "model": "ornith:35b",
+        "model": "qwen4:35b",
         "source": "board_override",
         "complexity": "medium",
     }
@@ -449,18 +449,18 @@ def test_free_policy_preserves_explicit_board_scoped_local_model():
         settings={},
     )
     assert resolved["backend"] == "pi"
-    assert resolved["model"] == "ornith:35b"
+    assert resolved["model"] == "qwen4:35b"
     assert resolved["policy_source"] == "board_override_preserved"
 
 
 def test_free_policy_does_not_replace_concrete_model_when_source_metadata_is_missing():
     resolved = apply_workflow_model_policy(
-        {"backend": "pi", "model": "ornith:35b"},
+        {"backend": "pi", "model": "qwen4:35b"},
         workflow=type("Workflow", (), {"run_settings": '{"free_only": true}'})(),
         config={"model_policy": {"prefer_local": True}},
         settings={},
     )
-    assert resolved["model"] == "ornith:35b"
+    assert resolved["model"] == "qwen4:35b"
     assert resolved["policy_source"] == "selected_route_preserved"
 
 
@@ -512,7 +512,7 @@ def test_explicit_prefer_local_policy_can_reselect_resolved_codex_route(monkeypa
     monkeypatch.setattr(
         "distr.core.project_cli_backends.models_catalog.pi_cli_models",
         lambda settings: [
-            {"id": "ornith:9b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4", "provider": "ollama", "local": True, "free": True},
         ],
     )
     resolved = apply_workflow_model_policy(
@@ -523,14 +523,14 @@ def test_explicit_prefer_local_policy_can_reselect_resolved_codex_route(monkeypa
     )
 
     assert resolved["backend"] == "pi"
-    assert resolved["model"] == "ornith:9b"
+    assert resolved["model"] == "qwen4"
 
 
 def test_explicit_codex_step_is_not_given_an_ollama_model_by_workflow_preference(monkeypatch):
     monkeypatch.setattr(
         "distr.core.project_cli_backends.models_catalog.pi_cli_models",
         lambda settings: [
-            {"id": "ornith:9b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4", "provider": "ollama", "local": True, "free": True},
         ],
     )
     resolved = apply_workflow_model_policy(
@@ -549,19 +549,19 @@ def test_auto_step_policy_routes_medium_implementation_to_configured_ornith(monk
     monkeypatch.setattr(
         "distr.core.project_cli_backends.models_catalog.pi_cli_models",
         lambda settings: [
-            {"id": "ornith:35b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4:35b", "provider": "ollama", "local": True, "free": True},
         ],
     )
     resolved = apply_auto_step_role_policy(
         {"backend": "codex", "model": "auto", "complexity": "medium"},
         workflow=type("Workflow", (), {"run_settings": '{"auto_route_models": true}'})(),
         config={"model": "auto"},
-        settings={"coding_llm_provider": "ollama", "coding_llm_model": "ornith:35b"},
+        settings={"coding_llm_provider": "ollama", "coding_llm_model": "qwen4:35b"},
         step_role="implementation",
     )
 
     assert resolved["backend"] == "pi"
-    assert resolved["model"] == "ornith:35b"
+    assert resolved["model"] == "qwen4:35b"
     assert resolved["model_provider"] == "ollama"
     assert resolved["auto_detected"] is True
     assert resolved["step_role"] == "implementation"
@@ -572,11 +572,11 @@ def test_auto_step_policy_can_plan_with_codex_then_implement_with_ornith(monkeyp
     monkeypatch.setattr(
         "distr.core.project_cli_backends.models_catalog.pi_cli_models",
         lambda settings: [
-            {"id": "ornith:35b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4:35b", "provider": "ollama", "local": True, "free": True},
         ],
     )
     workflow = type("Workflow", (), {"run_settings": '{"auto_route_models": true}'})()
-    settings = {"coding_llm_provider": "ollama", "coding_llm_model": "ornith:35b"}
+    settings = {"coding_llm_provider": "ollama", "coding_llm_model": "qwen4:35b"}
 
     planning = apply_auto_step_role_policy(
         {"backend": "pi", "model": "auto", "complexity": "medium"},
@@ -596,7 +596,7 @@ def test_auto_step_policy_can_plan_with_codex_then_implement_with_ornith(monkeyp
 
     assert planning["backend"] == "codex"
     assert implementation["backend"] == "pi"
-    assert implementation["model"] == "ornith:35b"
+    assert implementation["model"] == "qwen4:35b"
     assert implementation["model_provider"] == "ollama"
 
 
@@ -622,7 +622,7 @@ def test_auto_step_policy_honors_free_local_preference_before_paid_high_risk_esc
     monkeypatch.setattr(
         "distr.core.project_cli_backends.models_catalog.pi_cli_models",
         lambda settings: [
-            {"id": "ornith:35b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4:35b", "provider": "ollama", "local": True, "free": True},
             {"id": "free-planner", "provider": "openrouter", "local": False, "free": True},
         ],
     )
@@ -631,7 +631,7 @@ def test_auto_step_policy_honors_free_local_preference_before_paid_high_risk_esc
         (),
         {"run_settings": '{"auto_route_models": true, "prefer_free_local": true}'},
     )()
-    settings = {"coding_llm_provider": "ollama", "coding_llm_model": "ornith:35b"}
+    settings = {"coding_llm_provider": "ollama", "coding_llm_model": "qwen4:35b"}
 
     planning = apply_auto_step_role_policy(
         {"backend": "codex", "model": "auto", "complexity": "high"},
@@ -654,10 +654,10 @@ def test_auto_step_policy_honors_free_local_preference_before_paid_high_risk_esc
     )
 
     assert planning["backend"] == "pi"
-    assert planning["model"] == "ornith:35b"
+    assert planning["model"] == "qwen4:35b"
     assert planning["model_provider"] == "ollama"
     assert implementation["backend"] == "pi"
-    assert implementation["model"] == "ornith:35b"
+    assert implementation["model"] == "qwen4:35b"
     assert implementation["model_provider"] == "ollama"
     assert implementation["task_profile"]["intent"] == "implementation"
     assert implementation.get("fallback_chain") == []
@@ -681,7 +681,7 @@ def test_auto_step_policy_uses_default_deepseek_review_after_codex():
 def test_auto_step_policy_does_nothing_when_auto_detection_is_off(monkeypatch):
     monkeypatch.setattr(
         "distr.core.project_cli_backends.models_catalog.pi_cli_models",
-        lambda settings: [{"id": "ornith:35b", "provider": "ollama", "local": True}],
+        lambda settings: [{"id": "qwen4:35b", "provider": "ollama", "local": True}],
     )
     resolved = apply_auto_step_role_policy(
         {"backend": "codex", "model": "auto", "complexity": "medium"},
@@ -704,7 +704,7 @@ def test_auto_step_policy_preserves_evidence_backed_failover_on_loop_retry():
         },
         workflow=type("Workflow", (), {"run_settings": '{"auto_route_models": true}'})(),
         config={"model": "auto"},
-        settings={"coding_llm_provider": "ollama", "coding_llm_model": "ornith:9b"},
+        settings={"coding_llm_provider": "ollama", "coding_llm_model": "qwen4"},
         step_role="implementation",
     )
 
@@ -728,7 +728,7 @@ def test_runtime_provider_fallback_helper_removed_and_ready_route_keeps_harness(
 
 def test_auto_fallback_ladder_is_removed_for_deterministic_harness():
     chain = build_auto_fallback_chain(
-        {"backend": "pi", "model": "ornith:35b", "model_provider": "ollama"},
+        {"backend": "pi", "model": "qwen4:35b", "model_provider": "ollama"},
         settings={"openrouter_enabled": True, "openrouter_key": "configured"},
     )
     assert chain == []
@@ -738,9 +738,9 @@ def test_high_complexity_auto_uses_stronger_installed_local_not_configured_9b(mo
     monkeypatch.setattr(
         "distr.core.project_cli_backends.models_catalog.pi_cli_models",
         lambda settings: [
-            {"id": "ornith:9b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4", "provider": "ollama", "local": True, "free": True},
             {"id": "qwen2.5-coder:7b", "provider": "ollama", "local": True, "free": True},
-            {"id": "ornith:35b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4:35b", "provider": "ollama", "local": True, "free": True},
         ],
     )
     resolved = apply_auto_step_role_policy(
@@ -751,13 +751,13 @@ def test_high_complexity_auto_uses_stronger_installed_local_not_configured_9b(mo
             {"run_settings": '{"auto_route_models": true, "prefer_free_local": true}'},
         )(),
         config={"model_policy": {"mode": "auto", "prefer_local": True}},
-        settings={"coding_llm_provider": "ollama", "coding_llm_model": "ornith:9b"},
+        settings={"coding_llm_provider": "ollama", "coding_llm_model": "qwen4"},
         step_role="planning",
     )
 
     assert resolved["backend"] == "pi"
     assert resolved["model_provider"] == "ollama"
-    assert resolved["model"] == "ornith:35b"
+    assert resolved["model"] == "qwen4:35b"
 
 
 def test_auto_learns_not_to_repeat_a_proven_limited_local_worker(tmp_path, monkeypatch):
@@ -768,7 +768,7 @@ def test_auto_learns_not_to_repeat_a_proven_limited_local_worker(tmp_path, monke
     record_provider_execution(
         ProviderCertificationStore(path),
         provider="ollama",
-        model="ornith:9b",
+        model="qwen4",
         capabilities=["project_execution"],
         success=False,
         route_failure=False,
@@ -777,8 +777,8 @@ def test_auto_learns_not_to_repeat_a_proven_limited_local_worker(tmp_path, monke
     monkeypatch.setattr(
         "distr.core.project_cli_backends.models_catalog.pi_cli_models",
         lambda settings: [
-            {"id": "ornith:9b", "provider": "ollama", "local": True, "free": True},
-            {"id": "ornith:35b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4:35b", "provider": "ollama", "local": True, "free": True},
         ],
     )
 
@@ -790,11 +790,11 @@ def test_auto_learns_not_to_repeat_a_proven_limited_local_worker(tmp_path, monke
             {"run_settings": '{"auto_route_models": true, "prefer_free_local": true}'},
         )(),
         config={"model_policy": {"mode": "auto", "prefer_local": True}},
-        settings={"coding_llm_provider": "ollama", "coding_llm_model": "ornith:9b"},
+        settings={"coding_llm_provider": "ollama", "coding_llm_model": "qwen4"},
         step_role="planning",
     )
 
-    assert resolved["model"] == "ornith:35b"
+    assert resolved["model"] == "qwen4:35b"
 
 
 def test_auto_avoids_openrouter_free_catalog_during_real_429_cooldown(monkeypatch):
@@ -841,16 +841,16 @@ def test_auto_model_selection_reuses_run_scoped_catalog_cache(monkeypatch):
     )
     settings = {
         "coding_llm_provider": "ollama",
-        "coding_llm_model": "ornith:9b",
+        "coding_llm_model": "qwen4",
         "_pi_cli_models_cache": [
-            {"id": "ornith:9b", "provider": "ollama", "local": True, "free": True},
-            {"id": "ornith:35b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4:35b", "provider": "ollama", "local": True, "free": True},
         ],
     }
 
     selected = _free_eligible_model(settings, complexity="high", prefer_local=True)
 
-    assert selected["model"] == "ornith:35b"
+    assert selected["model"] == "qwen4:35b"
 
 
 def test_free_eligible_model_never_silently_selects_a_paid_scoped_route():
@@ -900,12 +900,12 @@ def test_route_selection_message_names_model_role_and_reason_plainly():
         step_name="Implement menu validation",
         step_role="implementation",
         backend="pi",
-        model="ornith:35b",
+        model="qwen4:35b",
         provider="ollama",
         reason="Auto selected the configured local model for medium complexity.",
     )
 
-    assert "Ornith 35B, running locally" in message
+    assert "Qwen 4 35B, running locally" in message
     assert "for the implementation" in message
     assert "medium complexity" in message
     assert "route" not in message.lower()
@@ -931,7 +931,7 @@ def test_prefer_local_policy_honors_configured_ollama_coding_model(monkeypatch):
         "distr.core.project_cli_backends.models_catalog.pi_cli_models",
         lambda settings: [
             {"id": "codegemma:2b", "provider": "ollama", "local": True, "free": True},
-            {"id": "ornith:9b", "provider": "ollama", "local": True, "free": True},
+            {"id": "qwen4", "provider": "ollama", "local": True, "free": True},
         ],
     )
     resolved = apply_workflow_model_policy(
@@ -940,11 +940,11 @@ def test_prefer_local_policy_honors_configured_ollama_coding_model(monkeypatch):
         config={},
         settings={
             "coding_llm_provider": "ollama",
-            "coding_llm_model": "ornith:9b",
+            "coding_llm_model": "qwen4",
         },
     )
     assert resolved["backend"] == "pi"
-    assert resolved["model"] == "ornith:9b"
+    assert resolved["model"] == "qwen4"
     assert resolved["model_provider"] == "ollama"
     assert resolved["policy_reason"] == "Selected the configured local Ollama coding model."
 
@@ -1122,12 +1122,12 @@ def test_pi_workflow_command_honours_selected_local_provider_and_model():
         folder="/tmp/pizza-house",
         instruction="Scope the landing page.",
         origin="workflow",
-        model="ornith:35b",
+        model="qwen4:35b",
         adapter_options={"model_provider": "ollama"},
     )
     command = _pi_print_command("/usr/local/bin/pi", task)
     assert command[:8] == [
-        "/usr/local/bin/pi", "-p", "--mode", "json", "--provider", "ollama", "--model", "ornith:35b"
+        "/usr/local/bin/pi", "-p", "--mode", "json", "--provider", "ollama", "--model", "qwen4:35b"
     ]
     system_prompt = command[command.index("--append-system-prompt") + 1]
     assert "Status: <choose exactly one: completed, failed, or needs_input>" in system_prompt
@@ -1704,7 +1704,7 @@ def test_pi_recovers_missing_finish_reason_by_finalizing_same_session(monkeypatc
         folder=str(tmp_path),
         instruction="Audit the evidence gates.",
         origin="workflow",
-        model="ornith:35b",
+        model="qwen4:35b",
         execution_session_id=244,
         adapter_options={
             "model_provider": "ollama",
@@ -1875,7 +1875,7 @@ def test_long_running_local_pi_worker_emits_heartbeat_without_blocking_event_loo
         folder=str(tmp_path),
         instruction="Complete a local code task.",
         origin="workflow",
-        model="ornith:9b",
+        model="qwen4",
         adapter_options={"model_provider": "ollama"},
     )
     events: list[dict] = []
@@ -1895,7 +1895,7 @@ def test_long_running_local_pi_worker_emits_heartbeat_without_blocking_event_loo
     heartbeats = [event for event in events if event.get("type") == "heartbeat"]
     assert heartbeats
     assert heartbeats[-1]["backend"] == "pi"
-    assert heartbeats[-1]["model"] == "ornith:9b"
+    assert heartbeats[-1]["model"] == "qwen4"
 
 
 def test_pi_workflow_report_contract_rejects_unverified_or_failed_text():
@@ -2200,9 +2200,9 @@ Blockers: missing credentials
 
 
 def test_step_auto_model_inherits_concrete_board_route():
-    route = {"backend": "pi", "model": "ornith:35b", "source": "board_override"}
+    route = {"backend": "pi", "model": "qwen4:35b", "source": "board_override"}
     merged = StepExecutorMixin._apply_step_harness_overrides(route, {"model": "auto"})
-    assert merged["model"] == "ornith:35b"
+    assert merged["model"] == "qwen4:35b"
 
 
 def test_stored_coordination_route_is_not_reselected_by_runtime_auto_policy():
@@ -2648,11 +2648,11 @@ def test_step_auto_mode_ignores_stale_scoped_model_snapshot():
         "execution_route": {
             "enabled": True,
             "mode": "scoped",
-            "scoped_model_key": "ornith:35b",
+            "scoped_model_key": "qwen4:35b",
             "route_snapshot": {
                 "backend_id": "pi",
                 "provider": "ollama",
-                "model": "ornith:35b",
+                "model": "qwen4:35b",
                 "name": "Ornith 35B",
             },
         },
@@ -2675,11 +2675,11 @@ def test_step_scoped_dropdown_remains_the_pin_when_auto_is_off():
         "execution_route": {
             "enabled": True,
             "mode": "scoped",
-            "scoped_model_key": "ornith:35b",
+            "scoped_model_key": "qwen4:35b",
             "route_snapshot": {
                 "backend_id": "pi",
                 "provider": "ollama",
-                "model": "ornith:35b",
+                "model": "qwen4:35b",
                 "name": "Ornith 35B",
             },
         },
@@ -2693,7 +2693,7 @@ def test_step_scoped_dropdown_remains_the_pin_when_auto_is_off():
     assert StepExecutorMixin._step_execution_route_enabled(config) is True
     assert route["backend"] == "pi"
     assert route["model_provider"] == "ollama"
-    assert route["model"] == "ornith:35b"
+    assert route["model"] == "qwen4:35b"
 
 
 def test_opencode_translates_kilocode_route_and_scopes_project_folder(tmp_path):

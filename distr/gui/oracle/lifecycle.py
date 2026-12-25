@@ -6,10 +6,10 @@ Handles restart_app and exit_app.
 import logging
 import os
 
-from PyQt6 import QtCore, QtWidgets
-from PyQt6.QtCore import QTimer
-from PyQt6.QtGui import QIcon, QPixmap
-from PyQt6.QtWidgets import QApplication
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtWidgets import QApplication
 
 from distr.core.paths import ASSETS_DIR, ICONS_DIR
 from distr.core.runtime_lifecycle import append_runtime_event, write_exit_intent

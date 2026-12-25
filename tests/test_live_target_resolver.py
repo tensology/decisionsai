@@ -192,7 +192,7 @@ def test_semantic_annotate_screen_draws_animated_arrow_and_box_with_cache():
     """annotate_screen(kind='arrow'|'box', target=...) resolves semantically, caches hits, and paints cleanly."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication
     from distr.gui.copilot_overlay import create_qt_copilot_overlay
 
     displays = _displays()
@@ -677,7 +677,7 @@ def test_vision_grounding_handles_think_blocks_normalized_coords_and_secondary_m
 
 def test_interrupt_preserves_backdrop_and_rich_overlay_shapes_named_colors_and_ids():
     """interrupt() keeps backdrop frame for check(); step/card/edge-arrow/element-box/named-colors/annotation_id work."""
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication
     from distr.gui.copilot_overlay import choose_annotation_contrast, create_qt_copilot_overlay
 
     # 1) Named semantic colors ("green", "red") preserve real hue instead of collapsing to white

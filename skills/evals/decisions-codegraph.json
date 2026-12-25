@@ -1,0 +1,26 @@
+{
+  "skill_name": "decisions-codegraph",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "How does route_skills work? trace the call path and blast radius",
+        "top_k": 3
+      },
+      {
+        "prompt": "What calls evaluate_policy and how does it work in the codebase?",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Send an email with Gmail",
+        "owner": "gws-gmail-send"
+      },
+      {
+        "prompt": "Download a YouTube video transcript with yt-dlp",
+        "owner": "decisions-yt-dlp"
+      }
+    ]
+  },
+  "evals": []
+}

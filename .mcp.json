@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "decisions": {
+      "command": "/Users/paul/.virtualenvs/decisions/bin/python",
+      "args": [
+        "-m",
+        "distr.core.mcp_server"
+      ],
+      "env": {
+        "DECISIONS_PROJECT_DIR": "/Users/paul/development/TENSOLOGY/DECISIONS/DecisionsAI",
+        "DECISIONS_MCP_PROFILE": "standard",
+        "DECISIONS_MCP_SERVER_ENABLED": "1",
+        "DECISIONS_MCP_SERVER_RELAY": "0",
+        "PYTHONPATH": "/Users/paul/development/TENSOLOGY/DECISIONS/DecisionsAI"
+      }
+    }
+  }
+}

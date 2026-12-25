@@ -15,8 +15,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QTimer
-from PyQt6 import QtCore, QtWidgets
+from PySide6.QtCore import QTimer
+from PySide6 import QtCore, QtWidgets
 
 from distr.core.signals import signal_manager
 from distr.core.runtime_lifecycle import append_runtime_event
@@ -143,7 +143,15 @@ class EventHandlerMixin(
         """Route *event* to the correct handler method."""
 
         from distr.core.speech_turn_gate import gate_for
+        from distr.core.turn_runtime.arbiter import arbiter_for
         gate = gate_for(self)
+        arbiter = arbiter_for(self)
+        if event in {
+            "stt_capture_started", "stt_capture_stopped", "dictation_started", "dictation_stopped",
+            "dictation_processing_started", "dictation_processing_finished", "remote_turn_signal",
+            "tts_started", "playback_finished", "tts_stopped", "tts_error", "read_aloud_finished",
+        }:
+            arbiter.on_speech_event(event, data)
         if event == "chat_stream_started":
             gate.signal("stream:" + str(data.get("chat_id")), True)
             self._speech_gate_stream_id = data.get("chat_id")
@@ -160,10 +168,20 @@ class EventHandlerMixin(
             return
         if event == "background_speech_ready":
             from distr.core.speech_turn_gate import deliver_focused, submit_background
+            from distr.core.turn_runtime.arbiter import submit_speech as submit_arbiter_speech
             if gate.active or gate.busy() or gate.last_signal > data.get("_turn_gate_signal_at", float("-inf")):
                 submit_background(self, data)
             else:
-                deliver_focused(self, data)
+                def _deliver_background(payload, original=data):
+                    deliver_focused(self, {
+                        **original,
+                        "text": payload.get("text") or original.get("text", ""),
+                        "turn_id": payload.get("turn_id"),
+                        "_turn_gate_released": True,
+                        "_arbiter_delivered": True,
+                    })
+
+                submit_arbiter_speech(self, data, deliver=_deliver_background)
             return
 
         # --- Telegram transcription ---

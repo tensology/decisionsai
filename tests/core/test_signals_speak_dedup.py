@@ -56,7 +56,7 @@ def test_speak_text_directly_event_queue_uses_queue_even_with_qapplication(monke
     class _FakeApp:
         agent_event_queue = q
 
-    qt_widgets = types.ModuleType("PyQt6.QtWidgets")
+    qt_widgets = types.ModuleType("PySide6.QtWidgets")
 
     class _QApplication:
         @staticmethod
@@ -64,7 +64,7 @@ def test_speak_text_directly_event_queue_uses_queue_even_with_qapplication(monke
             return _FakeApp()
 
     qt_widgets.QApplication = _QApplication
-    monkeypatch.setitem(sys.modules, "PyQt6.QtWidgets", qt_widgets)
+    monkeypatch.setitem(sys.modules, "PySide6.QtWidgets", qt_widgets)
 
     signals_mod.speak_text_directly_event_queue("Synced 3 new messages from WhatsApp.")
 

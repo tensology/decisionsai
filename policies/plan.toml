@@ -1,0 +1,17 @@
+# Plan mode: read-only tools run; mutations require an explicit ask.
+
+[[rule]]
+name = "plan-read-only-allowed"
+toolName = "*"
+decision = "allow"
+priority = 500
+modes = ["plan"]
+readOnly = true
+
+[[rule]]
+name = "plan-mutations-ask"
+toolName = "*"
+decision = "ask_user"
+priority = 400
+modes = ["plan"]
+readOnly = false

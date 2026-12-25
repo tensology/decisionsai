@@ -1,0 +1,22 @@
+{
+  "skill_name": "cloud-deploy-checklist",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Prepare a Google Cloud deployment checklist with IAM quotas rollback and health checks",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Write a poem about spring flowers",
+        "owner": ""
+      },
+      {
+        "prompt": "Plan a garden layout with raised beds",
+        "owner": ""
+      }
+    ]
+  },
+  "evals": []
+}

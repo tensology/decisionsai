@@ -39,3 +39,13 @@ def test_an_empty_list_falls_back_to_the_builtin_default(fresh_db):
 
     proposal = {"origin": "local", "project_id": 1, "project_name": AUTO_ACCEPT_DEFAULT_PROJECTS[0]}
     assert auto_accept_skip_reason(proposal, {"incoming_proposals_auto_accept_projects": []}) == ""
+
+
+def test_dev_routine_auto_approve_projects_round_trips(fresh_db):
+    from distr.core.db import init_db
+
+    init_db()
+    from distr.core.utils import load_settings_from_db, save_settings_to_db
+
+    save_settings_to_db({"dev_routine_auto_approve_projects": [9, 12]})
+    assert load_settings_from_db().get("dev_routine_auto_approve_projects") == [9, 12]

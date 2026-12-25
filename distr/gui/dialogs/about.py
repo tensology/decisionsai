@@ -5,8 +5,8 @@ Shows app description, changelog, and credits in a tabbed layout.
 """
 
 from distr.core.paths import IMAGES_DIR
-from PyQt6 import QtWidgets, QtGui, QtCore
-from PyQt6.QtCore import Qt
+from PySide6 import QtWidgets, QtGui, QtCore
+from PySide6.QtCore import Qt
 import os
 import subprocess
 import sys
@@ -254,7 +254,7 @@ class AboutWindow(QtWidgets.QMainWindow):
     credits, and additional information in a styled window.
     """
 
-    locale_changed = QtCore.pyqtSignal(str)
+    locale_changed = QtCore.Signal(str)
 
     def __init__(self, parent=None):
         """
@@ -282,7 +282,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         self.activateWindow()
         if sys.platform == "darwin":
             try:
-                from PyQt6.QtGui import QGuiApplication
+                from PySide6.QtGui import QGuiApplication
 
                 if QGuiApplication.platformName() == "cocoa":
                     import objc
@@ -509,7 +509,7 @@ class AboutWindow(QtWidgets.QMainWindow):
             "The engine room": [
                 ("Pipecat - real-time voice framework", "https://pipecat.ai/"),
                 ("FastAPI - the relay and API surface", "https://fastapi.tiangolo.com/"),
-                ("PyQt6 - this very window and desktop overlays", "https://www.riverbankcomputing.com/software/pyqt/"),
+                ("PySide6 (Qt for Python, LGPL-3.0) - this very window and desktop overlays", "https://doc.qt.io/qtforpython-6/"),
                 ("Pydantic - validation that holds", "https://docs.pydantic.dev/"),
                 ("Playwright - browser automation", "https://playwright.dev/"),
                 ("PyAutoGUI - desktop actions", "https://pyautogui.readthedocs.io/"),
@@ -610,7 +610,7 @@ class AboutWindow(QtWidgets.QMainWindow):
         # The tab bar alignment is already set to left via CSS and tab_bar properties
         layout.addWidget(tab_widget)
 
-    @QtCore.pyqtSlot(str)
+    @QtCore.Slot(str)
     def _refresh_locale(self, lang: str) -> None:
         phrases = get_catalog(lang)["phrases"]
 

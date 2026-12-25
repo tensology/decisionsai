@@ -6,8 +6,8 @@ import signal
 from unittest.mock import MagicMock, patch
 
 _icons_dir = tempfile.gettempdir()
-from PyQt6.QtWidgets import QApplication, QListWidgetItem, QMainWindow, QListWidget
-from PyQt6.QtCore import Qt, QSize, QTimer
+from PySide6.QtWidgets import QApplication, QListWidgetItem, QMainWindow, QListWidget
+from PySide6.QtCore import Qt, QSize, QTimer
 # Add project root to path
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, project_root)

@@ -1,4 +1,4 @@
-from PyQt6.QtCore import QObject, pyqtSignal
+from PySide6.QtCore import QObject, Signal
 import time
 import threading
 import warnings
@@ -9,199 +9,199 @@ logger = logging.getLogger(__name__)
 class SignalManager(QObject):
 
     # Player window signals
-    show_player_window = pyqtSignal()
-    hide_player_window = pyqtSignal()
-    reset_player_window = pyqtSignal()
+    show_player_window = Signal()
+    hide_player_window = Signal()
+    reset_player_window = Signal()
 
     # Player control signals
-    player_play = pyqtSignal()   # Start/play animation
-    player_pause = pyqtSignal()  # Pause animation
-    player_stop = pyqtSignal()   # Stop and reset animation
+    player_play = Signal()   # Start/play animation
+    player_pause = Signal()  # Pause animation
+    player_stop = Signal()   # Stop and reset animation
 
-    stop_sound_player = pyqtSignal()
+    stop_sound_player = Signal()
 
     # Oracle signals
-    hide_oracle = pyqtSignal()
-    show_oracle = pyqtSignal()
-    change_oracle = pyqtSignal()
-    change_oracle_previous = pyqtSignal()
-    direct_oracle_change = pyqtSignal(str)
+    hide_oracle = Signal()
+    show_oracle = Signal()
+    change_oracle = Signal()
+    change_oracle_previous = Signal()
+    direct_oracle_change = Signal(str)
     # A skin's skin.json was edited in Settings > Skins; the active avatar
     # should re-read it without forcing a full skin switch.
-    skin_config_updated = pyqtSignal(str)
+    skin_config_updated = Signal(str)
     # Player-size controls changed: {"proportion", "px", "locked"}.
-    voice_player_scale_changed = pyqtSignal(dict)
-    oracle_position_changed = pyqtSignal(str)  # Emits position name (e.g., "Top Left")
-    oracle_size_changed = pyqtSignal(int)
+    voice_player_scale_changed = Signal(dict)
+    oracle_position_changed = Signal(str)  # Emits position name (e.g., "Top Left")
+    oracle_size_changed = Signal(int)
 
     # Transcription control
-    is_transcribing = pyqtSignal(bool)
+    is_transcribing = Signal(bool)
 
-    enable_tray = pyqtSignal()
-    disable_tray = pyqtSignal()
+    enable_tray = Signal()
+    disable_tray = Signal()
 
-    enable_hands_free = pyqtSignal()
-    disable_hands_free = pyqtSignal()
-    hands_free_mode_changed = pyqtSignal(bool)
+    enable_hands_free = Signal()
+    disable_hands_free = Signal()
+    hands_free_mode_changed = Signal(bool)
     # Another agent's progress while we wait on an agent-to-agent reply:
     # {type: start|token|done, agent_id, agent_name, text?}
-    agent_reply_progress = pyqtSignal(dict)
-    hands_free_command_requested = pyqtSignal(bool, bool)
+    agent_reply_progress = Signal(dict)
+    hands_free_command_requested = Signal(bool, bool)
 
     # Push-to-talk signals (GUI -> Agent requests)
-    push_to_talk_start = pyqtSignal()
-    push_to_talk_stop = pyqtSignal()
+    push_to_talk_start = Signal()
+    push_to_talk_stop = Signal()
 
     # Interrupt TTS signal (GUI -> Agent request)
-    interrupt_tts = pyqtSignal()
-    chat_cancel_requested = pyqtSignal(int, int)
+    interrupt_tts = Signal()
+    chat_cancel_requested = Signal(int, int)
 
     # A deliberate read-aloud (About "Read about") finished playing. The player
     # signals are not emitted for direct speech, so the button never reset.
-    read_aloud_finished = pyqtSignal()
+    read_aloud_finished = Signal()
 
     # STT state signals (Agent -> GUI confirmations)
-    stt_ready = pyqtSignal()            # STT service fully initialized - safe to use PTT
-    stt_capture_started = pyqtSignal()  # STT started capturing audio (PTT active)
-    stt_capture_stopped = pyqtSignal()  # STT stopped capturing audio (PTT released)
-    stt_hands_free_glow_on = pyqtSignal()
-    stt_hands_free_glow_off = pyqtSignal()
+    stt_ready = Signal()            # STT service fully initialized - safe to use PTT
+    stt_capture_started = Signal()  # STT started capturing audio (PTT active)
+    stt_capture_stopped = Signal()  # STT stopped capturing audio (PTT released)
+    stt_hands_free_glow_on = Signal()
+    stt_hands_free_glow_off = Signal()
 
     # Dictation signals (Agent -> GUI)
-    dictation_started = pyqtSignal()
-    dictation_stopped = pyqtSignal()
-    dictation_processing_started = pyqtSignal()
-    dictation_processing_finished = pyqtSignal()
+    dictation_started = Signal()
+    dictation_stopped = Signal()
+    dictation_processing_started = Signal()
+    dictation_processing_finished = Signal()
 
     # Dictation hotkey signals (GUI hotkey -> Agent)
-    dictation_hotkey_pressed = pyqtSignal()
-    dictation_hotkey_released = pyqtSignal()
-    ticket_dictation_hotkey_pressed = pyqtSignal()
-    ticket_dictation_hotkey_released = pyqtSignal()
+    dictation_hotkey_pressed = Signal()
+    dictation_hotkey_released = Signal()
+    ticket_dictation_hotkey_pressed = Signal()
+    ticket_dictation_hotkey_released = Signal()
 
     # Shortcut settings changed (web/native settings -> live hotkey listeners)
-    shortcut_settings_changed = pyqtSignal()
+    shortcut_settings_changed = Signal()
     # Non-conversational LLM / tool settings changed (Vision, Coding, Image, Video, Computer Use)
-    tool_settings_refreshed = pyqtSignal()
+    tool_settings_refreshed = Signal()
 
     # Voice/action handler signals
-    voice_set_is_listening = pyqtSignal(bool)
+    voice_set_is_listening = Signal(bool)
 
     # Chat signals
-    chat_created = pyqtSignal(int)
-    chat_updated = pyqtSignal(int)
-    chat_cleared = pyqtSignal(int)
-    chat_deleted = pyqtSignal(int)
-    current_chat_changed = pyqtSignal(int)
-    agent_context_updated = pyqtSignal(int)  # Chat ID when agent context (model/voice/persona) should sync
-    tool_executed = pyqtSignal(object)  # dict payload: {chat_id, tool_name, args_summary, result_summary, status, timestamp}
-    workflow_event = pyqtSignal(object)  # dict payload: durable chat timeline event for workflow/subagent progress
+    chat_created = Signal(int)
+    chat_updated = Signal(int)
+    chat_cleared = Signal(int)
+    chat_deleted = Signal(int)
+    current_chat_changed = Signal(int)
+    agent_context_updated = Signal(int)  # Chat ID when agent context (model/voice/persona) should sync
+    tool_executed = Signal(object)  # dict payload: {chat_id, tool_name, args_summary, result_summary, status, timestamp}
+    workflow_event = Signal(object)  # dict payload: durable chat timeline event for workflow/subagent progress
 
-    exit_app = pyqtSignal()
-    restart_app = pyqtSignal()
-    show_about_window = pyqtSignal()
+    exit_app = Signal()
+    restart_app = Signal()
+    show_about_window = Signal()
 
     # Telegram connection signals
-    telegram_connected = pyqtSignal(str, str, int)  # (short_code, app_user_id, telegram_user_id)
+    telegram_connected = Signal(str, str, int)  # (short_code, app_user_id, telegram_user_id)
 
-    trigger_new_chat = pyqtSignal()
+    trigger_new_chat = Signal()
 
     # Chat streaming signals
-    chat_stream_started = pyqtSignal(int)
-    chat_stream_token = pyqtSignal(str)
-    chat_stream_finished = pyqtSignal(int)
-    chat_stream_error = pyqtSignal(str)
-    chat_message_added = pyqtSignal(int, str, str, object)  # chat_id, role, content, persisted row id
-    typing_indicator_changed = pyqtSignal(bool)
+    chat_stream_started = Signal(int)
+    chat_stream_token = Signal(str)
+    chat_stream_finished = Signal(int)
+    chat_stream_error = Signal(str)
+    chat_message_added = Signal(int, str, str, object)  # chat_id, role, content, persisted row id
+    typing_indicator_changed = Signal(bool)
     # chat_id, status_text, done, clear_live_preview, discard_live_preview
-    transcription_progress = pyqtSignal(int, str, bool, bool, bool)
+    transcription_progress = Signal(int, str, bool, bool, bool)
 
     # Chat input signals (GUI -> Agent)
     # (text, is_telegram, uploaded_image_path, speak=None)
-    send_text_input = pyqtSignal(str, bool, str, object)
+    send_text_input = Signal(str, bool, str, object)
 
     # Workflow execution signals
-    step_waiting_for_feedback = pyqtSignal(int, int, int, str)            # step_id, workflow_id, run_id, result_text
-    workflow_finished = pyqtSignal(int, str)                              # session_id, summary
-    workflow_run_all_requested = pyqtSignal(int, object, object, str)     # session_id, steps_data, run_id, session_type
-    workflow_execute_step_requested = pyqtSignal(int, int, str, object)   # step_id, session_id, instruction, chat_id
-    workflow_cancel_requested = pyqtSignal(int)                           # session_id
-    workflow_skip_step_requested = pyqtSignal(int)                        # session_id
-    workflow_continue_requested = pyqtSignal(int, str)                    # session_id, optional_input
+    step_waiting_for_feedback = Signal(int, int, int, str)            # step_id, workflow_id, run_id, result_text
+    workflow_finished = Signal(int, str)                              # session_id, summary
+    workflow_run_all_requested = Signal(int, object, object, str)     # session_id, steps_data, run_id, session_type
+    workflow_execute_step_requested = Signal(int, int, str, object)   # step_id, session_id, instruction, chat_id
+    workflow_cancel_requested = Signal(int)                           # session_id
+    workflow_skip_step_requested = Signal(int)                        # session_id
+    workflow_continue_requested = Signal(int, str)                    # session_id, optional_input
 
     # Deprecated step_runner_* signal names are forwarded to the workflow_*
     # signals above via __getattr__. They will be removed after one release cycle.
     # See _DEPRECATED_SIGNAL_ALIASES below.
-    set_speaker_enabled = pyqtSignal(bool)
+    set_speaker_enabled = Signal(bool)
 
     # Web routes -> main thread
-    web_send_to_agent_requested = pyqtSignal(int, str, bool, object, object, object)
-    web_create_chat_emits_requested = pyqtSignal(int, str, bool, object, object, object, object)
-    web_load_chat_in_agent_requested = pyqtSignal(int)
-    web_chat_compacted = pyqtSignal(int)
-    web_load_chat_and_process_requested = pyqtSignal(int, str, bool, bool)
+    web_send_to_agent_requested = Signal(int, str, bool, object, object, object)
+    web_create_chat_emits_requested = Signal(int, str, bool, object, object, object, object)
+    web_load_chat_in_agent_requested = Signal(int)
+    web_chat_compacted = Signal(int)
+    web_load_chat_and_process_requested = Signal(int, str, bool, bool)
 
     # EULA
-    eula_accepted = pyqtSignal()
+    eula_accepted = Signal()
 
     # Action recording signals
-    action_recording_started = pyqtSignal(int)       # action_id when recording starts
-    action_recording_stopped = pyqtSignal(int)       # action_id when recording stops
+    action_recording_started = Signal(int)       # action_id when recording starts
+    action_recording_stopped = Signal(int)       # action_id when recording stops
 
     # Action playback signals
-    action_playback_finished = pyqtSignal()          # playback completed naturally
-    action_playback_stopped = pyqtSignal(str)        # playback stopped/failed (reason)
-    start_action_recording = pyqtSignal()            # Request to start recording
-    start_action_recording_with_id = pyqtSignal(int)
-    stop_action_recording = pyqtSignal()             # Request to stop recording
-    waiting_for_action_name = pyqtSignal(int)
-    set_action_name = pyqtSignal(int, str)
-    action_recording_cancelled = pyqtSignal(int)
+    action_playback_finished = Signal()          # playback completed naturally
+    action_playback_stopped = Signal(str)        # playback stopped/failed (reason)
+    start_action_recording = Signal()            # Request to start recording
+    start_action_recording_with_id = Signal(int)
+    stop_action_recording = Signal()             # Request to stop recording
+    waiting_for_action_name = Signal(int)
+    set_action_name = Signal(int, str)
+    action_recording_cancelled = Signal(int)
 
     # Action signals
-    action_created = pyqtSignal(int)
-    play_action_by_name = pyqtSignal(str)
-    play_recording_file = pyqtSignal(str)
-    speak_text_directly = pyqtSignal(str)
-    background_speech_requested = pyqtSignal(str, str)
+    action_created = Signal(int)
+    play_action_by_name = Signal(str)
+    play_recording_file = Signal(str)
+    speak_text_directly = Signal(str)
+    background_speech_requested = Signal(str, str)
 
     # Step recording signals
-    start_step_recording = pyqtSignal(int)   # step_id to start recording for
-    stop_step_recording = pyqtSignal()
-    step_recording_started = pyqtSignal(int)
-    step_recording_stopped = pyqtSignal(int)
+    start_step_recording = Signal(int)   # step_id to start recording for
+    stop_step_recording = Signal()
+    step_recording_started = Signal(int)
+    step_recording_stopped = Signal(int)
 
     # Workflow signals
-    workflow_created = pyqtSignal(int)
-    workflow_updated = pyqtSignal(int)
-    workflow_deleted = pyqtSignal(int)
-    workflow_node_created = pyqtSignal(int, str)
-    workflow_node_updated = pyqtSignal(int, str)
-    workflow_node_deleted = pyqtSignal(int, str)
-    workflow_reload_required = pyqtSignal(int)
+    workflow_created = Signal(int)
+    workflow_updated = Signal(int)
+    workflow_deleted = Signal(int)
+    workflow_node_created = Signal(int, str)
+    workflow_node_updated = Signal(int, str)
+    workflow_node_deleted = Signal(int, str)
+    workflow_reload_required = Signal(int)
 
     # Agent reload
-    reload_agent = pyqtSignal()
-    agent_reload_started = pyqtSignal()  # Notification only: do not connect to reload_agent_session
+    reload_agent = Signal()
+    agent_reload_started = Signal()  # Notification only: do not connect to reload_agent_session
 
     # Model hot-reload (change LLM model without restarting whole agent)
-    model_hot_reload = pyqtSignal(str, str, object)  # provider, model_name, chat_id
+    model_hot_reload = Signal(str, str, object)  # provider, model_name, chat_id
 
     # Voice hot-reload (change TTS voice without restarting whole agent)
-    voice_hot_reload = pyqtSignal(str, str)  # voice_provider, voice_model
+    voice_hot_reload = Signal(str, str)  # voice_provider, voice_model
 
     # Audio settings signals
-    playback_speed_changed = pyqtSignal(float)
-    speech_volume_changed = pyqtSignal(int)       # 0-100
-    vad_threshold_changed = pyqtSignal(int)       # 0-100
-    bargein_mode_changed = pyqtSignal(str)        # 'smart' | 'always' | 'off'
-    elevenlabs_voice_settings_changed = pyqtSignal(float, float, float, bool)
-    audio_devices_changed = pyqtSignal(str, str)  # input_device, output_device
-    audio_device_lists_updated = pyqtSignal(list, list)  # newly_added_outputs, newly_added_inputs
-    stt_model_changed = pyqtSignal(str)
+    playback_speed_changed = Signal(float)
+    speech_volume_changed = Signal(int)       # 0-100
+    vad_threshold_changed = Signal(int)       # 0-100
+    bargein_mode_changed = Signal(str)        # 'smart' | 'always' | 'off'
+    elevenlabs_voice_settings_changed = Signal(float, float, float, bool)
+    audio_devices_changed = Signal(str, str)  # input_device, output_device
+    audio_device_lists_updated = Signal(list, list)  # newly_added_outputs, newly_added_inputs
+    stt_model_changed = Signal(str)
 
     # Files indexed notification
-    files_indexed = pyqtSignal(str)
+    files_indexed = Signal(str)
 
     # Mapping of deprecated step_runner_* signal names to their workflow_* replacements.
     # Kept for one release cycle to allow consumers to migrate.
@@ -243,7 +243,7 @@ class SignalManager(QObject):
     def disconnect_all(self):
         for attr_name in dir(self):
             attr = getattr(self, attr_name)
-            if isinstance(attr, pyqtSignal):
+            if isinstance(attr, Signal):
                 try:
                     attr.disconnect()
                 except TypeError:

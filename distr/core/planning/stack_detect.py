@@ -161,7 +161,7 @@ def _detect_qt(root: Path, files: Iterable[Path]) -> Stack | None:
 
 
 _QT_PY = re.compile(r"\b(?:QMainWindow|QWidget|QDialog)\b")
-_QT_IMPORT = re.compile(r"\b(?:PyQt6|PyQt5|PySide6|PySide2)\b")
+_QT_IMPORT = re.compile(r"\b(?:PySide6|PyQt5|PySide6|PySide2)\b")
 
 
 def _detect_pyqt(root: Path, files: Iterable[Path]) -> Stack | None:

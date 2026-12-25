@@ -8,10 +8,10 @@ and a HintOverlay that shows keyboard shortcuts below the countdown/pause circle
 """
 import logging
 import os
-from PyQt6.QtCore import Qt, QTimer, QUrl
-from PyQt6.QtGui import QPainter, QColor, QFont, QCursor, QGuiApplication
-from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
-from PyQt6.QtWidgets import QWidget
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QPainter, QColor, QFont, QCursor, QGuiApplication
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+from PySide6.QtWidgets import QWidget
 
 logger = logging.getLogger(__name__)
 

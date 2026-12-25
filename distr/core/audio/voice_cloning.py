@@ -71,7 +71,7 @@ def process_custom_voice(voice_id: int) -> None:
 def _transcribe_via_loaded_agent_stt(file_path: str, timeout_seconds: float = 2.5) -> str | None:
     """Route transcription to the already-loaded agent STT service when available."""
     try:
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
         app = QApplication.instance()
         if not app or not hasattr(app, "agent_command_queue"):
             return None

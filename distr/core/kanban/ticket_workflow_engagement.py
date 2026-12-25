@@ -379,9 +379,9 @@ def build_route_selection_message(
     """Describe a selected worker in language useful over Telegram voice notes."""
     backend_key = (backend or "").strip().lower()
     model_key = (model or "").strip().lower()
-    if model_key.startswith("ornith:"):
-        size = model_key.split(":", 1)[1].upper()
-        worker = f"Ornith {size}, running locally"
+    if model_key.startswith("qwen4"):
+        size = model_key.split(":", 1)[1].upper() if ":" in model_key else ""
+        worker = f"Qwen 4 {size}".strip() + ", running locally"
     elif model_key == "tencent/hy3-preview":
         worker = "Tencent HY3 Preview through OpenRouter"
     else:
@@ -663,7 +663,7 @@ def _run_context(run_id: int) -> dict[str, Any]:
 
 def _telegram_manager_from_app():
     try:
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
 
         app = QApplication.instance()
         return getattr(app, "telegram_manager", None) if app else None

@@ -133,8 +133,21 @@ def decide_proposal(key_hash: str, decision: str, *, chat_id: Any = None) -> dic
         if decision == "accept":
             from distr.core.incoming.proposals import create_proposal_thread
 
-            create_proposal_thread(match, start_work=True, require_review=True, telegram_chat_id=recipient)
+            chat_id = create_proposal_thread(match, start_work=True, require_review=True, telegram_chat_id=recipient)
+            queued = False
+            try:
+                from distr.core.chat import _chat_params
+                from distr.core.db import Chat, get_session
+
+                with get_session() as db:
+                    chat = db.get(Chat, int(chat_id))
+                    receipt = (_chat_params(chat.params).get("incoming_proposal_handoff") or {}) if chat is not None else {}
+                    queued = bool(receipt.get("start_pending")) and not bool(receipt.get("started"))
+            except Exception:
+                queued = False
             audit("proposal_accepted_from_telegram", title=title, key_hash=key_hash)
+            if queued:
+                return {"text": f"Queued \u201c{title}\u201d behind the current project work; I'll start it as soon as the workspace is free."}
             return {"text": f"Great, I've started work on \u201c{title}\u201d."}
         from distr.core.incoming.proposals import dismiss_proposal
 

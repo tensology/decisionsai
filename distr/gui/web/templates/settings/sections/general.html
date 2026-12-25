@@ -278,8 +278,11 @@
         <!-- Voice Setup Group -->
         <div id="voice_setup_wrapper" class="w-full llm-config-panel" data-general-panel="voice">
             <div class="border border-[#565869] rounded-lg rounded-tl-none p-6 bg-[#1a1f3a]">
-                <!-- Provider and Voice Selection Row -->
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 items-end">
+                <!-- Default Voice Setup callout -->
+                <div id="voice_default_callout" class="voice-default-callout mb-6 rounded-lg border border-[#fb923c] bg-[#20264d] px-4 pb-4 pt-3">
+                    <div class="mb-3 text-xs font-bold uppercase tracking-[0.12em] text-[#fb923c]">Default voice setup</div>
+                    <!-- Provider and Voice Selection Row -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                     <div>
                         <label for="tts_provider" class="block text-sm font-medium text-[#ececf1] mb-2">Provider:</label>
                         <select id="tts_provider" name="tts_provider"
@@ -339,6 +342,7 @@
                                 <path d="M12 2a10 10 0 0 1 10 10" stroke-linecap="round"/>
                             </svg>
                         </button>
+                    </div>
                     </div>
                     </div>
                 </div>

@@ -3,6 +3,9 @@
 // Plugins ›, Subagents, Background Tasks, Artifacts) with clean in-card
 // drill-downs and responsive collapse on narrower screens.
 
+import { patchChildren } from '../shell/dom-patch.js?v=20261224-perf-r3';
+import { recordRender } from '../shell/render-metrics.js?v=20261224-perf-r3';
+
 const COLLAPSE_KEY = 'decisions.thread.overview.collapsed.v1';
 
 const ICONS = {
@@ -39,6 +42,16 @@ export function createThreadStickyInfo({ context, actions, el }) {
         subagentsLoading: false,
         spawningSubagent: false,
         showSpawnForm: false,
+        workItems: [],
+        workItemsLoadedFor: null,
+        workItemsLoading: false,
+        telemetry: null,
+        telemetryLoading: false,
+        trust: null,
+        trustLoadedFor: null,
+        trustLoading: false,
+        proofLoadingFor: '',
+        proofByWorkItem: {},
     };
 
     function esc(value) {
@@ -131,6 +144,75 @@ export function createThreadStickyInfo({ context, actions, el }) {
         if (Array.isArray(state.subagents) && state.subagents.length) return state.subagents;
         const fromChat = context.currentChat?.development_subagents;
         return Array.isArray(fromChat) ? fromChat : [];
+    }
+
+    function threadWorkItems() {
+        if (Array.isArray(state.workItems) && state.workItems.length) return state.workItems;
+        const fromChat = context.currentChat?.development_work_items;
+        return Array.isArray(fromChat) ? fromChat : [];
+    }
+
+    async function loadWorkItems(force = false) {
+        const chatId = Number(context.currentChat?.id || 0);
+        if (!chatId) return;
+        if (!force && state.workItemsLoadedFor === chatId) return;
+        if (state.workItemsLoading) return;
+        state.workItemsLoading = true;
+        try {
+            const resp = await actions.api(`/workflows/studio/tasks/${chatId}/work-items`).catch(() => null);
+            if (resp && Array.isArray(resp.work_items)) {
+                state.workItems = resp.work_items;
+                if (context.currentChat) context.currentChat.development_work_items = resp.work_items;
+            }
+            state.workItemsLoadedFor = chatId;
+        } finally {
+            state.workItemsLoading = false;
+            render();
+        }
+    }
+
+    async function loadTrust(force = false) {
+        const chatId = Number(context.currentChat?.id || 0);
+        if (!chatId) return;
+        if (!force && state.trustLoadedFor === chatId) return;
+        if (state.trustLoading) return;
+        state.trustLoading = true;
+        try {
+            const resp = await actions.api(`/workflows/studio/tasks/${chatId}/trust`).catch(() => null);
+            if (resp && typeof resp === 'object') state.trust = resp;
+            state.trustLoadedFor = chatId;
+        } finally {
+            state.trustLoading = false;
+            render();
+        }
+    }
+
+    async function loadProof(workItemId) {
+        const id = String(workItemId || '').trim();
+        if (!id || state.proofLoadingFor === id) return;
+        state.proofLoadingFor = id;
+        render();
+        try {
+            const resp = await actions.api(`/workflows/studio/work-items/${encodeURIComponent(id)}/receipt`).catch(() => null);
+            if (resp && typeof resp === 'object') {
+                state.proofByWorkItem = { ...state.proofByWorkItem, [id]: resp };
+            }
+        } finally {
+            state.proofLoadingFor = '';
+            render();
+        }
+    }
+
+    async function loadTelemetry() {
+        if (state.telemetryLoading) return;
+        state.telemetryLoading = true;
+        try {
+            const resp = await actions.api('/workflows/studio/telemetry?limit=5000').catch(() => null);
+            if (resp && typeof resp === 'object') state.telemetry = resp;
+        } finally {
+            state.telemetryLoading = false;
+            render();
+        }
     }
 
     function runningTerminalCount() {
@@ -363,6 +445,111 @@ export function createThreadStickyInfo({ context, actions, el }) {
             .join('')}</div>`;
     }
 
+    function chunkStatusLabel(status) {
+        const st = String(status || 'pending').toLowerCase();
+        return ({ pending: 'Pending', queued: 'Queued', running: 'Running', passed: 'Passed', completed: 'Passed', failed: 'Failed', blocked: 'Blocked', skipped: 'Skipped' })[st] || st;
+    }
+
+    function workItemProgressHtml(item) {
+        const chunks = Array.isArray(item?.chunks) ? item.chunks : [];
+        if (!chunks.length) return '';
+        const segments = chunks.map((chunk) => {
+            const st = String(chunk.status || 'pending').toLowerCase();
+            const label = `${chunk.title || 'Chunk'} — ${chunkStatusLabel(st)}`;
+            return `<span class="overview-chunk-seg status-${esc(st)}" title="${esc(label)}" aria-label="${esc(label)}"></span>`;
+        }).join('');
+        const passed = chunks.filter((c) => ['passed', 'completed', 'skipped'].includes(String(c.status || '').toLowerCase())).length;
+        return `<div class="overview-workitem-progress" role="img" aria-label="${passed} of ${chunks.length} chunks passed">
+            <div class="overview-chunk-bar">${segments}</div>
+            <span class="overview-workitem-progress-label">${passed}/${chunks.length} chunks</span>
+        </div>`;
+    }
+
+    function renderWorkItemsDetail() {
+        if (state.workItemsLoading && !state.workItems.length) return '<div class="overview-empty">Loading work items...</div>';
+        const items = threadWorkItems();
+        const toolbar = `<div class="overview-sub-toolbar">
+            <span>${items.length} ${items.length === 1 ? 'work item' : 'work items'}</span>
+            <div class="overview-sub-actions"><button type="button" class="overview-link-btn" data-overview-refresh-workitems>Refresh</button></div>
+        </div>`;
+        if (!items.length) return `${toolbar}<div class="overview-empty">No broken-down work items for this thread yet.</div>`;
+        return toolbar + items.slice(0, 4).map((item) => {
+            const stateName = String(item.state || 'queued').toLowerCase();
+            const chunks = Array.isArray(item.chunks) ? item.chunks : [];
+            const readiness = item.readiness && typeof item.readiness === 'object' ? item.readiness : null;
+            const metaParts = [
+                item.altitude ? `Altitude: ${String(item.altitude)}` : '',
+                item.depth ? `Depth: ${String(item.depth)}` : '',
+                item.complexity ? `Complexity: ${String(item.complexity).toUpperCase()}` : '',
+                item.risk ? `Risk: ${String(item.risk)}` : '',
+                readiness && readiness.score !== null && readiness.score !== undefined ? `Readiness: ${Math.round(Number(readiness.score) * 100)}%` : '',
+                item.source ? `Source: ${String(item.source)}` : '',
+            ].filter(Boolean);
+            const nonGoals = Array.isArray(item.non_goals) && item.non_goals.length
+                ? `<span class="overview-workitem-goals">Non-goals: ${esc(item.non_goals.join('; '))}</span>`
+                : '';
+            const openQuestions = Array.isArray(item.open_questions) && item.open_questions.length
+                ? `<span class="overview-workitem-questions">Open: ${esc(item.open_questions.join('; '))}</span>`
+                : '';
+            const recon = item.recon && typeof item.recon === 'object' ? item.recon : null;
+            const reconHtml = recon
+                ? `<span class="overview-workitem-recon">Recon: ${(recon.affected_files || []).length} file(s) · ${(recon.symbols || []).length} symbol(s) · ${(recon.tests || []).length} test(s)</span>`
+                : '';
+            const chunkHtml = chunks.map((chunk) => {
+                const st = String(chunk.status || 'pending').toLowerCase();
+                const route = chunk.route && typeof chunk.route === 'object' ? chunk.route : {};
+                const selected = route.selected && typeof route.selected === 'object' ? route.selected : {};
+                const routeBits = [
+                    chunk.depth ? `depth ${chunk.depth}` : '',
+                    route.tier ? `tier ${route.tier}` : '',
+                    selected.backend || selected.model ? [selected.backend, selected.model].filter(Boolean).join('/') : '',
+                    chunk.worker_id ? `worker ${chunk.worker_id}` : '',
+                ].filter(Boolean);
+                const review = chunk.review && typeof chunk.review === 'object' ? chunk.review : null;
+                const reviewHtml = review
+                    ? `<span class="overview-chunk-review status-${review.passed ? 'passed' : 'failed'}">Review: ${review.passed ? 'passed' : `${(review.defects || []).length} defect(s)`}</span>`
+                    : '';
+                const paths = Array.isArray(chunk.allowed_paths) && chunk.allowed_paths.length
+                    ? `<span class="overview-chunk-paths">Paths: ${esc(chunk.allowed_paths.join(', '))}</span>`
+                    : '';
+                const result = chunk.result && typeof chunk.result === 'object' ? chunk.result : null;
+                const detailText = result ? String(result.error || result.summary || '') : '';
+                const evidenceCount = result && Array.isArray(result.evidence) ? result.evidence.length : 0;
+                const deps = Array.isArray(chunk.depends_on) && chunk.depends_on.length ? `<span class="overview-chunk-deps">depends on ${esc(chunk.depends_on.join(', '))}</span>` : '';
+                const candidates = Array.isArray(chunk.candidates) ? chunk.candidates : [];
+                const candidatesHtml = candidates.length
+                    ? `<span class="overview-chunk-candidates">Candidates: ${esc(candidates.map((c) => `#${Number(c.index ?? 0) + 1} ${c.selected ? 'selected' : c.passed ? 'passed' : 'failed'}`).join(' · '))}</span>`
+                    : '';
+                return `<div class="overview-chunk-card status-${esc(st)}">
+                    <div class="overview-chunk-head">
+                        <span class="sticky-dot status-${esc(st)}"></span>
+                        <strong>${esc(chunk.title || chunk.goal || 'Chunk')}</strong>
+                        <span class="overview-chunk-status">${esc(chunkStatusLabel(st))}</span>
+                    </div>
+                    ${routeBits.length ? `<code class="overview-chunk-meta">${esc(routeBits.join(' · '))}</code>` : ''}
+                    ${paths}
+                    ${deps}
+                    ${detailText ? `<span class="overview-chunk-detail">${esc(detailText.slice(0, 180))}</span>` : ''}
+                    ${candidatesHtml}
+                    ${reviewHtml}
+                    ${evidenceCount ? `<span class="overview-chunk-evidence">${evidenceCount} evidence ${evidenceCount === 1 ? 'item' : 'items'}</span>` : ''}
+                </div>`;
+            }).join('');
+            return `<section class="overview-workitem">
+                <div class="overview-workitem-head">
+                    <strong>${esc(item.title || item.goal || 'Work item')}</strong>
+                    <span class="overview-workitem-state status-${esc(stateName)}">${esc(stateName.replaceAll('_', ' '))}</span>
+                </div>
+                ${metaParts.length ? `<code class="overview-workitem-meta">${esc(metaParts.join(' · '))}</code>` : ''}
+                ${nonGoals}
+                ${openQuestions}
+                ${reconHtml}
+                ${workItemProgressHtml(item)}
+                <div class="overview-chunk-list">${chunkHtml || '<div class="overview-empty">No chunks compiled.</div>'}</div>
+            </section>`;
+        }).join('');
+    }
+
     function renderTasksDetail() {
         const tasks = threadTasks();
         if (!tasks.length) return '<div class="overview-empty">No background tasks running.</div>';
@@ -390,6 +577,105 @@ export function createThreadStickyInfo({ context, actions, el }) {
             .join('')}</div>`;
     }
 
+    function telemetryMetric(label, value) {
+        return `<div class="overview-telemetry-metric"><span class="overview-telemetry-label">${esc(label)}</span><strong class="overview-telemetry-value">${esc(value)}</strong></div>`;
+    }
+
+    function renderTelemetryDetail() {
+        if (state.telemetryLoading && !state.telemetry) return '<div class="overview-empty">Loading telemetry...</div>';
+        const t = state.telemetry || {};
+        const first = t.work_items?.first_pass || {};
+        const chunks = t.chunks || {};
+        const turns = t.turns || {};
+        const clar = t.clarifications || {};
+        const readiness = t.readiness || {};
+        const recon = t.recon || {};
+        const review = t.review || {};
+        const cand = t.candidates || {};
+        const rate = (value) => value === null || value === undefined ? 'n/a' : `${Math.round(Number(value) * 100)}%`;
+        const secs = (stats) => stats && stats.count ? `${Number(stats.p50 || 0).toFixed(1)}s p50` : 'n/a';
+        return `<div class="overview-sub-toolbar"><span>Local queue / turn metrics</span><div class="overview-sub-actions"><button type="button" class="overview-link-btn" data-overview-refresh-telemetry>Refresh</button></div></div>
+            <div class="overview-telemetry-grid">
+                ${telemetryMetric('First-pass rate', rate(first.first_pass_rate))}
+                ${telemetryMetric('Rework rate', rate(first.rework_rate))}
+                ${telemetryMetric('Work items done', `${t.work_items?.done || 0}`)}
+                ${telemetryMetric('Chunk success', rate(chunks.success_rate))}
+                ${telemetryMetric('Queue wait', secs(t.queue_wait_seconds))}
+                ${telemetryMetric('Clarifications', `${clar.asked || 0} asked / ${clar.answered || 0} answered`)}
+                ${telemetryMetric('Readiness', `${readiness.evaluated || 0} evaluated`)}
+                ${telemetryMetric('Recon avg files', `${Number(recon.avg_files || 0).toFixed(1)}`)}
+                ${telemetryMetric('Review pass', rate(review.pass_rate))}
+                ${telemetryMetric('Candidates', `${cand.selected || 0} selected / ${cand.evaluated || 0}`)}
+                ${telemetryMetric('Turns completed', `${turns.completed || 0}`)}
+                ${telemetryMetric('Speech cued / resumed', `${turns.speech_cued || 0} / ${turns.speech_resumed || 0}`)}
+                ${telemetryMetric('Responses lost', `${turns.responses_lost || 0}`)}
+                ${telemetryMetric('TTS overlaps', `${turns.overlaps || 0}`)}
+            </div>`;
+    }
+
+    function trustBadge(status) {
+        const key = String(status || 'incomplete').toLowerCase();
+        const label = key === 'verified' ? 'Verified' : key === 'blocked' ? 'Blocked' : 'Incomplete';
+        return `<span class="overview-trust-status status-${esc(key)}">${esc(label)}</span>`;
+    }
+
+    function renderTrustDetail() {
+        if (state.trustLoading && !state.trust) return '<div class="overview-empty">Loading trust scorecard...</div>';
+        const score = state.trust?.scorecard;
+        if (!score) return '<div class="overview-empty">No WorkItem trust contract in this thread yet.</div>';
+        const status = String(score.status || 'incomplete').toLowerCase();
+        const coverage = score.acceptance || {};
+        const evidence = score.evidence || {};
+        const proof = score.proof || {};
+        const scope = score.scope_drift || {};
+        const verifications = score.verifications || {};
+        const reviews = score.reviews || {};
+        const requirements = Array.isArray(score.requirement_map) ? score.requirement_map : [];
+        const checks = Array.isArray(score.checks) ? score.checks : [];
+        const changed = Array.isArray(score.changed_paths) ? score.changed_paths : [];
+        const allowed = Array.isArray(score.contract?.allowed_write_paths) ? score.contract.allowed_write_paths : [];
+        const proofData = state.proofByWorkItem[score.work_item_id];
+        const proofLoading = state.proofLoadingFor === score.work_item_id;
+        const acceptanceText = `${Number(coverage.covered?.length || 0)}/${Number(coverage.required?.length || 0)}`;
+        const evidenceText = `${Number(evidence.passing || 0)}/${Number(evidence.total || 0)}`;
+        const checkRows = checks.length
+            ? checks.slice(0, 8).map((row) => `<div class="overview-trust-row"><span class="overview-trust-mark ${row.passed ? 'ok' : 'bad'}">${row.passed ? '✓' : '✕'}</span><span class="overview-trust-command">${esc(row.command || 'check')}</span><span class="overview-trust-meta">${esc(row.verifier || '')}${row.exit_code !== null && row.exit_code !== undefined ? ` · exit ${esc(row.exit_code)}` : ''}</span></div>`).join('')
+            : '<div class="overview-empty">No verification checks recorded.</div>';
+        const requirementRows = requirements.length
+            ? requirements.map((row) => `<div class="overview-trust-row"><span class="overview-trust-mark ${row.covered ? 'ok' : 'bad'}">${row.covered ? '✓' : '○'}</span><span class="overview-trust-command">${esc(row.requirement)}</span><span class="overview-trust-meta">${row.covered ? 'evidence linked' : 'missing'}</span></div>`).join('')
+            : '<div class="overview-empty">No acceptance criteria recorded.</div>';
+        const scopeHtml = `<div class="overview-trust-section"><strong>Scope</strong>
+            <div class="overview-chunk-meta">Changed: ${changed.length ? changed.map((p) => `<code>${esc(p)}</code>`).join(', ') : 'none'}</div>
+            <div class="overview-chunk-meta">Allowed: ${allowed.length ? allowed.map((p) => `<code>${esc(p)}</code>`).join(', ') : 'all project paths'}</div>
+            ${scope.ok === false ? `<div class="overview-chunk-detail">${esc((scope.defects || []).join('; '))}</div>` : ''}
+        </div>`;
+        const rollback = score.rollback && Object.keys(score.rollback).length
+            ? `<div class="overview-trust-section"><strong>Rollback</strong><div class="overview-chunk-meta">${esc(score.rollback.deploy_status || 'plan')} · ${esc(score.rollback.rollback_command || 'no command recorded')}</div></div>`
+            : '';
+        return `<div class="overview-sub-toolbar">
+                ${trustBadge(status)}
+                <div class="overview-sub-actions"><button type="button" class="overview-link-btn" data-overview-refresh-trust>Refresh</button></div>
+            </div>
+            <div class="overview-trust-title"><strong>${esc(score.title || 'Work item')}</strong>${score.contract?.id ? `<code>${esc(score.contract.id)}</code>` : ''}</div>
+            <div class="overview-telemetry-grid">
+                ${telemetryMetric('Acceptance', acceptanceText)}
+                ${telemetryMetric('Evidence', evidenceText)}
+                ${telemetryMetric('Verifier missing', `${Number(verifications.missing?.length || 0)}`)}
+                ${telemetryMetric('Review dissent', `${Number(reviews.dissent?.length || 0)}`)}
+                ${telemetryMetric('Rework', `${Number(score.rework_count || 0)}`)}
+                ${telemetryMetric('Cost', score.cost && score.cost.cost_usd !== undefined ? `$${Number(score.cost.cost_usd || 0).toFixed(2)}` : 'n/a')}
+            </div>
+            <div class="overview-trust-section"><strong>Requirements</strong><div class="overview-trust-list">${requirementRows}</div></div>
+            <div class="overview-trust-section"><strong>Independent checks</strong><div class="overview-trust-list">${checkRows}</div></div>
+            ${scopeHtml}
+            ${rollback}
+            <div class="overview-trust-section"><strong>Proof</strong>
+                <div class="overview-chunk-meta">${proof.receipt_id ? `Receipt ${esc(proof.receipt_id)}` : 'No receipt recorded'} · chain ${proof.chain_ok === false ? 'invalid' : 'verified'}</div>
+                <div class="overview-trust-actions"><button type="button" class="overview-link-btn" data-overview-proof="${esc(score.work_item_id)}"${proofLoading ? ' disabled' : ''}>${proofLoading ? 'Loading proof...' : 'Show me the proof'}</button></div>
+                ${proofData ? `<pre class="overview-proof-json">${esc(JSON.stringify(proofData, null, 2))}</pre>` : ''}
+            </div>`;
+    }
+
     function renderDetailView() {
         const titles = {
             files: 'Files',
@@ -398,6 +684,9 @@ export function createThreadStickyInfo({ context, actions, el }) {
             subagents: 'Subagents',
             tasks: 'Background Tasks',
             artifacts: 'Artifacts',
+            workitems: 'Work items & chunks',
+            telemetry: 'Telemetry',
+            trust: 'Trust Scorecard',
         };
         const title = titles[state.activePanel] || 'Overview';
         let body = '';
@@ -407,6 +696,9 @@ export function createThreadStickyInfo({ context, actions, el }) {
         else if (state.activePanel === 'subagents') body = renderSubagentsDetail();
         else if (state.activePanel === 'tasks') body = renderTasksDetail();
         else if (state.activePanel === 'artifacts') body = renderArtifactsDetail();
+        else if (state.activePanel === 'workitems') body = renderWorkItemsDetail();
+        else if (state.activePanel === 'telemetry') body = renderTelemetryDetail();
+        else if (state.activePanel === 'trust') body = renderTrustDetail();
 
         return `<div class="overview-card overview-card-detail" role="region" aria-label="${esc(title)}">
             <div class="overview-card-header">
@@ -427,6 +719,8 @@ export function createThreadStickyInfo({ context, actions, el }) {
         const subCount = threadSubagents().length;
         const taskCount = threadTasks().length;
         const artifacts = context.artifacts || [];
+        const workItems = threadWorkItems();
+        const activeWorkItem = workItems.find((item) => !['done', 'completed'].includes(String(item.state || '').toLowerCase())) || workItems[0] || null;
 
         const artifactRows = artifacts.length
             ? `<div class="overview-artifact-preview">${artifacts
@@ -508,6 +802,25 @@ export function createThreadStickyInfo({ context, actions, el }) {
                 </button>
             </div>
             <div class="overview-divider"></div>
+            <div class="overview-section-block">
+                <button type="button" class="overview-section-row" data-overview-action="workitems">
+                    <span class="overview-section-label">Work items</span>
+                    <span class="overview-count-pill">${workItems.length}</span>
+                </button>
+                ${activeWorkItem ? `<button type="button" class="overview-workitem-mini" data-overview-action="workitems">
+                    <span class="overview-workitem-mini-title">${esc(activeWorkItem.title || activeWorkItem.goal || 'Work item')}</span>
+                    ${workItemProgressHtml(activeWorkItem)}
+                </button>` : ''}
+                <button type="button" class="overview-section-row" data-overview-action="telemetry">
+                    <span class="overview-section-label">Telemetry</span>
+                    <span class="overview-count-pill">${state.telemetry?.work_items?.first_pass?.first_pass_rate !== undefined ? `${Math.round(Number(state.telemetry.work_items.first_pass.first_pass_rate || 0) * 100)}%` : 'view'}</span>
+                </button>
+                <button type="button" class="overview-section-row" data-overview-action="trust">
+                    <span class="overview-section-label">Trust Scorecard</span>
+                    <span class="overview-count-pill">${state.trust?.scorecard?.status ? esc(String(state.trust.scorecard.status)) : 'view'}</span>
+                </button>
+            </div>
+            <div class="overview-divider"></div>
             <button type="button" class="overview-section-row" data-overview-action="subagents">
                 <span class="overview-section-label">Subagents</span>
                 <span class="overview-count-pill">${subCount}</span>
@@ -547,6 +860,98 @@ export function createThreadStickyInfo({ context, actions, el }) {
         container.classList.toggle('overview-docked', dockRight);
     }
 
+    function bindHostEvents(host) {
+        if (!host || host.dataset.overviewEventsBound === '1') return;
+        host.dataset.overviewEventsBound = '1';
+        host.addEventListener('click', (event) => {
+            const target = event.target instanceof Element ? event.target : null;
+            if (!target) return;
+            if (target.closest('[data-overview-expand]')) {
+                if (isNarrowViewport()) state.narrowOpen = true;
+                else persistCollapsed(false);
+                render();
+                return;
+            }
+            if (target.closest('[data-overview-collapse]')) {
+                state.activePanel = '';
+                if (isNarrowViewport()) state.narrowOpen = false;
+                else persistCollapsed(true);
+                render();
+                return;
+            }
+            if (target.closest('[data-overview-back]')) {
+                state.activePanel = '';
+                render();
+                return;
+            }
+            const actionBtn = target.closest('[data-overview-action]');
+            if (actionBtn) {
+                const action = actionBtn.dataset.overviewAction;
+                if (action === 'review') {
+                    actions.openDiffDrawer?.('');
+                    return;
+                }
+                state.activePanel = action;
+                render();
+                if (action === 'terminal') loadTerminals(true);
+                if (action === 'subagents') loadSubagents(true);
+                if (action === 'workitems') loadWorkItems(true);
+                if (action === 'telemetry') loadTelemetry();
+                if (action === 'trust') loadTrust(true);
+                return;
+            }
+            const openFile = target.closest('[data-overview-open-file]');
+            if (openFile) {
+                actions.openDiffDrawer?.(openFile.dataset.overviewOpenFile || '');
+                return;
+            }
+            if (target.closest('[data-overview-refresh-terminals]')) { loadTerminals(true); return; }
+            if (target.closest('[data-overview-open-drawer]')) { actions.openTerminalDrawer?.(); return; }
+            if (target.closest('[data-overview-open-terminals]')) { actions.openTerminals?.(); return; }
+            if (target.closest('[data-overview-refresh-subagents]')) { loadSubagents(true); return; }
+            if (target.closest('[data-overview-refresh-workitems]')) { loadWorkItems(true); return; }
+            if (target.closest('[data-overview-refresh-telemetry]')) { loadTelemetry(); return; }
+            if (target.closest('[data-overview-refresh-trust]')) { loadTrust(true); return; }
+            const proof = target.closest('[data-overview-proof]');
+            if (proof) { loadProof(proof.dataset.overviewProof); return; }
+            if (target.closest('[data-overview-toggle-spawn]')) {
+                state.showSpawnForm = !state.showSpawnForm;
+                render();
+                return;
+            }
+            const stopSub = target.closest('[data-overview-stop-subagent]');
+            if (stopSub) { stopSubagent(stopSub.dataset.overviewStopSubagent); return; }
+            const removeSub = target.closest('[data-overview-remove-subagent]');
+            if (removeSub) { removeSubagent(removeSub.dataset.overviewRemoveSubagent); return; }
+            const artifact = target.closest('[data-overview-artifact]');
+            if (artifact) { actions.openArtifact?.(Number(artifact.dataset.overviewArtifact)); }
+        });
+        host.addEventListener('input', (event) => {
+            const searchInput = event.target instanceof Element ? event.target.closest('[data-overview-plugin-search]') : null;
+            if (!searchInput) return;
+            const pos = searchInput.selectionStart;
+            state.pluginFilter = searchInput.value;
+            render();
+            const nextInput = host.querySelector('[data-overview-plugin-search]');
+            if (nextInput) {
+                nextInput.focus();
+                try {
+                    nextInput.setSelectionRange(pos, pos);
+                } catch (_) {}
+            }
+        });
+        host.addEventListener('submit', (event) => {
+            const form = event.target instanceof Element ? event.target.closest('[data-overview-spawn-form]') : null;
+            if (!form) return;
+            event.preventDefault();
+            const fd = new FormData(form);
+            spawnSubagent(String(fd.get('role') || ''), String(fd.get('task') || ''), {
+                complexity: String(fd.get('complexity') || 'auto'),
+                read_only: fd.get('read_only') !== null,
+            });
+        });
+    }
+
     function render() {
         const host = el('thread-sticky-info');
         if (!host) return;
@@ -557,103 +962,32 @@ export function createThreadStickyInfo({ context, actions, el }) {
             return;
         }
 
+        const threadId = Number(context.currentChat?.id || 0);
+        if (threadId && state.workItemsLoadedFor !== threadId && !state.workItemsLoading) {
+            loadWorkItems(false);
+        }
+        if (threadId && state.trustLoadedFor !== threadId && !state.trustLoading) {
+            loadTrust(false);
+        }
         const expanded = isExpanded();
         host.classList.toggle('is-collapsed', !expanded);
         host.classList.toggle('is-narrow-open', expanded && isNarrowViewport());
         syncConversationClearance(true, expanded);
 
-        host.innerHTML = !expanded
+        const html = !expanded
             ? renderCollapsedToggle()
             : state.activePanel
             ? renderDetailView()
             : renderSummaryCard();
-
-        host.querySelector('[data-overview-expand]')?.addEventListener('click', () => {
-            if (isNarrowViewport()) state.narrowOpen = true;
-            else persistCollapsed(false);
-            render();
+        const started = performance.now();
+        const patchStats = patchChildren(host, html);
+        recordRender('sticky-info', {
+            durationMs: performance.now() - started,
+            patch: true,
+            ...patchStats,
+            panel: state.activePanel || (expanded ? 'summary' : 'collapsed'),
         });
-
-        host.querySelector('[data-overview-collapse]')?.addEventListener('click', () => {
-            state.activePanel = '';
-            if (isNarrowViewport()) state.narrowOpen = false;
-            else persistCollapsed(true);
-            render();
-        });
-
-        host.querySelector('[data-overview-back]')?.addEventListener('click', () => {
-            state.activePanel = '';
-            render();
-        });
-
-        host.querySelectorAll('[data-overview-action]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const action = btn.dataset.overviewAction;
-                if (action === 'review') {
-                    actions.openDiffDrawer?.('');
-                    return;
-                }
-                state.activePanel = action;
-                render();
-                if (action === 'terminal') loadTerminals(true);
-                if (action === 'subagents') loadSubagents(true);
-            });
-        });
-
-        host.querySelectorAll('[data-overview-open-file]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                actions.openDiffDrawer?.(btn.dataset.overviewOpenFile || '');
-            });
-        });
-
-        host.querySelector('[data-overview-refresh-terminals]')?.addEventListener('click', () => loadTerminals(true));
-        host.querySelector('[data-overview-open-drawer]')?.addEventListener('click', () => {
-            actions.openTerminalDrawer?.();
-        });
-        host.querySelector('[data-overview-open-terminals]')?.addEventListener('click', () => {
-            actions.openTerminals?.();
-        });
-
-        const searchInput = host.querySelector('[data-overview-plugin-search]');
-        if (searchInput) {
-            searchInput.addEventListener('input', (event) => {
-                const pos = event.target.selectionStart;
-                state.pluginFilter = event.target.value;
-                render();
-                const nextInput = host.querySelector('[data-overview-plugin-search]');
-                if (nextInput) {
-                    nextInput.focus();
-                    try {
-                        nextInput.setSelectionRange(pos, pos);
-                    } catch (_) {}
-                }
-            });
-        }
-
-        host.querySelector('[data-overview-refresh-subagents]')?.addEventListener('click', () => loadSubagents(true));
-        host.querySelector('[data-overview-toggle-spawn]')?.addEventListener('click', () => {
-            state.showSpawnForm = !state.showSpawnForm;
-            render();
-        });
-        host.querySelector('[data-overview-spawn-form]')?.addEventListener('submit', (event) => {
-            event.preventDefault();
-            const fd = new FormData(event.currentTarget);
-            spawnSubagent(String(fd.get('role') || ''), String(fd.get('task') || ''), {
-                complexity: String(fd.get('complexity') || 'auto'),
-                read_only: fd.get('read_only') !== null,
-            });
-        });
-        host.querySelectorAll('[data-overview-stop-subagent]').forEach((btn) => {
-            btn.addEventListener('click', () => stopSubagent(btn.dataset.overviewStopSubagent));
-        });
-        host.querySelectorAll('[data-overview-remove-subagent]').forEach((btn) => {
-            btn.addEventListener('click', () => removeSubagent(btn.dataset.overviewRemoveSubagent));
-        });
-        host.querySelectorAll('[data-overview-artifact]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                actions.openArtifact?.(Number(btn.dataset.overviewArtifact));
-            });
-        });
+        bindHostEvents(host);
     }
 
     function resetForThread() {
@@ -664,15 +998,67 @@ export function createThreadStickyInfo({ context, actions, el }) {
         state.terminalsLoadedFor = null;
         state.subagents = [];
         state.subagentsLoadedFor = null;
+        state.workItems = [];
+        state.workItemsLoadedFor = null;
+        state.trust = null;
+        state.trustLoadedFor = null;
+        state.trustLoading = false;
+        state.proofLoadingFor = '';
+        state.proofByWorkItem = {};
         render();
     }
 
     if (typeof window !== 'undefined') {
         let resizeTimer = 0;
+        let liveTimer = 0;
+        let lastRefreshAt = 0;
         window.addEventListener('resize', () => {
             clearTimeout(resizeTimer);
             resizeTimer = window.setTimeout(() => render(), 120);
         });
+        function scheduleLiveRefresh(delayMs = 180) {
+            if (context.workspaceMode !== 'chat' || document.visibilityState !== 'visible') return;
+            const chatId = Number(context.currentChat?.id || 0);
+            if (!chatId) return;
+            if (liveTimer) clearTimeout(liveTimer);
+            liveTimer = window.setTimeout(() => {
+                liveTimer = 0;
+                if (context.workspaceMode !== 'chat' || document.visibilityState !== 'visible') return;
+                if (Number(context.currentChat?.id || 0) !== chatId) return;
+                const stale = Date.now() - lastRefreshAt > 800;
+                if (stale) {
+                    lastRefreshAt = Date.now();
+                    loadWorkItems(true);
+                    loadTrust(true);
+                    if (state.activePanel === 'telemetry') loadTelemetry();
+                }
+            }, delayMs);
+        }
+        window.addEventListener('decisionsai-thread-event', (event) => {
+            if (Number(event?.detail?.chatId || 0) !== Number(context.currentChat?.id || 0)) return;
+            scheduleLiveRefresh(180);
+        });
+        window.addEventListener('decisionsai-event', (event) => {
+            const type = String(event?.detail?.type || '');
+            if (type === 'development.shell.updated' || type === 'orchestration.event'
+                || type.startsWith('workflow.') || type === 'sse.reconnected') {
+                scheduleLiveRefresh(250);
+            }
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') scheduleLiveRefresh(120);
+        });
+        window.addEventListener('focus', () => scheduleLiveRefresh(350));
+        // Disconnected fallback only; SSE/thread events drive normal updates.
+        window.setInterval(() => {
+            if (document.hidden || context.workspaceMode !== 'chat') return;
+            if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function'
+                && window.DecisionsAISSE.isConnected()) return;
+            const chatId = Number(context.currentChat?.id || 0);
+            if (!chatId) return;
+            loadWorkItems(true);
+            loadTrust(true);
+        }, 15000);
     }
 
     function syncSubagent(kind, subagent) {

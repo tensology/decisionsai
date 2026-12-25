@@ -12,8 +12,8 @@ import os
 os.environ['SKIP_PIPECAT_INIT'] = '1'
 os.environ['DISABLE_PIPECAT'] = '1'
 
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
 
 def main():
     app = QApplication(sys.argv)

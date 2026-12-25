@@ -27,7 +27,7 @@ from collections import deque
 from typing import Any, Optional
 from datetime import datetime, timezone, timedelta
 
-from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from distr.core.initiative.context import ContextAssembler
 from distr.core.initiative.draft_queue import DraftQueue, DraftEntry
@@ -634,7 +634,7 @@ def _maybe_suggest_from_desktop_awareness(settings: dict) -> None:
 
 class _InitiativeQtBridge(QObject):
     """Bridge signals so timer mutations always execute on Qt thread."""
-    reset_idle_timer_requested = pyqtSignal()
+    reset_idle_timer_requested = Signal()
 
 
 # ---------------------------------------------------------------------------

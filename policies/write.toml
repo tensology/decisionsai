@@ -1,0 +1,17 @@
+# Write/default modes: mutations ask the user before running.
+
+[[rule]]
+name = "write-read-only-allowed"
+toolName = "*"
+decision = "allow"
+priority = 500
+modes = ["write", "default"]
+readOnly = true
+
+[[rule]]
+name = "write-mutations-ask"
+toolName = "*"
+decision = "ask_user"
+priority = 100
+modes = ["write", "default"]
+readOnly = false

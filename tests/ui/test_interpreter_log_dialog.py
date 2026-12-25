@@ -18,8 +18,8 @@ def test_qcoreapplication_scenario():
     print("=" * 70)
     
     try:
-        from PyQt6.QtCore import QCoreApplication
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtCore import QCoreApplication
+        from PySide6.QtWidgets import QApplication
         
         # Simulate agent process - create QCoreApplication
         if not QCoreApplication.instance():
@@ -34,7 +34,7 @@ def test_qcoreapplication_scenario():
         is_qapplication = False
         if app_instance is not None:
             try:
-                from PyQt6.QtWidgets import QApplication
+                from PySide6.QtWidgets import QApplication
                 is_qapplication = isinstance(app_instance, QApplication)
             except ImportError:
                 is_qapplication = False
@@ -57,8 +57,8 @@ def test_qcoreapplication_scenario():
         return True
             
     except ImportError as e:
-        print(f"  ⚠️  PyQt6 not available: {e}")
-        return True  # Skip test if PyQt6 not available
+        print(f"  ⚠️  PySide6 not available: {e}")
+        return True  # Skip test if PySide6 not available
     except Exception as e:
         print(f"  ❌ Unexpected error: {e}")
         import traceback
@@ -73,8 +73,8 @@ def test_qapplication_scenario():
     print("=" * 70)
     
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtCore import QCoreApplication
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QCoreApplication
         
         # Clean up any existing application
         existing_app = QCoreApplication.instance()
@@ -95,7 +95,7 @@ def test_qapplication_scenario():
         is_qapplication = False
         if app_instance is not None:
             try:
-                from PyQt6.QtWidgets import QApplication
+                from PySide6.QtWidgets import QApplication
                 is_qapplication = isinstance(app_instance, QApplication)
             except ImportError:
                 is_qapplication = False
@@ -112,7 +112,7 @@ def test_qapplication_scenario():
         # Try to create dialog (should succeed)
         try:
             from distr.gui.interpreter_log_dialog import InterpreterLogDialog
-            from PyQt6.QtCore import QTimer
+            from PySide6.QtCore import QTimer
             dialog = InterpreterLogDialog(task_description="Test task: convert files to MP3")
             print("  ✓ Dialog created successfully")
             
@@ -165,8 +165,8 @@ def test_qapplication_scenario():
             return False
             
     except ImportError as e:
-        print(f"  ⚠️  PyQt6 not available: {e}")
-        return True  # Skip test if PyQt6 not available
+        print(f"  ⚠️  PySide6 not available: {e}")
+        return True  # Skip test if PySide6 not available
     except Exception as e:
         print(f"  ❌ Unexpected error: {e}")
         import traceback
@@ -181,8 +181,8 @@ def test_open_interpreter_tool_logic():
     print("=" * 70)
     
     try:
-        from PyQt6.QtCore import QTimer, QCoreApplication
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtCore import QTimer, QCoreApplication
+        from PySide6.QtWidgets import QApplication
         
         # Get application instance
         app_instance = QCoreApplication.instance()
@@ -195,7 +195,7 @@ def test_open_interpreter_tool_logic():
         is_qapplication = False
         if app_instance is not None:
             try:
-                from PyQt6.QtWidgets import QApplication
+                from PySide6.QtWidgets import QApplication
                 is_qapplication = isinstance(app_instance, QApplication)
             except ImportError:
                 is_qapplication = False
@@ -208,8 +208,8 @@ def test_open_interpreter_tool_logic():
             print("  ✓ Would create dialog (QApplication detected)")
             try:
                 from distr.gui.interpreter_log_dialog import InterpreterLogDialog
-                from PyQt6.QtCore import QTimer
-                from PyQt6.QtWidgets import QApplication
+                from PySide6.QtCore import QTimer
+                from PySide6.QtWidgets import QApplication
                 
                 app = QApplication.instance()
                 dialog = InterpreterLogDialog(task_description="Example: convert FLAC files to MP3")
@@ -252,7 +252,7 @@ def test_open_interpreter_tool_logic():
             return True
             
     except ImportError as e:
-        print(f"  ⚠️  PyQt6 not available: {e}")
+        print(f"  ⚠️  PySide6 not available: {e}")
         return True
     except Exception as e:
         print(f"  ❌ Error: {e}")
@@ -275,7 +275,7 @@ def main():
     
     # Clean up for next test
     try:
-        from PyQt6.QtCore import QCoreApplication
+        from PySide6.QtCore import QCoreApplication
         app = QCoreApplication.instance()
         if app:
             app.quit()

@@ -34,7 +34,7 @@ import time
 import uuid
 from typing import Any, Callable, Mapping, Optional, Sequence
 
-from PyQt6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from distr.core.agent.services.live.actuator import BaseJumpActuator
 from distr.gui.copilot_overlay import CopilotAnnotationState, create_qt_copilot_overlay
@@ -85,7 +85,7 @@ class GuiActuatorRpcHost(QtCore.QObject):
     calls ``_suspend_main_voice_for_live()``.
     """
 
-    _gui_call = QtCore.pyqtSignal(object)
+    _gui_call = QtCore.Signal(object)
 
     def __init__(
         self,
@@ -164,7 +164,7 @@ class GuiActuatorRpcHost(QtCore.QObject):
             return True
         return QtCore.QThread.currentThread() == app.thread()
 
-    @QtCore.pyqtSlot(object)
+    @QtCore.Slot(object)
     def _run_on_gui_thread(self, fn: Any) -> None:
         if callable(fn):
             try:

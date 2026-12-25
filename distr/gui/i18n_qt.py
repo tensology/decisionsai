@@ -42,7 +42,7 @@ def apply_qt_layout_direction(target: Any, lang: Optional[str] = None) -> str:
     """Apply Qt.RightToLeft or Qt.LeftToRight on a QApplication or QWidget."""
     direction = get_ui_direction(lang)
     try:
-        from PyQt6.QtCore import Qt
+        from PySide6.QtCore import Qt
 
         qt_dir = Qt.LayoutDirection.RightToLeft if direction == "rtl" else Qt.LayoutDirection.LeftToRight
         if hasattr(target, "setLayoutDirection"):

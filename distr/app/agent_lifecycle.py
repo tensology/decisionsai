@@ -11,7 +11,7 @@ import os
 import threading
 import time
 
-from PyQt6.QtCore import QCoreApplication, QObject, QThread, QTimer, pyqtSignal, pyqtSlot
+from PySide6.QtCore import QCoreApplication, QObject, QThread, QTimer, Signal, Slot
 
 from distr.core.signals import signal_manager
 from distr.core.runtime_lifecycle import append_runtime_event
@@ -25,13 +25,13 @@ logger = logging.getLogger(__name__)
 class _MainThreadInvoker(QObject):
     """Queued hop onto the Qt main thread (same signal pattern the app uses elsewhere)."""
 
-    invoke = pyqtSignal(object)
+    invoke = Signal(object)
 
     def __init__(self):
         super().__init__()
         self.invoke.connect(self._run)
 
-    @pyqtSlot(object)
+    @Slot(object)
     def _run(self, fn):
         try:
             fn()

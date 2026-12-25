@@ -159,6 +159,7 @@ docs/releases/*
 docs/release-evidence/*
 !docs/release-evidence/2026-07-16-operator-evidence.json
 !docs/release-evidence/2026-07-17-production-candidate.json
+packs/.keys/
 !docs/superpowers/
 docs/superpowers/*
 !docs/superpowers/specs/

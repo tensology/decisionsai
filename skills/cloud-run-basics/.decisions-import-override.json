@@ -1,0 +1,9 @@
+{
+  "skill_id": "cloud-run-basics",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/cloud-run-basics",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "eb042f414091927510be978cb9790d999d12991ee32904f82a31ac4e03dd734b",
+  "localHash": "12c6b4ff451494d311561e1d2f1cd42d181e16347c59ad1317030cc519777396",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

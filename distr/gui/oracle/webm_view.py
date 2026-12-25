@@ -1,6 +1,6 @@
 """WebMView — transparent QWebEngineView for playing WebM with VP9 alpha.
 
-Uses the Chromium engine inside PyQt6 to play WebM files with native
+Uses the Chromium engine inside PySide6 to play WebM files with native
 alpha channel support. The window is fully transparent — only the
 non-transparent pixels of the video are visible.
 """
@@ -10,11 +10,11 @@ from __future__ import annotations
 import logging
 import os
 
-from PyQt6.QtCore import Qt, QUrl
-from PyQt6.QtGui import QColor
-from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWebEngineCore import QWebEngineSettings
-from PyQt6.QtWidgets import QWidget
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWebEngineCore import QWebEngineSettings
+from PySide6.QtWidgets import QWidget
 
 logger = logging.getLogger(__name__)
 

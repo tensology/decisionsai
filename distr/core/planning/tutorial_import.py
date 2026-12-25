@@ -319,7 +319,24 @@ def list_hyperframe_compositions(media_dir: Path) -> list[dict[str, Any]]:
             dur = float(m_dur.group(1)) if m_dur else 4.0
         except ValueError:
             dur = 4.0
-        out.append({"slug": sub.name, "name": title, "duration_s": round(dur, 2)})
+        w = hgt = None
+        m_vp = re.search(r'<meta[^>]*name=["\']viewport["\'][^>]*content=["\']([^"\']+)["\']', text, flags=re.IGNORECASE)
+        if m_vp:
+            mw = re.search(r'width\s*=\s*(\d+)', m_vp.group(1))
+            mh = re.search(r'height\s*=\s*(\d+)', m_vp.group(1))
+            if mw: w = int(mw.group(1))
+            if mh: hgt = int(mh.group(1))
+        if not w or not hgt:
+            m_css = re.search(r'width:\s*(\d+)px\s*;\s*height:\s*(\d+)px', text)
+            if m_css:
+                w = w or int(m_css.group(1)); hgt = hgt or int(m_css.group(2))
+        if not w or not hgt:
+            m_dw = re.search(r'data-width=["\'](\d+)["\']', text)
+            m_dh = re.search(r'data-height=["\'](\d+)["\']', text)
+            if m_dw: w = w or int(m_dw.group(1))
+            if m_dh: hgt = hgt or int(m_dh.group(1))
+        out.append({"slug": sub.name, "name": title, "duration_s": round(dur, 2),
+                    "width": int(w or 1280), "height": int(hgt or 800)})
     return out
 
 

@@ -24,7 +24,7 @@ def reference_mempalace_root() -> Path:
     """Absolute path to the local MemPalace clone (editable source tree)."""
     # distr/core/mempalace/bootstrap.py -> DecisionsAI repo root
     decisions_ai = Path(__file__).resolve().parents[3]
-    return (decisions_ai.parent / "reference" / "mempalace").resolve()
+    return (decisions_ai.parent / "references" / "Agents & Harnesses" / "mempalace").resolve()
 
 
 def ensure_mempalace_on_path() -> Path | None:

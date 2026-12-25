@@ -1,0 +1,9 @@
+{
+  "skill_id": "gemini-agents-api",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/gemini-agents-api",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "49b6001796a0f951b6e3f84e173cc0ec0fcee0599d23e4da1863c091328e526c",
+  "localHash": "3493c8ec1b602c73a40513aa7d2191bb72d5e753ab3f759092d977a0f000e8f1",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

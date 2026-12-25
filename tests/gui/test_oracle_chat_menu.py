@@ -103,7 +103,7 @@ def test_development_board_key_uses_workspace_provider_names() -> None:
 
 def test_system_tray_runtime_hierarchy_matches_finished_menu(monkeypatch) -> None:
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtWidgets
 
     import distr.gui.oracle.menu as menu_module
     from distr.gui.oracle.menu import MenuTrayMixin
@@ -324,7 +324,7 @@ def test_about_menu_item_above_quit_with_separator() -> None:
 
 
 def test_dock_mode_invisible_tray_does_not_swallow_base_jump_live_notice(monkeypatch) -> None:
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     import distr.core.tensology_notify as notify_mod
     from distr.gui.oracle.menu import MenuTrayMixin
 

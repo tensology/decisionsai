@@ -137,9 +137,9 @@ cd "$PROJECT_ROOT"
     --add-data "$PROJECT_ROOT/LICENSE.md:." \
     --add-data "$PROJECT_ROOT/requirements.txt:." \
     "${SIDECAR_ARGS[@]}" \
-    --hidden-import PyQt6.QtCore \
-    --hidden-import PyQt6.QtGui \
-    --hidden-import PyQt6.QtWidgets \
+    --hidden-import PySide6.QtCore \
+    --hidden-import PySide6.QtGui \
+    --hidden-import PySide6.QtWidgets \
     --hidden-import AppKit \
     --hidden-import distr \
     --hidden-import sqlalchemy \
@@ -163,7 +163,7 @@ cd "$PROJECT_ROOT"
     --exclude-module hypothesis \
     --exclude-module playwright \
     --exclude-module cv2 \
-    --exclude-module PyQt6.QtWebEngineWidgets \
+    --exclude-module PySide6.QtWebEngineWidgets \
     --icon "$ICON_FILE" \
     --osx-bundle-identifier "$BUNDLE_ID" \
     "$PROJECT_ROOT/bin/start.py"

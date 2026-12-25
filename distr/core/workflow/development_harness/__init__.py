@@ -129,6 +129,11 @@ from .followups import (
     _settle_followup_start,
     _start_next_queued_instruction,
 )
+from .turn_receipts import (
+    _schedule_direct_proposal_reply_draft,
+    collect_turn_action_receipts,
+    record_turn_trust_receipt,
+)
 from .execution import (
     _handle_owned_automation_control,
     _owned_automation_schedule_from_prompt,

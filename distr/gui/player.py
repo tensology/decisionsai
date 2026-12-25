@@ -2,8 +2,8 @@ from distr.core.appearance_defaults import DEFAULT_PLAYER_LOCKED, DEFAULT_PLAYER
 from distr.core.paths import ICONS_DIR
 from distr.core.signals import signal_manager
 from distr.gui.voice_wave import VoiceWaveDisplay
-from PyQt6 import QtWidgets, QtCore, QtGui
-from PyQt6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve
+from PySide6 import QtWidgets, QtCore, QtGui
+from PySide6.QtCore import Qt, QSize, QTimer, QPropertyAnimation, QEasingCurve
 import logging
 import os
 import threading

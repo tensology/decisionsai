@@ -17,7 +17,7 @@ from unittest.mock import patch, MagicMock, PropertyMock
 from hypothesis import given, settings as hyp_settings
 from hypothesis import strategies as st
 
-# distr.core.signals requires PyQt6 which is not available in the test environment.
+# distr.core.signals requires PySide6 which is not available in the test environment.
 # Inject a mock module so local imports inside service.py resolve correctly.
 # Use the real modules when they import; a module-level MagicMock in sys.modules leaks into
 # every later test file (it made 30+ step_runner tests fail only in the full run).

@@ -13,7 +13,7 @@ from distr.core.paths import RECORDINGS_DIR
 from distr.core.signals import speak_text_directly_event_queue
 from .player_process import ActionPlayerProcess
 from pathlib import Path
-from PyQt6.QtCore import QObject, pyqtSignal, QTimer
+from PySide6.QtCore import QObject, Signal, QTimer
 from pynput import keyboard
 
 logger = logging.getLogger(__name__)
@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 class ActionPlaybackService(QObject):
     """Service for playing actions independently of UI"""
     
-    playback_finished = pyqtSignal()  # Emitted when playback completes
-    playback_failed = pyqtSignal(str)  # Emitted when playback fails (with error message)
+    playback_finished = Signal()  # Emitted when playback completes
+    playback_failed = Signal(str)  # Emitted when playback fails (with error message)
     
     def __init__(self):
         super().__init__()

@@ -660,6 +660,55 @@ def reply_drafts(chat_id, response_id):
     return drafts
 
 
+def drafts_for_source(source_key, limit=20):
+    """Return recent reply drafts for one Incoming conversation.
+
+    Used by the Incoming reader so a drafted client reply is visible where the
+    conversation is read, not only inside the Development thread.
+    """
+    from distr.core.db import SourceReplyDraft, get_session
+    from distr.core.workflow.telegram_reply_receipts import manual_display_status
+
+    key = _valid_source_key(source_key)
+    if not key:
+        return []
+    try:
+        limit = max(1, min(int(limit), 100))
+    except (TypeError, ValueError):
+        limit = 20
+    with get_session() as db:
+        rows = db.query(SourceReplyDraft).filter(
+            SourceReplyDraft.status.in_(['draft', 'sending', 'unconfirmed', 'sent']),
+        ).order_by(SourceReplyDraft.created_at.desc(), SourceReplyDraft.id.desc()).limit(500).all()
+        result = []
+        for row in rows:
+            draft = _decode_reply(row)
+            claim = _claim_scope(row)
+            saved_source = _saved_source_key(draft)
+            if claim:
+                possible_sources = {claim[1]} if claim[1] else set()
+            else:
+                possible_sources = {value for value in (saved_source, _saved_target_key(draft)) if value}
+            if key not in possible_sources:
+                continue
+            if not _readable_reply(draft) or not _matches_claim(draft, claim):
+                continue
+            result.append({
+                'id': draft['id'],
+                'chat_id': int(row.chat_id),
+                'response_id': draft['response_id'],
+                'source_key': saved_source,
+                'target': draft.get('target') or {},
+                'text': draft.get('text') or '',
+                'status': manual_display_status(db, draft, row.status),
+                'created_at': row.created_at.isoformat() if row.created_at else '',
+                'modified_at': row.modified_at.isoformat() if row.modified_at else '',
+            })
+            if len(result) >= limit:
+                break
+        return result
+
+
 def reply_review(chat_id, response_id):
     from distr.core.db import Chat, get_session
     with get_session() as db:
@@ -1017,6 +1066,36 @@ def _recheck_approved_reply(chat_id, draft, approved_scope):
         raise ReplyPreflightError('Nothing was sent. The current Development reply could not be verified. Check the thread and try again.') from None
 
 
+def _record_reply_receipt(draft, action, status, *, chat_id):
+    try:
+        from distr.core.trust.receipts import append_receipt
+
+        import hashlib
+        text = str(draft.get("text") or "")
+        target = draft.get("target") if isinstance(draft.get("target"), dict) else {}
+        append_receipt(
+            "source_reply_sent" if status == "sent" else "source_reply_cancelled",
+            {
+                "chat_id": int(chat_id),
+                "draft_id": str(draft.get("id") or ""),
+                "response_id": draft.get("response_id"),
+                "source_key": str(draft.get("source_key") or ""),
+                "channel": str(target.get("channel") or ""),
+                "action": str(action or ""),
+                "status": str(status or ""),
+                "owner_approval": bool(str(action or "") == "approve" and str(status or "") == "sent"),
+                "approved_by": "owner" if str(action or "") == "approve" and str(status or "") == "sent" else "",
+                "draft_only_default": True,
+                "text_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                "text_length": len(text),
+            },
+            chat_id=int(chat_id),
+            thread_id=int(chat_id),
+        )
+    except Exception:
+        pass
+
+
 def act_on_draft(chat_id, draft_id, action, text='', *, sender=None):
     from distr.core.db import Chat, SourceReplyDraft, get_session
     from distr.core.workflow import telegram_reply_receipts
@@ -1076,6 +1155,7 @@ def act_on_draft(chat_id, draft_id, action, text='', *, sender=None):
     if action == 'cancel' or draft.get('already_sent'):
         if action == 'cancel':
             _settle_external_reply_surfaces(chat_id, draft_id, approved=False)
+            _record_reply_receipt(draft, action, "cancelled", chat_id=chat_id)
         return draft
     try:
         def recheck():
@@ -1110,6 +1190,7 @@ def act_on_draft(chat_id, draft_id, action, text='', *, sender=None):
         raise RuntimeError('Send was not confirmed. Check the source before sending again; your text is retained.') from None
     _finish_send(draft_id, 'sent')
     _settle_external_reply_surfaces(chat_id, draft_id, approved=True)
+    _record_reply_receipt(draft, action, "sent", chat_id=chat_id)
     return {**draft, 'status': 'sent'}
 
 

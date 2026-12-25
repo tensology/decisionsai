@@ -12,8 +12,8 @@ import sys
 from unittest.mock import patch
 
 import pytest
-from PyQt6.QtCore import QRect, Qt
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtWidgets import QApplication
 
 from distr.gui.oracle.chat_bubble import (
     ChatBubbleWidget,

@@ -853,7 +853,23 @@ class GoogleWorkspaceTool(LazyToolMixin, BaseTool):
                 
                 if not to:
                     return "Error: 'to' email address is required"
-                
+
+                try:
+                    from distr.core.trust.mutations import guard_email_send
+
+                    guard_email_send(
+                        to=to,
+                        subject=subject,
+                        body=body,
+                        body_type=body_type,
+                        cc=cc,
+                        bcc=bcc,
+                        confirmation_token=params.get("confirmation_token"),
+                        session_id=params.get("confirmation_session"),
+                    )
+                except Exception as exc:  # fail closed when a token is required and missing/invalid
+                    return f"Error: {exc}"
+
                 success = self.connector.send_email(to, subject, body, body_type, cc, bcc)
                 return "Email sent successfully" if success else "Error: Failed to send email"
             

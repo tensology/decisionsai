@@ -1,0 +1,9 @@
+{
+  "skill_id": "gemini-api",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/gemini-api",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "5077762acd5ce2e3dedc13f8147e76bf5d0ab016bafa39e16e30edf33469b9fb",
+  "localHash": "c9e3b21fd4dadeac811f864553391c7b203c83efab451d5d4f8e25467f500067",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

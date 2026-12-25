@@ -1,0 +1,26 @@
+{
+  "skill_name": "decisions-drift-report",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Check for drift between the design docs and the code",
+        "top_k": 3
+      },
+      {
+        "prompt": "Are our specs and tickets out of sync with the codebase? produce a drift report",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Send an email with Gmail",
+        "owner": "gws-gmail-send"
+      },
+      {
+        "prompt": "Download a YouTube video transcript with yt-dlp",
+        "owner": "decisions-yt-dlp"
+      }
+    ]
+  },
+  "evals": []
+}

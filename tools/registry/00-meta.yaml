@@ -1,0 +1,10 @@
+kind: meta
+registryVersion: 1
+serverName: decisions
+defaultMaxBytes: 8192
+defaultMaxRows: 100
+ignoreUnknownTools: false
+description: >
+  Declarative tool/group/prompt/resource registry for the DecisionsAI MCP server.
+  One source of truth for the tool surface, host profiles, group contracts and
+  prompt/resource exposure.

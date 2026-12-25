@@ -22,7 +22,7 @@ def test_available_local_harness_workers_uses_live_installed_ids(monkeypatch):
         lambda: {
             "qwen3.8:27b",
             "muse-glimmer:30b-mlx",
-            "ornith:9b",
+            "qwen4",
             "nomic-embed-text:latest",
             "qwen3-next:80b-cloud",
         },
@@ -30,7 +30,7 @@ def test_available_local_harness_workers_uses_live_installed_ids(monkeypatch):
     workers = harness.available_local_harness_workers()
     models = {row["model"] for row in workers}
     ids = {row["id"] for row in workers}
-    assert models == {"qwen3.8:27b", "muse-glimmer:30b-mlx", "ornith:9b"}
+    assert models == {"qwen3.8:27b", "muse-glimmer:30b-mlx", "qwen4"}
     assert "nomic-embed-text:latest" not in models
     assert "qwen3-next:80b-cloud" not in models
     assert "local_ollama:qwen3.8:27b" in ids

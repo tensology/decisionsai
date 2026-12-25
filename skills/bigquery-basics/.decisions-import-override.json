@@ -1,0 +1,9 @@
+{
+  "skill_id": "bigquery-basics",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/bigquery-basics",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "3bffa32fcec601ca88c438cc2ef310f9ca8a0d66babdbda0a6461ed78c1f1093",
+  "localHash": "d100aafb69456db0ec00f680e8ea38edee22bb99d76fb6b21b76dd78699bb9c6",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

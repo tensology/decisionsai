@@ -146,7 +146,7 @@ def test_idle_timer_always_resets(emission_times):
     For any sequence of chat_stream_finished emissions, _reset_idle_timer must
     call timer.start(IDLE_TIMEOUT_MS) exactly once per emission.
     """
-    pytest.importorskip("PyQt6.QtCore")
+    pytest.importorskip("PySide6.QtCore")
     from distr.core.initiative.service import InitiativeService
 
     mock_timer = MagicMock()
@@ -273,7 +273,7 @@ def test_no_concurrent_cycles(num_triggers):
     The _cycle_running flag + lock must ensure that at most one cycle runs at
     a time even when multiple threads attempt to start one simultaneously.
     """
-    pytest.importorskip("PyQt6.QtCore")
+    pytest.importorskip("PySide6.QtCore")
     from distr.core.initiative.service import InitiativeService
 
     cycles_started = []
@@ -355,7 +355,7 @@ def test_telegram_gate(action, level, boundaries):
     When initiative_allow_telegram=False, no call to send_to_telegram must
     occur — neither via _send_telegram_if_allowed nor _deliver_suggestion.
     """
-    pytest.importorskip("PyQt6.QtCore")
+    pytest.importorskip("PySide6.QtCore")
     from distr.core.initiative.service import InitiativeService
 
     boundaries["initiative_allow_telegram"] = False
@@ -382,7 +382,7 @@ def test_telegram_gate(action, level, boundaries):
 
 
 def test_whatsapp_batch_suggestion_forces_text_only_delivery():
-    pytest.importorskip("PyQt6.QtCore")
+    pytest.importorskip("PySide6.QtCore")
     from distr.core.initiative.proposed_action import ProposedAction
     from distr.core.initiative.service import InitiativeService
 
@@ -417,7 +417,7 @@ def test_whatsapp_batch_suggestion_forces_text_only_delivery():
 
 
 def test_linked_intake_uses_its_single_durable_approval_gate():
-    pytest.importorskip("PyQt6.QtCore")
+    pytest.importorskip("PySide6.QtCore")
     from distr.core.initiative.policy import PolicyDecision
     from distr.core.initiative.proposed_action import ProposedAction
     from distr.core.initiative.service import InitiativeService

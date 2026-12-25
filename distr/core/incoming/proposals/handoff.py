@@ -496,6 +496,76 @@ def _client_issue_accepted(proposal_id: Any, start_work: bool) -> None:
         logging.getLogger(__name__).warning("client issue: accept hook failed for proposal %s", proposal_id, exc_info=True)
 
 
+_LEASE_RETRY_LOCK = __import__("threading").Lock()
+_LEASE_RETRY_IN_FLIGHT: set[str] = set()
+
+
+def _proposal_workspace_conflict(project_id: int, chat_id: int) -> str | None:
+    from distr.core.db import get_session
+    from distr.core.workflow.execution_lease import require_workspace_write_lease
+
+    with get_session() as db:
+        return require_workspace_write_lease(
+            db,
+            project_id=int(project_id),
+            input_packet={"chat_id": int(chat_id)},
+            route_type="native_turn",
+        )
+
+
+def _schedule_proposal_lease_retry(
+    chat_id: int,
+    proposal: dict[str, Any],
+    project_id: int,
+    *,
+    require_review: bool,
+    telegram_chat_id: int | None,
+    interval: float = 10.0,
+    max_wait: float = 1800.0,
+) -> None:
+    """Wait for the shared project workspace lease, then start the accepted thread."""
+    import threading
+    import time
+
+    key = _p()._proposal_handoff_key(proposal)
+    with _LEASE_RETRY_LOCK:
+        if key in _LEASE_RETRY_IN_FLIGHT:
+            return
+        _LEASE_RETRY_IN_FLIGHT.add(key)
+
+    def worker() -> None:
+        deadline = time.monotonic() + max(60.0, float(max_wait))
+        try:
+            while time.monotonic() < deadline:
+                time.sleep(max(1.0, float(interval)))
+                if _proposal_workspace_conflict(project_id, chat_id):
+                    continue
+                try:
+                    create_proposal_thread(
+                        proposal,
+                        start_work=True,
+                        require_review=require_review,
+                        telegram_chat_id=telegram_chat_id,
+                    )
+                    try:
+                        from distr.core.initiative.outcome_flow import send_telegram
+
+                        title = str(proposal.get("title") or "the queued proposal")
+                        send_telegram(f"Started the queued work: {title}.")
+                    except Exception:
+                        pass
+                    return
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "Queued proposal start retry failed for chat %s", chat_id, exc_info=True,
+                    )
+        finally:
+            with _LEASE_RETRY_LOCK:
+                _LEASE_RETRY_IN_FLIGHT.discard(key)
+
+    threading.Thread(target=worker, name=f"proposal-lease-wait-{chat_id}", daemon=True).start()
+
+
 def create_proposal_thread(proposal: dict[str, Any], *, start_work: bool = False, require_review: bool = False,
                            telegram_chat_id: int | None = None, _only_unclaimed: bool = False) -> int:
     _p().require_startable(proposal, verb="start")
@@ -769,6 +839,19 @@ def _create_proposal_thread(proposal: dict[str, Any], *, start_work: bool, requi
                 )
             # Keep the source and thread bound even if launch preparation raises.
             _p()._record_proposal_handoff(int(chat_id), proposal, project_id=int(project_id), start_pending=True)
+            lease_conflict = _proposal_workspace_conflict(int(project_id), int(chat_id))
+            if lease_conflict:
+                _schedule_proposal_lease_retry(
+                    int(chat_id), proposal, int(project_id),
+                    require_review=require_review, telegram_chat_id=telegram_chat_id,
+                )
+                try:
+                    from distr.core.incoming.events import publish_incoming_change as _publish_change
+
+                    _publish_change(event="development_changed", request_id=proposal_id, chat_id=int(chat_id), status="queued")
+                except Exception:
+                    pass
+                return int(chat_id)
             settings_map = load_settings_from_db()
             from distr.core.workflow.execution_router import decide_execution
 
@@ -814,6 +897,14 @@ def _create_proposal_thread(proposal: dict[str, Any], *, start_work: bool, requi
                     provider=route.get("model_provider", ""), model_name=route.get("model", ""),
                 )
             try:
+                from distr.core.workflow.canonical_execution import authorize_proposal
+
+                authorize_proposal(
+                    proposal,
+                    thread_id=int(chat_id),
+                    project_id=int(project_id),
+                    entry_point="incoming.proposals.handoff.create_proposal_thread",
+                )
                 execution = dispatch_development_prompt(
                     int(chat_id), _p()._proposal_prompt(proposal),
                     routing_assessment={"source": "incoming_proposal", "route": route, "complexity": complexity,
@@ -834,6 +925,26 @@ def _create_proposal_thread(proposal: dict[str, Any], *, start_work: bool, requi
                 raise
     _p()._record_proposal_handoff(chat_id, proposal, project_id=int(project_id), started=start_work,
                              merge_ack_ready=merge is not None, followup=bool(followup))
+    try:
+        from distr.core.trust.receipts import append_receipt
+
+        append_receipt(
+            "proposal_handoff_started" if start_work else "proposal_thread_created",
+            {
+                "proposal_id": str(proposal.get("id") or ""),
+                "title": str(proposal.get("title") or "")[:200],
+                "project_id": int(project_id) if project_id else None,
+                "thread_id": int(chat_id),
+                "followup": bool(followup),
+                "start_work": bool(start_work),
+            },
+            work_item_id=f"proposal:{proposal.get('id') or ''}",
+            chat_id=int(chat_id),
+            thread_id=int(chat_id),
+            project_id=int(project_id) if project_id else None,
+        )
+    except Exception:
+        pass
     from distr.core.incoming.events import publish_incoming_change
     publish_incoming_change(event="development_changed", request_id=proposal_id, chat_id=chat_id, status="started" if start_work else "created")
     # Write back to Tensology so the same proposal is not shown twice: pushing a

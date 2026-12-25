@@ -24,10 +24,10 @@ from distr.core.open_pencil import (
 from distr.core.open_pencil import associations
 from distr.core.plugins.paths import open_design_reference_dir, open_pencil_cli_dir, open_pencil_reference_dir
 
-FIXTURES = open_pencil_cli_dir() / "fixtures"  # LFS objects fetched at the pinned SHA, sha256-verified
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "open_pencil"
 SLOTS_FIG = FIXTURES / "slots.fig"
-PEN_BUTTON = open_pencil_reference_dir() / "tests" / "fixtures" / "pencil_button.pen"
-PEN_SIMPLE = open_pencil_reference_dir() / "tests" / "fixtures" / "pencil_simple.pen"
+PEN_BUTTON = FIXTURES / "pencil_button.pen"
+PEN_SIMPLE = FIXTURES / "pencil_simple.pen"
 
 _PIN = check_pin()
 needs_cli = pytest.mark.skipif(not _PIN.ok, reason=f"pinned OpenPencil CLI unavailable: {_PIN.problems}")
@@ -41,6 +41,15 @@ def test_open_pencil_is_distinct_from_open_design():
     assert open_pencil_reference_dir().name == "open-pencil"
     assert open_pencil_reference_dir() != open_design_reference_dir()
     assert open_pencil_reference_dir().parent == open_design_reference_dir().parent
+    assert open_pencil_cli_dir().parent.name == "plugins"
+
+
+@needs_cli
+def test_check_pin_succeeds_without_sibling_reference_repo(monkeypatch, tmp_path):
+    monkeypatch.setattr("distr.core.open_pencil.pin.open_pencil_reference_dir", lambda: tmp_path / "missing-ref")
+    status = check_pin()
+    assert status.ok is True
+    assert status.cli_version == PIN_CLI_VERSION
 
 
 def test_pin_is_exact_not_dist_tag():
@@ -162,12 +171,12 @@ def _client():
     from fastapi import APIRouter, FastAPI
     from fastapi.testclient import TestClient
 
-    from distr.gui.web.routes.development import open_pencil
+    from distr.gui.web.routes.development import planning_designs
     from distr.gui.web.security import require_internal_token_dependency
 
     app = FastAPI()
     router = APIRouter()
-    open_pencil.register_routes(router, None)
+    planning_designs.register_routes(router, None)
     app.include_router(router)
     app.dependency_overrides[require_internal_token_dependency] = lambda: None
     return TestClient(app)
@@ -177,21 +186,21 @@ def test_routes_require_token():
     from fastapi import APIRouter, FastAPI
     from fastapi.testclient import TestClient
 
-    from distr.gui.web.routes.development import open_pencil
+    from distr.gui.web.routes.development import planning_designs
 
     app = FastAPI()
     router = APIRouter()
-    open_pencil.register_routes(router, None)
+    planning_designs.register_routes(router, None)
     app.include_router(router)
-    assert TestClient(app).get("/workflows/studio/open-pencil/status").status_code == 401
+    assert TestClient(app).get("/workflows/studio/planning/designs/status").status_code == 401
 
 
 def test_routes_link_and_reject_invalid(tmp_path, monkeypatch):
     monkeypatch.setenv("DECISIONS_OPEN_PENCIL_STORE", str(tmp_path / "links.json"))
     client = _client()
-    bad = client.put("/workflows/studio/plan-workspaces/3/open-pencil/links", json={"page_key": "p", "path": "https://x/a.fig"})
+    bad = client.put("/workflows/studio/plan-workspaces/3/designs/links", json={"page_key": "p", "path": "https://x/a.fig"})
     assert bad.status_code == 422
-    missing = client.post("/workflows/studio/plan-workspaces/3/open-pencil/links/inspect", json={"page_key": "nothing"})
+    missing = client.post("/workflows/studio/plan-workspaces/3/designs/links/inspect", json={"page_key": "nothing"})
     assert missing.status_code == 404
 
 
@@ -199,10 +208,10 @@ def test_routes_link_and_reject_invalid(tmp_path, monkeypatch):
 def test_routes_inspect_linked_real_file(tmp_path, monkeypatch):
     monkeypatch.setenv("DECISIONS_OPEN_PENCIL_STORE", str(tmp_path / "links.json"))
     client = _client()
-    assert client.get("/workflows/studio/open-pencil/status").json()["ok"] is True
-    put = client.put("/workflows/studio/plan-workspaces/3/open-pencil/links", json={"page_key": "interfaces/cards", "path": str(SLOTS_FIG)})
+    assert client.get("/workflows/studio/planning/designs/status").json()["ok"] is True
+    put = client.put("/workflows/studio/plan-workspaces/3/designs/links", json={"page_key": "interfaces/cards", "path": str(SLOTS_FIG)})
     assert put.status_code == 200
-    res = client.post("/workflows/studio/plan-workspaces/3/open-pencil/links/inspect", json={"page_key": "interfaces/cards"})
+    res = client.post("/workflows/studio/plan-workspaces/3/designs/links/inspect", json={"page_key": "interfaces/cards"})
     body = res.json()
     assert res.status_code == 200, body
     assert body["gaps"]["counts"]["empty_slots_gap"] == 3

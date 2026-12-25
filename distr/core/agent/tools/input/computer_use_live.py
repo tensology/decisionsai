@@ -2,7 +2,7 @@
 
 Two lightweight, zero-GUI-dependency primitives shared by:
 1. The enhanced ``computer_use`` loop (live mid-run voice/chat steering + annotations).
-2. The click-through PyQt6 ``ScreenAnnotationOverlay`` (draws labels, boxes, arrows,
+2. The click-through PySide6 ``ScreenAnnotationOverlay`` (draws labels, boxes, arrows,
    and checklists directly over any macOS app).
 3. ``GeminiLiveDesktopSession`` (real-time audio + screen streaming with live tools).
 """

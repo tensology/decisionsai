@@ -30,12 +30,12 @@ if __name__ == "__main__" and any(flag in sys.argv[1:] for flag in ("-h", "--hel
 if __name__ == "__main__" and "--bundle-self-test" in sys.argv:
     import json
     from pathlib import Path
-    import PyQt6.QtCore
+    import PySide6.QtCore
     import sqlite3
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
     print(json.dumps({"frozen": bool(getattr(sys, "frozen", False)),
                       "executable": sys.executable, "resource_root": str(root),
-                      "python": sys.version.split()[0], "qt": PyQt6.QtCore.QT_VERSION_STR,
+                      "python": sys.version.split()[0], "qt": PySide6.QtCore.qVersion(),
                       "assets": (root / "assets").is_dir()}))
     raise SystemExit(0)
 

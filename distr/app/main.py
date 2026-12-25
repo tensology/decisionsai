@@ -61,9 +61,9 @@ gc.set_threshold(5_000, 50, 1_000)
 # ===========================================
 # 2. Third Party Imports
 # ===========================================
-from PyQt6.QtCore import QSocketNotifier, QThreadPool, QTimer, Qt, QRunnable, pyqtSlot, QObject, pyqtSignal, QThread
-from PyQt6 import QtWidgets, QtGui  # Added QtGui import
-from PyQt6.QtWidgets import QDialog, QApplication
+from PySide6.QtCore import QSocketNotifier, QThreadPool, QTimer, Qt, QRunnable, Slot, QObject, Signal, QThread
+from PySide6 import QtWidgets, QtGui  # Added QtGui import
+from PySide6.QtWidgets import QDialog, QApplication
 import sounddevice as sd
 import platform
 
@@ -119,7 +119,7 @@ from distr.core.audio.utils import (
 
 class DeviceCheckWorkerSignals(QObject):
     """Signals for DeviceCheckWorker"""
-    result = pyqtSignal(str)
+    result = Signal(str)
 
 class DeviceCheckWorker(QRunnable):
     """Worker thread for checking audio device changes"""
@@ -147,7 +147,7 @@ class DeviceCheckWorker(QRunnable):
         except Exception as e:
             logging.getLogger(__name__).debug(f"DeviceCheckWorker: Error emitting signal: {e}")
         
-    @pyqtSlot()
+    @Slot()
     def run(self):
         try:
             default_fingerprint, default_output_fingerprint = (
@@ -1318,7 +1318,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         self.oracle_window.update_menu()
         if self.oracle_window.oracle_visible:
             if self._maybe_start_native_oracle_shell():
-                logger.info("Using native 120 Hz Metal Oracle shell; keeping PyQt6 orb hidden")
+                logger.info("Using native 120 Hz Metal Oracle shell; keeping PySide6 orb hidden")
                 self.oracle_window.hide()
             else:
                 logger.info("Showing oracle window after EULA acceptance and device selection")
@@ -1354,7 +1354,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
                 dispatcher.event_hook_fired.connect(lambda new_hook, _old: shell.sync_hook(new_hook))
             return True
         except Exception as exc:
-            logger.warning("Native Metal Oracle shell unavailable, falling back to PyQt6 Oracle: %s", exc)
+            logger.warning("Native Metal Oracle shell unavailable, falling back to PySide6 Oracle: %s", exc)
             return False
 
     def _stop_native_oracle_shell(self) -> None:
@@ -1834,9 +1834,9 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             or None if detection fails
         """
         try:
-            from PyQt6.QtWidgets import QApplication
-            from PyQt6.QtGui import QCursor, QScreen
-            from PyQt6.QtCore import QPoint
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtGui import QCursor, QScreen
+            from PySide6.QtCore import QPoint
             if not pyautogui:
                 return None
             
@@ -2468,7 +2468,7 @@ def run():
             del os.environ["MallocStackLoggingDirectory"]
     
     # Qt WebEngine requires OpenGL context sharing - must be set BEFORE QApplication
-    from PyQt6.QtCore import Qt
+    from PySide6.QtCore import Qt
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
     
     setup_logging()

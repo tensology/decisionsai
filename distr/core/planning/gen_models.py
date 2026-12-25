@@ -48,24 +48,28 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "id": "kie:kling-2.6/text-to-video", "provider": "kie", "kind": "video", "model": "kling-2.6/text-to-video",
         "name": "Kie.ai · Kling 2.6 text to video (5 s)", "cost_usd": 0.315, "cost_label": "$0.315 / 5 s video",
         "min_images": 0, "max_images": 0, "setting_key": "kie_key", "duration_s": 5,
+        "supported_durations": [5, 10], "supports_last_frame": False, "supports_video_guide": False, "supports_tail_extend": False,
         "notes": "Text only, 16:9, no sound.", "source": "https://kie.ai/kling-2-6",
     },
     {
         "id": "kie:kling-2.6/image-to-video", "provider": "kie", "kind": "video", "model": "kling-2.6/image-to-video",
         "name": "Kie.ai · Kling 2.6 image to video (5 s)", "cost_usd": 0.315, "cost_label": "$0.315 / 5 s video",
         "min_images": 1, "max_images": 1, "setting_key": "kie_key", "duration_s": 5,
+        "supported_durations": [5, 10], "supports_last_frame": False, "supports_video_guide": False, "supports_tail_extend": True,
         "notes": "Animates one wired image, no sound.", "source": "https://kie.ai/kling-2-6",
     },
     {
         "id": "kie:veo-3-1:veo3_lite", "provider": "kie", "kind": "video", "model": "veo-3-1", "tier": "veo3_lite",
         "name": "Kie.ai · Veo 3.1 Lite (8 s, 720p)", "cost_usd": 0.15, "cost_label": "$0.15 / 8 s video",
         "min_images": 0, "max_images": 2, "setting_key": "kie_key", "duration_s": 8,
+        "supported_durations": [8], "supports_last_frame": True, "supports_video_guide": False, "supports_tail_extend": True,
         "notes": "Text to video, or first frame / first + last frame from wired images.", "source": "https://kie.ai/veo-3-1",
     },
     {
         "id": "kie:veo-3-1:veo3_fast", "provider": "kie", "kind": "video", "model": "veo-3-1", "tier": "veo3_fast",
         "name": "Kie.ai · Veo 3.1 Fast (8 s, 720p)", "cost_usd": 0.30, "cost_label": "$0.30 / 8 s video",
         "min_images": 0, "max_images": 2, "setting_key": "kie_key", "duration_s": 8,
+        "supported_durations": [8], "supports_last_frame": True, "supports_video_guide": False, "supports_tail_extend": True,
         "notes": "Text to video, or first frame / first + last frame from wired images.", "source": "https://kie.ai/veo-3-1",
     },
     {
@@ -73,6 +77,7 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "name": "Kie.ai · Wan 2.7 VideoEdit (10 s, 720p, frame-locked pre-vis restyle)", "cost_usd": 0.80,
         "cost_label": "$0.80 / 10 s frame-locked video edit (720p)", "resolution": "720p", "accepts_video": True,
         "min_images": 0, "max_images": 1, "setting_key": "kie_key", "duration_s": 10,
+        "supported_durations": [5, 10], "supports_last_frame": False, "supports_video_guide": True, "supports_tail_extend": False,
         "notes": "True frame-locked video editing conditioned on the board's Blender pre-vis + optional canonical character reference image.", "source": "https://kie.ai/wan-2-7",
     },
     {
@@ -80,6 +85,7 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "name": "Kie.ai · Wan 2.7 VideoEdit (10 s, 1080p, frame-locked pre-vis restyle)", "cost_usd": 1.20,
         "cost_label": "$1.20 / 10 s frame-locked video edit (1080p)", "resolution": "1080p", "accepts_video": True,
         "min_images": 0, "max_images": 1, "setting_key": "kie_key", "duration_s": 10,
+        "supported_durations": [5, 10], "supports_last_frame": False, "supports_video_guide": True, "supports_tail_extend": False,
         "notes": "True frame-locked 1080p video editing conditioned on the board's Blender pre-vis + optional canonical character reference image.", "source": "https://kie.ai/wan-2-7",
     },
     {
@@ -87,6 +93,7 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "name": "Kie.ai · Kling 4.0 Flash Reference-to-Video (10 s, 720p, pre-vis + up to 10 storyboard refs)", "cost_usd": 0.565,
         "cost_label": "$0.565 / 10 s multi-ref video (720p)", "resolution": "720p", "accepts_video": True,
         "min_images": 0, "max_images": 10, "setting_key": "kie_key", "duration_s": 10,
+        "supported_durations": [3, 5, 10], "supports_last_frame": True, "supports_video_guide": True, "supports_tail_extend": False,
         "notes": "Single-take 3-20 s video conditioned on @video_1 (pre-vis) plus up to 10 @image_1..@image_10 storyboard keyframes.", "source": "https://kie.ai/kling-4-0",
     },
     # ---- Pixazo video ----
@@ -95,6 +102,7 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "endpoint": f"{PIXAZO_SEEDANCE_FLASH}/text-to-video",
         "name": "Pixazo · Seedance 2.5 Flash text to video (4 s, 480p)", "cost_usd": 0.282, "cost_label": "~$0.282 / 4 s video",
         "min_images": 0, "max_images": 0, "setting_key": "pixazo_key", "duration_s": 4,
+        "supported_durations": [4, 8], "supports_last_frame": False, "supports_video_guide": False, "supports_tail_extend": False,
         "notes": "Text only, 16:9, 480p ($0.070616 / s).", "source": "https://www.pixazo.ai/api/pricing-plan",
     },
     {
@@ -102,6 +110,7 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "endpoint": f"{PIXAZO_SEEDANCE_FLASH}/first-last-frame-to-video",
         "name": "Pixazo · Seedance 2.5 Flash image to video (4 s, 480p)", "cost_usd": 0.282, "cost_label": "~$0.282 / 4 s video",
         "min_images": 1, "max_images": 2, "setting_key": "pixazo_key", "duration_s": 4,
+        "supported_durations": [4, 8], "supports_last_frame": True, "supports_video_guide": False, "supports_tail_extend": True,
         "notes": "First frame, or first + last frame, from wired images; 480p ($0.070616 / s).", "source": "https://www.pixazo.ai/api/pricing-plan",
     },
     # ---- LLM ----
@@ -139,8 +148,128 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
     },
 ]
 
-_PUBLIC_FIELDS = ("id", "provider", "kind", "model", "name", "cost_usd", "cost_label", "min_images", "max_images", "duration_s", "notes")
+_PUBLIC_FIELDS = (
+    "id", "provider", "kind", "model", "name", "cost_usd", "cost_label",
+    "min_images", "max_images", "duration_s", "supported_durations",
+    "supports_last_frame", "supports_video_guide", "supports_tail_extend", "notes",
+)
 LLM_MAX_TOKENS = 2048
+_KIE_BALANCE_CACHE: dict[str, tuple[float, float | None]] = {}
+
+
+def get_kie_credit_balance(api_key: str, *, ttl_s: float = 60.0) -> float | None:
+    """Fetch Kie.ai remaining credit balance with a short in-memory cache (returns None on network failure)."""
+    key = str(api_key or "").strip()
+    if not key:
+        return None
+    now = time.time()
+    cached = _KIE_BALANCE_CACHE.get(key)
+    if cached and (now - cached[0]) < ttl_s:
+        return cached[1]
+    balance: float | None = None
+    try:
+        body = _http_json("GET", f"{KIE_BASE}/api/v1/chat/credit", _kie_headers(key), timeout=10)
+        data = body.get("data")
+        if isinstance(data, (int, float)):
+            balance = float(data)
+        elif isinstance(data, dict):
+            for field in ("credit", "credits", "balance", "remaining"):
+                if data.get(field) is not None:
+                    balance = float(data[field])
+                    break
+    except Exception:
+        balance = None
+    _KIE_BALANCE_CACHE[key] = (now, balance)
+    return balance
+
+
+def quantize_model_duration(spec: dict[str, Any], requested_s: float) -> tuple[int, float]:
+    """Return (legal_provider_duration_s, delta_s) for a video model spec."""
+    req = max(0.5, float(requested_s or spec.get("duration_s") or 5.0))
+    supported = sorted(int(d) for d in (spec.get("supported_durations") or [spec.get("duration_s") or 5]))
+    for cand in supported:
+        if cand >= req - 1e-6:
+            return cand, round(cand - req, 3)
+    return supported[-1], round(supported[-1] - req, 3)
+
+
+def check_provider_preflight(
+    model_id: str,
+    *,
+    duration_s: float,
+    image_count: int = 0,
+    has_video_guide: bool = False,
+    check_balance: bool = True,
+    settings: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run a $0 local pre-spend capability, duration quantization, and balance check."""
+    spec = next((m for m in GEN_MODEL_CATALOG if m["id"] == model_id), None)
+    if not spec:
+        return {
+            "ok": False,
+            "model_id": model_id,
+            "blockers": [f"Unknown model: {model_id}"],
+            "warnings": [],
+            "estimated_cost_usd": 0.0,
+        }
+    cfg = settings if settings is not None else _load_settings()
+    key = str(cfg.get(spec["setting_key"]) or "").strip() if settings is not None else _api_key(spec["setting_key"], cfg)
+    blockers: list[str] = []
+    warnings: list[str] = []
+    if not key:
+        blockers.append(f"API key ({spec['setting_key']}) is not configured in Settings.")
+
+    min_img = int(spec.get("min_images") or 0)
+    max_img = int(spec.get("max_images") or 0)
+    if image_count < min_img:
+        blockers.append(f"{spec['name']} requires at least {min_img} reference image(s); got {image_count}.")
+    if max_img == 0 and image_count > 0:
+        warnings.append(f"{spec['name']} ignores image references ({image_count} supplied).")
+    elif image_count > max_img:
+        warnings.append(f"{spec['name']} accepts at most {max_img} reference images; extra {image_count - max_img} will be trimmed.")
+
+    if has_video_guide and not spec.get("supports_video_guide"):
+        warnings.append(f"{spec['name']} does not support @video_1 pre-vis guidance; only image/prompt conditioning will be sent.")
+
+    quantized_s, delta_s = quantize_model_duration(spec, duration_s)
+    if abs(delta_s) > 0.05:
+        warnings.append(
+            f"Requested {duration_s:.2f}s quantizes to provider duration {quantized_s}s "
+            f"({'trim' if delta_s > 0 else 'pad'} {abs(delta_s):.2f}s in FFmpeg post-assembly)."
+        )
+
+    base_dur = float(spec.get("duration_s") or quantized_s or 5.0)
+    base_cost = spec.get("cost_usd")
+    est_cost = round(float(base_cost) * (quantized_s / max(1.0, base_dur)), 4) if base_cost is not None else None
+
+    balance_credits: float | None = None
+    if check_balance and key and spec.get("provider") == "kie":
+        balance_credits = get_kie_credit_balance(key)
+        if balance_credits is not None and est_cost is not None:
+            # Kie.ai credits are ~$0.005 each (200 credits = $1.00)
+            needed_credits = est_cost * 200.0
+            if balance_credits < needed_credits:
+                blockers.append(
+                    f"Insufficient Kie.ai credits: {balance_credits:.1f} available, ~{needed_credits:.1f} needed (${est_cost:.3f})."
+                )
+
+    return {
+        "ok": len(blockers) == 0,
+        "model_id": model_id,
+        "model_name": spec["name"],
+        "provider": spec["provider"],
+        "requested_duration_s": round(float(duration_s), 3),
+        "quantized_duration_s": quantized_s,
+        "duration_delta_s": delta_s,
+        "estimated_cost_usd": est_cost,
+        "cost_label": f"${est_cost:.3f} ({quantized_s}s)" if est_cost is not None else str(spec.get("cost_label") or "price unknown"),
+        "balance_credits": balance_credits,
+        "supports_video_guide": bool(spec.get("supports_video_guide")),
+        "supports_last_frame": bool(spec.get("supports_last_frame")),
+        "supports_tail_extend": bool(spec.get("supports_tail_extend")),
+        "blockers": blockers,
+        "warnings": warnings,
+    }
 
 
 def _load_settings() -> dict[str, Any]:

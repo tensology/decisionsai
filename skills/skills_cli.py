@@ -78,8 +78,9 @@ def cmd_list(args):
         print("No skills found.")
         return
 
-    for s in registry:
-        s["tags"] = compute_tags(s)
+    if not getattr(args, "json", False):
+        for s in registry:
+            s["tags"] = compute_tags(s)
 
     if args.tag:
         tag_lower = args.tag.lower()
@@ -88,6 +89,10 @@ def cmd_list(args):
         filtered = registry
 
     filtered = filtered[:args.limit]
+
+    if getattr(args, "json", False):
+        print(json.dumps(filtered, indent=2, default=str))
+        return
 
     print(f"Showing {len(filtered)} skill(s){f' tagged `{args.tag}`' if args.tag else ''}:\n")
     for skill in filtered:
@@ -105,6 +110,24 @@ def cmd_find(args):
     if not registry:
         print("No skills found.")
         return
+
+    if not getattr(args, "legacy", False):
+        try:
+            from distr.core.skills.router import route_skills
+
+            hits = route_skills(args.query, limit=args.limit)
+            if getattr(args, "json", False):
+                print(json.dumps([h.to_dict() for h in hits], indent=2, default=str))
+                return
+            if hits:
+                print(f"Found {len(hits)} skill(s) matching '{args.query}' (router):\n")
+                for h in hits:
+                    print(f"  • {h.name}  (score {h.score:.2f}, {h.tier or 'atomic'})")
+                    print(f"    {(h.description or 'No description')[:150]}")
+                    print(f"    ID: {h.id} | {h.why}\n")
+                return
+        except Exception:
+            pass
 
     for s in registry:
         s["tags"] = compute_tags(s)
@@ -278,6 +301,40 @@ def cmd_push(args):
     print(f"\n   Use as command: {slash}")
 
 
+def cmd_doctor(args):
+    from distr.core.skills.doctor import catalog_doctor, format_doctor
+
+    result = catalog_doctor(check_hashes=not args.no_hashes, skill_filter=args.skill)
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2, default=str))
+    else:
+        print(format_doctor(result))
+        if args.verbose:
+            for f in result["findings"][:60]:
+                print(f"  [{f['severity']}] {f['check']}: {f['skill']} {f['detail']}")
+    sys.exit(0 if result["passed"] else 1)
+
+
+def cmd_update(args):
+    from distr.core.skills.doctor import update_skill
+    from distr.core.skills.importer import load_lock
+
+    lock = load_lock(Path(__file__).resolve().parent.parent / "skills-lock.json")
+    targets = [args.skill] if args.skill else sorted(lock["skills"].keys())
+    results = []
+    for sid in targets:
+        results.append(update_skill(sid))
+    if getattr(args, "json", False):
+        print(json.dumps(results, indent=2, default=str))
+    else:
+        updated = sum(1 for r in results if r.get("updated"))
+        print(f"Updated {updated}/{len(results)} skill(s).")
+        for r in results:
+            if not r.get("updated") and r.get("reason") not in ("source-missing",):
+                print(f"  skipped {r['skill']}: {r.get('reason')}")
+    sys.exit(0 if all(r.get("updated") for r in results) else 1)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Skills CLI — manage skills from the terminal")
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
@@ -286,11 +343,14 @@ def main():
     p_list = subparsers.add_parser("list", help="List all available skills")
     p_list.add_argument("--tag", default="", help="Filter by tag")
     p_list.add_argument("--limit", type=int, default=30, help="Max results")
+    p_list.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
 
     # find
     p_find = subparsers.add_parser("find", help="Find skills matching a query")
     p_find.add_argument("query", help="Search query")
     p_find.add_argument("--limit", type=int, default=10, help="Max results")
+    p_find.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_find.add_argument("--legacy", action="store_true", help="Use the legacy substring scorer instead of the router")
 
     # read
     p_read = subparsers.add_parser("read", help="Read a skill's full content")
@@ -307,6 +367,17 @@ def main():
         help="Pi target only: text as in Decisions AI 'Use this skill to'; saved next to SKILL.md as USER_INTENT.md",
     )
 
+    p_doc = subparsers.add_parser("doctor", help="Audit catalog ontology, hashes and trigger contracts")
+    p_doc.add_argument("--skill", default="all", help="Limit to a skill id substring")
+    p_doc.add_argument("--no-hashes", dest="no_hashes", action="store_true", help="Skip local hash verification")
+    p_doc.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    p_doc.add_argument("--verbose", "-v", action="store_true", help="List findings")
+
+    p_upd = subparsers.add_parser("update", help="Re-import locked skills from their source path")
+    p_upd.add_argument("skill_id", nargs="?", default="", help="Skill ID (omit with --all)")
+    p_upd.add_argument("--all", action="store_true", help="Update every locked skill")
+    p_upd.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+
     args = parser.parse_args()
 
     if args.command == "list":
@@ -317,6 +388,10 @@ def main():
         cmd_read(args)
     elif args.command == "push":
         cmd_push(args)
+    elif args.command == "doctor":
+        cmd_doctor(args)
+    elif args.command == "update":
+        cmd_update(args)
     else:
         parser.print_help()
 

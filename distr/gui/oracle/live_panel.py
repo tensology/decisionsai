@@ -16,7 +16,7 @@ import logging
 import platform
 from typing import Any, Callable, Optional, Sequence
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from distr.core.agent.services.s2s import (
     LiveS2SModelOption,
@@ -598,11 +598,11 @@ def _live_icon(kind: str, size: int = 18) -> QtGui.QIcon:
 class LiveDesktopPanel(QtWidgets.QWidget):
     """Floating control panel for Decisions Live multi-display sessions."""
 
-    session_started = QtCore.pyqtSignal(object)  # LiveSessionSelection
-    session_stopped = QtCore.pyqtSignal(str)     # stop reason
-    session_interrupted = QtCore.pyqtSignal()
-    confirmation_resolved = QtCore.pyqtSignal(str, bool)  # request_id, approved
-    jank_tagged = QtCore.pyqtSignal(str, str)  # severity, expected_instead note
+    session_started = QtCore.Signal(object)  # LiveSessionSelection
+    session_stopped = QtCore.Signal(str)     # stop reason
+    session_interrupted = QtCore.Signal()
+    confirmation_resolved = QtCore.Signal(str, bool)  # request_id, approved
+    jank_tagged = QtCore.Signal(str, str)  # severity, expected_instead note
 
     def __init__(
         self,

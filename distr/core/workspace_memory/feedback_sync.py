@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+_NO_VALUE = {"", "none", "n/a", "na", "nil", "null", "-"}
 
 _STEER_EVENT_TYPES = frozenset({
     "user_steer",
@@ -38,6 +41,116 @@ def _is_terminal_event(event_type: str) -> bool:
     if low in {"completed", "failed", "worker_completed", "worker_failed"}:
         return True
     return any(low.endswith(suffix) for suffix in _TERMINAL_SUFFIXES)
+
+
+def _structured_report(text: str) -> dict[str, str]:
+    if not text or ":" not in text:
+        return {}
+    try:
+        from distr.core.workflow.step_iteration import parse_harness_step_report
+
+        return parse_harness_step_report(text)
+    except Exception:
+        return {}
+
+
+def _evidence_result(event_type: str, tests_run: str) -> str:
+    low = _normalize_event_type(event_type)
+    value = (tests_run or "").lower()
+    if low.endswith("_failed") or "fail" in value or "error" in value:
+        return "failed"
+    if re.search(r"\bpass(?:ed|ing)?\b|\bok\b|\bgreen\b", value):
+        return "passed"
+    return "reported"
+
+
+def _state_targets(ticket_id: int | None, project_id: int | None) -> list[tuple[str, int]]:
+    targets: list[tuple[str, int]] = []
+    if project_id:
+        targets.append(("projects", int(project_id)))
+    if ticket_id:
+        targets.append(("tickets", int(ticket_id)))
+    return targets
+
+
+def _persist_typed_feedback(
+    *,
+    text: str,
+    event_type: str,
+    source: str,
+    ticket_id: int | None,
+    project_id: int | None,
+    steer: bool,
+    terminal: bool,
+    mistake_label: str = "",
+    memory_delta: dict[str, Any] | None = None,
+) -> bool:
+    """Promote steering and structured step reports into typed workspace state."""
+    from distr.core.workspace_memory.state import (
+        add_decision,
+        add_invariant,
+        add_note,
+        apply_memory_delta,
+        record_evidence,
+    )
+
+    targets = _state_targets(ticket_id, project_id)
+    if not targets:
+        return False
+    typed = False
+
+    if steer and text.strip():
+        for entity_type, entity_id in targets:
+            add_decision(
+                entity_type,
+                entity_id,
+                text=text[:2000],
+                rationale=f"{source}: {event_type or 'steering'}",
+            )
+        typed = True
+        if mistake_label or event_type in {"manual_fix", "changes_requested"}:
+            for entity_type, entity_id in targets:
+                add_invariant(
+                    entity_type,
+                    entity_id,
+                    rule=text[:600],
+                    source=f"{event_type or 'steer'} feedback ({mistake_label or source})",
+                )
+
+    if terminal and text.strip():
+        parsed = _structured_report(text)
+        tests_run = str(parsed.get("tests_run") or "").strip()
+        if tests_run and tests_run.lower() not in _NO_VALUE:
+            result = _evidence_result(event_type, tests_run)
+            for entity_type, entity_id in targets:
+                record_evidence(
+                    entity_type,
+                    entity_id,
+                    claim=f"tests: {tests_run[:240]}",
+                    command=tests_run[:500],
+                    result=result,
+                    commit="",
+                )
+            typed = True
+        blockers = str(parsed.get("blockers") or "").strip()
+        if blockers and blockers.lower() not in _NO_VALUE:
+            for entity_type, entity_id in targets:
+                add_note(entity_type, entity_id, "blockers", blockers[:500])
+            typed = True
+
+    if memory_delta:
+        passed = terminal and not event_type.endswith("_failed")
+        for entity_type, entity_id in targets:
+            apply_memory_delta(
+                entity_type,
+                entity_id,
+                memory_delta,
+                passed=passed,
+                source=f"{source}: {event_type or 'worker'}",
+            )
+        typed = True
+
+    return typed
 
 
 def _resolve_linked_workflow_id(ticket_id: int | None) -> int | None:
@@ -73,6 +186,7 @@ def persist_worker_feedback(
     mistake_label: str = "",
     skip_steering_log: bool = False,
     skip_human_intervention: bool = False,
+    memory_delta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Write human/IDE/CLI feedback to companion handoff, ledger, and learned rules."""
     text = (message or output or input_text or "").strip()
@@ -195,5 +309,23 @@ def persist_worker_feedback(
             result["projection_sync"] = True
         except Exception:
             logger.debug("persist_worker_feedback: projection sync failed", exc_info=True)
+
+    if terminal or steer:
+        try:
+            typed = _persist_typed_feedback(
+                text=text,
+                event_type=low,
+                source=source,
+                ticket_id=ticket_id,
+                project_id=project_id,
+                steer=steer,
+                terminal=terminal,
+                mistake_label=mistake_label,
+                memory_delta=memory_delta,
+            )
+            if typed:
+                result["typed_state"] = True
+        except Exception:
+            logger.debug("persist_worker_feedback: typed state failed", exc_info=True)
 
     return result

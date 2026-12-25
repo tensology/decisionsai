@@ -5,7 +5,7 @@ import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 
 from distr.gui import copilot_overlay as co
 
@@ -65,7 +65,7 @@ def test_live_caption_native_nswindow_pinned_on_real_cocoa():
 import os, sys
 os.environ.pop("QT_QPA_PLATFORM", None)
 sys.path.insert(0, os.getcwd())
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 app = QApplication(sys.argv)
 if app.platformName() != "cocoa":
     print("SKIP_NO_COCOA"); sys.exit(0)
@@ -99,7 +99,7 @@ print("OK")
 
 
 def test_live_caption_keeps_click_through_non_activating_flags(app):
-    from PyQt6.QtCore import Qt
+    from PySide6.QtCore import Qt
 
     pill = co.create_qt_live_caption()
     try:

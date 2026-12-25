@@ -465,7 +465,7 @@ class DeveloperWorkContext:
                 lines.append(f"- workspace_handoff: {_one_line(preview, 220)}")
             pickup_brief = (self.workspace.get("pickup_brief") or "").strip()
             if pickup_brief:
-                lines.append(pickup_brief[:1200])
+                lines.append(pickup_brief[:2000])
 
         if self.recommended_skills:
             lines.append("- recommended_skills:")
@@ -593,7 +593,7 @@ class DeveloperContextAssembler:
         ) or {}
         ecosystem = _safe_call("ecosystem snapshot", warnings, self._fetch_ecosystem_snapshot) or {}
 
-        if is_pickup_request(user_request):
+        if is_pickup_request(user_request) and not workspace.get("pickup_brief"):
             pickup_brief = _safe_call("pickup brief", warnings, self._build_pickup_brief, workspace) or ""
             if pickup_brief:
                 workspace = {**workspace, "pickup_brief": pickup_brief}
@@ -1174,7 +1174,8 @@ class DeveloperContextAssembler:
             ticket_id=ticket_id,
             folder_location=folder,
             ensure=True,
-            include_pickup_brief=is_pickup_request(user_request),
+            include_pickup_brief=True,
+            pickup_char_budget=2000,
         )
         return {
             "companion_paths": ctx.companion_paths,
@@ -1475,7 +1476,7 @@ def format_developer_context_dict_for_prompt(
             lines.append(f"- workspace_handoff: {_one_line(preview, 220)}")
         pickup_brief = (workspace.get("pickup_brief") or "").strip()
         if pickup_brief:
-            lines.append(pickup_brief[:1200])
+            lines.append(pickup_brief[:2000])
 
     if board_notes:
         from distr.core.kanban.board_notes import format_board_notes_for_prompt

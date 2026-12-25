@@ -1,6 +1,6 @@
 {
   "last_updated": "2026-07-02T16:25:38.928967+00:00",
-  "generated_by": "ornith:9b",
+  "generated_by": "qwen4",
   "providers": {
     "ollama": {
       "display_name": "Ollama",

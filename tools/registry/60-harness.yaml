@@ -1,0 +1,36 @@
+kind: tool
+name: decisions_harness_improve
+type: native
+group: harness
+description: >-
+  Run model-backed harness recursion for a task (propose-probe-compose), record the adopted
+  lesson in the per-domain library, and return scores/ledger/cost/receipts.
+readOnly: false
+maxBytes: 8192
+params:
+  type: object
+  properties:
+    task_id:
+      type: string
+      description: Task seed id (noisy-code-review, noisy-bigquery, noisy-email)
+    mode:
+      type: string
+      enum: [parallel, sequential]
+    k:
+      type: integer
+    workers:
+      type: integer
+    root:
+      type: string
+---
+kind: group
+name: harness
+title: Harness recursion
+description: Model-backed harness self-improvement with lessons library and receipts.
+tools: [decisions_harness_improve]
+contract: |
+  # harness group
+  1. decisions_harness_improve runs one model-backed Propose-Probe-Compose recursion for a task.
+  2. It uses the product's configured LLM provider via llm_factory and records cost + receipt.
+  3. Adopted edits and lessons are stored in .decisions/harness/library/<domain>/.
+  4. Contaminated proposals (grader/rubric wording) are rejected and retried once, then keep base.

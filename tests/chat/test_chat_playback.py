@@ -42,7 +42,7 @@ def playback_chat(page):
             route.fulfill(json={
                 "title": "Plan review" if path.endswith(str(CHAT_ID)) else "Second conversation",
                 "provider": "Ollama",
-                "model_name": "ornith:9b",
+                "model_name": "qwen4",
                 "messages": [
                     {"role": "assistant", "content": "I finished reviewing the brief.", "chat_row_id": 182},
                     {"role": "user", "content": "Check the plan next.", "chat_row_id": 184},

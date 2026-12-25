@@ -1000,6 +1000,6 @@ function toggleKiloPromo(providerSelectId, containerSelector) {
     const kiloWrap = container.querySelector('.empty-state-kilo-wrap');
     const keyHint = container.querySelector('.empty-state-key-hint-wrap');
     if (kiloWrap) kiloWrap.style.display = hasKilo ? 'none' : '';
-    if (keyHint) keyHint.style.display = hasKilo ? 'none' : '';
+    if (keyHint) keyHint.style.display = '';
 }
 

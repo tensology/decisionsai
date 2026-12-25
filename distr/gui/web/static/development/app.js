@@ -1,5 +1,5 @@
 import { installTooltipPortal } from '../shared/tooltip_portal.js?v=20261123-sidebar-read';
-import { createThreadLiveUpdates } from './threads/live.js?v=20261222-wave1';
+import { createThreadLiveUpdates } from './threads/live.js?v=20261224-perf-r3';
 import { createThreadSession } from './threads/session.js?v=20261222-wave2';
 import { createCatalogLoader } from './shell/catalog.js?v=20261222-perf-p3';
 import { installNavigationGuard } from './shell/navigation-guard.js';
@@ -34,7 +34,7 @@ import { createSidebar } from './sidebar/index.js?v=20261208-board-settings';
 
 import { createAutomations } from './automations/index.js?v=20261222-p4';
 
-import { createIncoming } from './incoming/index.js?v=20261118-message-copy';
+import { createIncoming } from './incoming/index.js?v=20261224-perf-r3';
 import { fileDropZoneHtml, proposalThreadToast } from './shared/ticket-modal.js?v=20261111-thread-recovery';
 
 import { createWorkflows } from './workflows/index.js?v=20261120-wfplan';
@@ -45,9 +45,9 @@ import { createTerminals, terminalProjectActionIcon } from './terminals/index.js
 import { createTerminalDrawer } from './terminals/terminal-drawer.js?v=20261222-wave2';
 import { createFilePeekDrawer } from './shell/file-peek.js?v=20261222-wave2';
 
-import { createThreadsTranscript } from './threads/transcript/index.js?v=20261222-wave1';
+import { createThreadsTranscript } from './threads/transcript/index.js?v=20261224-perf-r3';
 import { createDiffDrawer } from './threads/diff-drawer.js?v=20261222-wave1';
-import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261222-wave2';
+import { createThreadStickyInfo } from './threads/sticky-info.js?v=20261224-perf-r3';
 import { openSourceReply } from './threads/source-reply.js?v=20261112-recipient-select';
 
 import { createThreadsComposer } from './threads/composer/index.js?v=20261213-orch1';
@@ -2907,6 +2907,7 @@ const incoming = createIncoming({
         openKanbanTicketDialog: (...args) => boards.openKanbanTicketDialog(...args),
         refreshShell: (...args) => refreshShell(...args),
         renderAttachments: (...args) => threads_composer.renderAttachments(...args),
+        setLocation: (path, options) => setDevelopmentLocation(path, options),
         renderSidebar: (...args) => sidebar.renderSidebar(...args),
         resizePrompt: (...args) => resizePrompt(...args),
         toast: (...args) => toast(...args)

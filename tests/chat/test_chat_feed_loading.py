@@ -47,8 +47,8 @@ mock_styles.CONTEXT_MENU = ""
 sys.modules['distr.gui.styles.chatwindowstyles'] = MagicMock()
 sys.modules['distr.gui.styles.chatwindowstyles'].ChatWindowStyles = mock_styles
 
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt, QTimer
 from distr.gui.chat import ChatWindow
 
 # Test data with various emoji scenarios - simulating real database chats

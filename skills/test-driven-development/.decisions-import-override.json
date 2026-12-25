@@ -1,0 +1,9 @@
+{
+  "skill_id": "test-driven-development",
+  "source": "addyosmani-agent-skills",
+  "sourcePath": "addyosmani-agent-skills/skills/test-driven-development",
+  "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
+  "upstreamHash": "e5c4696f40f4fb3ab1293d19011ea91788ecdd03db5c60ad8081af67b1168c6d",
+  "localHash": "1244f6b64dc5741f5787782c9e712d7a2eec5efe06f48174512547ec35ea0e4f",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

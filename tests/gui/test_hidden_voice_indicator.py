@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from distr.app.main import Application
 from distr.gui.oracle.hidden_voice_indicator import HiddenVoiceIndicator

@@ -14,8 +14,12 @@
                                     <label class="settings-toggle" for="incoming-auto-accept">
                                         <input type="checkbox" id="incoming-auto-accept" class="settings-toggle__input">
                                         <span class="settings-toggle__switch" aria-hidden="true"></span>
-                                        <span class="settings-toggle__label">Auto-accept proposals (all projects)</span>
+                                        <span class="settings-toggle__label">Auto-accept low-risk proposals for selected projects</span>
                                     </label>
+                                    <details class="incoming-auto-accept-projects" id="incoming-auto-accept-projects-menu">
+                                        <summary>Projects</summary>
+                                        <div id="incoming-auto-accept-projects-list" class="incoming-auto-accept-projects-list"><span class="incoming-auto-accept-hint">Loading…</span></div>
+                                    </details>
                                     <div class="incoming-proposal-tools">
                                         <button type="button" class="proposal-btn ghost incoming-resync" id="incoming-resync" title="Check sources and update linked proposals"><strong>Check incoming</strong></button>
                                         <button type="button" class="proposal-btn ghost hidden" id="incoming-local-imports">Review local proposals</button>

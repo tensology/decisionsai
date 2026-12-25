@@ -402,7 +402,7 @@ def test_thread_owned_time_can_play_pause_reset_and_auto_pause(development_db):
 def test_desktop_timer_handler_updates_the_real_thread_timer(development_db, monkeypatch):
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.gui.development_hot_corner import DevelopmentHotCornerPanel
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

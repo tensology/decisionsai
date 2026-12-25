@@ -227,7 +227,7 @@ def _upload(client, row, mapping, *, sender_context=None):
             "title": row.get("title"), "description": row.get("description") or "",
             "tasks": titles, "source_task_details": details if any(isinstance(task, dict) for task in details) else [],
             "task_completed_indexes": row.get('task_completed_indexes') or [],
-            "priority": row.get("priority") or "medium", "evidence": row.get("evidence") or [],
+            "priority": __import__("distr.core.incoming.proposals", fromlist=["normalize_priority"]).normalize_priority(row.get("priority")), "evidence": row.get("evidence") or [],
             "estimated_hours": str(Decimal(str(60 if minutes in (None, '') else minutes)) / 60)}
     if sender_context is None:
         from .project_links import project_links

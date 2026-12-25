@@ -1,0 +1,22 @@
+{
+  "skill_name": "bigquery-basics",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Query a BigQuery dataset table",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Use the Gemini API with the Python SDK",
+        "owner": "gemini-api"
+      },
+      {
+        "prompt": "Download a YouTube video transcript with yt-dlp",
+        "owner": "decisions-yt-dlp"
+      }
+    ]
+  },
+  "evals": []
+}

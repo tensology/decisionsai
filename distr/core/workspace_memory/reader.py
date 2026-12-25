@@ -69,6 +69,7 @@ def load_workspace_context(
     folder_location: str = "",
     ensure: bool = True,
     include_pickup_brief: bool = False,
+    pickup_char_budget: int | None = None,
 ) -> WorkspaceContext:
     """Load filesystem workspace context for the most specific linked entities."""
     if ensure:
@@ -117,6 +118,7 @@ def load_workspace_context(
                 entity_type=entity_type,
                 entity_id=entity_id,
                 decisions=load_decisions_json(entity_type, entity_id),
+                char_budget=pickup_char_budget,
             )
 
     return WorkspaceContext(

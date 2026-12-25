@@ -54,7 +54,7 @@ def test_complexity_route_api_persists_provider_model_as_dropdown_source_of_trut
 
     current = {
         "project_cli_low_backend": "pi",
-        "project_cli_low_model": "ornith:9b",
+        "project_cli_low_model": "qwen4",
         "project_cli_low_model_provider": "ollama",
     }
     saved = {}
@@ -69,14 +69,14 @@ def test_complexity_route_api_persists_provider_model_as_dropdown_source_of_trut
     response = client.post("/api/workflows/orchestrator-setup", json={
         "enabled": True,
         "routing": {
-            "low": {"backend": "pi", "model_provider": "ollama", "model": "ornith:35b"},
+            "low": {"backend": "pi", "model_provider": "ollama", "model": "qwen4:35b"},
             "medium": {"backend": "pi", "model_provider": "openrouter", "model": "vendor/coder:free"},
             "high": {"backend": "codex", "model_provider": "openai", "model": "auto"},
         },
     })
 
     assert response.status_code == 200
-    assert saved["project_cli_low_model"] == "ornith:35b"
+    assert saved["project_cli_low_model"] == "qwen4:35b"
     assert saved["project_cli_low_model_provider"] == "ollama"
     assert saved["project_cli_medium_model"] == "vendor/coder:free"
     assert saved["project_cli_medium_model_provider"] == "openrouter"

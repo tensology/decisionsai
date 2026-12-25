@@ -81,7 +81,7 @@ def register_routes(router, templates):
 
     @router.post("/software-update")
     async def apply_update(request: Request):
-        from PyQt6.QtCore import QCoreApplication
+        from PySide6.QtCore import QCoreApplication
 
         _require_local_click(request)
         if QCoreApplication.instance() is None:

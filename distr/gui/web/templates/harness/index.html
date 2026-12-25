@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block title %}Harness{% endblock %}
+
+{% block head_styles %}
+{{ super() }}
+<link rel="stylesheet" href="/static/harness/css/harness.css?v={{ static_v('harness/css/harness.css') }}">
+{% endblock %}
+
+{% block content %}
+<main class="harness-shell" aria-labelledby="harness-title">
+  <header class="harness-header">
+    <div>
+      <h1 id="harness-title">Harness</h1>
+      <p class="harness-sub">Profile, scorecard, DHB benchmark, nightly ops, corpus, packs, recursion runs and the shared experience library — from real evidence, no mock data.</p>
+    </div>
+    <div class="harness-header-actions">
+      <span id="harness-status" class="harness-status" role="status" aria-live="polite">Loading…</span>
+      <button type="button" id="harness-refresh" class="harness-btn">Refresh</button>
+    </div>
+  </header>
+
+  <div class="harness-tabs" role="tablist" aria-label="Harness sections">
+    <button type="button" role="tab" id="tab-profile" aria-controls="panel-profile" aria-selected="true" tabindex="0" data-tab="profile">Profile</button>
+    <button type="button" role="tab" id="tab-scorecard" aria-controls="panel-scorecard" aria-selected="false" tabindex="-1" data-tab="scorecard">Scorecard</button>
+    <button type="button" role="tab" id="tab-dhb" aria-controls="panel-dhb" aria-selected="false" tabindex="-1" data-tab="dhb">DHB Benchmark</button>
+    <button type="button" role="tab" id="tab-ops" aria-controls="panel-ops" aria-selected="false" tabindex="-1" data-tab="ops">Nightly Ops</button>
+    <button type="button" role="tab" id="tab-recursion" aria-controls="panel-recursion" aria-selected="false" tabindex="-1" data-tab="recursion">Recursion</button>
+    <button type="button" role="tab" id="tab-library" aria-controls="panel-library" aria-selected="false" tabindex="-1" data-tab="library">Library</button>
+    <button type="button" role="tab" id="tab-corpus" aria-controls="panel-corpus" aria-selected="false" tabindex="-1" data-tab="corpus">Corpus &amp; Packs</button>
+    <button type="button" role="tab" id="tab-timeline" aria-controls="panel-timeline" aria-selected="false" tabindex="-1" data-tab="timeline">Timeline</button>
+  </div>
+
+  <div id="harness-error" class="harness-error" role="alert" hidden></div>
+
+  <section id="panel-profile" class="harness-panel" role="tabpanel" aria-labelledby="tab-profile" tabindex="0"></section>
+  <section id="panel-scorecard" class="harness-panel" role="tabpanel" aria-labelledby="tab-scorecard" tabindex="0" hidden></section>
+  <section id="panel-dhb" class="harness-panel" role="tabpanel" aria-labelledby="tab-dhb" tabindex="0" hidden></section>
+  <section id="panel-ops" class="harness-panel" role="tabpanel" aria-labelledby="tab-ops" tabindex="0" hidden></section>
+  <section id="panel-recursion" class="harness-panel" role="tabpanel" aria-labelledby="tab-recursion" tabindex="0" hidden></section>
+  <section id="panel-library" class="harness-panel" role="tabpanel" aria-labelledby="tab-library" tabindex="0" hidden></section>
+  <section id="panel-corpus" class="harness-panel" role="tabpanel" aria-labelledby="tab-corpus" tabindex="0" hidden></section>
+  <section id="panel-timeline" class="harness-panel" role="tabpanel" aria-labelledby="tab-timeline" tabindex="0" hidden></section>
+
+  <section class="harness-actions" aria-labelledby="harness-actions-title">
+    <h2 id="harness-actions-title">Actions (confirmation required)</h2>
+    <p class="harness-sub">Actions show a dry-run plan, then require a checksum-bound confirmation token and produce a receipt.</p>
+    <div class="harness-action-row">
+      <label for="harness-action-select">Action</label>
+      <select id="harness-action-select">
+        <option value="run_flywheel">Run flywheel (corpus → local model → factory census → DHB)</option>
+        <option value="run_recursion">Run recursion for task</option>
+        <option value="run_cycle">Run closed-loop cycle</option>
+      </select>
+      <button type="button" id="harness-plan-btn" class="harness-btn">Preview plan</button>
+      <button type="button" id="harness-propose-btn" class="harness-btn">Propose</button>
+      <button type="button" id="harness-execute-btn" class="harness-btn harness-btn-primary" disabled>Confirm &amp; execute</button>
+    </div>
+    <pre id="harness-action-output" class="harness-output" aria-live="polite"></pre>
+    <dialog id="harness-confirm-dialog" aria-labelledby="harness-confirm-title">
+      <h3 id="harness-confirm-title">Confirm harness action</h3>
+      <pre id="harness-confirm-body"></pre>
+      <div class="harness-action-row">
+        <button type="button" id="harness-confirm-cancel" class="harness-btn">Cancel</button>
+        <button type="button" id="harness-confirm-ok" class="harness-btn harness-btn-primary">Confirm</button>
+      </div>
+    </dialog>
+  </section>
+</main>
+{% endblock %}
+
+{% block body_scripts %}
+<script src="/static/harness/js/harness.js?v={{ static_v('harness/js/harness.js') }}"></script>
+{% endblock %}

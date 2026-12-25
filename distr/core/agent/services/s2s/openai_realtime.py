@@ -738,6 +738,26 @@ class OpenAIRealtimeS2SBridge(FrameProcessor):
                 if message.get("role") == "user":
                     last_user_message = str(message.get("content") or "")
                     break
+            from distr.core.trust.context import capability_context
+            from distr.core.trust.gate import trust_kernel_mode
+
+            trust_token = None
+            if trust_kernel_mode() != "off":
+                from distr.core.workflow.canonical_execution import authorize_direct_turn
+
+                chat_id = None
+                if getattr(self, "chat_manager", None) is not None and hasattr(self.chat_manager, "get_current_chat"):
+                    try:
+                        chat_id = self.chat_manager.get_current_chat()
+                    except Exception:
+                        chat_id = None
+                authorization = authorize_direct_turn(
+                    chat_id=int(chat_id or 0),
+                    prompt=last_user_message or "Voice tool call",
+                    source="s2s_voice",
+                    entry_point="agent.services.s2s.openai_realtime",
+                )
+                trust_token = authorization.get("token")
             for call in calls:
                 block_reason = ""
                 if hasattr(service, "_tool_intent_block_reason"):
@@ -757,11 +777,12 @@ class OpenAIRealtimeS2SBridge(FrameProcessor):
                 else:
                     allowed_calls.append(call)
             try:
-                executed_results = (
-                    await service._execute_tool_calls(allowed_calls)
-                    if allowed_calls
-                    else []
-                )
+                with capability_context(trust_token):
+                    executed_results = (
+                        await service._execute_tool_calls(allowed_calls)
+                        if allowed_calls
+                        else []
+                    )
                 results = blocked_results + list(executed_results or [])
             except Exception as exc:
                 logger.error("S2S tool execution failed: %s", exc, exc_info=True)

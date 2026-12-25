@@ -7,8 +7,8 @@ from distr.core.db import Settings, get_session
 def test_development_control_creates_and_lists_without_activating_chat(monkeypatch):
     dispatches = []
 
-    def dispatch(thread_id, instruction, *, dispatch_async):
-        dispatches.append((thread_id, instruction, dispatch_async))
+    def dispatch(thread_id, instruction, **kwargs):
+        dispatches.append((thread_id, instruction, kwargs.get("dispatch_async", True)))
         return {"job_id": "fixture"}
 
     monkeypatch.setattr("distr.core.workflow.development_harness.dispatch_development_prompt", dispatch)

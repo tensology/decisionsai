@@ -1,0 +1,9 @@
+{
+  "skill_id": "persona-researcher",
+  "source": "googleworkspace-cli",
+  "sourcePath": "googleworkspace-cli/skills/persona-researcher",
+  "commit": "a03c82b813732736e64d62910fd98f48b01a40c7",
+  "upstreamHash": "6367da4f424a0dfdf62c7e410cd2de42e96122f884d0d27b4cb7311100fce405",
+  "localHash": "372c6c35a288b96c73b45ec40c775e1fe8aa2185676e9c1df265aa7669b2c30f",
+  "recordedAt": "2026-12-24T19:32:17+00:00"
+}

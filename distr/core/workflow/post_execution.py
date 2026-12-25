@@ -239,6 +239,28 @@ class PostExecutionMixin:
                     message=body[:1000],
                     extra=ledger_extra,
                 )
+            # Typed state: promote structured delta fields into state.json so the
+            # next thread gets invariants/evidence without re-reading prose.
+            try:
+                from distr.core.workspace_memory.state import apply_memory_delta
+
+                typed_passed = bool(delta.get("passed", passed))
+                typed_source = f"workflow step {delta.get('step_id')} ({delta.get('step_name') or 'step'})"
+                for entity_type, entity_id in (
+                    ("runs", run_id),
+                    ("tickets", ticket_id),
+                    ("projects", project_id),
+                ):
+                    if entity_id:
+                        apply_memory_delta(
+                            entity_type,
+                            int(entity_id),
+                            semantic_delta,
+                            passed=typed_passed,
+                            source=typed_source,
+                        )
+            except Exception:
+                logger.debug("compact workflow memory delta: typed state failed", exc_info=True)
         except Exception:
             logger.debug("compact workflow memory delta failed", exc_info=True)
 

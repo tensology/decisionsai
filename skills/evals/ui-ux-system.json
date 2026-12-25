@@ -1,0 +1,29 @@
+{
+  "skill_name": "ui-ux-system",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Design system tokens and UI polish for the app",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Download a YouTube video transcript with yt-dlp",
+        "owner": "decisions-yt-dlp"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Build an admin settings table with row actions.",
+      "expected_output": "Uses tokens from the design system, states, and accessible controls",
+      "files": [],
+      "expectations": [
+        "Uses existing design tokens",
+        "Handles loading/empty/error states"
+      ]
+    }
+  ]
+}

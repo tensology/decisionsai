@@ -1,5 +1,5 @@
 """Oracle global hotkeys, player positioning, drag handlers, and recording actions."""
-from PyQt6.QtCore import QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, Qt, QPoint, pyqtProperty
+from PySide6.QtCore import QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, Qt, QPoint, Property
 from distr.core.utils import load_settings_from_db, save_settings_to_db, get_screens_hash
 from distr.core.appearance_defaults import (
     DEFAULT_ORACLE_SIZE_PX,
@@ -28,9 +28,9 @@ from distr.gui.oracle.hidden_voice_indicator import HiddenVoiceIndicator
 from distr.gui.oracle.menu import MenuTrayMixin, get_available_skins_for_menu
 from distr.gui.oracle.lifecycle import LifecycleMixin
 from distr.gui.oracle.render_strategy import create_renderer
-from PyQt6 import QtWidgets, QtGui, QtCore
+from PySide6 import QtWidgets, QtGui, QtCore
 import sys
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 import logging
 import os
 import platform
@@ -424,7 +424,7 @@ class OracleHotkeyPositionMixin:
                     )
                     return
                 logger.warning("Unified server is not ready, cannot open web settings")
-                from PyQt6.QtWidgets import QMessageBox
+                from PySide6.QtWidgets import QMessageBox
                 QMessageBox.warning(
                     self,
                     "Server Not Ready",
@@ -454,7 +454,7 @@ class OracleHotkeyPositionMixin:
                     )
                     return
                 logger.warning("Unified server is not ready, cannot open web URL")
-                from PyQt6.QtWidgets import QMessageBox
+                from PySide6.QtWidgets import QMessageBox
                 QMessageBox.warning(
                     self,
                     "Server Not Ready",
@@ -718,7 +718,7 @@ class OracleHotkeyPositionMixin:
             self.save_current_position()
         event.accept()
 
-    @pyqtProperty(QtGui.QColor)
+    @Property(QtGui.QColor)
     def shadow_color(self):
         return self._shadow_color
 
@@ -803,7 +803,7 @@ class OracleHotkeyPositionMixin:
                 if position:
                     logger.info(f"Restoring oracle position: ({position.pos_x}, {position.pos_y})")
                     saved_x, saved_y = int(position.pos_x), int(position.pos_y)
-                    from PyQt6.QtCore import QTimer
+                    from PySide6.QtCore import QTimer
                     QTimer.singleShot(0, lambda: self.move(saved_x, saved_y))
                     
                     # Update cache again after moving to ensure current screen is correct
@@ -878,7 +878,7 @@ class OracleHotkeyPositionMixin:
                 # Defer the move until after the window is fully shown so Qt doesn't
                 # apply availableGeometry constraints that shift the position by the
                 # menu bar height (~20-24px on macOS).
-                from PyQt6.QtCore import QTimer
+                from PySide6.QtCore import QTimer
                 QTimer.singleShot(0, lambda: self.move(saved_x, saved_y))
             else:
                 logger.debug("No saved position found")
@@ -1086,7 +1086,7 @@ class OracleHotkeyPositionMixin:
                 self.stop_dictating_action.setVisible(self.is_dictating)
                 self.stop_dictating_action.setEnabled(self.is_dictating)
         if sys.platform == 'darwin':
-            from PyQt6.QtCore import QTimer
+            from PySide6.QtCore import QTimer
             QTimer.singleShot(0, _apply)
         else:
             _apply()
@@ -1102,7 +1102,7 @@ class OracleHotkeyPositionMixin:
                 self.stop_recording_action.setVisible(is_recording)
                 self.stop_recording_action.setEnabled(is_recording)
         if sys.platform == 'darwin':
-            from PyQt6.QtCore import QTimer
+            from PySide6.QtCore import QTimer
             QTimer.singleShot(0, _apply)
         else:
             _apply()
@@ -1154,7 +1154,7 @@ class OracleHotkeyPositionMixin:
         
         # Reset the flag after a delay - this ensures the next click after stopping will show menu
         # The flag is set when user clicks to stop, and reset here after recording actually stops
-        from PyQt6.QtCore import QTimer
+        from PySide6.QtCore import QTimer
         QTimer.singleShot(500, lambda: setattr(self, '_recording_just_stopped', False))
     
     def start_recording_action(self):

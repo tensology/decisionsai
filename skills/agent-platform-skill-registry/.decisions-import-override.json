@@ -1,0 +1,9 @@
+{
+  "skill_id": "agent-platform-skill-registry",
+  "source": "google-skills",
+  "sourcePath": "google-skills/skills/cloud/agent-platform-skill-registry",
+  "commit": "89b3b354b947a4a19d5f729591f52c4542526eb4",
+  "upstreamHash": "78dbd1acfa5e18e21cf0d145378ee7d47b38ef404daf554988edd815fdf16b05",
+  "localHash": "3d4dea84f3534dfd9dd017ee06f30b48a3563c38076ec3996e57d5cb43ae883c",
+  "recordedAt": "2026-12-24T19:35:51+00:00"
+}

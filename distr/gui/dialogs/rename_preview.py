@@ -12,9 +12,9 @@ User must confirm before the renames are executed.
 import os
 import logging
 from typing import List, Dict
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QFrame)
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor
+from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QFrame)
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 
 logger = logging.getLogger(__name__)
 
@@ -239,8 +239,8 @@ class RenamePreviewDialog(QDialog):
     def _center_on_screen(self):
         """Center the dialog on the same screen as the parent window (Oracle), or primary screen if no parent."""
         try:
-            from PyQt6.QtWidgets import QApplication
-            from PyQt6.QtCore import QPoint
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtCore import QPoint
             
             app = QApplication.instance()
             if app:

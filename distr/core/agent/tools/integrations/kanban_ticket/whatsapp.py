@@ -51,7 +51,7 @@ logger = logging.getLogger("distr.core.agent.tools.integrations.kanban_ticket")
 class WhatsAppKanbanMixin:
     def _get_whatsapp_manager(self):
         try:
-            from PyQt6.QtWidgets import QApplication
+            from PySide6.QtWidgets import QApplication
             app = QApplication.instance()
             return getattr(app, "whatsapp_manager", None) if app else None
         except Exception:

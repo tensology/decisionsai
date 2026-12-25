@@ -1,0 +1,18 @@
+{
+  "skill_name": "completion-protocol",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Prove completeness of the migration with an affected-surface inventory",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Review this pull request before I merge it",
+        "owner": "code-review-and-quality"
+      }
+    ]
+  },
+  "evals": []
+}

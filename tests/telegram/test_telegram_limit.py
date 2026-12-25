@@ -7,7 +7,7 @@ Run: python tests/telegram/test_telegram_limit.py
 import os
 import sys
 
-from PyQt6.QtCore import QCoreApplication, QTimer
+from PySide6.QtCore import QCoreApplication, QTimer
 from distr.core.integrations.telegram import TelegramWebSocketManager
 
 

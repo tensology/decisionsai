@@ -1,4 +1,4 @@
-from PyQt6.QtCore import QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, Qt, QPoint, pyqtProperty
+from PySide6.QtCore import QTimer, QParallelAnimationGroup, QPropertyAnimation, QEasingCurve, Qt, QPoint, Property
 from distr.core.utils import load_settings_from_db, save_settings_to_db, get_screens_hash
 from distr.core.appearance_defaults import (
     DEFAULT_ORACLE_SIZE_PX,
@@ -30,9 +30,9 @@ from distr.gui.oracle.skin_mixin import OracleSkinMixin
 from distr.gui.oracle.voice_state_mixin import OracleVoiceStateMixin
 from distr.gui.oracle.hotkey_position_mixin import OracleHotkeyPositionMixin
 from distr.gui.oracle.render_strategy import create_renderer
-from PyQt6 import QtWidgets, QtGui, QtCore
+from PySide6 import QtWidgets, QtGui, QtCore
 import sys
-from PyQt6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication
 import logging
 import os
 import platform
@@ -45,16 +45,16 @@ _DICTATION_HOTKEY_REPRESS_DEBOUNCE_S = 0.25
 
 
 class _GlobalPttBridge(QtCore.QObject):
-    pressed = QtCore.pyqtSignal()
-    released = QtCore.pyqtSignal()
-    oracle_size_down = QtCore.pyqtSignal()
-    oracle_size_up = QtCore.pyqtSignal()
-    recording_toggle = QtCore.pyqtSignal()
-    hotkey_action = QtCore.pyqtSignal(str)
-    dictation_pressed = QtCore.pyqtSignal()
-    dictation_released = QtCore.pyqtSignal()
-    ticket_dictation_pressed = QtCore.pyqtSignal()
-    ticket_dictation_released = QtCore.pyqtSignal()
+    pressed = QtCore.Signal()
+    released = QtCore.Signal()
+    oracle_size_down = QtCore.Signal()
+    oracle_size_up = QtCore.Signal()
+    recording_toggle = QtCore.Signal()
+    hotkey_action = QtCore.Signal(str)
+    dictation_pressed = QtCore.Signal()
+    dictation_released = QtCore.Signal()
+    ticket_dictation_pressed = QtCore.Signal()
+    ticket_dictation_released = QtCore.Signal()
 
 
 class RoundContainer(QtWidgets.QWidget):

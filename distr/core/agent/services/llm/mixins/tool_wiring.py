@@ -169,18 +169,21 @@ class ToolWiringMixin:
                 return (False, msg, False)
 
             try:
-                from thefuzz import fuzz
+                from rapidfuzz import fuzz
             except ImportError:
                 try:
-                    from fuzzywuzzy import fuzz
+                    from thefuzz import fuzz
                 except ImportError:
-                    log_request_tool_event(
-                        query=qnorm,
-                        success=False,
-                        model_name=_mn,
-                        message="Fuzzy matching library not available.",
-                    )
-                    return (False, "Fuzzy matching library not available.", False)
+                    try:
+                        from fuzzywuzzy import fuzz
+                    except ImportError:
+                        log_request_tool_event(
+                            query=qnorm,
+                            success=False,
+                            model_name=_mn,
+                            message="Fuzzy matching library not available.",
+                        )
+                        return (False, "Fuzzy matching library not available.", False)
 
             if not TOOL_REGISTRY:
                 msg = "No tools are registered in this build."

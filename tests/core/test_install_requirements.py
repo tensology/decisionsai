@@ -55,7 +55,7 @@ def test_private_python_bootstrap_installs_then_reuses_managed_python(tmp_path):
 )
 def test_first_run_installs_only_selected_provider_extensions(stt, tts, expected):
     requirements = selected_requirements(REQUIREMENTS, stt=stt, tts=tts)
-    assert "PyQt6" in requirements
+    assert "PySide6" in requirements
     assert any(line.startswith("psutil>=") for line in requirements)
     assert any(line.startswith("pipecat-ai[silero]") for line in requirements)
     for name in ("pywhispercpp", "vosk", "assemblyai", "elevenlabs", "kokoro-onnx", "supertonic"):

@@ -20,6 +20,9 @@ export function openFinalRender({
     endpointBase = '',
     submit = null,
     videoUrl = null,
+    onFinalReady = null,
+    onPromoted = null,
+    initialPatchRange = null,
     toast = null,
 }) {
     const videoModels = models.filter((model) => model.kind === 'video');
@@ -335,10 +338,171 @@ export function openFinalRender({
             ${href ? `<video controls playsinline preload="metadata" tabindex="0" aria-label="Final render ${esc(job.version)}" src="${esc(href)}"></video>` : ''}
             <div class="plan-previz-actions">
                 ${href ? `<a class="header-button" tabindex="0" href="${esc(href)}" download="board-${esc(job.board_id)}-${esc(job.version)}-final.mp4">Download MP4</a>` : ''}
+                ${href && !isActive ? `<button type="button" class="header-button" data-final-toggle-patch>Patch range</button>` : ''}
+                ${href && !isActive ? `<button type="button" class="header-button" data-final-toggle-tail>Extend tail</button>` : ''}
+                ${href && !isActive ? `<button type="button" class="header-button" data-final-promote>Promote to storyboard</button>` : ''}
+                ${href && !isActive ? `<button type="button" class="header-button" data-final-broadcast>Export Social (16:9 / 9:16 / 1:1)</button>` : ''}
                 ${allSegsDone && !isActive ? `<button type="button" class="header-button" data-final-reassemble>$0 Re-assemble (audio &amp; overlays)</button>` : ''}
                 ${canResume ? `<button type="button" class="header-button primary" data-final-resume>Resume unfinished segments</button>` : ''}
             </div>
+            <div class="plan-final-job-segs" data-final-broadcast-out hidden></div>
+            <div class="plan-final-inline-panel" data-final-patch-panel hidden>
+                <strong>Surgical range patch (${esc(job.version)})</strong>
+                <div class="plan-final-inline-row">
+                    <label>Start (s)<input type="number" step="0.1" min="0" value="${Number(initialPatchRange?.[0] ?? 0).toFixed(2)}" data-patch-start></label>
+                    <label>End (s)<input type="number" step="0.1" min="0.5" value="${Number(initialPatchRange?.[1] ?? Math.min(3, Number(job.duration_s || duration || 3))).toFixed(2)}" data-patch-end></label>
+                </div>
+                <label>Model
+                    <select data-patch-model>
+                        ${videoModels.map((m) => `<option value="${esc(m.id)}"${m.id.includes('kling-4.0') ? ' selected' : ''}${m.available ? '' : ' disabled'}>${esc(m.name)}</option>`).join('')}
+                    </select>
+                </label>
+                <label>Patch direction<textarea rows="2" data-patch-prompt placeholder="Describe the exact fix for this time range..."></textarea></label>
+                <p class="plan-final-hint" data-patch-quote></p>
+                <div class="plan-previz-actions">
+                    <button type="button" class="header-button" data-patch-dry-run>Quote ($0)</button>
+                    <button type="button" class="header-button primary" data-patch-run>Run surgical patch</button>
+                </div>
+            </div>
+            <div class="plan-final-inline-panel" data-final-tail-panel hidden>
+                <strong>Extend living idle tail (${esc(job.version)})</strong>
+                <div class="plan-final-inline-row">
+                    <label>Add seconds
+                        <select data-tail-seconds>
+                            <option value="2" selected>+2.0s</option>
+                            <option value="3">+3.0s</option>
+                            <option value="5">+5.0s</option>
+                        </select>
+                    </label>
+                    <label>Model
+                        <select data-tail-model>
+                            ${videoModels.map((m) => `<option value="${esc(m.id)}"${m.id.includes('kling-2.6/image-to-video') ? ' selected' : ''}${m.available ? '' : ' disabled'}>${esc(m.name)}</option>`).join('')}
+                        </select>
+                    </label>
+                </div>
+                <label>Idle motion prompt<textarea rows="2" data-tail-prompt>Subtle living idle hold: gentle breathing, tiny ear flicks, swirling ambient reflections, locked framing.</textarea></label>
+                <p class="plan-final-hint" data-tail-quote></p>
+                <div class="plan-previz-actions">
+                    <button type="button" class="header-button" data-tail-dry-run>Quote ($0)</button>
+                    <button type="button" class="header-button primary" data-tail-run>Extend tail</button>
+                </div>
+            </div>
         `;
+
+        const patchPanel = outputEl.querySelector('[data-final-patch-panel]');
+        const tailPanel = outputEl.querySelector('[data-final-tail-panel]');
+        if (initialPatchRange && patchPanel) {
+            patchPanel.hidden = false;
+        }
+        outputEl.querySelector('[data-final-toggle-patch]')?.addEventListener('click', () => {
+            if (!patchPanel) return;
+            patchPanel.hidden = !patchPanel.hidden;
+            if (tailPanel) tailPanel.hidden = true;
+        });
+        outputEl.querySelector('[data-final-toggle-tail]')?.addEventListener('click', () => {
+            if (!tailPanel) return;
+            tailPanel.hidden = !tailPanel.hidden;
+            if (patchPanel) patchPanel.hidden = true;
+        });
+        const runPatch = async (dryRun) => {
+            const qEl = outputEl.querySelector('[data-patch-quote]');
+            const body = {
+                start_s: Number(outputEl.querySelector('[data-patch-start]')?.value || 0),
+                end_s: Number(outputEl.querySelector('[data-patch-end]')?.value || 3),
+                model_id: outputEl.querySelector('[data-patch-model]')?.value || '',
+                prompt: outputEl.querySelector('[data-patch-prompt]')?.value || '',
+                dry_run: dryRun,
+            };
+            if (qEl) qEl.textContent = dryRun ? 'Checking capabilities and credit cost...' : 'Running surgical range patch...';
+            try {
+                const res = await api(`${endpointBase}/jobs/${encodeURIComponent(job.version)}/patch-range`, { method: 'POST', body });
+                if (dryRun) {
+                    const pf = res?.preflight || {};
+                    const notes = [...(pf.blockers || []), ...(pf.warnings || [])].join(' ');
+                    if (qEl) qEl.textContent = `${pf.cost_label || ''} ${notes}`.trim();
+                } else {
+                    upsertJob(res);
+                    if (res?.has_video) onFinalReady?.(res);
+                    toast?.(`Patched ${res.version} cleanly.`, 'success');
+                }
+            } catch (err) {
+                if (qEl) qEl.textContent = err?.message || 'Patch request failed.';
+            }
+        };
+        outputEl.querySelector('[data-patch-dry-run]')?.addEventListener('click', () => runPatch(true));
+        outputEl.querySelector('[data-patch-run]')?.addEventListener('click', () => runPatch(false));
+
+        const runTail = async (dryRun) => {
+            const qEl = outputEl.querySelector('[data-tail-quote]');
+            const body = {
+                extend_s: Number(outputEl.querySelector('[data-tail-seconds]')?.value || 2),
+                model_id: outputEl.querySelector('[data-tail-model]')?.value || 'kie:kling-2.6/image-to-video',
+                prompt: outputEl.querySelector('[data-tail-prompt]')?.value || '',
+                dry_run: dryRun,
+            };
+            if (qEl) qEl.textContent = dryRun ? 'Checking tail extension quote...' : 'Extending living idle tail...';
+            try {
+                const res = await api(`${endpointBase}/jobs/${encodeURIComponent(job.version)}/extend-tail`, { method: 'POST', body });
+                if (dryRun) {
+                    const pf = res?.preflight || {};
+                    const notes = [...(pf.blockers || []), ...(pf.warnings || [])].join(' ');
+                    if (qEl) qEl.textContent = `${pf.cost_label || ''} ${notes}`.trim();
+                } else {
+                    upsertJob(res);
+                    if (res?.has_video) onFinalReady?.(res);
+                    toast?.(`Extended tail in ${res.version}.`, 'success');
+                }
+            } catch (err) {
+                if (qEl) qEl.textContent = err?.message || 'Tail extension failed.';
+            }
+        };
+        outputEl.querySelector('[data-tail-dry-run]')?.addEventListener('click', () => runTail(true));
+        outputEl.querySelector('[data-tail-run]')?.addEventListener('click', () => runTail(false));
+
+        outputEl.querySelector('[data-final-promote]')?.addEventListener('click', async (ev) => {
+            const btn = ev.currentTarget;
+            btn.disabled = true;
+            statusEl.textContent = `Promoting ${job.version} frames to storyboard...`;
+            try {
+                const res = await api(`${endpointBase}/jobs/${encodeURIComponent(job.version)}/promote`, { method: 'POST', body: {} });
+                statusEl.textContent = `Promoted ${job.version} (${res.duration_s}s, ${(res.shot_keys || []).length} shots synced).`;
+                toast?.(`Promoted ${job.version} to storyboard.`, 'success');
+                onPromoted?.(res);
+            } catch (err) {
+                statusEl.textContent = err?.message || 'Could not promote final render.';
+                toast?.(statusEl.textContent, 'error');
+            } finally {
+                btn.disabled = false;
+            }
+        });
+
+        outputEl.querySelector('[data-final-broadcast]')?.addEventListener('click', async (ev) => {
+            const btn = ev.currentTarget;
+            const outRow = outputEl.querySelector('[data-final-broadcast-out]');
+            btn.disabled = true;
+            statusEl.textContent = `Exporting 16:9, 9:16, and 1:1 broadcast variants (-14 LUFS)...`;
+            try {
+                const res = await api(`${endpointBase}/jobs/${encodeURIComponent(job.version)}/broadcast`, { method: 'POST', body: {} });
+                if (outRow && res?.outputs) {
+                    outRow.innerHTML = Object.entries(res.outputs).map(([aspect, info]) => {
+                        const ok = Boolean(info?.qa?.ok);
+                        const cls = ok ? 'is-ready' : 'is-missing';
+                        const resTxt = info?.qa?.resolution || `${info?.width}x${info?.height}`;
+                        return `<span class="plan-previz-badge ${cls}">${esc(aspect)} (${esc(resTxt)}) · ${ok ? 'QA Pass' : 'QA Fail'}</span>`;
+                    }).join('');
+                    outRow.hidden = false;
+                }
+                statusEl.textContent = res?.ok
+                    ? `Broadcast exports ready for ${job.version} (16:9, 9:16, 1:1 · QA passed).`
+                    : `Broadcast export finished for ${job.version} with QA warnings.`;
+                toast?.(statusEl.textContent, res?.ok ? 'success' : 'error');
+            } catch (err) {
+                statusEl.textContent = err?.message || 'Could not export social formats.';
+                toast?.(statusEl.textContent, 'error');
+            } finally {
+                btn.disabled = false;
+            }
+        });
 
         outputEl.querySelector('[data-final-reassemble]')?.addEventListener('click', async () => {
             try {
@@ -353,6 +517,7 @@ export function openFinalRender({
                     },
                 });
                 upsertJob(reassembled);
+                if (reassembled?.has_video) onFinalReady?.(reassembled);
                 toast?.(`Re-assembled ${reassembled.version} for $0.00.`, 'success');
                 statusEl.textContent = `${reassembled.version}: FFmpeg re-assembly complete ($0.00).`;
             } catch (err) {
@@ -396,6 +561,7 @@ export function openFinalRender({
                 if (fresh.status === 'completed') {
                     stopPolling();
                     generateBtn.disabled = false;
+                    if (fresh?.has_video) onFinalReady?.(fresh);
                     statusEl.textContent = `${fresh.version}: Final render ready.`;
                     toast?.(`Final video ${fresh.version} saved.`, 'success');
                 } else if (fresh.status === 'failed' || fresh.status === 'cancelled') {

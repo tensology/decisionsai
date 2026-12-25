@@ -21,12 +21,12 @@ SCREEN_EDGE_PERCENTAGE = 15
 
 # Try to import Qt for multi-screen support
 try:
-    from PyQt6.QtWidgets import QApplication
-    from PyQt6.QtGui import QCursor
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtGui import QCursor
     QT_AVAILABLE = True
 except ImportError:
     QT_AVAILABLE = False
-    logger.warning("PyQt6 not available - multi-screen support will be limited")
+    logger.warning("PySide6 not available - multi-screen support will be limited")
 
 
 class MouseMovementTool(BaseTool):
@@ -79,8 +79,8 @@ class MouseMovementTool(BaseTool):
                 # Try to convert cached screen info to QScreen object if Qt is available
                 if QT_AVAILABLE:
                     try:
-                        from PyQt6.QtCore import QRect, QPoint
-                        from PyQt6.QtWidgets import QApplication
+                        from PySide6.QtCore import QRect, QPoint
+                        from PySide6.QtWidgets import QApplication
                         
                         # Get screens via QApplication (QScreen.availableScreens() doesn't exist)
                         app = QApplication.instance()
@@ -104,8 +104,8 @@ class MouseMovementTool(BaseTool):
                     
                     # If QApplication.screens() didn't work, try to match by geometry
                     try:
-                        from PyQt6.QtCore import QRect, QPoint
-                        from PyQt6.QtWidgets import QApplication
+                        from PySide6.QtCore import QRect, QPoint
+                        from PySide6.QtWidgets import QApplication
                         
                         app = QApplication.instance()
                         screens = []
@@ -156,9 +156,9 @@ class MouseMovementTool(BaseTool):
             return None
         
         try:
-            from PyQt6.QtWidgets import QApplication
-            from PyQt6.QtGui import QCursor
-            from PyQt6.QtCore import QPoint
+            from PySide6.QtWidgets import QApplication
+            from PySide6.QtGui import QCursor
+            from PySide6.QtCore import QPoint
             
             app = QApplication.instance()
             if not app:
@@ -248,7 +248,7 @@ class MouseMovementTool(BaseTool):
         # Try Qt screens first
         if QT_AVAILABLE:
             try:
-                from PyQt6.QtWidgets import QApplication
+                from PySide6.QtWidgets import QApplication
                 
                 app = QApplication.instance()
                 if app and hasattr(app, 'screens'):

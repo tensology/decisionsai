@@ -4,6 +4,7 @@ import logging
 import time
 from uuid import uuid4
 from pathlib import Path
+from typing import Any
 
 from distr.core.chat_turns import redact_text
 from distr.core.db import Chat
@@ -69,6 +70,103 @@ def record_submission_message(chat_id, command_id, content):
     ChatService.add_user_message(chat_id, content, metadata={'queued_command_id': command_id})
 
 
+def _start_workflow_followup(chat_id: int, command_id: int, revision: str, *, workflow_id: int,
+                             content: str, metadata: dict, project_id: int | None,
+                             ticket_id: Any, route_assessment: dict | None = None) -> dict:
+    """Start one queued instruction as the thread's next workflow run."""
+    from . import development_control as control
+
+    from distr.core.workflow.relaunch_guard import relaunch_decision
+
+    relaunch = relaunch_decision(int(chat_id), int(workflow_id), content)
+    if not relaunch.get("allow", True):
+        notice = str(relaunch.get("notice") or "This workflow needs review before it can run again.")
+        with control.get_session() as db:
+            row = db.get(DevelopmentCommand, command_id)
+            if row is not None and row.status == "queued":
+                row.status = "failed"
+                row.result_summary = notice[:500]
+                db.commit()
+        raise ValueError(notice)
+    run_metadata = dict(relaunch.get("inherit") or {})
+    if metadata.get("skill_ids"):
+        run_metadata["skill_ids"] = metadata["skill_ids"]
+    if isinstance(metadata.get("work_item"), dict):
+        run_metadata["work_item_command_id"] = int(command_id)
+        if metadata.get("work_item_chunk_id"):
+            run_metadata["work_item_chunk_id"] = metadata["work_item_chunk_id"]
+        if isinstance(metadata["work_item"].get("trust_contract"), dict):
+            run_metadata["trust_contract"] = metadata["work_item"]["trust_contract"]
+    if isinstance(route_assessment, dict) and route_assessment:
+        run_metadata["routing_assessment"] = route_assessment
+    if relaunch.get("previous_run_id"):
+        run_metadata["resumed_from_run_id"] = relaunch["previous_run_id"]
+    with control.get_session() as db:
+        row = db.get(DevelopmentCommand, command_id)
+        if row is None or row.status != "queued" or row.modified_at.isoformat() != revision:
+            raise ValueError("The queued item changed. Refresh the queue.")
+        row.status = "dispatching"
+        db.commit()
+    try:
+        from distr.core.workflow.work_dispatch import dispatch_work_item
+
+        execution = dispatch_work_item(
+            workflow_id=int(workflow_id),
+            chat_id=int(chat_id),
+            context=content,
+            project_id=project_id,
+            ticket_id=int(ticket_id) if ticket_id is not None else None,
+            source_type="orchestrator",
+            run_metadata=run_metadata,
+            dispatch_async=True,
+            save_prompt=True,
+        )
+        if not isinstance(execution, dict) or execution.get("error"):
+            raise ValueError(str((execution or {}).get("error") or "The workflow could not be started."))
+    except Exception:
+        with control.get_session() as db:
+            row = db.get(DevelopmentCommand, command_id)
+            if row is not None and row.status == "dispatching":
+                row.status = "queued"
+                db.commit()
+        raise
+    turn_id = execution.get("turn_id")
+    run_id = execution.get("run_id")
+    wait_seconds = None
+    command_source = ""
+    with control.get_session() as db:
+        row = db.get(DevelopmentCommand, command_id)
+        if row is not None:
+            row.status = "delivered"
+            row.delivered_at = utc_now_naive()
+            row.run_id = int(run_id) if str(run_id or "").isdigit() else None
+            row.result_summary = "Handed to the workflow runner."
+            try:
+                from .queue_metrics import seconds_since
+
+                wait_seconds = seconds_since(row.created_at.isoformat() if row.created_at else "")
+            except Exception:
+                wait_seconds = None
+            command_source = str(row.source or "")
+            db.commit()
+    try:
+        from .queue_metrics import record_event
+
+        record_event(
+            "queue_started",
+            command_id=int(command_id),
+            thread_id=int(chat_id),
+            source=command_source,
+            parallel=False,
+            workflow=True,
+            wait_seconds=wait_seconds,
+        )
+    except Exception:
+        pass
+    return {"chat_id": int(chat_id), "command_id": command_id, "turn_id": turn_id,
+            "run_id": run_id, "started": True}
+
+
 def start_next_followup(chat_id: int, command_id: int, revision: str, *, after_completion=None) -> dict:
     """Start the queue head only when the Development thread can accept a new turn."""
     from . import development_control as control
@@ -94,15 +192,200 @@ def start_next_followup(chat_id: int, command_id: int, revision: str, *, after_c
         if head is None or head.id != command.id:
             raise ValueError("The next queued item changed. Refresh the queue.")
         development = control._json(root.params, {}).get("development") or {}
-        if (development.get("workflow_id") or development.get("proactive_dispatch")
+        if (development.get("proactive_dispatch")
                 or str(root.autonomy_level or "").lower() == "approval"):
             raise ValueError("This thread needs the desktop workflow or approval controls. The item remains queued.")
+        workflow_id = int(development.get("workflow_id") or 0) or None
+        if workflow_id is not None:
+            from sqlalchemy import func
+            from distr.core.db.workflow import AutoWorkflowRun
+
+            active_statuses = ("initializing", "queued", "running", "waiting", "paused")
+            active = db.query(AutoWorkflowRun.id).filter(
+                AutoWorkflowRun.chat_id == int(chat_id),
+                func.lower(AutoWorkflowRun.status).in_(active_statuses),
+            ).first()
+            if active is not None:
+                raise harness.DevelopmentExecutionBusy(
+                    "A workflow run is already active in this Development thread. The item remains queued."
+                )
         content, metadata = command.content, control._json(command.metadata_json, {})
+        project_id = int(root.project_id) if root.project_id is not None else None
+        ticket_id = development.get("ticket_id")
+        command_created_at = command.created_at.isoformat() if command.created_at else ""
+        command_source = str(command.source or "")
     if metadata.get("retry_new_thread") is True:
         if after_completion is not None:
             raise ValueError("This follow-up needs a new thread. It remains queued for review.")
         return {"command_id": command_id, **run_submission(command_id, new_thread=True, revision=revision)}
     metadata = submission_metadata(chat_id, metadata)
+    work_item_meta = metadata.get("work_item") if isinstance(metadata.get("work_item"), dict) else None
+    if work_item_meta is not None:
+        try:
+            from .queue_metrics import record_event
+            from .readiness import (
+                attach_readiness,
+                evaluate_readiness,
+                readiness_gate_enabled,
+                save_pending_clarification,
+            )
+
+            existing_readiness = work_item_meta.get("readiness") if isinstance(work_item_meta.get("readiness"), dict) else {}
+            if readiness_gate_enabled() and not existing_readiness.get("evaluated"):
+                decision = evaluate_readiness(work_item_meta)
+                attach_readiness(work_item_meta, decision)
+                if decision.get("action") != "dispatch":
+                    question = str(decision.get("question") or "What specifically should I change, and what result should I verify?")
+                    save_pending_clarification(int(chat_id), request=str(work_item_meta.get("goal") or content), question=question)
+                    try:
+                        record_event(
+                            "clarification_asked",
+                            thread_id=int(chat_id),
+                            reason="queued_readiness",
+                            missing=list(decision.get("missing") or []),
+                            work_item_id=work_item_meta.get("id"),
+                        )
+                    except Exception:
+                        pass
+                    with control.get_session() as db:
+                        row = db.get(DevelopmentCommand, command_id)
+                        if row is not None and row.status == "queued":
+                            row.status = "failed"
+                            row.result_summary = f"Clarification needed: {question}"
+                            db.commit()
+                    return {
+                        "chat_id": chat_id,
+                        "command_id": command_id,
+                        "started": False,
+                        "queued": False,
+                        "status": "clarification_needed",
+                        "readiness": decision,
+                        "message": question,
+                    }
+            elif existing_readiness.get("evaluated"):
+                work_item_meta["readiness"] = existing_readiness
+        except Exception:
+            pass
+    if isinstance(work_item_meta, dict):
+        try:
+            from distr.core.trust.gate import PolicyDenied
+            from distr.core.workflow.canonical_execution import authorize_work_item
+
+            authorize_work_item(
+                work_item_meta,
+                action="start_work_item",
+                entry_point="queued_submissions.start_next_followup",
+            )
+        except PolicyDenied as exc:
+            with control.get_session() as db:
+                row = db.get(DevelopmentCommand, command_id)
+                if row is not None and row.status == "queued":
+                    row.status = "failed"
+                    row.result_summary = str(exc)[:500]
+                    db.commit()
+            return {
+                "chat_id": chat_id,
+                "command_id": command_id,
+                "started": False,
+                "queued": False,
+                "status": "blocked",
+                "error": str(exc),
+                "policy": exc.decision,
+            }
+    route_assessment = None
+    chunk_meta = None
+    if isinstance(metadata.get("work_item"), dict) and metadata.get("work_item_chunk_id"):
+        try:
+            from .chunk_routing import chunk_route_assessment
+            from .chunk_scheduler import find_chunk
+
+            chunk_meta = find_chunk(metadata["work_item"], metadata["work_item_chunk_id"])
+            if chunk_meta is not None:
+                route_assessment = chunk_route_assessment(metadata["work_item"], chunk_meta)
+        except Exception:
+            route_assessment = None
+    if workflow_id is not None:
+        return _start_workflow_followup(
+            chat_id, command_id, revision, workflow_id=workflow_id, content=content,
+            metadata=metadata, project_id=project_id, ticket_id=ticket_id,
+            route_assessment=route_assessment,
+        )
+    speculative_start = None
+    parallel_start = None
+    if isinstance(metadata.get("work_item"), dict):
+        try:
+            from .chunk_worker import start_speculative_work_item_if_ready
+
+            speculative_start = start_speculative_work_item_if_ready(
+                int(chat_id), int(command_id), metadata["work_item"],
+            )
+        except Exception:
+            speculative_start = None
+    if speculative_start:
+        with control.get_session() as db:
+            row = db.get(DevelopmentCommand, command_id)
+            if row is not None:
+                row.status = "delivered"
+                row.delivered_at = utc_now_naive()
+                row.result_summary = "Speculative candidate lanes running."
+                db.commit()
+        try:
+            from .queue_metrics import record_event, seconds_since
+
+            record_event(
+                "queue_started",
+                command_id=command_id,
+                thread_id=int(chat_id),
+                source=command_source,
+                speculative=True,
+                wait_seconds=seconds_since(command_created_at),
+            )
+        except Exception:
+            pass
+        return {
+            "chat_id": chat_id,
+            "command_id": command_id,
+            "turn_id": speculative_start.get("turn_id"),
+            "started": True,
+            "speculative": True,
+        }
+    if isinstance(metadata.get("work_item"), dict):
+        try:
+            from .chunk_worker import start_parallel_work_item_if_ready
+
+            parallel_start = start_parallel_work_item_if_ready(
+                int(chat_id), int(command_id), metadata["work_item"],
+            )
+        except Exception:
+            parallel_start = None
+    if parallel_start:
+        with control.get_session() as db:
+            row = db.get(DevelopmentCommand, command_id)
+            if row is not None:
+                row.status = "delivered"
+                row.delivered_at = utc_now_naive()
+                row.result_summary = "Parallel chunk lanes running."
+                db.commit()
+        try:
+            from .queue_metrics import record_event, seconds_since
+
+            record_event(
+                "queue_started",
+                command_id=command_id,
+                thread_id=int(chat_id),
+                source=command_source,
+                parallel=True,
+                wait_seconds=seconds_since(command_created_at),
+            )
+        except Exception:
+            pass
+        return {
+            "chat_id": chat_id,
+            "command_id": command_id,
+            "turn_id": parallel_start.get("turn_id"),
+            "started": True,
+            "parallel": True,
+        }
     retry_dispatch_owner = None
     try:
         from distr.core.db.workflow import DevelopmentWorkItem
@@ -123,13 +406,47 @@ def start_next_followup(chat_id: int, command_id: int, revision: str, *, after_c
                 )
     except ValueError:
         retry_dispatch_owner = None
-    execution = harness.dispatch_development_prompt(
-        chat_id, content, save_prompt=True, attachments=metadata["attachments"],
-        skill_ids=metadata.get("skill_ids") or [], use_playwright=bool(metadata.get("composer", {}).get("use_playwright")),
-        queued_followup={"next_followup": True, "command_id": command_id, "modified_at": revision,
-                         **({"after_completion": after_completion} if after_completion is not None else {})},
-        retry_dispatch_owner=retry_dispatch_owner,
-    )
+    dispatch_options = {
+        "save_prompt": True,
+        "attachments": metadata["attachments"],
+        "skill_ids": metadata.get("skill_ids") or [],
+        "use_playwright": bool(metadata.get("composer", {}).get("use_playwright")),
+        "queued_followup": {
+            "next_followup": True, "command_id": command_id, "modified_at": revision,
+            **({"after_completion": after_completion} if after_completion is not None else {}),
+        },
+        "retry_dispatch_owner": retry_dispatch_owner,
+    }
+    if isinstance(route_assessment, dict):
+        dispatch_options["routing_assessment"] = route_assessment
+    execution = harness.dispatch_development_prompt(chat_id, content, **dispatch_options)
+    try:
+        from .queue_metrics import record_event, seconds_since
+
+        record_event(
+            "queue_started",
+            command_id=command_id,
+            thread_id=int(chat_id),
+            source=command_source,
+            parallel=False,
+            wait_seconds=seconds_since(command_created_at),
+        )
+    except Exception:
+        pass
+    if chunk_meta is not None and route_assessment is not None:
+        try:
+            from .chunk_routing import record_chunk_route
+
+            record_chunk_route(
+                metadata["work_item"], str(chunk_meta.get("id") or ""),
+                execution.get("route_receipt") if isinstance(execution, dict) else None,
+                assessment=route_assessment,
+            )
+            from .chunk_scheduler import save_work_item
+
+            save_work_item(int(command_id), metadata["work_item"])
+        except Exception:
+            pass
     receipt = {"chat_id": chat_id, "command_id": command_id, "turn_id": execution.get("turn_id")}
     with control.get_session() as db:
         command = db.get(DevelopmentCommand, command_id)

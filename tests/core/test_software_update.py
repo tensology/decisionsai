@@ -98,7 +98,7 @@ def test_update_requires_local_browser_action(monkeypatch):
 
 
 def test_update_starts_worker_before_requesting_app_exit(monkeypatch, tmp_path):
-    from PyQt6.QtCore import QCoreApplication
+    from PySide6.QtCore import QCoreApplication
 
     app = FastAPI()
     router = APIRouter()

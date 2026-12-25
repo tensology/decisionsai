@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import re
+
 from typing import Any
 
 from distr.core.kanban.lifecycle import DELIVERY_SOURCE_LANE, ensure_delivery_lanes, ensure_project_boards
@@ -420,5 +423,3 @@ def _stamp_proposal_source_on_ticket(chat_id: int, proposal: dict[str, Any]) -> 
             ticket.source_provider = ticket.source_provider or "tensology"
             ticket.source_label = ticket.source_label or f"tensology:{tensology_id}"
         db.commit()
-
-

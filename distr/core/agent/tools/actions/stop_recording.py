@@ -64,7 +64,7 @@ class StopRecordingTool(BaseTool):
             # The recorder_host will log a warning and no-op if nothing is recording,
             # so we query it first via a synchronous check in the main process.
             try:
-                from PyQt6.QtWidgets import QApplication
+                from PySide6.QtWidgets import QApplication
                 app = QApplication.instance()
                 if app and getattr(app, 'recorder_host', None):
                     rp = getattr(app.recorder_host, 'recorder_process', None)

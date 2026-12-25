@@ -239,6 +239,83 @@ def classify_human_workflow_response(
     return "steer"
 
 
+def _setting_enabled(key: str, default: bool = True) -> bool:
+    try:
+        from distr.core.settings import load_settings_from_db
+
+        value = (load_settings_from_db() or {}).get(key, default)
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return default if value is None else bool(value)
+    except Exception:
+        return default
+
+
+def routine_checkpoint_skip_enabled() -> bool:
+    """Owner setting: skip human checkpoints on routine low-risk workflows (default ON)."""
+    return _setting_enabled("workflow_routine_skip_checkpoints", True)
+
+
+_ASK_ME_RE = re.compile(
+    r"(?i)\b(?:"
+    r"ask\s+me|ask\s+before|check\s+with\s+me|"
+    r"wait\s+for\s+(?:me|my|your|approval|confirmation|the\s+owner|sign[\s-]?off)|"
+    r"confirm\s+(?:with|before)|get\s+approval|requires?\s+approval|"
+    r"approval\s+required|approval\s+before|need\s+(?:my|your|owner)\s+approval|clarify|"
+    r"do\s+not\s+start|don't\s+start|hold\s+off|let\s+me\s+review|manual\s+approval"
+    r")\b"
+)
+_ROUTINE_CLASSES = {"light", "standard"}
+_NON_ROUTINE_CLASSES = {"heavy", "critical"}
+
+
+def _step_value(step: Any, key: str, default: Any = None) -> Any:
+    if isinstance(step, dict):
+        return step.get(key, default)
+    return getattr(step, key, default)
+
+
+def routine_low_risk_workflow(
+    *,
+    risk_text: str = "",
+    workflow_text: str = "",
+    steps: Any = (),
+    requested_policy: dict[str, Any] | None = None,
+    ticket_complexity: str = "",
+    workflow_weight: str = "",
+) -> bool:
+    """True when a workflow run is routine low-risk and may skip checkpoints.
+
+    Heavy/critical classes, explicit approval policy, any step that asks a human
+    question (``wait_for_continue``) or explicit "ask me/confirm/clarify" wording
+    stay non-routine so the checkpoint still fires.
+    """
+    if str(ticket_complexity or "").strip().lower() in _NON_ROUTINE_CLASSES:
+        return False
+    if str(workflow_weight or "").strip().lower() in _NON_ROUTINE_CLASSES:
+        return False
+    policy = requested_policy if isinstance(requested_policy, dict) else {}
+    if policy.get("approval_before_roles"):
+        return False
+    pieces = [str(risk_text or ""), str(workflow_text or "")]
+    for step in steps or ():
+        if bool(_step_value(step, "wait_for_continue", False)):
+            return False
+        pieces.extend(
+            str(_step_value(step, key, "") or "")
+            for key in ("name", "description", "instruction")
+        )
+    if _ASK_ME_RE.search("\n".join(pieces)):
+        return False
+    try:
+        from distr.core.workflow.phases import classify
+
+        class_key = classify(str(risk_text or ""), has_repo_target=True)
+    except Exception:
+        class_key = "standard"
+    return class_key in _ROUTINE_CLASSES
+
+
 def human_checkpoint_enabled(run_data: dict[str, Any] | None) -> bool:
     data = run_data if isinstance(run_data, dict) else {}
     if data.get("skip_human_checkpoints"):
@@ -246,6 +323,16 @@ def human_checkpoint_enabled(run_data: dict[str, Any] | None) -> bool:
     settings = data.get("run_settings") if isinstance(data.get("run_settings"), dict) else {}
     if settings.get("human_checkpoints") is False:
         return False
+    if data.get("routine_low_risk") is True:
+        mode = str(data.get("thread_permission_mode") or "").strip().lower()
+        if mode == "careful":
+            skip_routine = False
+        elif mode == "trusted":
+            skip_routine = True
+        else:
+            skip_routine = routine_checkpoint_skip_enabled()
+        if skip_routine:
+            return False
     # Default ON for all work (Development + ad-hoc). Explicit False / skip still disables.
     if "human_checkpoints" not in settings:
         return True

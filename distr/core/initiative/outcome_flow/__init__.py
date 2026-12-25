@@ -968,9 +968,23 @@ def before_client_reply(*, ticket_id: int, shaped: str, envelope: dict[str, Any]
         )
         return outcome
     if level == "operate" and telegram_allowed(settings):
-        return _hold_in_telegram(level="operate", ticket_id=ticket_id, shaped=shaped, source=source, client=client,
-                                 destination=destination, approval_context=approval_context, settings=settings,
-                                 envelope=envelope)
+        # "Ask before messaging clients" is the single authority. With it off (and
+        # no set-aside client/project), ordinary replies go straight through the
+        # risk policy below instead of always being held for a Telegram tap.
+        attention_state = _reply_attention(ticket_id, target, envelope)
+        set_aside = ""
+        if attention_state.get("client_ignored"):
+            set_aside = f"you asked me not to worry about {attention_state['client_ignored'].get('label') or client}"
+        elif attention_state.get("project_ignored"):
+            set_aside = "you asked me to set this project aside"
+        if ask_first or set_aside:
+            why = f"{set_aside[0].upper()}{set_aside[1:]}, so I didn't reply on my own." if set_aside else ""
+            held = _hold_in_telegram(level="operate", ticket_id=ticket_id, shaped=shaped, source=source,
+                                     client=client, destination=destination, approval_context=approval_context,
+                                     settings=settings, note=why, envelope=envelope)
+            if held is not None:
+                return held
+        return None
     return None
 
 

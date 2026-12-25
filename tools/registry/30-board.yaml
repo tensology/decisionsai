@@ -1,0 +1,22 @@
+kind: tool
+name: decisions_list_agent_tools
+type: native
+group: board
+description: List tool names registered in the Decisions agent (read-only).
+readOnly: true
+maxBytes: 4096
+params:
+  type: object
+  properties: {}
+---
+kind: group
+name: board
+title: Kanban cards, tickets, and workflow state
+description: Discover agent tool names and drive card/workflow state safely.
+tools: [decisions_list_agent_tools]
+contract: |
+  # board group
+  1. Discover tool names with decisions_list_agent_tools before assuming a tool exists.
+  2. Read a card's acceptance criteria and linked ticket before editing code.
+  3. Do not move a card to done without verified tests or a completion proof.
+  4. Mutations that cancel or reassign work ask the user first.

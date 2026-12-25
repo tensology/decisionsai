@@ -74,7 +74,7 @@ def test_resolve_stt_config_maps_onnx_local_models(label: str, expected_spec: st
 
 
 def test_install_profile_supports_all_onnx_stt_tiers():
-    p = InstallProfile("ollama", "ornith:9b", "parakeet:v3", "", "kokoro", "", "af_heart")
+    p = InstallProfile("ollama", "qwen4", "parakeet:v3", "", "kokoro", "", "af_heart")
     s = p.settings({})
     assert s["transcription_model"] == "Parakeet v3 (Local ONNX)"
     assert s["input_speech"] == "Parakeet v3 (Local ONNX)"

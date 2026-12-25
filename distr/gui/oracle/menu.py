@@ -15,9 +15,9 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import quote
 
-from PyQt6 import QtWidgets, QtGui, QtCore
-from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
-from PyQt6.QtWidgets import QApplication
+from PySide6 import QtWidgets, QtGui, QtCore
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtWidgets import QApplication
 
 from distr.core.hotkeys import (
     DEFAULTS as HOTKEY_DEFAULTS,
@@ -45,7 +45,7 @@ from distr.core.utils import load_settings_from_db
 
 
 # ---------------------------------------------------------------------------
-# Pure helper – extractable for testing without PyQt6
+# Pure helper – extractable for testing without PySide6
 # ---------------------------------------------------------------------------
 
 def get_skin_display_name(skin_name: Optional[str]) -> str:
@@ -2143,7 +2143,7 @@ class MenuTrayMixin:
 
         # macOS: defer setIcon out of signal handlers to avoid AppKit abort
         if sys.platform == 'darwin':
-            from PyQt6.QtCore import QTimer
+            from PySide6.QtCore import QTimer
             QTimer.singleShot(0, self._do_update_tray_icon)
         else:
             self._do_update_tray_icon()
@@ -2167,8 +2167,8 @@ class MenuTrayMixin:
 
     def _on_tray_icon_activated(self, reason):
         """Handle tray icon activation (click events)."""
-        from PyQt6.QtWidgets import QSystemTrayIcon
-        from PyQt6.QtCore import QTimer
+        from PySide6.QtWidgets import QSystemTrayIcon
+        from PySide6.QtCore import QTimer
 
         if reason in (
             QSystemTrayIcon.ActivationReason.Context,

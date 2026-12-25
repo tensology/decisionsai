@@ -45,8 +45,8 @@ def get_current_mouse_screen():
         screen_info = get_current_mouse_screen_simple()
         if screen_info:
             try:
-                from PyQt6.QtWidgets import QApplication
-                from PyQt6.QtGui import QScreen
+                from PySide6.QtWidgets import QApplication
+                from PySide6.QtGui import QScreen
                 screens = QScreen.availableScreens()
                 if screens:
                     screens_sorted = sorted(screens, key=lambda s: s.geometry().left())
@@ -61,9 +61,9 @@ def get_current_mouse_screen():
 
     # FALLBACK: Try Qt-based detection
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtGui import QCursor, QScreen
-        from PyQt6.QtCore import QPoint
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtGui import QCursor, QScreen
+        from PySide6.QtCore import QPoint
 
         app = QApplication.instance()
         if app is None:
@@ -112,8 +112,8 @@ def get_screens_sorted_by_position():
     screens = []
 
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtGui import QScreen
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtGui import QScreen
         try:
             screens = QScreen.availableScreens()
         except Exception:
@@ -189,7 +189,7 @@ def capture_all_screens(output_dir: str) -> list:
             # NSApplication/NSMenu is initialized from a worker thread.
             if is_main_thread:
                 try:
-                    from PyQt6.QtWidgets import QApplication
+                    from PySide6.QtWidgets import QApplication
                     app = QApplication.instance()
                     if app is not None and hasattr(app, 'screens'):
                         screens = sorted(app.screens(), key=lambda s: s.geometry().left())
@@ -255,7 +255,7 @@ def capture_all_screens(output_dir: str) -> list:
                 from PIL import ImageGrab
                 app = None
                 if is_main_thread:
-                    from PyQt6.QtWidgets import QApplication
+                    from PySide6.QtWidgets import QApplication
                     app = QApplication.instance()
                 if app is not None and hasattr(app, 'screens'):
                     for i, screen in enumerate(app.screens()):
@@ -270,13 +270,13 @@ def capture_all_screens(output_dir: str) -> list:
                     screenshot.save(screenshot_path, 'PNG')
                     screenshot_paths.append(screenshot_path)
             except ImportError:
-                logger.error("PIL/Pillow or PyQt6 not installed")
+                logger.error("PIL/Pillow or PySide6 not installed")
 
         else:  # Linux
             try:
                 app = None
                 if is_main_thread:
-                    from PyQt6.QtWidgets import QApplication
+                    from PySide6.QtWidgets import QApplication
                     app = QApplication.instance()
                 if app is not None and hasattr(app, 'screens'):
                     for i, screen in enumerate(app.screens()):
@@ -295,7 +295,7 @@ def capture_all_screens(output_dir: str) -> list:
                     if result.returncode == 0 and os.path.exists(screenshot_path):
                         screenshot_paths.append(screenshot_path)
             except ImportError:
-                logger.error("PyQt6 not installed")
+                logger.error("PySide6 not installed")
 
     except Exception as e:
         logger.error(f"Error capturing all screens: {e}", exc_info=True)

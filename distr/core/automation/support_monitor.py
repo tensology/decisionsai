@@ -13,7 +13,6 @@ MONITOR.md and seeds ``last_seen`` from the Grok Bot routine's ``state.json``
 from __future__ import annotations
 
 import json
-import os
 import re
 import socket
 import sqlite3

@@ -1,0 +1,18 @@
+{
+  "skill_name": "decisions-ui-ideation",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Run UI ideation before implementing: research real product patterns and output DESIGN.md",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Deploy a container to Cloud Run",
+        "owner": "cloud-run-basics"
+      }
+    ]
+  },
+  "evals": []
+}

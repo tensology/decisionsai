@@ -1,0 +1,9 @@
+# Base policy (default tier band 1.x).
+# Every file in this directory is tier "default" unless it lives in an
+# extension/workspace/user/admin policy dir (see policy_engine.TIER_BANDS).
+
+[[rule]]
+name = "default-allow"
+toolName = "*"
+decision = "allow"
+priority = 1

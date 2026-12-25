@@ -1,13 +1,12 @@
-"""Exact OpenPencil snapshot DecisionsAI reads against.
+"""Exact OpenPencil CLI pin DecisionsAI reads against.
 
-OpenPencil (https://github.com/open-pencil/open-pencil, MIT) is a *reference*
-dependency: a sibling clone under ``DECISIONS/reference/open-pencil`` plus the
-CLI installed at the exact same version under
-``DECISIONS/reference/open-pencil-cli``. Nothing is vendored into the product.
+OpenPencil (https://github.com/open-pencil/open-pencil, MIT) is installed as a
+self-contained pinned npm package inside ``plugins/open-pencil-cli``.
+DecisionsAI does not require any sibling reference git clone at runtime.
 
 Never resolve the CLI through a dist-tag (npm ``latest`` is 0.16.0 and
-``next`` moves); the bridge fails closed when the installed CLI or the
-reference clone does not match this pin.
+``next`` moves); the bridge fails closed when the installed CLI does not match
+this pin.
 """
 
 from __future__ import annotations
@@ -137,20 +136,20 @@ def cli_environment() -> dict:
     return env
 
 
-def check_pin(*, require_reference: bool = True) -> PinStatus:
+def check_pin(*, require_reference: bool = False) -> PinStatus:
     path = cli_path()
     problems: list[str] = []
     version = None
     package_version = _installed_package_version() if not os.environ.get(CLI_ENV_OVERRIDE) else None
     if not path.exists():
-        problems.append(f"OpenPencil CLI not found at {path}. Install it with `npm install` in {open_pencil_cli_dir()}.")
+        problems.append(f"OpenPencil CLI not found at {path}. Install it with `npm ci` in {open_pencil_cli_dir()}.")
     else:
         version = _cli_version(path)
         if version != PIN_CLI_VERSION:
             problems.append(f"OpenPencil CLI reports {version!r}; DecisionsAI is pinned to {PIN_CLI_VERSION}.")
         if package_version is not None and package_version != PIN_CLI_VERSION:
             problems.append(f"Installed {PIN_CLI_PACKAGE} is {package_version}; pinned {PIN_CLI_VERSION}.")
-    ref_sha = _reference_head_sha()
+    ref_sha = _reference_head_sha() if require_reference else None
     if require_reference and ref_sha != PIN_SHA:
         problems.append(f"Reference clone {open_pencil_reference_dir()} is at {ref_sha!r}; pinned {PIN_TAG} {PIN_SHA}.")
     return PinStatus(
@@ -159,7 +158,7 @@ def check_pin(*, require_reference: bool = True) -> PinStatus:
     )
 
 
-def require_pin(*, require_reference: bool = True) -> PinStatus:
+def require_pin(*, require_reference: bool = False) -> PinStatus:
     status = check_pin(require_reference=require_reference)
     if not status.ok:
         cls = OpenPencilCliMissing if not Path(status.cli_path).exists() else OpenPencilPinMismatch

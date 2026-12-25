@@ -337,7 +337,7 @@ def test_oracle_menu_and_floating_live_panel_synthetic(monkeypatch):
     import inspect
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.gui.oracle.live_panel import (
         LiveDesktopPanel,
         LiveDisplayOption,
@@ -667,7 +667,7 @@ def test_live_desktop_control_interruption_and_stop(monkeypatch):
 def test_live_panel_desktop_control_interrupt_and_activity():
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.core.agent.services.s2s.gemini_live_duplex import LiveDuplexEvent
     from distr.gui.oracle.live_panel import (
         LiveDesktopPanel,
@@ -746,7 +746,7 @@ def test_live_runtime_bridge_panel_overlay_mouse_yield_and_stop(monkeypatch):
     from unittest.mock import AsyncMock
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.core.safety.acting_lease import desktop_acting_lease
     from distr.core.safety.computer_gate import SafetyGate
     from distr.gui.oracle.live_panel import LiveDesktopPanel, LiveDisplayOption, LiveMicOption
@@ -953,7 +953,7 @@ def test_runtime_model_selector_availability_and_no_fallback():
     """Every offered model matches its provider/availability and never silently falls back."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.core.agent.services.s2s import create_live_s2s_session, list_live_s2s_models
     from distr.gui.oracle.live_panel import LiveDesktopPanel, LiveDisplayOption, LiveMicOption
 
@@ -1038,7 +1038,7 @@ def test_live_runtime_voice_sink_non_primary_display_and_confirm_prompt(monkeypa
     from types import SimpleNamespace
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.core.safety.acting_lease import desktop_acting_lease
     from distr.core.safety.computer_gate import SafetyGate
     from distr.gui.oracle.live_panel import LiveDesktopPanel, LiveDisplayOption, LiveMicOption
@@ -1482,7 +1482,7 @@ def test_actual_pinned_executor_dispatch_and_display_bound_overlay():
     """Verify actual click/drag/scroll sidecar dispatch on secondary, negative-origin, and mixed-scale displays, plus display-bound overlay."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.core.agent.services.live.gemini_live_desktop import execute_live_desktop_tool
     from distr.gui.copilot_overlay import CopilotAnnotationState, create_qt_copilot_overlay
     from distr.gui.oracle.live_panel import LiveDisplayOption
@@ -1557,7 +1557,7 @@ def test_multi_display_addressing_switching_hotplug_and_union_overlay():
     """Verify multi-display union geometry, explicit addressing, switching, composite fallback for omitted display_id, unshared fail-closed, and union overlay."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.gui.copilot_overlay import CopilotAnnotationState, create_qt_copilot_overlay
     from distr.gui.oracle.live_panel import LiveDisplayOption
     from distr.gui.oracle.live_runtime import (
@@ -1727,7 +1727,7 @@ def test_configured_live_providers_hides_unconfigured_gemini_and_handles_empty()
     """Only providers with configured Decisions keys are offered; empty config disables Start cleanly."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.core.agent.services.s2s import configured_live_providers, list_live_s2s_models
     from distr.gui.oracle.live_panel import LiveDesktopPanel, LiveDisplayOption
 
@@ -1880,7 +1880,7 @@ def _wait(app, pred, timeout=3.0):
 
 
 def _slice_panel():
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.gui.oracle.live_panel import LiveDesktopPanel, LiveDisplayOption, LiveS2SModelOption
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -2122,7 +2122,7 @@ def test_streamed_transcript_model_chunks_keep_spaces_between_words():
 
 def test_live_panel_first_show_has_final_size_without_resize_or_move():
     """The panel must be fully laid out before its first show, so opening it never resizes or jumps."""
-    from PyQt6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtWidgets
     from distr.gui.oracle import menu as menu_mod
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -2653,7 +2653,7 @@ def _live_menu_host(monkeypatch, *, models=None, start_exc=None):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtWidgets
     from distr.gui.oracle import live_runtime as live_runtime_mod
     from distr.gui.oracle import menu as menu_mod
     from distr.gui.oracle.live_panel import LiveDisplayOption
@@ -2664,9 +2664,9 @@ def _live_menu_host(monkeypatch, *, models=None, start_exc=None):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     class FakeBridge(QtCore.QObject):
-        event_received = QtCore.pyqtSignal(object)
-        confirmation_requested = QtCore.pyqtSignal(str, str, dict, str)
-        confirmation_cleared = QtCore.pyqtSignal()
+        event_received = QtCore.Signal(object)
+        confirmation_requested = QtCore.Signal(str, str, dict, str)
+        confirmation_cleared = QtCore.Signal()
 
         def __init__(self, parent=None, **kwargs):
             super().__init__(parent)
@@ -2729,14 +2729,14 @@ def _live_menu_host(monkeypatch, *, models=None, start_exc=None):
 
 
 def _visible_live_panels():
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.gui.oracle.live_panel import LiveDesktopPanel
 
     return [w for w in QtWidgets.QApplication.topLevelWidgets() if isinstance(w, LiveDesktopPanel) and w.isVisible()]
 
 
 def test_live_menu_toggle_is_checkable_and_starts_configured_live_without_popup(monkeypatch):
-    from PyQt6 import QtWidgets
+    from PySide6 import QtWidgets
     from distr.gui.oracle.live_panel import LiveDesktopPanel
 
     app, host, notes = _live_menu_host(monkeypatch)
@@ -2909,7 +2909,7 @@ def _caption_visible(bridge):
 
 def test_live_caption_pill_worker_thread_chunks_spacing_autohide_reset_and_stop(monkeypatch):
     import threading
-    from PyQt6 import QtCore, QtWidgets
+    from PySide6 import QtCore, QtWidgets
     from distr.gui.copilot_overlay import create_qt_live_caption
     from distr.core.agent.services.s2s.gemini_live_duplex import LiveDuplexEvent
 
