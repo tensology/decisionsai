@@ -32,27 +32,30 @@
 
         <!-- Conversational -->
         <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel" data-llm-panel="conversational">
-            <div class="flex items-center gap-4 llms-row">
-                <label for="conversational_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
-                <div class="flex-1">
-                    <select id="conversational_provider" name="conversational_provider"
-                            class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Loading…</option>
-                    </select>
-                </div>
-                <label for="conversational_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
-                <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
-                    <select id="conversational_model" name="conversational_model"
-                            class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Select model...</option>
-                    </select>
-                    <button type="button" id="conversational_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
-                        ⬇
-                    </button>
+            <div id="conversational_default_callout" class="rounded-lg border border-[#fb923c] bg-[#20264d] px-4 pb-4 pt-3">
+                <div class="mb-3 text-xs font-bold uppercase tracking-[0.12em] text-[#fb923c]">Default orchestrator LLM</div>
+                <div class="flex items-center gap-4 llms-row">
+                    <label for="conversational_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
+                    <div class="flex-1">
+                        <select id="conversational_provider" name="conversational_provider"
+                                class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Loading…</option>
+                        </select>
+                    </div>
+                    <label for="conversational_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
+                    <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
+                        <select id="conversational_model" name="conversational_model"
+                                class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Select model...</option>
+                        </select>
+                        <button type="button" id="conversational_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
+                            ⬇
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
