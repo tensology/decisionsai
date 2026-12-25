@@ -50,17 +50,21 @@ class NativeTurnRuntime:
         *,
         model: ModelAdapter,
         tools: ToolExecutor,
-        max_iterations: int = 25,
+        max_iterations: int | None = None,
         max_failed_tool_calls: int = 6,
+        max_identical_failures: int = 3,
     ) -> None:
-        if max_iterations < 1:
+        if max_iterations is not None and max_iterations < 1:
             raise ValueError("max_iterations must be at least one")
         if max_failed_tool_calls < 1:
             raise ValueError("max_failed_tool_calls must be at least one")
+        if max_identical_failures < 1:
+            raise ValueError("max_identical_failures must be at least one")
         self._model = model
         self._tools = tools
         self._max_iterations = max_iterations
         self._max_failed_tool_calls = max_failed_tool_calls
+        self._max_identical_failures = max_identical_failures
 
     def cancel_active(self) -> None:
         cancel = getattr(self._tools, "cancel_active", None)
@@ -319,10 +323,18 @@ class NativeTurnRuntime:
             return True
 
         failed_tool_calls_without_progress = 0
+        last_failure_sig: tuple[str, str, str] | None = None
+        identical_failure_streak = 0
+        from itertools import count
         from distr.core.agent.loop_guard import ReadLoopGuard, is_harness_read
 
         read_guard = ReadLoopGuard.for_development()
-        for iteration in range(1, self._max_iterations + 1):
+        iteration_stream = (
+            range(1, self._max_iterations + 1)
+            if self._max_iterations is not None
+            else count(1)
+        )
+        for iteration in iteration_stream:
             token.raise_if_cancelled()
             apply_steering()
 
@@ -629,8 +641,51 @@ class NativeTurnRuntime:
                     )
                 if observation.status in {"error", "failed"}:
                     failed_tool_calls_without_progress += 1
+                    sig = (
+                        str(call.name or ""),
+                        json.dumps(arguments, sort_keys=True, default=str),
+                        str(getattr(observation, "error", "") or getattr(observation, "summary", "") or "")[:200],
+                    )
+                    if sig == last_failure_sig:
+                        identical_failure_streak += 1
+                    else:
+                        last_failure_sig = sig
+                        identical_failure_streak = 1
                 else:
                     failed_tool_calls_without_progress = 0
+                    last_failure_sig = None
+                    identical_failure_streak = 0
+                if identical_failure_streak >= self._max_identical_failures:
+                    message = (
+                        f"Stopped because the agent repeated the exact same failing action "
+                        f"({call.name}) {identical_failure_streak} times in a row."
+                    )
+                    self._emit(
+                        on_event,
+                        kind=TurnEventKind.FAILED,
+                        status=TurnStatus.FAILED,
+                        summary=message,
+                        details={
+                            "iteration": iteration,
+                            "stuck_loop_detected": True,
+                            "identical_failure_streak": identical_failure_streak,
+                            "tool_name": call.name,
+                        },
+                    )
+                    return TurnResult(
+                        success=False,
+                        runtime_id=self.runtime_id,
+                        backend_id="native",
+                        model=request.route.model,
+                        error=message,
+                        evidence={
+                            "iterations": iteration,
+                            "stuck_loop_detected": True,
+                            "identical_failure_streak": identical_failure_streak,
+                            "tool_name": call.name,
+                            "context_compactions": context_compactions,
+                        },
+                    )
                 if failed_tool_calls_without_progress >= self._max_failed_tool_calls and not mutation_completed:
                     message = (
                         "The native Development turn stopped after repeated tool failures "

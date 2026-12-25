@@ -168,3 +168,63 @@ def test_unified_status_drives_existing_ticket_and_thread_surface(tmp_path: Path
     assert summary["sandbox_mode"] == "read-only sandbox"
     assert summary["workflow_status"] == "running"
     assert "Tier 1 · read-only sandbox" in summary["label"]
+
+
+def test_native_runtime_allows_over_25_productive_steps_and_stops_on_stuck_loop() -> None:
+    import asyncio
+    from distr.core.turn_runtime.contracts import (
+        ModelResponse,
+        ModelToolCall,
+        ToolObservation,
+    )
+    from distr.core.turn_runtime.native import NativeTurnRuntime
+    from tests.core.test_turn_runtime import _request
+
+    # 1. 30 productive steps finish cleanly (no 25-step cutoff)
+    class Productive30StepModel:
+        adapter_id = "productive"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete(self, messages, tools, *, on_delta=None):
+            self.calls += 1
+            if self.calls <= 30:
+                return ModelResponse(
+                    text="",
+                    tool_calls=(ModelToolCall(call_id=f"c{self.calls}", name="edit_step", arguments={"n": self.calls}),),
+                )
+            return ModelResponse(text="All 30 steps finished and verified.")
+
+    class OkTools:
+        def definitions(self):
+            return [{"name": "edit_step", "description": "edit", "parameters": {"type": "object", "properties": {}}}]
+
+        async def execute(self, name, arguments):
+            return ToolObservation(status="success", summary=f"step {arguments.get('n')} ok")
+
+    res_ok = asyncio.run(NativeTurnRuntime(model=Productive30StepModel(), tools=OkTools()).execute(_request()))
+    assert res_ok.success is True
+    assert "All 30 steps finished" in res_ok.output
+
+    # 2. 3 identical failing calls in a row trigger stuck-loop detection
+    class StuckModel:
+        adapter_id = "stuck"
+
+        async def complete(self, messages, tools, *, on_delta=None):
+            return ModelResponse(
+                text="",
+                tool_calls=(ModelToolCall(call_id="stuck", name="run_command", arguments={"command": "pytest bad"}),),
+            )
+
+    class FailingTools:
+        def definitions(self):
+            return [{"name": "run_command", "description": "cmd", "parameters": {"type": "object", "properties": {}}}]
+
+        async def execute(self, name, arguments):
+            return ToolObservation(status="failed", summary="exit 1", error="ModuleNotFoundError")
+
+    res_stuck = asyncio.run(NativeTurnRuntime(model=StuckModel(), tools=FailingTools()).execute(_request()))
+    assert res_stuck.success is False
+    assert res_stuck.evidence.get("stuck_loop_detected") is True
+    assert res_stuck.evidence.get("identical_failure_streak") == 3
