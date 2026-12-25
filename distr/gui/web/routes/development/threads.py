@@ -192,20 +192,34 @@ def register_routes(router, templates):
         )
         harness = str(route.get("backend") or "pi")
         visible = str(execution_mode.get("visible_reason") or execution_mode.get("reason") or "").strip()
+        engine_label = ""
+        try:
+            from distr.core.work_intake.engine_v2 import unified_execution_summary
+
+            engine_summary = unified_execution_summary(
+                prompt=instruction,
+                route=route,
+                audit_only=(str(execution_mode.get("mode") or "") == "audit"),
+            )
+            engine_label = str(engine_summary.get("label") or "")
+        except Exception:
+            engine_label = ""
+        base_reason = visible or (
+            f"{complexity.title()} → {harness}"
+            + (f" · {execution_mode['mode']}" if execution_mode.get("mode") else "")
+            + (f" with {', '.join(signals)} signals" if signals else "")
+        )
+        unified_reason = f"{base_reason} · {engine_label}" if engine_label else base_reason
         return JSONResponse({
             **assessment,
             "route": route,
             "execution_mode": execution_mode["mode"],
-            "execution_mode_reason": execution_mode.get("visible_reason") or execution_mode["reason"],
+            "execution_mode_reason": unified_reason,
             "execution_mode_signals": execution_mode["signals"],
             "workflow_slug": execution_mode.get("workflow_slug"),
             "workflow_name": execution_mode.get("workflow_name"),
-            "visible_reason": visible,
-            "reason": visible or (
-                f"{complexity.title()} → {harness}"
-                + (f" · {execution_mode['mode']}" if execution_mode.get("mode") else "")
-                + (f" with {', '.join(signals)} signals" if signals else "")
-            ),
+            "visible_reason": unified_reason,
+            "reason": unified_reason,
         })
 
 

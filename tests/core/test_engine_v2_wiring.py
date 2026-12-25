@@ -139,3 +139,32 @@ def test_engine_v2_end_to_end_lifecycle_and_trust_kernel_bridge(tmp_path: Path) 
     record_intake_and_lease(ticket_id=522, quote="Investigate issue", audit_only=True, db_path=db)
     paused = record_needs_you(ticket_id=522, reason="missing_staging_credentials", db_path=db)
     assert paused["state"] == "NEEDS_YOU"
+
+
+def test_unified_status_drives_existing_ticket_and_thread_surface(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from distr.core.work_intake.engine_v2 import (
+        sync_ticket_workflow_status,
+        unified_execution_summary,
+    )
+
+    db = tmp_path / "unified.db"
+    ticket = SimpleNamespace(id=523, workflow_status=None)
+    record_intake_and_lease(ticket_id=523, quote="Fix header alignment", db_path=db)
+    assert sync_ticket_workflow_status(ticket, db_path=db) == "queued"
+    assert ticket.workflow_status == "queued"
+
+    record_execution_started(ticket_id=523, dispatch_owner="runner", db_path=db)
+    assert sync_ticket_workflow_status(ticket, db_path=db) == "running"
+    assert ticket.workflow_status == "running"
+
+    summary = unified_execution_summary(
+        prompt="Audit PayFast logs",
+        audit_only=True,
+        ticket_id=523,
+        db_path=db,
+    )
+    assert summary["tier"] == 1
+    assert summary["sandbox_mode"] == "read-only sandbox"
+    assert summary["workflow_status"] == "running"
+    assert "Tier 1 · read-only sandbox" in summary["label"]

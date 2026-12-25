@@ -29,6 +29,89 @@ from distr.core.work_intake.ledger import IllegalStateTransition, WorkItemLedger
 
 logger = logging.getLogger(__name__)
 
+LEDGER_TO_WORKFLOW_STATUS: dict[str, str] = {
+    "INTAKE": "queued",
+    "SCOPED": "queued",
+    "RUNNING": "running",
+    "VERIFYING": "verifying",
+    "DRAFT_READY": "draft_ready",
+    "APPROVED": "completed",
+    "DELIVERED": "completed",
+    "NEEDS_YOU": "blocked",
+}
+
+
+def ledger_state_to_workflow_status(state: str | None) -> str | None:
+    """Map a W1 ledger state directly onto the existing ticket.workflow_status vocabulary."""
+    if not state:
+        return None
+    return LEDGER_TO_WORKFLOW_STATUS.get(str(state).strip().upper())
+
+
+def sync_ticket_workflow_status(
+    ticket: Any,
+    *,
+    state: str | None = None,
+    db_path: str | Path | None = None,
+) -> str | None:
+    """Keep ticket.workflow_status and the W1 ledger as one single backend truth."""
+    if ticket is None or not hasattr(ticket, "workflow_status"):
+        return None
+    resolved_state = state
+    if resolved_state is None and getattr(ticket, "id", None) is not None:
+        wid = _work_item_id(ticket_id=int(ticket.id))
+        with _ledger(db_path) as ledger:
+            cur = ledger.current_state(wid)
+            resolved_state = cur["state"] if cur else None
+    mapped = ledger_state_to_workflow_status(resolved_state)
+    if mapped:
+        ticket.workflow_status = mapped
+    return mapped
+
+
+def unified_execution_summary(
+    *,
+    prompt: str = "",
+    route: dict[str, Any] | None = None,
+    audit_only: bool = False,
+    ticket_id: int | None = None,
+    chat_id: int | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Return one unified execution summary (tier + sandbox + ledger state) for existing UI payloads."""
+    route_model = None
+    if isinstance(route, dict) and (route.get("provider") or route.get("model")):
+        route_model = {
+            "provider": str(route.get("provider") or route.get("backend") or ""),
+            "model": str(route.get("model") or ""),
+        }
+    tier_plan = select_execution_tier(
+        task_kind="first_pass_diagnosis" if audit_only else "mechanical_edit",
+        prompt=prompt,
+        audit_only=audit_only,
+        local_model=route_model,
+    )
+    ledger_state = None
+    if ticket_id is not None or chat_id is not None:
+        wid = _work_item_id(ticket_id=ticket_id, chat_id=chat_id)
+        try:
+            with _ledger(db_path) as ledger:
+                cur = ledger.current_state(wid)
+                ledger_state = cur["state"] if cur else None
+        except Exception:
+            ledger_state = None
+    sandbox_mode = "read-only sandbox" if audit_only else "isolated worktree"
+    return {
+        "tier": tier_plan["tier"],
+        "tier_reason": tier_plan["reason"],
+        "tier1_boundary_downgraded": bool(tier_plan.get("tier1_boundary_downgraded")),
+        "complexity": tier_plan.get("complexity", {}),
+        "sandbox_mode": sandbox_mode,
+        "ledger_state": ledger_state,
+        "workflow_status": ledger_state_to_workflow_status(ledger_state),
+        "label": f"Tier {tier_plan['tier']} · {sandbox_mode}",
+    }
+
 
 def _ledger(db_path: str | Path | None = None) -> WorkItemLedger:
     return WorkItemLedger(db_path=db_path)
