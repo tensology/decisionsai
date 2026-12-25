@@ -18,12 +18,13 @@ from typing import Any, Callable
 def build_shadow_and_rollback_proof(
     worktree_path: str | Path,
     *,
+    base_ref: str = "HEAD",
     shadow_probe: Callable[[Path], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Capture diff, run optional shadow runtime probe, and prove 1-click reversibility."""
+    """Capture diff against base_ref, run optional shadow runtime probe, and prove 1-click reversibility."""
     wt = Path(worktree_path).expanduser().resolve()
     diff_proc = subprocess.run(
-        ["git", "-C", str(wt), "diff", "HEAD"],
+        ["git", "-C", str(wt), "diff", str(base_ref or "HEAD")],
         capture_output=True,
         text=True,
         check=False,
