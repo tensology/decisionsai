@@ -799,6 +799,8 @@ def _is_unsuccessful_tool_result(tool_name: str, result: Any) -> bool:
     low = raw.lower()
     if not low or low.startswith(("error", "failed", "blocked", "skipped", "stopped", "refused")):
         return True
+    if "needs its original request confirmed" in low or "review its result before retrying" in low:
+        return True
     if raw.startswith("{"):
         try:
             parsed = json.loads(raw)

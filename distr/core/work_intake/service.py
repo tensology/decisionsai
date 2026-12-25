@@ -497,12 +497,7 @@ def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_
     authorized_retry = replacing and _turn_authorizes_retry(db, ticket, chat_id, turn_id, dispatch_owner)
     workflow_status = str(ticket.workflow_status or "").lower()
     retrying_closed_run = (
-        workflow_status in {"failed", "completed"} and (authorized_retry or failed_retry)
-    ) or (
-        workflow_status == "cancelled" and (
-            authorized_retry or (failed_retry and chat_id and dispatch_owner == identity.get("owner")
-                                 and dispatch_owner == _retryable_interrupted_workflow_owner(db, ticket, chat_id))
-        )
+        workflow_status in {"failed", "completed", "cancelled", "canceled"} and (authorized_retry or failed_retry)
     )
     closed_error = closed_ticket_execution_error(ticket, lane, board, retrying_closed_run=retrying_closed_run)
     if closed_error:
