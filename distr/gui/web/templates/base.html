@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="decisionsai-internal-api-token" content="{{ internal_api_token or '' }}">
     <link rel="icon" href="/assets/icons/favicon.png" type="image/png">
-    <title>{% block title %}Settings{% endblock %} - Decisions AI</title>
+    <title>{% block title %}DecisionsAI{% endblock %} - DecisionsAI</title>
     <link href="/static/vendor/quicksand.css" rel="stylesheet">
-    <link href="/static/shared/css/tailwind-prod.css" rel="stylesheet">
+    <link href="/static/shared/css/tailwind-prod.css?v={{ static_v('shared/css/tailwind-prod.css') }}" rel="stylesheet">
     <style>
         :root {
             --color-primary: #f97316;
@@ -15,6 +15,10 @@
             --color-accent: #fb923c;
             --color-primary-rgb: 249, 115, 22;
             --color-secondary-rgb: 220, 38, 38;
+            --app-bg: #0d1642;
+            --app-surface: #1b2140;
+            --app-text: #ececf1;
+            --app-muted: #a5acc5;
             --app-rem-base: 16px;
             font-size: var(--app-rem-base);
         }
@@ -31,33 +35,28 @@
             :root { --app-rem-base: 13.75px; }
         }
     </style>
-    <link rel="stylesheet" href="/static/shared/css/base.css?v=20261204-tablet-consistency">
+    <link rel="stylesheet" href="/static/shared/css/base.css?v={{ static_v('shared/css/base.css') }}">
     <link rel="stylesheet" href="/static/shared/css/seasonal-composer.css?v={{ static_v('shared/css/seasonal-composer.css') }}">
-    <link rel="stylesheet" href="/static/shared/css/decisions_datetime.css?v=20261206-day-badges">
-    <link rel="stylesheet" href="/static/shared/css/model_popups.css">
+    <link rel="stylesheet" href="/static/shared/css/decisions_datetime.css?v={{ static_v('shared/css/decisions_datetime.css') }}">
+    <link rel="stylesheet" href="/static/shared/css/model_popups.css?v={{ static_v('shared/css/model_popups.css') }}">
     <link rel="stylesheet" href="/static/shared/css/decisions_ui.css?v={{ static_v('shared/css/decisions_ui.css') }}">
     {% block head_styles %}{% endblock %}
     {% block extra_head %}{% endblock %}
 </head>
-<body class="bg-[#0d1642] text-[#ececf1] min-h-screen font-['Quicksand',sans-serif]">
-    <div
-      style="position: fixed; inset-inline-end: 8px; bottom: 8px; z-index: 2147483647; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; background: rgba(0,0,0,0.38); padding: 3px 7px; font-size: 10px; font-weight: 600; line-height: 1; color: rgba(255,255,255,0.48); backdrop-filter: blur(6px); pointer-events: none;"
-      title="DecisionsAI version"
-      aria-label="DecisionsAI version"
-    >v{{ app_version or 'dev' }}</div>
+<body class="bg-[#0d1642] text-[#ececf1] min-h-screen antialiased" style="font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-variant-numeric: tabular-nums;">
+    <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-3 focus:py-1.5 focus:rounded-md focus:bg-[#f97316] focus:text-[#0d1642] focus:text-xs focus:font-semibold">Skip to content</a>
     <!-- Navigation Header -->
-    <nav class="app-nav bg-[#1a237e] border-b border-white/10 sticky top-0 z-50">
-        <div class="app-nav-shell w-full px-6">
-            <div class="app-nav-inner flex items-center justify-between h-16">
-                <!-- Left: Brand (website logo) -->
-                <div class="app-nav-left flex items-center space-x-8">
-                    <a href="/agents/" class="app-brand flex items-center space-x-2 cursor-pointer group relative">
-                        <span class="text-2xl font-bold text-white tracking-tight mr-2">Decisions</span>
-                        <div class="relative inline-flex items-center justify-center ml-1 overflow-visible">
-                            <img src="/assets/img/bolt.png" alt="" class="app-brand-bolt absolute z-0 pointer-events-none" style="left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(15deg);">
-                            <div class="relative z-10 w-8 h-8 rounded-full flex items-center justify-center shadow-lg" style="background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-secondary) 50%, var(--color-accent) 100%); box-shadow: 0 10px 15px -3px rgba(var(--color-primary-rgb), 0.2); opacity: 0.8;">
-                                <span class="text-white text-sm font-bold">AI</span>
-                            </div>
+    <nav class="app-nav bg-[#1b2140]/95 backdrop-blur-md border-b border-white/10 sticky top-0 z-50" aria-label="Primary navigation">
+        <div class="app-nav-shell w-full px-5">
+            <div class="app-nav-inner flex items-center justify-between h-12">
+                <!-- Left: Brand -->
+                <div class="app-nav-left flex items-center space-x-6">
+                    <a href="/agents/" class="app-brand flex items-center gap-2 cursor-pointer group relative font-['Quicksand',sans-serif]" title="DecisionsAI v{{ app_version or 'dev' }}" aria-label="DecisionsAI v{{ app_version or 'dev' }}">
+                        <span class="text-xl font-bold text-white tracking-tight">Decisions</span>
+                        <div class="app-brand-mark inline-flex items-center justify-center w-7 h-7 rounded-full shadow-sm shrink-0" style="background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-secondary) 100%);">
+                            <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+                            </svg>
                         </div>
                     </a>
 
@@ -90,39 +89,41 @@
                     </div>
                 </div>
 
-                <!-- Right: Website, Docs, Settings -->
-                <div class="app-nav-right flex items-center space-x-4">
-                    <a href="https://decisions.tensology.com" target="_blank"
-                       class="p-2 rounded-md text-[var(--color-primary)] hover:text-[var(--color-accent)] hover:bg-white/10 transition-colors"
+                <!-- Right: Website, Docs, Discord, Settings -->
+                <div class="app-nav-right flex items-center gap-1.5">
+                    <a href="https://decisions.tensology.com" target="_blank" rel="noopener noreferrer"
+                       class="p-2 rounded-md text-[#a5acc5] hover:text-white hover:bg-white/10 transition-colors"
                        title="{{ t('nav.website', 'Website') if t is defined else 'Website' }}"
-                       data-i18n-title="nav.website">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                       aria-label="{{ t('nav.website', 'Website') if t is defined else 'Website' }}"
+                       data-i18n-title="nav.website" data-i18n-aria-label="nav.website">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>
                         </svg>
                     </a>
                     <a href="/docs/"
-                       class="nav-tab p-2 rounded-md text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors"
+                       class="nav-tab p-2 rounded-md text-[#a5acc5] hover:bg-white/10 hover:text-white transition-colors"
                        title="{{ t('nav.docs', 'Docs') if t is defined else 'Docs' }}"
-                       data-i18n-title="nav.docs">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                       aria-label="{{ t('nav.docs', 'Docs') if t is defined else 'Docs' }}"
+                       data-i18n-title="nav.docs" data-i18n-aria-label="nav.docs">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/>
                         </svg>
                     </a>
                     <a href="https://discord.gg/X83gVz8G" target="_blank" rel="noopener noreferrer"
-                       class="p-2 rounded-md text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors"
+                       class="p-2 rounded-md text-[#a5acc5] hover:bg-white/10 hover:text-white transition-colors"
                        title="{{ t('nav.discord', 'Discord Community') if t is defined else 'Discord Community' }}"
                        aria-label="{{ t('nav.discord', 'Discord Community') if t is defined else 'Discord Community' }}"
                        data-i18n-title="nav.discord" data-i18n-aria-label="nav.discord">
-                        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M20.317 4.37a19.8 19.8 0 00-4.885-1.516.075.075 0 00-.079.037c-.211.375-.445.865-.608 1.25a18.27 18.27 0 00-5.487 0 12.64 12.64 0 00-.618-1.25.078.078 0 00-.079-.037A19.74 19.74 0 003.677 4.37a.07.07 0 00-.032.028C.533 9.046-.32 13.58.099 18.058a.082.082 0 00.031.056 19.9 19.9 0 005.993 3.03.078.078 0 00.084-.028c.462-.63.873-1.295 1.226-1.994a.076.076 0 00-.042-.106 13.1 13.1 0 01-1.872-.892.077.077 0 01-.008-.128c.126-.094.252-.192.372-.291a.075.075 0 01.078-.011c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 01.079.01c.12.099.246.198.373.292a.077.077 0 01-.007.128c-.596.343-1.218.645-1.873.891a.077.077 0 00-.041.107c.36.698.772 1.363 1.225 1.993a.077.077 0 00.084.029 19.84 19.84 0 006.002-3.03.077.077 0 00.031-.055c.5-5.177-.838-9.674-3.548-13.66a.062.062 0 00-.031-.029zM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.211 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.211 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419z"/>
                         </svg>
                     </a>
                     <a href="/settings" id="nav-settings-icon"
-                       class="p-2 rounded-md text-[#ececf1] hover:bg-white/10 hover:text-white transition-colors"
+                       class="p-2 rounded-md text-[#a5acc5] hover:bg-white/10 hover:text-white transition-colors"
                        title="{{ t('nav.settings', 'Settings') if t is defined else 'Settings' }}"
                        aria-label="{{ t('nav.settings', 'Settings') if t is defined else 'Settings' }}"
                        data-i18n-title="nav.settings" data-i18n-aria-label="nav.settings">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                   d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -134,7 +135,7 @@
         </div>
     </nav>
 
-    {% block content %}{% endblock %}
+    <div id="main-content">{% block content %}{% endblock %}</div>
     <script>
     (function() {
       var meta = document.querySelector('meta[name="decisionsai-internal-api-token"]');
@@ -155,10 +156,10 @@
       };
     })();
     </script>
-    <script src="/static/shared/js/api.js?v=20261030-confirm-layer"></script>
-    <script src="/static/shared/js/list_keyboard.js"></script>
+    <script src="/static/shared/js/api.js?v={{ static_v('shared/js/api.js') }}"></script>
+    <script src="/static/shared/js/list_keyboard.js?v={{ static_v('shared/js/list_keyboard.js') }}"></script>
     {% block body_scripts %}{% endblock %}
-    <script src="/static/shared/js/decisions_datetime.js?v=20261206-day-badges"></script>
+    <script src="/static/shared/js/decisions_datetime.js?v={{ static_v('shared/js/decisions_datetime.js') }}"></script>
     {% block extra_scripts %}{% endblock %}
     <script>
     (function() {
@@ -170,14 +171,24 @@
           var tabPath = href.replace(/^https?:\/\/[^/]+/, '').replace(/\/$/, '') || '/';
           var isCalendar = path === '/calendar' || path.startsWith('/calendar/') || path === '/development/calendar' || path.startsWith('/development/calendar/');
           var isDevelopment = !isCalendar && (path === '/development' || path.startsWith('/development/'));
-          var isActive = path === tabPath || (tabPath === '/agents' && (path === '/agents' || path.startsWith('/agents/'))) || (tabPath === '/development' && isDevelopment) || (tabPath === '/workflows' && (path === '/workflows' || path.startsWith('/workflows/'))) || (tabPath === '/snippets' && (path === '/snippets' || path.startsWith('/snippets/'))) || (tabPath === '/tickets' && (path === '/tickets' || path.startsWith('/tickets/'))) || (tabPath === '/docs' && (path === '/docs' || path.startsWith('/docs/'))) || ((tabPath === '/calendar' || tabPath === '/development/calendar') && isCalendar);
+          var isActive = path === tabPath || (tabPath === '/agents' && (path === '/agents' || path.startsWith('/agents/'))) || (tabPath === '/harness' && (path === '/harness' || path.startsWith('/harness/'))) || (tabPath === '/development' && isDevelopment) || (tabPath === '/workflows' && (path === '/workflows' || path.startsWith('/workflows/'))) || (tabPath === '/snippets' && (path === '/snippets' || path.startsWith('/snippets/'))) || (tabPath === '/tickets' && (path === '/tickets' || path.startsWith('/tickets/'))) || (tabPath === '/docs' && (path === '/docs' || path.startsWith('/docs/'))) || ((tabPath === '/calendar' || tabPath === '/development/calendar') && isCalendar);
           tab.classList.toggle('active', isActive);
+          if (isActive) {
+            tab.setAttribute('aria-current', 'page');
+          } else {
+            tab.removeAttribute('aria-current');
+          }
         });
         // Highlight settings gear icon when on /settings
         var settingsIcon = document.getElementById('nav-settings-icon');
         if (settingsIcon) {
           var onSettings = path === '/settings' || path.startsWith('/settings/');
           settingsIcon.classList.toggle('nav-settings-active', onSettings);
+          if (onSettings) {
+            settingsIcon.setAttribute('aria-current', 'page');
+          } else {
+            settingsIcon.removeAttribute('aria-current');
+          }
         }
       }
       if (document.readyState === 'loading') {
@@ -190,8 +201,8 @@
     <script>window.__DECISIONS_I18N_BOOT__ = {{ (i18n_boot if i18n_boot is defined else {}) | tojson }};</script>
     <script src="/static/shared/js/i18n.js?v={{ static_v('shared/js/i18n.js') }}"></script>
     <script src="/static/shared/js/decisions_ui.js?v={{ static_v('shared/js/decisions_ui.js') }}"></script>
-    <script src="/static/shared/js/events_stream.js"></script>
-    <script src="/static/shared/js/laya_thread_live.js?v=20261022-layalive"></script>
+    <script src="/static/shared/js/events_stream.js?v={{ static_v('shared/js/events_stream.js') }}"></script>
+    <script src="/static/shared/js/laya_thread_live.js?v={{ static_v('shared/js/laya_thread_live.js') }}"></script>
     <script>
     (function () {
       var lastReport = 0;

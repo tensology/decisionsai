@@ -15,12 +15,17 @@
     color: #ffffff !important;
 }
 .nav-tab.active {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: #f97316;
+    background-color: rgba(249, 115, 22, 0.16);
+    color: #fb923c;
 }
 .nav-settings-active {
-    background-color: rgba(255, 255, 255, 0.1);
-    color: #f97316 !important;
+    background-color: rgba(249, 115, 22, 0.16);
+    color: #fb923c !important;
+}
+.app-nav a:focus-visible,
+.app-nav button:focus-visible {
+    outline: 2px solid #fb923c;
+    outline-offset: 2px;
 }
 
 .primary-nav {
@@ -943,3 +948,19 @@ html[dir="rtl"] select {
     padding-left: 2.25rem !important;
     padding-right: 0.75rem !important;
 }
+
+/* Ollama model browser capability filter chips */
+.ollama-filter-chip {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #565869;
+    background: #262b4d;
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background .15s, border-color .15s, color .15s;
+}
+.ollama-filter-chip:hover { background: #333a63; color: #fff; }
+.ollama-filter-chip.is-active { background: #2d5a27; border-color: #3d7a37; color: #fff; }
