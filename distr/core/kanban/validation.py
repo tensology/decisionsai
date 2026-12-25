@@ -1046,6 +1046,26 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
     lane = str(lane or "").strip().lower()
     if lane not in _QA_NAMES | _COMPLETE_NAMES:
         return
+    # T2 Atomic State Guard: block QA/Complete when the ticket carries an explicit non-completed run status
+    if ticket is not None:
+        raw_status = (
+            ticket.get("last_run_status") if isinstance(ticket, dict)
+            else getattr(ticket, "last_run_status", None)
+        )
+        ro_violated = bool(
+            ticket.get("read_only_violated") if isinstance(ticket, dict)
+            else getattr(ticket, "read_only_violated", False)
+        )
+        if raw_status is not None or ro_violated:
+            from distr.core.kanban.state_guard import validate_lane_transition
+
+            decision = validate_lane_transition(
+                target_lane=lane,
+                run_status=str(raw_status or ""),
+                read_only_violated=ro_violated,
+            )
+            if not decision["allowed"]:
+                raise ValidationBlocked(decision["message"])
     try:
         from distr.core.workspace_memory.state import closure_gate
 

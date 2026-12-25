@@ -171,6 +171,10 @@ def _agent_result_passed(result_text: str) -> bool:
         "rate limit",
         "insufficient_quota",
     )
+    from distr.core.workflow.billing_guard import is_billing_wall_error
+
+    if is_billing_wall_error(text):
+        return False
     return not any(marker in text for marker in failure_markers)
 
 
@@ -348,6 +352,35 @@ def _read_only_ticket_requires_test_runtime(ticket_context: str) -> bool:
 
 def _dict_or_empty(value):
     return value if isinstance(value, dict) else {}
+
+
+def _snapshot_read_only_workspace(root):
+    from distr.core.trust.read_only_guard import snapshot_workspace
+
+    return snapshot_workspace(root)
+
+
+def _enforce_read_only_post_run(snapshot, *, run_id="run", quarantine_dir=None):
+    from distr.core.trust.read_only_guard import enforce_read_only_post_run
+
+    return enforce_read_only_post_run(snapshot, run_id=run_id, quarantine_dir=quarantine_dir)
+
+
+def _resolve_billing_failover(error_text, *, failed_provider, candidates, allow_fallback=True):
+    from distr.core.workflow.billing_guard import resolve_billing_failover
+
+    return resolve_billing_failover(
+        error_text,
+        failed_provider=failed_provider,
+        candidates=candidates,
+        allow_fallback=allow_fallback,
+    )
+
+
+def _run_self_healing_verification(check_fn, *, max_retries=2, backoff_s=0.0):
+    from distr.core.workflow.verify_recovery import run_self_healing_verification
+
+    return run_self_healing_verification(check_fn, max_retries=max_retries, backoff_s=backoff_s)
 
 
 def _route_selection_reason_safe(route):
