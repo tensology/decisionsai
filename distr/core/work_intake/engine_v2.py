@@ -1,0 +1,324 @@
+"""Work-Item Engine v2 Live Coordinator (W1-W5 + Trust Kernel v2 bridge).
+
+Binds the five Work-Item Engine v2 primitives into DecisionsAI's live intake,
+turn runtime, worktree execution, and source-reply services while reusing
+Phase 3 Trust Kernel v2 (propose_confirm + append_receipt).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+from distr.core.incoming.reply_contract import ReplyContract, build_verified_reply_draft
+from distr.core.trust.worktree_sandbox import EphemeralWorktree
+from distr.core.turn_runtime.tiered_router import (
+    route_on_provider_error,
+    score_coding_complexity,
+    select_execution_tier,
+)
+from distr.core.work_intake.capability_lease import (
+    IMPLEMENTATION_CAPABILITIES,
+    READ_ONLY_CAPABILITIES,
+    authorize_capability,
+    issue_lease,
+)
+from distr.core.work_intake.ledger import IllegalStateTransition, WorkItemLedger
+
+logger = logging.getLogger(__name__)
+
+
+def _ledger(db_path: str | Path | None = None) -> WorkItemLedger:
+    return WorkItemLedger(db_path=db_path)
+
+
+def _work_item_id(ticket_id: int | str | None = None, chat_id: int | str | None = None) -> str:
+    if ticket_id is not None:
+        return f"ticket:{int(ticket_id)}"
+    if chat_id is not None:
+        return f"chat:{int(chat_id)}"
+    return "work:unknown"
+
+
+def _emit_trust_receipt(kind: str, payload: dict[str, Any], *, chat_id: int | None = None) -> None:
+    try:
+        from distr.core.trust.receipts import append_receipt
+
+        append_receipt(kind, payload, chat_id=chat_id, thread_id=chat_id)
+    except Exception:
+        pass
+
+
+def record_intake_and_lease(
+    *,
+    ticket_id: int | None = None,
+    chat_id: int | None = None,
+    source_channel: str = "telegram",
+    quote: str = "",
+    audit_only: bool = False,
+    ttl_seconds: int = 3600,
+    max_spend_usd: float = 2.0,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Record INTAKE -> SCOPED in the W1 ledger and issue a W3 signed capability lease."""
+    wid = _work_item_id(ticket_id=ticket_id, chat_id=chat_id)
+    lease = issue_lease(
+        work_item_id=wid,
+        read_only=bool(audit_only),
+        capabilities=READ_ONLY_CAPABILITIES if audit_only else IMPLEMENTATION_CAPABILITIES,
+        ttl_s=float(ttl_seconds),
+        max_usd=float(max_spend_usd),
+    )
+    complexity = score_coding_complexity(prompt=quote, audit_only=audit_only)
+    tier_plan = select_execution_tier(
+        task_kind="mechanical_edit" if not audit_only else "first_pass_diagnosis",
+        prompt=quote,
+        audit_only=audit_only,
+    )
+    with _ledger(db_path) as ledger:
+        cur = ledger.current_state(wid)
+        if cur is None:
+            ledger.append_event(
+                wid,
+                "INTAKE",
+                idempotency_key=f"{wid}:intake",
+                payload={"source_channel": source_channel, "quote_preview": str(quote or "")[:200]},
+            )
+            cur = ledger.current_state(wid)
+        if cur and cur["state"] == "INTAKE":
+            ledger.append_event(
+                wid,
+                "SCOPED",
+                idempotency_key=f"{wid}:scoped",
+                payload={
+                    "audit_only": bool(audit_only),
+                    "lease_signature": lease["signature"][:16],
+                    "capabilities": list(lease["capabilities"]),
+                    "complexity": complexity,
+                    "tier": tier_plan["tier"],
+                },
+            )
+    return {
+        "work_item_id": wid,
+        "lease": lease,
+        "complexity": complexity,
+        "tier_plan": tier_plan,
+    }
+
+
+def record_execution_started(
+    *,
+    ticket_id: int | None = None,
+    chat_id: int | None = None,
+    dispatch_owner: str = "",
+    retry: bool = False,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Advance work item to RUNNING in the W1 ledger when execution is claimed."""
+    wid = _work_item_id(ticket_id=ticket_id, chat_id=chat_id)
+    with _ledger(db_path) as ledger:
+        cur = ledger.current_state(wid)
+        if cur is None:
+            ledger.append_event(wid, "INTAKE", idempotency_key=f"{wid}:intake:auto")
+            ledger.append_event(wid, "SCOPED", idempotency_key=f"{wid}:scoped:auto")
+            cur = ledger.current_state(wid)
+        state = cur["state"] if cur else None
+        if state in {"SCOPED", "NEEDS_YOU", "RUNNING"}:
+            idem = f"{wid}:running:{dispatch_owner or 'default'}:{'retry' if retry else 'start'}"
+            event = ledger.append_event(
+                wid,
+                "RUNNING",
+                idempotency_key=idem,
+                payload={"dispatch_owner": dispatch_owner, "retry": bool(retry)},
+            )
+            return {"ok": True, "work_item_id": wid, "state": event["state"]}
+        return {"ok": False, "work_item_id": wid, "state": state, "reason": f"cannot_start_from:{state}"}
+
+
+def record_needs_you(
+    *,
+    ticket_id: int | None = None,
+    chat_id: int | None = None,
+    reason: str,
+    details: dict[str, Any] | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Pause a work item into NEEDS_YOU and emit a Trust Kernel receipt."""
+    wid = _work_item_id(ticket_id=ticket_id, chat_id=chat_id)
+    with _ledger(db_path) as ledger:
+        cur = ledger.current_state(wid)
+        if cur is None:
+            ledger.append_event(wid, "INTAKE", idempotency_key=f"{wid}:intake:auto")
+            cur = ledger.current_state(wid)
+        if cur and cur["state"] not in {"DELIVERED", "NEEDS_YOU"}:
+            ledger.append_event(
+                wid,
+                "NEEDS_YOU",
+                idempotency_key=f"{wid}:needs_you:{reason}:{cur['seq']}",
+                payload={"reason": reason, **(details or {})},
+            )
+    _emit_trust_receipt(
+        "work_item_needs_you",
+        {"work_item_id": wid, "reason": reason, **(details or {})},
+        chat_id=chat_id,
+    )
+    return {"work_item_id": wid, "state": "NEEDS_YOU", "reason": reason}
+
+
+def authorize_or_propose_action(
+    lease: dict[str, Any],
+    *,
+    capability: str,
+    spent_usd: float = 0.0,
+    tool_name: str = "",
+    args: dict[str, Any] | None = None,
+    session_id: str = "engine_v2",
+) -> dict[str, Any]:
+    """Check W3 capability lease; if out-of-lease, bridge to Phase 3 propose_confirm."""
+    auth = authorize_capability(lease, capability=capability, spent_usd=spent_usd)
+    if auth["allowed"]:
+        return {**auth, "propose_token": None}
+
+    propose_token = None
+    if auth.get("requires_approval") and tool_name:
+        try:
+            from distr.core.trust.propose_confirm import ChangeItem, propose
+
+            proposal = propose(
+                tool_name,
+                args or {"capability": capability, "work_item_id": lease.get("work_item_id")},
+                [ChangeItem(action=capability, target=str(lease.get("work_item_id") or "work_item"))],
+                session_id=session_id,
+            )
+            propose_token = proposal.get("token_id") if isinstance(proposal, dict) else getattr(proposal, "token_id", None)
+        except Exception:
+            propose_token = None
+    return {**auth, "propose_token": propose_token}
+
+
+def record_verified_draft_ready(
+    *,
+    ticket_id: int | None = None,
+    chat_id: int | None = None,
+    source_channel: str,
+    recipient: str,
+    body_text: str,
+    thread_ref: str = "",
+    subject: str = "",
+    proof_verified: bool = True,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Advance W1 ledger to VERIFYING -> DRAFT_READY and verify W5 ReplyContract."""
+    wid = _work_item_id(ticket_id=ticket_id, chat_id=chat_id)
+    with _ledger(db_path) as ledger:
+        cur = ledger.current_state(wid)
+        if cur is None:
+            ledger.append_event(wid, "INTAKE", idempotency_key=f"{wid}:intake:draft")
+            ledger.append_event(wid, "SCOPED", idempotency_key=f"{wid}:scoped:draft")
+            ledger.append_event(wid, "RUNNING", idempotency_key=f"{wid}:running:draft")
+            cur = ledger.current_state(wid)
+        state = cur["state"] if cur else ""
+        if state == "SCOPED":
+            ledger.append_event(wid, "RUNNING", idempotency_key=f"{wid}:running:draft")
+            state = "RUNNING"
+        if state == "RUNNING":
+            ledger.append_event(
+                wid,
+                "VERIFYING",
+                idempotency_key=f"{wid}:verifying:{cur['seq']}",
+                payload={"proof_verified": bool(proof_verified)},
+            )
+            state = "VERIFYING"
+        if state == "VERIFYING" and proof_verified:
+            ledger.append_event(
+                wid,
+                "DRAFT_READY",
+                idempotency_key=f"{wid}:draft_ready",
+                payload={"source_channel": source_channel, "recipient": recipient},
+            )
+            state = "DRAFT_READY"
+
+    contract = ReplyContract(
+        work_item_id=wid,
+        source_channel=source_channel,
+        recipient=recipient,
+        thread_ref=thread_ref,
+        subject=subject,
+    )
+    result = build_verified_reply_draft(
+        contract,
+        ledger_state=state,
+        proof_verified=proof_verified,
+        body_text=body_text,
+    )
+    if result["created"]:
+        _emit_trust_receipt(
+            "work_item_draft_ready",
+            {
+                "work_item_id": wid,
+                "source_channel": source_channel,
+                "recipient": recipient,
+                "draft_type": result["draft"]["draft_type"],
+            },
+            chat_id=chat_id,
+        )
+    return result
+
+
+def record_draft_outcome(
+    *,
+    ticket_id: int | None = None,
+    chat_id: int | None = None,
+    delivered: bool,
+    draft_id: str = "",
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Transition W1 ledger DRAFT_READY -> APPROVED -> DELIVERED (or NEEDS_YOU on cancel)."""
+    wid = _work_item_id(ticket_id=ticket_id, chat_id=chat_id)
+    with _ledger(db_path) as ledger:
+        cur = ledger.current_state(wid)
+        if cur is None:
+            return {"work_item_id": wid, "state": None, "updated": False}
+        state = cur["state"]
+        try:
+            if delivered:
+                if state == "DRAFT_READY":
+                    ledger.append_event(wid, "APPROVED", idempotency_key=f"{wid}:approved:{draft_id}")
+                    state = "APPROVED"
+                if state == "APPROVED":
+                    ledger.append_event(wid, "DELIVERED", idempotency_key=f"{wid}:delivered:{draft_id}")
+                    state = "DELIVERED"
+            elif state not in {"DELIVERED", "NEEDS_YOU"}:
+                ledger.append_event(
+                    wid,
+                    "NEEDS_YOU",
+                    idempotency_key=f"{wid}:draft_cancelled:{draft_id}",
+                    payload={"reason": "draft_cancelled"},
+                )
+                state = "NEEDS_YOU"
+        except IllegalStateTransition:
+            logger.debug("Skipping ledger draft outcome transition for %s from %s", wid, state)
+    return {"work_item_id": wid, "state": state, "updated": True}
+
+
+def resume_in_flight_work_items(db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    """Return all crash-interrupted SCOPED/RUNNING/VERIFYING work items for startup resume."""
+    with _ledger(db_path) as ledger:
+        return ledger.resume_in_flight_items()
+
+
+__all__ = [
+    "EphemeralWorktree",
+    "authorize_or_propose_action",
+    "record_draft_outcome",
+    "record_execution_started",
+    "record_intake_and_lease",
+    "record_needs_you",
+    "record_verified_draft_ready",
+    "resume_in_flight_work_items",
+    "route_on_provider_error",
+    "score_coding_complexity",
+    "select_execution_tier",
+]

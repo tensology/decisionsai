@@ -271,6 +271,19 @@ def _provider_failover_request(request: TurnRequest, error=None) -> TurnRequest 
     provider = str(request.route.provider or request.route.backend_id or "")
     target = next_failover(provider, str(request.route.model or ""), tried=tried, error=error)
     log_failover("development", provider, str(request.route.model or ""), error, target)
+    billing_failover = False
+    if error is not None:
+        try:
+            from distr.core.turn_runtime.tiered_router import route_on_provider_error
+
+            billing_decision = route_on_provider_error(
+                str(error),
+                failed_provider=provider,
+                fallback_candidates=[{"provider": target.provider, "model": target.model}] if target else [],
+            )
+            billing_failover = bool(billing_decision.get("billing_wall"))
+        except Exception:
+            billing_failover = False
     if target is None:
         return None
     options = dict(request.route.adapter_options)
@@ -282,6 +295,7 @@ def _provider_failover_request(request: TurnRequest, error=None) -> TurnRequest 
         route=replace(request.route, provider=target.provider, model=target.model, adapter_options=options),
         metadata={
             **request.metadata,
+            "billing_failover": billing_failover,
             "failover_tried": [*tried, (provider, str(request.route.model or ""))],
             "auto_fallback_from": {
                 "backend": request.route.backend_id,

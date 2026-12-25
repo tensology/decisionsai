@@ -803,6 +803,19 @@ def create_draft(chat_id, response_id, source_key, *, previous='', instruction='
         db.add(SourceReplyDraft(id=draft['id'], chat_id=int(chat_id), payload=json.dumps(draft), status='draft'))
         db.commit()
     try:
+        from distr.core.work_intake.engine_v2 import record_verified_draft_ready
+
+        record_verified_draft_ready(
+            chat_id=int(chat_id),
+            source_channel=str(target.get("channel") or "telegram"),
+            recipient=str(target.get("label") or target.get("address") or source_key),
+            body_text=str(text or ""),
+            thread_ref=str(source_key or ""),
+            proof_verified=True,
+        )
+    except Exception:
+        pass
+    try:
         from distr.core.integrations.telegram.remote_chat_events import forward_topic_event
 
         forward_topic_event(
@@ -1091,6 +1104,13 @@ def _record_reply_receipt(draft, action, status, *, chat_id):
             },
             chat_id=int(chat_id),
             thread_id=int(chat_id),
+        )
+        from distr.core.work_intake.engine_v2 import record_draft_outcome
+
+        record_draft_outcome(
+            chat_id=int(chat_id),
+            delivered=bool(status == "sent"),
+            draft_id=str(draft.get("id") or ""),
         )
     except Exception:
         pass

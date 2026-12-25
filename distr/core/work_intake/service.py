@@ -264,6 +264,22 @@ def record_ticket_request(ticket, quote, turn_id) -> None:
         raise ValueError(error)
     notes = _request_notes(ticket)
     notes["source_request"] = {"source_request_quote": quote, "source_turn_id": turn_id}
+    try:
+        from distr.core.work_intake.engine_v2 import record_intake_and_lease
+
+        if getattr(ticket, "id", None) is not None:
+            intake_info = record_intake_and_lease(
+                ticket_id=int(ticket.id),
+                quote=str(quote or ""),
+            )
+            notes["engine_v2"] = {
+                "work_item_id": intake_info["work_item_id"],
+                "lease_signature": intake_info["lease"]["signature"][:16],
+                "tier": intake_info["tier_plan"]["tier"],
+                "complexity_band": intake_info["complexity"]["band"],
+            }
+    except Exception:
+        pass
     ticket.context_notes = json.dumps(notes, ensure_ascii=False)
 
 
@@ -328,6 +344,12 @@ def release_ticket_dispatch(db, ticket_id, dispatch_owner) -> None:
     if (notes.get("dispatch") or {}).get("owner") == dispatch_owner:
         notes.pop("dispatch", None)
         ticket.context_notes = json.dumps(notes, ensure_ascii=False)
+        try:
+            from distr.core.work_intake.engine_v2 import record_needs_you
+
+            record_needs_you(ticket_id=int(ticket_id), reason="dispatch_released")
+        except Exception:
+            pass
         from sqlalchemy.orm.attributes import flag_modified
         # Dispatch bookkeeping must not invalidate the approved ticket's freshness.
         flag_modified(ticket, "modified_date")
@@ -530,6 +552,17 @@ def ticket_execution_precondition_error(db, ticket_id, *, claim=False, dispatch_
         notes["dispatch"] = {"key": f"pi-write-dispatch-{ticket.id}", "owner": str(dispatch_owner or "")}
         if authorized_retry and workflow_status in {"failed", "blocked", "completed", "cancelled"}:
             ticket.workflow_status = None
+        try:
+            from distr.core.work_intake.engine_v2 import record_execution_started
+
+            record_execution_started(
+                ticket_id=int(ticket.id),
+                chat_id=int(chat_id) if chat_id is not None else None,
+                dispatch_owner=str(dispatch_owner or ""),
+                retry=bool(authorized_retry or failed_retry),
+            )
+        except Exception:
+            pass
         ticket.context_notes = json.dumps(notes, ensure_ascii=False)
         from sqlalchemy.orm.attributes import flag_modified
         flag_modified(ticket, "modified_date")
