@@ -6,27 +6,30 @@
             <button type="button" class="llm-config-tab" data-llm-subtab="workflow" role="tab" aria-selected="false">Development</button>
             <button type="button" class="llm-config-tab" data-llm-subtab="vision" role="tab" aria-selected="false">Vision</button>
             <button type="button" class="llm-config-tab" data-llm-subtab="computer_use" role="tab" aria-selected="false">Computer Use</button>
-            <button type="button" class="llm-config-tab" data-llm-subtab="image" role="tab" aria-selected="false">Image Generation</button>
-            <button type="button" class="llm-config-tab" data-llm-subtab="video" role="tab" aria-selected="false">Video Generation</button>
+            <button type="button" class="llm-config-tab" data-llm-subtab="image" role="tab" aria-selected="false">Image</button>
+            <button type="button" class="llm-config-tab" data-llm-subtab="video" role="tab" aria-selected="false">Video</button>
         </div>
 
         <!-- Speech to Text -->
         <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel is-active" data-llm-panel="speech">
-            <div class="flex items-center gap-4 llms-row llms-row--stt">
-                <label for="stt_model" class="text-sm font-medium text-[#ececf1] w-16 text-right">Model:</label>
-                <select id="stt_model" name="stt_model"
-                        class="flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm
-                                focus:outline-none focus:border-[#10a37f] transition-colors
-                                hover:border-[#7a7c8c] cursor-pointer">
-                    <option value="vosk">Vosk (Local & Offline)</option>
-                    <option value="whisper">Whisper.cpp (Local & Offline)</option>
-                    <!-- Online/local optional providers are populated only when available. -->
-                </select>
-                <label for="instant_dictation" class="llms-inline-checkbox settings-toggle">
-                    <input type="checkbox" id="instant_dictation" name="instant_dictation" class="settings-toggle__input">
-                    <span class="settings-toggle__switch" aria-hidden="true"></span>
-                    <span class="settings-toggle__label">Instant dictation</span>
-                </label>
+            <div id="speech_default_callout" class="rounded-lg border border-[#fb923c] bg-[#20264d] px-4 pb-4 pt-3">
+                <div class="mb-3 text-xs font-bold uppercase tracking-[0.12em] text-[#fb923c]">Default speech to text</div>
+                <div class="flex items-center gap-4 llms-row llms-row--stt">
+                    <label for="stt_model" class="text-sm font-medium text-[#ececf1] w-16 text-right">Model:</label>
+                    <select id="stt_model" name="stt_model"
+                            class="flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-2 text-white text-sm
+                                    focus:outline-none focus:border-[#10a37f] transition-colors
+                                    hover:border-[#7a7c8c] cursor-pointer">
+                        <option value="vosk">Vosk (Local & Offline)</option>
+                        <option value="whisper">Whisper.cpp (Local & Offline)</option>
+                        <!-- Online/local optional providers are populated only when available. -->
+                    </select>
+                    <label for="instant_dictation" class="llms-inline-checkbox settings-toggle">
+                        <input type="checkbox" id="instant_dictation" name="instant_dictation" class="settings-toggle__input">
+                        <span class="settings-toggle__switch" aria-hidden="true"></span>
+                        <span class="settings-toggle__label">Instant dictation</span>
+                    </label>
+                </div>
             </div>
         </div>
 
@@ -62,110 +65,117 @@
 
         <!-- Vision -->
         <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel" data-llm-panel="vision">
-            <div class="flex items-center gap-4 llms-row">
-                <label for="vision_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
-                <div class="flex-1">
-                    <select id="vision_provider" name="vision_provider"
-                            class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Loading…</option>
-                    </select>
-                </div>
-                <label for="vision_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
-                <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
-                    <select id="vision_model" name="vision_model"
-                            class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Select model...</option>
-                    </select>
-                    <button type="button" id="vision_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
-                        ⬇
-                    </button>
+            <div id="vision_default_callout" class="rounded-lg border border-[#fb923c] bg-[#20264d] px-4 pb-4 pt-3">
+                <div class="mb-3 text-xs font-bold uppercase tracking-[0.12em] text-[#fb923c]">Default vision LLM</div>
+                <div class="flex items-center gap-4 llms-row">
+                    <label for="vision_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
+                    <div class="flex-1">
+                        <select id="vision_provider" name="vision_provider"
+                                class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Loading…</option>
+                        </select>
+                    </div>
+                    <label for="vision_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
+                    <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
+                        <select id="vision_model" name="vision_model"
+                                class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Select model...</option>
+                        </select>
+                        <button type="button" id="vision_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
+                            ⬇
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
 
         <!-- Computer Use -->
         <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel" data-llm-panel="computer_use">
-            <!-- Computer Use -->
-            <div class="mb-4 rounded-lg border border-[#565869] bg-[#20264a] p-5" id="llms_computer_use_callout">
-                <h4 class="mb-4 text-center text-base font-semibold text-white">Computer Use</h4>
-            <div class="flex items-center gap-4 llms-row">
-                <label for="computer_use_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
-                <div class="flex-1">
-                    <select id="computer_use_provider" name="computer_use_provider"
-                            class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Disabled (accessibility tree only)</option>
-                    </select>
+            <div class="rounded-lg border border-[#fb923c] bg-[#20264d] px-4 pb-4 pt-3" id="llms_computer_use_callout">
+                <div class="mb-3 text-xs font-bold uppercase tracking-[0.12em] text-[#fb923c]">Default computer use LLM</div>
+                <div class="flex items-center gap-4 llms-row">
+                    <label for="computer_use_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
+                    <div class="flex-1">
+                        <select id="computer_use_provider" name="computer_use_provider"
+                                class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Disabled (accessibility tree only)</option>
+                        </select>
+                    </div>
+                    <label for="computer_use_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
+                    <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
+                        <select id="computer_use_model" name="computer_use_model"
+                                class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Select model...</option>
+                        </select>
+                        <button type="button" id="computer_use_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
+                            ⬇
+                        </button>
+                    </div>
                 </div>
-                <label for="computer_use_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
-                <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
-                    <select id="computer_use_model" name="computer_use_model"
-                            class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Select model...</option>
-                    </select>
-                    <button type="button" id="computer_use_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
-                        ⬇
-                    </button>
-                </div>
-            </div>
-
             </div>
         </div>
 
-        <!-- Image Generation -->
+        <!-- Image -->
         <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel" data-llm-panel="image">
-            <div class="flex items-center gap-4 llms-row">
-                <label for="image_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
-                <div class="flex-1">
-                    <select id="image_provider" name="image_provider"
-                            class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Loading…</option>
-                    </select>
-                </div>
-                <label for="image_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
-                <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
-                    <select id="image_model" name="image_model"
-                            class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Select model...</option>
-                    </select>
-                    <button type="button" id="image_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
-                        ⬇
-                    </button>
+            <div id="image_default_callout" class="rounded-lg border border-[#fb923c] bg-[#20264d] px-4 pb-4 pt-3">
+                <div class="mb-3 text-xs font-bold uppercase tracking-[0.12em] text-[#fb923c]">Default image LLM</div>
+                <div class="flex items-center gap-4 llms-row">
+                    <label for="image_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
+                    <div class="flex-1">
+                        <select id="image_provider" name="image_provider"
+                                class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Loading…</option>
+                        </select>
+                    </div>
+                    <label for="image_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
+                    <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
+                        <select id="image_model" name="image_model"
+                                class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Select model...</option>
+                        </select>
+                        <button type="button" id="image_download" class="h-8 w-8 flex-shrink-0 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded flex items-center justify-center text-lg font-bold transition-colors">
+                            ⬇
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
 
-        <!-- Video generation -->
+        <!-- Video -->
         <div class="border border-[#565869] rounded-lg p-5 bg-[#1a1f3a] llm-config-panel" data-llm-panel="video">
-            <div class="flex items-center gap-4 llms-row">
-                <label for="video_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
-                <div class="flex-1">
-                    <select id="video_provider" name="video_provider"
-                            class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Select provider...</option>
-                    </select>
-                </div>
-                <label for="video_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
-                <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
-                    <select id="video_model" name="video_model"
-                            class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
-                                    focus:outline-none focus:border-[#10a37f] transition-colors
-                                    hover:border-[#7a7c8c] cursor-pointer">
-                        <option value="">Select model...</option>
-                    </select>
+            <div id="video_default_callout" class="rounded-lg border border-[#fb923c] bg-[#20264d] px-4 pb-4 pt-3">
+                <div class="mb-3 text-xs font-bold uppercase tracking-[0.12em] text-[#fb923c]">Default video LLM</div>
+                <div class="flex items-center gap-4 llms-row">
+                    <label for="video_provider" class="text-sm font-medium text-[#ececf1] w-20 text-right">Provider:</label>
+                    <div class="flex-1">
+                        <select id="video_provider" name="video_provider"
+                                class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Select provider...</option>
+                        </select>
+                    </div>
+                    <label for="video_model" class="text-sm font-medium text-[#ececf1] w-14 text-right">Model:</label>
+                    <div class="llms-model-with-action flex min-w-0 flex-1 items-center gap-4">
+                        <select id="video_model" name="video_model"
+                                class="min-w-0 flex-1 bg-[#1a1f3a] border border-[#565869] rounded-md px-3 py-1.5 text-white text-sm
+                                        focus:outline-none focus:border-[#10a37f] transition-colors
+                                        hover:border-[#7a7c8c] cursor-pointer">
+                            <option value="">Select model...</option>
+                        </select>
+                    </div>
                 </div>
             </div>
         </div>
