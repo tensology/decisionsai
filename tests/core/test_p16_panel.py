@@ -144,7 +144,8 @@ def test_panel_assets_and_nav_wired_by_default():
     assert "fetch(" in js and "harness-error" in js and "ArrowRight" in js and "ArrowLeft" in js
     assert "dialog" in tmpl.lower() and "tablist" in tmpl and "tabpanel" in tmpl
     assert "@media" in css and "focus-visible" in css
-    assert 'href="/harness/"' in base_html
+    assert 'href="/harness/"' not in base_html
+    assert 'bolt.png' in base_html
     assert "harness_panel_router" in server_py and '"/harness/"' in server_py
     # shipped enabled by default: no env switch gating the panel
     assert "DECISIONS_PANEL" not in js and "DECISIONS_PANEL" not in tmpl
