@@ -513,12 +513,13 @@ async function selectChat(chatId) {
         // Discard if a newer selectChat/loadChat has already taken over
         if (seq !== _selectSeq || document.body.classList.contains('group-mode')) return;
         setViewedChatAppearance(data);
-        // Do not block initial message rendering on avatar skin metadata fetch.
-        void loadAssistantAvatarSkin(true);
+        const avatarReady = loadAssistantAvatarSkin(true);
         _chatHasMoreMessages = Boolean(data.has_more_messages);
         _chatTotalMessages = Number(data.total_messages || (data.messages || []).length || 0);
         _lastChatLoadedId = Number(chatId);
         _lastChatLoadedAt = Date.now();
+        await avatarReady;
+        if (seq !== _selectSeq || document.body.classList.contains('group-mode')) return;
         renderMessages(data.messages, false, true);
         if (typeof syncChatSteps === 'function') syncChatSteps(chatId, data.development_steps || data.steps || [], { focus: data.development_steps_focus || '', started_at: data.development_steps_started_at || null });
         renderLoadEarlierMessagesControl(chatId);
@@ -575,11 +576,13 @@ async function loadChat(chatId, options = {}) {
         const data = await response.json();
         if (seq !== _selectSeq) return; // superseded by another navigation
         setViewedChatAppearance(data);
-        void loadAssistantAvatarSkin(true);
+        const avatarReady = loadAssistantAvatarSkin(true);
         _chatHasMoreMessages = Boolean(data.has_more_messages);
         _chatTotalMessages = Number(data.total_messages || (data.messages || []).length || 0);
         _lastChatLoadedId = Number(chatId);
         _lastChatLoadedAt = Date.now();
+        await avatarReady;
+        if (seq !== _selectSeq) return;
         renderMessages(data.messages, false, true);
         if (typeof syncChatSteps === 'function') syncChatSteps(chatId, data.development_steps || data.steps || [], { focus: data.development_steps_focus || '', started_at: data.development_steps_started_at || null });
         renderLoadEarlierMessagesControl(chatId);
@@ -948,6 +951,7 @@ function toggleEmptyStateOllamaPullBtn() {
 }
 
 async function pullOllamaModelFromEmptyState() {
+    if (typeof openChatOllamaBrowser === 'function') { openChatOllamaBrowser(); return; }
     window.open('/settings#llms', '_blank');
 }
 

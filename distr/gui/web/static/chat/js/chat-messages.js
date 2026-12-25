@@ -466,8 +466,9 @@ function createMessageElement(message) {
     const ts = _formatTimestamp(tsRaw);
     const headerTimestamp = ts ? `<span class="message-header-timestamp">${ts}</span>` : '';
 
+    const avatarAttr = message.role === 'assistant' ? ' data-assistant-identity' : '';
     div.innerHTML = `
-        <div class="message-avatar">${avatarSvg}</div>
+        <div class="message-avatar"${avatarAttr}>${avatarSvg}</div>
         <div class="message-content">
             ${headerTimestamp}
             <div class="message-text">${formatMessage(message.content)}</div>

@@ -664,11 +664,15 @@ function setViewedChatAppearance(chat) {
 }
 
 async function loadAssistantAvatarSkin(force = false) {
-    chatMessages?.querySelectorAll('.message.assistant .message-avatar').forEach((avatar) => {
-        avatar.setAttribute('data-assistant-identity', '');
-    });
+    const targetChatId = currentChatId;
     await window.DecisionsAssistantIdentity?.load({
         force, skinName: viewedChatSkin, oracleBackground: viewedOracleBackground,
+    });
+    if (targetChatId !== currentChatId) return;
+    const html = assistantAvatarHtml();
+    chatMessages?.querySelectorAll('.message.assistant .message-avatar').forEach((avatar) => {
+        avatar.setAttribute('data-assistant-identity', '');
+        avatar.innerHTML = html;
     });
 }
 
