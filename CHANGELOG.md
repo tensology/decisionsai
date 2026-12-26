@@ -17,6 +17,22 @@ DecisionsAI is a free, open-source, local-first command center for your AI tools
 - Hold `Option + Command` on macOS to talk to DecisionsAI, or `Control + Command` to dictate into any app.
 - Link Telegram under **Settings -> Advanced**, then send `remote` to your bot for live mobile control.
 
+## [2.12.0] - 2026-12-26
+
+### New Feature
+- **Work-Item Engine v2, Frontier Verification & Production Stitch (W1-W5, F1-F5, S1-S4)**: Every client request now runs through a durable SQLite ledger, isolated git worktree sandboxes, signed capability leases, and tiered model routing with a strict Tier 1 frontier boundary guard. Added blind acceptance verification, a prompt-injection taint firewall on Gmail intake and project tools, automatic rollback + earned autonomy tracking, bite-sized micro-checkpoints, deep project dossiers, and a 4-scenario production release drill. Removed the hard 25-step native runner cutoff in favor of 3-strike identical-failure stuck-loop detection.
+- **RANGE Ecosystem Part B (Phase 5)**: Added fail-closed desktop human-takeover guards and destructive-click confirmation gating (`distr/core/range_ecosystem/human_takeover.py`), low-token accessibility-tree browser/research routing (`low_token_browser.py`), fail-closed signed optional pack installation (`pack_marketplace.py`), and a secret-redacted cross-harness shared memory bridge (`cross_harness_memory.py`).
+- **Full-Product Playwright E2E Dogfooding Suite**: Added `tests/e2e/test_full_product_dogfood.py` covering desktop + mobile shell navigation, single-click agent avatar switching, Settings LLMs + Leaderboard modal tabs, Skins previews, live Snippets CRUD, Actions, Calendar, Incoming Proposals, Development routing assessment + 4-scenario sandbox drill, PySide6 avatar decoding safety, and website Remote App mock parity.
+
+### Changed
+- **Unified Web UI Header, Settings LLMs & Remote App Polish**: Refined `base.html` and `base.css` with crisp system typography, `tabular-nums`, the exact DecisionsAI bolt + AI logo, and a cleaner top nav (removing Harness clutter). Shortened Settings LLM tabs (`Image`, `Video`), removed duplicate headings, and wrapped all 6 default LLM selection blocks in matching orange-bordered callouts. Unified ledger/sandbox/tier status directly into existing ticket and thread rows with zero duplicate UI bars.
+
+### Fixed
+- **PySide6 Avatar Chroma-Key & Mid-Decode Teardown**: Fixed PyQt6-only `ptr.setsize(...)` crash in `webm_player.py` so avatar skins (such as Hayley) decode cleanly under PySide6, and guarded background decode signal emissions against `RuntimeError: Signal source has been deleted` during rapid skin switches.
+- **LLM Leaderboard Modal Tabs & Layout**: Upgraded legacy `#llm_benchmark_modal` shells in `llm_picker.js` so `Charts`, `Leaderboard`, `Best by Use Case`, and `Compare & Pricing` tabs all work cleanly with no dead gap under the chart.
+- **Development Thread Blank Flash & Agents Double-Click Avatar**: Preserved streamed assistant responses across terminal `execution_delta` until persisted replies load, and awaited `loadAssistantAvatarSkin(true)` before rendering switched chats in `/agents/`.
+- **Cleaner Telegram Initiative Notices**: Stripped internal handoff/desktop metadata suffixes from user-facing Telegram notices and stopped Jira bulk-count review spam.
+
 ## [2.11.0] - 2026-12-25
 
 ### New Feature
