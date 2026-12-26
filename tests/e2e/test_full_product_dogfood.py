@@ -452,12 +452,19 @@ def test_e2e_09_remote_app_and_website_mock_smoke() -> None:
 
                 checks = page.evaluate("""() => {
                   const text = document.body.innerText || '';
-                  const hasRemoteDisplay = text.includes('Display') && text.includes('All');
-                  const hasSpaceKey = text.includes('Space');
-                  return {hasRemoteDisplay, hasSpaceKey};
+                  const hasSpaceAndTab = text.includes('Space') && text.includes('Tab');
+                  const hasMonitorBtns = !!document.querySelector('.crm-mon-wrap') && !!document.querySelector('.crm-all-toggle');
+                  const hasOrangeKey = (() => {
+                    const kbBtn = document.querySelector('.crm-kb-grid button');
+                    return kbBtn ? getComputedStyle(kbBtn).backgroundColor === 'rgb(249, 115, 22)' : false;
+                  })();
+                  const hasColoredVoiceBalls = !!document.querySelector('.crm-snippet-ball') && !!document.querySelector('.crm-dictate-ball');
+                  return {hasSpaceAndTab, hasMonitorBtns, hasOrangeKey, hasColoredVoiceBalls};
                 }""")
-                assert checks["hasRemoteDisplay"] is True, f"Remote App mock missing Display 1/2/All controls: {checks}"
-                assert checks["hasSpaceKey"] is True, f"Remote App mock missing Space keyboard key: {checks}"
+                assert checks["hasSpaceAndTab"] is True, f"Remote App mock missing Space/Tab keys: {checks}"
+                assert checks["hasMonitorBtns"] is True, f"Remote App mock missing monitor/all-screens buttons: {checks}"
+                assert checks["hasOrangeKey"] is True, f"Remote App mock keyboard keys are not solid #f97316 orange: {checks}"
+                assert checks["hasColoredVoiceBalls"] is True, f"Remote App mock missing blue/green voice balls: {checks}"
                 assert not page_errors, f"Website/Remote App mock page errors: {page_errors}"
                 page.close()
             finally:
