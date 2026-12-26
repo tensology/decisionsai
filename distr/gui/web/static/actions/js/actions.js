@@ -55,9 +55,9 @@
         el.innerHTML = filtered.map(function(a) {
             var label = a.is_instruction ? " <span class=\"text-xs text-gray-500\">(instruction)</span>" : "";
             var active = currentActionId === a.id ? " bg-white/10 border-[#f97316]" : " border-transparent hover:bg-white/5";
-            return "<div class=\"action-item-wrapper flex items-center gap-1 rounded border" + active + " group focus:outline-none focus:ring-2 focus:ring-[#f97316]/60\" data-id=\"" + a.id + "\" tabindex=\"0\" role=\"option\" aria-selected=\"" + (currentActionId === a.id ? "true" : "false") + "\">" +
-                "<button type=\"button\" class=\"action-item flex-1 min-w-0 text-left px-3 py-2 text-white text-sm\" data-id=\"" + a.id + "\">" + escapeAttr(a.title || "Untitled") + label + "</button>" +
-                "<button type=\"button\" class=\"action-item-delete p-1.5 rounded text-gray-400 hover:text-red-400 hover:bg-red-500/20 flex-shrink-0\" data-id=\"" + a.id + "\" aria-label=\"Delete\">" + deleteSvg + "</button>" +
+            return "<div class=\"action-item-wrapper flex items-center rounded-lg border" + active + " group focus:outline-none focus:ring-2 focus:ring-[#f97316]/60\" data-id=\"" + a.id + "\" tabindex=\"0\" role=\"option\" aria-selected=\"" + (currentActionId === a.id ? "true" : "false") + "\">" +
+                "<button type=\"button\" class=\"action-item flex-1 min-w-0 text-left text-white text-sm\" data-id=\"" + a.id + "\">" + escapeAttr(a.title || "Untitled") + label + "</button>" +
+                "<button type=\"button\" class=\"action-item-delete dai-delete-btn\" data-id=\"" + a.id + "\" title=\"Delete action\" aria-label=\"Delete\">" + deleteSvg + "</button>" +
                 "</div>";
         }).join("");
         el.querySelectorAll(".action-item").forEach(function(btn) {

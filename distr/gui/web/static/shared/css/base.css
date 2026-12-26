@@ -1,6 +1,20 @@
 /* Custom styles for settings page - website styling (#0d1642, #1a237e, orange accent) */
 
 /* Navigation */
+.app-nav {
+    background-color: #1b2140;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    position: sticky;
+    top: 0;
+    z-index: 50;
+}
+
+.app-nav-inner {
+    min-height: 3.5rem;
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+}
+
 .app-brand-bolt {
     width: 40px;
     height: 55px;
@@ -964,3 +978,153 @@ html[dir="rtl"] select {
 }
 .ollama-filter-chip:hover { background: #333a63; color: #fff; }
 .ollama-filter-chip.is-active { background: #2d5a27; border-color: #3d7a37; color: #fff; }
+
+/* ── Unified App-Wide Delete Button (matches Snippets trash button everywhere) ── */
+.dai-delete-btn,
+.snippet-delete,
+.action-item-delete {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(248, 113, 113, 0.28);
+    border-radius: 6px;
+    background: rgba(127, 29, 29, 0.18);
+    color: #fca5a5;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+.dai-delete-btn:hover,
+.snippet-delete:hover,
+.action-item-delete:hover {
+    border-color: rgba(248, 113, 113, 0.55);
+    background: rgba(127, 29, 29, 0.34);
+    color: #fecaca;
+}
+.dai-delete-btn:focus-visible,
+.snippet-delete:focus-visible,
+.action-item-delete:focus-visible {
+    outline: 2px solid #f97316;
+    outline-offset: 2px;
+}
+.dai-delete-btn svg,
+.snippet-delete svg,
+.action-item-delete svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+
+/* ── Unified App-Wide Right-Click Context Menus (Agents, Actions, Development, Boards, Planning, Cutroom) ── */
+.dai-context-menu,
+#action-context-menu,
+.chat-context-menu,
+.board-context-menu,
+.plan-context-menu,
+.shot-tl-context-menu,
+.context-menu {
+    min-width: 192px;
+    padding: 6px !important;
+    border: 0 !important;
+    border-radius: 10px !important;
+    background: rgba(27, 33, 64, 0.98) !important;
+    backdrop-filter: blur(12px);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
+    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #ececf1;
+}
+.dai-context-menu button,
+#action-context-menu button,
+.chat-context-menu .chat-context-menu-item,
+.board-context-menu button,
+.plan-context-menu button,
+.shot-tl-context-menu button,
+.context-menu .context-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 10px !important;
+    border: 0;
+    border-radius: 6px !important;
+    background: transparent;
+    color: #ececf1;
+    font-size: 13px !important;
+    font-weight: 500;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+}
+.dai-context-menu button:hover,
+.dai-context-menu button:focus-visible,
+#action-context-menu button:hover,
+#action-context-menu button:focus-visible,
+.chat-context-menu .chat-context-menu-item:hover,
+.chat-context-menu .chat-context-menu-item:focus-visible,
+.board-context-menu button:hover,
+.board-context-menu button:focus-visible,
+.plan-context-menu button:hover,
+.plan-context-menu button:focus-visible,
+.shot-tl-context-menu button:hover,
+.shot-tl-context-menu button:focus-visible,
+.context-menu .context-menu-item:hover {
+    background: rgba(255, 255, 255, 0.09) !important;
+    color: #ffffff;
+    outline: none;
+}
+.dai-context-menu button svg,
+#action-context-menu button svg,
+.chat-context-menu .chat-context-menu-item svg,
+.board-context-menu button svg,
+.plan-context-menu button svg,
+.shot-tl-context-menu button svg {
+    width: 15px !important;
+    height: 15px !important;
+    flex-shrink: 0;
+    color: #a5acc5;
+}
+.dai-context-menu .danger-menu-item,
+#action-context-menu .action-ctx-delete,
+.chat-context-menu .chat-context-menu-item-danger,
+.board-context-menu .danger-menu-item,
+.plan-context-menu .danger-menu-item,
+.shot-tl-context-menu .danger-menu-item {
+    color: #fca5a5 !important;
+}
+.dai-context-menu .danger-menu-item svg,
+#action-context-menu .action-ctx-delete svg,
+.chat-context-menu .chat-context-menu-item-danger svg,
+.board-context-menu .danger-menu-item svg {
+    color: #fca5a5 !important;
+}
+.dai-context-menu .danger-menu-item:hover,
+#action-context-menu .action-ctx-delete:hover,
+.chat-context-menu .chat-context-menu-item-danger:hover,
+.board-context-menu .danger-menu-item:hover,
+.plan-context-menu .danger-menu-item:hover,
+.shot-tl-context-menu .danger-menu-item:hover {
+    background: rgba(239, 68, 68, 0.16) !important;
+    color: #fecaca !important;
+}
+.dai-context-menu .context-menu-divider,
+.chat-context-menu .chat-context-menu-separator,
+.board-context-menu .context-menu-divider,
+.context-menu .context-menu-separator {
+    height: 1px;
+    margin: 4px 6px;
+    background: rgba(255, 255, 255, 0.09);
+}
+.board-context-menu .context-menu-heading {
+    padding: 6px 10px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #8c95b2;
+}

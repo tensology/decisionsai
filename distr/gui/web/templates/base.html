@@ -86,7 +86,7 @@
                     </div>
                 </div>
 
-                <!-- Right: Website, Docs, Discord, Settings -->
+                <!-- Right: Website, Discord, Docs, Settings -->
                 <div class="app-nav-right flex items-center gap-1.5">
                     <a href="https://decisions.tensology.com" target="_blank" rel="noopener noreferrer"
                        class="p-2 rounded-md text-[#a5acc5] hover:text-white hover:bg-white/10 transition-colors"
@@ -97,15 +97,6 @@
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>
                         </svg>
                     </a>
-                    <a href="/docs/"
-                       class="nav-tab p-2 rounded-md text-[#a5acc5] hover:bg-white/10 hover:text-white transition-colors"
-                       title="{{ t('nav.docs', 'Docs') if t is defined else 'Docs' }}"
-                       aria-label="{{ t('nav.docs', 'Docs') if t is defined else 'Docs' }}"
-                       data-i18n-title="nav.docs" data-i18n-aria-label="nav.docs">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/>
-                        </svg>
-                    </a>
                     <a href="https://discord.gg/X83gVz8G" target="_blank" rel="noopener noreferrer"
                        class="p-2 rounded-md text-[#a5acc5] hover:bg-white/10 hover:text-white transition-colors"
                        title="{{ t('nav.discord', 'Discord Community') if t is defined else 'Discord Community' }}"
@@ -113,6 +104,15 @@
                        data-i18n-title="nav.discord" data-i18n-aria-label="nav.discord">
                         <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M20.317 4.37a19.8 19.8 0 00-4.885-1.516.075.075 0 00-.079.037c-.211.375-.445.865-.608 1.25a18.27 18.27 0 00-5.487 0 12.64 12.64 0 00-.618-1.25.078.078 0 00-.079-.037A19.74 19.74 0 003.677 4.37a.07.07 0 00-.032.028C.533 9.046-.32 13.58.099 18.058a.082.082 0 00.031.056 19.9 19.9 0 005.993 3.03.078.078 0 00.084-.028c.462-.63.873-1.295 1.226-1.994a.076.076 0 00-.042-.106 13.1 13.1 0 01-1.872-.892.077.077 0 01-.008-.128c.126-.094.252-.192.372-.291a.075.075 0 01.078-.011c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 01.079.01c.12.099.246.198.373.292a.077.077 0 01-.007.128c-.596.343-1.218.645-1.873.891a.077.077 0 00-.041.107c.36.698.772 1.363 1.225 1.993a.077.077 0 00.084.029 19.84 19.84 0 006.002-3.03.077.077 0 00.031-.055c.5-5.177-.838-9.674-3.548-13.66a.062.062 0 00-.031-.029zM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.211 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.211 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419z"/>
+                        </svg>
+                    </a>
+                    <a href="/docs/"
+                       class="nav-tab p-2 rounded-md text-[#a5acc5] hover:bg-white/10 hover:text-white transition-colors"
+                       title="{{ t('nav.docs', 'Docs') if t is defined else 'Docs' }}"
+                       aria-label="{{ t('nav.docs', 'Docs') if t is defined else 'Docs' }}"
+                       data-i18n-title="nav.docs" data-i18n-aria-label="nav.docs">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/>
                         </svg>
                     </a>
                     <a href="/settings" id="nav-settings-icon"

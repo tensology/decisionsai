@@ -5,6 +5,7 @@
 (function() {
   var snippets = [];
   var currentSnippetId = null;
+  var dirtyIds = new Set();
   var apiFetch = window.DecisionsAPI.fetch;
 
   function esc(value) {
@@ -124,20 +125,27 @@
         "<div class=\"snippet-num\">#" + (index + 1) + "</div>" +
         "<input class=\"snippet-text\" type=\"text\" value=\"" + esc(getSnippetText(snippet)) + "\" placeholder=\"Snippet text...\" aria-label=\"Snippet text\">" +
         "<button type=\"button\" class=\"snippet-hotkey" + (hasHotkey ? "" : " is-empty") + "\" data-hotkey=\"" + esc(snippet.remote_hotkey || "") + "\" title=\"Click then press a hotkey\">" + formatHotkeyBadges(snippet.remote_hotkey || "") + "</button>" +
-        "<button type=\"button\" class=\"snippet-save\">Save</button>" +
-        "<button type=\"button\" class=\"snippet-delete\" title=\"Delete snippet\" aria-label=\"Delete snippet\">" + trashIcon() + "</button>" +
+        "<button type=\"button\" class=\"snippet-delete dai-delete-btn\" title=\"Delete snippet\" aria-label=\"Delete snippet\">" + trashIcon() + "</button>" +
       "</div>";
     }).join("");
     bindRows();
   }
 
+  function markDirty(row, id) {
+    dirtyIds.add(id);
+    if (row) row.classList.add("is-dirty");
+  }
+
   function bindRows() {
     document.querySelectorAll(".snippet-row").forEach(function(row) {
       var id = parseInt(row.getAttribute("data-id"), 10);
+      var textEl = row.querySelector(".snippet-text");
       var hotkeyBtn = row.querySelector(".snippet-hotkey");
-      var saveBtn = row.querySelector(".snippet-save");
       var deleteBtn = row.querySelector(".snippet-delete");
 
+      if (textEl) {
+        textEl.addEventListener("input", function() { markDirty(row, id); });
+      }
       if (hotkeyBtn) {
         hotkeyBtn.addEventListener("click", function() {
           hotkeyBtn.focus();
@@ -153,6 +161,7 @@
             hotkeyBtn.innerHTML = formatHotkeyBadges("");
             hotkeyBtn.classList.add("is-empty");
             hotkeyBtn.classList.remove("capturing");
+            markDirty(row, id);
             return;
           }
           var preview = previewHotkey(e);
@@ -163,6 +172,7 @@
           hotkeyBtn.innerHTML = formatHotkeyBadges(combo);
           hotkeyBtn.classList.remove("is-empty");
           hotkeyBtn.classList.remove("capturing");
+          markDirty(row, id);
           hotkeyBtn.blur();
         });
         hotkeyBtn.addEventListener("blur", function() {
@@ -172,7 +182,6 @@
         });
       }
       row.addEventListener("focusin", function() { currentSnippetId = id; });
-      if (saveBtn) saveBtn.addEventListener("click", function() { saveSnippet(row, id); });
       if (deleteBtn) deleteBtn.addEventListener("click", function() { deleteSnippet(id); });
     });
   }
@@ -191,23 +200,45 @@
       });
   }
 
-  function saveSnippet(row, id) {
-    var textEl = row.querySelector(".snippet-text");
-    var text = ((textEl && textEl.value) || "").trim();
-    var hotkey = row.querySelector(".snippet-hotkey").getAttribute("data-hotkey") || "";
-    apiFetch("/api/snippets/" + id, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: text,
-        description: text,
-        remote_hotkey: hotkey
-      })
-    }).then(function() {
-      showSnackbar("Snippet saved", "success");
-      loadSnippets();
+  function saveAllSnippets() {
+    var saveBtn = document.getElementById("snippet-save-all");
+    var rows = Array.from(document.querySelectorAll(".snippet-row"));
+    var targets = dirtyIds.size
+      ? rows.filter(function(r) { return dirtyIds.has(parseInt(r.getAttribute("data-id"), 10)); })
+      : rows;
+    if (!targets.length) {
+      showSnackbar("No snippets to save", "info");
+      return;
+    }
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saving...";
+    }
+    Promise.all(targets.map(function(row) {
+      var id = parseInt(row.getAttribute("data-id"), 10);
+      var textEl = row.querySelector(".snippet-text");
+      var text = ((textEl && textEl.value) || "").trim();
+      var hotkey = (row.querySelector(".snippet-hotkey") && row.querySelector(".snippet-hotkey").getAttribute("data-hotkey")) || "";
+      return apiFetch("/api/snippets/" + id, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: text,
+          description: text,
+          remote_hotkey: hotkey
+        })
+      });
+    })).then(function() {
+      dirtyIds.clear();
+      showSnackbar(targets.length === 1 ? "Snippet saved" : "Snippets saved", "success");
+      return loadSnippets();
     }).catch(function(e) {
-      showSnackbar(e.message || "Could not save snippet", "error");
+      showSnackbar(e.message || "Could not save snippets", "error");
+    }).finally(function() {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Save";
+      }
     });
   }
 
@@ -265,7 +296,15 @@
   }
 
   var addBtn = document.getElementById("snippet-add");
+  var saveAllBtn = document.getElementById("snippet-save-all");
   if (addBtn) addBtn.addEventListener("click", addSnippet);
+  if (saveAllBtn) saveAllBtn.addEventListener("click", saveAllSnippets);
+  document.addEventListener("keydown", function(e) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      saveAllSnippets();
+    }
+  });
   bindSnippetListKeyboard();
   loadSnippets();
 })();

@@ -20,14 +20,17 @@
   .snippet-row {
     min-width: 0;
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) minmax(88px, 108px) 66px 38px;
+    grid-template-columns: 28px minmax(0, 1fr) minmax(96px, 128px) 38px;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     background: rgba(15, 23, 42, 0.52);
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 8px;
     padding: 10px 12px;
     transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .snippet-row.is-dirty {
+    border-color: rgba(249, 115, 22, 0.45);
   }
   .snippet-row:focus,
   .snippet-row:focus-within {
@@ -37,7 +40,7 @@
   }
   @media (max-width: 860px) {
     .snippet-row {
-      grid-template-columns: 28px minmax(0, 1fr) minmax(84px, 104px) 66px 38px;
+      grid-template-columns: 28px minmax(0, 1fr) minmax(88px, 112px) 38px;
       gap: 8px;
       padding: 10px;
     }
@@ -225,7 +228,7 @@
       padding: 10px;
     }
     .snippet-row {
-      grid-template-columns: minmax(0, 1fr) 44px 44px;
+      grid-template-columns: minmax(0, 1fr) 44px;
       gap: 8px;
       padding: 10px;
     }
@@ -280,7 +283,10 @@
       <div>
         <h2 class="text-xl font-semibold text-white">Snippets</h2>
       </div>
-      <button type="button" id="snippet-add" class="px-4 py-2 rounded bg-[#f97316] text-white hover:bg-[#ea580c] text-sm font-medium">+ Add Snippet</button>
+      <div class="flex items-center gap-2">
+        <button type="button" id="snippet-add" class="px-4 py-2 rounded-md border border-white/20 bg-white/5 text-[#ececf1] hover:bg-white/10 hover:text-white text-sm font-medium transition-colors">+ Add Snippet</button>
+        <button type="button" id="snippet-save-all" class="px-4 py-2 rounded-md bg-[#f97316] text-white hover:bg-[#ea580c] text-sm font-semibold transition-colors disabled:opacity-50">Save</button>
+      </div>
     </div>
 
   <div id="snippets-list" class="flex-1 overflow-y-auto">
