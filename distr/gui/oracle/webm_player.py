@@ -98,8 +98,9 @@ def _apply_chroma_key_to_image(qimg: QImage, key_rgb: tuple, threshold: int = 35
     img = qimg.convertToFormat(QImage.Format.Format_ARGB32)
     w, h = img.width(), img.height()
     ptr = img.bits()
-    ptr.setsize(h * w * 4)
-    pixels = np.frombuffer(memoryview(ptr), dtype=np.uint8).reshape((h, w, 4)).copy()
+    if hasattr(ptr, "setsize"):
+        ptr.setsize(h * w * 4)
+    pixels = np.frombuffer(memoryview(ptr)[: h * w * 4], dtype=np.uint8).reshape((h, w, 4)).copy()
 
     # ARGB32 little-endian: B=0, G=1, R=2, A=3
     kr, kg, kb = key_rgb
