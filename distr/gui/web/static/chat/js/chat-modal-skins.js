@@ -9,6 +9,7 @@ function toggleModalOllamaPullBtn() {
 }
 
 async function pullOllamaModelFromModal() {
+    if (typeof openChatOllamaBrowser === 'function') { openChatOllamaBrowser(); return; }
     window.open('/settings#llms', '_blank');
 }
 

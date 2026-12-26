@@ -521,12 +521,25 @@
     <div class="fixed inset-0 flex items-center justify-center p-4 pointer-events-none">
         <div class="bg-[#1a1f3a] border border-[#565869] rounded-xl shadow-xl max-w-2xl w-full max-h-[85vh] flex flex-col pointer-events-auto">
             <div class="p-5 border-b border-[#565869] flex items-center justify-between flex-shrink-0">
-                <h2 id="ollama_browser_modal_title" class="text-lg font-semibold text-white">Download Ollama models</h2>
+                <div>
+                    <h2 id="ollama_browser_modal_title" class="text-lg font-semibold text-white">Download Ollama models</h2>
+                    <p class="text-[#9ca3af] text-xs mt-1">Browse local models by capability, pick a size, and download — no restart needed.</p>
+                </div>
                 <button type="button" id="ollama_browser_modal_close" class="p-2 rounded-md text-[#ececf1] hover:bg-[#565869] transition-colors" title="Close">&times;</button>
             </div>
-            <div class="p-5 flex-shrink-0 flex gap-2">
-                <input type="text" id="ollama_browser_search" placeholder="Search models..." class="flex-1 bg-[#40414f] border border-[#565869] rounded-md px-3 py-2 text-white text-sm focus:outline-none focus:border-[#10a37f]">
-                <button type="button" id="ollama_browser_refresh" class="px-4 py-2 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded-md text-sm font-medium transition-colors">Refresh</button>
+            <div class="p-5 flex-shrink-0 flex flex-col gap-3">
+                <div class="flex gap-2">
+                    <input type="text" id="ollama_browser_search" placeholder="Search local models (e.g. qwen, llama, gemma)..." class="flex-1 bg-[#40414f] border border-[#565869] rounded-md px-3 py-2 text-white text-sm focus:outline-none focus:border-[#10a37f]">
+                    <button type="button" id="ollama_browser_refresh" class="px-4 py-2 bg-[#2d5a27] hover:bg-[#3d7a37] text-white rounded-md text-sm font-medium transition-colors">Refresh</button>
+                </div>
+                <div id="ollama_cap_filters" class="flex flex-wrap gap-2">
+                    <button type="button" class="ollama-filter-chip is-active" data-cap="all">All</button>
+                    <button type="button" class="ollama-filter-chip" data-cap="tools">Tools</button>
+                    <button type="button" class="ollama-filter-chip" data-cap="vision">Vision</button>
+                    <button type="button" class="ollama-filter-chip" data-cap="thinking">Thinking</button>
+                    <button type="button" class="ollama-filter-chip" data-cap="code">Code</button>
+                    <button type="button" class="ollama-filter-chip" data-cap="cloud">Cloud</button>
+                </div>
             </div>
             <div class="flex-1 overflow-y-auto p-5 pt-0">
                 <div id="ollama_browser_list"><p class="text-[#9ca3af] text-sm">Loading...</p></div>
@@ -571,6 +584,7 @@
 <script src="{{ base_path }}/static/js/chat.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-realtime.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-sidebar.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}-orch1"></script>
+<script src="{{ base_path }}/static/js/chat-ollama-browser.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-messages.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-messaging.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>
 <script src="{{ base_path }}/static/js/chat-config-modal.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}"></script>

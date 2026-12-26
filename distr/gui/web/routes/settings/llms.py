@@ -1788,8 +1788,11 @@ def register_routes(router, templates):
     @route_handler("get Ollama library", fallback={"models": []})
     async def get_ollama_library():
         """Return available Ollama models from library with sizes and installed status."""
-        from distr.gui.utils.get_ollama_models import get_available_ollama_models_with_sizes
+        from distr.gui.utils.get_ollama_models import get_available_ollama_models_with_sizes, fetch_and_cache_ollama_models
         models = get_available_ollama_models_with_sizes()
+        if not models:
+            await asyncio.to_thread(fetch_and_cache_ollama_models)
+            models = get_available_ollama_models_with_sizes()
         return JSONResponse({"models": models})
 
     @router.post("/ollama/refresh-library")
