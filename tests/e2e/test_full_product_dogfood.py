@@ -450,6 +450,34 @@ def test_e2e_09_remote_app_and_website_mock_smoke() -> None:
                 }""")
                 page.wait_for_timeout(600)
 
+                # 1. Screen View: Display 1 (Wordcraft) -> Display 2 (Code/Terminal) -> All (dual-monitor)
+                d1_src = page.locator(".crm-desktop-screenshot").get_attribute("src") or ""
+                assert "remote-desktop-wordcraft.png" in d1_src, f"Expected Display 1 Wordcraft screenshot, got {d1_src}"
+                page.locator("button[aria-label='Screen 2']").click()
+                page.wait_for_timeout(200)
+                d2_src = page.locator(".crm-desktop-screenshot").get_attribute("src") or ""
+                assert "remote-desktop-display2.png" in d2_src, f"Display 2 did not change screenshot: {d2_src}"
+                page.locator("button[aria-label='All screens']").click()
+                page.wait_for_timeout(200)
+                assert page.locator(".crm-dual-screens img").count() == 2, "All screens did not render both displays"
+                page.locator("button[aria-label='Screen 1']").click()
+                page.wait_for_timeout(150)
+
+                # 2. Screen Settings modal: all 8 real controls + live Controls on right flip
+                page.locator("button[aria-label='Screen Settings']").click()
+                page.wait_for_timeout(200)
+                settings_text = page.locator(".crm-settings-modal").inner_text()
+                for expected in ("Language", "Controls on right", "Video quality", "Frame rate", "Stream mode", "Agent voice replies", "Desktop sound", "Sync clipboard"):
+                    assert expected in settings_text, f"Screen Settings modal missing {expected!r}"
+                page.locator(".crm-settings-modal .crm-toggle").first.click()
+                page.wait_for_timeout(150)
+                assert page.locator(".crm-voice-vertical.side-right").is_visible(), "Controls on right did not flip voice stack"
+                assert page.locator(".crm-zoom-rail.side-left").is_visible(), "Controls on right did not flip zoom rail"
+                page.locator(".crm-settings-modal .crm-toggle").first.click()
+                page.locator("button[aria-label='Close screen settings']").click()
+                page.wait_for_timeout(150)
+
+                # 3. Orange keyboard keys, centered Snippets popover, and voice balls
                 checks = page.evaluate("""() => {
                   const text = document.body.innerText || '';
                   const hasSpaceAndTab = text.includes('Space') && text.includes('Tab');
@@ -461,10 +489,35 @@ def test_e2e_09_remote_app_and_website_mock_smoke() -> None:
                   const hasColoredVoiceBalls = !!document.querySelector('.crm-snippet-ball') && !!document.querySelector('.crm-dictate-ball');
                   return {hasSpaceAndTab, hasMonitorBtns, hasOrangeKey, hasColoredVoiceBalls};
                 }""")
-                assert checks["hasSpaceAndTab"] is True, f"Remote App mock missing Space/Tab keys: {checks}"
-                assert checks["hasMonitorBtns"] is True, f"Remote App mock missing monitor/all-screens buttons: {checks}"
-                assert checks["hasOrangeKey"] is True, f"Remote App mock keyboard keys are not solid #f97316 orange: {checks}"
-                assert checks["hasColoredVoiceBalls"] is True, f"Remote App mock missing blue/green voice balls: {checks}"
+                assert all(checks.values()), f"Screen view visual checks failed: {checks}"
+
+                page.locator(".crm-snippet-ball").click()
+                page.wait_for_timeout(150)
+                assert page.locator(".crm-snippet-popover").is_visible(), "Centered Snippets popover did not open"
+                page.locator("button[aria-label='Close snippets']").click()
+                page.wait_for_timeout(120)
+
+                # 4. File Transfer (Upload & Download + horizontal circular voice bar)
+                page.locator("button[aria-label='File Transfer']").click()
+                page.wait_for_timeout(200)
+                assert page.locator(".crm-files-nav").is_visible(), "Files Upload/Download tabs missing"
+                assert page.locator(".crm-voice-bar-real .crm-dictate-ball").is_visible(), "Real circular voice bar missing in Files view"
+                page.locator(".crm-files-nav button", has_text="Download").click()
+                page.wait_for_timeout(150)
+                assert page.locator(".crm-transfer-list input[type='checkbox']").count() >= 3, "Download file list missing"
+
+                # 5. App View (all 7 tabs + Incoming channel subtabs + real circular voice bar)
+                page.locator("button[aria-label='App View']").click()
+                page.wait_for_timeout(200)
+                assert page.locator(".crm-incoming-subtabs").is_visible(), "Incoming channel sub-tabs missing"
+                assert page.locator(".crm-proposal-card").count() >= 1, "Proposal cards missing in Incoming"
+                page.locator(".crm-incoming-subtabs button[aria-label='WhatsApp']").click()
+                page.wait_for_timeout(150)
+                assert page.locator(".crm-channel-frame").is_visible(), "Linked conversations frame missing in WhatsApp subtab"
+                for tab_label in ("Boards", "Actions", "Snippets", "Automations", "Agents", "Reports"):
+                    page.locator(f".crm-app-tabs button[aria-label='{tab_label}']").click()
+                    page.wait_for_timeout(120)
+                assert page.locator(".crm-voice-bar-real .crm-oracle-ball").is_visible(), "Real circular voice bar missing in App View"
                 assert not page_errors, f"Website/Remote App mock page errors: {page_errors}"
                 page.close()
             finally:
