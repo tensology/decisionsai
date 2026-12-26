@@ -248,6 +248,15 @@ class _DecodeTask(QRunnable):
         first = True
         effective_key = self.key
 
+        def _safe_emit(sig, *args):
+            if self.cancelled.is_set():
+                return
+            try:
+                sig.emit(*args)
+            except RuntimeError:
+                # Signal source (QObject) was destroyed while background decode was in flight.
+                self.cancelled.set()
+
         def prepare(image):
             nonlocal first, effective_key
             if self.cancelled.is_set():
@@ -264,10 +273,12 @@ class _DecodeTask(QRunnable):
                     Qt.TransformationMode.SmoothTransformation,
                 )
             if first:
-                self.signals.first_frame.emit(self.generation, image)
+                _safe_emit(self.signals.first_frame, self.generation, image)
                 first = False
             else:
-                self.signals.next_frame.emit(self.generation, image)
+                _safe_emit(self.signals.next_frame, self.generation, image)
+            if self.cancelled.is_set():
+                raise _DecodeCancelled()
             return image
 
         try:
@@ -281,12 +292,12 @@ class _DecodeTask(QRunnable):
                 first, effective_key = True, self.key
                 images, fps = _extract_frames_cv2(self.path, prepare_frame=prepare)
             if not self.cancelled.is_set():
-                self.signals.finished.emit(self.generation, images, fps)
+                _safe_emit(self.signals.finished, self.generation, images, fps)
         except _DecodeCancelled:
             pass
         except Exception:
             if not self.cancelled.is_set():
-                self.signals.finished.emit(self.generation, [], _DEFAULT_FPS)
+                _safe_emit(self.signals.finished, self.generation, [], _DEFAULT_FPS)
 
 
 # Serial decoding bounds transient video memory. Foreground loads take priority
