@@ -285,6 +285,38 @@ def register_crud_routes(router: APIRouter) -> None:
                 from distr.core.turn_runtime.thread_steps import extract_thread_steps_state
 
                 steps_state = extract_thread_steps_state(_safe_json_obj(root_chat.params))
+                if not owned_by_development and steps_state["steps"]:
+                    has_active_step = any(
+                        str(s.get("status") or "").lower() == "in_progress"
+                        for s in steps_state["steps"]
+                    )
+                    if not has_active_step:
+                        # Hide legacy or prior-turn completed checklists on Agents chat reloads
+                        # so old steps never appear pinned beneath unrelated later messages.
+                        steps_updated_at = steps_state.get("updated_at")
+                        latest_msg_ts = messages[-1].get("timestamp") if messages else None
+                        is_stale = not steps_updated_at
+                        if steps_updated_at and latest_msg_ts:
+                            try:
+                                from datetime import datetime as _dt, timezone as _tz
+                                _s_dt = _dt.fromisoformat(str(steps_updated_at).replace("Z", "+00:00"))
+                                if _s_dt.tzinfo is None:
+                                    _s_dt = _s_dt.replace(tzinfo=_tz.utc)
+                                _m_dt = (
+                                    _dt.fromtimestamp(float(latest_msg_ts) / 1000.0, tz=_tz.utc)
+                                    if isinstance(latest_msg_ts, (int, float))
+                                    else _dt.fromisoformat(str(latest_msg_ts).replace("Z", "+00:00"))
+                                )
+                                if _m_dt.tzinfo is None:
+                                    _m_dt = _m_dt.replace(tzinfo=_tz.utc)
+                                # If the latest message happened more than 10s after steps were last updated,
+                                # the checklist belongs to an earlier turn.
+                                if (_m_dt - _s_dt).total_seconds() > 10.0:
+                                    is_stale = True
+                            except Exception:
+                                is_stale = False
+                        if is_stale:
+                            steps_state = {"steps": [], "focus": "", "started_at": None, "updated_at": None}
                 return JSONResponse(
                     {
                         "id": root_chat.id,

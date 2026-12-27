@@ -144,14 +144,17 @@ def extract_thread_steps_state(raw_params: Any) -> dict[str, Any]:
         raw_steps = ts.get("steps")
         focus = str(ts.get("focus") or "").strip()[:200]
         started_at = ts.get("started_at") or None
+        updated_at = ts.get("updated_at") or None
     else:
         raw_steps = dev.get("steps")
         focus = str(dev.get("steps_focus") or "").strip()[:200]
         started_at = dev.get("steps_started_at") or None
+        updated_at = dev.get("steps_updated_at") or None
     return {
         "steps": normalize_thread_steps(raw_steps),
         "focus": focus,
         "started_at": started_at,
+        "updated_at": updated_at,
     }
 
 
@@ -205,10 +208,12 @@ def save_thread_steps(
         else:
             started_at = None
 
+        now_iso = datetime.now(timezone.utc).isoformat()
         params["thread_steps"] = {
             "steps": cleaned,
             "focus": focus_text,
             "started_at": started_at,
+            "updated_at": now_iso if cleaned else None,
         }
         if owned_by_development:
             dev = params.get("development")
@@ -220,12 +225,39 @@ def save_thread_steps(
                 dev["steps_started_at"] = started_at
             else:
                 dev.pop("steps_started_at", None)
+            if cleaned:
+                dev["steps_updated_at"] = now_iso
+            else:
+                dev.pop("steps_updated_at", None)
             params["development"] = dev
         chat.params = json.dumps(params, ensure_ascii=False, default=str)
         db.commit()
     if broadcast:
         _broadcast_thread_steps(int(chat_id), cleaned, focus=focus_text, started_at=started_at)
     return cleaned
+
+
+def clear_stale_thread_steps(chat_id: int, *, broadcast: bool = True) -> bool:
+    """Clear persisted steps from an earlier turn when a new turn starts.
+
+    Preserves checklists that still have an ``in_progress`` step (such as a
+    running background workstream fanout) while clearing completed, failed, or
+    abandoned checklists so they never re-appear under unrelated new messages.
+    """
+    try:
+        steps = load_thread_steps(int(chat_id))
+    except Exception:
+        return False
+    if not steps:
+        return False
+    if any(step.get("status") == "in_progress" for step in steps):
+        return False
+    try:
+        save_thread_steps(int(chat_id), [], focus="", broadcast=broadcast)
+        return True
+    except Exception:
+        logger.debug("Could not clear stale thread steps for chat %s", chat_id, exc_info=True)
+        return False
 
 
 def finalize_thread_steps(chat_id: int, *, status: str) -> list[dict[str, str]]:

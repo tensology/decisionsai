@@ -744,6 +744,7 @@ function handleChatEventMessageAdded(msg) {
         return;
     }
     if (role === 'user') {
+        if (typeof clearStaleChatSteps === 'function') clearStaleChatSteps();
         // Voice/PTT messages come via WS without sendMessage() — render them.
         // Skip only if sendMessage() already rendered this exact text optimistically.
         const np = _normalizeMsgPlain(content);

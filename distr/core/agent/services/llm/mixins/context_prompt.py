@@ -258,6 +258,13 @@ class ContextPromptMixin:
         self._active_chat_stream_id = int(chat_id) if chat_id else None
         self._active_chat_stream_turn_id = current_bound_chat_turn(chat_id) if chat_id else None
         self._chat_stream_terminal_emitted = False
+        if self._active_chat_stream_id:
+            try:
+                from distr.core.turn_runtime.thread_steps import clear_stale_thread_steps
+
+                clear_stale_thread_steps(self._active_chat_stream_id, broadcast=True)
+            except Exception:
+                logger.debug("Could not clear stale chat steps for chat %s", chat_id, exc_info=True)
 
     def _emit_chat_stream_finished(self, response_text="", *, status="completed") -> bool:
         """Emit at most one terminal event for the current logical stream."""

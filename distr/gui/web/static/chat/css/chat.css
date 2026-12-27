@@ -488,6 +488,7 @@
     width: var(--chat-corner-avatar-width);
     aspect-ratio: 1;
     max-height: 100%;
+    opacity: 0.5;
     pointer-events: none;
     overflow: hidden;
 }

@@ -13,6 +13,7 @@ from distr.core.agent.loop_guard import is_harness_read
 from distr.core.turn_runtime.context import DEVELOPMENT_RESPONSE_GUIDANCE
 from distr.core.turn_runtime.project_tools import ProjectToolExecutor
 from distr.core.turn_runtime.thread_steps import (
+    clear_stale_thread_steps,
     extract_steps_from_tool_call,
     finalize_thread_steps,
     load_thread_steps,
@@ -141,6 +142,19 @@ def test_save_load_and_finalize_thread_steps_db_and_broadcast(tmp_path):
         )
         done_final = finalize_thread_steps(chat_id, status="completed")
         assert [s["status"] for s in done_final] == ["done", "done", "done"]
+
+        # Starting a new turn clears completed checklists so they never stick to later messages.
+        assert clear_stale_thread_steps(chat_id, broadcast=True) is True
+        assert load_thread_steps(chat_id) == []
+
+        # Active in_progress checklists (e.g. background workstreams) are preserved.
+        save_thread_steps(
+            chat_id,
+            [{"title": "Background workstream", "status": "in_progress"}],
+            broadcast=False,
+        )
+        assert clear_stale_thread_steps(chat_id, broadcast=False) is False
+        assert len(load_thread_steps(chat_id)) == 1
 
 
 def test_project_tool_executor_exposes_and_runs_update_steps(tmp_path: Path):

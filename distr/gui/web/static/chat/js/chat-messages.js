@@ -1032,6 +1032,16 @@ function renderChatStepsCard() {
     }
 }
 
+function clearStaleChatSteps() {
+    if (!Array.isArray(_currentChatSteps) || !_currentChatSteps.length) return;
+    const hasActive = _currentChatSteps.some((s) => String(s?.status || '').toLowerCase() === 'in_progress');
+    if (hasActive) return;
+    _currentChatSteps = [];
+    _currentChatStepsFocus = '';
+    _currentChatStepsStartedAtMs = null;
+    renderChatStepsCard();
+}
+
 function syncChatSteps(chatId, steps, meta = null) {
     if (chatId == null) return;
     if (currentChatId != null && Number(chatId) !== Number(currentChatId)) return;

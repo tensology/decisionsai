@@ -27,6 +27,7 @@ async function sendMessage() {
         return;
     }
     if (isStreaming) return;
+    if (typeof clearStaleChatSteps === 'function') clearStaleChatSteps();
     isStreaming = true;
     sendButton.disabled = true;
     if (!loadedChatId || loadedChatId !== currentChatId) {
