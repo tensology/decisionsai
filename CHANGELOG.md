@@ -30,7 +30,6 @@ DecisionsAI is a free, open-source, local-first command center for your AI tools
 - **Faster Startup & Lower Idle Resource Use**: Repeat launches now skip redundant setup checks and keep compiled code warm so the app opens much faster. Background syncing now waits for real updates instead of polling every second, background browser tabs pause their timers, idle local voice and embedding models unload automatically to free memory, long threads scroll more smoothly, old run history compacts over time so the local database stays lean, and workspace scanning runs natively for quicker project indexing.
 - **Native Branded Notifications & Dock Label**: macOS notifications now come directly from DecisionsAI with the app logo instead of Script Editor, open the matching thread when you click them, alert you when work completes as well as when input is needed, and forward to Telegram when enabled. Fixed the macOS Dock label so it reads **DecisionsAI** instead of lowercase `decisions`.
 - **More Reliable Actions**: Desktop Actions now recover more reliably when buttons or windows move.
-- **Website & Interactive Preview Parity**: Synced all 12 animated skins to decisions.tensology.com, matched avatar sizing (up to 320px) and per-skin Voice Player controls (on/off, width, and proportion lock) to the desktop app, and fixed the Grok Build icon.
 
 ### Fixed
 - **Remote App & Voice Stability**: Tightened security and reliability for the mobile Remote connection and smoothed out live voice playback and avatar switching.
