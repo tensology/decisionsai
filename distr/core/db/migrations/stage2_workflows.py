@@ -1,11 +1,9 @@
 """Stage 2 migrations: orchestrator, workflows, and project/kanban schema."""
 import logging
 import json
-import re
 from datetime import datetime
 from sqlalchemy import text, inspect
 from distr.core.db import engine, Session, Base, Settings
-from distr.core.hotkeys import DEFAULTS as HOTKEY_DEFAULTS
 from .helpers import (
     _migrate_legacy_hermes_schema_to_orchestrator,
     align_initiative_level_default,

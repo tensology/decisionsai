@@ -18,12 +18,8 @@ and dispatches accordingly.
 import json
 import hashlib
 import logging
-import dataclasses
-import threading
 import time
-import uuid
 import re
-from collections import deque
 from typing import Any, Optional
 from datetime import datetime, timezone, timedelta
 
@@ -35,11 +31,6 @@ from distr.core.initiative.proposed_action import (
     ProposedAction,
     parse_llm_response,
     serialize,
-)
-from distr.core.human_engagement import (
-    EngagementIntent,
-    HumanEngagementService,
-    human_project_label,
 )
 
 from ._runtime import svc as _svc

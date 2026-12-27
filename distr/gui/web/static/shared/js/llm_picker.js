@@ -280,6 +280,30 @@
                 closeBenchmarkModal();
                 return;
             }
+            var ddToggle = ev.target.closest('[data-bm-dd-toggle]');
+            if (ddToggle) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                var menuId = ddToggle.getAttribute('data-bm-dd-toggle');
+                var menu = menuId ? document.getElementById(menuId) : null;
+                var wasOpen = menu && !menu.classList.contains('hidden');
+                closeAllCompareMenus();
+                if (menu && !wasOpen) {
+                    menu.classList.remove('hidden');
+                    ddToggle.setAttribute('aria-expanded', 'true');
+                }
+                return;
+            }
+            var ddOpt = ev.target.closest('[data-bm-dd-option]');
+            if (ddOpt) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                handleCompareDropdownOption(ddOpt);
+                return;
+            }
+            if (!ev.target.closest('.llm-bm-compare-controls')) {
+                closeAllCompareMenus();
+            }
             var catBtn = ev.target.closest('[data-bm-category]');
             if (catBtn && modalState) {
                 var nextCat = catBtn.getAttribute('data-bm-category') || 'all';
@@ -295,6 +319,7 @@
                     tab: modalState.tab,
                     chartMode: nextChart,
                     category: nextCat,
+                    refreshInPlace: true,
                 });
                 return;
             }
@@ -320,6 +345,7 @@
                     sort: sortBtn.getAttribute('data-bm-sort'),
                     tab: modalState.tab,
                     chartMode: modalState.chartMode,
+                    refreshInPlace: true,
                 });
                 return;
             }
@@ -338,6 +364,7 @@
                     sort: modalState.sort,
                     tab: 'compare',
                     chartMode: modalState.chartMode,
+                    refreshInPlace: true,
                 });
             }
         });
@@ -703,6 +730,97 @@
         }).join('') + '</div>';
     }
 
+    function normalizeProviderKey(v) {
+        return String(v || '').trim().toLowerCase();
+    }
+
+    function compareProviderLabel(prov) {
+        var key = normalizeProviderKey(prov);
+        var map = {
+            'openai': 'OpenAI', 'anthropic': 'Anthropic', 'google': 'Google',
+            'google gemini': 'Google Gemini', 'xai': 'xAI', 'meta': 'Meta',
+            'deepseek': 'DeepSeek', 'alibaba': 'Alibaba', 'mistral': 'Mistral',
+            'amazon': 'Amazon', 'cohere': 'Cohere', 'nvidia': 'NVIDIA',
+            'openrouter': 'OpenRouter', 'ollama': 'Ollama', 'groq': 'Groq'
+        };
+        if (map[key]) return map[key];
+        return key ? key.replace(/\b\w/g, function (ch) { return ch.toUpperCase(); }) : 'Select provider';
+    }
+
+    function addCompareProvider(catalog, prov, model) {
+        var key = normalizeProviderKey(prov) || 'other';
+        if (!catalog.byProvider[key]) { catalog.byProvider[key] = []; catalog.providerOrder.push(key); catalog.providerOrder.sort(); }
+        if (model && model.id && !catalog.seen[model.id]) {
+            catalog.seen[model.id] = true;
+            catalog.byProvider[key].push({ id: model.id, label: model.label || model.id });
+            catalog.modelProvider[model.id] = key;
+        }
+    }
+
+    function buildCompareCatalog(payload, primaryProfile, compareProfile) {
+        var rows = (payload && payload.leaderboard) || [];
+        var catalog = { providerOrder: [], byProvider: {}, seen: {}, modelProvider: {} };
+        rows.forEach(function (r) {
+            if (!r || !r.id || catalog.seen[r.id]) return;
+            var prov = normalizeProviderKey(r.provider) || 'other';
+            addCompareProvider(catalog, prov, { id: r.id, label: r.label || r.id });
+        });
+        var pid = primaryProfile && (primaryProfile.id || primaryProfile.model_id);
+        if (pid && !catalog.seen[pid]) addCompareProvider(catalog, primaryProfile.provider || primaryProfile.provider_label || 'other', { id: pid, label: primaryProfile.model_label || primaryProfile.label || pid });
+        var cid = compareProfile && (compareProfile.id || compareProfile.model_id);
+        if (cid && !catalog.seen[cid]) addCompareProvider(catalog, compareProfile.provider || compareProfile.provider_label || 'other', { id: cid, label: compareProfile.model_label || compareProfile.label || cid });
+        return catalog;
+    }
+
+    function compareModelLabel(catalog, prov, modelId, profile) {
+        var list = catalog.byProvider[normalizeProviderKey(prov)] || [];
+        var found = list.find(function (m) { return m.id === modelId; });
+        if (found) return found.label;
+        return (profile && (profile.model_label || profile.label || profile.id)) || modelId || 'Select model';
+    }
+
+    function closeAllCompareMenus() {
+        document.querySelectorAll('.llm-bm-picker-menu').forEach(function (m) { m.classList.add('hidden'); });
+        document.querySelectorAll('[data-bm-dd-toggle]').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
+    }
+
+    function handleCompareDropdownOption(opt) {
+        if (!modalState) return;
+        var side = opt.getAttribute('data-side') || 'primary';
+        var field = opt.getAttribute('data-field') || 'model';
+        var val = opt.getAttribute('data-value') || '';
+        var payload = modalState.payload || {};
+        var catalog = buildCompareCatalog(payload, payload.primary_profile || payload.selected_model || {}, payload.compare_profile || payload.comparison_model || {});
+        if (field === 'provider') {
+            var models = catalog.byProvider[normalizeProviderKey(val)] || [];
+            var firstId = models.length ? models[0].id : '';
+            if (side === 'primary') {
+                modalState.provider = val;
+                modalState.model = firstId;
+            } else {
+                modalState.compareProvider = val;
+                modalState.compareModel = firstId;
+            }
+        } else if (side === 'primary') {
+            modalState.model = val;
+        } else {
+            modalState.compareModel = val;
+        }
+        closeAllCompareMenus();
+        openBenchmarkModal(modalState.type, {
+            provider: modalState.provider,
+            model: modalState.model,
+            compareProvider: modalState.compareProvider,
+            compareModel: modalState.compareModel,
+            sort: modalState.sort,
+            tab: 'compare',
+            chartMode: modalState.chartMode,
+            category: modalState.category,
+            search: modalState.search,
+            refreshInPlace: true,
+        });
+    }
+
     function renderModal(payload) {
         var modal = ensureModalDom();
         var content = document.getElementById('llm_benchmark_modal_content');
@@ -832,45 +950,52 @@
                 var compareProfile = payload.compare_profile || payload.comparison_model || {};
                 var primaryId = primaryProfile.id || primaryProfile.model_id || '';
                 var compareId = compareProfile.id || compareProfile.model_id || '';
-                var seen = {};
-                var providerOrder = [];
-                var byProvider = {};
-                var addOption = function (o) {
-                    var rid = o && o.id;
-                    if (!rid || seen[rid]) return;
-                    seen[rid] = true;
-                    var prov = (o.provider || 'Other').trim() || 'Other';
-                    if (!byProvider[prov]) { byProvider[prov] = []; providerOrder.push(prov); }
-                    byProvider[prov].push(o);
-                };
-                (rows || []).forEach(function (r) {
-                    if (!r || !r.id) return;
-                    addOption({ id: r.id, label: r.label || r.id, provider: r.provider || '' });
-                });
-                if (primaryId && !seen[primaryId]) { addOption({ id: primaryId, label: primaryProfile.label || primaryProfile.model_label || primaryId, provider: primaryProfile.provider || primaryProfile.provider_label || '' }); }
-                if (compareId && !seen[compareId]) { addOption({ id: compareId, label: compareProfile.label || compareProfile.model_label || compareId, provider: compareProfile.provider || compareProfile.provider_label || '' }); }
-                providerOrder.sort(function (a, b) { return a.localeCompare(b); });
-                var optionsHtml = function (selected) {
-                    return '<option value="">Select a model…</option>' + providerOrder.map(function (prov) {
-                        return '<optgroup label="' + esc(prov) + '">' + byProvider[prov].map(function (o) {
-                            return '<option value="' + esc(o.id) + '"' + (o.id === selected ? ' selected' : '') + '>' + esc(o.label) + '</option>';
-                        }).join('') + '</optgroup>';
-                    }).join('');
-                };
+                var catalog = buildCompareCatalog(payload, primaryProfile, compareProfile);
+                var primaryProv = normalizeProviderKey(primaryProfile.provider || primaryProfile.provider_label || '');
+                if (!primaryProv) primaryProv = catalog.modelProvider[primaryId] || '';
+                if (!catalog.byProvider[primaryProv]) addCompareProvider(catalog, primaryProv, { id: primaryId, label: primaryProfile.model_label || primaryProfile.label || primaryId });
+                var compareProv = normalizeProviderKey(compareProfile.provider || compareProfile.provider_label || '');
+                if (!compareProv) compareProv = catalog.modelProvider[compareId] || '';
+                if (!catalog.byProvider[compareProv]) addCompareProvider(catalog, compareProv, { id: compareId, label: compareProfile.model_label || compareProfile.label || compareId });
+                if (modalState) {
+                    modalState.provider = primaryProv;
+                    modalState.model = primaryId;
+                    modalState.compareProvider = compareProv;
+                    modalState.compareModel = compareId;
+                }
                 var chevron = '<svg class="llm-bm-select-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7.5 5 5 5-5"></path></svg>';
+                var pickerHtml = function (side, field, label, options, selectedValue, selectedLabel) {
+                    var btnId = 'llm_bm_compare_' + side + '_' + field + '_btn';
+                    var menuId = 'llm_bm_compare_' + side + '_' + field + '_menu';
+                    var optsHtml = options.map(function (o) {
+                        var isSel = o.value === selectedValue;
+                        return '<button type="button" class="llm-bm-picker-option' + (isSel ? ' is-selected' : '') + '" data-bm-dd-option="1" data-side="' + esc(side) + '" data-field="' + esc(field) + '" data-value="' + esc(o.value) + '" data-provider="' + esc(o.provider || '') + '" role="option" aria-selected="' + (isSel ? 'true' : 'false') + '">' + esc(o.label) + '</button>';
+                    }).join('');
+                    return '<div class="llm-bm-select-wrap">' +
+                        '<button type="button" id="' + btnId + '" class="llm-bm-picker-btn" data-bm-dd-toggle="' + menuId + '" aria-haspopup="listbox" aria-expanded="false" aria-label="' + esc(label) + '">' +
+                            '<span class="llm-bm-picker-value">' + esc(selectedLabel || 'Select…') + '</span>' + chevron +
+                        '</button>' +
+                        '<div class="llm-bm-picker-menu hidden" id="' + menuId + '" role="listbox" aria-label="' + esc(label) + '">' + optsHtml + '</div>' +
+                    '</div>';
+                };
+                var providerOptions = catalog.providerOrder.map(function (prov) {
+                    return { value: prov, label: compareProviderLabel(prov) };
+                });
+                var primaryModels = catalog.byProvider[primaryProv] || [];
+                var compareModels = catalog.byProvider[compareProv] || [];
+                var renderPrimary = pickerHtml('primary', 'provider', 'Model A provider', providerOptions, primaryProv, compareProviderLabel(primaryProv)) +
+                    pickerHtml('primary', 'model', 'Model A model', primaryModels.map(function (m) { return { value: m.id, label: m.label, provider: primaryProv }; }), primaryId, compareModelLabel(catalog, primaryProv, primaryId, primaryProfile));
+                var renderCompare = pickerHtml('compare', 'provider', 'Model B provider', providerOptions, compareProv, compareProviderLabel(compareProv)) +
+                    pickerHtml('compare', 'model', 'Model B model', compareModels.map(function (m) { return { value: m.id, label: m.label, provider: compareProv }; }), compareId, compareModelLabel(catalog, compareProv, compareId, compareProfile));
                 return '<div class="llm-bm-compare-controls">' +
-                    '<label class="llm-bm-compare-field">' +
+                    '<div class="llm-bm-compare-field">' +
                         '<span class="llm-bm-compare-label">Model A</span>' +
-                        '<span class="llm-bm-select-wrap">' +
-                            '<select id="llm_bm_compare_primary" class="llm-bm-select">' + optionsHtml(primaryId) + '</select>' + chevron +
-                        '</span>' +
-                    '</label>' +
-                    '<label class="llm-bm-compare-field">' +
+                        '<div class="llm-bm-dual-select">' + renderPrimary + '</div>' +
+                    '</div>' +
+                    '<div class="llm-bm-compare-field">' +
                         '<span class="llm-bm-compare-label">Model B</span>' +
-                        '<span class="llm-bm-select-wrap">' +
-                            '<select id="llm_bm_compare_secondary" class="llm-bm-select">' + optionsHtml(compareId) + '</select>' + chevron +
-                        '</span>' +
-                    '</label>' +
+                        '<div class="llm-bm-dual-select">' + renderCompare + '</div>' +
+                    '</div>' +
                     '</div>' +
                     '<div class="llm-bm-compare-grid">' +
                     renderCompareCard(primaryProfile, 'primary', glossary) +
@@ -884,27 +1009,6 @@
         modal.setAttribute('aria-hidden', 'false');
         document.body.style.overflow = 'hidden';
 
-        var comparePrimarySel = document.getElementById('llm_bm_compare_primary');
-        var compareSecondarySel = document.getElementById('llm_bm_compare_secondary');
-        if (comparePrimarySel && compareSecondarySel) {
-            var onCompareChange = function () {
-                if (!modalState) return;
-                var leftId = comparePrimarySel.value || '';
-                var rightId = compareSecondarySel.value || '';
-                if (!leftId && !rightId) return;
-                openBenchmarkModal(modalState.type, {
-                    provider: leftId ? '' : modalState.provider,
-                    model: leftId,
-                    compareProvider: rightId ? '' : '',
-                    compareModel: rightId,
-                    sort: modalState.sort,
-                    tab: 'compare',
-                    chartMode: modalState.chartMode
-                });
-            };
-            comparePrimarySel.addEventListener('change', onCompareChange);
-            compareSecondarySel.addEventListener('change', onCompareChange);
-        }
         var searchInput = document.getElementById('llm_bm_search_input');
         if (searchInput) {
             searchInput.addEventListener('input', function () {
@@ -966,6 +1070,7 @@
             ? type
             : (type === 'sound' ? 'music' : 'all');
         var category = opts.category || (modalState && modalState.type === type ? modalState.category : defaultCat) || 'all';
+        var refreshInPlace = !!opts.refreshInPlace && modalState && modalState.type === type && modal && !modal.classList.contains('hidden');
 
         modalState = {
             type: type || 'conversational',
@@ -977,15 +1082,17 @@
             sort: sort,
             tab: tab,
             chartMode: chartMode,
-            search: (modalState && modalState.search) || '',
-            payload: null,
+            search: opts.search != null ? opts.search : ((modalState && modalState.search) || ''),
+            payload: refreshInPlace ? (modalState && modalState.payload) || null : null,
         };
         modal.classList.remove('hidden');
         modal.setAttribute('aria-hidden', 'false');
         document.body.style.overflow = 'hidden';
-        content.innerHTML =
-            '<header class="llm-bm-header"><div class="llm-bm-header__left"><h3 class="llm-bm-title">LLM Leaderboard &amp; Model Guide</h3></div><button type="button" class="llm-bm-close" data-bm-close="1" aria-label="Close">&times;</button></header>' +
-            '<div class="llm-bm-loading"><div class="llm-bm-spinner"></div><div>Loading independent benchmarks &amp; cross-provider pricing...</div></div>';
+        if (!refreshInPlace) {
+            content.innerHTML =
+                '<header class="llm-bm-header"><div class="llm-bm-header__left"><h3 class="llm-bm-title">LLM Leaderboard &amp; Model Guide</h3></div><button type="button" class="llm-bm-close" data-bm-close="1" aria-label="Close">&times;</button></header>' +
+                '<div class="llm-bm-loading"><div class="llm-bm-spinner"></div><div>Loading independent benchmarks &amp; cross-provider pricing...</div></div>';
+        }
 
         try {
             var res = await fetch(
@@ -994,13 +1101,14 @@
                 '&provider=' + encodeURIComponent(provider || '') +
                 '&model=' + encodeURIComponent(model || '') +
                 '&compare_model=' + encodeURIComponent(compareModel || '') +
+                '&compare_provider=' + encodeURIComponent(compareProvider || '') +
                 '&sort=' + encodeURIComponent(sort) +
                 '&limit=160'
             );
             if (!res.ok) throw new Error('HTTP ' + res.status);
             var payload = await res.json();
-            modalState.payload = payload;
-            renderModal(payload);
+            if (modalState) modalState.payload = payload;
+            if (modal && !modal.classList.contains('hidden')) renderModal(payload);
         } catch (err) {
             console.error('Error loading benchmark modal:', err);
             content.innerHTML =

@@ -1,62 +1,21 @@
 """Development harness module: git_changes."""
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
-from datetime import datetime, timedelta
 import hashlib
 import json
 import logging
-import mimetypes
-import os
 from pathlib import Path
 import re
 import subprocess
-import threading
-import time
-from types import SimpleNamespace
 from typing import Any
-import uuid
 
-from distr.core.chat import ChatService, _append_user_turn, _chat_params, record_chat_audit_event
-from distr.core.db import Chat, get_session
-from distr.core.db.projects import Project
 from distr.core.db.time import utc_now_naive
-from distr.core.workflow.development_threads import (
-    development_board,
-    development_scope_identity,
-    development_thread_metadata,
-)
 
 from ._runtime import dh as _dh
 
 logger = logging.getLogger("distr.core.workflow.development_harness")
 
-from .local_workers import (
-    ACTIVE_EXECUTION_STATUSES,
-    CLI_BACKENDS,
-    LEGACY_LOCAL_WORKER_ALIASES,
-    LOCAL_HARNESS_PRESETS,
-    LOCAL_OLLAMA_LABEL_HINTS,
-    LOCAL_OLLAMA_WORKER_PREFIX,
-    _FOLLOWUP_STARTUP_PROCESS,
-    _LOCAL_MODEL_PROVIDERS,
-    _NATIVE_STALE_GRACE_SECONDS,
-    _NATIVE_STALE_SEEN,
-    _PROCESS_STARTED_AT,
-    _is_excluded_local_worker_model,
-    _ollama_reachable_installed_ids,
-    _unload_ollama_model,
-    available_local_harness_presets,
-    available_local_harness_workers,
-    hosted_cli_model_or_auto,
-    local_harness_model_is_available,
-    local_harness_preset_is_available,
-    local_ollama_worker_id,
-    local_ollama_worker_label,
-    parse_local_ollama_worker,
-    resolve_local_harness_selection,
-)
 
 _MAX_FINGERPRINT_BYTES = 10 * 1024 * 1024
 _MAX_FINGERPRINT_FILES = 500

@@ -1359,12 +1359,22 @@ def register_whatsapp_routes(router, relay_auth_headers, load_or_create_device_i
                         "media_type": data.get("media", {}).get("type") if isinstance(data.get("media"), dict) else None,
                     }
                 )
+                def _enqueue_drop_oldest(queue_obj: asyncio.Queue, payload: str) -> None:
+                    try:
+                        queue_obj.put_nowait(payload)
+                    except asyncio.QueueFull:
+                        try:
+                            queue_obj.get_nowait()
+                            queue_obj.put_nowait(payload)
+                        except Exception:
+                            pass
+
                 for q in list(_wa_sse_queues):
                     try:
                         if _wa_sse_loop and not _wa_sse_loop.is_closed():
-                            _wa_sse_loop.call_soon_threadsafe(q.put_nowait, event_data)
+                            _wa_sse_loop.call_soon_threadsafe(_enqueue_drop_oldest, q, event_data)
                         else:
-                            q.put_nowait(event_data)
+                            _enqueue_drop_oldest(q, event_data)
                     except Exception:
                         if q in _wa_sse_queues:
                             _wa_sse_queues.remove(q)
@@ -1383,7 +1393,7 @@ def register_whatsapp_routes(router, relay_auth_headers, load_or_create_device_i
         _hook_whatsapp_signal()
 
         async def event_generator():
-            q = asyncio.Queue()
+            q: asyncio.Queue = asyncio.Queue(maxsize=256)
             _wa_sse_queues.append(q)
             try:
                 yield ": keepalive\n\n"

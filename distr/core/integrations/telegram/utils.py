@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import os
 from datetime import datetime, timezone
-from pathlib import Path
 
 
 def env_file_value(name: str) -> str:

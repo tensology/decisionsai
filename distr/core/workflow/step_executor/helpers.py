@@ -1,7 +1,6 @@
 """Top-level helper functions for StepExecutorMixin."""
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -9,18 +8,15 @@ import platform
 import re
 import subprocess
 import sys
-import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from distr.core.db import get_session
 from distr.core.db.workflow import (
     AutoWorkflow,
     AutoWorkflowRun,
     AutoWorkflowStep,
     AutoWorkflowStepResult,
 )
-from distr.core.kanban.result_packet import summarize_packet_for_step_context
 from distr.core.paths import CORE_DIR
 
 from ._runtime import se as _se

@@ -1391,6 +1391,7 @@ def build_llm_benchmark_payload(
     provider: str,
     model: str,
     compare_model: str = "",
+    compare_provider: str = "",
     sort: str = "performance",
     limit: int = 60,
     category: str = "",
@@ -1456,8 +1457,8 @@ def build_llm_benchmark_payload(
     rows = data.get("leaderboard") or []
     selected_row = find_benchmark_row(model, provider, allow_sync_fill=False) if model else None
     selected = _profile_from_row(selected_row, llm_type=llm_type, requested_provider=provider) if selected_row else _fallback_profile(model, provider, llm_type)
-    comparison_row = find_benchmark_row(compare_model, "", allow_sync_fill=False) if compare_model else (rows[1] if len(rows) > 1 else None)
-    comparison = _profile_from_row(comparison_row, llm_type=llm_type) if comparison_row else _fallback_profile(compare_model or "Comparison model", "", llm_type)
+    comparison_row = find_benchmark_row(compare_model, compare_provider, allow_sync_fill=False) if compare_model else (rows[1] if len(rows) > 1 else None)
+    comparison = _profile_from_row(comparison_row, llm_type=llm_type, requested_provider=compare_provider) if comparison_row else _fallback_profile(compare_model or "Comparison model", compare_provider, llm_type)
 
     sort_norm = str(sort or "performance").strip().lower()
     valid_sorts = {"performance", "value", "price", "speed", "latency", "completion", "swe_bench", "arena", "gpqa", "context"}

@@ -9,7 +9,6 @@ mutates the repo's skills/registry (factory runs as a dry-run census), and is sa
 from __future__ import annotations
 
 import json
-import sys
 from datetime import date
 from pathlib import Path
 from typing import Any

@@ -4,7 +4,6 @@ Projects routes — /projects/*, /browse-folder
 from fastapi import HTTPException, File, UploadFile, Form, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from starlette.requests import ClientDisconnect
 from typing import Optional, Any
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -17,8 +16,6 @@ import subprocess
 import sys
 import re
 import time
-import urllib.error
-import urllib.request
 
 from distr.core.terminals.service import _attach_process_usage, _backend_id_for_project, _coerce_optional_int, _discover_project_server_processes, _managed_process_tree_pids, _path_is_within, _process_memory_bytes, _resolve_terminal_overview_llm, _stop_discovered_project_process
 

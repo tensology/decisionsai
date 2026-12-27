@@ -9,7 +9,6 @@ This is **not** Nous Hermes Agent (``~/.hermes``, ``hermes`` CLI). See
 
 from __future__ import annotations
 
-from datetime import datetime
 import hashlib
 import json
 import os

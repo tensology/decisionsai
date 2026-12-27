@@ -1,22 +1,13 @@
 """Development harness module: state."""
 from __future__ import annotations
 
-import asyncio
-from dataclasses import replace
 from datetime import datetime, timedelta
-import hashlib
 import json
 import logging
-import mimetypes
-import os
 from pathlib import Path
 import re
-import subprocess
-import threading
 import time
-from types import SimpleNamespace
 from typing import Any
-import uuid
 
 from distr.core.chat import ChatService, _append_user_turn, _chat_params, record_chat_audit_event
 from distr.core.db import Chat, get_session
@@ -56,24 +47,6 @@ from .local_workers import (
     local_ollama_worker_label,
     parse_local_ollama_worker,
     resolve_local_harness_selection,
-)
-from .git_changes import (
-    _DIFF_HUNK_RE,
-    _RUN_CONTINUITY_PARAGRAPH,
-    _audit_only_request,
-    _file_fingerprint,
-    _git_dirty_fingerprints,
-    _git_head,
-    _git_project_root,
-    _git_status_snapshot,
-    _git_untracked_fingerprints,
-    _output_justifies_noop,
-    _prompt_expects_project_change,
-    _structured_diff_files,
-    _turn_change_manifest,
-    _turn_outcome,
-    development_change_review,
-    undo_development_changes,
 )
 
 def _json(value: str | None) -> dict[str, Any]:

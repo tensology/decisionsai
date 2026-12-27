@@ -7,7 +7,6 @@ import logging
 import re
 import threading
 import time
-from contextlib import nullcontext
 from datetime import datetime, timezone
 from email.utils import parseaddr
 from typing import Any

@@ -16,11 +16,8 @@ Domain-specific behaviour is composed from separate mixins:
 - TelegramMixin        (telegram_mixin.py) — telegram flag propagation, response emission
 """
 
-import asyncio
 import json
 import logging
-import os
-import platform
 import re
 import time
 from typing import Optional

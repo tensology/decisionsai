@@ -13,9 +13,64 @@
                     </div>
                     <div class="scheduled-layout" id="scheduled-layout">
                         <div class="scheduled-main">
+                            <div id="starter-routines-shelf" class="mb-3 rounded-lg border border-white/10 bg-[#1b2140] p-3" aria-label="Starter routines">
+                                <div class="flex items-center justify-between gap-2 mb-2">
+                                    <span class="text-xs font-semibold uppercase tracking-wider text-[#a5acc5]">Starter Routines</span>
+                                    <button type="button" id="starter-routines-collapse" class="text-xs text-[#a5acc5] hover:text-white">Hide</button>
+                                </div>
+                                <div id="starter-routines-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2"></div>
+                            </div>
                             <div class="scheduled-list" id="scheduled-list" aria-live="polite"></div>
                             <div class="scheduled-automation-editor hidden" id="scheduled-automation-editor" hidden></div>
                         </div>
+                        <script>
+                        (function () {
+                            const grid = document.getElementById('starter-routines-grid');
+                            const toggleBtn = document.getElementById('starter-routines-collapse');
+                            if (!grid) return;
+                            if (toggleBtn) {
+                                toggleBtn.addEventListener('click', function () {
+                                    const hidden = grid.classList.toggle('hidden');
+                                    toggleBtn.textContent = hidden ? 'Show' : 'Hide';
+                                });
+                            }
+                            async function loadRoutines() {
+                                try {
+                                    const res = await fetch('/api/automations/presets');
+                                    if (!res.ok) return;
+                                    const data = await res.json();
+                                    const presets = (data.presets || []).slice(0, 6);
+                                    grid.innerHTML = presets.map(function (p) {
+                                        const active = !!p.enabled;
+                                        const btnCls = active
+                                            ? 'bg-[#22c55e]/20 text-[#4ade80] border-[#22c55e]/40'
+                                            : 'bg-[#202852] text-[#ececf1] border-white/15 hover:border-[#f97316]';
+                                        return '<div class="flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#10162f] px-3 py-2">'
+                                            + '<div class="min-w-0">'
+                                            + '<div class="text-xs font-semibold text-[#ececf1] truncate">' + String(p.name || p.preset_id) + '</div>'
+                                            + '<div class="text-[11px] text-[#a5acc5] truncate">' + String(p.description || '') + '</div>'
+                                            + '</div>'
+                                            + '<button type="button" data-starter-preset="' + String(p.preset_id) + '" class="shrink-0 rounded border px-2.5 py-1 text-xs font-semibold transition-colors ' + btnCls + '">'
+                                            + (active ? 'Active' : 'Enable')
+                                            + '</button></div>';
+                                    }).join('');
+                                } catch (_err) {}
+                            }
+                            grid.addEventListener('click', async function (ev) {
+                                const btn = ev.target && ev.target.closest('[data-starter-preset]');
+                                if (!btn) return;
+                                const pid = btn.getAttribute('data-starter-preset');
+                                btn.disabled = true;
+                                try {
+                                    await fetch('/api/automations/presets/' + encodeURIComponent(pid) + '/toggle', { method: 'POST' });
+                                    await loadRoutines();
+                                } catch (_err) {} finally {
+                                    btn.disabled = false;
+                                }
+                            });
+                            loadRoutines();
+                        })();
+                        </script>
                         <aside class="scheduled-detail hidden" id="scheduled-detail" aria-label="Scheduled task details"></aside>
                     </div>
                 </div>

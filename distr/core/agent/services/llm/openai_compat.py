@@ -1039,12 +1039,39 @@ class OpenAICompatibleLLMService(BaseLLMService):
         return None
 
     async def _refresh_system_prompt_for_generation(self):
-        """Rebuild the first system message with latest dropped-files context."""
+        """Rebuild the first system message with latest dropped-files context.
+
+        Caches the built system message per chat_id for a short TTL and
+        invalidates immediately when voice/prompt hot-reload bumps generation.
+        """
+        from distr.core.agent.services.llm.voice_turn_policy import (
+            get_voice_policy_generation,
+            system_prompt_cache_ttl_sec,
+        )
+
         current_chat_id = self.chat_manager.get_current_chat() if self.chat_manager else None
+        ttl = system_prompt_cache_ttl_sec()
+        policy_gen = get_voice_policy_generation()
+        cached = getattr(self, "_system_prompt_cache", None)
+        if (
+            ttl > 0
+            and cached is not None
+            and len(cached) == 4
+            and cached[0] == current_chat_id
+            and cached[3] == policy_gen
+            and (time.monotonic() - cached[2]) < ttl
+        ):
+            system_msg = cached[1]
+            if self._messages and self._messages[0].get('role') == 'system':
+                self._messages[0] = system_msg
+            else:
+                self._messages.insert(0, system_msg)
+            return
         try:
             system_msg = await asyncio.to_thread(
                 self._build_system_message, chat_id=current_chat_id, include_tools_description=False,
             )
+            self._system_prompt_cache = (current_chat_id, system_msg, time.monotonic(), policy_gen)
             if self._messages and self._messages[0].get('role') == 'system':
                 self._messages[0] = system_msg
             else:
@@ -1059,19 +1086,48 @@ class OpenAICompatibleLLMService(BaseLLMService):
             compile_openai_messages_for_kv_cache,
             is_kv_static_system_enabled,
         )
+        from distr.core.agent.services.llm.voice_turn_policy import (
+            voice_max_context_tokens,
+            voice_prosody_instruction,
+            window_messages_for_voice_turn,
+        )
         from distr.core.services.context_window import context_window_for_model
 
         messages = list(self._messages)
+
+        # Fast sliding window for live voice / Push-to-Talk turns.
+        is_voice_turn = bool(getattr(self, "_speaker_enabled", False)) and not bool(
+            getattr(self, "_is_telegram_request", False)
+        )
+        if is_voice_turn:
+            messages = window_messages_for_voice_turn(messages)
+
         brevity_instruction = ""
         if is_kv_static_system_enabled():
             brevity_instruction = self._extract_brevity_instruction()
         else:
             messages = self._apply_response_style_overrides(messages)
+
+        if is_voice_turn:
+            prosody_hint = voice_prosody_instruction()
+            if is_kv_static_system_enabled():
+                brevity_instruction = (
+                    f"{brevity_instruction}\n{prosody_hint}".strip()
+                    if brevity_instruction
+                    else prosody_hint
+                )
+            elif messages and messages[0].get("role") == "system":
+                current = str(messages[0].get("content", "") or "")
+                if "Voice delivery:" not in current:
+                    messages[0] = {**messages[0], "content": f"{current}\n\n{prosody_hint}"}
+
         context_window = context_window_for_model(self._get_provider_name(), self._model_name)
+        if is_voice_turn:
+            context_window = min(context_window, voice_max_context_tokens())
         selected = select_messages_for_context(
             messages,
             max_tokens=context_window,
-            reserve_tokens=max(4096, min(16384, context_window // 8)),
+            reserve_tokens=max(2048, min(16384, context_window // 8)),
         )
         if len(selected) < len(messages):
             logger.info(
@@ -1394,7 +1450,11 @@ class OpenAICompatibleLLMService(BaseLLMService):
                     display_chunk = delta.content
                     if not tool_call_detected:
                         from distr.core.agent.services.llm.text_utils import clean_model_text_for_chat
+                        from distr.core.agent.services.tts.prosody import strip_prosody_tags
+
                         display_chunk = clean_model_text_for_chat(delta.content, strip_whitespace=False)
+                        if "<" in display_chunk:
+                            display_chunk = strip_prosody_tags(display_chunk)
 
                     if self._speaker_enabled and not tool_call_detected and not getattr(self, '_is_telegram_request', False):
                         if _tts_clause_chunker is not None:
@@ -1404,7 +1464,11 @@ class OpenAICompatibleLLMService(BaseLLMService):
                             from distr.core.agent.services.llm.text_utils import clean_text_for_tts
                             # Keep boundary whitespace in streamed deltas; stripping each chunk
                             # can merge words across chunks (e.g. "step " + "one" -> "stepone").
-                            tts_chunk = clean_text_for_tts(delta.content, strip_whitespace=False)
+                            tts_chunk = clean_text_for_tts(
+                                delta.content,
+                                strip_whitespace=False,
+                                preserve_prosody_tags=True,
+                            )
                             if tts_chunk:
                                 await self._push_pipeline_frame(TextFrame(text=tts_chunk))
                     if self.event_queue and not tool_call_detected and display_chunk:

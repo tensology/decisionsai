@@ -1,9 +1,7 @@
 """Remote control mouse, keyboard, and screenshot upload mixin."""
-import difflib
 import logging
 import os
 import platform
-import re
 import subprocess
 import threading
 import time
@@ -34,7 +32,6 @@ except ImportError:
     requests = None
 
 from distr.core.integrations.telegram.utils import hash_channel_id, relay_internal_token
-from distr.core.integrations.whatsapp import RELAY_MEDIA_CHUNK_BYTES
 
 logger = logging.getLogger(__name__)
 

@@ -7,11 +7,18 @@ import logging
 import time
 from typing import Any
 
+import numpy as np
+
 from distr.core.agent.libs import (
     AudioRawFrame,
     OutputAudioRawFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
+)
+from distr.core.agent.services.tts.sentence_split import (
+    extract_complete_sentences,
+    extract_first_clause,
+    is_redundant_sentence,
 )
 
 logger = logging.getLogger(__name__)
@@ -50,6 +57,23 @@ async def _iterate_frames(frames: list):
         yield frame
 
 
+def apply_fade_out_pcm(
+    pcm_bytes: bytes,
+    *,
+    sample_rate: int = 24000,
+    fade_ms: int = 25,
+) -> bytes:
+    """Apply a smooth linear fade-out to the tail of 16-bit mono PCM audio."""
+    if not pcm_bytes or len(pcm_bytes) < 4 or sample_rate <= 0 or fade_ms <= 0:
+        return pcm_bytes
+    aligned_len = len(pcm_bytes) - (len(pcm_bytes) % 2)
+    samples = np.frombuffer(pcm_bytes[:aligned_len], dtype="<i2").astype(np.float32)
+    fade_samples = min(len(samples), max(1, int(sample_rate * fade_ms / 1000.0)))
+    ramp = np.linspace(1.0, 0.0, fade_samples, dtype=np.float32)
+    samples[-fade_samples:] *= ramp
+    return np.clip(samples, -32768.0, 32767.0).astype("<i2").tobytes()
+
+
 class TTSPipelineMixin:
     """Non-blocking sentence queue + stale interrupt/cancel recovery."""
 
@@ -75,6 +99,115 @@ class TTSPipelineMixin:
         self._speak_worker_task = None
         self._speak_busy = False
         self._bargein_at = 0.0
+        self._first_chunk_flushed = False
+        self._spoken_chunks_delivered: list[str] = []
+
+    def record_spoken_chunk(self, text: str) -> None:
+        """Record a chunk delivered to audio playback for barge-in cutoff context."""
+        clean = (text or "").strip()
+        if not clean:
+            return
+        chunks = getattr(self, "_spoken_chunks_delivered", None)
+        if chunks is None:
+            chunks = []
+            self._spoken_chunks_delivered = chunks
+        chunks.append(clean)
+        if len(chunks) > 64:
+            del chunks[:-32]
+
+    def set_playback_speed(self, speed: float) -> None:
+        """Update playback speed in real time."""
+        self.playback_speed = speed
+        logger.debug("%s playback speed updated to %.2fx", type(self).__name__, float(speed))
+
+    def set_speech_volume(self, volume: int) -> None:
+        """Update speech volume in real time (0-100)."""
+        self._speech_volume = max(0.0, min(1.0, volume / 100.0))
+        logger.debug("%s speech volume updated to %s%% (multiplier: %.2f)", type(self).__name__, volume, self._speech_volume)
+
+    def set_hands_free(self, enabled: bool) -> None:
+        """Set hands-free mode state (affects CancelFrame/InterruptionFrame handling)."""
+        self._is_hands_free = bool(enabled)
+        logger.debug("%s hands-free mode: %s", type(self).__name__, self._is_hands_free)
+
+    def set_ptt_active(self, active: bool) -> None:
+        """Set push-to-talk active state."""
+        self._ptt_active = bool(active)
+        logger.debug("%s: set_ptt_active(active=%s)", type(self).__name__, self._ptt_active)
+
+    def _extract_complete_sentences(self, text: str):
+        """Extract complete sentences from the streaming text buffer."""
+        return extract_complete_sentences(text)
+
+    def _is_duplicate_sentence(self, sentence: str) -> bool:
+        """Return True when ``sentence`` is an exact or subset duplicate of an already-queued line."""
+        normalized = (sentence or "").strip().lower()
+        if not normalized:
+            return True
+        return is_redundant_sentence(normalized, self._processed_sentences)
+
+    def _mark_sentence_processed(self, sentence: str) -> None:
+        """Record ``sentence`` as processed while bounding set memory."""
+        normalized = (sentence or "").strip().lower()
+        if not normalized:
+            return
+        self._processed_sentences.add(normalized)
+        if len(self._processed_sentences) > 100:
+            self._processed_sentences = set(list(self._processed_sentences)[-50:])
+
+    def _emit_tts_started_event(self, *, source: str = "direct_desktop") -> None:
+        """Notify the desktop player once per active TTS session."""
+        if not getattr(self, "_tts_session_active", False) or getattr(self, "_tts_started_emitted", False):
+            return
+        self._tts_started_emitted = True
+        eq = getattr(self, "event_queue", None)
+        if eq is not None:
+            try:
+                eq.put(("tts_started", {"source": source}), block=False)
+            except Exception:
+                pass
+
+    def _build_pcm_audio_frame(
+        self,
+        pcm_bytes: bytes,
+        sample_rate: int,
+        *,
+        apply_volume: bool = False,
+    ):
+        """Construct a Pipecat mono 16-bit PCM audio frame with monotonic ID."""
+        audio = pcm_bytes
+        if apply_volume and getattr(self, "_speech_volume", 1.0) != 1.0:
+            samples = np.frombuffer(audio, dtype="<i2").astype(np.float32)
+            samples = np.clip(samples * self._speech_volume, -32768, 32767)
+            audio = samples.astype("<i2").tobytes()
+        FrameClass = OutputAudioRawFrame if OutputAudioRawFrame else AudioRawFrame
+        frame = FrameClass(audio=audio, sample_rate=sample_rate, num_channels=1)
+        if not hasattr(frame, "id") or frame.id is None:
+            frame.id = getattr(self, "_frame_id_counter", 10000)
+            self._frame_id_counter = frame.id + 1
+        if not hasattr(frame, "transport_destination"):
+            frame.transport_destination = None
+        if not hasattr(frame, "pts"):
+            frame.pts = None
+        return frame
+
+    def last_spoken_cutoff(self) -> str:
+        """Return the spoken text delivered so far in the current turn."""
+        chunks = getattr(self, "_spoken_chunks_delivered", None) or []
+        return " ".join(chunks).strip()
+
+    def extract_streaming_chunks(self, text_buffer: str) -> tuple[list[str], str]:
+        """Extract complete sentences, or flush the opening clause early for low TTFA."""
+        sentences, remaining = self._extract_complete_sentences(text_buffer)
+        if sentences:
+            self._first_chunk_flushed = True
+            return sentences, remaining
+        if not getattr(self, "_first_chunk_flushed", False) and not getattr(self, "_read_all_sentences", False):
+            clause, tail = extract_first_clause(text_buffer)
+            if clause:
+                self._first_chunk_flushed = True
+                return [clause], tail
+        return [], remaining
 
     def mark_bargein(self) -> None:
         """Record a confirmed user barge-in.
@@ -159,6 +292,8 @@ class TTSPipelineMixin:
         self._cancelled = False
         self._cancelled_since = 0.0
         self._turn_timing_logged = False
+        self._first_chunk_flushed = False
+        self._spoken_chunks_delivered = []
         if hasattr(self, "_processed_sentences"):
             self._processed_sentences.clear()
 

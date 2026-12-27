@@ -211,34 +211,11 @@ class WhisperSTTService(BaseSTTService):
             logger.warning("STT: _process_ptt_buffer_immediate() called but buffer is empty")
             return
 
-        # Pre-warm TTS streaming socket immediately on PTT release (overlaps TLS handshake with Whisper + LLM)
-        prepare_reply = getattr(getattr(self, "_tts_service", None), "prepare_reply_connection", None)
-        if not self._is_dictating and callable(prepare_reply):
-            try:
-                prepare_reply()
-            except Exception as exc:
-                logger.debug("STT: PTT TTS pre-warm skipped: %s", exc)
+        self._prewarm_tts_on_ptt_release()
+        audio_bytes, duration_ms = self._collect_and_pad_ptt_audio(min_duration_ms=1000)
 
-        # Extract ALL accumulated audio chunks
-        audio_bytes = b"".join(self._ptt_buffer_accumulator)
-        chunk_count = len(self._ptt_buffer_accumulator)
-        self._ptt_buffer_accumulator = []  # Clear buffer immediately
-        logger.debug(f"STT: Extracted {len(audio_bytes)} bytes from {chunk_count} chunks")
-        
         if len(audio_bytes) > 0:
-            # Calculate duration and pad if too short (Whisper requires at least 1000ms)
-            sample_rate = 16000
-            bytes_per_second = sample_rate * 2
-            duration_ms = (len(audio_bytes) / bytes_per_second) * 1000
             logger.debug(f"STT: Processing FULL PTT buffer: {duration_ms:.0f}ms ({len(audio_bytes)} bytes)")
-            
-            if duration_ms < 1000:
-                # Pad with silence to reach 1000ms minimum
-                silence_needed_ms = 1000 - duration_ms
-                silence_bytes = int((silence_needed_ms / 1000) * bytes_per_second)
-                silence = b'\x00' * silence_bytes
-                audio_bytes = audio_bytes + silence
-                logger.debug(f"STT: Padded PTT audio from {duration_ms:.0f}ms to 1000ms")
             
             # Send UserStoppedSpeakingFrame to reset TTS cancelled state
             try:

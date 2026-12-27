@@ -8,6 +8,7 @@ Supports both hands-free and push-to-talk modes.
 
 import asyncio
 import logging
+import os
 import time
 import io
 import string
@@ -75,8 +76,14 @@ class AssemblyAISTTService(BaseSTTService):
         self._streaming_connected = False
         self._pending_transcripts: asyncio.Queue = None
 
-        # AssemblyAI uses a shorter minimum than the base default (1000ms)
-        self._min_audio_duration_ms = 500
+        # AssemblyAI uses a shorter minimum than the base default (1000ms) so short
+        # conversational turns ("yes", "stop", "go ahead") trigger faster.
+        try:
+            self._min_audio_duration_ms = max(
+                150, int(os.environ.get("DECISIONSAI_ASSEMBLYAI_MIN_AUDIO_MS", "350"))
+            )
+        except (TypeError, ValueError):
+            self._min_audio_duration_ms = 350
 
         if ASSEMBLYAI_V3_AVAILABLE:
             logger.info(f"AssemblyAISTTService initialized with v3 API, is_hands_free={is_hands_free}")
@@ -431,9 +438,9 @@ class AssemblyAISTTService(BaseSTTService):
             except RuntimeError:
                 self._event_loop = None
         
-        # Initialize pending transcripts queue
+        # Initialize pending transcripts queue (bounded to avoid unbounded RAM on stalls)
         if self._pending_transcripts is None:
-            self._pending_transcripts = asyncio.Queue()
+            self._pending_transcripts = asyncio.Queue(maxsize=128)
         
         # Handle InterruptionFrame
         if isinstance(frame, InterruptionFrame):

@@ -360,21 +360,11 @@ class OpenAIWhisperSTTService(BaseSTTService):
         if not self._ptt_buffer_accumulator:
             logger.warning("STT: _process_ptt_buffer_immediate() called but buffer is empty")
             return
-        
-        audio_bytes = b"".join(self._ptt_buffer_accumulator)
-        self._ptt_buffer_accumulator = []
-        
+
+        self._prewarm_tts_on_ptt_release()
+        audio_bytes, _duration_ms = self._collect_and_pad_ptt_audio(min_duration_ms=1000)
+
         if len(audio_bytes) > 0:
-            sample_rate = 16000
-            bytes_per_second = sample_rate * 2
-            duration_ms = (len(audio_bytes) / bytes_per_second) * 1000
-            
-            # Pad if too short
-            if duration_ms < 1000:
-                silence_needed_ms = 1000 - duration_ms
-                silence_bytes = int((silence_needed_ms / 1000) * bytes_per_second)
-                audio_bytes = audio_bytes + b'\x00' * silence_bytes
-                logger.debug(f"STT: Padded PTT audio from {duration_ms:.0f}ms to 1000ms")
             
             # Send UserStoppedSpeakingFrame to reset TTS state
             try:

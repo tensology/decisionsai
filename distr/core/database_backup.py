@@ -6,6 +6,7 @@ not initialize or migrate the database that an operator is trying to recover.
 
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -59,7 +60,7 @@ def validate_database_backup(
     if not candidate.is_file() or candidate.stat().st_size <= 0:
         raise DatabaseBackupError(f"Database backup does not exist or is empty: {candidate}")
     try:
-        with sqlite3.connect(str(candidate)) as connection:
+        with closing(sqlite3.connect(str(candidate))) as connection:
             integrity = connection.execute("PRAGMA integrity_check").fetchone()
             if not integrity or str(integrity[0]).lower() != "ok":
                 raise DatabaseBackupError(
@@ -94,8 +95,8 @@ def validate_database_backup(
 
 def _sqlite_copy(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(source)) as source_db:
-        with sqlite3.connect(str(destination)) as destination_db:
+    with closing(sqlite3.connect(str(source))) as source_db:
+        with closing(sqlite3.connect(str(destination))) as destination_db:
             source_db.backup(destination_db)
 
 

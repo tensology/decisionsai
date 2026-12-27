@@ -1,23 +1,14 @@
 """Project CLI backend registry module: mcp_and_env."""
 from __future__ import annotations
 
-import asyncio
-import base64
-from concurrent.futures import ThreadPoolExecutor, wait
-import io
 import json
 import logging
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
-import tempfile
-import threading
-import time
 from typing import Any, Callable, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-import uuid
 
 from distr.core.project_cli_backends.base import (
     BackendStatus,
@@ -26,53 +17,11 @@ from distr.core.project_cli_backends.base import (
     ProjectCliBackend,
     ProjectTask,
 )
-from distr.core.project_cli_backends.contracts import BackendCapabilities
-from distr.core.project_cli_backends.timing import ollama_model_loaded, resolve_worker_timing
 
 from ._runtime import reg as _reg
 
 logger = logging.getLogger("distr.core.project_cli_backends.registry")
 
-from .proposals import (
-    PI_JSONL_STREAM_LIMIT,
-    PI_WORKFLOW_REPORT_FINALIZATION_TIMEOUT_SECONDS,
-    ProposalValidationError,
-    _PROPOSAL_FLAGS,
-    _PROPOSAL_MAX_IMAGE_BYTES,
-    _PROPOSAL_MAX_IMAGE_PIXELS,
-    _PROPOSAL_MAX_INPUT,
-    _PROPOSAL_MAX_OUTPUT,
-    _PROPOSAL_MAX_TOTAL_IMAGE_BYTES,
-    _QUEUED_WORKER_SCOPE_INTERVAL,
-    _WorkerScopeChanged,
-    _proposal_command,
-    _proposal_images,
-    _proposal_preflight,
-    _send_pi_proposal,
-)
-from .process_registry import (
-    DEFAULT_BACKEND_ID,
-    _BACKEND_STATUS_CACHE,
-    _BACKEND_STATUS_CACHE_LOCK,
-    _BACKEND_STATUS_CACHE_TTL_SECONDS,
-    _BACKEND_STATUS_TOTAL_TIMEOUT_SECONDS,
-    _ONE_SHOT_PROCESSES,
-    _ONE_SHOT_PROCESS_LOCK,
-    _abort_oneshot_process,
-    _clear_oneshot_process,
-    _confirm_spawned_execution,
-    _confirm_ticket_execution_started,
-    _find_oneshot_key,
-    _kill_owned_worker_group,
-    _normalize_board_id,
-    _oneshot_key,
-    _register_oneshot_process,
-    _task_execution_id,
-    _task_execution_kind,
-    abort_backend_process,
-    backend_process_registered,
-    terminate_backend_process,
-)
 
 def _decisions_api_base() -> str:
     from distr.core.web_runtime import get_local_web_base_url

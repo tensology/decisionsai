@@ -132,7 +132,7 @@ def register_routes(router, templates):
 
         if attach_live or not backend.supports_rpc:
             status = backend.setup_status()
-            event_queue: asyncio.Queue = asyncio.Queue()
+            event_queue: asyncio.Queue = asyncio.Queue(maxsize=512)
             register_live_session_listener(project_id, backend.id, event_queue, board_id=websocket_board_id)
             await websocket.send_json({
                 "type": "connected",
@@ -151,16 +151,18 @@ def register_routes(router, templates):
                     "message": f"{backend.name} is not ready: {status.message} {status.setup_instructions}".strip(),
                 })
 
-            async def _send_event(event_dict):
+            async def _send_event(event_dict) -> bool:
                 try:
                     await websocket.send_json(event_dict)
+                    return True
                 except Exception:
-                    pass
+                    return False
 
             async def _forward_events():
                 while True:
                     event = await event_queue.get()
-                    await _send_event(event)
+                    if not await _send_event(event):
+                        break
 
             forward_task = asyncio.create_task(_forward_events())
 
@@ -284,15 +286,25 @@ def register_routes(router, templates):
             return
 
         # Queue for RPC events to be sent to this WebSocket
-        event_queue = asyncio.Queue()
+        event_queue: asyncio.Queue = asyncio.Queue(maxsize=512)
 
         # The RPC reader runs in a background thread, so we need a thread-safe
         # way to push events into the asyncio queue.
         loop = asyncio.get_event_loop()
 
+        def _enqueue_event(event_dict):
+            try:
+                event_queue.put_nowait(event_dict)
+            except asyncio.QueueFull:
+                try:
+                    event_queue.get_nowait()
+                    event_queue.put_nowait(event_dict)
+                except Exception:
+                    pass
+
         def _on_event(event_dict):
             try:
-                loop.call_soon_threadsafe(event_queue.put_nowait, event_dict)
+                loop.call_soon_threadsafe(_enqueue_event, event_dict)
             except Exception:
                 pass
 

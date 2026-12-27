@@ -1,8 +1,5 @@
 """Stage 3 migrations: execution settings, complexity routing, planning, and recent schema."""
 import logging
-import json
-import re
-from datetime import datetime
 from sqlalchemy import text, inspect
 from distr.core.db import engine, Session, Base, Settings
 from distr.core.hotkeys import DEFAULTS as HOTKEY_DEFAULTS

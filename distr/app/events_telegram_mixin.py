@@ -5,16 +5,10 @@ import re
 import tempfile
 import threading
 import time
-import uuid
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
-from PySide6 import QtWidgets
 
-from distr.core.signals import signal_manager
-from distr.core.runtime_lifecycle import append_runtime_event
-from distr.core.dock_app import check_dock_activation_request
 from distr.core.settings import load_settings_from_db, save_settings_to_db
 from distr.core.integrations.telegram.response_format import (
     determine_response_format,

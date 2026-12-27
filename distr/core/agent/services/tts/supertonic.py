@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +26,6 @@ from distr.core.agent.libs import (
     OutputAudioRawFrame,
 )
 from distr.core.agent.services.llm.utils import clean_text_for_tts
-from distr.core.agent.services.tts.sentence_split import extract_complete_sentences
 from distr.core.agent.services.tts.tts_pipeline_mixin import TTSPipelineMixin
 
 logger = logging.getLogger(__name__)
@@ -139,21 +137,6 @@ class SupertonicTTSService(TTSPipelineMixin, TTSService):
         self._style = self._load_style()
         logger.info("Supertonic TTS: voice switched to '%s'", self.voice_name)
 
-    def set_playback_speed(self, speed: float):
-        self.playback_speed = speed
-
-    def set_speech_volume(self, volume: int):
-        self._speech_volume = max(0.0, min(1.0, volume / 100.0))
-
-    def set_hands_free(self, enabled: bool):
-        self._is_hands_free = enabled
-
-    def set_ptt_active(self, active: bool):
-        self._ptt_active = active
-
-    def _extract_complete_sentences(self, text: str):
-        return extract_complete_sentences(text)
-
     def _synthesize(self, text: str) -> tuple[np.ndarray, int]:
         api_speed = max(0.5, min(2.0, float(self.playback_speed or 1.0)))
         total_steps = max(5, min(12, int(self.total_steps or 8)))
@@ -249,7 +232,7 @@ class SupertonicTTSService(TTSPipelineMixin, TTSService):
             if not self.maybe_clear_stale_cancelled_for_text():
                 return
             self._text_buffer += frame.text
-            sentences, self._text_buffer = self._extract_complete_sentences(self._text_buffer)
+            sentences, self._text_buffer = self.extract_streaming_chunks(self._text_buffer)
             for sentence in sentences:
                 norm = sentence.strip().lower()
                 if norm in self._processed_sentences:

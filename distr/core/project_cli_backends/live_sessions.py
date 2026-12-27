@@ -338,7 +338,14 @@ def publish_live_session_event(
     for listener in listeners:
         try:
             listener.put_nowait(event_dict)
-        except Exception:
+        except Exception as exc:
+            if type(exc).__name__ == "QueueFull":
+                try:
+                    listener.get_nowait()
+                    listener.put_nowait(event_dict)
+                    continue
+                except Exception:
+                    pass
             stale.append(listener)
     if stale:
         with _LOCK:

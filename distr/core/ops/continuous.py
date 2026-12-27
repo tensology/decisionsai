@@ -8,7 +8,6 @@ the read-only status used by the `decisions ops` CLI.
 
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import io
 import json

@@ -5,7 +5,6 @@ Records keyboard and mouse events for action playback.
 """
 
 import json
-import re
 import logging
 from datetime import datetime
 from pathlib import Path

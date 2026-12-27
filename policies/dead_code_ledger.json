@@ -1,0 +1,357 @@
+{
+  "schema": "decisionsai-dead-code-ledger-v1",
+  "candidate_count": 219,
+  "candidate_total_lines": 6495,
+  "top_candidates": [
+    {
+      "path": "distr/core/agent/tools/input/mouse_movement.py",
+      "name": "MouseMovementTool",
+      "kind": "ClassDef",
+      "line": 32,
+      "lines": 841
+    },
+    {
+      "path": "distr/core/agent/tools/clipboard/summarize_clipboard.py",
+      "name": "SummarizeClipboardTool",
+      "kind": "ClassDef",
+      "line": 132,
+      "lines": 464
+    },
+    {
+      "path": "distr/core/agent/tools/clipboard/rework_clipboard.py",
+      "name": "ReworkClipboardTool",
+      "kind": "ClassDef",
+      "line": 128,
+      "lines": 292
+    },
+    {
+      "path": "distr/core/agent/tools/input/navigation.py",
+      "name": "ShortcutTool",
+      "kind": "ClassDef",
+      "line": 612,
+      "lines": 250
+    },
+    {
+      "path": "distr/core/agent/tools/step_runner/workflow_tools.py",
+      "name": "GetProjectStatusTool",
+      "kind": "ClassDef",
+      "line": 496,
+      "lines": 217
+    },
+    {
+      "path": "distr/core/agent/tools/system/wake_up.py",
+      "name": "WakeUpTool",
+      "kind": "ClassDef",
+      "line": 23,
+      "lines": 211
+    },
+    {
+      "path": "distr/core/agent/tools/integrations/upload_doc_to_google.py",
+      "name": "UploadDocToGoogleTool",
+      "kind": "ClassDef",
+      "line": 117,
+      "lines": 189
+    },
+    {
+      "path": "distr/core/work_intake/production_stitch.py",
+      "name": "run_production_work_item",
+      "kind": "FunctionDef",
+      "line": 57,
+      "lines": 154
+    },
+    {
+      "path": "distr/core/agent/tools/files/index_folder.py",
+      "name": "IndexFolderTool",
+      "kind": "ClassDef",
+      "line": 25,
+      "lines": 153
+    },
+    {
+      "path": "distr/core/agent/tools/input/text_editing.py",
+      "name": "TextEditingTool",
+      "kind": "ClassDef",
+      "line": 16,
+      "lines": 145
+    },
+    {
+      "path": "distr/core/agent/tools/input/caret_movement.py",
+      "name": "CaretMovementTool",
+      "kind": "ClassDef",
+      "line": 16,
+      "lines": 122
+    },
+    {
+      "path": "distr/core/agent/tools/input/mouse_actions.py",
+      "name": "MouseActionsTool",
+      "kind": "ClassDef",
+      "line": 19,
+      "lines": 106
+    },
+    {
+      "path": "distr/core/agent/tools/actions/create_action.py",
+      "name": "CreateActionTool",
+      "kind": "ClassDef",
+      "line": 28,
+      "lines": 97
+    },
+    {
+      "path": "distr/core/agent/tools/input/navigation.py",
+      "name": "OpenWindowTool",
+      "kind": "ClassDef",
+      "line": 308,
+      "lines": 87
+    },
+    {
+      "path": "distr/core/agent/tools/system/project_tools.py",
+      "name": "CreateProjectFromFolderTool",
+      "kind": "ClassDef",
+      "line": 1133,
+      "lines": 86
+    },
+    {
+      "path": "distr/core/agent/tools/actions/list_actions.py",
+      "name": "ListActionsTool",
+      "kind": "ClassDef",
+      "line": 23,
+      "lines": 85
+    },
+    {
+      "path": "distr/core/agent/tools/system/voice_visuals.py",
+      "name": "VoicePlayerTool",
+      "kind": "ClassDef",
+      "line": 65,
+      "lines": 80
+    },
+    {
+      "path": "distr/core/agent/tools/step_runner/workflow_tools.py",
+      "name": "GetActiveWorkflowRunsTool",
+      "kind": "ClassDef",
+      "line": 1923,
+      "lines": 70
+    },
+    {
+      "path": "distr/core/agent/tools/system/project_tools.py",
+      "name": "_launch_startup_commands_in_terminal_app",
+      "kind": "FunctionDef",
+      "line": 306,
+      "lines": 70
+    },
+    {
+      "path": "distr/core/agent/tools/input/function_keys.py",
+      "name": "FunctionKeyTool",
+      "kind": "ClassDef",
+      "line": 15,
+      "lines": 69
+    },
+    {
+      "path": "distr/core/agent/tools/input/navigation.py",
+      "name": "OracleControlTool",
+      "kind": "ClassDef",
+      "line": 425,
+      "lines": 69
+    },
+    {
+      "path": "distr/core/agent/tools/system/orchestrator_qualification.py",
+      "name": "OrchestratorQualificationTool",
+      "kind": "ClassDef",
+      "line": 21,
+      "lines": 65
+    },
+    {
+      "path": "distr/core/agent/tools/system/project_tools.py",
+      "name": "DeactivateProjectTool",
+      "kind": "ClassDef",
+      "line": 1066,
+      "lines": 65
+    },
+    {
+      "path": "distr/core/agent/tools/step_runner/workflow_tools.py",
+      "name": "SpawnTicketWorkflowTool",
+      "kind": "ClassDef",
+      "line": 1094,
+      "lines": 64
+    },
+    {
+      "path": "distr/core/agent/tools/system/manage_model_policy.py",
+      "name": "ManageModelPolicyTool",
+      "kind": "ClassDef",
+      "line": 41,
+      "lines": 58
+    },
+    {
+      "path": "distr/core/agent/tools/system/restart_app.py",
+      "name": "RestartAppTool",
+      "kind": "ClassDef",
+      "line": 15,
+      "lines": 57
+    },
+    {
+      "path": "distr/core/agent/tools/system/project_tools.py",
+      "name": "QueryCurrentProjectTool",
+      "kind": "ClassDef",
+      "line": 1008,
+      "lines": 56
+    },
+    {
+      "path": "distr/core/agent/tools/chat/dispatch_workstreams.py",
+      "name": "DispatchWorkstreamsTool",
+      "kind": "ClassDef",
+      "line": 55,
+      "lines": 53
+    },
+    {
+      "path": "distr/core/reports/work_blocks.py",
+      "name": "reconcile_adjacent_project_blocks",
+      "kind": "FunctionDef",
+      "line": 116,
+      "lines": 53
+    },
+    {
+      "path": "distr/core/utils.py",
+      "name": "save_oracle_position",
+      "kind": "FunctionDef",
+      "line": 640,
+      "lines": 53
+    },
+    {
+      "path": "distr/core/agent/tools/actions/stop_action.py",
+      "name": "StopActionTool",
+      "kind": "ClassDef",
+      "line": 19,
+      "lines": 51
+    },
+    {
+      "path": "distr/core/orchestrator.py",
+      "name": "mark_correction_dispatched",
+      "kind": "FunctionDef",
+      "line": 546,
+      "lines": 51
+    },
+    {
+      "path": "distr/core/launch_env.py",
+      "name": "bootstrap_gui_launch_environment",
+      "kind": "FunctionDef",
+      "line": 43,
+      "lines": 49
+    },
+    {
+      "path": "distr/gui/oracle/webm_view.py",
+      "name": "WebMView",
+      "kind": "ClassDef",
+      "line": 39,
+      "lines": 47
+    },
+    {
+      "path": "distr/core/settings.py",
+      "name": "validate_settings",
+      "kind": "FunctionDef",
+      "line": 502,
+      "lines": 46
+    },
+    {
+      "path": "distr/core/agent/tools/system/voice_visuals.py",
+      "name": "AvatarSizeTool",
+      "kind": "ClassDef",
+      "line": 18,
+      "lines": 45
+    },
+    {
+      "path": "distr/core/workflow/phases.py",
+      "name": "create_phased_workflow",
+      "kind": "FunctionDef",
+      "line": 812,
+      "lines": 38
+    },
+    {
+      "path": "distr/gui/dialogs/rename_preview.py",
+      "name": "extract_renames_from_code",
+      "kind": "FunctionDef",
+      "line": 297,
+      "lines": 38
+    },
+    {
+      "path": "distr/core/agent/tools/step_runner/workflow_tools.py",
+      "name": "GetWorkflowTool",
+      "kind": "ClassDef",
+      "line": 312,
+      "lines": 37
+    },
+    {
+      "path": "distr/core/planning/final_render.py",
+      "name": "_compile_segment_prompt",
+      "kind": "FunctionDef",
+      "line": 461,
+      "lines": 37
+    },
+    {
+      "path": "distr/gui/oracle/menu.py",
+      "name": "get_project_linked_boards_for_menu",
+      "kind": "FunctionDef",
+      "line": 473,
+      "lines": 34
+    },
+    {
+      "path": "distr/core/audio/utils.py",
+      "name": "reset_devices",
+      "kind": "FunctionDef",
+      "line": 216,
+      "lines": 32
+    },
+    {
+      "path": "distr/gui/web/routes/settings/projects.py",
+      "name": "_project_terminal_publish",
+      "kind": "FunctionDef",
+      "line": 115,
+      "lines": 32
+    },
+    {
+      "path": "distr/core/agent/tools/step_runner/workflow_tools.py",
+      "name": "ResetWorkflowTool",
+      "kind": "ClassDef",
+      "line": 1706,
+      "lines": 31
+    },
+    {
+      "path": "distr/core/agent/tools/integrations/markdown_to_google_doc.py",
+      "name": "convert_markdown_file_to_docx",
+      "kind": "FunctionDef",
+      "line": 111,
+      "lines": 30
+    },
+    {
+      "path": "distr/core/agent/tools/system/self_improvement_tools.py",
+      "name": "InstallSkillTool",
+      "kind": "ClassDef",
+      "line": 133,
+      "lines": 30
+    },
+    {
+      "path": "distr/core/agent/tools/step_runner/workflow_tools.py",
+      "name": "ListWorkflowsTool",
+      "kind": "ClassDef",
+      "line": 276,
+      "lines": 27
+    },
+    {
+      "path": "distr/core/automation/support_monitor.py",
+      "name": "SupportMonitorTool",
+      "kind": "ClassDef",
+      "line": 497,
+      "lines": 27
+    },
+    {
+      "path": "distr/core/kanban/whatsapp_intake_rules.py",
+      "name": "apply_board_linked_surface_actions",
+      "kind": "FunctionDef",
+      "line": 530,
+      "lines": 27
+    },
+    {
+      "path": "distr/core/mempalace/firstrun.py",
+      "name": "maybe_bootstrap",
+      "kind": "FunctionDef",
+      "line": 41,
+      "lines": 27
+    }
+  ]
+}

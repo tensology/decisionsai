@@ -4,11 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
 import threading
 import time
-from contextlib import nullcontext
-from datetime import datetime, timezone
 from typing import Any
 
 from distr.core.incoming.expiry import (
@@ -18,7 +15,6 @@ from distr.core.incoming.expiry import (
     proposal_source_started_at,
     source_instant,
 )
-from distr.core.incoming.telegram_topics import split_telegram_source
 from distr.core.incoming.proposals._runtime import prop_mod as _p
 
 def _proposal_handoff_key(proposal: dict[str, Any]) -> str:

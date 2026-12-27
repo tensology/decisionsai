@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-from typing import Any
 
 
 def is_ide_handoff_result(result_text: str) -> bool:

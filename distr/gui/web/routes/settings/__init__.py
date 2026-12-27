@@ -29,6 +29,7 @@ from . import (
     masko,
     monk,
     trial,
+    onboarding,
 )
 
 _MODULES = [
@@ -52,6 +53,7 @@ _MODULES = [
     masko,
     monk,
     trial,
+    onboarding,
 ]
 
 

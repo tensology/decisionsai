@@ -15,6 +15,7 @@ from .commands import (
 )
 from .computer_gate import GateVerdict, SafetyGate, contains_hard_deny_text, contains_line_break
 from .killswitch import EscTwiceKillSwitch, HeldInputState
+from .stop_intent import LifecycleIntent, is_stop_phrase, match_stop_intent
 
 __all__ = [
     "Command",
@@ -24,12 +25,15 @@ __all__ = [
     "GUIDE_VERBS",
     "GateVerdict",
     "HeldInputState",
+    "LifecycleIntent",
     "LineParser",
     "MUTATING_VERBS",
     "RejectedCommand",
     "SafetyGate",
     "contains_hard_deny_text",
     "contains_line_break",
+    "is_stop_phrase",
+    "match_stop_intent",
     "moves_focus",
     "parse_command_line",
 ]

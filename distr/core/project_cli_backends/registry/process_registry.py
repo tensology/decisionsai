@@ -2,22 +2,10 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-from concurrent.futures import ThreadPoolExecutor, wait
-import io
-import json
 import logging
 import os
-from pathlib import Path
-import re
-import shutil
-import subprocess
-import tempfile
 import threading
-import time
 from typing import Any, Callable, Optional
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-import uuid
 
 from distr.core.project_cli_backends.base import (
     BackendStatus,
@@ -26,30 +14,11 @@ from distr.core.project_cli_backends.base import (
     ProjectCliBackend,
     ProjectTask,
 )
-from distr.core.project_cli_backends.contracts import BackendCapabilities
-from distr.core.project_cli_backends.timing import ollama_model_loaded, resolve_worker_timing
 
 from ._runtime import reg as _reg
 
 logger = logging.getLogger("distr.core.project_cli_backends.registry")
 
-from .proposals import (
-    PI_JSONL_STREAM_LIMIT,
-    PI_WORKFLOW_REPORT_FINALIZATION_TIMEOUT_SECONDS,
-    ProposalValidationError,
-    _PROPOSAL_FLAGS,
-    _PROPOSAL_MAX_IMAGE_BYTES,
-    _PROPOSAL_MAX_IMAGE_PIXELS,
-    _PROPOSAL_MAX_INPUT,
-    _PROPOSAL_MAX_OUTPUT,
-    _PROPOSAL_MAX_TOTAL_IMAGE_BYTES,
-    _QUEUED_WORKER_SCOPE_INTERVAL,
-    _WorkerScopeChanged,
-    _proposal_command,
-    _proposal_images,
-    _proposal_preflight,
-    _send_pi_proposal,
-)
 
 DEFAULT_BACKEND_ID = "pi"
 

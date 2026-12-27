@@ -232,6 +232,7 @@ class MouthMotionGraph:
         cursor = t + 0.040
         while self._windows and self._windows[0][0] <= cursor:
             _, sample = self._windows.popleft()
+        scheduled_sample = sample is not None
         while self._phones and self._phones[0][1] <= cursor:
             self._phones.popleft()
         self.current_phone = ""
@@ -276,11 +277,11 @@ class MouthMotionGraph:
             self._target_open = 0.0
             self._target_width = 0.0
 
-        if self.soft_speech and not self.current_phone and sample is not None:
+        if (self.soft_speech or scheduled_sample) and not self.current_phone and sample is not None:
             # Bass energy alone cannot distinguish a rounded vowel from a
             # voiced consonant. Reserve puckering for explicit phoneme cues.
             self._target_width = max(0.0, self._target_width)
-            self._target_open *= 0.68
+            self._target_open *= 0.68 if self.soft_speech else 0.84
 
         o = max(0.0, min(1.0, self._open_spring.step(self._target_open, dt)))
         w = max(-1.0, min(1.0, self._width_spring.step(self._target_width, dt)))
@@ -429,6 +430,51 @@ def _qpixmap_to_gray(pixmap) -> Optional[np.ndarray]:
     return buf[:, :w].copy()
 
 
+def _isolate_articulation(pm, rest, skin):
+    """Keep the authored mouth inside a fixed feathered aperture at every scale."""
+    from PySide6.QtGui import QImage, QPixmap
+
+    if pm.size() != rest.size():
+        return pm
+
+    def pixels(source):
+        image = source.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+        return np.frombuffer(image.constBits(), np.uint8).reshape(
+            image.height(), image.width(), 4
+        ).copy()
+
+    pose, base = pixels(pm), pixels(rest)
+    h, w = pose.shape[:2]
+    y, x = np.mgrid[:h, :w]
+    x = (x + .5) / w - .5
+    y = (y + .5) / h
+    # The lower lip needs more space below the seam than the upper lip.
+    # No portion of the nose, cheeks, or outer chin should ride the jaw.
+    if skin == "hayley":
+        centre, rx, top, bottom = .415, .35, .21, .51
+    elif skin == "ninja":
+        centre, rx, top, bottom = .60, .43, .19, .26
+    elif skin == "kung-fu-fighter":
+        centre, rx, top, bottom = .51, .35, .12, .255
+    elif skin == "headphone-llama":
+        centre, rx, top, bottom = .51, .35, .16, .33
+    else:
+        centre, rx, top, bottom = .51, .36, .15, .34
+    radius = (x / rx)**2 + ((y - centre) / np.where(y < centre, top, bottom))**2
+    edge = np.clip((1 - radius) * 4, 0, 1)
+    # Keep skin exposed around the mouth. At the edge of the lip, ease
+    # pose-specific colour back toward the neutral drawing before compositing.
+    mix = np.clip((1 - radius) * 2.8, 0, 1)[:, :, None]
+    if skin == "kung-fu-fighter":
+        # The original open-jaw frames paint light skin over the chin shadow.
+        # Retain the shadow below the teeth as the darker oral cavity opens.
+        lower = y >= .62
+        pose[lower, :3] = np.minimum(pose[lower, :3], base[lower, :3])
+    pose[:, :, :3] = np.rint(mix * pose[:, :, :3] + (1 - mix) * base[:, :, :3])
+    pose[:, :, 3] = np.rint(base[:, :, 3] * edge)
+    return QPixmap.fromImage(QImage(pose.data, w, h, 4*w, QImage.Format.Format_RGBA8888).copy())
+
+
 class AvatarLipSync:
     """Reusable per-window contiguous motion-graph lip-sync controller."""
 
@@ -511,6 +557,11 @@ class AvatarLipSync:
                     self._accents[key] = pm
 
         if self._tracks:
+            rest = (self._tracks.get("ah") or next(iter(self._tracks.values())))[0]
+            for name, track in self._tracks.items():
+                self._tracks[name] = [_isolate_articulation(pm, rest, skin_folder) for pm in track]
+            for name, pm in self._accents.items():
+                self._accents[name] = _isolate_articulation(pm, rest, skin_folder)
             self._graph.set_track_lengths({k: len(v) for k, v in self._tracks.items()})
             logger.info(
                 "[LIPSYNC] Loaded motion-graph tracks for skin=%s: %s",
@@ -618,20 +669,23 @@ class AvatarLipSync:
         if key in self._blends:
             return self._blends[key]
 
-        from PySide6.QtCore import Qt
-        from PySide6.QtGui import QPainter, QPixmap
+        from PySide6.QtGui import QImage, QPixmap
 
-        # Interpolate premultiplied alpha as well as colour so the feathered
-        # perimeter does not darken when the mouth crosses a half step.
-        result = QPixmap(base.size())
-        result.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(result)
-        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
-        for index, amount in ((idx, 1 - fraction / 4), (idx + 1, fraction / 4)):
-            if amount:
-                painter.setOpacity(amount)
-                painter.drawPixmap(0, 0, frames[min(index, len(frames) - 1)])
-        painter.end()
+        # QPainter Plus can saturate bright skin before applying opacity.
+        # Average premultiplied pixels directly, preserving the fixed matte.
+        def components(pm):
+            image = pm.toImage().convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
+            return np.frombuffer(image.constBits(), dtype=np.uint8).astype(np.uint16)
+
+        other = frames[min(idx + 1, len(frames) - 1)]
+        if base.size() != other.size():
+            return base
+        blended = ((components(base) * (4 - fraction) + components(other) * fraction + 2) // 4)
+        buf = blended.astype(np.uint8)
+        result = QPixmap.fromImage(QImage(
+            buf.data, base.width(), base.height(), base.width()*4,
+            QImage.Format.Format_RGBA8888_Premultiplied
+        ).copy())
         self._blends[key] = result
         return result
 

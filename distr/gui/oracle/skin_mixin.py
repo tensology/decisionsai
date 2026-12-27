@@ -8,32 +8,18 @@ from distr.core.appearance_defaults import (
     DEFAULT_PLAYER_WIDTH_PX,
 )
 from distr.core.paths import AVATARS_DIR, ORACLE_DIR
-from distr.core.db import get_session, ScreenPosition, Chat
 from distr.core.signals import signal_manager
 from distr.core.skin_config import EventResponse, MIN_SKIN_SIZE_SCALE, MAX_SKIN_SIZE_SCALE
 from distr.core.skin_discovery import get_skin_by_name
 from distr.core.skin_migration import migrate_selected_oracle
-from distr.core.hotkeys import (
-    CHORD_MODIFIERS,
-    VALID_HOTKEY_KEYS,
-    DEFAULTS as HOTKEY_DEFAULTS,
-)
 from distr.gui.oracle.animation_player import AnimationPlayer
-from distr.gui.oracle.chat_bubble import ChatBubbleWidget
 from distr.gui.oracle.event_dispatcher import EventHookDispatcher
-from distr.gui.oracle.file_drop import FileDropMixin
-from distr.gui.oracle.global_ptt_hotkey import GlobalPttHotkeyListener
 from distr.gui.oracle.glow_engine import GlowEngine
-from distr.gui.oracle.hidden_voice_indicator import HiddenVoiceIndicator
-from distr.gui.oracle.menu import MenuTrayMixin, get_available_skins_for_menu
-from distr.gui.oracle.lifecycle import LifecycleMixin
 from distr.gui.oracle.render_strategy import create_renderer
 from PySide6 import QtWidgets, QtGui, QtCore
-import sys
 from PySide6.QtWidgets import QApplication
 import logging
 import os
-import platform
 import time
 
 

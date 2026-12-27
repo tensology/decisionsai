@@ -73,6 +73,58 @@ def create_routes() -> APIRouter:
     async def get_runtime_diagnostics():
         return runtime_diagnostics()
 
+    @router.get("/diagnostics/turns")
+    async def get_turn_xray(chat_id: str | None = None, limit: int = 20):
+        from distr.core.turn_runtime.waterfall import get_recent_waterfalls
+
+        turns = get_recent_waterfalls(limit=max(1, min(64, int(limit))), chat_id=chat_id)
+        return {"status": "ok", "turns": turns}
+
+    @router.get("/diagnostics/storage")
+    async def get_storage_health():
+        from distr.core.storage_maintenance import storage_breakdown
+
+        return {"status": "ok", **storage_breakdown()}
+
+    @router.post("/diagnostics/storage/clean")
+    async def clean_storage_health(request: Request):
+        import asyncio
+        from distr.core.storage_maintenance import run_storage_maintenance, storage_breakdown
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        prune_backups = bool((body or {}).get("prune_projection_backups", True))
+        keep_backups = max(1, int((body or {}).get("keep_projection_backups", 2) or 2))
+        before = await asyncio.to_thread(storage_breakdown)
+        report = await asyncio.to_thread(
+            run_storage_maintenance,
+            force=True,
+            prune_projection_backups=prune_backups,
+            keep_projection_backups=keep_backups,
+        )
+        after = await asyncio.to_thread(storage_breakdown)
+        reclaimed = max(0, int(before["total_bytes"]) - int(after["total_bytes"]))
+        return {
+            "status": "ok",
+            "reclaimed_bytes": reclaimed,
+            "report": report,
+            "storage": after,
+        }
+
+    @router.post("/diagnostics/reload-voice-config")
+    async def reload_voice_config(request: Request):
+        from distr.core.agent.services.llm.voice_turn_policy import reload_voice_policy_config
+
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        overrides = body.get("overrides") if isinstance(body, dict) else None
+        state = reload_voice_policy_config(overrides if isinstance(overrides, dict) else None)
+        return {"status": "ok", **state}
+
     @router.post("/system/restart")
     async def restart_application():
         """Restart the desktop app cleanly.

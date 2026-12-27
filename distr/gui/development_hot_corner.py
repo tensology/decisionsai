@@ -8,7 +8,6 @@ import platform
 import time
 import threading
 from concurrent.futures import Future
-from ctypes import c_void_p
 from datetime import datetime, timedelta
 from typing import Any, Callable
 

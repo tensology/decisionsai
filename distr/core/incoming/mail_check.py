@@ -1,5 +1,4 @@
 """Check explicitly linked mail and local channel conversations for proposals."""
-from email.utils import parseaddr
 import logging
 import re
 import threading

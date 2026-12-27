@@ -1,49 +1,21 @@
 """ActionStepMixin methods for StepExecutorMixin."""
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
-import os
-import platform
-import re
 import subprocess
-import sys
 import threading
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from distr.core.db import get_session
 from distr.core.db.workflow import (
     AutoWorkflow,
     AutoWorkflowRun,
     AutoWorkflowStep,
     AutoWorkflowStepResult,
 )
-from distr.core.kanban.result_packet import summarize_packet_for_step_context
 
 from ._runtime import se as _se
 
 logger = logging.getLogger("distr.core.workflow.step_executor")
-from .helpers import (
-    _agent_result_passed,
-    _computer_use_cancelled,
-    _consume_qualification_fault,
-    _dict_or_empty,
-    _exclude_proven_unhealthy_retry_candidates,
-    _is_interpreter_shutdown_error,
-    _planning_handoff_contract_complete,
-    _project_python_runtime_hint,
-    _read_only_ticket_requires_test_runtime,
-    _requested_execution_is_read_only,
-    _result_reports_needs_input,
-    _route_required_capabilities,
-    _route_selection_reason_safe,
-    _ticket_requires_read_only_execution,
-    _worker_result_safety_issue,
-    _workflow_run_cancelled,
-    capture_ui_screenshot,
-)
 
 
 class ActionStepMixin:

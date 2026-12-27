@@ -1,30 +1,16 @@
 """Primary agent, sidebar ordering, chat list, setup, and usage status routes."""
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, UploadFile, File
 from fastapi.responses import JSONResponse, FileResponse
-from starlette.requests import ClientDisconnect, Request
-from pydantic import BaseModel, ConfigDict, Field
-from pathlib import Path
 from typing import Optional, List, Dict, Any, Set, Iterable
-from collections import defaultdict
-import logging
-import json
-import re
 import asyncio
-import threading
-import time
-import urllib.parse
-import urllib.request
-from datetime import UTC, datetime
 
 from distr.core.db import Chat
-from distr.core.chat import ChatService, record_chat_audit_event
 from distr.core.chat_sidebar import (
     chat_appearance, chat_skin, set_chat_oracle_background, set_chat_sidebar_rank,
     set_chat_skin, sidebar_state, validate_chat_skin, validate_oracle_background,
 )
 from distr.core.chat_agents import agent_identity
 from distr.core.settings import load_settings_from_db
-from distr.core.agent.service_factory import resolve_voice_to_display_name
 from distr.core.agent.constants import normalize_voice_provider
 from distr.core.agent.services.tts.registry import tts_registry
 from distr.core.chat_title_auto import (
@@ -36,12 +22,6 @@ from distr.core.chat_title_auto import (
 from distr.core.planning.chats import is_plan_chat
 from distr.core.workflow.development_threads import (
     development_scope_identity, development_thread_metadata, development_thread_receipt_identity, is_development_thread,
-)
-from distr.gui.web.security import (
-    is_allowed_local_origin,
-    websocket_has_valid_internal_token,
-    rate_limiter,
-    require_internal_token_dependency,
 )
 from distr.gui.web.routes.chat._runtime import (
     chat_attr,
@@ -67,7 +47,6 @@ from distr.gui.web.routes.chat.usage_compaction import (
     _elevenlabs_usage_status,
     _openai_usage_status,
 )
-from distr.gui.web.routes.chat.ws_hub import broadcast_chat_event, broadcast_topic_event
 
 
 def register_metadata_routes(router: APIRouter) -> None:

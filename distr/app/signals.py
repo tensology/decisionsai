@@ -7,7 +7,6 @@ import threading
 import time
 from queue import Full, Queue
 
-from PySide6.QtCore import QTimer
 
 from distr.core.settings import load_settings_from_db, save_settings_to_db
 from distr.core.signals import signal_manager

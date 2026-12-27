@@ -1,27 +1,15 @@
 """Workflow ticket group queueing, handoff scope checks, and auto-advance."""
-import asyncio
 import json
-import logging
 import os
 import threading
-import time
-from contextlib import nullcontext
-from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from distr.core.workflow_engine.context_assembly import WorkflowRunContext
 from distr.core.db.workflow import (
     AutoWorkflow, AutoWorkflowStep, AutoWorkflowRun,
     AutoWorkflowStepResult,
 )
 from distr.core.kanban.lifecycle import DELIVERY_DONE_LANE
-from distr.core.workflow.risk_and_audit import (
-    infer_risk_profile,
-    build_audit_gates,
-    validation_rules_for_risk,
-    enforce_validation_requirements,
-)
 from distr.core.workflow.dispatcher._runtime import disp_mod as _d
 
 def _ticket_group_common_metadata(metadata) -> dict:

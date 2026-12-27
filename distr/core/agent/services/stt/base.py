@@ -1162,3 +1162,41 @@ class BaseSTTService(STTService):
         """Called after _user_speaking is cleared.
         Override to process accumulated audio buffer, get final results, etc."""
         pass
+
+    # ------------------------------------------------------------------
+    # Shared PTT buffer & TTS pre-warm helpers
+    # ------------------------------------------------------------------
+
+    def _prewarm_tts_on_ptt_release(self) -> None:
+        """Pre-warm the active TTS streaming socket immediately upon PTT release."""
+        if getattr(self, "_is_dictating", False):
+            return
+        prepare_reply = getattr(getattr(self, "_tts_service", None), "prepare_reply_connection", None)
+        if callable(prepare_reply):
+            try:
+                prepare_reply()
+            except Exception as exc:
+                logger.debug("STT: PTT TTS pre-warm skipped: %s", exc)
+
+    def _collect_and_pad_ptt_audio(
+        self,
+        *,
+        min_duration_ms: int = 1000,
+        sample_rate: int = 16000,
+    ) -> tuple[bytes, float]:
+        """Drain ``_ptt_buffer_accumulator`` and pad short PCM clips to ``min_duration_ms``."""
+        if not self._ptt_buffer_accumulator:
+            return b"", 0.0
+        audio_bytes = b"".join(self._ptt_buffer_accumulator)
+        self._ptt_buffer_accumulator = []
+        if not audio_bytes:
+            return b"", 0.0
+        bytes_per_second = sample_rate * 2
+        duration_ms = (len(audio_bytes) / bytes_per_second) * 1000.0
+        if min_duration_ms > 0 and duration_ms < min_duration_ms:
+            silence_bytes = int(((min_duration_ms - duration_ms) / 1000.0) * bytes_per_second)
+            silence_bytes -= silence_bytes % 2
+            if silence_bytes > 0:
+                audio_bytes = audio_bytes + (b"\x00" * silence_bytes)
+                logger.debug("STT: Padded PTT audio from %.0fms to %dms", duration_ms, min_duration_ms)
+        return audio_bytes, duration_ms

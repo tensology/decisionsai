@@ -249,6 +249,9 @@ class AnimationPlayer(QObject):
         elif file_path.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
             # Static image — emit a single frame
             pixmap = QPixmap(file_path)
+            if file_path.lower().endswith(".webp") and not pixmap.isNull():
+                from distr.gui.oracle.avatar_matte import clear_avatar_matte
+                pixmap = QPixmap.fromImage(clear_avatar_matte(pixmap.toImage(), file_path))
             if not pixmap.isNull():
                 self.frame_ready.emit(pixmap)
             self._player = None

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import secrets
 import shutil
 import subprocess
@@ -22,7 +21,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .gate import trust_kernel_mode
 
 DEFAULT_IMAGE = "python:3.12-slim"
 _SANDBOX_ENV_ALLOWLIST = ("PATH", "LANG", "LC_ALL", "TZ")

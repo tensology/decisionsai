@@ -18,7 +18,6 @@ import os
 import sys
 import logging
 import signal
-import time
 import threading
 from typing import Optional, Dict, Any
 from queue import Queue, Empty
@@ -44,10 +43,6 @@ from .libs import (
     LocalAudioTransportParams, SileroVADAnalyzer, VADParams,
     sd,
 )
-from distr.core.agent.transport import HotSwappableLocalAudioTransport
-from distr.core.audio.echo_canceller import ReferenceBuffer, WebRTCAECFilter, resolve_aec_reference_delay_ms
-from distr.core.audio.timing import AudioTiming
-from .services import WhisperSTTService
 try:
     from .services import VoskSTTService
     VOSK_AVAILABLE = (VoskSTTService is not None)
@@ -67,8 +62,6 @@ except ImportError:
     ASSEMBLYAI_STT_AVAILABLE = False
     AssemblyAISTTService = None
 
-from distr.core.chat_manager import ChatManagerCore
-from distr.core.signals import signal_manager
 from distr.core.db import get_session, Chat, Settings
 from distr.core.llm_factory import normalize_provider
 from distr.core.paths import WHISPER_MODEL_SIZE

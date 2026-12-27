@@ -29,6 +29,13 @@
                     aria-selected="false">
                 Agent Tools
             </button>
+            <button type="button"
+                    class="llm-config-tab"
+                    data-advanced-subtab="storage"
+                    role="tab"
+                    aria-selected="false">
+                Storage &amp; Health
+            </button>
         </div>
 
         <div class="llm-config-panel is-active" data-advanced-panel="permissions">
@@ -104,7 +111,111 @@
                 </div>
             </div>
         </div>
+
+        <div class="llm-config-panel" data-advanced-panel="storage">
+            <div class="border border-[#565869] rounded-lg rounded-tl-none p-4 bg-[#1a1f3a] space-y-3">
+                <div class="flex items-center justify-between gap-3 flex-wrap">
+                    <div class="min-w-0">
+                        <p class="text-sm font-medium text-[#ececf1]">Local storage breakdown</p>
+                        <p id="storage-health-total" class="text-xs text-[#a5acc5] font-mono">Loading disk usage...</p>
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <button type="button" id="voice-hot-reload-btn"
+                                class="px-3 py-1.5 rounded-md border border-white/20 bg-[#202852] hover:bg-[#28315e] text-xs font-semibold text-[#ececf1] transition-colors">
+                            Reload voice config
+                        </button>
+                        <button type="button" id="storage-health-clean-btn"
+                                class="px-3 py-1.5 rounded-md bg-[#f97316] hover:bg-[#ea580c] text-xs font-semibold text-white transition-colors">
+                            Clean caches &amp; old backups
+                        </button>
+                    </div>
+                </div>
+                <div id="storage-health-feedback" class="text-xs text-[#4ade80] hidden" role="status" aria-live="polite"></div>
+                <div class="border border-white/10 rounded-md bg-[#10162f] divide-y divide-white/10" id="storage-health-rows">
+                    <div class="px-3 py-2 text-xs text-[#a5acc5]">Loading...</div>
+                </div>
+            </div>
+        </div>
     </div>
+    <script>
+    (function () {
+        function fmtBytes(bytes) {
+            const n = Number(bytes || 0);
+            if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+            if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+            if (n >= 1024) return (n / 1024).toFixed(0) + ' KB';
+            return n + ' B';
+        }
+        function renderStorage(data) {
+            const totalEl = document.getElementById('storage-health-total');
+            const rowsEl = document.getElementById('storage-health-rows');
+            if (!rowsEl) return;
+            if (totalEl) totalEl.textContent = 'Total tracked: ' + fmtBytes(data.total_bytes || 0);
+            const items = Array.isArray(data.items) ? data.items : [];
+            rowsEl.innerHTML = items.map(function (item) {
+                return '<div class="flex items-center justify-between gap-3 px-3 py-2 text-xs">'
+                    + '<span class="text-[#ececf1]">' + String(item.label || item.key) + '</span>'
+                    + '<span class="font-mono text-[#a5acc5]">' + fmtBytes(item.bytes) + '</span>'
+                    + '</div>';
+            }).join('') || '<div class="px-3 py-2 text-xs text-[#a5acc5]">No storage data available.</div>';
+        }
+        async function loadStorageHealth() {
+            try {
+                const res = await fetch('/api/diagnostics/storage');
+                if (!res.ok) return;
+                renderStorage(await res.json());
+            } catch (_err) {}
+        }
+        document.addEventListener('click', async function (ev) {
+            const tab = ev.target && ev.target.closest('[data-advanced-subtab="storage"]');
+            if (tab) loadStorageHealth();
+            const cleanBtn = ev.target && ev.target.closest('#storage-health-clean-btn');
+            if (cleanBtn) {
+                const fb = document.getElementById('storage-health-feedback');
+                cleanBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/diagnostics/storage/clean', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ prune_projection_backups: true, keep_projection_backups: 2 })
+                    });
+                    const data = await res.json();
+                    if (data && data.storage) renderStorage(data.storage);
+                    if (fb) {
+                        fb.textContent = 'Cleanup complete. Reclaimed ' + fmtBytes((data && data.reclaimed_bytes) || 0) + '.';
+                        fb.classList.remove('hidden');
+                    }
+                } catch (_err) {
+                    if (fb) {
+                        fb.textContent = 'Cleanup failed. Check logs for details.';
+                        fb.classList.remove('hidden');
+                    }
+                } finally {
+                    cleanBtn.disabled = false;
+                }
+            }
+            const reloadBtn = ev.target && ev.target.closest('#voice-hot-reload-btn');
+            if (reloadBtn) {
+                const fb = document.getElementById('storage-health-feedback');
+                reloadBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/diagnostics/reload-voice-config', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({})
+                    });
+                    const data = await res.json();
+                    if (fb) {
+                        fb.textContent = 'Voice and prompt policy reloaded (gen ' + (data.generation || 1) + '). Applies on next turn.';
+                        fb.classList.remove('hidden');
+                    }
+                } catch (_err) {} finally {
+                    reloadBtn.disabled = false;
+                }
+            }
+        });
+    })();
+    </script>
 
     <div id="advanced-skill-modal" class="dui-modal hidden" aria-hidden="true">
         <div class="dui-modal__backdrop" onclick="document.getElementById('advanced-skill-modal-close')?.click()"></div>

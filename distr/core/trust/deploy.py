@@ -8,11 +8,9 @@ both outcomes are recorded as captured evidence with a signed receipt.
 from __future__ import annotations
 
 import hashlib
-import os
 import subprocess
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Callable
 
 from .capabilities import CapabilityDenied, require_capability

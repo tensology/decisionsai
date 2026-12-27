@@ -180,15 +180,8 @@ class OnnxLocalSTTService(BaseSTTService):
         if not self._ptt_buffer_accumulator:
             return
 
-        prepare_reply = getattr(getattr(self, "_tts_service", None), "prepare_reply_connection", None)
-        if not self._is_dictating and callable(prepare_reply):
-            try:
-                prepare_reply()
-            except Exception:
-                pass
-
-        audio_bytes = b"".join(self._ptt_buffer_accumulator)
-        self._ptt_buffer_accumulator = []
+        self._prewarm_tts_on_ptt_release()
+        audio_bytes, _duration_ms = self._collect_and_pad_ptt_audio(min_duration_ms=0)
         if not audio_bytes:
             return
 

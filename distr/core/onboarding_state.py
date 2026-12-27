@@ -74,6 +74,7 @@ class OnboardingState:
     private_app: str = ""
     execution_mode: str = "background"  # "dry-run" | "background" | "drive" | "guide"
     practice_completed: bool = False
+    practice_steps: dict[str, bool] = field(default_factory=dict)
 
     def needs_disclosure_for(self, active_vendors: Iterable[str]) -> list[str]:
         accepted = {v.lower() for v in self.accepted_vendors}
@@ -110,6 +111,11 @@ def load_onboarding_state(path: Path | None = None) -> OnboardingState:
             private_app=str(raw.get("private_app") or ""),
             execution_mode=str(raw.get("execution_mode") or "background"),
             practice_completed=bool(raw.get("practice_completed", False)),
+            practice_steps={
+                str(k): bool(v)
+                for k, v in (raw.get("practice_steps") or {}).items()
+                if isinstance(raw.get("practice_steps"), dict)
+            },
         )
     except Exception:
         return OnboardingState()
@@ -154,4 +160,41 @@ def format_disclosure_summary(
         "screen_and_ax": scope_line,
         "voice_input": voice_line,
         "cloud_recipients": ", ".join(VENDOR_LABELS.get(v, v) for v in cloud) or "None (100% local)",
+    }
+
+
+MAGIC_MOMENT_STEPS: tuple[dict[str, str], ...] = (
+    {
+        "id": "mic_check",
+        "title": "Hold Option+Command and say hello",
+        "detail": "Verifies your microphone and Push-to-Talk shortcut.",
+    },
+    {
+        "id": "first_turn",
+        "title": "Ask one quick question",
+        "detail": "Try asking what is on your screen or today's date.",
+    },
+    {
+        "id": "voice_reply",
+        "title": "Hear the live voice reply",
+        "detail": "Confirms your speaker and active TTS voice work end to end.",
+    },
+)
+
+
+def magic_moment_status(state: OnboardingState) -> dict:
+    """Return compact progress for the 60-second First Magic Moment practice bar."""
+    done_map = state.practice_steps or {}
+    steps = [
+        {**step, "done": bool(state.practice_completed or done_map.get(step["id"], False))}
+        for step in MAGIC_MOMENT_STEPS
+    ]
+    completed_count = sum(1 for s in steps if s["done"])
+    return {
+        "show": (not state.practice_completed) and (state.resume_step == "practice" or not state.completed),
+        "practice_completed": bool(state.practice_completed),
+        "resume_step": state.resume_step,
+        "completed_count": completed_count,
+        "total_count": len(steps),
+        "steps": steps,
     }

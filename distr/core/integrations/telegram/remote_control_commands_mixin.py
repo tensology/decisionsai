@@ -1,13 +1,10 @@
 """Remote control command dispatch mixin."""
 import collections
-import difflib
 import logging
 import os
 import platform
-import re
 import threading
 import time
-from typing import Optional
 
 try:
     import pyautogui
@@ -21,8 +18,6 @@ try:
 except ImportError:
     requests = None
 
-from distr.core.integrations.telegram.utils import hash_channel_id, relay_internal_token
-from distr.core.integrations.whatsapp import RELAY_MEDIA_CHUNK_BYTES
 
 logger = logging.getLogger(__name__)
 

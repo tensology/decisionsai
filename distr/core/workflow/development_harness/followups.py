@@ -1,22 +1,8 @@
 """Development harness module: followups."""
 from __future__ import annotations
 
-import asyncio
-from dataclasses import replace
-from datetime import datetime, timedelta
-import hashlib
 import json
 import logging
-import mimetypes
-import os
-from pathlib import Path
-import re
-import subprocess
-import threading
-import time
-from types import SimpleNamespace
-from typing import Any
-import uuid
 
 from distr.core.chat import ChatService, _append_user_turn, _chat_params, record_chat_audit_event
 from distr.core.db import Chat, get_session
@@ -32,49 +18,6 @@ from ._runtime import dh as _dh
 
 logger = logging.getLogger("distr.core.workflow.development_harness")
 
-from .local_workers import (
-    ACTIVE_EXECUTION_STATUSES,
-    CLI_BACKENDS,
-    LEGACY_LOCAL_WORKER_ALIASES,
-    LOCAL_HARNESS_PRESETS,
-    LOCAL_OLLAMA_LABEL_HINTS,
-    LOCAL_OLLAMA_WORKER_PREFIX,
-    _FOLLOWUP_STARTUP_PROCESS,
-    _LOCAL_MODEL_PROVIDERS,
-    _NATIVE_STALE_GRACE_SECONDS,
-    _NATIVE_STALE_SEEN,
-    _PROCESS_STARTED_AT,
-    _is_excluded_local_worker_model,
-    _ollama_reachable_installed_ids,
-    _unload_ollama_model,
-    available_local_harness_presets,
-    available_local_harness_workers,
-    hosted_cli_model_or_auto,
-    local_harness_model_is_available,
-    local_harness_preset_is_available,
-    local_ollama_worker_id,
-    local_ollama_worker_label,
-    parse_local_ollama_worker,
-    resolve_local_harness_selection,
-)
-from .git_changes import (
-    _DIFF_HUNK_RE,
-    _RUN_CONTINUITY_PARAGRAPH,
-    _audit_only_request,
-    _file_fingerprint,
-    _git_dirty_fingerprints,
-    _git_head,
-    _git_project_root,
-    _git_status_snapshot,
-    _git_untracked_fingerprints,
-    _output_justifies_noop,
-    _prompt_expects_project_change,
-    _structured_diff_files,
-    _turn_change_manifest,
-    _turn_outcome,
-    development_change_review,
-    undo_development_changes,
-)
 from .state import (
     DevelopmentExecutionBusy,
     DevelopmentScopeChanged,

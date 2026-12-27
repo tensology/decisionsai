@@ -31,6 +31,7 @@ from PIL import Image
 from distr.core.capture.secure_field_mask import mask_secure_fields
 from distr.core.i18n import llm_language_instruction
 from distr.core.safety.egress import check_egress_allowed
+from distr.core.safety.stop_intent import is_stop_phrase
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +170,7 @@ def parse_wire_event(
                     },
                 )
             )
-            if is_final and not is_interim and text.lower().strip(" .!?") in STOP_WORDS:
+            if is_final and not is_interim and (text.lower().strip(" .!?") in STOP_WORDS or is_stop_phrase(text)):
                 events.append(LiveDuplexEvent("stop_command", {"text": text}))
         else:
             text = raw_text

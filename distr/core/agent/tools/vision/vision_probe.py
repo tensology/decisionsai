@@ -13,7 +13,6 @@ to name the colour. A model that cannot see images refuses or answers wrongly.
 from __future__ import annotations
 
 import base64
-import io
 import logging
 import random
 from typing import Any

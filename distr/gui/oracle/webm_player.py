@@ -9,13 +9,17 @@ Requirements: 4.3, 4.4, 4.5
 
 from __future__ import annotations
 
+import hashlib
 import time
+from pathlib import Path
 from math import ceil, isfinite
 from threading import Event
 from typing import List, Tuple
 
 from PySide6.QtCore import QObject, QRunnable, QSize, QThreadPool, QTimer, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
+
+from distr.gui.oracle.avatar_matte import clear_avatar_matte
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +166,60 @@ def _apply_chroma_key_to_image(qimg: QImage, key_rgb: tuple, threshold: int = 35
     return QImage(pixels.data, w, h, w * 4, QImage.Format.Format_ARGB32).copy()
 
 
+# Nose translations in source pixels for frames 19 through 63 of the
+# original 1080px idle clip. Keep the head and headphones moving throughout.
+_ZUCK_MUZZLE_OFFSETS = (
+    (0, 1), (0, 3), (0, 6), (0, 10), (0, 15), (0, 21),
+    (-1, 23), (-1, 24), (-1, 24), (-1, 24), (-1, 25), (-1, 25), (-1, 25),
+    (0, 25), (2, 26), (4, 27), (7, 27), (10, 28), (13, 28), (16, 28),
+    (17, 28), (18, 28), (18, 28), (18, 28), (17, 28), (15, 29), (11, 28),
+    (9, 28), (6, 27), (2, 26), (1, 26), (0, 25), (-1, 25), (-1, 25),
+    (-1, 25), (-2, 24), (-1, 24), (-1, 23), (0, 22), (0, 19), (0, 12),
+    (0, 8), (0, 4), (0, 2), (0, 1),
+)
+
+
+def _idle_muzzle_filter(path: str):
+    """Remove baked speech without cutting the turn out of the idle loop."""
+    clip = Path(path)
+    if clip.parts[-2:] != ("headphone-llama", "idle.webm"):
+        return None
+    try:
+        with clip.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return None
+    if digest != "1e281705d25045b49de592dcb4a3b6ae0a965097208974f34b286d9d2c9f4c05":
+        return None
+
+    import numpy as np
+
+    # Feather below the nose into the fur. Store only the neutral jaw, not
+    # a second copy of the animation. This runs once per decode before Qt
+    # scales the frame and before the audio-driven mouth is composited.
+    y, x = np.mgrid[502:708, 420:678].astype(np.float32)
+    x = x * (512 / 1080) - 260
+    y = y * (512 / 1080) - 266
+    radius = (x / 58)**2 + ((y - 15) / 49)**2
+    alpha = (np.clip((1 - radius) * 2.4, 0, 1) * np.clip((y + 14) / 9, 0, 1))[:, :, None]
+    rest = None
+
+    def neutralize(index, frame):
+        nonlocal rest
+        if index == 0 and frame.shape[:2] == (1080, 1080):
+            rest = frame[502:708, 420:678, :3].astype(np.float32)
+        if rest is None or not 19 <= index < 19 + len(_ZUCK_MUZZLE_OFFSETS):
+            return frame
+        dx, dy = _ZUCK_MUZZLE_OFFSETS[index - 19]
+        if not frame.flags.writeable:
+            frame = frame.copy()
+        jaw = frame[502 + dy:708 + dy, 420 + dx:678 + dx, :3]
+        jaw[:] = np.rint(jaw + (rest - jaw) * alpha)
+        return frame
+
+    return neutralize
+
+
 def _extract_frames_imageio(path: str, prepare_frame=None) -> Tuple[List[QImage], float]:
     """Extract frames from a WebM file using *imageio*.
 
@@ -174,7 +232,10 @@ def _extract_frames_imageio(path: str, prepare_frame=None) -> Tuple[List[QImage]
     fps = float(iio.immeta(path, plugin="pyav").get("fps") or _DEFAULT_FPS)
 
     # Iterate instead of materialising the whole full-resolution video.
-    for frame_np in iio.imiter(path, plugin="pyav"):
+    neutralize = _idle_muzzle_filter(path)
+    for index, frame_np in enumerate(iio.imiter(path, plugin="pyav")):
+        if neutralize is not None:
+            frame_np = neutralize(index, frame_np)
         frame_np = np.ascontiguousarray(frame_np)
         h, w = frame_np.shape[:2]
         channels = frame_np.shape[2] if frame_np.ndim == 3 else 1
@@ -202,11 +263,16 @@ def _extract_frames_cv2(path: str, prepare_frame=None) -> Tuple[List[QImage], fl
     fps = cap.get(cv2.CAP_PROP_FPS) or _DEFAULT_FPS
     frames: List[QImage] = []
 
+    neutralize = _idle_muzzle_filter(path)
+    index = -1
     try:
         while True:
             ret, frame_bgr = cap.read()
+            index += 1
             if not ret:
                 break
+            if neutralize is not None:
+                frame_bgr = neutralize(index, frame_bgr)
             # BGR → RGB
             import numpy as np
 
@@ -269,6 +335,7 @@ class _DecodeTask(QRunnable):
                 effective_key = _sample_background_color(image)
             if effective_key is not None:
                 image = _apply_chroma_key_to_image(image, effective_key, self.threshold)
+                image = clear_avatar_matte(image, self.path)
             if self.size is not None:
                 image = image.scaled(
                     QSize(max(1, int(self.size.width() * self.dpr)),
@@ -437,6 +504,7 @@ class WebMPlayer(QObject):
             first_frame = False
             if effective_key is not None:
                 image = _apply_chroma_key_to_image(image, effective_key, chroma_threshold)
+                image = clear_avatar_matte(image, webm_path)
             if self._size is not None:
                 image = image.scaled(
                     QSize(max(1, int(self._size.width() * self._device_pixel_ratio)),

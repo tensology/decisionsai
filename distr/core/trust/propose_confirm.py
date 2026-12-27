@@ -14,9 +14,7 @@ import hashlib
 import hmac
 import json
 import os
-import re
 import threading
-import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass

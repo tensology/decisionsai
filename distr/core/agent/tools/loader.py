@@ -259,6 +259,8 @@ def _get_tool_definitions(
         ("TypeTextTool", dict(chat_manager=chat_manager, llm_service=llm_service)),
         # Basejump Callable Screen Actuator (Orchestrator Hands via cross-process RPC)
         ("BaseJumpActTool", dict(chat_manager=chat_manager, event_queue=event_queue, command_queue=command_queue, confirmation_results_dict=confirmation_results_dict)),
+        # Basejump Flight Plan Lifecycle Controller (Start / Status / Pause / Resume / Stop)
+        ("BaseJumpFlightTool", dict(chat_manager=chat_manager, event_queue=event_queue, command_queue=command_queue, confirmation_results_dict=confirmation_results_dict)),
         # File Operations
         ("FileOperationsTool", dict(event_queue=event_queue, command_queue=command_queue, confirmation_results_dict=confirmation_results_dict)),
         # Index Folder
@@ -512,6 +514,7 @@ TOOL_REGISTRY = {
     "SpecialKeyTool":          ("input.special_keys", "SpecialKeyTool"),
     "TypeTextTool":            ("input.type_text", "TypeTextTool"),
     "BaseJumpActTool":         ("input.base_jump_act", "BaseJumpActTool"),
+    "BaseJumpFlightTool":      ("input.base_jump_flight", "BaseJumpFlightTool"),
     # clipboard/
     "ClipboardActionTool":     ("clipboard.clipboard_actions", "ClipboardActionTool"),
     "ReworkClipboardTool":     ("clipboard.rework_clipboard", "ReworkClipboardTool"),
@@ -677,6 +680,10 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Act on or visually annotate live macOS apps and browser windows on screen (click, draw arrows/boxes/circles, "
         "highlight UI controls, type/fill fields, select browser tabs, focus windows, scroll, verify screen state) "
         "using Basejump's non-cursor-stealing background input, accessibility+vision target resolver, and mandatory verification."
+    ),
+    "BaseJumpFlightTool": (
+        "Start, check status, pause, resume, or stop a Basejump Flight Plan for event-driven multi-step desktop "
+        "supervision (e.g., watching Antigravity/Codex threads and continuing safely) with Esc-twice and voice/chat stop."
     ),
     # input/accessibility_tree
     "GetWindowTreeTool": "Get the accessibility tree of the frontmost window to inspect UI elements, buttons, text fields, and their hierarchy.",

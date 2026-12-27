@@ -234,3 +234,87 @@ def test_cleanup_preserves_integrity_metadata_sidecars_only_for_referenced_media
     report=run_storage_maintenance(db_root=tmp_path, force=True)
     assert sorted(path.name for path in media.iterdir()) == sorted(names[:3])
     assert report['orphan_media_pruned'] == 1
+
+
+def test_maintenance_prunes_stale_tts_cache_files_only(tmp_path: Path) -> None:
+    db = tmp_path / "settings.db"
+    _database(db).close()
+    tmp_dir = tmp_path / "tmp"
+    tmp_dir.mkdir()
+    old_wav = tmp_dir / "tts_chat_fishaudio_old.wav"
+    old_mp3 = tmp_dir / "tts_chat_fishaudio_old.mp3"
+    fresh_wav = tmp_dir / "tts_chat_fishaudio_fresh.wav"
+    unrelated = tmp_dir / "other_file.wav"
+    for path in (old_wav, old_mp3, fresh_wav, unrelated):
+        path.write_bytes(b"audio-bytes")
+    now = datetime(2026, 7, 27, tzinfo=timezone.utc)
+    old_epoch = datetime(2026, 7, 1, tzinfo=timezone.utc).timestamp()
+    fresh_epoch = datetime(2026, 7, 26, tzinfo=timezone.utc).timestamp()
+    os.utime(old_wav, (old_epoch, old_epoch))
+    os.utime(old_mp3, (old_epoch, old_epoch))
+    os.utime(unrelated, (old_epoch, old_epoch))
+    os.utime(fresh_wav, (fresh_epoch, fresh_epoch))
+
+    result = run_storage_maintenance(db_root=tmp_path, tmp_root=tmp_dir, now=now, force=True)
+
+    assert not old_wav.exists()
+    assert not old_mp3.exists()
+    assert fresh_wav.exists()
+    assert unrelated.exists()
+    assert result["tts_cache_pruned"] == 2
+    assert result["tts_cache_bytes_reclaimed"] == 22
+
+
+def test_maintenance_truncates_oversized_wal_even_without_compaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "settings.db"
+    conn = _database(db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute("INSERT INTO whatsapp_messages VALUES (1, ?)", ("x" * 8192,))
+    conn.commit()
+    # Keep a second connection open (like the live app) so SQLite retains the WAL file.
+    reader = sqlite3.connect(db)
+    reader.execute("SELECT 1").fetchone()
+    conn.close()
+    wal = tmp_path / "settings.db-wal"
+    assert wal.is_file() and wal.stat().st_size > 1024
+    monkeypatch.setenv("DECISIONSAI_WAL_TRUNCATE_BYTES", "1024")
+    called: list[bool] = []
+
+    def _fake_checkpoint(_db_path, *, truncate: bool = False):
+        called.append(truncate)
+        return {"busy": 0, "wal_frames": 1, "checkpointed_frames": 1}
+
+    monkeypatch.setattr("distr.core.storage_maintenance.checkpoint_database", _fake_checkpoint)
+
+    try:
+        run_storage_maintenance(
+            db_root=tmp_path,
+            now=datetime(2026, 7, 27, tzinfo=timezone.utc),
+            force=True,
+        )
+    finally:
+        reader.close()
+    assert called == [True]
+
+
+def test_live_session_bounded_queue_drops_oldest_instead_of_evicting_listener() -> None:
+    import asyncio
+    from distr.core.project_cli_backends.live_sessions import (
+        publish_live_session_event,
+        register_live_session_listener,
+        unregister_live_session_listener,
+    )
+
+    q: asyncio.Queue = asyncio.Queue(maxsize=2)
+    register_live_session_listener(999991, "codex", q)
+    try:
+        publish_live_session_event(999991, "codex", {"type": "ping", "n": 1})
+        publish_live_session_event(999991, "codex", {"type": "ping", "n": 2})
+        publish_live_session_event(999991, "codex", {"type": "ping", "n": 3})
+        items = [q.get_nowait()["n"], q.get_nowait()["n"]]
+        assert items == [2, 3]
+    finally:
+        unregister_live_session_listener(999991, "codex", q)

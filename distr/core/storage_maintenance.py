@@ -6,13 +6,13 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from distr.core.paths import DB_DIR
+from distr.core.paths import DB_DIR, TMP_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,8 @@ DEFAULT_COMPACT_AFTER_DAYS = 7
 DEFAULT_SESSION_COMPACT_AFTER_DAYS = 14
 DEFAULT_PRUNE_AFTER_DAYS = 30
 DEFAULT_ORPHAN_MEDIA_AFTER_DAYS = 30
+DEFAULT_TTS_CACHE_AFTER_DAYS = 7
+DEFAULT_WAL_TRUNCATE_BYTES = 16 * 1024 * 1024
 DEFAULT_LARGE_PAYLOAD_BYTES = 2048
 
 _PROJECT_PROGRESS_TYPES = ("message_update", "tool_execution_update", "heartbeat")
@@ -54,6 +56,12 @@ def storage_policy() -> dict[str, int]:
         ),
         "orphan_media_after_days": _positive_env_int(
             "DECISIONSAI_ORPHAN_MEDIA_AFTER_DAYS", DEFAULT_ORPHAN_MEDIA_AFTER_DAYS
+        ),
+        "tts_cache_after_days": _positive_env_int(
+            "DECISIONSAI_TTS_CACHE_AFTER_DAYS", DEFAULT_TTS_CACHE_AFTER_DAYS
+        ),
+        "wal_truncate_bytes": _positive_env_int(
+            "DECISIONSAI_WAL_TRUNCATE_BYTES", DEFAULT_WAL_TRUNCATE_BYTES
         ),
         "large_payload_bytes": _positive_env_int(
             "DECISIONSAI_LARGE_PAYLOAD_COMPACT_BYTES", DEFAULT_LARGE_PAYLOAD_BYTES
@@ -478,6 +486,127 @@ def _prune_orphan_whatsapp_media(
     return report
 
 
+def _prune_stale_tts_cache(*, tmp_root: Path, cutoff_epoch: float) -> dict[str, int]:
+    """Delete aged temporary TTS audio files (tts_*.wav / tts_*.mp3) from tmp_root."""
+    report = {"tts_cache_pruned": 0, "tts_cache_bytes_reclaimed": 0}
+    if not tmp_root.is_dir():
+        return report
+    for candidate in tmp_root.iterdir():
+        name = candidate.name
+        if not name.startswith("tts_") or not name.endswith((".wav", ".mp3")):
+            continue
+        try:
+            if candidate.is_symlink() or not candidate.is_file():
+                continue
+            stat = candidate.stat()
+        except OSError:
+            continue
+        if stat.st_mtime >= cutoff_epoch:
+            continue
+        try:
+            candidate.unlink()
+        except OSError:
+            continue
+        report["tts_cache_pruned"] += 1
+        report["tts_cache_bytes_reclaimed"] += stat.st_size
+    return report
+
+
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    if not path.exists():
+        return 0
+    if path.is_file():
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+    for root, _, files in os.walk(path):
+        for fname in files:
+            try:
+                total += (Path(root) / fname).stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def storage_breakdown(
+    *,
+    db_root: str | Path = DB_DIR,
+    tmp_root: str | Path = TMP_DIR,
+) -> dict[str, Any]:
+    """Return human-friendly storage breakdown for Settings -> Storage & Health."""
+    root = Path(db_root).expanduser().resolve()
+    tmp_path = Path(tmp_root).expanduser().resolve()
+    proj_backups = root / "projection_store_backups" / "images"
+    backup_dirs = sorted(
+        (p for p in proj_backups.iterdir() if p.is_dir()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    ) if proj_backups.is_dir() else []
+
+    tts_cache_bytes = 0
+    tts_cache_files = 0
+    if tmp_path.is_dir():
+        for entry in tmp_path.iterdir():
+            if entry.name.startswith("tts_") and entry.name.endswith((".wav", ".mp3")) and entry.is_file():
+                try:
+                    tts_cache_bytes += entry.stat().st_size
+                    tts_cache_files += 1
+                except OSError:
+                    continue
+
+    items = [
+        {"key": "settings_db", "label": "Database (settings.db)", "bytes": _dir_size_bytes(root / "settings.db")},
+        {"key": "settings_wal", "label": "Database WAL log", "bytes": _dir_size_bytes(root / "settings.db-wal")},
+        {
+            "key": "projection_store_backups",
+            "label": f"Projection backups ({len(backup_dirs)} snapshots)",
+            "bytes": _dir_size_bytes(root / "projection_store_backups"),
+            "snapshot_count": len(backup_dirs),
+        },
+        {"key": "whatsapp_media", "label": "WhatsApp media cache", "bytes": _dir_size_bytes(root / "whatsapp_media")},
+        {"key": "codegraph", "label": "Codegraph index", "bytes": _dir_size_bytes(root / "codegraph")},
+        {"key": "logs", "label": "Application logs", "bytes": _dir_size_bytes(root / "logs")},
+        {
+            "key": "tmp_tts",
+            "label": f"Temp TTS audio ({tts_cache_files} files)",
+            "bytes": tts_cache_bytes,
+            "file_count": tts_cache_files,
+        },
+    ]
+    total_bytes = sum(int(item["bytes"]) for item in items)
+    return {
+        "db_root": str(root),
+        "tmp_root": str(tmp_path),
+        "total_bytes": total_bytes,
+        "items": items,
+        "last_maintenance": read_storage_maintenance_state(root),
+    }
+
+
+def _prune_old_projection_backups(db_root: Path, *, keep_last: int = 2) -> dict[str, int]:
+    """Keep the newest ``keep_last`` projection backup snapshot folders and delete older ones."""
+    report = {"projection_backups_pruned": 0, "projection_backups_bytes_reclaimed": 0}
+    images_dir = db_root / "projection_store_backups" / "images"
+    if not images_dir.is_dir():
+        return report
+    snapshots = sorted(
+        (p for p in images_dir.iterdir() if p.is_dir() and not p.is_symlink()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for old_dir in snapshots[max(0, int(keep_last)) :]:
+        size = _dir_size_bytes(old_dir)
+        try:
+            shutil.rmtree(old_dir)
+        except OSError:
+            continue
+        report["projection_backups_pruned"] += 1
+        report["projection_backups_bytes_reclaimed"] += size
+    return report
+
+
 def checkpoint_database(db_path: str | Path, *, truncate: bool = False) -> dict[str, int]:
     """Checkpoint SQLite WAL without treating a busy reader as an error."""
     path = Path(db_path)
@@ -499,10 +628,13 @@ def checkpoint_database(db_path: str | Path, *, truncate: bool = False) -> dict[
 def run_storage_maintenance(
     *,
     db_root: str | Path = DB_DIR,
+    tmp_root: str | Path | None = None,
     now: datetime | None = None,
     force: bool = False,
     dry_run: bool = False,
     vacuum: bool = False,
+    prune_projection_backups: bool = False,
+    keep_projection_backups: int = 2,
 ) -> dict[str, Any]:
     """Run bounded maintenance once per configured interval (or read-only dry_run audit)."""
     if dry_run:
@@ -566,7 +698,29 @@ def run_storage_maintenance(
             "execution_sessions_compacted",
         )
     )
-    report["checkpoint"] = checkpoint_database(db_path, truncate=(total_compacted > 0 or vacuum))
+    resolved_tmp_root: Path | None = None
+    if tmp_root is not None:
+        resolved_tmp_root = Path(tmp_root).expanduser().resolve()
+    elif root == Path(DB_DIR).expanduser().resolve():
+        resolved_tmp_root = Path(TMP_DIR).expanduser().resolve()
+
+    if resolved_tmp_root is not None:
+        tts_cutoff = current.timestamp() - (policy["tts_cache_after_days"] * 86400)
+        report.update(_prune_stale_tts_cache(tmp_root=resolved_tmp_root, cutoff_epoch=tts_cutoff))
+
+    if prune_projection_backups:
+        report.update(_prune_old_projection_backups(root, keep_last=keep_projection_backups))
+
+    wal_path = db_path.with_name(db_path.name + "-wal")
+    try:
+        wal_bytes = wal_path.stat().st_size if wal_path.is_file() else 0
+    except OSError:
+        wal_bytes = 0
+
+    report["checkpoint"] = checkpoint_database(
+        db_path,
+        truncate=(total_compacted > 0 or vacuum or wal_bytes >= policy["wal_truncate_bytes"]),
+    )
     if vacuum:
         vconn = sqlite3.connect(str(db_path), timeout=10.0)
         try:

@@ -1,33 +1,10 @@
 """ExternalKanbanMixin methods for KanbanTicketTool."""
-import html
-import json
 import logging
-import os
 import re
-import shutil
-import unicodedata
-from datetime import datetime, timedelta
-from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
 
-from distr.core.agent.ticket_intent import (
-    draft_ticket_from_request,
-    format_skill_recommendations_markdown,
-    is_weak_ticket_title,
-    recommend_skills_for_ticket,
-)
 from distr.core.agent.tool_voice_format import voice_then_reference
-from distr.core.db.orm_compat import orm_get_by_id
-from distr.core.integrations.whatsapp.paths import resolve_whatsapp_media_disk_path
-from distr.core.kanban.lifecycle import DELIVERY_LANES, ensure_delivery_lanes
-from distr.core.kanban.ticket_policy import (
-    infer_ticket_complexity,
-    normalize_source_provider,
-    normalize_ticket_complexity,
-    resolve_ticket_complexity,
-)
 
-from ._runtime import kt as _kt
 from .helpers import (
     AWAITING_APPROVAL_MARK,
     WHATSAPP_WORK_KEYWORDS,

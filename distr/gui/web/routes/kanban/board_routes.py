@@ -1,34 +1,16 @@
 """Board CRUD, activation scope, notes, sidebar documents, and learned rules routes."""
 from fastapi import APIRouter, HTTPException, File, UploadFile, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import selectinload
-from typing import Optional, List, Tuple, Any
-from urllib.parse import quote, urlparse, unquote
 from datetime import datetime, timezone
-import html
-import json
-import logging
-import mimetypes
-import re
-import os
 import shutil
-import subprocess
-import tempfile
-import threading
 import asyncio
 import secrets
-import time
-import base64
 from pathlib import Path
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives import serialization
 
 from distr.core.paths import DB_DIR
 from distr.gui.web.pagination import clamp_limit, clamp_offset
-from distr.core.integrations.telegram.utils import relay_internal_token
-from distr.core.integrations.whatsapp.paths import resolve_whatsapp_media_disk_path
 from distr.core.kanban.ticket_policy import (
     infer_ticket_complexity,
     normalize_source_provider,
@@ -36,11 +18,7 @@ from distr.core.kanban.ticket_policy import (
     resolve_ticket_complexity,
 )
 from distr.core.kanban.lifecycle import ensure_delivery_lanes, ensure_project_boards
-from distr.core.kanban.validation import (
-    ValidationBlocked, inspect_ticket_validation, record_ticket_acceptance, require_validation_lane,
-)
 from distr.core.db.orm_compat import orm_get_by_id
-from distr.core.db import WhatsAppMessage
 from distr.core.db.kanban import (
     KanbanBoard, KanbanLane, KanbanTicket,
     KanbanTicketFile, KanbanTicketLink, KanbanTicketTodo, KanbanTicketAuditEntry,
@@ -65,10 +43,6 @@ from distr.gui.web.routes.kanban.external_sync import (
     _project_context_payload,
     _ticket_source_payload,
     _workflow_board_ticket_payload,
-)
-from distr.gui.web.routes.kanban.whatsapp_intake import (
-    _whatsapp_snapshot_group_filter,
-    _whatsapp_snapshot_intake_stats,
 )
 
 

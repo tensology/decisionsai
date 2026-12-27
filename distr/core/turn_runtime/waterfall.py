@@ -242,10 +242,74 @@ def remember_and_compare_prefix(
     return prev, bool(prefix_sha256 and prev == prefix_sha256)
 
 
-def get_recent_waterfalls(limit: int = 20) -> list[dict[str, Any]]:
+def diagnose_waterfall_bottleneck(snapshot: dict[str, Any]) -> dict[str, str] | None:
+    """Return a plain-language bottleneck warning if any stage was unusually slow."""
+    if not isinstance(snapshot, dict):
+        return None
+    context_ms = snapshot.get("context_build_ms")
+    llm_ttft_ms = snapshot.get("llm_ttft_ms")
+    first_audio_ms = snapshot.get("submit_to_first_audio_ms")
+    total_ms = snapshot.get("total_turn_ms")
+
+    if isinstance(context_ms, (int, float)) and context_ms >= 500:
+        return {
+            "stage": "context",
+            "severity": "warn",
+            "message": f"Context prep took {context_ms / 1000.0:.2f}s before calling the model.",
+        }
+    if isinstance(llm_ttft_ms, (int, float)) and llm_ttft_ms >= 2500:
+        return {
+            "stage": "llm",
+            "severity": "warn",
+            "message": f"Model took {llm_ttft_ms / 1000.0:.1f}s before first token (check reasoning or model speed).",
+        }
+    if (
+        isinstance(first_audio_ms, (int, float))
+        and isinstance(llm_ttft_ms, (int, float))
+        and (first_audio_ms - llm_ttft_ms) >= 2000
+    ):
+        tts_wait = (first_audio_ms - llm_ttft_ms) / 1000.0
+        return {
+            "stage": "tts",
+            "severity": "warn",
+            "message": f"Voice synthesis took {tts_wait:.1f}s after first token.",
+        }
+    if isinstance(total_ms, (int, float)) and total_ms >= 8000 and llm_ttft_ms is None:
+        return {
+            "stage": "turn",
+            "severity": "warn",
+            "message": f"Turn took {total_ms / 1000.0:.1f}s total.",
+        }
+    return None
+
+
+def enrich_waterfall_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Attach a compact Turn X-Ray pill string and bottleneck diagnosis."""
+    out = dict(snapshot)
+    parts: list[str] = []
+    if isinstance(out.get("context_build_ms"), (int, float)):
+        parts.append(f"Context {out['context_build_ms'] / 1000.0:.2f}s")
+    if isinstance(out.get("llm_ttft_ms"), (int, float)):
+        parts.append(f"LLM {out['llm_ttft_ms'] / 1000.0:.2f}s")
+    if isinstance(out.get("submit_to_first_audio_ms"), (int, float)):
+        parts.append(f"Audio {out['submit_to_first_audio_ms'] / 1000.0:.2f}s")
+    elif isinstance(out.get("total_turn_ms"), (int, float)):
+        parts.append(f"Total {out['total_turn_ms'] / 1000.0:.2f}s")
+    if out.get("output_tokens"):
+        parts.append(f"{out['output_tokens']} tok")
+    out["xray_pill"] = " | ".join(parts)
+    out["bottleneck"] = diagnose_waterfall_bottleneck(out)
+    return out
+
+
+def get_recent_waterfalls(limit: int = 20, *, chat_id: int | str | None = None) -> list[dict[str, Any]]:
     with _waterfall_lock:
         items = list(_recent_waterfalls)
-    return items[-max(1, int(limit)) :]
+    if chat_id is not None:
+        target = str(chat_id)
+        items = [item for item in items if str(item.get("chat_id")) == target]
+    sliced = items[-max(1, int(limit)) :]
+    return [enrich_waterfall_snapshot(item) for item in sliced]
 
 
 def latest_waterfall() -> dict[str, Any] | None:

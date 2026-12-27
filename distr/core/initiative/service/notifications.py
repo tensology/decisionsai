@@ -1,24 +1,16 @@
 """InitiativeNotificationMixin methods for InitiativeService."""
 import dataclasses
-from collections import deque
 from datetime import datetime, timedelta, timezone
-import hashlib
-import json
 import logging
-import re
-import threading
-import time
 from typing import Any, Optional
 import uuid
 
-from PySide6.QtCore import QObject, QTimer, Signal
 
 from distr.core.human_engagement import (
     EngagementIntent,
     HumanEngagementService,
     human_project_label,
 )
-from distr.core.initiative.context import ContextAssembler
 from distr.core.initiative.draft_queue import DraftEntry, DraftQueue
 from distr.core.initiative.proposed_action import (
     ProposedAction,

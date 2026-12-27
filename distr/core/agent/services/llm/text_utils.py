@@ -337,6 +337,7 @@ def clean_text_for_tts(
     *,
     spoken_prose: bool = False,
     speakable_symbols: bool = False,
+    preserve_prosody_tags: bool = False,
 ) -> str:
     """
     Clean text for Text-to-Speech processing.
@@ -384,6 +385,12 @@ def clean_text_for_tts(
     text = re.sub(r'functions\.\w+\s*\([^)]*\)\s*', '', text, flags=re.IGNORECASE)
     text = re.sub(r'\{"name"\s*:\s*"\w+".*?"arguments"\s*:.*?\}\s*', '', text, flags=re.IGNORECASE | re.DOTALL)
     text = _TEXT_INVOKE_BLOCK_RE.sub(' ', text)
+
+    prosody_placeholders: dict[str, str] = {}
+    if preserve_prosody_tags and "<" in text:
+        from distr.core.agent.services.tts.prosody import shield_prosody_tags
+
+        text, prosody_placeholders = shield_prosody_tags(text)
 
     # Strip XML blocks
     text = re.sub(r'<tool_call>\s*.*?\s*</tool_call>', '', text, flags=re.DOTALL)
@@ -485,6 +492,11 @@ def clean_text_for_tts(
 
     if strip_whitespace:
         text = text.strip()
+
+    if prosody_placeholders:
+        from distr.core.agent.services.tts.prosody import restore_prosody_tags
+
+        text = restore_prosody_tags(text, prosody_placeholders)
 
     # Inject natural pause markers for speech rhythm
     # DISABLED: newline-based pause hints cause espeak-ng phonemizer (used by Kokoro)

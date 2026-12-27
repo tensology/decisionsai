@@ -89,7 +89,15 @@ class OpenRouterLLMService(OpenAICompatibleLLMService):
         return messages
 
     def _chat_completion_compatibility_kwargs(self, tools_list) -> dict:
+        from distr.core.agent.services.llm.voice_turn_policy import is_voice_reasoning_disabled
+
+        extra_body: dict = {"usage": {"include": True}}
+        is_voice_turn = bool(getattr(self, "_speaker_enabled", False)) and not bool(
+            getattr(self, "_is_telegram_request", False)
+        )
+        if is_voice_turn and is_voice_reasoning_disabled():
+            extra_body["reasoning"] = {"enabled": False}
         return {
             "max_tokens": self._openrouter_max_tokens(),
-            "extra_body": {"usage": {"include": True}},
+            "extra_body": extra_body,
         }

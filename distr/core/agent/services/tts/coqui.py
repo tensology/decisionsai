@@ -24,10 +24,6 @@ from distr.core.agent.libs import (
     AudioRawFrame, OutputAudioRawFrame,
 )
 from distr.core.agent.services.llm.utils import clean_text_for_tts
-from distr.core.agent.services.tts.sentence_split import (
-    extract_complete_sentences,
-    is_redundant_sentence,
-)
 
 _XTTS_LANG_MAP = {
     "en": "en",
@@ -155,28 +151,6 @@ class CoquiTTSService(TTSPipelineMixin, TTSService):
         self.voice_id = voice_id.strip()
         self.voice_name = self.voice_id
         logger.info("Coqui TTS: speaker switched to '%s'", self.voice_id)
-
-    def set_playback_speed(self, speed: float):
-        self.playback_speed = speed
-
-    def set_speech_volume(self, volume: int):
-        self._speech_volume = max(0.0, min(1.0, volume / 100.0))
-
-    def set_hands_free(self, enabled: bool):
-        self._is_hands_free = enabled
-
-    def set_ptt_active(self, active: bool):
-        self._ptt_active = active
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
-    def _extract_complete_sentences(self, text: str):
-        return extract_complete_sentences(text)
-
-    def _is_duplicate_sentence(self, normalized: str) -> bool:
-        return is_redundant_sentence(normalized, self._processed_sentences)
 
     def _generate_audio(self, text: str):
         """Blocking call — runs in executor. Returns (audio_float32, sample_rate)."""
@@ -393,7 +367,7 @@ class CoquiTTSService(TTSPipelineMixin, TTSService):
                 self._text_buffer = ""
                 return
 
-            sentences, remaining = self._extract_complete_sentences(self._text_buffer)
+            sentences, remaining = self.extract_streaming_chunks(self._text_buffer)
             self._text_buffer = remaining
 
             for sentence in sentences:

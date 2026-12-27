@@ -85,6 +85,16 @@
         </div>
 
         <div class="chat-stage">
+            <div id="magicMomentBar" class="hidden mx-3 mt-2 rounded-lg border border-white/15 bg-[#1b2140] px-3 py-2 text-xs text-[#ececf1]" role="region" aria-label="60-second voice check">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-3 flex-wrap" id="magicMomentSteps"></div>
+                    <button type="button" id="magicMomentSkip" class="text-xs text-[#a5acc5] hover:text-white">Skip</button>
+                </div>
+            </div>
+            <div id="turnXrayBar" class="hidden mx-3 mt-1.5 flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#10162f]/90 px-2.5 py-1 text-[11px] font-mono text-[#a5acc5]" role="status" aria-live="polite">
+                <span id="turnXrayPill"></span>
+                <span id="turnXrayWarn" class="text-[#fbbf24] hidden"></span>
+            </div>
             <div class="chat-background-avatar" id="chatBackgroundAvatar" data-assistant-identity data-assistant-idle aria-hidden="true"></div>
             <!-- Empty State: same configure fields as New chat modal (shared partial); sidebar opens the modal for parity -->
             <div class="empty-state" id="emptyState">
@@ -596,4 +606,87 @@
 <script src="{{ base_path }}/static/js/chat-groups.js?v={{ app_version or 'dev' }}-{{ chat_js_mtime }}-grp2"></script>
 <script src="/static/shared/js/llm_picker.js?v=20261216"></script>
 <script src="/static/shared/js/provider_model_info.js"></script>
+<script>
+(function () {
+    const mmBar = document.getElementById('magicMomentBar');
+    const mmSteps = document.getElementById('magicMomentSteps');
+    const mmSkip = document.getElementById('magicMomentSkip');
+    const xrayBar = document.getElementById('turnXrayBar');
+    const xrayPill = document.getElementById('turnXrayPill');
+    const xrayWarn = document.getElementById('turnXrayWarn');
+
+    function renderMagicMoment(data) {
+        if (!mmBar || !mmSteps) return;
+        if (!data || !data.show) {
+            mmBar.classList.add('hidden');
+            return;
+        }
+        mmBar.classList.remove('hidden');
+        mmSteps.innerHTML = (data.steps || []).map(function (s, idx) {
+            const cls = s.done ? 'text-[#4ade80] line-through' : 'text-[#ececf1] hover:text-[#fb923c]';
+            return '<button type="button" data-mm-step="' + String(s.id) + '" class="inline-flex items-center gap-1 text-xs ' + cls + '">'
+                + '<span>' + (s.done ? '[ok]' : (idx + 1) + '.') + '</span>'
+                + '<span>' + String(s.title) + '</span>'
+                + '</button>';
+        }).join('');
+    }
+    async function loadMagicMoment() {
+        try {
+            const res = await fetch('/api/onboarding/magic-moment');
+            if (res.ok) renderMagicMoment(await res.json());
+        } catch (_err) {}
+    }
+    if (mmSteps) {
+        mmSteps.addEventListener('click', async function (ev) {
+            const btn = ev.target && ev.target.closest('[data-mm-step]');
+            if (!btn) return;
+            try {
+                const res = await fetch('/api/onboarding/magic-moment/step', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ step: btn.getAttribute('data-mm-step') })
+                });
+                if (res.ok) renderMagicMoment(await res.json());
+            } catch (_err) {}
+        });
+    }
+    if (mmSkip) {
+        mmSkip.addEventListener('click', async function () {
+            try {
+                const res = await fetch('/api/onboarding/magic-moment/complete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ skipped: true })
+                });
+                if (res.ok) renderMagicMoment(await res.json());
+            } catch (_err) {}
+        });
+    }
+    async function refreshTurnXray() {
+        if (!xrayBar || !xrayPill) return;
+        try {
+            const res = await fetch('/api/diagnostics/turns?limit=1');
+            if (!res.ok) return;
+            const data = await res.json();
+            const last = (data.turns || [])[0];
+            if (!last || !last.xray_pill) {
+                xrayBar.classList.add('hidden');
+                return;
+            }
+            xrayPill.textContent = last.xray_pill;
+            if (xrayWarn && last.bottleneck && last.bottleneck.message) {
+                xrayWarn.textContent = last.bottleneck.message;
+                xrayWarn.classList.remove('hidden');
+            } else if (xrayWarn) {
+                xrayWarn.textContent = '';
+                xrayWarn.classList.add('hidden');
+            }
+            xrayBar.classList.remove('hidden');
+        } catch (_err) {}
+    }
+    loadMagicMoment();
+    refreshTurnXray();
+    setInterval(refreshTurnXray, 8000);
+})();
+</script>
 {% endblock %}

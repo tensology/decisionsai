@@ -26,6 +26,7 @@ from distr.core.agent.libs import (
     UserStoppedSpeakingFrame,
 )
 from distr.core.agent.services.llm.text_utils import clean_text_for_tts
+from distr.core.agent.services.tts.prosody import strip_prosody_tags
 from distr.core.agent.services.tts.sentence_split import (
     extract_complete_sentences,
     tts_chunk_has_enough_weight,
@@ -43,53 +44,13 @@ _CLOUD_TTS_TIMEOUT_SEC = 45.0
 class CloudTTSService(TTSPipelineMixin, TTSService):
     """Generic cloud-TTS Pipecat service base. Subclasses implement ``_generate_audio``."""
 
-    def set_playback_speed(self, speed: float):
-        """Update playback speed in real-time."""
-        self.playback_speed = speed
-        logger.debug("Cloud TTS playback speed updated to %.1fx", speed)
-
-    def set_speech_volume(self, volume: int):
-        """Update speech volume in real-time (0-100)."""
-        self._speech_volume = max(0.0, min(1.0, volume / 100.0))
-        logger.debug("Cloud TTS speech volume updated to %s%% (multiplier: %.2f)", volume, self._speech_volume)
-
-    def set_hands_free(self, enabled: bool):
-        """Set hands-free mode state - affects how CancelFrame/InterruptionFrame are handled."""
-        self._is_hands_free = enabled
-        logger.debug("TTS hands-free mode: %s", enabled)
-
-    def set_ptt_active(self, active: bool):
-        """Set PTT state."""
-        self._ptt_active = active
-        logger.debug("TTS: set_ptt_active(active=%s)", active)
-
-    def _extract_complete_sentences(self, text: str):
-        """Extract complete sentences from text buffer."""
-        return extract_complete_sentences(text)
+    def _prepare_tts_text(self, text: str) -> str:
+        """Translate or strip universal prosody tags for this cloud provider."""
+        return strip_prosody_tags(text)
 
     def _get_sentence_batch_size(self) -> int:
         """How many complete sentences to synthesize per API call (1 = per-sentence)."""
         return max(1, int(getattr(self, "_tts_sentence_batch_size", 1) or 1))
-
-    def _is_duplicate_sentence(self, sentence: str) -> bool:
-        normalized = (sentence or "").strip().lower()
-        if not normalized:
-            return True
-        if normalized in self._processed_sentences:
-            return True
-        if len(normalized) > 20:
-            for processed in self._processed_sentences:
-                if len(processed) > 20 and normalized in processed:
-                    return True
-        return False
-
-    def _mark_sentence_processed(self, sentence: str) -> None:
-        normalized = (sentence or "").strip().lower()
-        if not normalized:
-            return
-        self._processed_sentences.add(normalized)
-        if len(self._processed_sentences) > 100:
-            self._processed_sentences = set(list(self._processed_sentences)[-50:])
 
     async def _enqueue_new_sentences(self, sentences: list[str], direction) -> None:
         """Dedupe, optionally batch, and enqueue for synthesis."""
@@ -108,9 +69,11 @@ class CloudTTSService(TTSPipelineMixin, TTSService):
             self._mark_sentence_processed(sentence)
             hold.append(sentence)
             if tts_chunk_has_enough_weight(hold, max_sentences=batch_size):
-                chunk = " ".join(hold)
+                chunk = self._prepare_tts_text(" ".join(hold))
                 hold = []
-                await self._enqueue_sentence(chunk, direction)
+                if chunk:
+                    self.record_spoken_chunk(strip_prosody_tags(chunk))
+                    await self._enqueue_sentence(chunk, direction)
 
         self._sentence_batch_hold = hold
 
@@ -120,7 +83,10 @@ class CloudTTSService(TTSPipelineMixin, TTSService):
         if not hold:
             return
         self._sentence_batch_hold = []
-        await self._enqueue_sentence(" ".join(hold), direction)
+        chunk = self._prepare_tts_text(" ".join(hold))
+        if chunk:
+            self.record_spoken_chunk(strip_prosody_tags(chunk))
+            await self._enqueue_sentence(chunk, direction)
 
     def _generate_audio(self, text: str):
         raise NotImplementedError("Subclasses must implement _generate_audio()")
@@ -280,14 +246,19 @@ class CloudTTSService(TTSPipelineMixin, TTSService):
         if isinstance(frame, TextFrame):
             if not self.maybe_clear_stale_cancelled_for_text():
                 return
-            cleaned_text = clean_text_for_tts(frame.text, strip_whitespace=False, spoken_prose=True)
+            cleaned_text = clean_text_for_tts(
+                frame.text,
+                strip_whitespace=False,
+                spoken_prose=True,
+                preserve_prosody_tags=True,
+            )
             if not cleaned_text:
                 return
             self._text_buffer += cleaned_text
             if self._cancelled:
                 self._text_buffer = ""
                 return
-            sentences, remaining = self._extract_complete_sentences(self._text_buffer)
+            sentences, remaining = self.extract_streaming_chunks(self._text_buffer)
             self._text_buffer = remaining
             if sentences:
                 await self._enqueue_new_sentences(sentences, direction)
@@ -300,6 +271,8 @@ class CloudTTSService(TTSPipelineMixin, TTSService):
             self._text_buffer = ""
             self._cancelled = False
             self._cancelled_since = 0.0
+            self._first_chunk_flushed = False
+            self._spoken_chunks_delivered = []
             self._processed_sentences.clear()
             self._sentence_batch_hold = []
             self._tts_session_active = True

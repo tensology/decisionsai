@@ -18,6 +18,7 @@ from distr.core.agent.services.tts.elevenlabs_config import (
     is_elevenlabs_v3_compatibility_error,
     resolve_elevenlabs_tts_model,
 )
+from distr.core.agent.services.tts.prosody import render_for_elevenlabs, strip_prosody_tags
 from distr.core.agent.services.tts.sentence_split import (
     extract_complete_sentences,
     tts_chunk_has_enough_weight,
@@ -118,29 +119,6 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
         self._use_speaker_boost = bool(use_speaker_boost)
         
         logger.info(f"ElevenLabsTTSService initialized with voice: {self.voice_name} (ID: {self.voice_id}), volume: {speech_volume}%, stability: {self._stability}, similarity: {self._similarity_boost}, style: {self._style}, speaker_boost: {self._use_speaker_boost}")
-    
-    def set_playback_speed(self, speed: float):
-        """Update playback speed in real-time"""
-        self.playback_speed = speed
-        logger.debug(f"ElevenLabs TTS playback speed updated to {speed:.1f}x")
-    
-    def set_speech_volume(self, volume: int):
-        """Update speech volume in real-time (0-100)"""
-        # Convert volume (0-100) to multiplier (0.0-1.0)
-        self._speech_volume = max(0.0, min(1.0, volume / 100.0))
-        logger.debug(f"ElevenLabs TTS speech volume updated to {volume}% (multiplier: {self._speech_volume:.2f})")
-    
-    def set_hands_free(self, enabled: bool):
-        """Set hands-free mode state - affects how CancelFrame/InterruptionFrame are handled"""
-        self._is_hands_free = enabled
-        logger.debug(f"TTS hands-free mode: {enabled}")
-    
-    def set_ptt_active(self, active: bool):
-        """
-        Set PTT state.
-        """
-        self._ptt_active = active
-        logger.debug(f"TTS: set_ptt_active(active={active})")
 
     def set_elevenlabs_voice_settings(self, stability: float = None, similarity_boost: float = None, style: float = None, use_speaker_boost: bool = None):
         """Update ElevenLabs voice_settings in real time (0-1 for floats). Omitted args are left unchanged."""
@@ -153,10 +131,6 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
         if use_speaker_boost is not None:
             self._use_speaker_boost = bool(use_speaker_boost)
         logger.debug(f"ElevenLabs voice_settings updated: stability={self._stability}, similarity_boost={self._similarity_boost}, style={self._style}, use_speaker_boost={self._use_speaker_boost}")
-
-    def _extract_complete_sentences(self, text: str):
-        """Extract complete sentences from text buffer."""
-        return extract_complete_sentences(text)
 
     @staticmethod
     def _sanitize_for_elevenlabs(text: str) -> str:
@@ -392,18 +366,6 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
         if not hasattr(frame, "pts"):
             frame.pts = None
         return frame
-
-    def _emit_tts_started_event(self):
-        if not self._tts_session_active or self._tts_started_emitted:
-            return
-        self._tts_started_emitted = True
-        if self.event_queue:
-            try:
-                self.event_queue.put(
-                    ("tts_started", {"source": "direct_desktop"}), block=False
-                )
-            except Exception:
-                pass
 
     async def run_tts(self, text: str):
         """Stream provider PCM into the audio pipeline as it arrives."""
@@ -679,7 +641,12 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
             # arrive with partial markdown/XML/tool residue; ElevenLabs is
             # especially sensitive to SSML-like fragments and filler such as
             # "ahhhh", which can become elongated vocal artifacts.
-            cleaned_text = clean_text_for_tts(frame.text, strip_whitespace=False, spoken_prose=True)
+            cleaned_text = clean_text_for_tts(
+                frame.text,
+                strip_whitespace=False,
+                spoken_prose=True,
+                preserve_prosody_tags=True,
+            )
             if not cleaned_text:
                 logger.debug("TTS: TextFrame dropped after ElevenLabs live cleaning")
                 return
@@ -692,8 +659,9 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
                 self._text_buffer = ""
                 return
             
-            # Extract complete sentences and process them immediately
-            sentences, remaining = self._extract_complete_sentences(self._text_buffer)
+            # Extract complete sentences (or opening clause on chunk 1) and process immediately
+            first_chunk_pending = not getattr(self, "_first_chunk_flushed", False)
+            sentences, remaining = self.extract_streaming_chunks(self._text_buffer)
             self._text_buffer = remaining
             
             if sentences:
@@ -734,11 +702,19 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
                     
                     hold = getattr(self, "_sentence_batch_hold", []) or []
                     hold.append(sentence)
-                    if tts_chunk_has_enough_weight(hold):
-                        chunk = " ".join(hold)
+                    flush_opening = first_chunk_pending and not getattr(self, "_read_all_sentences", False)
+                    if flush_opening or tts_chunk_has_enough_weight(hold):
+                        first_chunk_pending = False
+                        raw_chunk = " ".join(hold)
                         self._sentence_batch_hold = []
-                        logger.debug(f"TTS: Synthesizing chunk: '{chunk[:60]}'")
-                        await self._enqueue_sentence(chunk, direction)
+                        chunk = render_for_elevenlabs(
+                            raw_chunk,
+                            supports_dialogue_tags=(getattr(self, "model_id", "") in ELEVENLABS_DIALOGUE_MODELS),
+                        )
+                        if chunk:
+                            self.record_spoken_chunk(strip_prosody_tags(raw_chunk))
+                            logger.debug(f"TTS: Synthesizing chunk: '{chunk[:60]}'")
+                            await self._enqueue_sentence(chunk, direction)
                     else:
                         self._sentence_batch_hold = hold
             else:
@@ -776,13 +752,26 @@ class ElevenLabsTTSService(TTSPipelineMixin, TTSService):
                 if hold:
                     text = " ".join(hold + [text])
                     self._sentence_batch_hold = []
-                logger.debug(f"TTS: Enqueueing remaining text: '{text[:50]}...'")
-                await self._enqueue_sentence(text, direction)
+                rendered = render_for_elevenlabs(
+                    text,
+                    supports_dialogue_tags=(getattr(self, "model_id", "") in ELEVENLABS_DIALOGUE_MODELS),
+                )
+                if rendered:
+                    self.record_spoken_chunk(strip_prosody_tags(text))
+                    logger.debug(f"TTS: Enqueueing remaining text: '{rendered[:50]}...'")
+                    await self._enqueue_sentence(rendered, direction)
             elif getattr(self, "_sentence_batch_hold", None) and not self._cancelled:
                 hold = getattr(self, "_sentence_batch_hold", []) or []
                 self._sentence_batch_hold = []
-                logger.debug("TTS: Enqueueing held short sentence chunk: '%s...'", " ".join(hold)[:50])
-                await self._enqueue_sentence(" ".join(hold), direction)
+                joined = " ".join(hold)
+                rendered = render_for_elevenlabs(
+                    joined,
+                    supports_dialogue_tags=(getattr(self, "model_id", "") in ELEVENLABS_DIALOGUE_MODELS),
+                )
+                if rendered:
+                    self.record_spoken_chunk(strip_prosody_tags(joined))
+                    logger.debug("TTS: Enqueueing held short sentence chunk: '%s...'", rendered[:50])
+                    await self._enqueue_sentence(rendered, direction)
             else:
                 logger.debug("TTS: No remaining text to process (buffer empty or cancelled)")
 

@@ -9,13 +9,10 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from .recursion import RoutingAdapter, RunView, Task, Tree
-from .tree import apply_edits
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE_PY = ROOT / "tests" / "fixtures" / "codegraph" / "py-repo"

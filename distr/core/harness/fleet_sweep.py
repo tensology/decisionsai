@@ -9,13 +9,11 @@ stay ordered within a domain), releases the lease, and returns rows. The merge s
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any, Callable
 
 DEFAULT_PROBE_CONCURRENCY = 4

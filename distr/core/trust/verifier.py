@@ -21,7 +21,6 @@ from typing import Any, Iterable
 
 from .contract import path_allowed
 from .evidence import build_evidence_item
-from .provenance import capture_repo_state, diff_since
 
 _COMMAND_RE = re.compile(
     r"^(?:pytest|python(?:\s+-m)?\s+pytest|npm\s+(?:test|run\s+\w+)|pnpm\s+test|yarn\s+test|"

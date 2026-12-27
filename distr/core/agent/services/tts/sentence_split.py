@@ -41,6 +41,7 @@ _SENTENCE_BOUNDARY_RE = re.compile(
     r"(\s+|$|(?=[A-Z0-9])|(?<=。)|(?<=！)|(?<=？)|(?<=」)|(?<=』))"
 )
 _HAS_STOP_RE = re.compile(r"[.!?؟。！？]")
+_CLAUSE_BOUNDARY_RE = re.compile(r"(?:[,;:]\s+|\s+-\s+)")
 
 
 def spoken_word_count(text: str) -> int:
@@ -143,6 +144,46 @@ def extract_complete_sentences(text: str) -> tuple[list[str], str]:
         return value.replace(_PLACEHOLDER, ".")
 
     return [restore(sentence) for sentence in sentences_raw], restore(remaining)
+
+
+def extract_first_clause(
+    text: str,
+    *,
+    min_words: int = 5,
+    max_words: int = 14,
+) -> tuple[str | None, str]:
+    """Flush the opening clause of a reply early to cut time-to-first-audio.
+
+    Only intended for the first spoken chunk of a conversational turn when no
+    complete sentence has arrived yet. Never splits inside an unclosed angle-
+    bracket prosody tag (``<...>``).
+    """
+    if not text or not text.strip():
+        return None, text or ""
+
+    # If a tag is mid-stream at the tail (e.g. "<pau"), wait for it to close.
+    last_open = text.rfind("<")
+    if last_open != -1 and text.find(">", last_open) == -1:
+        return None, text
+
+    # Prefer a real clause boundary once we have enough words to sound natural.
+    for match in _CLAUSE_BOUNDARY_RE.finditer(text):
+        candidate = text[: match.end()].strip()
+        if spoken_word_count(candidate) >= min_words:
+            # Avoid splitting inside an open prosody tag.
+            if candidate.count("<") != candidate.count(">"):
+                continue
+            return candidate, text[match.end() :]
+
+    # If the opening sentence is very long without punctuation, flush at max_words.
+    words = list(re.finditer(r"\S+", text))
+    if len(words) > max_words:
+        split_at = words[max_words - 1].end()
+        candidate = text[:split_at].strip()
+        if candidate.count("<") == candidate.count(">"):
+            return candidate, text[split_at:].lstrip()
+
+    return None, text
 
 
 SPOKEN_ANNOUNCE_MAX_CHARS = 1500

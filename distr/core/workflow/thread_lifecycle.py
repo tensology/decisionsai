@@ -9,7 +9,6 @@ from sqlalchemy import func
 from distr.core.chat_turns import redact_text
 from distr.core.db import Chat, ChatTurnEvent, get_session
 from distr.core.db.kanban import ProjectExecutionSession
-from distr.core.db.time import utc_now_naive
 from distr.core.db.workflow import AutoWorkflowRun, DevelopmentWorkItem
 from distr.core.workflow.run_control import control_record, lock_control
 from distr.core.secret_redaction import redact_stop_report

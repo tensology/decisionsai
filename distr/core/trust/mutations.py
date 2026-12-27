@@ -16,7 +16,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import uuid
 from typing import Any, Callable
 
 from .propose_confirm import ChangeItem, ProposeConfirmError, confirm as _confirm, propose

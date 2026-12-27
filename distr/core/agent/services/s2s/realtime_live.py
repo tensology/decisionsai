@@ -25,7 +25,6 @@ Wire protocol (OpenAI Realtime-compatible event schema):
 from __future__ import annotations
 
 from array import array
-import asyncio
 import base64
 import json
 import logging
@@ -38,6 +37,7 @@ from PIL import Image
 
 from distr.core.i18n import llm_language_instruction
 from distr.core.safety.egress import check_egress_allowed
+from distr.core.safety.stop_intent import is_stop_phrase
 from .gemini_live_duplex import (
     IN_RATE_HZ,
     MIN_VIDEO_INTERVAL_S,
@@ -138,7 +138,7 @@ def parse_realtime_wire_event(raw: Mapping[str, Any]) -> list[LiveDuplexEvent]:
     if ev_type == "conversation.item.input_audio_transcription.completed":
         text = str(raw.get("transcript") or raw.get("text") or "").strip()
         events = [LiveDuplexEvent("transcript_user", {"text": text, "final": True})]
-        if text.lower().strip(" .!?") in STOP_WORDS:
+        if text.lower().strip(" .!?") in STOP_WORDS or is_stop_phrase(text):
             events.append(LiveDuplexEvent("stop_command", {"text": text}))
         return events
     if ev_type in (

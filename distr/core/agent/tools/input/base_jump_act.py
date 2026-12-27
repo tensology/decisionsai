@@ -168,8 +168,20 @@ class BaseJumpActInput(BaseModel):
     goal: BaseJumpGoalInput = Field(
         description="Immutable run goal written once at run_id start and passed unchanged on each step of run_id."
     )
-    step: BaseJumpStepInput = Field(
-        description="One atomic screen instruction to execute and verify."
+    step: Optional[BaseJumpStepInput] = Field(
+        default=None,
+        description="One atomic screen instruction to execute and verify (omit if providing `steps` batch).",
+    )
+    steps: Optional[list[BaseJumpStepInput]] = Field(
+        default=None,
+        description=(
+            "Optional ordered micro-chain of 2-10 atomic steps executed locally in one RPC call "
+            "with per-step SafetyGate and interrupt checks (faster than 1 LLM round-trip per click)."
+        ),
+    )
+    stop_on_error: bool = Field(
+        default=True,
+        description="When `steps` is provided, halt the batch on the first refusal or failed step.",
     )
     verify_condition: str = Field(
         default="",
@@ -244,11 +256,22 @@ class BaseJumpActTool(BaseTool):
         *,
         run_id: str,
         goal: BaseJumpGoalInput | Mapping[str, Any],
-        step: BaseJumpStepInput | Mapping[str, Any],
+        step: Optional[BaseJumpStepInput | Mapping[str, Any]] = None,
+        steps: Optional[list[BaseJumpStepInput | Mapping[str, Any]]] = None,
+        stop_on_error: bool = True,
         verify_condition: str = "",
         request_frame: bool = False,
     ) -> dict[str, Any]:
         client = self._get_client()
+        if steps:
+            return client.act_batch(
+                run_id=run_id,
+                goal=self._coerce_mapping(goal),
+                steps=[self._coerce_mapping(s) for s in steps],
+                verify_condition=verify_condition,
+                request_frame=bool(request_frame),
+                stop_on_error=bool(stop_on_error),
+            )
         return client.act(
             run_id=run_id,
             goal=self._coerce_mapping(goal),
@@ -262,11 +285,22 @@ class BaseJumpActTool(BaseTool):
         *,
         run_id: str,
         goal: BaseJumpGoalInput | Mapping[str, Any],
-        step: BaseJumpStepInput | Mapping[str, Any],
+        step: Optional[BaseJumpStepInput | Mapping[str, Any]] = None,
+        steps: Optional[list[BaseJumpStepInput | Mapping[str, Any]]] = None,
+        stop_on_error: bool = True,
         verify_condition: str = "",
         request_frame: bool = False,
     ) -> dict[str, Any]:
         client = self._get_client()
+        if steps:
+            return await client.act_batch_async(
+                run_id=run_id,
+                goal=self._coerce_mapping(goal),
+                steps=[self._coerce_mapping(s) for s in steps],
+                verify_condition=verify_condition,
+                request_frame=bool(request_frame),
+                stop_on_error=bool(stop_on_error),
+            )
         return await client.act_async(
             run_id=run_id,
             goal=self._coerce_mapping(goal),
@@ -279,7 +313,9 @@ class BaseJumpActTool(BaseTool):
         self,
         run_id: str,
         goal: BaseJumpGoalInput | Mapping[str, Any],
-        step: BaseJumpStepInput | Mapping[str, Any],
+        step: Optional[BaseJumpStepInput | Mapping[str, Any]] = None,
+        steps: Optional[list[BaseJumpStepInput | Mapping[str, Any]]] = None,
+        stop_on_error: bool = True,
         verify_condition: str = "",
         request_frame: bool = False,
     ) -> str:
@@ -287,6 +323,8 @@ class BaseJumpActTool(BaseTool):
             run_id=run_id,
             goal=goal,
             step=step,
+            steps=steps,
+            stop_on_error=stop_on_error,
             verify_condition=verify_condition,
             request_frame=request_frame,
         )
@@ -296,7 +334,9 @@ class BaseJumpActTool(BaseTool):
         self,
         run_id: str,
         goal: BaseJumpGoalInput | Mapping[str, Any],
-        step: BaseJumpStepInput | Mapping[str, Any],
+        step: Optional[BaseJumpStepInput | Mapping[str, Any]] = None,
+        steps: Optional[list[BaseJumpStepInput | Mapping[str, Any]]] = None,
+        stop_on_error: bool = True,
         verify_condition: str = "",
         request_frame: bool = False,
     ) -> str:
@@ -304,6 +344,8 @@ class BaseJumpActTool(BaseTool):
             run_id=run_id,
             goal=goal,
             step=step,
+            steps=steps,
+            stop_on_error=stop_on_error,
             verify_condition=verify_condition,
             request_frame=request_frame,
         )

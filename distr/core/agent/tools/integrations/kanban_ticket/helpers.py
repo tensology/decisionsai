@@ -11,24 +11,10 @@ import json
 import logging
 import os
 import re
-import shutil
-import unicodedata
-import webbrowser
 from difflib import SequenceMatcher
-from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from distr.core.agent.tool_voice_format import voice_then_reference
-from distr.core.db.orm_compat import orm_get_by_id
-from distr.core.integrations.whatsapp.paths import resolve_whatsapp_media_disk_path
-from distr.core.kanban.ticket_policy import (
-    infer_ticket_complexity,
-    normalize_source_provider,
-    normalize_ticket_complexity,
-    resolve_ticket_complexity,
-)
-from distr.core.kanban.lifecycle import DELIVERY_LANES, ensure_delivery_lanes
-from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from distr.core.agent.ticket_intent import (

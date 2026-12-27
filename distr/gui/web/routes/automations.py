@@ -267,7 +267,71 @@ def create_routes() -> APIRouter:
     async def list_automation_presets():
         from distr.core.automation_presets import list_automation_presets as _list_presets
 
-        return JSONResponse({"presets": _list_presets()})
+        existing = {
+            str(item.get("preset_id") or "").strip().lower(): item
+            for item in list_automations()
+            if item.get("preset_id")
+        }
+        enriched = []
+        for preset in _list_presets():
+            match = existing.get(preset["preset_id"].lower())
+            enriched.append(
+                {
+                    **preset,
+                    "installed": bool(match),
+                    "enabled": bool(match.get("enabled")) if match else False,
+                    "automation_id": match.get("id") if match else None,
+                }
+            )
+        return JSONResponse({"presets": enriched})
+
+    @router.post("/automations/presets/{preset_id}/toggle")
+    async def toggle_automation_preset(preset_id: str):
+        from distr.core.automation_presets import get_automation_preset
+
+        preset = get_automation_preset(preset_id)
+        if not preset:
+            raise HTTPException(404, f"Unknown automation preset: {preset_id}")
+
+        target_key = preset["preset_id"].lower()
+        existing = next(
+            (
+                item
+                for item in list_automations()
+                if str(item.get("preset_id") or "").strip().lower() == target_key
+            ),
+            None,
+        )
+        if existing:
+            new_enabled = not bool(existing.get("enabled"))
+            updated = update_automation(int(existing["id"]), enabled=new_enabled)
+            return JSONResponse(
+                {
+                    "status": "ok",
+                    "action": "toggled",
+                    "enabled": new_enabled,
+                    "automation": updated,
+                }
+            )
+
+        schedule = normalize_schedule(preset.get("schedule") or {"kind": "daily", "time": "09:00"}, strict=True)
+        created = create_automation(
+            name=preset["name"],
+            instruction=preset.get("instruction") or "",
+            schedule=schedule,
+            enabled=True,
+            automation_type=preset.get("automation_type") or "scheduled_instruction",
+            action_config=dict(preset.get("action_config") or {}),
+            preset_id=preset["preset_id"],
+        )
+        return JSONResponse(
+            {
+                "status": "ok",
+                "action": "created",
+                "enabled": True,
+                "automation": created,
+            }
+        )
 
     # automodel 2026-10-22: global CLI harness + model default for automations.
     # mddtoken 2026-10-22: every model-defaults method requires the internal token.

@@ -6,7 +6,6 @@ that the substrate installer owns). Paths derive from root/home so tests and evi
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 

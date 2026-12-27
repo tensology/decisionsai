@@ -167,6 +167,11 @@ class FishAudioTTSService(CloudTTSService):
     def get_sample_rate(self) -> int:
         return _FISH_PCM_RATE
 
+    def _prepare_tts_text(self, text: str) -> str:
+        from distr.core.agent.services.tts.prosody import render_for_fishaudio
+
+        return render_for_fishaudio(text)
+
     def prepare_reply_connection(self) -> None:
         if self._prepared_socket is not None or self._reply_task is not None or not self._fishaudio_api_key:
             return
@@ -252,32 +257,7 @@ class FishAudioTTSService(CloudTTSService):
         await super().cleanup()
 
     def _pcm_frame(self, audio: bytes):
-        if self._speech_volume != 1.0:
-            samples = np.frombuffer(audio, dtype="<i2").astype(np.float32)
-            samples = np.clip(samples * self._speech_volume, -32768, 32767)
-            audio = samples.astype("<i2").tobytes()
-        FrameClass = OutputAudioRawFrame if OutputAudioRawFrame else AudioRawFrame
-        frame = FrameClass(audio=audio, sample_rate=_FISH_PCM_RATE, num_channels=1)
-        if not hasattr(frame, "id") or frame.id is None:
-            frame.id = self._frame_id_counter
-            self._frame_id_counter += 1
-        if not hasattr(frame, "transport_destination"):
-            frame.transport_destination = None
-        if not hasattr(frame, "pts"):
-            frame.pts = None
-        return frame
-
-    def _emit_tts_started_event(self):
-        if not self._tts_session_active or self._tts_started_emitted:
-            return
-        self._tts_started_emitted = True
-        if self.event_queue:
-            try:
-                self.event_queue.put(
-                    ("tts_started", {"source": "direct_desktop"}), block=False
-                )
-            except Exception:
-                pass
+        return self._build_pcm_audio_frame(audio, _FISH_PCM_RATE, apply_volume=True)
 
     def _generate_audio(self, text: str):
         from distr.core.agent.services.tts.fishaudio_client import synthesize_audio

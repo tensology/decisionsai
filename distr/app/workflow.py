@@ -7,7 +7,6 @@ import asyncio
 import json
 import logging
 import threading
-import time
 from typing import Dict, Optional
 
 from PySide6.QtCore import QTimer
@@ -15,7 +14,6 @@ from PySide6.QtCore import QTimer
 from distr.core.settings import load_settings_from_db
 from distr.core.signals import signal_manager
 from distr.core.workflow_agent import WorkflowAgent
-from distr.core.human_engagement import EngagementIntent, HumanEngagementService
 
 logger = logging.getLogger(__name__)
 

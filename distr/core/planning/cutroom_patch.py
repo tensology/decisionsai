@@ -6,7 +6,6 @@ idle tail (+2s / +5s) without re-rolling passing segments or writing manual spli
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 from datetime import datetime, timezone

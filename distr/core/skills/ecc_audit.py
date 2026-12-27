@@ -8,7 +8,6 @@ and an evidence report. Unverified/redundant ECC skills are excluded from generi
 from __future__ import annotations
 
 import json
-import os
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any

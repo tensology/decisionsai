@@ -18,6 +18,7 @@ import re
 from typing import Any, Literal, Mapping, Sequence
 
 from distr.core.instant_commands import Intent, match_instant
+from distr.core.safety.stop_intent import LifecycleIntent, match_stop_intent
 
 ExecutionTier = Literal["instant", "headless", "ax_element", "live_vision"]
 
@@ -38,6 +39,7 @@ class RouteDecision:
     instant_intent: Intent | None = None
     headless_capability: str | None = None
     matched_element_id: int | None = None
+    lifecycle_intent: LifecycleIntent | None = None
 
 
 @dataclass
@@ -90,11 +92,23 @@ def route_request(
     platform: str | None = None,
     available_headless: Sequence[str] | None = None,
     ax_elements: Mapping[int, Mapping[str, Any]] | None = None,
+    active_flight_plan: bool = False,
 ) -> RouteDecision:
     """Choose the fastest, least-disruptive execution tier for ``text``."""
     raw = (text or "").strip()
     if not raw:
         return RouteDecision("live_vision", "empty_request", steals_focus=False)
+
+    # 0. Pre-LLM Flight Plan lifecycle intercept (stop / pause / resume / status in <1ms)
+    if active_flight_plan:
+        lc = match_stop_intent(raw)
+        if lc is not None:
+            return RouteDecision(
+                tier="instant",
+                reason=f"instant_flight_{lc.kind}",
+                steals_focus=False,
+                lifecycle_intent=lc,
+            )
 
     # 1. Sub-millisecond instant command
     intent = match_instant(raw, app=app, platform=platform)

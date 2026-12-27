@@ -21,7 +21,7 @@ from distr.core.agent.libs import (
 from distr.core.agent.services.llm.utils import clean_text_for_tts
 from distr.core.agent.language_detect import KOKORO_DEFAULT_VOICES, get_active_turn_language, kokoro_lang_code
 from distr.core.agent.services.tts.kokoro_timing import load_kokoro, synthesize
-from distr.core.agent.services.tts.sentence_split import extract_complete_sentences
+from distr.core.agent.services.tts.prosody import render_for_kokoro
 from distr.core.agent.services.tts.tts_pipeline_mixin import TTSPipelineMixin
 
 logger = logging.getLogger(__name__)
@@ -151,17 +151,6 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
             logger.warning(f"KokoroTTSService: set_voice failed: {e}")
             self.voice = "af_heart"
 
-    def set_playback_speed(self, speed: float):
-        """Update playback speed in real-time"""
-        self.playback_speed = speed
-        logger.debug(f"Kokoro TTS playback speed updated to {speed:.1f}x")
-    
-    def set_speech_volume(self, volume: int):
-        """Update speech volume in real-time (0-100)"""
-        # Convert volume (0-100) to multiplier (0.0-1.0)
-        self._speech_volume = max(0.0, min(1.0, volume / 100.0))
-        logger.debug(f"Kokoro TTS speech volume updated to {volume}% (multiplier: {self._speech_volume:.2f})")
-
     def set_reference_voice(self, path: str | None):
         """Enable or disable voice cloning. Pass None to disable."""
         if path and os.path.isfile(path):
@@ -182,16 +171,6 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
             else:
                 logger.info("Voice cloning disabled")
     
-    def set_hands_free(self, enabled: bool):
-        """Set hands-free mode state - affects how CancelFrame/InterruptionFrame are handled"""
-        self._is_hands_free = enabled
-        logger.debug(f"TTS hands-free mode: {enabled}")
-    
-    def set_ptt_active(self, active: bool):
-        """Set PTT state."""
-        self._ptt_active = active
-        logger.debug(f"TTS: set_ptt_active(active={active})")
-
     def _route_telegram_flags(self) -> tuple[bool, bool]:
         import threading
 
@@ -252,10 +231,6 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
                 break
         if audio_frame_count > 0:
             logger.debug("TTS: Pushed %s audio frames for sentence", audio_frame_count)
-
-    def _extract_complete_sentences(self, text: str):
-        """Extract complete sentences from text buffer."""
-        return extract_complete_sentences(text)
 
     async def run_tts(self, text: str):
         """Process text and yield audio frames"""
@@ -324,18 +299,61 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
                     break
 
                 phones = []
+                audio = None
+                sample_rate = 24000
                 try:
                     if default_voice:
-                        audio, sample_rate, phones = await loop.run_in_executor(
-                            None,
-                            lambda: synthesize(
-                                self.kokoro, text_chunk, voice=voice, speed=clamped_speed, lang=kokoro_lang_code(language)
-                            ),
+                        kokoro_segments = render_for_kokoro(
+                            text_chunk,
+                            base_voice=voice,
+                            base_speed=clamped_speed,
                         )
+                        seg_parts = []
+                        seg_phones = []
+                        timeline_offset_sec = 0.0
+                        for seg in kokoro_segments:
+                            if self._cancelled:
+                                break
+                            if seg.pause_before_ms > 0:
+                                pad = np.zeros(int(sample_rate * seg.pause_before_ms / 1000.0), dtype=np.float32)
+                                seg_parts.append(pad)
+                                timeline_offset_sec += len(pad) / sample_rate
+                            blend = (seg.blend_voice, seg.blend_weight) if seg.blend_voice and seg.blend_weight > 0 else None
+                            seg_audio, seg_sr, seg_tl = await loop.run_in_executor(
+                                None,
+                                lambda _t=seg.text, _s=seg.speed, _b=blend: synthesize(
+                                    self.kokoro,
+                                    _t,
+                                    voice=voice,
+                                    speed=_s,
+                                    lang=kokoro_lang_code(language),
+                                    style_blend=_b,
+                                ),
+                            )
+                            sample_rate = seg_sr
+                            if seg_audio is not None and len(seg_audio) > 0:
+                                seg_parts.append(seg_audio)
+                                for start_t, end_t, ch in seg_tl:
+                                    seg_phones.append((start_t + timeline_offset_sec, end_t + timeline_offset_sec, ch))
+                                timeline_offset_sec += len(seg_audio) / sample_rate
+                            if seg.pause_after_ms > 0:
+                                pad = np.zeros(int(sample_rate * seg.pause_after_ms / 1000.0), dtype=np.float32)
+                                seg_parts.append(pad)
+                                timeline_offset_sec += len(pad) / sample_rate
+                        if seg_parts:
+                            audio = np.concatenate(seg_parts)
+                            phones = seg_phones
+                            self.record_spoken_chunk(" ".join(s.text for s in kokoro_segments if s.text))
                     else:
+                        from distr.core.agent.services.tts.prosody import strip_prosody_tags
+
+                        plain_chunk = strip_prosody_tags(text_chunk)
+                        if not plain_chunk:
+                            continue
                         audio, sample_rate = await loop.run_in_executor(
-                            None, _synthesize_system_voice, text_chunk, language
+                            None, _synthesize_system_voice, plain_chunk, language
                         )
+                        self.record_spoken_chunk(plain_chunk)
                 except ValueError as e:
                     if "need at least one array to concatenate" in str(e):
                         logger.warning("TTS: No audio frames generated for sentence: %r", text_chunk[:50] if len(text_chunk) > 50 else text_chunk)
@@ -654,8 +672,8 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
                 self._text_buffer = ""
                 return
             
-            # Extract complete sentences and process them immediately
-            sentences, remaining = self._extract_complete_sentences(self._text_buffer)
+            # Extract complete sentences (or opening clause on chunk 1) and process immediately
+            sentences, remaining = self.extract_streaming_chunks(self._text_buffer)
             self._text_buffer = remaining
             
             if sentences:

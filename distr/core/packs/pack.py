@@ -18,11 +18,9 @@ Installed packs are hash-locked in ``skills-lock.json`` and verified by
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import os
 import shutil
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any

@@ -58,7 +58,29 @@ def phone_intervals(chars, durations, samples, bounds, offset, rate):
     return result
 
 
-def synthesize(engine, text, voice, speed, lang):
+def _resolve_style_vector(
+    engine,
+    voice: str,
+    token_len: int,
+    style_blend: tuple[str, float] | None = None,
+):
+    """Return the Kokoro 256-dim style vector, optionally blended with a mood voice."""
+    base_style = engine.get_voice_style(voice)[token_len]
+    if not style_blend:
+        return base_style
+    secondary_voice, weight = style_blend
+    weight = max(0.0, min(0.5, float(weight or 0.0)))
+    if not secondary_voice or weight <= 0.0 or secondary_voice == voice:
+        return base_style
+    try:
+        secondary_style = engine.get_voice_style(secondary_voice)[token_len]
+        return ((1.0 - weight) * base_style + weight * secondary_style).astype(base_style.dtype, copy=False)
+    except Exception:
+        logger.debug("Kokoro style blend voice %r unavailable; using base voice %r", secondary_voice, voice)
+        return base_style
+
+
+def synthesize(engine, text, voice, speed, lang, *, style_blend: tuple[str, float] | None = None):
     if getattr(engine, "avatar_timing", False) is True:
         try:
             from kokoro_onnx import MAX_PHONEME_LENGTH, SAMPLE_RATE, trim_audio
@@ -71,7 +93,7 @@ def synthesize(engine, text, voice, speed, lang):
                 chars = [c for c in batch if c in engine.tokenizer.vocab]
                 audio, durations = engine.sess.run(None, {
                     "tokens": [[0, *ids, 0]],
-                    "style": engine.get_voice_style(voice)[len(ids)],
+                    "style": _resolve_style_vector(engine, voice, len(ids), style_blend),
                     "speed": np.array([speed], dtype=np.float32),
                 })
                 trimmed, bounds = trim_audio(audio)

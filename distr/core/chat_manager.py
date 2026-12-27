@@ -7,7 +7,6 @@ the main GUI process (via ChatManagerQt adapter) and the agent subprocess.
 
 import os
 import json
-import getpass
 import logging
 import threading
 from contextvars import ContextVar, Token

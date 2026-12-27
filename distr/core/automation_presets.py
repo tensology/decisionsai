@@ -168,6 +168,37 @@ AUTOMATION_PRESETS: dict[str, dict[str, Any]] = {
         },
         "schedule": {"kind": "daily", "time": "14:00"},
     },
+    "weekly_storage_hygiene": {
+        "preset_id": "weekly_storage_hygiene",
+        "name": "Weekly storage hygiene",
+        "description": "Compact old event logs, prune stale TTS audio, and keep disk usage lean.",
+        "automation_type": "scheduled_instruction",
+        "instruction": (
+            "Run a quick local storage health check:\n"
+            "1. Inspect disk usage for db/ and tmp/ caches.\n"
+            "2. Prune stale temporary TTS audio files and compact expired progress logs.\n"
+            "3. Report how much space was reclaimed."
+        ),
+        "action_config": {},
+        "schedule": {"kind": "weekly", "time": "03:00", "days": "0"},
+        "requires": ["local"],
+    },
+}
+
+
+_PRESET_REQUIRES: dict[str, list[str]] = {
+    "daily_plan": ["local"],
+    "whatsapp_to_tickets": ["whatsapp"],
+    "morning_inbox_scan": ["gmail"],
+    "whatsapp_work_pulse": ["whatsapp"],
+    "timesheet_export_25th": ["local"],
+    "end_of_day_wrap": ["local"],
+    "weekly_board_review": ["local"],
+    "email_action_items": ["gmail"],
+    "jira_morning_intake": ["gmail", "jira"],
+    "friday_time_summary": ["local"],
+    "proactive_work_scan": ["local"],
+    "weekly_storage_hygiene": ["local"],
 }
 
 
@@ -175,15 +206,17 @@ def list_automation_presets() -> list[dict[str, Any]]:
     """Return preset definitions for the Automations UI."""
     rows: list[dict[str, Any]] = []
     for preset in AUTOMATION_PRESETS.values():
+        pid = preset["preset_id"]
         rows.append(
             {
-                "preset_id": preset["preset_id"],
+                "preset_id": pid,
                 "name": preset["name"],
                 "description": preset.get("description") or "",
                 "automation_type": preset.get("automation_type") or "scheduled_instruction",
                 "instruction": preset.get("instruction") or "",
                 "action_config": dict(preset.get("action_config") or {}),
                 "schedule": dict(preset.get("schedule") or {"kind": "daily", "time": "09:00"}),
+                "requires": list(preset.get("requires") or _PRESET_REQUIRES.get(pid, ["local"])),
             }
         )
     return rows
@@ -196,12 +229,14 @@ def get_automation_preset(preset_id: str) -> dict[str, Any] | None:
     preset = AUTOMATION_PRESETS.get(key)
     if not preset:
         return None
+    pid = preset["preset_id"]
     return {
-        "preset_id": preset["preset_id"],
+        "preset_id": pid,
         "name": preset["name"],
         "description": preset.get("description") or "",
         "automation_type": preset.get("automation_type") or "scheduled_instruction",
         "instruction": preset.get("instruction") or "",
         "action_config": dict(preset.get("action_config") or {}),
         "schedule": dict(preset.get("schedule") or {"kind": "daily", "time": "09:00"}),
+        "requires": list(preset.get("requires") or _PRESET_REQUIRES.get(pid, ["local"])),
     }

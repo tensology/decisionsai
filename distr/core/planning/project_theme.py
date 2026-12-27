@@ -17,7 +17,6 @@ shipped default is used unchanged. A wrong theme is worse than a generic one.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from pathlib import Path

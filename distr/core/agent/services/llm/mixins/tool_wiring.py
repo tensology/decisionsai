@@ -1,15 +1,8 @@
 """Tool discovery, RequestToolTool callback wiring, and per-turn tool filtering."""
-import asyncio
 import json
 import logging
-import os
-import platform
 import re
-import time
-from typing import Optional
 
-from distr.core.signals import signal_manager
-from distr.core.agent.services.llm.text_utils import clean_text_for_tts
 
 logger = logging.getLogger(__name__)
 

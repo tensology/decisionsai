@@ -37,6 +37,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 from PySide6 import QtCore, QtWidgets
 
 from distr.core.agent.services.live.actuator import BaseJumpActuator
+from distr.core.agent.services.live.flight_plan import flight_plan_manager
 from distr.gui.copilot_overlay import CopilotAnnotationState, create_qt_copilot_overlay
 from distr.gui.oracle.live_panel import LiveDisplayOption, format_confirmation_prompt
 
@@ -330,6 +331,40 @@ class GuiActuatorRpcHost(QtCore.QObject):
                     verify_condition=str(params.get("verify_condition") or ""),
                     request_frame=bool(params.get("request_frame", False)),
                 )
+            elif method == "act_batch":
+                res = self._actuator.act_batch_sync(
+                    run_id=str(params.get("run_id") or ""),
+                    goal=params.get("goal"),
+                    steps=list(params.get("steps") or []),
+                    verify_condition=str(params.get("verify_condition") or ""),
+                    request_frame=bool(params.get("request_frame", False)),
+                    stop_on_error=bool(params.get("stop_on_error", True)),
+                )
+            elif method == "flight_start":
+                res = flight_plan_manager.start_plan(
+                    dict(params.get("plan") or params),
+                    actuator=self._actuator,
+                )
+            elif method == "flight_status":
+                res = flight_plan_manager.status(params.get("plan_id"))
+            elif method == "flight_pause":
+                res = flight_plan_manager.pause_plan(
+                    params.get("plan_id"),
+                    reason=str(params.get("reason") or "rpc_pause"),
+                )
+            elif method == "flight_resume":
+                res = flight_plan_manager.resume_plan(
+                    params.get("plan_id"),
+                    reason=str(params.get("reason") or "rpc_resume"),
+                )
+            elif method == "flight_stop":
+                pid = params.get("plan_id")
+                reason = str(params.get("reason") or "rpc_stop")
+                res = (
+                    flight_plan_manager.stop_plan(str(pid), reason=reason)
+                    if pid
+                    else flight_plan_manager.stop_all(reason=reason)
+                )
             else:
                 res = {
                     "ok": False,
@@ -599,6 +634,27 @@ class ActuatorRpcClient:
                     verify_condition=str(params.get("verify_condition") or ""),
                     request_frame=bool(params.get("request_frame", False)),
                 )
+            if method == "act_batch":
+                return await act.act_batch(
+                    run_id=str(params.get("run_id") or ""),
+                    goal=params.get("goal"),
+                    steps=list(params.get("steps") or []),
+                    verify_condition=str(params.get("verify_condition") or ""),
+                    request_frame=bool(params.get("request_frame", False)),
+                    stop_on_error=bool(params.get("stop_on_error", True)),
+                )
+            if method == "flight_start":
+                return flight_plan_manager.start_plan(dict(params.get("plan") or params), actuator=act)
+            if method == "flight_status":
+                return flight_plan_manager.status(params.get("plan_id"))
+            if method == "flight_pause":
+                return flight_plan_manager.pause_plan(params.get("plan_id"), reason=str(params.get("reason") or "rpc_pause"))
+            if method == "flight_resume":
+                return flight_plan_manager.resume_plan(params.get("plan_id"), reason=str(params.get("reason") or "rpc_resume"))
+            if method == "flight_stop":
+                pid = params.get("plan_id")
+                reason = str(params.get("reason") or "rpc_stop")
+                return flight_plan_manager.stop_plan(str(pid), reason=reason) if pid else flight_plan_manager.stop_all(reason=reason)
             if method == "ping":
                 return {"ok": True, "status": "pong", "inprocess": True, "mic_touched": False, "live_socket_open": False}
             if method == "warm":
@@ -681,6 +737,27 @@ class ActuatorRpcClient:
                     verify_condition=str(params.get("verify_condition") or ""),
                     request_frame=bool(params.get("request_frame", False)),
                 )
+            if method == "act_batch":
+                return act.act_batch_sync(
+                    run_id=str(params.get("run_id") or ""),
+                    goal=params.get("goal"),
+                    steps=list(params.get("steps") or []),
+                    verify_condition=str(params.get("verify_condition") or ""),
+                    request_frame=bool(params.get("request_frame", False)),
+                    stop_on_error=bool(params.get("stop_on_error", True)),
+                )
+            if method == "flight_start":
+                return flight_plan_manager.start_plan(dict(params.get("plan") or params), actuator=act)
+            if method == "flight_status":
+                return flight_plan_manager.status(params.get("plan_id"))
+            if method == "flight_pause":
+                return flight_plan_manager.pause_plan(params.get("plan_id"), reason=str(params.get("reason") or "rpc_pause"))
+            if method == "flight_resume":
+                return flight_plan_manager.resume_plan(params.get("plan_id"), reason=str(params.get("reason") or "rpc_resume"))
+            if method == "flight_stop":
+                pid = params.get("plan_id")
+                reason = str(params.get("reason") or "rpc_stop")
+                return flight_plan_manager.stop_plan(str(pid), reason=reason) if pid else flight_plan_manager.stop_all(reason=reason)
             if method == "ping":
                 return {"ok": True, "status": "pong", "inprocess": True, "mic_touched": False, "live_socket_open": False}
             if method == "warm":
@@ -739,6 +816,54 @@ class ActuatorRpcClient:
                 "step": dict(step),
                 "verify_condition": verify_condition,
                 "request_frame": bool(request_frame),
+            },
+            timeout_s=timeout_s,
+        )
+
+    async def act_batch_async(
+        self,
+        *,
+        run_id: str,
+        goal: Mapping[str, Any],
+        steps: Sequence[Mapping[str, Any]],
+        verify_condition: str = "",
+        request_frame: bool = False,
+        stop_on_error: bool = True,
+        timeout_s: Optional[float] = None,
+    ) -> dict[str, Any]:
+        return await self.request_async(
+            "act_batch",
+            {
+                "run_id": run_id,
+                "goal": dict(goal),
+                "steps": [dict(s) for s in steps],
+                "verify_condition": verify_condition,
+                "request_frame": bool(request_frame),
+                "stop_on_error": bool(stop_on_error),
+            },
+            timeout_s=timeout_s,
+        )
+
+    def act_batch(
+        self,
+        *,
+        run_id: str,
+        goal: Mapping[str, Any],
+        steps: Sequence[Mapping[str, Any]],
+        verify_condition: str = "",
+        request_frame: bool = False,
+        stop_on_error: bool = True,
+        timeout_s: Optional[float] = None,
+    ) -> dict[str, Any]:
+        return self.request_sync(
+            "act_batch",
+            {
+                "run_id": run_id,
+                "goal": dict(goal),
+                "steps": [dict(s) for s in steps],
+                "verify_condition": verify_condition,
+                "request_frame": bool(request_frame),
+                "stop_on_error": bool(stop_on_error),
             },
             timeout_s=timeout_s,
         )

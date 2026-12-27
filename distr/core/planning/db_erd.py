@@ -19,7 +19,6 @@ import tempfile
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
