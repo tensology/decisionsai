@@ -20,7 +20,8 @@ AVATARS_DIR = PROJECT_ROOT / "assets" / "avatars"
 
 SHIPPED_SKINS = BUILTIN_SKIN_IDS
 
-AVATAR_SKINS = [s for s in SHIPPED_SKINS if s not in {"oracle", "hayley", "headphone-llama"}]
+CHARACTER_SKINS = [s for s in SHIPPED_SKINS if s != "oracle"]
+ANIMATED_14_SKINS = list(CHARACTER_SKINS)
 
 
 def _load_skin(name: str):
@@ -110,47 +111,37 @@ class TestOracleSkin:
         assert oracle.rendering.glow_on_hold is True
 
 
-# ---------------------------------------------------------------------------
-# 5: Clippy skin specific assertions
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("skin_name", ANIMATED_14_SKINS)
+def test_character_skin_ships_all_14_distinct_webm_animations(skin_name: str) -> None:
+    config = _load_skin(skin_name)
+    folder = AVATARS_DIR / skin_name
+    assert config.type == "avatar"
+    assert config.rendering.chroma_key == (0, 255, 0)
+    assert set(config.events) == set(EVENT_HOOKS)
+    animations = {response.animation for response in config.events.values()}
+    assert len(animations) == len(EVENT_HOOKS)
+    assert all(name.endswith(".webm") and (folder / name).is_file() for name in animations)
 
 
-class TestClippySkin:
-    """Validates: Requirement 12.2"""
+@pytest.mark.parametrize(
+    "skin_name",
+    ["eric", "anime-heroine", "kung-fu-fighter", "ninja", "superhero", "tarzan", "layla", "potato"],
+)
+def test_rollout_skins_keep_transparent_640_stills(skin_name: str) -> None:
+    for still_name in ("idle.webp", "drop.webp"):
+        with Image.open(AVATARS_DIR / skin_name / still_name) as image:
+            assert image.size == (640, 640)
+            assert image.mode == "RGBA"
+            assert not image.is_animated
+            alpha = image.getchannel("A")
+            assert alpha.getextrema() == (0, 255)
+            assert all(alpha.getpixel(point) == 0 for point in [(0, 0), (639, 0), (0, 639), (639, 639)])
 
-    @pytest.fixture()
-    def clippy(self):
-        return _load_skin("clippy")
 
-    def test_type(self, clippy) -> None:
-        assert clippy.type == "avatar"
+def test_retired_built_in_art_is_absent():
+    from distr.core.skin_migration import RETIRED_SKIN_REPLACEMENTS
 
-    def test_name(self, clippy) -> None:
-        assert clippy.name == "Clippy"
-
-    def test_tts_response_show_chat_bubble(self, clippy) -> None:
-        # The "..." speaking bubble is no longer shown by shipped skins.
-        assert clippy.events["tts_response"].show_chat_bubble is False
-
-    def test_tts_response_show_player(self, clippy) -> None:
-        # Clippy speaks on screen with the voice player pill on.
-        assert clippy.events["tts_response"].show_player is True
-
-    def test_rendering_shape(self, clippy) -> None:
-        assert clippy.rendering.shape == "square"
-
-    def test_rendering_border(self, clippy) -> None:
-        assert clippy.rendering.border is False
-
-    def test_rendering_shadow(self, clippy) -> None:
-        assert clippy.rendering.shadow is False
-
-    def test_rendering_glow_on_hold(self, clippy) -> None:
-        assert clippy.rendering.glow_on_hold is False
-
-    def test_has_transitions(self, clippy) -> None:
-        assert isinstance(clippy.transitions, dict)
-        assert "idle-thinking" in clippy.transitions
+    assert all(not (AVATARS_DIR / folder).exists() for folder in RETIRED_SKIN_REPLACEMENTS)
 
 
 # ---------------------------------------------------------------------------
@@ -159,10 +150,10 @@ class TestClippySkin:
 
 # Skins that ask for the animated voice player pill while they speak. Every
 # other skin leaves it off; the switch lives in Settings > Skins.
-VOICE_PLAYER_SKINS = {"oracle", "madame-patate", "clippy"}
+VOICE_PLAYER_SKINS = {"oracle", "superhero", "headphone-llama"}
 
 
-@pytest.mark.parametrize("skin_name", AVATAR_SKINS)
+@pytest.mark.parametrize("skin_name", CHARACTER_SKINS)
 def test_avatar_tts_show_chat_bubble(skin_name: str) -> None:
     """No shipped skin shows a "..." bubble while speaking.
 
@@ -193,29 +184,13 @@ def test_builtin_skin_ships_its_configured_animations(skin_name: str) -> None:
 
 def test_hayley_runtime_states_use_their_matching_animations() -> None:
     hayley = _load_skin("hayley")
-    expected = {
-        "idle": "idle.webm",
-        "hands_free_listening": "hands-free-listening.webm",
-        "ptt_active": "ptt-active.webm",
-        "dictation": "dictation.webm",
-        "ticket_dictation": "ticket-dictation.webm",
-        "recording_action": "recording-action.webm",
-        "file_drop_success": "file-drop-success.webm",
-        "tts_response": "tts-response.webm",
-        "running_action": "running-action.webm",
-        "running_step_runner": "running-step-runner.webm",
-        "snippet_copied": "snippet-copied.webm",
-        "needs_attention": "needs-attention.webm",
-        "thinking": "thinking.webm",
-        "talking": "talking.webm",
-    }
-
-    assert {
-        hook: hayley.events[hook].animation
-        for hook in expected
-    } == expected
-    assert set(hayley.events) == set(expected) == set(EVENT_HOOKS)
-    assert all((AVATARS_DIR / "hayley" / name).is_file() for name in expected.values())
+    expected_hooks = set(EVENT_HOOKS)
+    assert set(hayley.events) == expected_hooks
+    assert all(
+        hayley.events[hook].animation.endswith(".webm")
+        and (AVATARS_DIR / "hayley" / hayley.events[hook].animation).is_file()
+        for hook in expected_hooks
+    )
 
 
 def test_headphone_llama_ships_a_distinct_asset_for_every_behavior() -> None:

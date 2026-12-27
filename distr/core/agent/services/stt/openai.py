@@ -83,9 +83,15 @@ class OpenAIWhisperSTTService(BaseSTTService):
         super().__init__(event_queue=event_queue, is_hands_free=is_hands_free, **kwargs)
 
         # OpenAI-specific state
-        self.api_key = api_key
+        from distr.core.trial_proxy import resolve_stt_endpoint
+
+        resolved_base_url, resolved_key = resolve_stt_endpoint(api_key)
+        self.api_key = resolved_key
         self.model = model
-        self.client = OpenAI(api_key=api_key)
+        client_kwargs = {"api_key": resolved_key}
+        if resolved_base_url != "https://api.openai.com/v1":
+            client_kwargs["base_url"] = resolved_base_url
+        self.client = OpenAI(**client_kwargs)
         self._transcription_prompt = (prompt or "").strip() or None
         # "near_field" | "far_field" | None (disabled)
         self._noise_reduction = noise_reduction if noise_reduction in ("near_field", "far_field") else None

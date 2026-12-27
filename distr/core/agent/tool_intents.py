@@ -468,6 +468,25 @@ _RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             r"\b(run|play|execute)\s+it\b",
         ),
     ),
+    (
+        "stop_action",
+        (
+            r"\b(stop|cancel|abort)\s+(?:the\s+|this\s+|that\s+|current\s+)?action\b",
+        ),
+    ),
+    (
+        "start_recording",
+        (
+            r"\b(start|begin)\s+recording\b",
+            r"\brecord\s+(?:an?\s+|new\s+)?action\b",
+        ),
+    ),
+    (
+        "stop_recording",
+        (
+            r"\b(stop|end|finish)\s+recording\b",
+        ),
+    ),
 )
 
 

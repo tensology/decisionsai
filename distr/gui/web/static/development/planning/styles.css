@@ -2571,6 +2571,10 @@ button.plan-doc-add:hover { color: var(--studio-text); }
     background: #0b1120;
     border-radius: 4px;
 }
+.iface-node.is-storyboard,
+.iface-node[data-storyboard="true"] {
+    background: #0b1120 !important;
+}
 
 /* Unified single-chevron, single-line selects across Plan composer, panels, and inspector */
 .plan-artifact-picker select,

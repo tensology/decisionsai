@@ -774,7 +774,9 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
         const banner = state.error ? `<p class="reports-error" role="alert">${esc(state.error)}</p>` : '';
         if (!data) {
             updateCalendarClock();
-            const empty = banner + (state.loading ? '<p class="reports-muted">Loading report…</p>' : '');
+            const empty = banner + (state.loading
+                ? (window.DecisionsUI?.loaderHtml ? window.DecisionsUI.loaderHtml('Loading report...') : '<div class="dui-loader" role="status"><span class="dui-spinner dui-spinner--lg" aria-hidden="true"></span><span class="dui-loader__label">Loading report...</span></div>')
+                : '');
             view.innerHTML = empty;
             statsView.innerHTML = empty;
             root.dataset.reportsReady = '1';
@@ -1723,7 +1725,9 @@ export function createPeriodReport({ api, root, escapeHtml, getPinnedProjectIds 
             scheduleCalendarClock();
             connectLiveSync();
             clearInterval(liveReconcile);
-            liveReconcile = setInterval(() => scheduleLiveRefresh(), LIVE_RECONCILE_MS);
+            liveReconcile = setInterval(() => {
+                if (!document.hidden) scheduleLiveRefresh();
+            }, LIVE_RECONCILE_MS);
             if (!state.data || state.error) load();
             else {
                 render();

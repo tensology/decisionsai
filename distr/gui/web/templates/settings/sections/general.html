@@ -255,11 +255,6 @@
                     </div>
 
                     <div class="audio-device-actions flex flex-col gap-3 w-24">
-                        <button type="button" id="audio_save_button"
-                                class="px-4 py-2 bg-[#152054] border border-white/20 text-white text-sm rounded
-                                        hover:bg-white/10 transition-colors">
-                            Set/Save
-                        </button>
                         <button type="button" id="audio_detect_button"
                                 class="px-4 py-2 bg-[#152054] border border-white/20 text-white text-sm rounded
                                         hover:bg-white/10 transition-colors">
@@ -438,39 +433,6 @@
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-4 items-stretch">
-                    <!-- OpenAI TTS model / instructions -->
-                    <div id="openai_voice_options" class="hidden md:col-span-2 w-full border border-[#565869] rounded-lg p-5 bg-[#1a1f3a]">
-                        <div id="openai_tts_deprecation_banner" role="alert"
-                             class="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-                            <strong id="openai_tts_deprecation_title" class="font-semibold text-amber-100">OpenAI TTS deprecates January 6, 2027:</strong>
-                            <span id="openai_tts_deprecation_text">
-                                OpenAI is shutting off legacy TTS models (tts-1, tts-1-hd, gpt-4o-mini-tts) on January 6, 2027. You can continue using them until then, after which OpenAI TTS will automatically retire. Switch to Fish Audio, ElevenLabs, Kokoro, Coqui, or Supertonic before that date.
-                            </span>
-                        </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
-                            <div>
-                                <label for="openai_tts_model" class="block text-sm font-semibold text-[#ececf1] mb-2">OpenAI TTS model:</label>
-                                <select id="openai_tts_model" name="openai_tts_model"
-                                        class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-4 py-2 text-white
-                                                focus:outline-none focus:border-[#10a37f] transition-colors cursor-pointer">
-                                    <option value="tts-1">tts-1 (low latency)</option>
-                                    <option value="tts-1-hd">tts-1-hd (higher quality)</option>
-                                    <option value="gpt-4o-mini-tts">gpt-4o-mini-tts (steerable)</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label for="openai_tts_instructions" class="block text-sm font-semibold text-[#ececf1] mb-2">Speaking instructions:</label>
-                                <input type="text" id="openai_tts_instructions" name="openai_tts_instructions"
-                                       placeholder="e.g. Warm, calm, moderate pace (gpt-4o-mini-tts only)"
-                                       class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-4 py-2 text-white
-                                               focus:outline-none focus:border-[#10a37f] transition-colors">
-                            </div>
-                        </div>
-                        <p class="text-xs text-[#7a7c8c] mt-2">
-                            Instructions are sent only for gpt-4o-mini-tts. Legacy tts-1 / tts-1-hd ignore them.
-                        </p>
-                    </div>
-
                     <!-- ElevenLabs voice options -->
                     <div id="elevenlabs_voice_options" class="hidden md:col-span-2 w-full border border-[#565869] rounded-lg p-5 bg-[#1a1f3a]">
                         <div class="mb-4">

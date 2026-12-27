@@ -93,9 +93,43 @@
         }
     });
 
+    function loaderHtml(label, opts) {
+        opts = opts || {};
+        var text = label == null ? 'Loading...' : String(label);
+        var compact = opts.compact ? ' dui-loader--compact' : '';
+        var size = opts.compact ? '' : ' dui-spinner--lg';
+        return '<div class="dui-loader' + compact + '" role="status" aria-live="polite">' +
+            '<span class="dui-spinner' + size + '" aria-hidden="true"></span>' +
+            (text ? '<span class="dui-loader__label">' + esc(text) + '</span>' : '') +
+            '</div>';
+    }
+
+    function showPageLoader(label, id) {
+        var el = document.getElementById(id || 'dui-page-loader');
+        if (!el) return;
+        if (label) {
+            var lbl = el.querySelector('.dui-loader__label');
+            if (lbl) lbl.textContent = String(label);
+        }
+        el.hidden = false;
+        el.classList.remove('is-hidden');
+    }
+
+    function hidePageLoader(id) {
+        var el = document.getElementById(id || 'dui-page-loader');
+        if (!el) return;
+        el.classList.add('is-hidden');
+        window.setTimeout(function () {
+            if (el.classList.contains('is-hidden')) el.hidden = true;
+        }, 160);
+    }
+
     window.DecisionsUI = {
         esc: esc,
         openModal: openModal,
         closeModal: closeModal,
+        loaderHtml: loaderHtml,
+        showPageLoader: showPageLoader,
+        hidePageLoader: hidePageLoader,
     };
 })();

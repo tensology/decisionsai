@@ -20,16 +20,16 @@ from PySide6.QtCore import QObject, Signal, QTimer, QUrl
 try:
     from PySide6.QtWebSockets import QWebSocket
 except ImportError:
-    from PySide6.QtWebSockets import QWebSocket
+    QWebSocket = None
 
 import requests
 
-# PyAutoGUI - import at module level and disable FAILSAFE
+# PyAutoGUI - import at module level and disable FAILSAFE (guard headless/Wayland KeyError: DISPLAY)
 try:
     import pyautogui
     pyautogui.FAILSAFE = False
     pyautogui.PAUSE = 0
-except ImportError:
+except Exception:
     pyautogui = None
 
 # Configure logging
@@ -245,6 +245,7 @@ class TelegramWebSocketManager(
 
         # QWebSocket Setup
         self.socket = QWebSocket()
+        self._configure_socket_tls()
         # Default to direct WebSocket networking (no system proxy auto-detection).
         # On some macOS setups, PAC/proxy resolution causes intermittent
         # HostNotFound/Can't assign requested address errors for long-lived WS.
@@ -266,10 +267,9 @@ class TelegramWebSocketManager(
         self.socket.binaryMessageReceived.connect(self._on_binary_message)
         self.socket.error.connect(self._on_error)
 
-        # SSL error handling — Qt on macOS sometimes rejects valid certs from
-        # new intermediates (e.g. Let's Encrypt E8) that aren't yet in the
-        # system trust store.  Log the errors but allow the connection so
-        # the WebSocket handshake can proceed.
+        # SSL error handling: certifi CA bundle is loaded in _configure_socket_tls()
+        # so valid Let's Encrypt chains (including newer intermediates like E8)
+        # verify cleanly without disabling TLS validation.
         try:
             self.socket.sslErrors.connect(self._on_ssl_errors)
         except AttributeError:
@@ -1188,25 +1188,6 @@ class TelegramWebSocketManager(
         else:
             self._log_detailed(f"SOCKET ERROR (suppressed): {err_str}")
 
-        # If host resolution for the www subdomain is flaky, fall back to apex.
-        # Both hosts terminate on the same endpoint; this avoids repeated
-        # reconnect loops when local DNS intermittently fails on one name.
-        try:
-            lowered = (err_str or "").lower()
-            host_resolution_err = ("host not found" in lowered) or ("can't assign requested address" in lowered)
-            if host_resolution_err and "decisions.tensology.com" in self.server_url:
-                fallback = self.server_url.replace("decisions.tensology.com", "decisions.tensology.com")
-                if fallback != self.server_url:
-                    if not self._dns_fallback_applied:
-                        logger.info(
-                            "[Telegram] Trying alternate relay host: %s",
-                            relay_endpoint_label(fallback),
-                        )
-                        self._dns_fallback_applied = True
-                    self.server_url = fallback
-        except Exception:
-            pass
-
         # Trigger immediate reconnect for connection-level errors (TLS, remote closed, etc.)
         # Only schedule if no reconnect is already pending — don't reset backoff on repeated errors.
         if not self._active_disconnect:
@@ -1217,20 +1198,43 @@ class TelegramWebSocketManager(
                 logger.debug("[Telegram] Scheduling immediate reconnect after socket error")
                 self._reconnect_timer.start(min(self._reconnect_delay_ms, 1000))  # 1s initial retry
 
+    def _configure_socket_tls(self) -> None:
+        """Attach certifi's CA bundle so Qt on macOS verifies Let's Encrypt chains cleanly."""
+        try:
+            import certifi
+            from PySide6.QtNetwork import QSslCertificate, QSslConfiguration
+
+            ca_certs = QSslCertificate.fromPath(certifi.where())
+            if ca_certs and hasattr(self.socket, "sslConfiguration"):
+                ssl_cfg = self.socket.sslConfiguration()
+                merged = list(ssl_cfg.caCertificates()) + list(ca_certs)
+                ssl_cfg.setCaCertificates(merged)
+                self.socket.setSslConfiguration(ssl_cfg)
+        except Exception as exc:
+            logger.debug("[Telegram] Could not load certifi CA bundle into Qt SSL: %s", exc)
+
     def _on_ssl_errors(self, errors):
-        """Handle Qt SSL verification errors during WebSocket handshake."""
+        """Handle Qt SSL verification errors during WebSocket handshake (fail closed)."""
         error_descriptions = []
         for err in errors:
             error_descriptions.append(err.errorString())
-        logger.warning(
-            "[Telegram] ⚠️ SSL errors during handshake (%d): %s — ignoring and proceeding",
+        allow_insecure = str(os.environ.get("DECISIONSAI_ALLOW_INSECURE_WS", "")).strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+        if allow_insecure:
+            logger.warning(
+                "[Telegram] ⚠️ SSL errors during handshake (%d): %s — ignoring because DECISIONSAI_ALLOW_INSECURE_WS is enabled",
+                len(errors), "; ".join(error_descriptions),
+            )
+            self.socket.ignoreSslErrors()
+            return
+        logger.error(
+            "[Telegram] ❌ SSL verification failed during handshake (%d): %s — refusing insecure connection",
             len(errors), "; ".join(error_descriptions),
         )
-        # Allow the connection despite SSL errors — our server uses a valid
-        # Let's Encrypt cert, but Qt's SSL backend on macOS may not yet trust
-        # new intermediates (E8).  Ignoring is safe here because we verify
-        # the host and rely on websocket/session auth.
-        self.socket.ignoreSslErrors()
 
     # ── Sleep prevention ──
 
@@ -1535,6 +1539,14 @@ class TelegramWebSocketManager(
                         self.chat_id = new_chat_id
                         self._chat_id_confirmed = True
                         self._update_stored_connection_data(chat_id=self.chat_id)
+
+            elif msg_type == "e2ee_envelope":
+                session = getattr(self, "_remote_e2ee_session_instance", None)
+                if session is not None and session.is_ready():
+                    inner = session.decrypt(data)
+                    if isinstance(inner, dict) and inner.get("type") != "e2ee_envelope":
+                        self._on_message(json.dumps(inner))
+                return
 
             elif msg_type == "remote_control":
                 from distr.core.integrations.telegram.remote_control_commands_mixin import FAST_INPUT_COMMANDS

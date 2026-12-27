@@ -153,6 +153,7 @@ class SignalManager(QObject):
     action_playback_stopped = Signal(str)        # playback stopped/failed (reason)
     start_action_recording = Signal()            # Request to start recording
     start_action_recording_with_id = Signal(int)
+    start_action_recording_with_title = Signal(str)
     stop_action_recording = Signal()             # Request to stop recording
     waiting_for_action_name = Signal(int)
     set_action_name = Signal(int, str)
@@ -160,6 +161,7 @@ class SignalManager(QObject):
 
     # Action signals
     action_created = Signal(int)
+    play_action_by_id = Signal(int)
     play_action_by_name = Signal(str)
     play_recording_file = Signal(str)
     speak_text_directly = Signal(str)

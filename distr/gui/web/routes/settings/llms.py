@@ -1757,6 +1757,7 @@ def register_routes(router, templates):
         compare_model: str = "",
         sort: str = "performance",
         limit: int = 160,
+        category: str = "",
     ):
         from distr.core.services.llm_benchmark_service import build_llm_benchmark_payload
 
@@ -1768,6 +1769,7 @@ def register_routes(router, templates):
             compare_model=compare_model,
             sort=sort,
             limit=safe_limit,
+            category=category,
         )
         return JSONResponse(payload)
 

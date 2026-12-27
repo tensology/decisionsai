@@ -14,6 +14,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -21,6 +22,22 @@ logger = logging.getLogger(__name__)
 
 # Path to the worker script (same directory as this file)
 _WORKER_SCRIPT = str(Path(__file__).with_name("recorder_worker.py"))
+
+
+def _drain_stderr(pipe, label: str) -> None:
+    """Drain child stderr in a daemon thread so the OS pipe buffer can never deadlock."""
+    try:
+        for raw in iter(pipe.readline, b""):
+            line = raw.decode("utf-8", errors="replace").rstrip()
+            if line:
+                logger.debug("[%s stderr] %s", label, line)
+    except Exception:
+        pass
+    finally:
+        try:
+            pipe.close()
+        except Exception:
+            pass
 
 
 class ActionRecorderProcess:
@@ -112,17 +129,8 @@ class ActionRecorderProcess:
     def start(self):
         """Start the recording subprocess. Returns (success, filename_or_error)."""
         try:
-            self._proc = subprocess.Popen(
-                [sys.executable, _WORKER_SCRIPT],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,  # worker logs go to stderr
-                text=False,  # binary mode — we handle encoding ourselves
-                bufsize=0,
-            )
-            # Wrap stdin for text writes
-            import io
-            self._proc.stdin = io.TextIOWrapper(self._proc.stdin, encoding="utf-8", line_buffering=True)
+            from distr.core.actions.warm_worker import warm_worker_pool
+            self._proc = warm_worker_pool.acquire(_WORKER_SCRIPT, label="recorder_worker")
 
             # Send init config
             self._send({

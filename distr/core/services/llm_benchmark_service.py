@@ -1302,6 +1302,89 @@ def build_use_case_recommendations(leaderboard: list[dict[str, Any]]) -> list[di
     ]
 
 
+_MEDIA_LEADERBOARD_CATALOG: dict[str, list[dict[str, Any]]] = {
+    "video": [
+        {"id": "kie:veo-3-1:veo3_fast", "label": "Veo 3.1 Fast (Kie.ai)", "provider": "Kie.ai", "quality": 92, "reliability": 94, "cost_usd": 0.30, "latency_s": 42, "tier": "Best Value Aggregator", "best_for": "Best overall quality-to-price 8s 720p video with first/last frame control."},
+        {"id": "kie:kling-4.0/flash-reference-to-video:720p", "label": "Kling 4.0 Flash Ref-to-Video (Kie.ai)", "provider": "Kie.ai", "quality": 90, "reliability": 91, "cost_usd": 0.565, "latency_s": 55, "tier": "Best Value Aggregator", "best_for": "Multi-reference storyboard & pre-vis conditioned 10s video."},
+        {"id": "kie:veo-3-1:veo3_lite", "label": "Veo 3.1 Lite (Kie.ai)", "provider": "Kie.ai", "quality": 85, "reliability": 93, "cost_usd": 0.15, "latency_s": 28, "tier": "Best Value Aggregator", "best_for": "Fastest, lowest-cost 8s video drafts on the Pareto frontier."},
+        {"id": "pixazo:seedance-2-5-flash/text-to-video", "label": "Seedance 2.5 Flash (Pixazo)", "provider": "Pixazo", "quality": 84, "reliability": 90, "cost_usd": 0.282, "latency_s": 24, "tier": "Best Value Aggregator", "best_for": "Fast 4s-8s clips and first/last-frame interpolation via Pixazo."},
+        {"id": "kie:kling-2.6/text-to-video", "label": "Kling 2.6 (Kie.ai)", "provider": "Kie.ai", "quality": 87, "reliability": 92, "cost_usd": 0.315, "latency_s": 48, "tier": "Best Value Aggregator", "best_for": "Smooth 5s-10s motion and custom avatar animations."},
+        {"id": "kie:wan/2-7-videoedit:720p", "label": "Wan 2.7 VideoEdit 720p (Kie.ai)", "provider": "Kie.ai", "quality": 88, "reliability": 89, "cost_usd": 0.80, "latency_s": 65, "tier": "Best Value Aggregator", "best_for": "Frame-locked Blender pre-vis restyling with character reference."},
+        {"id": "fal:veo-3-fast", "label": "Veo 3 Fast (fal.ai)", "provider": "fal.ai", "quality": 91, "reliability": 92, "cost_usd": 0.40, "latency_s": 36, "tier": "Aggregator", "best_for": "Fast Veo 3 video with native audio via fal.ai."},
+        {"id": "kling:kling-v2-6", "label": "Kling v2.6 (Direct)", "provider": "Kling AI", "quality": 87, "reliability": 90, "cost_usd": 0.45, "latency_s": 50, "tier": "Direct Cloud", "best_for": "Direct Kling account access for motion control and avatar clips."},
+        {"id": "higgsfield:dop-turbo", "label": "Higgsfield DoP Turbo (Direct)", "provider": "Higgsfield", "quality": 93, "reliability": 88, "cost_usd": 1.25, "latency_s": 70, "tier": "Premium / High Cost", "best_for": "Cinematic camera-controlled shots (expensive; prefer Kie.ai/Pixazo for drafts)."},
+    ],
+    "image": [
+        {"id": "kie:nano-banana-pro", "label": "Nano Banana Pro (Kie.ai)", "provider": "Kie.ai", "quality": 94, "reliability": 95, "cost_usd": 0.04, "latency_s": 6, "tier": "Best Value Aggregator", "best_for": "Top-tier storyboard keyframes, avatars, and reference-consistent edits."},
+        {"id": "pixazo:gpt-image-2", "label": "GPT Image 2 (Pixazo)", "provider": "Pixazo", "quality": 93, "reliability": 94, "cost_usd": 0.05, "latency_s": 8, "tier": "Best Value Aggregator", "best_for": "Sharp typography, UI mockups, and instruction-following imagery."},
+        {"id": "pixazo:flux-pro", "label": "Flux Pro (Pixazo)", "provider": "Pixazo", "quality": 90, "reliability": 93, "cost_usd": 0.04, "latency_s": 5, "tier": "Best Value Aggregator", "best_for": "Photorealistic hero assets and marketing visuals."},
+        {"id": "pixazo:nano-banana-2", "label": "Nano Banana 2 (Pixazo)", "provider": "Pixazo", "quality": 91, "reliability": 92, "cost_usd": 0.035, "latency_s": 5.5, "tier": "Best Value Aggregator", "best_for": "Fast, cost-effective concept art and character sheets."},
+        {"id": "pixazo:sdxl-turbo", "label": "SDXL Turbo (Pixazo)", "provider": "Pixazo", "quality": 78, "reliability": 90, "cost_usd": 0.008, "latency_s": 1.8, "tier": "Best Value Aggregator", "best_for": "Ultra-fast low-cost visual iterations and placeholders."},
+        {"id": "pixazo:sdxl-base", "label": "SDXL Base 1.0 Free (Pixazo)", "provider": "Pixazo", "quality": 76, "reliability": 88, "cost_usd": 0.001, "latency_s": 3.5, "tier": "Free Tier", "best_for": "Zero-cost image drafts via Pixazo free tier."},
+        {"id": "openai:gpt-image-1", "label": "OpenAI GPT Image / Astra", "provider": "OpenAI", "quality": 95, "reliability": 95, "cost_usd": 0.08, "latency_s": 10, "tier": "Direct Cloud", "best_for": "Direct OpenAI image and custom avatar generation."},
+        {"id": "gemini:imagen-3", "label": "Google Imagen 3", "provider": "Google Gemini", "quality": 90, "reliability": 92, "cost_usd": 0.04, "latency_s": 6.5, "tier": "Direct Cloud", "best_for": "Clean editorial photography and product imagery."},
+    ],
+    "music": [
+        {"id": "kie:suno-v4-5", "label": "Suno v4.5 Music (Kie.ai)", "provider": "Kie.ai", "quality": 94, "reliability": 93, "cost_usd": 0.06, "latency_s": 18, "tier": "Best Value Aggregator", "best_for": "Best value full songs and instrumental soundtracks on the Pareto frontier."},
+        {"id": "pixazo:music-gen", "label": "Pixazo Music Generation", "provider": "Pixazo", "quality": 86, "reliability": 91, "cost_usd": 0.04, "latency_s": 14, "tier": "Best Value Aggregator", "best_for": "Low-cost background music beds and loops for Cutroom and apps."},
+        {"id": "gemini:lyria-002", "label": "Google Lyria 2 (Music)", "provider": "Google Gemini", "quality": 90, "reliability": 92, "cost_usd": 0.06, "latency_s": 12, "tier": "Direct Cloud", "best_for": "Clean 30s instrumental scores via your Google Gemini key."},
+        {"id": "suno:chirp-v4-5", "label": "Suno Direct API (Premium)", "provider": "Suno", "quality": 94, "reliability": 92, "cost_usd": 0.15, "latency_s": 20, "tier": "Premium / High Cost", "best_for": "Direct Suno BYOK access (more expensive than running Suno via Kie.ai)."},
+        {"id": "kie:elevenlabs-sfx", "label": "ElevenLabs SFX v2 (Kie.ai)", "provider": "Kie.ai", "quality": 92, "reliability": 95, "cost_usd": 0.015, "latency_s": 4, "tier": "Best Value Aggregator", "best_for": "Best value foley, risers, UI clicks, and cinematic sound effects."},
+        {"id": "elevenlabs:sound-effects-v2", "label": "ElevenLabs SFX v2 (Direct)", "provider": "ElevenLabs", "quality": 92, "reliability": 96, "cost_usd": 0.03, "latency_s": 3.5, "tier": "Direct Cloud", "best_for": "Direct ElevenLabs /v1/sound-generation endpoint."},
+        {"id": "fal:stable-audio", "label": "Stable Audio SFX (fal.ai)", "provider": "fal.ai", "quality": 85, "reliability": 91, "cost_usd": 0.02, "latency_s": 5, "tier": "Aggregator", "best_for": "Fast ambient soundscapes and short instrumental stems."},
+        {"id": "assemblyai:assemblyai-tts-1-1", "label": "AssemblyAI TTS-1.1 (Voiceover)", "provider": "AssemblyAI", "quality": 91, "reliability": 96, "cost_usd": 0.002, "latency_s": 0.06, "tier": "Direct Cloud", "best_for": "60ms first-audio voiceovers in 25 languages with voice cloning."},
+        {"id": "local:ffmpeg-sfx", "label": "Local FFmpeg Procedural SFX (Free)", "provider": "Local", "quality": 65, "reliability": 99, "cost_usd": 0.001, "latency_s": 0.3, "tier": "Free Local", "best_for": "Zero-cost offline UI clicks, chimes, and ambient beds."},
+        {"id": "local:kokoro-tts", "label": "Local Kokoro Voiceover (Free)", "provider": "Local", "quality": 82, "reliability": 98, "cost_usd": 0.001, "latency_s": 0.8, "tier": "Free Local", "best_for": "Zero-cost offline narration and voiceovers."},
+    ],
+}
+
+
+def _build_media_leaderboard_rows(category: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    specs = _MEDIA_LEADERBOARD_CATALOG.get(category) or []
+    rows: list[dict[str, Any]] = []
+    for item in specs:
+        cost = float(item["cost_usd"])
+        quality = float(item["quality"])
+        # Value score balances quality against log cost so cheap high-quality aggregators rank high
+        val_score = round(min(99.0, max(10.0, quality - (math.log10(max(cost, 0.001) * 100.0) * 8.0))), 1)
+        rows.append({
+            "id": item["id"],
+            "model_id": item["id"],
+            "label": item["label"],
+            "model_label": item["label"],
+            "provider": item["provider"],
+            "provider_label": item["provider"],
+            "performance_score": quality,
+            "value_score": val_score,
+            "submission_count": 1,
+            "best_use_case": item["best_for"],
+            "summary": item["best_for"],
+            "sources": [{"id": "supply_chain", "label": item["tier"]}],
+            "metrics": {
+                "intelligence_index": quality,
+                "completion_percent": float(item["reliability"]),
+                "swe_bench_verified": None,
+                "chatbot_arena": None,
+                "gpqa_diamond": None,
+                "blended_price_per_1m": cost,
+                "cost_per_attempt_usd": cost,
+                "latency_first_chunk_s": float(item["latency_s"]),
+                "output_speed_tps": round(100.0 / max(0.05, float(item["latency_s"])), 1),
+                "context_window": None,
+            },
+        })
+    best_overall = sorted(rows, key=lambda r: r["performance_score"], reverse=True)[:3]
+    best_value = sorted(rows, key=lambda r: r["value_score"], reverse=True)[:3]
+    fastest = sorted(rows, key=lambda r: r["metrics"]["latency_first_chunk_s"])[:3]
+    cat_title = {"video": "Video Generation", "image": "Image Generation", "music": "Music, SFX & Voiceover"}.get(category, category.title())
+    use_cases = [
+        {"id": f"{category}_top", "title": f"Top Quality {cat_title}", "subtitle": "Highest visual/audio fidelity across providers.", "models": best_overall},
+        {"id": f"{category}_value", "title": f"Best Value {cat_title}", "subtitle": "Strongest quality per dollar (aggregators & free tiers).", "models": best_value},
+        {"id": f"{category}_fast", "title": f"Fastest {cat_title}", "subtitle": "Shortest generation turnaround for rapid iteration.", "models": fastest},
+    ]
+    return rows, use_cases
+
+
 def build_llm_benchmark_payload(
     *,
     llm_type: str,
@@ -1310,7 +1393,50 @@ def build_llm_benchmark_payload(
     compare_model: str = "",
     sort: str = "performance",
     limit: int = 60,
+    category: str = "",
 ) -> dict[str, Any]:
+    cat_norm = str(category or "").strip().lower()
+    if not cat_norm:
+        lt = str(llm_type or "").strip().lower()
+        if lt in {"video", "image", "music", "sound", "tool_calling", "coding"}:
+            cat_norm = "music" if lt == "sound" else lt
+        else:
+            cat_norm = "all"
+    elif cat_norm == "sound":
+        cat_norm = "music"
+
+    if cat_norm in {"video", "image", "music"}:
+        media_rows, media_use_cases = _build_media_leaderboard_rows(cat_norm)
+        sort_norm = str(sort or "performance").strip().lower()
+        if sort_norm == "value":
+            media_rows.sort(key=lambda r: (r["value_score"], r["performance_score"]), reverse=True)
+        elif sort_norm == "price":
+            media_rows.sort(key=lambda r: float((r.get("metrics") or {}).get("cost_per_attempt_usd") or 999999.0))
+        elif sort_norm == "latency":
+            media_rows.sort(key=lambda r: float((r.get("metrics") or {}).get("latency_first_chunk_s") or 999999.0))
+        elif sort_norm == "completion":
+            media_rows.sort(key=lambda r: float((r.get("metrics") or {}).get("completion_percent") or 0.0), reverse=True)
+        else:
+            media_rows.sort(key=lambda r: (r["performance_score"], r["value_score"]), reverse=True)
+        selected = next((r for r in media_rows if model and (r["id"] == model or model.lower() in r["label"].lower())), media_rows[0] if media_rows else _fallback_profile(model, provider, llm_type))
+        comparison = next((r for r in media_rows if compare_model and (r["id"] == compare_model or compare_model.lower() in r["label"].lower())), media_rows[1] if len(media_rows) > 1 else selected)
+        return {
+            "type": llm_type,
+            "category": cat_norm,
+            "is_media_category": True,
+            "sort": sort_norm,
+            "selected_model": selected,
+            "comparison_model": comparison,
+            "leaderboard": media_rows[: max(int(limit or 60), 1)],
+            "use_cases": media_use_cases,
+            "glossary": METRIC_GLOSSARY,
+            "source": {"id": "decisions_media_supply_chain", "label": "DecisionsAI Media Supply Chain Benchmarks", "url": ""},
+            "sources": {},
+            "last_updated": time.strftime("%Y-%m-%d"),
+            "refreshing": False,
+            "cache_missing": False,
+            "cache_stale": False,
+        }
     cache = _read_benchmark_cache()
     cache_missing = not cache or not isinstance(cache.get("leaderboard"), list)
     stale = is_benchmark_cache_stale(cache)
@@ -1339,6 +1465,32 @@ def build_llm_benchmark_payload(
         sort_norm = "performance"
 
     leaderboard = [_profile_from_row(row, llm_type=llm_type) for row in rows]
+    if cat_norm == "tool_calling":
+        tool_rows = [
+            r for r in leaderboard
+            if ((r.get("metrics") or {}).get("completion_percent") is not None)
+            or ((r.get("metrics") or {}).get("swe_bench_verified") is not None)
+            or float(r.get("performance_score") or 0.0) >= 65.0
+        ]
+        if tool_rows:
+            leaderboard = tool_rows
+        if sort_norm == "performance":
+            leaderboard.sort(
+                key=lambda r: (
+                    float((r.get("metrics") or {}).get("completion_percent") or 0.0),
+                    float((r.get("metrics") or {}).get("swe_bench_verified") or 0.0),
+                    float(r.get("performance_score") or 0.0),
+                ),
+                reverse=True,
+            )
+    elif cat_norm == "coding":
+        code_rows = [
+            r for r in leaderboard
+            if ((r.get("metrics") or {}).get("swe_bench_verified") is not None)
+            or ((r.get("metrics") or {}).get("completion_percent") is not None)
+        ]
+        if code_rows:
+            leaderboard = code_rows
     use_cases = build_use_case_recommendations(leaderboard)
 
     if sort_norm == "value":
@@ -1383,6 +1535,8 @@ def build_llm_benchmark_payload(
 
     return {
         "type": llm_type,
+        "category": cat_norm,
+        "is_media_category": False,
         "sort": sort_norm,
         "selected_model": selected,
         "comparison_model": comparison,

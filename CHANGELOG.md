@@ -17,6 +17,24 @@ DecisionsAI is a free, open-source, local-first command center for your AI tools
 - Hold `Option + Command` on macOS to talk to DecisionsAI, or `Control + Command` to dictate into any app.
 - Link Telegram under **Settings -> Advanced**, then send `remote` to your bot for live mobile control.
 
+## [2.12.1] - 2026-12-27
+
+### New Feature
+- **Music, Sound Effects & Voiceover Generation**: You can now generate music tracks, sound effects, and voiceovers directly in Cutroom and while building projects in Development. Pick your defaults under Settings -> LLMs -> Sound & Music using Kie.ai (including Suno music and ElevenLabs sound effects), Pixazo, fal.ai, Google Lyria, ElevenLabs, AssemblyAI TTS-1.1, direct Suno, or free offline local fallbacks.
+- **Expanded Video & Media Providers**: Added support for direct Kling, fal.ai, Suno, and Higgsfield under Settings -> Third Party Vendors, with clear cost labels so you can tell lower-cost aggregators apart from expensive direct providers before running a job.
+- **Avatar Lip-Sync & On-Demand Skin Packs**: Avatars now support lip-sync while speaking, and extra avatar packs download on demand so fresh installs stay light.
+
+### Changed
+- **Refreshed Commercial Avatar Skins**: Updated the built-in lineup to 12 commercially viable skins (Oracle, Hayley, Zuck, Frankie, Zee, Eric, Ben, Layla, Asghard, Potato, Sam, and Tarzan) to stay clean of third-party legal or licensing red tape. You can also build and animate your own custom avatars using OpenAI's Astra, Kie.ai, and Kling, or import a skin ZIP straight into Settings -> Skins.
+- **Cleaner Menus, Delete Buttons & Snippets**: Unified delete buttons and right-click menus across the app, trimmed Snippets down to a single Save button, and swapped the Discord and Docs icons in the top bar.
+- **Faster Startup & Lower Idle Resource Use**: Repeat launches now skip redundant setup checks and keep compiled code warm so the app opens much faster. Background syncing now waits for real updates instead of polling every second, background browser tabs pause their timers, idle local voice and embedding models unload automatically to free memory, long threads scroll more smoothly, old run history compacts over time so the local database stays lean, and workspace scanning runs natively for quicker project indexing.
+- **Native Branded Notifications & Dock Label**: macOS notifications now come directly from DecisionsAI with the app logo instead of Script Editor, open the matching thread when you click them, alert you when work completes as well as when input is needed, and forward to Telegram when enabled. Fixed the macOS Dock label so it reads **DecisionsAI** instead of lowercase `decisions`.
+- **More Reliable Actions**: Desktop Actions now recover more reliably when buttons or windows move.
+- **Website & Interactive Preview Parity**: Synced all 12 animated skins to decisions.tensology.com, matched avatar sizing (up to 320px) and per-skin Voice Player controls (on/off, width, and proportion lock) to the desktop app, and fixed the Grok Build icon.
+
+### Fixed
+- **Remote App & Voice Stability**: Tightened security and reliability for the mobile Remote connection and smoothed out live voice playback and avatar switching.
+
 ## [2.12.0] - 2026-12-26
 
 ### New Feature

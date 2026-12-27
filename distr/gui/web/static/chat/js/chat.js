@@ -799,7 +799,8 @@ function setupEventListeners() {
                 }
             } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault();
-                const items = [...chatContextMenu.querySelectorAll('[role="menuitem"]')];
+                const items = [...chatContextMenu.querySelectorAll('[role="menuitem"]:not([hidden])')];
+                if (!items.length) return;
                 const index = items.indexOf(document.activeElement);
                 const next = index < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1)
                     : (index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
@@ -820,6 +821,10 @@ function setupEventListeners() {
                 }
                 if (action === 'load') {
                     setTimeout(() => loadAgentChat(id), 0);
+                }
+                if (action === 'set_orchestrator') {
+                    const agentId = agentIdForChat(id);
+                    if (agentId != null) setTimeout(() => makeAgentPrimary(agentId, id), 0);
                 }
                 if (action === 'configure') {
                     setTimeout(async () => {

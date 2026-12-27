@@ -1,0 +1,32 @@
+{
+  "tracks": {
+    "ah": [
+      "track_ah_00.png",
+      "track_ah_01.png",
+      "track_ah_02.png",
+      "track_ah_03.png",
+      "track_ah_04.png",
+      "track_ah_05.png",
+      "track_ah_06.png",
+      "track_ah_07.png"
+    ],
+    "oh": [
+      "track_oh_00.png",
+      "track_oh_01.png",
+      "track_oh_02.png",
+      "track_oh_03.png",
+      "track_oh_04.png",
+      "track_oh_05.png",
+      "track_oh_06.png",
+      "track_oh_07.png"
+    ],
+    "ee": [
+      "track_ee_00.png",
+      "track_ee_01.png",
+      "track_ee_02.png",
+      "track_ee_03.png",
+      "track_ee_04.png",
+      "track_ee_05.png"
+    ]
+  }
+}

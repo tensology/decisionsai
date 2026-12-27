@@ -268,7 +268,66 @@ NATIVE_TOOLS: dict[str, tuple[str, dict, Callable[[dict, "RelayContext"], dict]]
          "required": ["symbol"]},
         _native_blast_radius,
     ),
+    "decisions_media_status": (
+        "Check configured image, video, music, SFX, and voiceover providers (no secrets).",
+        {"type": "object", "properties": {}},
+        lambda _args, _ctx: _native_media_status(),
+    ),
+    "decisions_image_generate": (
+        "Generate an image asset for a project using the configured Image provider.",
+        {"type": "object", "properties": {"prompt": {"type": "string"}, "filename": {"type": "string"},
+                                          "style": {"type": "string"}, "project_folder": {"type": "string"}},
+         "required": ["prompt"]},
+        lambda args, _ctx: _native_dev_media("image_generate", args),
+    ),
+    "decisions_video_generate": (
+        "Generate a video clip using the configured video provider.",
+        {"type": "object", "properties": {"prompt": {"type": "string"}, "start_image": {"type": "string"},
+                                          "end_image": {"type": "string"}, "duration": {"type": "integer"},
+                                          "filename": {"type": "string"}, "project_folder": {"type": "string"}},
+         "required": ["prompt"]},
+        lambda args, _ctx: _native_dev_media("video_generate", args),
+    ),
+    "decisions_sound_generate": (
+        "Generate music tracks or sound effects (SFX/foley/UI audio).",
+        {"type": "object", "properties": {"prompt": {"type": "string"}, "kind": {"type": "string"},
+                                          "duration_sec": {"type": "number"}, "instrumental": {"type": "boolean"},
+                                          "style": {"type": "string"}, "provider": {"type": "string"},
+                                          "model": {"type": "string"}, "filename": {"type": "string"},
+                                          "output_dir": {"type": "string"}, "allow_fallback": {"type": "boolean"},
+                                          "project_folder": {"type": "string"}},
+         "required": ["prompt"]},
+        lambda args, _ctx: _native_dev_media("sound_generate", args),
+    ),
+    "decisions_voiceover_generate": (
+        "Generate spoken voiceover audio.",
+        {"type": "object", "properties": {"text": {"type": "string"}, "voice": {"type": "string"},
+                                          "language": {"type": "string"}, "provider": {"type": "string"},
+                                          "model": {"type": "string"}, "filename": {"type": "string"},
+                                          "output_dir": {"type": "string"}, "allow_fallback": {"type": "boolean"},
+                                          "project_folder": {"type": "string"}},
+         "required": ["text"]},
+        lambda args, _ctx: _native_dev_media("voiceover_generate", args),
+    ),
 }
+
+
+def _native_media_status() -> dict[str, Any]:
+    from distr.core.media.sound_providers import list_sound_models
+    from distr.core.workflow.dev_agent_tools import tools_status
+
+    return {
+        "dev_tools": tools_status(),
+        "sound_models": list_sound_models(),
+    }
+
+
+def _native_dev_media(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+    from distr.core.workflow.dev_agent_tools import call_tool
+
+    clean = dict(args or {})
+    project_folder = clean.pop("project_folder", None)
+    return call_tool(tool_name, clean, project_folder=project_folder)
 
 
 # ---------------------------------------------------------------- registry

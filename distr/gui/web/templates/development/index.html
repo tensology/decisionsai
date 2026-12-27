@@ -10,6 +10,10 @@
 {% endblock %}
 
 {% block content %}
+    <div id="dui-page-loader" class="dui-page-loader" role="status" aria-live="polite">
+        <span class="dui-spinner dui-spinner--lg" aria-hidden="true"></span>
+        <span class="dui-loader__label">Loading Development...</span>
+    </div>
     <nav class="development-mobile-navigation" aria-label="Development navigation">
         <button class="icon-button" id="sidebar-open" aria-label="Open development boards" aria-controls="studio-sidebar" aria-expanded="false">☰</button>
         <span>Development</span>

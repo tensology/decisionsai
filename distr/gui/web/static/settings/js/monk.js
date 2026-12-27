@@ -218,7 +218,8 @@
         var enabled = document.getElementById('monk-schedule-enabled').checked;
         document.getElementById('monk-schedule-editor').classList.toggle('is-hidden', !enabled);
         document.getElementById('monk-schedule-off-copy').classList.toggle('is-hidden', enabled);
-        document.getElementById('monk-schedule-actions').classList.toggle('is-hidden', !enabled);
+        var actions = document.getElementById('monk-schedule-actions');
+        if (actions) actions.classList.toggle('is-hidden', !enabled);
     }
 
     function renderSchedule() {
@@ -290,21 +291,50 @@
             renderSites(draft.id);
         });
 
+        var scheduleSaveTimer = null;
+        async function persistSchedule(opts) {
+            opts = opts || {};
+            var enabled = document.getElementById('monk-schedule-enabled').checked;
+            try {
+                state = await request('/api/monk/schedule', {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                        enabled: enabled,
+                        windows: [collectSchedule()]
+                    })
+                });
+                renderSchedule();
+                renderStatus();
+                if (!opts.silent) notify(enabled ? 'Schedule saved.' : 'Schedule turned off.', 'success');
+            } catch (error) {
+                notify(error.message, 'error');
+            }
+        }
+        function schedulePersistSchedule(delayMs) {
+            if (scheduleSaveTimer) clearTimeout(scheduleSaveTimer);
+            if (!delayMs) {
+                persistSchedule({ silent: true });
+                return;
+            }
+            scheduleSaveTimer = setTimeout(function () {
+                scheduleSaveTimer = null;
+                persistSchedule({ silent: true });
+            }, delayMs);
+        }
+
         document.getElementById('monk-schedule-enabled').addEventListener('change', async function (event) {
             var toggle = event.target;
             updateScheduleVisibility();
-            if (toggle.checked) return;
             setBusy(toggle, true);
             try {
                 state = await request('/api/monk/schedule', {
                     method: 'PUT',
-                    body: JSON.stringify({ enabled: false, windows: [collectSchedule()] })
+                    body: JSON.stringify({ enabled: toggle.checked, windows: [collectSchedule()] })
                 });
                 renderSchedule();
                 renderStatus();
-                notify('Schedule turned off.', 'success');
             } catch (error) {
-                toggle.checked = true;
+                toggle.checked = !toggle.checked;
                 updateScheduleVisibility();
                 notify(error.message, 'error');
             } finally {
@@ -312,24 +342,18 @@
             }
         });
 
-        document.getElementById('monk-save-schedule').addEventListener('click', async function (event) {
-            var button = event.currentTarget;
-            setBusy(button, true);
-            try {
-                state = await request('/api/monk/schedule', {
-                    method: 'PUT',
-                    body: JSON.stringify({
-                        enabled: document.getElementById('monk-schedule-enabled').checked,
-                        windows: [collectSchedule()]
-                    })
-                });
-                renderSchedule();
-                renderStatus();
-                notify('Schedule saved.', 'success');
-            } catch (error) {
-                notify(error.message, 'error');
-            } finally {
-                setBusy(button, false);
+        var scheduleDays = document.getElementById('monk-schedule-days');
+        if (scheduleDays) {
+            scheduleDays.addEventListener('change', function (event) {
+                if (event.target && event.target.type === 'checkbox') {
+                    schedulePersistSchedule(0);
+                }
+            });
+        }
+        ['monk-schedule-start', 'monk-schedule-end'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) {
+                el.addEventListener('change', function () { schedulePersistSchedule(250); });
             }
         });
     }

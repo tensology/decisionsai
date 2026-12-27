@@ -26,6 +26,7 @@ from sqlalchemy.exc import OperationalError
 from distr.core.db import (AgentConversation, Chat, ChatAgent, ChatAgentPrefs, ChatGroupMember,
                            PrimaryChatAgent, get_session)
 from distr.core.db.time import utc_now_naive
+from distr.core.skin_migration import migrate_selected_oracle
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +111,8 @@ def orchestrator_id(session) -> Optional[int]:
 
 
 def agent_payload(agent: ChatAgent, *, primary_id=None, orch_id=None, order=None) -> dict:
-    return {"id": agent.id, "name": agent.name, "role": agent.role or "", "skin_name": agent.skin_name,
+    skin = migrate_selected_oracle(agent.skin_name) if agent.skin_name else agent.skin_name
+    return {"id": agent.id, "name": agent.name, "role": agent.role or "", "skin_name": skin,
             "provider": agent.provider, "model_name": agent.model_name,
             "voice_provider": agent.voice_provider, "voice_model": agent.voice_model,
             "main_chat_id": agent.main_chat_id, "is_primary": agent.id == primary_id,
@@ -145,8 +147,9 @@ def reorder_agents(agent_ids: Iterable[int]) -> list[dict]:
 
 
 def set_primary(agent_id: int) -> dict:
-    """Make this agent primary. The caller then loads its chat into the live runtime."""
+    """Make this agent primary and persist its main conversation so restarts restore it."""
     from distr.core.chat_agents import primary_agent_payload
+    from distr.core.settings import load_settings_from_db, save_settings_to_db
 
     with get_session() as session:
         agent = session.get(ChatAgent, int(agent_id))
@@ -160,7 +163,22 @@ def set_primary(agent_id: int) -> dict:
         else:
             row.agent_id = agent.id
         session.commit()
-        return primary_agent_payload(agent)
+        payload = primary_agent_payload(agent)
+        main_chat_id = int(agent.main_chat_id)
+        skin_name = payload.get("skin_name")
+
+    # Persist active chat & skin in settings so restarting the app boots into this orchestrator
+    try:
+        settings = load_settings_from_db()
+        settings["agent_current_chat_id"] = main_chat_id
+        settings["last_chat_id"] = main_chat_id
+        if skin_name:
+            settings["selected_oracle"] = skin_name
+        save_settings_to_db(settings)
+    except Exception as exc:
+        logger.warning("set_primary: could not persist settings for agent %s: %s", agent_id, exc)
+
+    return payload
 
 
 def update_agent(agent_id: int, *, name: Optional[str] = None, role: Optional[str] = None) -> dict:
@@ -425,7 +443,7 @@ def group_messages(chat_id: int) -> dict:
                 messages.append({"id": row.id, "role": "agent", "content": row.response,
                                  "agent_id": speaker.get("agent_id"),
                                  "agent_name": agent.name if agent else speaker.get("agent_name") or "Agent",
-                                 "skin_name": agent.skin_name if agent else None,
+                                 "skin_name": migrate_selected_oracle(agent.skin_name) if agent and agent.skin_name else None,
                                  "error": bool(speaker.get("error")),
                                  "timestamp": (row.modified_date or row.created_date).isoformat() if (row.modified_date or row.created_date) else None})
         return {**_group_payload(session, root), "messages": messages}
@@ -1101,7 +1119,8 @@ def run_turn(chat_id: int, message: str, *, emit: Optional[Emit] = None,
             if not combined.is_set():
                 emit(event)
 
-        safe_emit({"type": "start", "agent_id": agent.id, "agent_name": agent.name, "skin_name": agent.skin_name})
+        skin = migrate_selected_oracle(agent.skin_name) if agent.skin_name else agent.skin_name
+        safe_emit({"type": "start", "agent_id": agent.id, "agent_name": agent.name, "skin_name": skin})
         error = False
         prev_cancel = getattr(_STREAM_CTX, "cancel_event", None)
         _STREAM_CTX.cancel_event = combined

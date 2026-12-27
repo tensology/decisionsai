@@ -1,6 +1,7 @@
 //! `decisions_native`: GIL-free Rust + PyO3 in-process engine for DecisionsAI (Phase 4 / WS-6).
 
 pub mod audio_core;
+pub mod fs_core;
 pub mod index_core;
 pub mod stream_core;
 
@@ -104,6 +105,31 @@ fn normalize_stream_dashes(py: Python<'_>, text: &str) -> String {
     py.allow_threads(|| stream_core::normalize_stream_dashes(text))
 }
 
+#[pyfunction]
+#[pyo3(signature = (root, skip_dirs, skip_rel_prefixes, vendor_marker=".decisions-vendor.json", names=None, suffixes=None, limit=0))]
+fn walk_source_files(
+    py: Python<'_>,
+    root: &str,
+    skip_dirs: Vec<String>,
+    skip_rel_prefixes: Vec<Vec<String>>,
+    vendor_marker: &str,
+    names: Option<Vec<String>>,
+    suffixes: Option<Vec<String>>,
+    limit: usize,
+) -> Vec<String> {
+    py.allow_threads(|| {
+        fs_core::walk_source_files(
+            root,
+            &skip_dirs,
+            &skip_rel_prefixes,
+            vendor_marker,
+            names.as_deref(),
+            suffixes.as_deref(),
+            limit,
+        )
+    })
+}
+
 #[pyclass]
 struct ClauseChunker {
     inner: ClauseChunkerCore,
@@ -149,6 +175,8 @@ fn decisions_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gray_diff_mean, m)?)?;
     m.add_function(wrap_pyfunction!(gray_diff_bbox, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_stream_dashes, m)?)?;
+    // fs_core
+    m.add_function(wrap_pyfunction!(walk_source_files, m)?)?;
     m.add_class::<ClauseChunker>()?;
     Ok(())
 }

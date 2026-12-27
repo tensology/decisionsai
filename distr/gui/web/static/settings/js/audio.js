@@ -540,7 +540,10 @@ function _initAudio() {
     initAudioSectionTabs();
     ['input_device', 'output_device', 'remember_audio_settings'].forEach(function(id) {
         const el = document.getElementById(id);
-        if (el) el.addEventListener('change', _markAudioEdited);
+        if (el) el.addEventListener('change', function() {
+            _markAudioEdited();
+            saveAudioSettings({ silent: true });
+        });
     });
     if (document.getElementById('tab-audio')) {
         loadAudioSettings().then(function() {

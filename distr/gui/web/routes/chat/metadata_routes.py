@@ -217,6 +217,11 @@ def register_metadata_routes(router: APIRouter) -> None:
                             "archived": bool(chat.is_archived),
                         }
                     )
+                    if not owned_by_development and result[-1].get("agent_id") is None:
+                        from distr.core.chat_agents import agent_identity, ensure_agent_for_chat
+                        ensured = ensure_agent_for_chat(session, chat, settings)
+                        if ensured is not None:
+                            result[-1].update(agent_identity(session, chat.id))
                     if result[-1].get("agent_id") is not None:
                         result[-1]["agent_rank"] = agent_rank.get(result[-1]["agent_id"])
                         result[-1]["is_primary"] = result[-1]["agent_id"] == primary_id

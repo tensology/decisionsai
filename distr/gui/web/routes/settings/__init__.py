@@ -28,6 +28,7 @@ from . import (
     skins,
     masko,
     monk,
+    trial,
 )
 
 _MODULES = [
@@ -50,6 +51,7 @@ _MODULES = [
     skins,
     masko,
     monk,
+    trial,
 ]
 
 

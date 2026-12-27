@@ -34,9 +34,64 @@ logger = logging.getLogger(__name__)
 # Server configuration
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
-TENSOLOGY_HEARTBEAT_SECONDS = 1
+TENSOLOGY_HEARTBEAT_SECONDS = 15
 # Tensology marks the machine offline after 120s without presence.
 TENSOLOGY_PRESENCE_SECONDS = 30
+# When the outbound Tensology WebSocket push stream is connected, reconcile
+# project/discussion state on a relaxed cadence instead of polling every second.
+TENSOLOGY_WS_RECONCILE_SECONDS = 30
+
+_tensology_sync_event = None
+_tensology_sync_loop = None
+
+
+def trigger_tensology_sync(reason: str = "") -> bool:
+    """Wake the Tensology background sync loop immediately (thread-safe).
+
+    Called after local turn/ticket state transitions or pushed WebSocket events
+    so execution state mirrors immediately without 1-second idle polling.
+    """
+    ev = _tensology_sync_event
+    loop = _tensology_sync_loop
+    if ev is None or loop is None or loop.is_closed():
+        return False
+    try:
+        loop.call_soon_threadsafe(ev.set)
+        if reason:
+            logger.debug("Triggered immediate Tensology sync (%s)", reason)
+        return True
+    except RuntimeError:
+        return False
+
+
+async def _wait_heartbeat_or_wake(sleep_seconds: float, wake_event) -> bool:
+    """Sleep up to ``sleep_seconds`` unless ``wake_event`` fires early.
+
+    Uses ``asyncio.sleep`` directly so test suites patching ``asyncio.sleep``
+    continue to observe loop boundaries deterministically.
+    """
+    import asyncio
+
+    sleep_task = asyncio.create_task(asyncio.sleep(sleep_seconds))
+    wake_task = asyncio.create_task(wake_event.wait())
+    try:
+        done, pending = await asyncio.wait(
+            {sleep_task, wake_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        if sleep_task in done:
+            # Propagate CancelledError or patched sleep exceptions cleanly.
+            sleep_task.result()
+        woken = wake_task in done and not wake_task.cancelled()
+        if woken:
+            wake_event.clear()
+        return woken
+    finally:
+        for task in (sleep_task, wake_task):
+            if not task.done():
+                task.cancel()
 
 
 async def _tensology_heartbeat_loop(interval_seconds: int = TENSOLOGY_HEARTBEAT_SECONDS):
@@ -44,7 +99,10 @@ async def _tensology_heartbeat_loop(interval_seconds: int = TENSOLOGY_HEARTBEAT_
 
     Approved tickets are no longer polled here: they are pushed over the outbound
     websocket in ``distr.core.tensology_stream`` (see ``_tensology_ticket_stream``).
+    Uses adaptive per-operation cadences + instant wake via ``trigger_tensology_sync()``
+    instead of polling every 1 second while idle.
     """
+    global _tensology_sync_event, _tensology_sync_loop
     import asyncio
     import time as _time
 
@@ -58,27 +116,55 @@ async def _tensology_heartbeat_loop(interval_seconds: int = TENSOLOGY_HEARTBEAT_
     from distr.core.tensology_project_sync import sync_projects
     from distr.core.tensology_project_removals import process_project_removals
 
+    wake_event = asyncio.Event()
+    _tensology_sync_event = wake_event
+    _tensology_sync_loop = asyncio.get_running_loop()
+
     last_presence = float("-inf")
-    while True:
-        operations = []
-        if _time.monotonic() - last_presence >= TENSOLOGY_PRESENCE_SECONDS:
-            last_presence = _time.monotonic()
-            operations.append(("presence", send_tensology_heartbeat))
-        operations += [
-            ("project removals", process_project_removals),
-            ("project sync", sync_projects),
-            ("discussion assessments", process_tensology_discussion_assessments),
-            ("discussion context", process_tensology_discussion_context),
-            ("ticket state sync", sync_tensology_execution_states),
-        ]
-        for label, operation in operations:
+    last_reconcile = float("-inf")
+    woken = False
+    try:
+        while True:
+            now = _time.monotonic()
+            ws_connected = False
             try:
-                await asyncio.to_thread(operation)
-            except TensologyApiError as exc:
-                logger.debug("Tensology %s unavailable: %s", label, exc)
-            except Exception as exc:
-                logger.warning("Tensology %s failed safely: %s", label, exc)
-        await asyncio.sleep(interval_seconds)
+                from distr.core.tensology_stream import STREAM_STATE
+                ws_connected = bool(STREAM_STATE.get("connected"))
+            except Exception:
+                ws_connected = False
+
+            reconcile_interval = (
+                max(float(interval_seconds), float(TENSOLOGY_WS_RECONCILE_SECONDS))
+                if ws_connected
+                else float(interval_seconds)
+            )
+            operations = []
+            if now - last_presence >= TENSOLOGY_PRESENCE_SECONDS:
+                last_presence = now
+                operations.append(("presence", send_tensology_heartbeat))
+            if woken or (now - last_reconcile >= reconcile_interval):
+                last_reconcile = now
+                operations += [
+                    ("project removals", process_project_removals),
+                    ("project sync", sync_projects),
+                    ("discussion assessments", process_tensology_discussion_assessments),
+                    ("discussion context", process_tensology_discussion_context),
+                ]
+            operations.append(("ticket state sync", sync_tensology_execution_states))
+
+            for label, operation in operations:
+                try:
+                    await asyncio.to_thread(operation)
+                except TensologyApiError as exc:
+                    logger.debug("Tensology %s unavailable: %s", label, exc)
+                except Exception as exc:
+                    logger.warning("Tensology %s failed safely: %s", label, exc)
+
+            woken = await _wait_heartbeat_or_wake(float(interval_seconds), wake_event)
+    finally:
+        if _tensology_sync_event is wake_event:
+            _tensology_sync_event = None
+            _tensology_sync_loop = None
 
 
 def _web_port_available(host: str, port: int) -> bool:
@@ -289,6 +375,13 @@ def create_app() -> FastAPI:
                     # Cmd+R can reuse unchanged development JS/CSS from disk cache.
                     response.headers["Cache-Control"] = "private, no-cache"
                     response.headers["Pragma"] = "no-cache"
+            elif path.startswith("/static/vendor/") or path.startswith("/assets/"):
+                # Vendor libraries and media assets rarely change: cache locally so
+                # reloads skip 4+ MB of vendor JS and avatar media transfers.
+                if request.query_params.get("v"):
+                    response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+                else:
+                    response.headers["Cache-Control"] = "private, max-age=86400, stale-while-revalidate=604800"
             return response
     
     app.add_middleware(NoCacheMiddleware)
@@ -296,9 +389,14 @@ def create_app() -> FastAPI:
     from starlette.middleware.gzip import GZipMiddleware
 
     class SafeGZipMiddleware:
-        """GZip HTML, JS, CSS, and JSON while bypassing SSE and NDJSON streams."""
+        """GZip HTML, JS, CSS, and JSON while bypassing SSE, NDJSON, and pre-compressed media."""
 
         _BYPASS_SUFFIXES = ("/stream", "/events", "/events/stream")
+        _PRECOMPRESSED_EXTENSIONS = (
+            ".webm", ".webp", ".mp4", ".m4a", ".mp3", ".ogg", ".opus",
+            ".png", ".jpg", ".jpeg", ".gif", ".avif", ".icns",
+            ".woff", ".woff2", ".zip", ".gz", ".br", ".onnx",
+        )
 
         def __init__(self, app, minimum_size: int = 500, compresslevel: int = 5):
             self.app = app
@@ -308,7 +406,10 @@ def create_app() -> FastAPI:
             if scope.get("type") != "http":
                 await self.app(scope, receive, send)
                 return
-            path = scope.get("path") or ""
+            path = (scope.get("path") or "").lower()
+            if path.endswith(self._PRECOMPRESSED_EXTENSIONS):
+                await self.app(scope, receive, send)
+                return
             accept = ""
             for name, value in scope.get("headers") or ():
                 if name == b"accept":

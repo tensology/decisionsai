@@ -12,10 +12,11 @@ frames per second.
 
 from __future__ import annotations
 
+import collections
 import logging
 import threading
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +32,39 @@ APP_TOPICS = frozenset({"time_entries", "approvals", "source_replies", "settings
 REMOTE_ACTIVE_WINDOW_SECONDS = 60.0
 TOKEN_FLUSH_SECONDS = 0.3
 MAX_CONTENT_CHARS = 4000
+EVENT_HISTORY_MAXLEN = 256
 
 _lock = threading.Lock()
 _token_buffers: Dict[int, list] = {}
 _token_timers: Dict[int, threading.Timer] = {}
+_event_seq = 0
+_event_history: collections.deque = collections.deque(maxlen=EVENT_HISTORY_MAXLEN)
+
+
+def latest_event_seq() -> int:
+    """Return the latest monotonic event sequence number emitted to Remote."""
+    with _lock:
+        return _event_seq
+
+
+def replay_events_since(since_seq: int) -> List[Dict[str, Any]]:
+    """Return buffered chat/app events with ``seq > since_seq`` in emission order."""
+    try:
+        threshold = int(since_seq)
+    except (TypeError, ValueError):
+        threshold = 0
+    with _lock:
+        return [dict(item) for item in _event_history if int(item.get("seq") or 0) > threshold]
+
+
+def _stamp_and_buffer(message: Dict[str, Any]) -> Dict[str, Any]:
+    global _event_seq
+    with _lock:
+        _event_seq += 1
+        seq = _event_seq
+        stamped = {**message, "seq": seq}
+        _event_history.append(stamped)
+    return stamped
 
 
 def _remote_recently_active() -> bool:
@@ -57,11 +87,25 @@ def _manager():
 
 
 def _send(message: Dict[str, Any]) -> bool:
+    stamped = _stamp_and_buffer(message)
     manager = _manager()
     if manager is None:
         return False
+    # Prefer the direct P2P data channel when open; fall back silently to relay WS.
     try:
-        return bool(manager._send_websocket_message(message))
+        peer = getattr(manager, "_webrtc_data_peer_instance", None)
+        if peer is not None and peer.is_events_open() and peer.send_event(stamped):
+            return True
+    except Exception:
+        logger.debug("WebRTC data peer event send failed; falling back to WS", exc_info=True)
+    try:
+        outbound = stamped
+        e2ee = getattr(manager, "_remote_e2ee_session_instance", None)
+        if e2ee is not None and e2ee.is_ready():
+            encrypted = e2ee.encrypt(stamped)
+            if encrypted is not None:
+                outbound = encrypted
+        return bool(manager._send_websocket_message(outbound))
     except Exception:
         logger.debug("Remote chat event send failed", exc_info=True)
         return False

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from distr.core.agent.libs import ErrorFrame, TTSStoppedFrame
-from distr.core.agent.services.tts.openai import OpenAITTSService
+from distr.core.agent.services.tts.cloud_tts_base import CloudTTSService
 from distr.core.agent.services.tts import pixazo as pixazo_tts
 from distr.core.agent.services.tts.pixazo import (
     PixazoTTSService,
@@ -57,7 +57,7 @@ def test_pixazo_run_tts_falls_back_for_failed_primary_generation(monkeypatch):
             self.spoken_text = text
             yield SpokenFrame(text)
 
-    monkeypatch.setattr(OpenAITTSService, "run_tts", primary_run_tts)
+    monkeypatch.setattr(CloudTTSService, "run_tts", primary_run_tts)
 
     fallback = FallbackTTS()
     service = object.__new__(PixazoTTSService)

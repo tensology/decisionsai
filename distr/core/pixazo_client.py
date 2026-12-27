@@ -105,6 +105,14 @@ PIXAZO_MODELS: list[dict[str, Any]] = [
         "submit_url": f"{GATEWAY_BASE}/voxcpm/v1/text-to-speech",
         "body_style": "voxcpm_tts",
     },
+    {
+        "id": "music-gen",
+        "name": "Pixazo Music Generation",
+        "modality": "audio",
+        "output_modalities": ["audio", "music"],
+        "submit_url": GENERIC_GENERATE_URL,
+        "body_style": "generic",
+    },
 ]
 
 VOXCPM_TTS_URL = f"{GATEWAY_BASE}/voxcpm/v1/text-to-speech"

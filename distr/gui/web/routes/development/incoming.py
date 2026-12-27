@@ -70,12 +70,15 @@ def register_routes(router, templates):
                             headers={"Cache-Control": "no-store"})
 
     @router.get("/workflows/studio/incoming")
-    async def workflow_studio_incoming(limit: int = 100):
+    async def workflow_studio_incoming(limit: int = 100, refresh: int = 0):
         """Unified channel messages and board links for Development."""
         try:
             from distr.core.incoming.service import list_development_incoming
 
-            return JSONResponse(await asyncio.to_thread(list_development_incoming, limit=clamp_limit(limit, default=100)))
+            kwargs = {"limit": clamp_limit(limit, default=100)}
+            if refresh:
+                kwargs["force"] = True
+            return JSONResponse(await asyncio.to_thread(list_development_incoming, **kwargs))
         except Exception as e:
             logger.error("Development incoming load failed: %s", e, exc_info=True)
             return JSONResponse({"detail": str(e)}, status_code=500)

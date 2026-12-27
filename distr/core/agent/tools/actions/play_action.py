@@ -21,6 +21,8 @@ class PlayActionInput(BaseModel):
     """Input schema for play_action tool."""
     text: Optional[str] = Field(default="", description="The full user request text (used to extract action name or description if action_name not provided)")
     action_name: Optional[str] = Field(default="", description="The name of the action to play/execute, or a description of what the action does (e.g., 'the action that opens cursor')")
+    via_basejump: bool = Field(default=False, description="If True, hand off the compiled semantic steps and Context & Order Log to Basejump Live for screen-aware execution instead of raw coordinate replay.")
+    params: Optional[dict[str, str]] = Field(default=None, description="Optional key/value parameters to substitute into {{param}} placeholders.")
 
 
 class PlayActionTool(BaseTool):
@@ -52,10 +54,9 @@ class PlayActionTool(BaseTool):
         """Get triggers for play action."""
         return [
             "run action", "play action", "execute action",
-            "run action", "play action", "execute action"
         ]
     
-    def _run(self, text: str = "", action_name: str = "", **kwargs) -> str:
+    def _run(self, text: str = "", action_name: str = "", via_basejump: bool = False, params: Optional[dict[str, str]] = None, **kwargs) -> str:
         """Execute play action."""
         try:
             # Extract action name/description from text if not provided
@@ -125,6 +126,17 @@ class PlayActionTool(BaseTool):
             if not action_name:
                 logger.error("PlayActionTool: No action name extracted from text")
                 return "Error: No action name provided. Please specify which action to play."
+
+            from distr.core.actions.parameters import parse_action_invocation
+            parsed_name, parsed_params, parsed_via_bj = parse_action_invocation(action_name, text)
+            if parsed_name:
+                action_name = parsed_name
+            merged_params: dict[str, str] = {}
+            if parsed_params:
+                merged_params.update(parsed_params)
+            if isinstance(params, dict):
+                merged_params.update({str(k): str(v) for k, v in params.items()})
+            use_basejump = bool(via_basejump or parsed_via_bj or merged_params)
             
             logger.info(f"PlayActionTool: Looking for action with name/trigger: '{action_name}' (from text: '{text}')")
             
@@ -179,18 +191,20 @@ class PlayActionTool(BaseTool):
                             except (json.JSONDecodeError, TypeError):
                                 pass
                     
-                    # Accept match if score is above threshold (0.7 = 70% similar)
-                    if best_match and best_score >= 0.7:
+                    # Accept match if score is strong (>= 0.72); ask for clarification on weak matches
+                    weak_candidate = None
+                    if best_match and best_score >= 0.72:
                         action = best_match
                         logger.info(f"PlayActionTool: Fuzzy matched '{action_name}' to action '{action.title}' (score: {best_score:.2f})")
                     elif best_match and best_score >= 0.5:
-                        action = best_match
-                        logger.warning(f"PlayActionTool: Weak fuzzy match '{action_name}' to action '{best_match.title}' (score: {best_score:.2f})")
+                        weak_candidate = best_match
+                        logger.info(f"PlayActionTool: Weak fuzzy candidate '{action_name}' -> '{best_match.title}' (score: {best_score:.2f}); not auto-executing")
+                else:
+                    weak_candidate = None
                 
                 # If still no match, try matching by description
                 if not action:
                     logger.info(f"PlayActionTool: No name match found, trying description match for '{action_name}'...")
-                    # Use a fresh query to ensure we get the latest data (no session caching)
                     all_actions = session.query(Action).all()
                     action_name_lower = action_name.lower().strip()
                     
@@ -201,28 +215,24 @@ class PlayActionTool(BaseTool):
                     for a in all_actions:
                         score = 0
                         
-                        # Refresh the object to ensure we have latest data
-                        session.refresh(a)
-                        
-                        # Check if description contains any words from the search
+                        # Check if description contains whole words from the search
                         if a.description:
+                            import re as _re
                             desc_lower = a.description.lower()
-                            search_words = [w for w in action_name_lower.split() if len(w) > 2]
+                            desc_tokens = set(_re.findall(r"[a-z0-9]+", desc_lower))
+                            search_words = [w for w in _re.findall(r"[a-z0-9]+", action_name_lower) if len(w) > 2]
                             
-                            # Count word matches in description
-                            for word in search_words:
-                                if word in desc_lower:
-                                    score += 2  # Increased weight for description matches
+                            # Count whole-word matches in description
+                            words_in_desc = sum(1 for word in search_words if word in desc_tokens)
+                            score += words_in_desc * 2
                             
                             # Bonus if the full search text is contained in description
                             if action_name_lower in desc_lower:
                                 score += 10
                             
-                            # Bonus for partial phrase matches
-                            if len(action_name_lower) > 5 and search_words:
-                                # Check if significant portion of search is in description
-                                words_in_desc = sum(1 for word in search_words if word in desc_lower)
-                                if words_in_desc >= len(search_words) * 0.5:  # At least 50% of words match
+                            # Bonus for partial phrase matches when multiple words match
+                            if len(action_name_lower) > 5 and len(search_words) >= 2:
+                                if words_in_desc >= max(2, int(len(search_words) * 0.6)):
                                     score += 5
                         
                         # Check if title contains any words from the search (lower weight)
@@ -237,12 +247,16 @@ class PlayActionTool(BaseTool):
                             best_score = score
                             best_match = a
                     
-                    if best_match and best_score > 0:
+                    # Require at least a real description/multi-word match (>= 4 points)
+                    # so a single shared verb like "open" never overrides an ambiguous name.
+                    if best_match and best_score >= 4:
                         action = best_match
                         logger.info(f"PlayActionTool: Found action by description match: '{action.title}' (score: {best_score}, description: '{action.description[:50] if action.description else 'None'}...')")
                 
                 if not action:
                     logger.warning(f"PlayActionTool: No action found matching '{action_name}'")
+                    if weak_candidate:
+                        return f"Error: Action '{action_name}' not found. Did you mean '{weak_candidate.title}'?"
                     return f"Error: Action '{action_name}' not found. Use the list_actions tool to see all available actions, or check the action name/description."
                 
                 # Check if this is an instruction action or a recorded action
@@ -281,23 +295,42 @@ class PlayActionTool(BaseTool):
                     recording_path = Path(RECORDINGS_DIR) / action.recording_filename
                     if not recording_path.exists():
                         return f"Error: Recording file for action '{action_name}' not found at {recording_path}"
-                    
-                    # Send event via queue to play the action (cross-process communication)
-                    # The main process will route this to ActionPlaybackService which handles playback
-                    # The service runs playback in a separate process, independent of UI
+
+                    if use_basejump:
+                        from distr.core.actions.basejump_bridge import handoff_action_to_basejump
+                        handoff_action_to_basejump(
+                            action.id,
+                            event_queue=self.event_queue,
+                            execute=True,
+                            params=merged_params or None,
+                            recordings_dir=RECORDINGS_DIR,
+                        )
+                        return f"Handed off action {action.title} to Basejump for screen-aware execution."
+
+                    # Send exact action_id via queue to avoid split-brain re-lookup by name
                     if self.event_queue:
                         try:
-                            self.event_queue.put(('play_action_by_name', {'action_name': action.title}), block=False)
-                            logger.info(f"PlayActionTool: Sent play_action_by_name event for '{action.title}' (ID: {action.id}) - service will handle playback")
+                            from distr.core.actions.ipc_ack import new_ack_id, wait_for_ack
+                            ack_id = new_ack_id()
+                            self.event_queue.put(
+                                ('play_action_by_id', {'action_id': action.id, 'action_name': action.title, 'ack_id': ack_id}),
+                                block=False,
+                            )
+                            logger.info(f"PlayActionTool: Sent play_action_by_id event for '{action.title}' (ID: {action.id})")
+                            ack = wait_for_ack(ack_id, timeout_s=0.35)
+                            if ack is not None and not ack.get("ok"):
+                                return f"Error: {ack.get('message') or 'Could not start action playback.'}"
                         except Exception as e:
-                            logger.error(f"PlayActionTool: Failed to send play_action_by_name event: {e}")
+                            logger.error(f"PlayActionTool: Failed to send play_action_by_id event: {e}")
                             return f"Error: Failed to send play action event: {str(e)}"
                     else:
                         # Fallback: try direct signal (only works if in same process)
-                        # This will be handled by ActionPlaybackService via signal connection
                         try:
-                            signal_manager.play_action_by_name.emit(action.title)
-                            logger.info(f"PlayActionTool: Emitted signal to play action '{action.title}' (ID: {action.id}) - service will handle playback")
+                            if hasattr(signal_manager, 'play_action_by_id'):
+                                signal_manager.play_action_by_id.emit(action.id)
+                            else:
+                                signal_manager.play_action_by_name.emit(action.title)
+                            logger.info(f"PlayActionTool: Emitted signal to play action '{action.title}' (ID: {action.id})")
                         except Exception as e:
                             logger.error(f"PlayActionTool: Failed to emit signal: {e}")
                             return f"Error: No event queue available and signal emission failed: {str(e)}"
@@ -309,6 +342,6 @@ class PlayActionTool(BaseTool):
             logger.error(f"Error playing action: {e}", exc_info=True)
             return f"Error playing action: {str(e)}"
     
-    async def _arun(self, text: str = "", action_name: str = "", **kwargs) -> str:
-        return self._run(text=text, action_name=action_name)
+    async def _arun(self, text: str = "", action_name: str = "", via_basejump: bool = False, params: Optional[dict[str, str]] = None, **kwargs) -> str:
+        return self._run(text=text, action_name=action_name, via_basejump=via_basejump, params=params)
 

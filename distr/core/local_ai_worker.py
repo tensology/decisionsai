@@ -128,6 +128,11 @@ class _ResidentModelHub:
             "synth_ms": elapsed_ms,
         }
 
+    def _unload_embed_model(self) -> None:
+        with self._lock:
+            self._embed_model = None
+            self._embed_name = None
+
     def embed_texts(
         self,
         *,
@@ -146,6 +151,22 @@ class _ResidentModelHub:
 
                 self._embed_model = SentenceTransformer(model_name)
                 self._embed_name = model_name
+                try:
+                    from distr.core.ml_lifecycle import get_idle_model_reaper
+
+                    get_idle_model_reaper().register(
+                        f"local_ai_worker_embed:{id(self)}",
+                        self._unload_embed_model,
+                    )
+                except Exception:
+                    pass
+            else:
+                try:
+                    from distr.core.ml_lifecycle import get_idle_model_reaper
+
+                    get_idle_model_reaper().touch(f"local_ai_worker_embed:{id(self)}")
+                except Exception:
+                    pass
             vecs = self._embed_model.encode(items, convert_to_numpy=True, show_progress_bar=False)
         arr = np.asarray(vecs, dtype=np.float32)
         if arr.ndim == 1:

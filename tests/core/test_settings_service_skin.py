@@ -25,13 +25,13 @@ class TestUpdateOracleSkin:
 
     @patch("distr.core.services.settings_service.update_setting")
     @patch("distr.core.services.settings_service.signal_manager")
-    def test_folder_name_passes_through(self, mock_sm, mock_update):
+    def test_retired_folder_name_maps_before_saving(self, mock_sm, mock_update):
         from distr.core.services.settings_service import update_oracle_skin
         update_oracle_skin("clippy", persist_chat=False)
         mock_update.assert_called_once_with(
-            "selected_oracle", "clippy",
+            "selected_oracle", "superhero",
             signal=mock_sm.direct_oracle_change,
-            signal_args=("clippy",),
+            signal_args=("superhero",),
             signal_label="direct_oracle_change",
         )
 
@@ -46,6 +46,39 @@ class TestUpdateOracleSkin:
             signal_args=("oracle",),
             signal_label="direct_oracle_change",
         )
+
+    def test_persist_chat_invalidates_both_settings_caches(self):
+        """Regression: direct ORM write to settings.selected_oracle must invalidate
+        both settings caches so subsequent size/position saves do not clobber it back."""
+        from contextlib import contextmanager
+        from distr.core.services.settings_service import update_oracle_skin
+
+        fake_settings = SimpleNamespace(selected_oracle="hayley")
+        fake_owner = SimpleNamespace(main_chat_id=42, skin_name="hayley")
+        fake_session = MagicMock()
+        fake_session.query.return_value.first.return_value = fake_settings
+
+        @contextmanager
+        def _fake_session():
+            yield fake_session
+
+        with (
+            patch("distr.core.db.get_session", _fake_session),
+            patch("distr.core.chat_agents.appearance_owner", return_value=(fake_owner, None)),
+            patch("distr.core.chat_agents.primary_agent", return_value=fake_owner),
+            patch("distr.core.chat_agents.set_agent_skin") as mock_set_agent,
+            patch("distr.core.services.settings_service._publish_oracle_appearance"),
+            patch("distr.core.services.settings_service._safe_emit") as mock_emit,
+            patch("distr.core.utils.invalidate_settings_cache") as mock_inv_core,
+            patch("distr.core.settings.invalidate_settings_wrapper_cache") as mock_inv_wrap,
+        ):
+            update_oracle_skin("potato", persist_chat=True)
+
+        assert fake_settings.selected_oracle == "potato"
+        mock_set_agent.assert_called_once_with(fake_session, fake_owner, "potato")
+        mock_inv_core.assert_called_once()
+        mock_inv_wrap.assert_called_once()
+        mock_emit.assert_called_once()
 
 
 class TestSaveGeneralSettingsNoOracleSignals:

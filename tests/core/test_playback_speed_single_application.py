@@ -77,13 +77,12 @@ SYNTHESISES_AT_SPEED = [
     "KokoroTTSService",
     "SupertonicTTSService",
 ]
-NEUTRAL_SYNTHESIS = ["OpenAITTSService", "ElevenLabsTTSService", "PixazoTTSService"]
+NEUTRAL_SYNTHESIS = ["ElevenLabsTTSService", "PixazoTTSService"]
 
 
 def _tts_classes():
     from distr.core.agent.services.tts import (
         ElevenLabsTTSService,
-        OpenAITTSService,
         SupertonicTTSService,
     )
     from distr.core.agent.services.tts.coqui import CoquiTTSService
@@ -95,7 +94,6 @@ def _tts_classes():
         "CoquiTTSService": CoquiTTSService,
         "KokoroTTSService": KokoroTTSService,
         "SupertonicTTSService": SupertonicTTSService,
-        "OpenAITTSService": OpenAITTSService,
         "ElevenLabsTTSService": ElevenLabsTTSService,
         "PixazoTTSService": PixazoTTSService,
     }

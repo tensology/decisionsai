@@ -15,8 +15,10 @@ from typing import Any
 
 _BILLING_WALL_RE = re.compile(
     r"(?i)(credit balance is too low|insufficient credits|insufficient_quota|"
-    r"payment required|http\s*402|status\s*402|billing.*limit|exceeded your current quota|"
-    r"can only afford \d+ tokens|out of credits|not enough credits)"
+    r"requires more credits|openrouter_credits|payment required|"
+    r"(?:http|status)\s*402|(?:^|\s)402\s*:|\"code\"\s*:\s*402|"
+    r"billing.*limit|exceeded your current quota|"
+    r"can only afford \d+(?:\s+tokens)?|out of credits|not enough credits)"
 )
 
 

@@ -364,8 +364,29 @@ async def _run_execution(
         if autonomy_level != 'plan':
             from distr.core.planning.prerequisites import require_plan_prerequisites
             require_plan_prerequisites(ticket_id, chat_id=chat_id, project_id=project.id, board_id=board_id)
+        prior_checkpoint = None
+        if ticket_id:
+            try:
+                from distr.core.work_kernel.checkpoints import (
+                    format_checkpoint_resume_prompt,
+                    load_latest_thread_checkpoint,
+                )
+
+                prior_checkpoint = load_latest_thread_checkpoint(
+                    ticket_id=ticket_id,
+                    session_provider=_dh().get_session,
+                )
+            except Exception:
+                prior_checkpoint = None
+        instruction_text = _dh()._agent_instruction(
+            chat_id, prompt, runtime_metadata, autonomy_level=autonomy_level, project=project,
+        )
+        if prior_checkpoint:
+            resume_block = format_checkpoint_resume_prompt(prior_checkpoint)
+            if resume_block:
+                instruction_text = f"{instruction_text}\n\n{resume_block}"
         request = TurnRequest(
-            instruction=_dh()._agent_instruction(chat_id, prompt, runtime_metadata, autonomy_level=autonomy_level, project=project),
+            instruction=instruction_text,
             project=project,
             route=ModelRoute(
                 provider=str(adapter_options.get("model_provider") or ""),
@@ -848,14 +869,29 @@ async def _run_execution(
             from distr.core.kanban.project_execution import complete_execution_session
 
             if not waiting:
+                packet_payload = {
+                    'completion_review': outcome,
+                    'status': status,
+                    'success': success,
+                    'summary': response,
+                    'error': error,
+                }
+                if not success:
+                    try:
+                        from distr.core.work_kernel.checkpoints import build_incomplete_checkpoint
+
+                        packet_payload['handoff_checkpoint'] = build_incomplete_checkpoint(
+                            status=status,
+                            error=error,
+                            output_text=output,
+                            files_changed=list((changes or {}).get("files") or []),
+                            verification=verification,
+                            prior_checkpoint=prior_checkpoint,
+                        )
+                    except Exception:
+                        logger.debug("Building handoff checkpoint failed for chat %s", chat_id, exc_info=True)
                 complete_execution_session(result.execution_session_id, success=success, status=status,
-                    error=error, output_packet={
-                        'completion_review': outcome,
-                        'status': status,
-                        'success': success,
-                        'summary': response,
-                        'error': error,
-                    }, merge_output_packet=True)
+                    error=error, output_packet=packet_payload, merge_output_packet=True)
             else:
                 complete_execution_session(result.execution_session_id, success=True, status="waiting",
                     error="", output_packet={
@@ -919,7 +955,9 @@ async def _run_execution(
                 response=response,
                 error=error,
             )
-        if status in {"waiting", "blocked", "failed"}:
+        if status in {"waiting", "blocked", "failed"} or (
+            status == "completed" and success and not waiting and not audit_only
+        ):
             try:
                 from distr.core.tensology_notify import notify_thread_needs_attention
 
@@ -929,9 +967,16 @@ async def _run_execution(
                     status=status,
                     summary=response,
                     chat_id=int(chat_id),
+                    project_id=int(project.id) if getattr(project, "id", None) is not None else None,
                 )
             except Exception:
                 logger.debug("Could not show desktop notification for thread %s", chat_id, exc_info=True)
+            try:
+                from distr.gui.web.server import trigger_tensology_sync
+
+                trigger_tensology_sync(f"turn_{status}_{chat_id}")
+            except Exception:
+                pass
         if status == "completed" and success and not waiting and not audit_only and git_change_count:
             from distr.core.kanban.thread_lane_tracking import track_work_finished
 

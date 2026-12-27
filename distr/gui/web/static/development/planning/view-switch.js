@@ -88,11 +88,16 @@ export function projectClickTarget({
     boardHasTerminalProject = false,
     boardSupportsKanban = false,
     boardHasPlanProject = false,
+    isVideoBoard = false,
     lastSection = '',
     lastThreadId = 0,
     pickingNewThread = false
 } = {}) {
     if (pickingNewThread) return { action: 'draft' };
+    if (isVideoBoard && boardHasPlanProject) {
+        if (workspaceMode === 'kanban') return { action: 'kanban' };
+        return { action: 'plan' };
+    }
     const current = workspaceMode === 'kanban'
         ? 'kanban'
         : workspaceMode === 'plan' && planBoardView

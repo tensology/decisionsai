@@ -1,5 +1,6 @@
 """Persistent conversation-agent profiles. No runtime or global-setting mutation."""
 from distr.core.db import AgentConversation, ChatAgent, PrimaryChatAgent, get_session
+from distr.core.skin_migration import migrate_selected_oracle
 from threading import Lock
 
 _primary_lock = Lock()
@@ -50,7 +51,8 @@ def ensure_primary_agent(settings):
 
 
 def primary_agent_payload(agent):
-    return {'agent_id': agent.id, 'name': agent.name, 'skin_name': agent.skin_name,
+    skin = migrate_selected_oracle(agent.skin_name) if agent.skin_name else agent.skin_name
+    return {'agent_id': agent.id, 'name': agent.name, 'skin_name': skin,
             'main_conversation_id': agent.main_chat_id, 'oracle_background': agent.oracle_background}
 
 
@@ -68,12 +70,77 @@ def appearance_owner(session, settings):
     return primary_agent(session), None
 
 
+def ensure_agent_for_chat(session, chat, settings=None):
+    """Ensure a visible non-development, non-group root chat has a ChatAgent profile.
+
+    If an existing ChatAgent's main_chat_id was stranded on a development thread or
+    deleted/archived chat and matches this chat's skin or voice name, re-home that
+    agent onto this chat instead of creating a duplicate.
+    """
+    from distr.core.agent.service_factory import resolve_voice_to_display_name
+    from distr.core.agent_groups import group_chat_ids
+    from distr.core.chat_sidebar import chat_skin
+    from distr.core.db import Chat
+    from distr.core.workflow.development_threads import is_development_thread
+
+    if not chat or chat.parent_id is not None or chat.is_archived:
+        return None
+    if chat.id in group_chat_ids(session) or is_development_thread(session, chat):
+        return None
+
+    existing = agent_for_conversation(session, chat.id)
+    if existing:
+        return existing
+
+    cfg = settings or {}
+    skin = chat_skin(chat)
+    voice_name = resolve_voice_to_display_name(
+        chat.voice_provider or cfg.get("tts_provider"),
+        chat.voice_model or "",
+        cfg,
+    )
+
+    # Check for an existing agent whose main_chat_id is stranded (missing/archived/dev thread)
+    for candidate in session.query(ChatAgent).order_by(ChatAgent.id).all():
+        main_chat = session.get(Chat, candidate.main_chat_id) if candidate.main_chat_id else None
+        stranded = (
+            main_chat is None
+            or main_chat.is_archived
+            or main_chat.parent_id is not None
+            or is_development_thread(session, main_chat)
+        )
+        if not stranded:
+            continue
+        name_matches = bool(voice_name and (candidate.name or "").strip().lower() == voice_name.strip().lower())
+        skin_matches = bool(skin and candidate.skin_name and migrate_selected_oracle(candidate.skin_name) == skin)
+        if name_matches or skin_matches:
+            old_main_id = candidate.main_chat_id
+            candidate.main_chat_id = chat.id
+            if old_main_id:
+                (
+                    session.query(AgentConversation)
+                    .filter(
+                        AgentConversation.agent_id == candidate.id,
+                        AgentConversation.chat_id == old_main_id,
+                    )
+                    .delete(synchronize_session=False)
+                )
+            session.add(AgentConversation(agent_id=candidate.id, chat_id=chat.id))
+            session.flush()
+            return candidate
+
+    return create_agent_profile(session, chat, voice_name or (chat.title or "Oracle")[:80], "")
+
+
 def sync_primary_to_live_chat(chat_id):
     """Star the agent that owns this conversation so the star, loaded chat and live agent agree.
 
     last_chat_id (the viewed thread) is left unchanged. Returns the primary payload, or None
     when the chat has no agent profile.
     """
+    from distr.core.db import Chat
+    from distr.core.settings import load_settings_from_db
+
     if chat_id is None:
         return None
     try:
@@ -84,6 +151,10 @@ def sync_primary_to_live_chat(chat_id):
         return None
     with get_session() as session:
         agent = agent_for_conversation(session, chat_id)
+        if not agent:
+            chat = session.get(Chat, chat_id)
+            if chat:
+                agent = ensure_agent_for_chat(session, chat, load_settings_from_db())
         if not agent:
             return None
         row = session.get(PrimaryChatAgent, 1)

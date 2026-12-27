@@ -299,6 +299,19 @@ def test_skin_size_route_uses_skin_default_and_accepts_a_larger_size(skin_dir):
 # ---------------------------------------------------------------------------
 
 class TestSelectSkin:
+    def test_retired_skin_selects_the_installed_replacement(self):
+        app = FastAPI()
+        router = APIRouter()
+        register_routes(router, None)
+        app.include_router(router)
+
+        with patch("distr.core.services.settings_service.update_oracle_skin") as mock_update:
+            response = TestClient(app).post("/skins/select", json={"skin_name": "masko"})
+
+        assert response.status_code == 200
+        assert response.json()["selected_skin"] == "rusty"
+        mock_update.assert_called_once_with("rusty")
+
     def test_valid_skin_selection(self, skin_dir):
         app = FastAPI()
         router = APIRouter()

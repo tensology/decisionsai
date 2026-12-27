@@ -25,7 +25,7 @@ export function createAutomations({ context, actions, el }) {
         statusFilter: readSession(STATUS_KEY, 'all'),
         calendarMode: 'week',
         calendarAnchor: new Date(),
-        showTimeBlocks: readSession('decisions-cal-show-time-blocks', '1') !== '0',
+        showTimeBlocks: false,
         timeBlocksRange: '',
         timeBlocks: [],
         timeBlockMap: {}
@@ -446,7 +446,7 @@ export function createAutomations({ context, actions, el }) {
     function ensureNowTimer() {
         if (state.nowTimer) return;
         state.nowTimer = window.setInterval(() => {
-            if (state.view === 'calendar' && state.calendarMode !== 'month') updateNowLine();
+            if (!document.hidden && state.view === 'calendar' && state.calendarMode !== 'month') updateNowLine();
         }, 60000);
     }
 

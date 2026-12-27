@@ -221,6 +221,10 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
     padding: 4px 0;
 }
+.chat-context-menu [hidden] {
+    display: none !important;
+}
+
 .chat-context-menu-item {
     display: flex;
     align-items: center;

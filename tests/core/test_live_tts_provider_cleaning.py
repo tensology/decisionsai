@@ -1,7 +1,7 @@
 import asyncio
 
 from distr.core.agent.libs import LLMFullResponseEndFrame, LLMFullResponseStartFrame, TextFrame
-from distr.core.agent.services.tts.openai import OpenAITTSService
+from distr.core.agent.services.tts.cloud_tts_base import CloudTTSService
 from distr.core.agent.services.tts.coqui import CoquiTTSService
 
 
@@ -27,8 +27,8 @@ def _prepare_streaming_service(service):
     return pushed
 
 
-def test_openai_live_textframes_are_cleaned_before_sentence_synthesis():
-    service = object.__new__(OpenAITTSService)
+def test_cloud_tts_live_textframes_are_cleaned_before_sentence_synthesis():
+    service = object.__new__(CloudTTSService)
     _prepare_streaming_service(service)
     synthesized = []
 

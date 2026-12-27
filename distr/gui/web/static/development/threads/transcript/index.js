@@ -726,6 +726,15 @@ export function createThreadsTranscript({ context, actions, el, token }) {
             </div></article>`;
         }
         if (status === 'failed' && ticketId) {
+            const ticketLane = String(
+                context.controlState?.controls?.ticket_lane
+                || context.controlState?.ticket_lane
+                || chat?.development?.board_ticket_lane
+                || ''
+            ).trim().toLowerCase();
+            if (/^(archived|done|complete|completed|closed|cancelled|canceled)\b/.test(ticketLane)) {
+                return '';
+            }
             const detail = String(exec.error || exec.summary || 'The previous run did not finish.').trim();
             return `<article class="studio-message"><div class="turn-activity-block dev-approval-card status-pending" data-ticket-retry-card role="group" aria-label="Retry failed ticket">
                 <div class="dev-approval-head"><strong>${actions.escapeHtml(`Ticket #${ticketId} · Stopped early`)}</strong><span class="dev-approval-status">Needs retry</span></div>

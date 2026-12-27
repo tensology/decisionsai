@@ -787,6 +787,12 @@ def update_oracle_skin(skin: str, *, persist_chat: bool = True, primary_only: bo
             saved_live_skin = settings is not None and chat_id is not None and update_live_skin
             if saved_live_skin:
                 settings.selected_oracle = migrated
+        if saved_live_skin:
+            from distr.core.settings import invalidate_settings_wrapper_cache
+            from distr.core.utils import invalidate_settings_cache
+
+            invalidate_settings_cache()
+            invalidate_settings_wrapper_cache()
         _publish_oracle_appearance(chat_id)
         if not update_live_skin:
             return
@@ -924,6 +930,10 @@ def save_thirdparty_settings(data, resolve_secret_fn) -> None:
         ("nvidia_enabled", "nvidia_key"),
         ("pixazo_enabled", "pixazo_key"),
         ("kie_enabled", "kie_key"),
+        ("fal_enabled", "fal_key"),
+        ("suno_enabled", "suno_key"),
+        ("higgsfield_enabled", "higgsfield_key"),
+        ("kling_enabled", "kling_key"),
         ("fishaudio_enabled", "fishaudio_key"),
         ("masko_enabled", "masko_key"),
         ("jev_enabled", "jev_key"),

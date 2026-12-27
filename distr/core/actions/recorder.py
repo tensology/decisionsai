@@ -11,21 +11,10 @@ from datetime import datetime
 from pathlib import Path
 from pynput import keyboard as pynput_keyboard
 from pynput import mouse as pynput_mouse
+from distr.core.actions.naming import slugify
 from distr.core.paths import RECORDINGS_DIR
 
 logger = logging.getLogger(__name__)
-
-
-def slugify(text):
-    """Convert text to a URL-friendly slug"""
-    # Convert to lowercase
-    text = text.lower()
-    # Replace spaces and special characters with hyphens
-    text = re.sub(r'[^\w\s-]', '', text)
-    text = re.sub(r'[-\s]+', '-', text)
-    # Remove leading/trailing hyphens
-    text = text.strip('-')
-    return text
 
 
 class ActionRecorder:

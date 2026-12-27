@@ -561,7 +561,11 @@ export function createTerminals({ context, actions, el, token }) {
     function paintTerminalProjectGrid() {
         const grid = el('terminal-project-grid');
         if (!grid) return;
-        grid.innerHTML = context.projects.length ? context.projects.map(terminalProjectCard).join('') : '<div class="terminal-project-empty">No projects</div>';
+        const visibleProjects = (context.projects || []).filter((project) => {
+            const board = terminalBoardForProject(project.id);
+            return !(board && actions.isVideoBoard?.(board));
+        });
+        grid.innerHTML = visibleProjects.length ? visibleProjects.map(terminalProjectCard).join('') : '<div class="terminal-project-empty">No projects</div>';
         grid.querySelectorAll('[data-terminal-project]').forEach(bindTerminalProjectCard);
     }
 

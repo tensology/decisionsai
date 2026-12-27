@@ -132,6 +132,7 @@ class Settings(Base):
     default_project_editor = Column(String, default='codex')
     owner_display_name = Column(String, default='')
     ui_language = Column(String, default='en')
+    trial_mode = Column(Boolean, default=False)
     assistant_language = Column(String, default='')
     artifact_language = Column(String, default='')
     remote_controls_side = Column(String, default='right')
@@ -1082,6 +1083,7 @@ try:
                 ("owner_display_name", "VARCHAR DEFAULT ''"),
                 ("seasonal_composer_theme", "VARCHAR DEFAULT 'auto'"),
                 ("ui_language", "VARCHAR DEFAULT 'en'"),
+                ("trial_mode", "BOOLEAN DEFAULT 0"),
                 ("assistant_language", "VARCHAR DEFAULT ''"),
                 ("artifact_language", "VARCHAR DEFAULT ''"),
                 ("remote_controls_side", "VARCHAR DEFAULT 'right'"),

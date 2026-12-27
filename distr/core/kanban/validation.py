@@ -11,9 +11,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from distr.core.work_kernel.policy import (
+    COMPLETE_LANE_NAMES as _COMPLETE_NAMES,
+    INCOMING_CHANNEL_PROVIDERS as _INCOMING_CHANNEL_PROVIDERS,
+    QA_LANE_NAMES as _QA_NAMES,
+    ticket_field as _ticket_attr,
+)
+
 CORE_GATES = ("G1", "G2", "G3", "G4")
-_QA_NAMES = {"qa", "qa / assess", "qa/assess", "review", "testing"}
-_COMPLETE_NAMES = {"complete", "completed", "closed", "done", "shipped"}
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
@@ -1125,7 +1130,7 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
         from distr.core.intent_scope import requests_read_only_run
 
         # Missing metadata is not evidence that implementation work is read-only.
-        notes = getattr(ticket, "context_notes", None)
+        notes = _ticket_attr(ticket, "context_notes", None)
         try:
             notes = json.loads(notes or "{}") if isinstance(notes, str) else notes or {}
         except ValueError:
@@ -1138,7 +1143,7 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
         original_request = source.get("source_request_quote") if isinstance(source, dict) else None
         # Evidence and progress notes are appended to the description.
         # They cannot change the scope of the original request.
-        request_text = original_request if _words(original_request) else getattr(ticket, "title", "")
+        request_text = original_request if _words(original_request) else _ticket_attr(ticket, "title", "")
         implementation = any(contract.get(key) is True or notes.get(key) is True
                              for key in ("defect", "code_change")) if isinstance(notes, dict) else False
         if not implementation and (
@@ -1148,9 +1153,14 @@ def require_validation_lane(ticket_id, lane, *, previous_lane=None, board_id=Non
         ):
             return
         source_turn_id = str((source or {}).get("source_turn_id") or "") if isinstance(source, dict) else ""
-        if source_turn_id.startswith("ui:/telegram/proposal/approve:"):
-            # Accepted Incoming proposals run through the typed evidence gate
-            # above (closure_gate); they do not carry a board canonical contract.
+        source_provider = str(_ticket_attr(ticket, "source_provider", "") or "").strip().lower()
+        if not implementation and (
+            source_turn_id.startswith("ui:/telegram/proposal/approve:")
+            or source_provider in _INCOMING_CHANNEL_PROVIDERS
+        ):
+            # Incoming channel and proposal tickets run through T2 state_guard,
+            # the typed evidence gate (closure_gate), and trust receipts above;
+            # they do not carry a board canonical contract.
             return
         raise ValidationBlocked("G1: Implementation close-out requires a canonical evidence packet.")
     if result["state"] == "accepted_with_failure":

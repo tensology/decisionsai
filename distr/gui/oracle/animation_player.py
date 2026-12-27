@@ -142,11 +142,13 @@ class AnimationPlayer(QObject):
     """
 
     frame_ready = Signal(QPixmap)
+    clip_loaded = Signal(str, object)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._player: GifPlayer | None = None
         self._webm_player = None  # WebMPlayer, imported lazily
+        self._frame_stepper = None
         self._width: int = 0
         self._height: int = 0
         self._device_pixel_ratio: float = 1.0
@@ -225,6 +227,10 @@ class AnimationPlayer(QObject):
                 player = WebMPlayer(self)
                 player.frame_ready.connect(self.frame_ready)
                 player.loaded.connect(self._trim_webm_cache)
+                player.loaded.connect(
+                    lambda p=file_path, pl=player: self.clip_loaded.emit(p, pl._frames)
+                )
+                player.set_frame_stepper(self._frame_stepper)
                 player.set_device_pixel_ratio(self._device_pixel_ratio)
                 # Size before load so the first frame build never creates a
                 # second full-resolution QPixmap set only to shrink it again.
@@ -232,6 +238,10 @@ class AnimationPlayer(QObject):
                     player.set_size(self._width, self._height)
                 player.load_async(file_path, playback=playback,
                                   chroma_key=chroma_key, chroma_threshold=chroma_threshold)
+            else:
+                player.set_frame_stepper(self._frame_stepper)
+                if player._decode_task is None and player._frames:
+                    self.clip_loaded.emit(file_path, player._frames)
             self._webm_cache[cache_key] = player
             self._webm_player = player
             self._trim_webm_cache()
@@ -244,10 +254,21 @@ class AnimationPlayer(QObject):
             self._player = None
             self._webm_player = None
 
+    def set_frame_stepper(self, stepper) -> None:
+        """Install an optional frame-pacing callback for WebM playback."""
+        self._frame_stepper = stepper
+        if self._webm_player is not None:
+            self._webm_player.set_frame_stepper(stepper)
+
     def preload(self, file_path: str, playback: str = "loop",
                 chroma_key: tuple | None = None,
                 chroma_threshold: int = 35) -> None:
         """Decode a WebM into the LRU without changing the active animation."""
+        # The active clip cannot be evicted. Decoding a second clip just to
+        # discard it on completion can stall blinking and speech on Retina.
+        if (self._webm_player is not None
+                and self._webm_player.memory_bytes >= self._webm_cache_bytes_limit):
+            return
         if not file_path.lower().endswith(".webm"):
             return
         cache_key = self._webm_cache_key(

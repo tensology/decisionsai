@@ -31,15 +31,17 @@ class OpenRouterLLMService(OpenAICompatibleLLMService):
         if not OPENAI_AVAILABLE:
             raise ImportError("openai library is required for OpenRouterLLMService")
 
+        from distr.core.trial_proxy import resolve_openrouter_endpoint
         from distr.core.turn_runtime.http_pool import build_sdk_client_with_pool
 
+        resolved_base_url, resolved_key = resolve_openrouter_endpoint(api_key)
         self.client = build_sdk_client_with_pool(
             AsyncOpenAI,
             provider="openrouter",
-            api_key=api_key,
-            base_url="https://openrouter.ai/api/v1",
+            api_key=resolved_key,
+            base_url=resolved_base_url,
         )
-        super().__init__(api_key=api_key, model_name=model_name or self.DEFAULT_MODEL, **kwargs)
+        super().__init__(api_key=resolved_key, model_name=model_name or self.DEFAULT_MODEL, **kwargs)
 
     def _get_provider_name(self) -> str:
         return "OpenRouter"

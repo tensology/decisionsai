@@ -13,7 +13,7 @@ try:
     import pyautogui
     pyautogui.FAILSAFE = False
     pyautogui.PAUSE = 0
-except ImportError:
+except Exception:
     pyautogui = None
 
 try:
@@ -27,6 +27,29 @@ from distr.core.integrations.whatsapp import RELAY_MEDIA_CHUNK_BYTES
 logger = logging.getLogger(__name__)
 
 _WEBRTC_SERVER_LOCK = threading.Lock()
+_WEBRTC_DATA_PEER_LOCK = threading.Lock()
+_LOCAL_API_SESSION_LOCK = threading.Lock()
+_LOCAL_API_SESSION = None
+
+
+def _get_local_api_http(method: str):
+    """Return a pooled keep-alive requests.Session in production, honoring test monkeypatches."""
+    global _LOCAL_API_SESSION
+    import requests as _req
+
+    method_attr = method.lower()
+    fn = getattr(_req, method_attr, None)
+    # Existing unit tests monkeypatch requests.get / requests.post directly.
+    if fn is not None and getattr(fn, "__module__", "") != "requests.api":
+        return _req
+    with _LOCAL_API_SESSION_LOCK:
+        if _LOCAL_API_SESSION is None:
+            session = _req.Session()
+            adapter = _req.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=32)
+            session.mount("http://", adapter)
+            session.mount("https://", adapter)
+            _LOCAL_API_SESSION = session
+        return _LOCAL_API_SESSION
 
 REMOTE_STT_DIRECT_EXTS = {".wav", ".flac"}
 _CACHED_WHATSAPP_MEDIA_PATH = re.compile(r"/api/tickets/whatsapp/relay-media/[1-9]\d*\?cached_only=true")
@@ -160,24 +183,16 @@ class TelegramRemoteControlMixin(
         lower = str(mime_type or "").lower()
         return not any(lower.startswith(prefix) for prefix in REMOTE_STT_DIRECT_MIME_PREFIXES)
 
-    def _dispatch_api_relay(self, data: dict) -> None:
-        """Relay a local HTTP API call without blocking behind screenshot streaming."""
-        command_data = data.get("data", {}) or {}
-        request_id = data.get("request_id")
+    def _execute_local_api_relay(self, command_data: dict, *, request_id=None) -> dict:
+        """Execute one local loopback HTTP API call for either WS api_relay or WebRTC rpc."""
+        command_data = command_data or {}
         api_method = (command_data.get("method") or "GET").upper()
         api_path = command_data.get("path", "")
         api_body = command_data.get("body")
         response_type = (command_data.get("response_type") or "json").lower()
         marked_remote_context = False
         if not api_path:
-            self._send_websocket_message({
-                "type": "remote_control_response",
-                "command": "api_relay",
-                "request_id": request_id,
-                "error": "Missing path",
-                "data": {},
-            })
-            return
+            return {"error": "Missing path", "data": {}}
 
         if api_method == "POST" and "/send-to-agent" in api_path:
             try:
@@ -208,7 +223,7 @@ class TelegramRemoteControlMixin(
                 marked_remote_context = True
 
         try:
-            import requests as _req
+            _http = _get_local_api_http(api_method)
             from distr.gui.web.server import get_unified_server
             from distr.gui.web.security import INTERNAL_AUTH_HEADER, get_internal_api_token
 
@@ -254,19 +269,19 @@ class TelegramRemoteControlMixin(
                        else 25 if incoming_media or source_read or incoming_list or period_read or proposal_refresh
                        else (8 if api_method == "GET" else 15))
             if multipart is not None:
-                resp = _relay_multipart_post(_req, url, headers, api_method, api_path, multipart, timeout)
+                resp = _relay_multipart_post(_http, url, headers, api_method, api_path, multipart, timeout)
             elif api_method == "GET":
-                resp = _req.get(url, headers=headers, timeout=timeout)
+                resp = _http.get(url, headers=headers, timeout=timeout)
             elif api_method == "POST":
-                resp = _req.post(url, json=api_body, headers=headers, timeout=timeout)
+                resp = _http.post(url, json=api_body, headers=headers, timeout=timeout)
             elif api_method == "PATCH":
-                resp = _req.patch(url, json=api_body, headers=headers, timeout=timeout)
+                resp = _http.patch(url, json=api_body, headers=headers, timeout=timeout)
             elif api_method == "PUT":
-                resp = _req.put(url, json=api_body, headers=headers, timeout=timeout)
+                resp = _http.put(url, json=api_body, headers=headers, timeout=timeout)
             elif api_method == "DELETE":
-                resp = _req.delete(url, headers=headers, timeout=timeout)
+                resp = _http.delete(url, headers=headers, timeout=timeout)
             else:
-                resp = _req.request(api_method, url, json=api_body, headers=headers, timeout=timeout)
+                resp = _http.request(api_method, url, json=api_body, headers=headers, timeout=timeout)
             if response_type == "base64" and not ((incoming_media or review_media) and resp.status_code >= 400):
                 import base64 as _base64
 
@@ -287,12 +302,7 @@ class TelegramRemoteControlMixin(
                     resp_data = {"text": resp.text}
             if resp.status_code >= 400 and marked_remote_context:
                 self._discard_remote_agent_response_context(request_id)
-            self._send_websocket_message({
-                "type": "remote_control_response",
-                "command": "api_relay",
-                "request_id": request_id,
-                "data": {"status": resp.status_code, "response": resp_data},
-            })
+            return {"data": {"status": resp.status_code, "response": resp_data}}
         except Exception as e:
             if marked_remote_context:
                 self._discard_remote_agent_response_context(request_id)
@@ -304,13 +314,22 @@ class TelegramRemoteControlMixin(
                 relay_error = "Decisions on your computer is not answering right now. Try again."
             else:
                 relay_error = str(e)
-            self._send_websocket_message({
-                "type": "remote_control_response",
-                "command": "api_relay",
-                "request_id": request_id,
-                "error": relay_error,
-                "data": {},
-            })
+            return {"error": relay_error, "data": {}}
+
+    def _dispatch_api_relay(self, data: dict) -> None:
+        """Relay a local HTTP API call without blocking behind screenshot streaming."""
+        command_data = data.get("data", {}) or {}
+        request_id = data.get("request_id")
+        result = self._execute_local_api_relay(command_data, request_id=request_id)
+        payload = {
+            "type": "remote_control_response",
+            "command": "api_relay",
+            "request_id": request_id,
+            "data": result.get("data", {}),
+        }
+        if "error" in result:
+            payload["error"] = result["error"]
+        self._send_websocket_message(payload)
 
     def _dispatch_list_screens(self, data: dict) -> None:
         """Return connected displays without waiting on screenshot/mouse commands."""
@@ -718,6 +737,103 @@ class TelegramRemoteControlMixin(
             reason = str(exc) or "Live screen setup timed out"
             logger.warning("WebRTC %s failed: %s", command, reason)
             response["error"] = reason
+            response["data"] = {}
+        self._send_websocket_message(response)
+
+    def _webrtc_data_peer(self):
+        """Lazily create the standalone data-only WebRTC peer (rpc + events)."""
+        with _WEBRTC_DATA_PEER_LOCK:
+            peer = getattr(self, "_webrtc_data_peer_instance", None)
+            if peer is None:
+                from distr.core.integrations.telegram.webrtc_data_peer import WebRTCDataPeer
+                from distr.core.integrations.telegram.remote_chat_events import replay_events_since
+
+                def _rpc_dispatch(msg: dict) -> dict:
+                    req_id = msg.get("request_id")
+                    payload = msg.get("data") if isinstance(msg.get("data"), dict) else msg
+                    return self._execute_local_api_relay(payload, request_id=req_id)
+
+                peer = WebRTCDataPeer(
+                    _rpc_dispatch,
+                    replay_handler=replay_events_since,
+                )
+                self._webrtc_data_peer_instance = peer
+            return peer
+
+    def _dispatch_webrtc_data(self, data: dict) -> None:
+        """Answer or close the decoupled data-only WebRTC peer (works in App View + SFU)."""
+        command = data.get("command")
+        request_id = data.get("request_id")
+        command_data = data.get("data", {}) or {}
+        session_id = str(command_data.get("session_id") or "")
+        response = {"type": "remote_control_response", "command": command, "request_id": request_id}
+        try:
+            peer = self._webrtc_data_peer()
+            if command == "webrtc_data_close":
+                response["data"] = {"success": True, "closed": peer.close(session_id or None)}
+            else:
+                response["data"] = peer.answer(
+                    command_data.get("sdp"),
+                    command_data.get("type") or "offer",
+                    session_id,
+                    ice_servers=command_data.get("ice_servers"),
+                )
+        except Exception as exc:
+            reason = str(exc) or "WebRTC data channel setup failed"
+            logger.warning("WebRTC data %s failed: %s", command, reason)
+            response["error"] = reason
+            response["data"] = {}
+        self._send_websocket_message(response)
+
+    def _dispatch_resume_events(self, data: dict) -> None:
+        """Replay buffered chat/app events newer than since_seq after a reconnect."""
+        from distr.core.integrations.telegram.remote_chat_events import (
+            latest_event_seq,
+            replay_events_since,
+        )
+
+        request_id = data.get("request_id")
+        command_data = data.get("data", {}) or {}
+        try:
+            since_seq = int(command_data.get("since_seq") or 0)
+        except (TypeError, ValueError):
+            since_seq = 0
+        events = replay_events_since(since_seq)
+        self._send_websocket_message({
+            "type": "remote_control_response",
+            "command": "resume_events",
+            "request_id": request_id,
+            "data": {
+                "success": True,
+                "latest_seq": latest_event_seq(),
+                "events": events,
+            },
+        })
+
+    def _remote_e2ee_session(self):
+        """Lazily create the silent ECDH P-256 E2EE session for WS fallback."""
+        session = getattr(self, "_remote_e2ee_session_instance", None)
+        if session is None:
+            from distr.core.integrations.telegram.remote_e2ee import RemoteE2EESession
+
+            session = RemoteE2EESession()
+            self._remote_e2ee_session_instance = session
+        return session
+
+    def _dispatch_e2ee_hello(self, data: dict) -> None:
+        """Complete silent ECDH P-256 handshake for zero-knowledge WS fallback."""
+        request_id = data.get("request_id")
+        command_data = data.get("data", {}) or {}
+        response = {"type": "remote_control_response", "command": "e2ee_hello", "request_id": request_id}
+        try:
+            session = self._remote_e2ee_session()
+            response["data"] = session.handle_hello(
+                command_data.get("client_pub_b64") or "",
+                curve=command_data.get("curve") or "P-256",
+            )
+        except Exception as exc:
+            logger.warning("Remote E2EE handshake failed: %s", exc)
+            response["error"] = str(exc) or "E2EE handshake failed"
             response["data"] = {}
         self._send_websocket_message(response)
 

@@ -8,8 +8,12 @@ This service is always available and can trigger playback via signals.
 import logging
 import json
 import threading
+from datetime import datetime
+from distr.core.actions.compiler import compile_recording_file
 from distr.core.db import get_session, Action
 from distr.core.paths import RECORDINGS_DIR
+from distr.core.safety.acting_lease import ActingLeaseError, desktop_acting_lease
+from distr.core.safety.computer_gate import contains_hard_deny_text
 from distr.core.signals import speak_text_directly_event_queue
 from .player_process import ActionPlayerProcess
 from pathlib import Path
@@ -34,6 +38,90 @@ class ActionPlaybackService(QObject):
         self.escape_lock = threading.Lock()
         self._pause_overlay = None
         self._is_paused = False
+        self._lease_token = None
+
+    def _release_lease(self):
+        """Release desktop_acting_lease if currently held by playback."""
+        token = self._lease_token
+        self._lease_token = None
+        if token:
+            try:
+                desktop_acting_lease.release(token)
+            except Exception as exc:
+                logger.debug("[ACTION PLAYBACK SERVICE] Lease release warning: %s", exc)
+
+    def _preflight_safety_check(self, file_path: str, action_title: str) -> str | None:
+        """Run SafetyGate Tier-1 hard-deny check on compiled typed steps before replay."""
+        try:
+            compiled = compile_recording_file(file_path, title=action_title)
+            for step in compiled.steps:
+                if step.kind == "type":
+                    reason = contains_hard_deny_text(str(step.params.get("text") or ""))
+                    if reason:
+                        return f"Blocked by SafetyGate ({reason}) at step {step.index}"
+        except Exception as exc:
+            logger.debug("[ACTION PLAYBACK SERVICE] Pre-flight compile skipped: %s", exc)
+        return None
+
+    def get_playback_state(self) -> dict:
+        """Return a JSON-serializable snapshot of playback state."""
+        playing = bool(self.current_playback_process and self.current_playback_process.is_alive())
+        return {
+            "playing": playing,
+            "paused": bool(self._is_paused) if playing else False,
+            "action_id": self.current_action_id if playing else None,
+            "action_title": self.current_action_title if playing else None,
+        }
+
+    def play_action_by_id(self, action_id: int):
+        """Play a specific action by its database primary key."""
+        try:
+            logger.info(f"[ACTION PLAYBACK SERVICE] Received play action request for id={action_id}")
+            with get_session() as session:
+                action = session.query(Action).filter(Action.id == int(action_id)).first()
+                if not action:
+                    error_msg = f"Action {action_id} not found"
+                    self.playback_failed.emit(error_msg)
+                    speak_text_directly_event_queue(error_msg)
+                    return
+                self._play_resolved_action(session, action)
+        except Exception as e:
+            logger.error(f"[ACTION PLAYBACK SERVICE] Error playing action id={action_id}: {e}", exc_info=True)
+            error_msg = f"Error playing action: {str(e)}"
+            self.playback_failed.emit(error_msg)
+            speak_text_directly_event_queue(error_msg)
+
+    def _play_resolved_action(self, session, action):
+        """Validate a resolved Action row and launch playback."""
+        if action.is_instruction:
+            logger.warning(f"[ACTION PLAYBACK SERVICE] Action '{action.title}' is an instruction action, not a recorded action")
+            error_msg = f"Action '{action.title}' is an instruction action, not a recorded action"
+            self.playback_failed.emit(error_msg)
+            speak_text_directly_event_queue(error_msg)
+            return
+
+        if not action.recording_filename:
+            logger.warning(f"[ACTION PLAYBACK SERVICE] Action '{action.title}' has no recording file")
+            error_msg = f"Action '{action.title}' has no recording file"
+            self.playback_failed.emit(error_msg)
+            speak_text_directly_event_queue(error_msg)
+            return
+
+        recording_path = (Path(RECORDINGS_DIR) / action.recording_filename).resolve()
+        if not recording_path.exists():
+            logger.error(f"[ACTION PLAYBACK SERVICE] Recording file not found: {recording_path}")
+            error_msg = f"Recording file not found for action '{action.title}'"
+            self.playback_failed.emit(error_msg)
+            speak_text_directly_event_queue(error_msg)
+            return
+
+        action.last_run_date = datetime.utcnow()
+        session.commit()
+
+        logger.info(f"[ACTION PLAYBACK SERVICE] Starting playback for action '{action.title}' (ID: {action.id})")
+        self.current_action_id = action.id
+        self.current_action_title = action.title
+        self._start_playback(str(recording_path), False, action.title)
 
     def play_recording_file(self, recording_filename: str):
         """Play a recording directly by filename (from RECORDINGS_DIR)."""
@@ -106,42 +194,8 @@ class ActionPlaybackService(QObject):
                     # Speak error via TTS
                     speak_text_directly_event_queue(error_msg)
                     return
-                
-                # Check if this is an instruction action (should not be handled here)
-                if action.is_instruction:
-                    logger.warning(f"[ACTION PLAYBACK SERVICE] Action '{action.title}' is an instruction action, not a recorded action")
-                    error_msg = f"Action '{action.title}' is an instruction action, not a recorded action"
-                    self.playback_failed.emit(error_msg)
-                    # Speak error via TTS
-                    speak_text_directly_event_queue(error_msg)
-                    return
-                
-                if not action.recording_filename:
-                    logger.warning(f"[ACTION PLAYBACK SERVICE] Action '{action.title}' has no recording file")
-                    error_msg = f"Action '{action.title}' has no recording file"
-                    self.playback_failed.emit(error_msg)
-                    # Speak error via TTS
-                    speak_text_directly_event_queue(error_msg)
-                    return
-                
-                # Get the recording file path
-                recording_path = Path(RECORDINGS_DIR) / action.recording_filename
-                recording_path = recording_path.resolve()
-                
-                if not recording_path.exists():
-                    logger.error(f"[ACTION PLAYBACK SERVICE] Recording file not found: {recording_path}")
-                    error_msg = f"Recording file not found for action '{action.title}'"
-                    self.playback_failed.emit(error_msg)
-                    # Speak error via TTS
-                    speak_text_directly_event_queue(error_msg)
-                    return
-                
-                # Start playback process
-                logger.info(f"[ACTION PLAYBACK SERVICE] Starting playback for action '{action.title}' (ID: {action.id})")
-                self.current_action_id = action.id
-                self.current_action_title = action.title
-                # Note: play_sticky is deprecated, always use False
-                self._start_playback(str(recording_path), False, action.title)
+
+                self._play_resolved_action(session, action)
                 
         except Exception as e:
             logger.error(f"[ACTION PLAYBACK SERVICE] Error playing action: {e}", exc_info=True)
@@ -162,6 +216,30 @@ class ActionPlaybackService(QObject):
                 except Exception:
                     pass
                 self.current_playback_process = None
+            self._release_lease()
+
+            # Pre-flight SafetyGate Tier-1 check
+            safety_block = self._preflight_safety_check(file_path, action_title)
+            if safety_block:
+                logger.warning("[ACTION PLAYBACK SERVICE] %s", safety_block)
+                self.playback_failed.emit(safety_block)
+                speak_text_directly_event_queue("Action blocked by safety gate.")
+                return
+
+            # Acquire exclusive desktop acting lease so playback never collides with Basejump Live
+            try:
+                holder = desktop_acting_lease.acquire(
+                    "action-playback",
+                    task_label=action_title,
+                    ttl_s=300.0,
+                )
+                self._lease_token = holder.token
+            except ActingLeaseError as lease_err:
+                error_msg = str(lease_err)
+                logger.warning("[ACTION PLAYBACK SERVICE] Lease busy: %s", error_msg)
+                self.playback_failed.emit(error_msg)
+                speak_text_directly_event_queue("Desktop control is currently busy. Try again in a moment.")
+                return
 
             # Create and start playback process
             self.current_playback_process = ActionPlayerProcess(
@@ -174,6 +252,7 @@ class ActionPlaybackService(QObject):
             
             if not success:
                 logger.error(f"[ACTION PLAYBACK SERVICE] Failed to start playback process: {error}")
+                self._release_lease()
                 error_msg = error or "Failed to start playback"
                 self.playback_failed.emit(error_msg)
                 # Speak error via TTS
@@ -219,8 +298,9 @@ class ActionPlaybackService(QObject):
     
     def _on_playback_finished(self):
         """Handle successful playback completion"""
-        # Stop escape listener
+        # Stop escape listener and release desktop acting lease
         self._stop_escape_listener()
+        self._release_lease()
         
         # Clean up playback process
         if self.current_playback_process:
@@ -244,8 +324,9 @@ class ActionPlaybackService(QObject):
     
     def _on_playback_failed(self, error_message: str):
         """Handle failed playback"""
-        # Stop escape listener
+        # Stop escape listener and release desktop acting lease
         self._stop_escape_listener()
+        self._release_lease()
         
         # Clean up playback process
         if self.current_playback_process:
@@ -385,8 +466,9 @@ class ActionPlaybackService(QObject):
             if self.current_playback_process:
                 self.current_playback_process.stop()
             
-            # Stop escape listener
+            # Stop escape listener and release desktop acting lease
             self._stop_escape_listener()
+            self._release_lease()
             
             # Clean up
             self.current_playback_process = None

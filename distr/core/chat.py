@@ -883,6 +883,24 @@ class ChatService:
             root = session.get(Chat, root_id)
             if not root:
                 return None
+            # Avoid piling up identical consecutive system/automation notices
+            # (e.g. repeated "no items need approval" checks): refresh the latest row's timestamp instead.
+            latest = (
+                session.query(Chat)
+                .filter(Chat.parent_id == root_id, Chat.is_hidden == bool(hidden))
+                .order_by(Chat.id.desc())
+                .first()
+            )
+            if (
+                latest is not None
+                and not (latest.input or "").strip()
+                and (latest.response or "").strip() == cleaned
+            ):
+                now_utc = datetime.now(timezone.utc)
+                latest.modified_date = now_utc
+                root.modified_date = now_utc
+                session.commit()
+                return int(latest.id)
             child = _assistant_notice_row(root, cleaned, hidden=hidden)
             session.add(child)
             root.modified_date = datetime.now(timezone.utc)

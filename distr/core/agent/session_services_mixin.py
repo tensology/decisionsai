@@ -351,46 +351,50 @@ class SessionServicesMixin:
                 self.logger.debug("ChatManager: set initial current chat to %s (from agent_current_chat_id/last_chat_id)", self._initial_chat_id)
             self._setup_signal_bridging()
 
-        # Create STT service
-        self._create_stt_service()
-
         # Determine agent name from TTS config BEFORE creating LLM service
+        from concurrent.futures import ThreadPoolExecutor
         from . import service_factory
         tts_config = self.config['tts']
         self.agent_name = service_factory.resolve_agent_name_from_tts_config(tts_config, self.settings)
         self.logger.debug("Agent name set to '%s' (engine=%s)", self.agent_name, tts_config.get('engine'))
-        
-        # Warm the tool cache and start background embedding index build.
-        # This populates _tool_cache so retrieval-based loading works, and
-        # kicks off build_index_async so the embedding index is ready by the
-        # time the first user message arrives.
-        try:
-            from distr.core.agent.tools.loader import warm_tool_cache
-            warm_tool_cache(
-                chat_manager=self.chat_manager,
-                llm_service=None,  # LLM service not created yet
-                tts_service=getattr(self, 'tts_service', None),
-                llm_model=self.config['llm'].get('model_name'),
-                event_queue=self.event_queue,
-                command_queue=self.command_queue,
-                confirmation_results_dict=self.confirmation_results_dict,
-            )
-        except Exception as e:
-            self.logger.warning("warm_tool_cache failed (tools will load on demand): %s", e)
 
-        try:
-            from distr.core.mcp.runtime import init_mcp_stack
+        def _warm_tools():
+            try:
+                from distr.core.agent.tools.loader import warm_tool_cache
+                warm_tool_cache(
+                    chat_manager=self.chat_manager,
+                    llm_service=None,  # LLM service not created yet
+                    tts_service=getattr(self, 'tts_service', None),
+                    llm_model=self.config['llm'].get('model_name'),
+                    event_queue=self.event_queue,
+                    command_queue=self.command_queue,
+                    confirmation_results_dict=self.confirmation_results_dict,
+                )
+            except Exception as e:
+                self.logger.warning("warm_tool_cache failed (tools will load on demand): %s", e)
 
-            init_mcp_stack()
-        except Exception as e:
-            self.logger.warning("init_mcp_stack failed (MCP tools unavailable): %s", e)
+        def _init_mcp():
+            try:
+                from distr.core.mcp.runtime import init_mcp_stack
+                init_mcp_stack()
+            except Exception as e:
+                self.logger.warning("init_mcp_stack failed (MCP tools unavailable): %s", e)
 
-        # Create LLM service (delegates to service_factory via _create_llm_service_only)
-        self._create_llm_service_only()
+        # Wave 1: overlap independent heavy initialization (STT model load, tool cache warm, MCP stack).
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="agent-boot") as pool:
+            stt_future = pool.submit(self._create_stt_service)
+            tools_future = pool.submit(_warm_tools)
+            mcp_future = pool.submit(_init_mcp)
+            stt_future.result()
+            tools_future.result()
+            mcp_future.result()
+
+            # Wave 2: overlap TTS model load (depends on stt_service) and LLM service creation.
+            llm_future = pool.submit(self._create_llm_service_only)
+            tts_future = pool.submit(self._create_tts_service_only)
+            llm_future.result()
+            tts_future.result()
         self.logger.debug(f"LLM service created: {self.config['llm']['engine']} / {self.config['llm'].get('model_name')}")
-        
-        # Create TTS service via the registry-based service factory
-        self._create_tts_service_only()
 
         # For ElevenLabs, update agent name with the resolved voice name
         tts_config = self.config['tts']

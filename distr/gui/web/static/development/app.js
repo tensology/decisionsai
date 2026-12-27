@@ -28,11 +28,11 @@ import { catalogModels, providerLabel } from './shared/models.js';
 import { seedPlanHistory } from './planning/back.js?v=20261102-verify';
 import { planCrumbs, renderPlanCrumbs, clearPlanCrumbs } from './planning/breadcrumb.js?v=20261111-nav-apply-chrome4';
 import { setOverflowLabel } from './shared/overflow-names.js?v=20261111-overflow-names3';
-import { rememberBoardThread, boardLastThread, rememberBoardSection, boardLastSection, boardViewOptions, boardViewSwitchHtml, projectClickTarget } from './planning/view-switch.js?v=20261208-board-settings';
+import { rememberBoardThread, boardLastThread, rememberBoardSection, boardLastSection, boardViewOptions, boardViewSwitchHtml, projectClickTarget } from './planning/view-switch.js?v=20261226-video-ux1';
 
-import { createSidebar } from './sidebar/index.js?v=20261208-board-settings';
+import { createSidebar } from './sidebar/index.js?v=20261226-video-ux1';
 
-import { createAutomations } from './automations/index.js?v=20261222-p4';
+import { createAutomations } from './automations/index.js?v=20261226-cal-clean1';
 
 import { createIncoming } from './incoming/index.js?v=20261224-perf-r3';
 import { fileDropZoneHtml, proposalThreadToast } from './shared/ticket-modal.js?v=20261111-thread-recovery';
@@ -41,7 +41,7 @@ import { createWorkflows } from './workflows/index.js?v=20261120-wfplan';
 
 import { createBoards } from './boards/index.js?v=20261214-cutroom2';
 
-import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261222-wave2';
+import { createTerminals, terminalProjectActionIcon } from './terminals/index.js?v=20261226-video-ux1';
 import { createTerminalDrawer } from './terminals/terminal-drawer.js?v=20261222-wave2';
 import { createFilePeekDrawer } from './shell/file-peek.js?v=20261222-wave2';
 
@@ -728,6 +728,7 @@ function syncThreadTerminalButton() {
         });
     }
     threadTerminal.timer = setInterval(() => {
+        if (document.hidden) return;
         if (window.DecisionsAISSE && typeof window.DecisionsAISSE.isConnected === 'function' && window.DecisionsAISSE.isConnected()) {
             return;
         }
@@ -1422,6 +1423,7 @@ async function selectSidebarBoard(pending) {
         boardHasTerminalProject: boardHasTerminalProject(board),
         boardSupportsKanban: boardSupportsKanban(board),
         boardHasPlanProject: Boolean(board.project_id && projectById(board.project_id)),
+        isVideoBoard: isVideoBoard(board),
         lastSection: boardLastSection(window.localStorage, boardKey),
         lastThreadId: boardLastThread(window.localStorage, boardKey, state.chats, chatBoardKey),
         pickingNewThread: Boolean(state.pickingNewThread)
@@ -2447,62 +2449,74 @@ async function restoreDevelopmentLocation(options) {
 }
 
 async function init() {
-    const desktopActionToken = new URLSearchParams(window.location.hash.slice(1)).get('desktop-action');
-    if (desktopActionToken) history.replaceState(null, '', window.location.pathname + window.location.search);
     try {
-        state.draft.reasoning_effort = window.localStorage.getItem('decisions-development-reasoning-effort') || 'medium';
-        state.draft.service_tier = window.localStorage.getItem('decisions-development-service-tier') || 'standard';
-    } catch (_) {
-        /* Defaults remain usable without local storage. */
-    }
-    bindEvents();
-    threads_composer.renderAttachments();
-    threads_inspector.renderInspector();
-    primeInitialWorkspace(developmentRoute());
-    // Local-first instant paint: hydrate sidebar & calendar from IndexedDB before first network round-trip.
-    try {
-        const cached = await catalogLoader.hydrateFromCache();
-        if (cached) {
-            state.projects = Array.isArray(cached.projects) ? cached.projects : cached.projects?.projects || [];
-            state.boards = normalizeBoards(Array.isArray(cached.boards) ? cached.boards : [], cached.externalBoards || {});
-            const cachedChats = (cached.chatsData?.chats || []).filter((chat) => chat.development);
-            state.chats = cachedChats.filter((chat) => !chat.archived);
-            state.archivedChats = cachedChats.filter((chat) => chat.archived);
-            state.workflows = Array.isArray(cached.workflows) ? cached.workflows : [];
-            state.automations = cached.automationData?.automations || [];
-            state.skills = Array.isArray(cached.skillsData?.skills) ? cached.skillsData.skills : [];
-            sidebar.renderSidebar();
-            if (['automations', 'automation_rules', 'calendar'].includes(state.workspaceMode)) automations.renderScheduledWorkspace();
-        }
-    } catch (_) {
-        /* Cache hydration is best-effort; live refreshShell follows immediately. */
-    }
-    const chatData = await refreshShell({ preserveConversation: true });
-    await restoreDevelopmentLocation({
-        lastChatId: Number(chatData.last_chat_id || 0)
-    });
-    if (desktopActionToken) {
+        const desktopActionToken = new URLSearchParams(window.location.hash.slice(1)).get('desktop-action');
+        if (desktopActionToken) history.replaceState(null, '', window.location.pathname + window.location.search);
         try {
-            const action = await api('/workflows/studio/sidebar/desktop-action', {
-                method: 'POST', body: { token: desktopActionToken }
-            });
-            await sidebar.runDesktopBoardAction(action);
-        } catch (error) { toast(error.message || 'Could not open the desktop action.', 'error'); }
+            state.draft.reasoning_effort = window.localStorage.getItem('decisions-development-reasoning-effort') || 'medium';
+            state.draft.service_tier = window.localStorage.getItem('decisions-development-service-tier') || 'standard';
+        } catch (_) {
+            /* Defaults remain usable without local storage. */
+        }
+        bindEvents();
+        threads_composer.renderAttachments();
+        threads_inspector.renderInspector();
+        primeInitialWorkspace(developmentRoute());
+        // Local-first instant paint: hydrate sidebar & calendar from IndexedDB before first network round-trip.
+        try {
+            const cached = await catalogLoader.hydrateFromCache();
+            if (cached) {
+                state.projects = Array.isArray(cached.projects) ? cached.projects : cached.projects?.projects || [];
+                state.boards = normalizeBoards(Array.isArray(cached.boards) ? cached.boards : [], cached.externalBoards || {});
+                const cachedChats = (cached.chatsData?.chats || []).filter((chat) => chat.development);
+                state.chats = cachedChats.filter((chat) => !chat.archived);
+                state.archivedChats = cachedChats.filter((chat) => chat.archived);
+                state.workflows = Array.isArray(cached.workflows) ? cached.workflows : [];
+                state.automations = cached.automationData?.automations || [];
+                state.skills = Array.isArray(cached.skillsData?.skills) ? cached.skillsData.skills : [];
+                sidebar.renderSidebar();
+                if (['automations', 'automation_rules', 'calendar'].includes(state.workspaceMode)) automations.renderScheduledWorkspace();
+            }
+        } catch (_) {
+            /* Cache hydration is best-effort; live refreshShell follows immediately. */
+        }
+        const chatData = await refreshShell({ preserveConversation: true });
+        await restoreDevelopmentLocation({
+            lastChatId: Number(chatData.last_chat_id || 0)
+        });
+        if (desktopActionToken) {
+            try {
+                const action = await api('/workflows/studio/sidebar/desktop-action', {
+                    method: 'POST', body: { token: desktopActionToken }
+                });
+                await sidebar.runDesktopBoardAction(action);
+            } catch (error) { toast(error.message || 'Could not open the desktop action.', 'error'); }
+        }
+        const googleStatus = new URLSearchParams(window.location.search || '').get('google');
+        if (googleStatus === 'connected') toast('Google connected. Gmail is ready.');
+        else if (googleStatus === 'error') toast('Google could not be connected. Try reconnecting again.', 'error');
+        if (googleStatus) {
+            const cleanUrl = new URL(window.location.href);
+            cleanUrl.searchParams.delete('google');
+            window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+        }
+        state.ready = true;
+        if (state.pendingHistoryRestore) {
+            state.pendingHistoryRestore = false;
+            restoreDevelopmentLocation({ fromHistory: true });
+        }
+        syncComposerAvailability();
+    } finally {
+        if (window.DecisionsUI && typeof window.DecisionsUI.hidePageLoader === 'function') {
+            window.DecisionsUI.hidePageLoader();
+        } else {
+            const loader = document.getElementById('dui-page-loader');
+            if (loader) {
+                loader.classList.add('is-hidden');
+                loader.hidden = true;
+            }
+        }
     }
-    const googleStatus = new URLSearchParams(window.location.search || '').get('google');
-    if (googleStatus === 'connected') toast('Google connected. Gmail is ready.');
-    else if (googleStatus === 'error') toast('Google could not be connected. Try reconnecting again.', 'error');
-    if (googleStatus) {
-        const cleanUrl = new URL(window.location.href);
-        cleanUrl.searchParams.delete('google');
-        window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-    }
-    state.ready = true;
-    if (state.pendingHistoryRestore) {
-        state.pendingHistoryRestore = false;
-        restoreDevelopmentLocation({ fromHistory: true });
-    }
-    syncComposerAvailability();
     const initialChatLoad = state.chatLoadToken;
     api('/workflows/studio/routing-assessment', {
         method: 'POST',
@@ -2524,7 +2538,9 @@ async function init() {
             }
         })
         .catch(() => {});
-    state.elapsedTimer = window.setInterval(updateElapsedTime, 1000);
+    state.elapsedTimer = window.setInterval(() => {
+        if (!document.hidden) updateElapsedTime();
+    }, 1000);
     let _shellPushDebounce = null;
     window.addEventListener('decisionsai-event', (ev) => {
         const t = ev && ev.detail && ev.detail.type;
@@ -3054,6 +3070,7 @@ const terminals = createTerminals({
     actions: {
         api: (...args) => api(...args),
         boardByKey: (...args) => boardByKey(...args),
+        isVideoBoard: (...args) => isVideoBoard(...args),
         escapeHtml: (...args) => escapeHtml(...args),
         projectById: (...args) => projectById(...args),
         renderSidebar: (...args) => sidebar.renderSidebar(...args),

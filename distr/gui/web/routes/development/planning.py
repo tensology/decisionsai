@@ -2861,6 +2861,53 @@ def register_routes(router, templates):
         except Exception:
             return JSONResponse({"detail": "Preview failed. Check the selected provider and retry."}, status_code=502)
 
+    @router.get("/workflows/studio/plan-workspaces/{workspace_id}/cutroom/sound-models")
+    async def workflow_studio_plan_cutroom_sound_models(workspace_id: int, kind: str | None = None):
+        """List available music, SFX, and voiceover generation models with key status and cost tiers."""
+        from distr.core.planning.cutroom_sound_gen import cutroom_sound_models
+
+        return JSONResponse({"ok": True, "models": cutroom_sound_models(kind)})
+
+    @router.post("/workflows/studio/plan-workspaces/{workspace_id}/cutroom/generate-sound")
+    async def workflow_studio_plan_cutroom_generate_sound(workspace_id: int, payload: dict):
+        """Generate music, SFX, or voiceover into workspace media/audio/ for Cutroom timelines."""
+        from distr.core.planning.cutroom_sound_gen import generate_cutroom_sound
+        from distr.core.planning.iface_shots import _workspace_dirs
+
+        body = payload or {}
+
+        def _run():
+            folder, _ = _workspace_dirs(workspace_id)
+            if not folder:
+                raise LookupError("Workspace has no project folder.")
+            prompt = str(body.get("prompt") or "").strip()
+            if not prompt:
+                raise ValueError("prompt is required.")
+            return generate_cutroom_sound(
+                folder,
+                prompt=prompt,
+                kind=str(body.get("kind") or "sfx"),
+                duration_sec=float(body.get("duration_sec") or 8.0),
+                instrumental=body.get("instrumental", True),
+                style=str(body.get("style") or ""),
+                voice=str(body.get("voice") or ""),
+                language=str(body.get("language") or "en"),
+                provider=str(body.get("provider") or ""),
+                model=str(body.get("model") or ""),
+                filename=body.get("filename"),
+                allow_fallback=body.get("allow_fallback", True),
+            )
+
+        try:
+            res = await asyncio.to_thread(_run)
+            return JSONResponse(res, status_code=200 if res.get("ok") else 502)
+        except LookupError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=422)
+        except Exception as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=500)
+
     @router.post("/workflows/studio/plan-workspaces/{workspace_id}/cutroom/transcribe")
     async def workflow_studio_plan_cutroom_transcribe(workspace_id: int, payload: dict):
         """Transcribe a workspace video/audio clip locally with Parakeet v3 / Whisper ONNX into WebVTT + timed lines."""

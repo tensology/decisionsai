@@ -437,17 +437,30 @@ class EventsChatAudioMixin:
             self._tts_non_interrupt_fallback_timer.start(2500)
 
     def _evt_tts_level(self, data: dict) -> None:
-        """Drive the player's waveform from the TTS output RMS tap."""
+        """Drive the player's waveform and avatar lip-sync from the TTS output RMS tap."""
         if getattr(self, '_tts_active_sessions', 0) <= 0:
             return
+        if not isinstance(data, dict):
+            return
+        if data.get('playback_id') and data['playback_id'] != getattr(self, '_tts_current_playback_id', None):
+            return
+        levels = data.get('levels')
+        if not levels:
+            return
+        bands = data.get('bands')
+        hop_ms = int(data.get('hop_ms', 20) or 20)
+
+        oracle = getattr(self, 'oracle_window', None)
+        push_tts = getattr(oracle, 'push_tts_levels', None) if oracle is not None else None
+        if callable(push_tts):
+            timing = {'play_at': data['play_at']} if 'play_at' in data else {}
+            push_tts(levels, bands=bands, hop_ms=hop_ms, **timing)
+
         player = getattr(self, 'player_window', None)
         wave = getattr(player, 'voice_wave', None) if player is not None else None
         if wave is None or not callable(getattr(wave, 'push_levels', None)):
             return
-        levels = data.get('levels') if isinstance(data, dict) else None
-        if not levels:
-            return
-        if bands := data.get('bands'):
+        if bands:
             wave.push_levels(levels, bands)
         else:
             wave.push_levels(levels)
@@ -569,6 +582,9 @@ class EventsChatAudioMixin:
             dispatcher.fire_hook("talking", trigger=f"events:{reason}")
             return
         dispatcher.revert_hook("talking", trigger=f"events:{reason}")
+        reset_lip_sync = getattr(oracle, 'reset_lip_sync', None)
+        if callable(reset_lip_sync):
+            reset_lip_sync()
         bubble = getattr(oracle, '_chat_bubble', None)
         if bubble is not None:
             bubble.hide_bubble()
@@ -795,13 +811,44 @@ class EventsChatAudioMixin:
             except Exception:
                 pass
         elif event == 'start_action_recording':
+            from distr.core.actions.ipc_ack import write_ack
+            ack_id = data.get('ack_id')
+            rh = getattr(self, 'recorder_host', None)
+            if rh and hasattr(rh, 'is_recording_active') and rh.is_recording_active():
+                write_ack(ack_id, {'ok': False, 'message': 'Already recording. Stop the current recording first.'})
+                return
             action_id = data.get('action_id')
+            title = (data.get('title') or '').strip()
             if action_id:
                 signal_manager.start_action_recording_with_id.emit(action_id)
+            elif title:
+                signal_manager.start_action_recording_with_title.emit(title)
             else:
                 signal_manager.start_action_recording.emit()
+            write_ack(ack_id, {'ok': True, 'title': title, 'message': f"Recording starting for '{title}'." if title else 'Recording starting.'})
         elif event == 'stop_action_recording':
+            from distr.core.actions.ipc_ack import write_ack
+            ack_id = data.get('ack_id')
+            rh = getattr(self, 'recorder_host', None)
+            if rh and hasattr(rh, 'is_recording_active') and not rh.is_recording_active():
+                write_ack(ack_id, {'ok': False, 'message': 'No recording is currently active.'})
+                return
             signal_manager.stop_action_recording.emit()
+            write_ack(ack_id, {'ok': True, 'message': 'Recording stopped.'})
+        elif event == 'play_action_by_id':
+            from distr.core.actions.ipc_ack import write_ack
+            ack_id = data.get('ack_id')
+            action_id = data.get('action_id')
+            if hasattr(self, 'action_playback_service') and self.action_playback_service:
+                if action_id is not None:
+                    self.action_playback_service.play_action_by_id(int(action_id))
+                elif data.get('action_name'):
+                    self.action_playback_service.play_action_by_name(data.get('action_name'))
+                st = self.action_playback_service.get_playback_state() if hasattr(self.action_playback_service, 'get_playback_state') else {}
+                write_ack(ack_id, {'ok': bool(st.get('playing', True)), 'state': st})
+            else:
+                logger.error("[EVENT QUEUE] Action playback service not available")
+                write_ack(ack_id, {'ok': False, 'message': 'Action playback service is not available.'})
         elif event == 'play_action_by_name':
             action_name = data.get('action_name')
             if hasattr(self, 'action_playback_service') and self.action_playback_service:
@@ -809,10 +856,14 @@ class EventsChatAudioMixin:
             else:
                 logger.error("[EVENT QUEUE] Action playback service not available")
         elif event == 'stop_action':
+            from distr.core.actions.ipc_ack import write_ack
+            ack_id = data.get('ack_id')
             if hasattr(self, 'action_playback_service') and self.action_playback_service:
                 self.action_playback_service.stop_action()
+                write_ack(ack_id, {'ok': True, 'message': 'Stopped action.'})
             else:
                 logger.error("[EVENT QUEUE] Action playback service not available")
+                write_ack(ack_id, {'ok': False, 'message': 'Action playback service is not available.'})
         elif event == 'send_text_input':
             text = data.get('text', '')
             logger.info(f"[EVENT QUEUE] Received send_text_input event: {text[:50]}...")

@@ -146,6 +146,91 @@ GEN_MODEL_CATALOG: list[dict[str, Any]] = [
         "min_images": 0, "max_images": 0, "setting_key": "pixazo_key",
         "notes": "Text-to-speech via Pixazo gateway.", "source": "https://www.pixazo.ai/api/pricing-plan",
     },
+    # ---- Music & Sound Effects (SFX) supply chain ----
+    {
+        "id": "kie:suno-v4-5", "provider": "kie", "kind": "music", "model": "suno/v4.5",
+        "name": "Kie.ai · Suno v4.5 (Music · Best Value)", "cost_usd": 0.06, "cost_label": "~$0.06 / track",
+        "min_images": 0, "max_images": 0, "setting_key": "kie_key", "duration_s": 30,
+        "supported_durations": [15, 30, 60, 120],
+        "notes": "Instrumental beds or full tracks via Kie.ai aggregator pricing.",
+    },
+    {
+        "id": "pixazo:music-gen", "provider": "pixazo", "kind": "music", "model": "music-gen",
+        "name": "Pixazo · Music Generation", "cost_usd": 0.04, "cost_label": "~$0.04 / clip",
+        "min_images": 0, "max_images": 0, "setting_key": "pixazo_key", "duration_s": 20,
+        "supported_durations": [10, 20, 30],
+        "notes": "Background music tracks and loops via Pixazo gateway.",
+    },
+    {
+        "id": "gemini:lyria-002", "provider": "gemini", "kind": "music", "model": "lyria-002",
+        "name": "Google · Lyria 2 (Music)", "cost_usd": 0.06, "cost_label": "~$0.06 / 30 s clip",
+        "min_images": 0, "max_images": 0, "setting_key": "gemini_key", "duration_s": 30,
+        "supported_durations": [30],
+        "notes": "Google instrumental music generation.",
+    },
+    {
+        "id": "suno:chirp-v4-5", "provider": "suno", "kind": "music", "model": "chirp-v4-5",
+        "name": "Suno · Direct API (Premium / High Cost)", "cost_usd": 0.15, "cost_label": "~$0.15+ / track (premium)",
+        "min_images": 0, "max_images": 0, "setting_key": "suno_key", "duration_s": 30,
+        "supported_durations": [30, 60, 120],
+        "notes": "Direct Suno BYOK key. More expensive than Kie.ai aggregator.",
+    },
+    {
+        "id": "kie:elevenlabs-sfx", "provider": "kie", "kind": "sfx", "model": "elevenlabs/sound-effect-v2",
+        "name": "Kie.ai · ElevenLabs SFX v2 (Best Value)", "cost_usd": 0.015, "cost_label": "~$0.015 / clip",
+        "min_images": 0, "max_images": 0, "setting_key": "kie_key", "duration_s": 5,
+        "supported_durations": [2, 5, 10, 22],
+        "notes": "Foley, risers, UI clicks, and ambience via Kie.ai.",
+    },
+    {
+        "id": "elevenlabs:sound-effects-v2", "provider": "elevenlabs", "kind": "sfx", "model": "eleven_sound_effects_v2",
+        "name": "ElevenLabs · Sound Effects v2 (Direct)", "cost_usd": 0.03, "cost_label": "~$0.03 / clip",
+        "min_images": 0, "max_images": 0, "setting_key": "elevenlabs_key", "duration_s": 5,
+        "supported_durations": [1, 3, 5, 10, 22],
+        "notes": "Direct ElevenLabs /v1/sound-generation endpoint.",
+    },
+    {
+        "id": "fal:stable-audio", "provider": "fal", "kind": "sfx", "model": "fal-ai/stable-audio",
+        "name": "fal.ai · Stable Audio (SFX & Beds)", "cost_usd": 0.02, "cost_label": "~$0.02 / clip",
+        "min_images": 0, "max_images": 0, "setting_key": "fal_key", "duration_s": 10,
+        "supported_durations": [5, 10, 30, 45],
+        "notes": "Sound effects and short ambient beds via fal.ai.",
+    },
+    {
+        "id": "assemblyai:assemblyai-tts-1-1", "provider": "assemblyai", "kind": "audio", "model": "assemblyai-tts-1-1",
+        "name": "AssemblyAI · TTS-1.1 (60ms, 25 languages)", "cost_usd": 0.002, "cost_label": "$15 / 1M chars",
+        "min_images": 0, "max_images": 0, "setting_key": "assemblyai_key",
+        "notes": "AssemblyAI TTS-1.1 with voice cloning and inaudible watermarking.",
+    },
+    {
+        "id": "local:ffmpeg-sfx", "provider": "local", "kind": "sfx", "model": "ffmpeg-procedural",
+        "name": "Local · FFmpeg Procedural SFX (Free)", "cost_usd": 0.0, "cost_label": "Free (local offline)",
+        "min_images": 0, "max_images": 0, "setting_key": "", "duration_s": 4,
+        "supported_durations": [1, 2, 5, 10, 30],
+        "notes": "Zero-cost local procedural sound synthesis.",
+    },
+    # ---- Additional Video Vendors (Direct Kling, fal.ai, Higgsfield Premium) ----
+    {
+        "id": "kling:kling-v2-6", "provider": "kling", "kind": "video", "model": "kling-v2-6",
+        "name": "Kling AI · Direct v2.6 (5 s)", "cost_usd": 0.45, "cost_label": "~$0.45 / 5 s video (direct)",
+        "min_images": 0, "max_images": 1, "setting_key": "kling_key", "duration_s": 5,
+        "supported_durations": [5, 10], "supports_last_frame": False, "supports_video_guide": False, "supports_tail_extend": True,
+        "notes": "Direct Kling AI key for text/image-to-video and avatar motion.",
+    },
+    {
+        "id": "fal:veo-3-fast", "provider": "fal", "kind": "video", "model": "fal-ai/veo3/fast",
+        "name": "fal.ai · Veo 3 Fast (8 s)", "cost_usd": 0.40, "cost_label": "~$0.40 / 8 s video",
+        "min_images": 0, "max_images": 1, "setting_key": "fal_key", "duration_s": 8,
+        "supported_durations": [8], "supports_last_frame": False, "supports_video_guide": False, "supports_tail_extend": False,
+        "notes": "Veo 3 Fast video generation with audio via fal.ai.",
+    },
+    {
+        "id": "higgsfield:dop-turbo", "provider": "higgsfield", "kind": "video", "model": "dop-turbo",
+        "name": "Higgsfield · DoP Turbo (Premium / High Cost)", "cost_usd": 1.25, "cost_label": "~$1.25+ / 5 s clip (high cost)",
+        "min_images": 0, "max_images": 1, "setting_key": "higgsfield_key", "duration_s": 5,
+        "supported_durations": [5], "supports_last_frame": False, "supports_video_guide": False, "supports_tail_extend": False,
+        "notes": "Premium direct Higgsfield cinematic video. Expensive per render; prefer Kie.ai or Pixazo for iterative drafts.",
+    },
 ]
 
 _PUBLIC_FIELDS = (

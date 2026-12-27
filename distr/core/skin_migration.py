@@ -1,8 +1,6 @@
 """Settings migration for legacy selected_oracle values.
 
-Maps GIF filenames (e.g. ``"0.gif"``) to the ``"oracle"`` skin folder name,
-passes through valid folder names unchanged, and defaults empty/None to
-``"oracle"``.
+Maps old GIF filenames and retired built-in skins to their current folders.
 
 Requirements: 13.1, 13.2, 13.3
 """
@@ -12,6 +10,12 @@ from __future__ import annotations
 import re
 
 _GIF_PATTERN = re.compile(r"^\d+\.gif$")
+RETIRED_SKIN_REPLACEMENTS = {
+    "clippy": "superhero",
+    "madame-patate": "rusty",
+    "masko": "rusty",
+    "nugget": "rusty",
+}
 
 
 def migrate_selected_oracle(value: str | None) -> str:
@@ -19,6 +23,7 @@ def migrate_selected_oracle(value: str | None) -> str:
 
     * ``None`` or empty string → ``"oracle"``
     * GIF filename like ``"0.gif"``, ``"1.gif"``, ``"12.gif"`` → ``"oracle"``
+    * Retired built-in skin → replacement
     * Anything else (already a folder name) → returned unchanged
     """
     if not value:
@@ -27,4 +32,4 @@ def migrate_selected_oracle(value: str | None) -> str:
     if _GIF_PATTERN.match(value):
         return "oracle"
 
-    return value
+    return RETIRED_SKIN_REPLACEMENTS.get(value, value)

@@ -1,6 +1,6 @@
 {
   "type": "avatar",
-  "name": "Rusty",
+  "name": "Frankie",
   "rendering": {
     "shape": "square",
     "border": false,
@@ -10,206 +10,85 @@
     "image_offset_x": 0,
     "image_offset_y": 0,
     "chroma_key": [
-      214,
-      216,
-      215
+      0,
+      255,
+      0
     ],
-    "chroma_threshold": 35
+    "chroma_threshold": 35,
+    "unfocused_opacity_enabled": false,
+    "unfocused_opacity": 0.5,
+    "default_size_px": 180
   },
   "events": {
     "idle": {
       "animation": "idle.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "playback": "loop"
     },
     "hands_free_listening": {
-      "animation": "idle-thinking.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "animation": "hands-free-listening.webm",
+      "playback": "loop"
     },
     "ptt_active": {
-      "animation": "needs-attention.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "animation": "ptt-active.webm",
+      "playback": "loop"
     },
     "dictation": {
-      "animation": "working.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "animation": "dictation.webm",
+      "playback": "loop"
+    },
+    "ticket_dictation": {
+      "animation": "ticket-dictation.webm",
+      "playback": "loop"
     },
     "recording_action": {
-      "animation": "working.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "recording",
-      "playback": "pingpong"
+      "animation": "recording-action.webm",
+      "playback": "loop"
     },
     "file_drop_success": {
-      "animation": "needs-attention.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "animation": "file-drop-success.webm",
+      "playback": "loop"
     },
     "tts_response": {
-      "animation": "thinking.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "animation": "tts-response.webm",
+      "playback": "loop"
+    },
+    "talking": {
+      "animation": "talking.webm",
+      "playback": "loop"
     },
     "running_action": {
-      "animation": "working.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "animation": "running-action.webm",
+      "playback": "loop"
     },
     "running_step_runner": {
-      "animation": "working.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "animation": "running-step-runner.webm",
+      "playback": "loop"
     },
     "snippet_copied": {
-      "animation": "needs-attention.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "animation": "snippet-copied.webm",
+      "playback": "loop"
     },
     "thinking": {
       "animation": "thinking.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "playback": "loop"
     },
     "needs_attention": {
       "animation": "needs-attention.webm",
-      "show_player": false,
-      "show_chat_bubble": false,
-      "glow": false,
-      "glow_color": [
-        0,
-        0,
-        0
-      ],
-      "glow_speed": 1000,
-      "glow_style": "breathing",
-      "tray_icon": "default",
-      "playback": "pingpong"
+      "playback": "loop"
     }
   },
-  "transitions": {
-    "idle-thinking": "idle-thinking.webm",
-    "thinking-idle": "thinking-idle.webm",
-    "idle-working": "idle-working.webm",
-    "working-idle": "working-idle.webm",
-    "idle-needs-attention": "idle-needs-attention.webm",
-    "needs-attention-idle": "needs-attention-idle.webm",
-    "thinking-working": "thinking-working.webm",
-    "working-thinking": "working-thinking.webm",
-    "thinking-needs-attention": "thinking-needs-attention.webm",
-    "needs-attention-thinking": "needs-attention-thinking.webm",
-    "working-needs-attention": "working-needs-attention.webm",
-    "needs-attention-working": "needs-attention-working.webm"
+  "transitions": {},
+  "lip_sync": {
+    "enabled": true,
+    "anchor_x": 0.484375,
+    "anchor_y": 0.451171875,
+    "width": 0.1328125,
+    "height": 0.08203125,
+    "base_animation": "idle.webm",
+    "hooks": [
+      "talking",
+      "tts_response"
+    ],
+    "track_face": true
   }
 }

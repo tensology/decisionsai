@@ -1,0 +1,130 @@
+kind: tool
+name: decisions_media_status
+type: native
+group: media
+description: Check configured image, video, music, SFX, and voiceover providers (no secrets).
+readOnly: true
+maxBytes: 4096
+params:
+  type: object
+  properties: {}
+---
+kind: tool
+name: decisions_image_generate
+type: native
+group: media
+description: Generate an image asset for a project using the configured Image provider.
+readOnly: false
+maxBytes: 4096
+params:
+  type: object
+  properties:
+    prompt:
+      type: string
+    filename:
+      type: string
+    style:
+      type: string
+    project_folder:
+      type: string
+  required: [prompt]
+---
+kind: tool
+name: decisions_video_generate
+type: native
+group: media
+description: Generate a video clip using the configured video provider (Kie.ai, Pixazo, fal.ai, Kling, or Higgsfield).
+readOnly: false
+maxBytes: 4096
+params:
+  type: object
+  properties:
+    prompt:
+      type: string
+    start_image:
+      type: string
+    end_image:
+      type: string
+    duration:
+      type: integer
+    filename:
+      type: string
+    project_folder:
+      type: string
+  required: [prompt]
+---
+kind: tool
+name: decisions_sound_generate
+type: native
+group: media
+description: Generate music tracks or sound effects (SFX/foley/UI audio) via Kie.ai Suno/SFX, Pixazo Music, Google Lyria, ElevenLabs SFX, fal.ai, Suno Direct, or local FFmpeg fallback.
+readOnly: false
+maxBytes: 4096
+params:
+  type: object
+  properties:
+    prompt:
+      type: string
+    kind:
+      type: string
+      enum: [sfx, music]
+    duration_sec:
+      type: number
+    instrumental:
+      type: boolean
+    style:
+      type: string
+    provider:
+      type: string
+    model:
+      type: string
+    filename:
+      type: string
+    output_dir:
+      type: string
+    allow_fallback:
+      type: boolean
+    project_folder:
+      type: string
+  required: [prompt]
+---
+kind: tool
+name: decisions_voiceover_generate
+type: native
+group: media
+description: Generate spoken voiceover audio via AssemblyAI TTS-1.1, ElevenLabs, Pixazo, or free local Kokoro TTS fallback.
+readOnly: false
+maxBytes: 4096
+params:
+  type: object
+  properties:
+    text:
+      type: string
+    voice:
+      type: string
+    language:
+      type: string
+    provider:
+      type: string
+    model:
+      type: string
+    filename:
+      type: string
+    output_dir:
+      type: string
+    allow_fallback:
+      type: boolean
+    project_folder:
+      type: string
+  required: [text]
+---
+kind: group
+name: media
+title: Media & Asset Generation
+description: Generate project images, video clips, music tracks, sound effects, and voiceovers with transparent cost tiers and safe local fallbacks.
+tools: [decisions_media_status, decisions_image_generate, decisions_video_generate, decisions_sound_generate, decisions_voiceover_generate]
+contract: |
+  # media group
+  1. Call decisions_media_status to see configured providers without exposing API keys.
+  2. Use decisions_image_generate, decisions_video_generate, decisions_sound_generate, and decisions_voiceover_generate to create project assets.
+  3. Prefer cost-effective aggregators (Kie.ai, Pixazo, fal.ai) or local fallbacks before expensive direct providers (Higgsfield, Suno Direct).

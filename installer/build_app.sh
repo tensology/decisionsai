@@ -94,13 +94,35 @@ PROJECT_ROOT="$SOURCE_ROOT"
 printf '%s\n' "$SOURCE_COMMIT" > "$OUTPUT_DIR/SOURCE_COMMIT"
 # Bundle application resources, but never copy mutable user data, downloaded
 # models, caches, logs, or scratch files into a release artifact.
+# By default (DECISIONSAI_LEAN_BUNDLE=1), ship only the core Oracle avatar and
+# let users install additional avatar packs on demand from the Avatar Pack Hub.
 DATA_DIR="$BUILD_DIR/data"
 mkdir -p "$DATA_DIR/assets" "$DATA_DIR/distr"
-rsync -a \
-    --exclude '__pycache__/' \
-    --exclude '*.pyc' \
-    --exclude 'tmp/' \
-    "$PROJECT_ROOT/assets/" "$DATA_DIR/assets/"
+if [ "${DECISIONSAI_LEAN_BUNDLE:-1}" = "1" ]; then
+    rsync -a \
+        --exclude '__pycache__/' \
+        --exclude '*.pyc' \
+        --exclude 'tmp/' \
+        --exclude 'video/' \
+        --exclude 'avatars/*' \
+        "$PROJECT_ROOT/assets/" "$DATA_DIR/assets/"
+    mkdir -p "$DATA_DIR/assets/avatars/oracle"
+    if [ -f "$PROJECT_ROOT/assets/avatars/LICENSE.txt" ]; then
+        cp "$PROJECT_ROOT/assets/avatars/LICENSE.txt" "$DATA_DIR/assets/avatars/"
+    fi
+    if [ -f "$PROJECT_ROOT/assets/avatars/oracle/skin.json" ]; then
+        cp "$PROJECT_ROOT/assets/avatars/oracle/skin.json" "$DATA_DIR/assets/avatars/oracle/"
+    fi
+    if [ -f "$PROJECT_ROOT/assets/avatars/oracle/0.webm" ]; then
+        cp "$PROJECT_ROOT/assets/avatars/oracle/0.webm" "$DATA_DIR/assets/avatars/oracle/"
+    fi
+else
+    rsync -a \
+        --exclude '__pycache__/' \
+        --exclude '*.pyc' \
+        --exclude 'tmp/' \
+        "$PROJECT_ROOT/assets/" "$DATA_DIR/assets/"
+fi
 rsync -a \
     --exclude '__pycache__/' \
     --exclude '*.pyc' \

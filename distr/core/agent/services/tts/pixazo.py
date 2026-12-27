@@ -19,7 +19,7 @@ from distr.core.agent.libs import (
     TTSService,
     sf,
 )
-from distr.core.agent.services.tts.openai import OpenAITTSService
+from distr.core.agent.services.tts.cloud_tts_base import CloudTTSService
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +49,8 @@ def build_pixazo_fallback_text(error: BaseException | str, original_text: str) -
     return f"{notice} {response}".strip()
 
 
-class PixazoTTSService(OpenAITTSService):
-    """VoxCPM via Pixazo gateway. Inherits OpenAI pipeline framing; only synthesis differs."""
+class PixazoTTSService(CloudTTSService):
+    """VoxCPM via Pixazo gateway. Inherits cloud TTS pipeline framing; only synthesis differs."""
 
     def __init__(
         self,

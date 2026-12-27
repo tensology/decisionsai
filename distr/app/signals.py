@@ -617,7 +617,12 @@ class SignalBridgeMixin:
         signal_manager.speak_text_directly.connect(on_speak_text_directly)
         logger.info("Connected speak_text_directly signal to agent command queue")
         
-        # Connect play_action_by_name signal to service (fallback if event queue not used)
+        # Connect play_action_by_id and play_action_by_name signals to service
+        def on_play_action_by_id(action_id):
+            if hasattr(self, 'action_playback_service') and self.action_playback_service:
+                self.action_playback_service.play_action_by_id(action_id)
+        signal_manager.play_action_by_id.connect(on_play_action_by_id)
+
         def on_play_action_by_name(action_name):
             if hasattr(self, 'action_playback_service') and self.action_playback_service:
                 self.action_playback_service.play_action_by_name(action_name)

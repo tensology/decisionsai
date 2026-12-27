@@ -280,6 +280,24 @@
                 closeBenchmarkModal();
                 return;
             }
+            var catBtn = ev.target.closest('[data-bm-category]');
+            if (catBtn && modalState) {
+                var nextCat = catBtn.getAttribute('data-bm-category') || 'all';
+                var nextChart = (nextCat === 'video' || nextCat === 'image' || nextCat === 'music') && modalState.chartMode === 'coding_reasoning'
+                    ? 'cost_quality'
+                    : modalState.chartMode;
+                openBenchmarkModal(modalState.type, {
+                    provider: modalState.provider,
+                    model: modalState.model,
+                    compareProvider: '',
+                    compareModel: '',
+                    sort: modalState.sort,
+                    tab: modalState.tab,
+                    chartMode: nextChart,
+                    category: nextCat,
+                });
+                return;
+            }
             var tabBtn = ev.target.closest('[data-bm-tab]');
             if (tabBtn && modalState) {
                 modalState.tab = tabBtn.getAttribute('data-bm-tab') || 'chart';
@@ -691,12 +709,25 @@
         if (!content) return;
 
         var activeTab = (modalState && modalState.tab) || 'chart';
+        var activeCategory = payload.category || (modalState && modalState.category) || 'all';
+        var isMediaCategory = Boolean(payload.is_media_category || activeCategory === 'video' || activeCategory === 'image' || activeCategory === 'music');
         var chartMode = (modalState && modalState.chartMode) || 'cost_quality';
+        if (isMediaCategory && chartMode === 'coding_reasoning') chartMode = 'cost_quality';
         var sort = payload.sort || 'performance';
         var searchTerm = ((modalState && modalState.search) || '').trim().toLowerCase();
         var glossary = payload.glossary || {};
         var rows = payload.leaderboard || [];
         var cfg = CHART_CONFIGS[chartMode] || CHART_CONFIGS.cost_quality;
+        var categoryPillsHtml = [
+            ['all', 'All LLMs'],
+            ['tool_calling', 'Tool Calling'],
+            ['coding', 'Coding'],
+            ['video', 'Video'],
+            ['image', 'Image'],
+            ['music', 'Music & Sound'],
+        ].map(function (pair) {
+            return '<button type="button" class="llm-bm-pill' + (activeCategory === pair[0] ? ' is-active' : '') + '" data-bm-category="' + pair[0] + '">' + pair[1] + '</button>';
+        }).join('');
 
         if (payload.refreshing && !rows.length) {
             content.innerHTML =
@@ -761,17 +792,20 @@
             '<input type="search" id="llm_bm_search_input" class="llm-bm-search" aria-label="Filter models or vendors" placeholder="Filter models or vendors..." value="' + esc(searchTerm) + '">' +
             '</div>' +
             '</div>' +
+            '<div class="llm-bm-chart-toolbar" style="padding:8px 18px;border-bottom:1px solid rgba(148,163,184,0.12);margin-bottom:0;">' +
+            '<div class="llm-bm-metric-pills" role="group" aria-label="Model category filter">' + categoryPillsHtml + '</div>' +
+            '</div>' +
             '<div class="llm-bm-body">' +
             refreshBanner +
             '<section class="llm-bm-panel' + (activeTab === 'chart' ? ' is-active' : '') + '">' +
             '<div class="llm-bm-chart-toolbar">' +
             '<div class="llm-bm-metric-pills">' +
             '<button type="button" class="llm-bm-pill' + (chartMode === 'cost_quality' ? ' is-active' : '') + '" data-bm-chart="cost_quality">Cost vs Quality</button>' +
-            '<button type="button" class="llm-bm-pill' + (chartMode === 'cost_completion' ? ' is-active' : '') + '" data-bm-chart="cost_completion">Cost vs Completion</button>' +
+            '<button type="button" class="llm-bm-pill' + (chartMode === 'cost_completion' ? ' is-active' : '') + '" data-bm-chart="cost_completion">' + (isMediaCategory ? 'Cost vs Reliability' : 'Cost vs Completion') + '</button>' +
             '<button type="button" class="llm-bm-pill' + (chartMode === 'perf_speed' ? ' is-active' : '') + '" data-bm-chart="perf_speed">Performance vs Speed</button>' +
-            '<button type="button" class="llm-bm-pill' + (chartMode === 'coding_reasoning' ? ' is-active' : '') + '" data-bm-chart="coding_reasoning">Reasoning vs Coding</button>' +
+            (isMediaCategory ? '' : '<button type="button" class="llm-bm-pill' + (chartMode === 'coding_reasoning' ? ' is-active' : '') + '" data-bm-chart="coding_reasoning">Reasoning vs Coding</button>') +
             '</div>' +
-            '<span style="font-size:11px;color:#94a3b8;">' + esc(cfg.hint) + '</span>' +
+            '<span style="font-size:11px;color:#94a3b8;">' + esc(isMediaCategory ? 'Top-left = highest quality for the lowest cost per clip (dashed Pareto frontier)' : cfg.hint) + '</span>' +
             '</div>' +
             buildScatterChartHtml(rows, chartMode, searchTerm) +
             '</section>' +
@@ -792,11 +826,57 @@
             '<section class="llm-bm-panel' + (activeTab === 'use_cases' ? ' is-active' : '') + '">' +
             renderUseCasesGrid(payload.use_cases || [], payload.type, searchTerm) +
             '</section>' +
-            '<section class="llm-bm-panel' + (activeTab === 'compare' ? ' is-active' : '') + '">' +
-            '<div class="llm-bm-compare-grid">' +
-            renderCompareCard(payload.primary_profile || payload.selected_model, 'primary', glossary) +
-            renderCompareCard(payload.compare_profile || payload.comparison_model, 'compare', glossary) +
-            '</div>' +
+            '<section class="llm-bm-panel' + ((activeTab === 'compare') ? ' is-active' : '') + '">' +
+            (function () {
+                var primaryProfile = payload.primary_profile || payload.selected_model || {};
+                var compareProfile = payload.compare_profile || payload.comparison_model || {};
+                var primaryId = primaryProfile.id || primaryProfile.model_id || '';
+                var compareId = compareProfile.id || compareProfile.model_id || '';
+                var seen = {};
+                var providerOrder = [];
+                var byProvider = {};
+                var addOption = function (o) {
+                    var rid = o && o.id;
+                    if (!rid || seen[rid]) return;
+                    seen[rid] = true;
+                    var prov = (o.provider || 'Other').trim() || 'Other';
+                    if (!byProvider[prov]) { byProvider[prov] = []; providerOrder.push(prov); }
+                    byProvider[prov].push(o);
+                };
+                (rows || []).forEach(function (r) {
+                    if (!r || !r.id) return;
+                    addOption({ id: r.id, label: r.label || r.id, provider: r.provider || '' });
+                });
+                if (primaryId && !seen[primaryId]) { addOption({ id: primaryId, label: primaryProfile.label || primaryProfile.model_label || primaryId, provider: primaryProfile.provider || primaryProfile.provider_label || '' }); }
+                if (compareId && !seen[compareId]) { addOption({ id: compareId, label: compareProfile.label || compareProfile.model_label || compareId, provider: compareProfile.provider || compareProfile.provider_label || '' }); }
+                providerOrder.sort(function (a, b) { return a.localeCompare(b); });
+                var optionsHtml = function (selected) {
+                    return '<option value="">Select a model…</option>' + providerOrder.map(function (prov) {
+                        return '<optgroup label="' + esc(prov) + '">' + byProvider[prov].map(function (o) {
+                            return '<option value="' + esc(o.id) + '"' + (o.id === selected ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+                        }).join('') + '</optgroup>';
+                    }).join('');
+                };
+                var chevron = '<svg class="llm-bm-select-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7.5 5 5 5-5"></path></svg>';
+                return '<div class="llm-bm-compare-controls">' +
+                    '<label class="llm-bm-compare-field">' +
+                        '<span class="llm-bm-compare-label">Model A</span>' +
+                        '<span class="llm-bm-select-wrap">' +
+                            '<select id="llm_bm_compare_primary" class="llm-bm-select">' + optionsHtml(primaryId) + '</select>' + chevron +
+                        '</span>' +
+                    '</label>' +
+                    '<label class="llm-bm-compare-field">' +
+                        '<span class="llm-bm-compare-label">Model B</span>' +
+                        '<span class="llm-bm-select-wrap">' +
+                            '<select id="llm_bm_compare_secondary" class="llm-bm-select">' + optionsHtml(compareId) + '</select>' + chevron +
+                        '</span>' +
+                    '</label>' +
+                    '</div>' +
+                    '<div class="llm-bm-compare-grid">' +
+                    renderCompareCard(primaryProfile, 'primary', glossary) +
+                    renderCompareCard(compareProfile, 'compare', glossary) +
+                    '</div>';
+            })() +
             '</section>' +
             '</div>';
 
@@ -804,6 +884,27 @@
         modal.setAttribute('aria-hidden', 'false');
         document.body.style.overflow = 'hidden';
 
+        var comparePrimarySel = document.getElementById('llm_bm_compare_primary');
+        var compareSecondarySel = document.getElementById('llm_bm_compare_secondary');
+        if (comparePrimarySel && compareSecondarySel) {
+            var onCompareChange = function () {
+                if (!modalState) return;
+                var leftId = comparePrimarySel.value || '';
+                var rightId = compareSecondarySel.value || '';
+                if (!leftId && !rightId) return;
+                openBenchmarkModal(modalState.type, {
+                    provider: leftId ? '' : modalState.provider,
+                    model: leftId,
+                    compareProvider: rightId ? '' : '',
+                    compareModel: rightId,
+                    sort: modalState.sort,
+                    tab: 'compare',
+                    chartMode: modalState.chartMode
+                });
+            };
+            comparePrimarySel.addEventListener('change', onCompareChange);
+            compareSecondarySel.addEventListener('change', onCompareChange);
+        }
         var searchInput = document.getElementById('llm_bm_search_input');
         if (searchInput) {
             searchInput.addEventListener('input', function () {
@@ -861,9 +962,14 @@
         var sort = opts.sort || (modalState && modalState.type === type ? modalState.sort : 'performance');
         var tab = opts.tab || (modalState && modalState.type === type ? modalState.tab : 'chart');
         var chartMode = opts.chartMode || (modalState && modalState.chartMode) || 'cost_quality';
+        var defaultCat = (type === 'video' || type === 'image' || type === 'music' || type === 'coding' || type === 'tool_calling')
+            ? type
+            : (type === 'sound' ? 'music' : 'all');
+        var category = opts.category || (modalState && modalState.type === type ? modalState.category : defaultCat) || 'all';
 
         modalState = {
             type: type || 'conversational',
+            category: category,
             provider: provider,
             model: model,
             compareProvider: compareProvider,
@@ -884,6 +990,7 @@
         try {
             var res = await fetch(
                 '/api/llms/benchmark?type=' + encodeURIComponent(modalState.type) +
+                '&category=' + encodeURIComponent(modalState.category || 'all') +
                 '&provider=' + encodeURIComponent(provider || '') +
                 '&model=' + encodeURIComponent(model || '') +
                 '&compare_model=' + encodeURIComponent(compareModel || '') +

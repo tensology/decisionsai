@@ -86,12 +86,6 @@ def register_routes(router, templates):
             "kokoro_voice": settings.get("kokoro_voice", "af_heart"),
             "elevenlabs_voice": settings.get("elevenlabs_voice", "default"),
             "openai_voice": settings.get("openai_voice", "alloy"),
-            "openai_tts_model": settings.get("openai_tts_model", "tts-1"),
-            "openai_tts_instructions": settings.get("openai_tts_instructions", "") or "",
-            "openai_tts_deprecation": __import__(
-                "distr.core.agent.services.tts.openai_tts_config",
-                fromlist=["openai_tts_deprecation_notice"],
-            ).openai_tts_deprecation_notice(),
             "elevenlabs_tts_model": settings.get("elevenlabs_tts_model", "eleven_flash_v2_5"),
             "coqui_voice": settings.get("coqui_voice", "p225"),
             "f5tts_voice": settings.get("f5tts_voice", "default"),

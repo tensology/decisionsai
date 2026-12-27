@@ -116,14 +116,14 @@ def test_valid_canonical_packet_preserves_completed_workflow(evidence, tmp_path,
 
 @pytest.mark.parametrize("flags,lines,risk,worker,gate,expected", [
     ({}, 300, False, "openai", "", "deepseek-v4.1-flash:cloud"),
-    ({}, 301, False, "openai", "", "claude-sonnet-4-5"),
+    ({}, 301, False, "openai", "", "claude-sonnet-5-5"),
     ({}, 0, True, "anthropic", "", "gpt-5.2"),
-    ({"visual": True}, 0, False, "openai", "", "claude-sonnet-4-5"),
+    ({"visual": True}, 0, False, "openai", "", "claude-sonnet-5-5"),
     ({"visual": True}, 0, False, "anthropic", "", "gpt-5.2"),
     ({}, 0, False, "deepseek", "", "gpt-5.2"),
-    ({}, 0, False, "openai", "G2c", "claude-sonnet-4-5"),
-    ({}, 0, False, "openai", "G3", "claude-sonnet-4-5"),
-    ({}, 0, False, "openai", "G5", "claude-sonnet-4-5"),
+    ({}, 0, False, "openai", "G2c", "claude-sonnet-5-5"),
+    ({}, 0, False, "openai", "G3", "claude-sonnet-5-5"),
+    ({}, 0, False, "openai", "G5", "claude-sonnet-5-5"),
 ])
 def test_checker_escalation_is_deterministic(flags, lines, risk, worker, gate, expected):
     route = select_checker_model(flags, lines, high_risk_path=risk, worker_provider=worker, gate=gate)
@@ -137,7 +137,7 @@ def test_checker_choice_uses_g1_flags_and_diff_in_actual_role_router():
         step_role="review", prior_role_routes={"implementation": {"model_provider": "openai"}}, settings={},
     )
     assert route["model_provider"] == "anthropic"
-    assert route["model"] == "claude-sonnet-4-5"
+    assert route["model"] == "claude-sonnet-5-5"
 
 
 def test_actual_test_counts_are_distinct_from_test_file_counts(evidence):

@@ -29,11 +29,8 @@ def fetch_all_models():
     
     logger.info("Starting model fetching at startup...")
     
-    # Clear OpenRouter cache so fresh models (with free-first sort) are fetched
-    from distr.gui.utils.get_openrouter_models import clear_openrouter_cache
-    clear_openrouter_cache()
-    
-    # Fetch Ollama models
+    # Fetch Ollama models (stale-while-revalidate: keep existing caches intact
+    # while refreshing in the background so UI startup never sees an empty list).
     try:
         from distr.gui.utils.get_ollama_models import fetch_and_cache_ollama_models
         models = fetch_and_cache_ollama_models()

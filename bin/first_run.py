@@ -62,6 +62,7 @@ LOCAL_STT_PROVIDERS = frozenset(
 TTS_PROVIDERS = {
     "openai": "OpenAI speech (cloud)",
     "elevenlabs": "ElevenLabs (cloud)",
+    "fishaudio": "Fish Audio (cloud)",
     "kokoro": "Kokoro (local, 327 MB voice pack)",
 }
 
@@ -153,6 +154,43 @@ def model(terminal, title, default):
         print("Enter a model ID from your provider.")
 
 
+def _detect_system_language() -> str:
+    """Return lowercase ISO 639-1 language code for the host OS (defaults to 'en')."""
+    import locale
+
+    for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        raw = (os.environ.get(env_key) or "").strip()
+        if raw and raw.upper() not in ("C", "POSIX", "C.UTF-8"):
+            return raw.split(".", 1)[0].split("_", 1)[0].split("-", 1)[0].lower()
+    try:
+        loc = locale.getlocale()[0] or ""
+        if loc and loc.upper() not in ("C", "POSIX"):
+            return loc.split("_", 1)[0].split("-", 1)[0].lower()
+    except Exception:
+        pass
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.check_output(
+                ["defaults", "read", "-g", "AppleLocale"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=2,
+            ).strip()
+            if out:
+                return out.split("_", 1)[0].split("-", 1)[0].lower()
+        except Exception:
+            pass
+    return "en"
+
+
+def _recommended_local_stt(lang: str | None = None) -> str:
+    """Pick the smallest high-quality local STT for the user's OS language."""
+    code = (lang if lang is not None else _detect_system_language()).strip().lower()
+    if not code or code == "en" or code.startswith(("en_", "en-")):
+        return "whisper"
+    return "whisper:small"
+
+
 def _choose_zero_key_auto_profile(terminal):
     from distr.core.accounts_discovery import detect_local_accounts
 
@@ -163,15 +201,17 @@ def _choose_zero_key_auto_profile(terminal):
     chat_prov, chat_mod, note = accounts.recommend_zero_key_route()
     print(f"Recommended route: {note}")
 
+    default_stt = _recommended_local_stt()
     stt_choice = pick(
         terminal,
         "Local on-device speech recognition (no API key)",
         {
-            "parakeet:v3": STT_PROVIDERS["parakeet:v3"],
+            "whisper": STT_PROVIDERS["whisper"],
             "whisper:small": STT_PROVIDERS["whisper:small"],
+            "parakeet:v3": STT_PROVIDERS["parakeet:v3"],
             "": "Skip speech download for now",
         },
-        "parakeet:v3",
+        default_stt,
     )
     tts_choice = ""
     voice = ""
@@ -188,7 +228,28 @@ def _choose_zero_key_auto_profile(terminal):
         if use_kokoro == "kokoro":
             tts_choice = "kokoro"
             voice = "af_heart"
-    return InstallProfile(chat_prov, chat_mod, stt_choice, "", tts_choice, "", voice)
+    detected_lang = _detect_system_language()
+    return InstallProfile(chat_prov, chat_mod, stt_choice, "", tts_choice, "", voice, ui_language=detected_lang)
+
+
+def build_instant_trial_profile(*, base_url: str | None = None, state_path: Path | None = None):
+    """Build a zero-key, zero-download 5-minute trial profile backed by Tensology."""
+    from distr.core.trial_proxy import start_or_resume_trial
+
+    detected_lang = _detect_system_language()
+    session = start_or_resume_trial(base_url=base_url, state_path=state_path, language=detected_lang)
+    profile = InstallProfile(
+        chat_provider="openrouter",
+        chat_model=session.llm_model,
+        stt_provider="openai" if session.stt_enabled else "",
+        stt_model="whisper-1" if session.stt_enabled else "",
+        tts_provider=session.tts_provider,
+        tts_model=session.tts_model,
+        voice=session.tts_voice,
+        trial_mode=True,
+        ui_language=detected_lang,
+    )
+    return profile, {"trial": session.token}
 
 
 def choose_profile(terminal):
@@ -197,7 +258,7 @@ def choose_profile(terminal):
         return InstallProfile("", ""), {}
 
     from distr.core.agent.constants import DEFAULT_MODELS, DEFAULT_OPENAI_WHISPER_MODEL
-    from distr.core.agent.services.tts.openai_tts_config import DEFAULT_OPENAI_TTS_MODEL
+    DEFAULT_OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
 
     print("\nDecisionsAI first-run setup")
     keys = {}
@@ -209,6 +270,7 @@ def choose_profile(terminal):
             "manual": "Manual Setup: choose each provider and model",
             "later": "Install core and connect providers later",
             "auto": "Zero-Key Setup: auto-detect signed-in ChatGPT (Codex), local Ollama, or offline Demo",
+            "trial": "Instant Free Trial (5 min): DeepSeek + Fish Audio voice, no API key or model download",
         },
         "quick",
     )
@@ -226,6 +288,8 @@ def choose_profile(terminal):
         profile = InstallProfile("", "")
     elif mode == "auto":
         profile = _choose_zero_key_auto_profile(terminal)
+    elif mode == "trial":
+        profile, keys = build_instant_trial_profile()
     else:
         profile = choose_manual_profile(terminal, keys)
     print(f"\nChat: {CHAT_PROVIDERS[profile.chat_provider]}{f' / {profile.chat_model}' if profile.chat_model else ''}")
@@ -268,11 +332,11 @@ def choose_manual_profile(terminal, keys):
         VALID_ASSEMBLYAI_MODELS,
         VALID_OPENAI_TRANSCRIPTION_MODELS,
     )
-    from distr.core.agent.services.tts.openai_tts_config import (
-        DEFAULT_OPENAI_TTS_MODEL,
-        VALID_OPENAI_TTS_MODELS,
-        voices_for_openai_tts_model,
-    )
+    DEFAULT_OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
+    VALID_OPENAI_TTS_MODELS = ("gpt-4o-mini-tts", "tts-1", "tts-1-hd")
+
+    def voices_for_openai_tts_model(_model_name):
+        return ("alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer")
 
     chat_defaults = {
         **DEFAULT_MODELS,
@@ -493,10 +557,14 @@ def apply_profile(profile, keys, existing, configure, terminal):
     pending.replace(MARKER)
 
 
-def run(configure=False, interactive=True):
+def run(configure=False, interactive=True, instant_trial=False):
     existing = json.loads(MARKER.read_text(encoding="utf-8")) if MARKER.is_file() else None
-    if existing is not None and not configure:
+    if existing is not None and not configure and not instant_trial:
         apply_profile(InstallProfile(**existing["choices"]), {}, existing, False, None)
+        return
+    if instant_trial:
+        profile, keys = build_instant_trial_profile()
+        apply_profile(profile, keys, existing, True, None)
         return
     with input_terminal(interactive) as terminal:
         if configure and terminal is None:
@@ -509,9 +577,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configure", action="store_true")
     parser.add_argument("--non-interactive", action="store_true")
+    parser.add_argument(
+        "--instant",
+        action="store_true",
+        help="Start with the 5-minute hosted Tensology trial (DeepSeek + Fish Audio, zero keys, zero model downloads).",
+    )
     args = parser.parse_args()
+    instant_trial = args.instant or os.environ.get("DECISIONS_INSTANT_TRIAL") == "1"
     try:
-        run(args.configure, not args.non_interactive)
+        run(args.configure, not args.non_interactive, instant_trial=instant_trial)
     except (KeyboardInterrupt, EOFError, InterruptedError) as exc:
         print(f"\n{exc or 'Setup cancelled.'} Run the installer again to continue.", file=sys.stderr)
         return 1

@@ -5,21 +5,6 @@ rooms:
   keywords:
   - domains
   - domains
-- name: pack_state
-  description: Files from pack-state/
-  keywords:
-  - pack_state
-  - pack-state
-- name: copied_skills
-  description: Files from copied-skills/
-  keywords:
-  - copied_skills
-  - copied-skills
-- name: external
-  description: Files from external/
-  keywords:
-  - external
-  - external
 - name: profiles
   description: Files from profiles/
   keywords:

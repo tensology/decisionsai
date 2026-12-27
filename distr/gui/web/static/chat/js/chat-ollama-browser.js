@@ -22,12 +22,25 @@
         });
     }
 
+    function matchesCapability(m, cap) {
+        const caps = (m.capabilities || []).map(function (x) { return String(x).toLowerCase(); });
+        if (cap === 'all') return true;
+        if (cap === 'code') {
+            // Ollama's library scrape does not emit a dedicated "code" capability,
+            // so include models with the code capability and coding-model families.
+            const nm = String(m.name || '').toLowerCase();
+            return caps.indexOf('code') >= 0 ||
+                /(^|[-_.\s])(code|coder|codestral|codellama|starcoder|devstral|opencoder|sqlcoder|codeqwen)([-_.\s]|$)/.test(nm) ||
+                /code|coder|codestral|codellama|starcoder|devstral/.test(nm);
+        }
+        return caps.indexOf(cap) >= 0;
+    }
+
     function filteredModels() {
         const q = (document.getElementById('ollama_browser_search') || {}).value || '';
         const term = q.trim().toLowerCase();
         return models.filter(function (m) {
-            const caps = (m.capabilities || []).map(function (x) { return String(x).toLowerCase(); });
-            if (capability !== 'all' && caps.indexOf(capability) < 0) return false;
+            if (!matchesCapability(m, capability)) return false;
             if (term && String(m.name || '').toLowerCase().indexOf(term) < 0 &&
                 String(m.description || '').toLowerCase().indexOf(term) < 0) return false;
             return true;

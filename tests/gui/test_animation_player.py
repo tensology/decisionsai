@@ -19,14 +19,14 @@ from distr.gui.oracle.webm_player import advance_pingpong, elapsed_frame_steps
 
 def test_missing_skin_animation_falls_back_to_the_builtin_oracle(tmp_path, monkeypatch):
     from distr.core.skin_config import EventResponse
-    from distr.gui.oracle import window
+    from distr.gui.oracle import skin_mixin, window
 
     built_in = tmp_path / "oracle"
     built_in.mkdir()
     default_animation = built_in / "6.webm"
     default_animation.touch()
-    monkeypatch.setattr(window, "AVATARS_DIR", str(tmp_path))
-    monkeypatch.setattr(window, "ORACLE_DIR", str(built_in))
+    monkeypatch.setattr(skin_mixin, "AVATARS_DIR", str(tmp_path))
+    monkeypatch.setattr(skin_mixin, "ORACLE_DIR", str(built_in))
 
     oracle = MagicMock()
     oracle._skin_folder = "missing-skin"
@@ -365,7 +365,6 @@ def test_chroma_key_despills_only_subject_edges():
 
     cleaned = _apply_chroma_key_to_image(image, (0, 255, 0), threshold=35)
     ptr = cleaned.bits()
-    ptr.setsize(40 * 40 * 4)
     result = np.frombuffer(memoryview(ptr), dtype=np.uint8).reshape((40, 40, 4))
 
     assert result[0, 0, 3] == 0

@@ -11,11 +11,20 @@ import logging
 import time
 import re
 
-try:
-    import pyautogui
-    pyautogui.FAILSAFE = False
-except Exception:
-    pyautogui = None
+_pyautogui_sentinel = object()
+pyautogui = _pyautogui_sentinel
+
+
+def _get_pyautogui():
+    global pyautogui
+    if pyautogui is _pyautogui_sentinel:
+        try:
+            import pyautogui as _pg
+            _pg.FAILSAFE = False
+            pyautogui = _pg
+        except Exception:
+            pyautogui = None
+    return pyautogui
 
 try:
     from rapidfuzz import fuzz
@@ -153,12 +162,13 @@ def open_url(url: str):
 
 def open_file_menu():
     """Open the application's File menu."""
-    if pyautogui is None:
+    pg = _get_pyautogui()
+    if pg is None:
         raise RuntimeError("pyautogui is required for keyboard menu shortcuts.")
     if platform.system() == 'Darwin':
-        pyautogui.hotkey('command', 'shift', 'f')
+        pg.hotkey('command', 'shift', 'f')
     else:
-        pyautogui.hotkey('alt', 'f')
+        pg.hotkey('alt', 'f')
 
 
 _OWN_APP_NAME_PARTS = (
@@ -262,15 +272,16 @@ def is_app_frontmost(app_name: str) -> bool | None:
 # ---------------------------------------------------------------------------
 
 def _open_spotlight():
-    if pyautogui is None:
+    pg = _get_pyautogui()
+    if pg is None:
         raise RuntimeError("pyautogui is required to open Spotlight.")
     system = platform.system()
     if system == 'Darwin':
-        pyautogui.hotkey('command', 'space')
+        pg.hotkey('command', 'space')
     elif system == 'Windows':
-        pyautogui.press('win')
+        pg.press('win')
     else:
-        pyautogui.press('win')
+        pg.press('win')
 
 
 def _resolve_app_name(speech: str):
@@ -374,11 +385,12 @@ def _fuzzy_match_installed(speech: str, threshold=70):
 
 def _center_mouse_on_app(app_name: str):
     """Move mouse to center of the named app's frontmost window."""
-    if pyautogui is None:
+    pg = _get_pyautogui()
+    if pg is None:
         return
     if platform.system() != 'Darwin' or not APPKIT_AVAILABLE:
-        screen = pyautogui.size()
-        pyautogui.moveTo(screen.width // 2, screen.height // 2)
+        screen = pg.size()
+        pg.moveTo(screen.width // 2, screen.height // 2)
         return
 
     ws = NSWorkspace.sharedWorkspace()
@@ -404,7 +416,7 @@ def _center_mouse_on_app(app_name: str):
     if win:
         b = win.get(Quartz.kCGWindowBounds)
         if b:
-            pyautogui.moveTo(b['X'] + b['Width'] // 2, b['Y'] + b['Height'] // 2)
+            pg.moveTo(b['X'] + b['Width'] // 2, b['Y'] + b['Height'] // 2)
 
 
 def _platform_open(app_name: str):

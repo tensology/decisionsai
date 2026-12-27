@@ -79,6 +79,10 @@ def test_audit_final_render_dry_run_and_responses_api_with_cleanup(tmp_path: Pat
             return FakeResponse(
                 200,
                 {
+                    "status": "completed",
+                    "model": "gpt-6.3-astra",
+                    "usage": {"input_tokens": 100, "output_tokens": 20},
+                    "output": [{"type": "video_read_call"}],
                     "output_text": json.dumps({
                         "overall_score": 82,
                         "verdict": "needs_fix",
@@ -115,6 +119,16 @@ def test_audit_final_render_dry_run_and_responses_api_with_cleanup(tmp_path: Pat
 
     saved_job = fr._read_job(pdir / "final-renders" / "board-55" / "v001")
     assert saved_job["qa_report"]["verdict"] == "needs_fix"
+
+    receipt = {}
+    vd._invoke_astra(prompt="Review only this clip.", video_items=[
+        ("take", pdir / "final-renders" / "board-55" / "v001" / "final.mp4")
+    ], settings={"openai_key": "sk-test"}, max_output_tokens=300, usage_receipt=receipt)
+    bounded_call = [payload for method, _, payload in calls if method == "RESPONSES"][-1]
+    assert bounded_call["max_output_tokens"] == 300
+    assert bounded_call["reasoning"] == {"effort": "low"}
+    assert receipt == {"status": "completed", "model": "gpt-6.3-astra",
+                       "usage": {"input_tokens": 100, "output_tokens": 20}, "video_reads": 1}
 
 
 def test_audit_deletes_uploaded_files_on_failure(tmp_path: Path, monkeypatch):

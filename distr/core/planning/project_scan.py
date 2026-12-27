@@ -171,12 +171,40 @@ _SKIP_COMPONENT = re.compile(
 )
 
 
-def _source_files(root: Path):
-    """First-party files relative to the selected root; prune packaged corpora.
+_SKIP_DIR_LIST = sorted(_SKIP_DIR)
+_BUILD_OUTPUT_PREFIX_LIST = [list(p) for p in sorted(_BUILD_OUTPUT_PATHS)]
 
-    A project deliberately opened inside examples or a seed pack is still a
-    project. Only its child trees are excluded, never its ancestor path.
-    """
+
+def _native_walk_source_files(
+    root: Path,
+    *,
+    names: tuple[str, ...] | None = None,
+    suffixes: tuple[str, ...] | None = None,
+    limit: int = 0,
+) -> list[Path] | None:
+    """Use GIL-free Rust walker in decisions_native when compiled; return None to fall back."""
+    try:
+        import decisions_native
+
+        walker = getattr(decisions_native, "walk_source_files", None)
+        if walker is None:
+            return None
+        raw = walker(
+            str(root),
+            _SKIP_DIR_LIST,
+            _BUILD_OUTPUT_PREFIX_LIST,
+            _VENDOR_MARKER,
+            list(names) if names is not None else None,
+            list(suffixes) if suffixes is not None else None,
+            int(limit),
+        )
+        return [Path(p) for p in raw]
+    except Exception:
+        return None
+
+
+def _source_files_python(root: Path):
+    """Pure-Python fallback walker."""
     for directory, dirs, files in os.walk(root, followlinks=False):
         dirs[:] = sorted(name for name in dirs if name not in _SKIP_DIR
                          and not name.startswith('.') and not name.endswith('.app')
@@ -187,9 +215,25 @@ def _source_files(root: Path):
                 yield path
 
 
+def _source_files(root: Path):
+    """First-party files relative to the selected root; prune packaged corpora.
+
+    A project deliberately opened inside examples or a seed pack is still a
+    project. Only its child trees are excluded, never its ancestor path.
+    """
+    native = _native_walk_source_files(root)
+    if native is not None:
+        yield from native
+        return
+    yield from _source_files_python(root)
+
+
 def _iter_files(root: Path, names: tuple[str, ...], *, limit: int = 40) -> list[Path]:
+    native = _native_walk_source_files(root, names=names, limit=limit)
+    if native is not None:
+        return native
     found: list[Path] = []
-    for path in _source_files(root):
+    for path in _source_files_python(root):
         if path.name not in names:
             continue
         found.append(path)
@@ -199,8 +243,11 @@ def _iter_files(root: Path, names: tuple[str, ...], *, limit: int = 40) -> list[
 
 
 def _iter_suffix(root: Path, suffixes: tuple[str, ...], *, limit: int = 200) -> list[Path]:
+    native = _native_walk_source_files(root, suffixes=suffixes, limit=limit)
+    if native is not None:
+        return native
     found: list[Path] = []
-    for path in _source_files(root):
+    for path in _source_files_python(root):
         if path.suffix.lower() not in suffixes:
             continue
         found.append(path)

@@ -13,7 +13,7 @@ try:
     import pyautogui
     pyautogui.FAILSAFE = False
     pyautogui.PAUSE = 0
-except ImportError:
+except Exception:
     pyautogui = None
 
 try:
@@ -177,6 +177,15 @@ class RemoteControlCommandsMixin:
             return
         if command in ("webrtc_offer", "webrtc_close", "webrtc_sfu_start", "webrtc_sfu_stop", "set_active_screen"):
             self._dispatch_webrtc(data)
+            return
+        if command in ("webrtc_data_offer", "webrtc_data_close"):
+            self._dispatch_webrtc_data(data)
+            return
+        if command == "resume_events":
+            self._dispatch_resume_events(data)
+            return
+        if command == "e2ee_hello":
+            self._dispatch_e2ee_hello(data)
             return
         if command == "remote_presence":
             from distr.core.signals import get_agent_event_queue

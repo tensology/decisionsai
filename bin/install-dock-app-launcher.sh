@@ -12,8 +12,11 @@ if [ ! -f "$TEMPLATE" ]; then
     exit 1
 fi
 
-mkdir -p "$(dirname "$APP_LAUNCHER")" "$SCRIPT_DIR/decisions.app/Contents/Resources"
+mkdir -p "$(dirname "$APP_LAUNCHER")" "$SCRIPT_DIR/decisions.app/Contents/Resources/en.lproj"
 cp "$SCRIPT_DIR/installer/decisions-app-template/Contents/Info.plist" "$SCRIPT_DIR/decisions.app/Contents/Info.plist"
+if [ -f "$SCRIPT_DIR/installer/decisions-app-template/Contents/Resources/en.lproj/InfoPlist.strings" ]; then
+    cp "$SCRIPT_DIR/installer/decisions-app-template/Contents/Resources/en.lproj/InfoPlist.strings" "$SCRIPT_DIR/decisions.app/Contents/Resources/en.lproj/InfoPlist.strings"
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")" "$SCRIPT_DIR/decisions.app/Contents/Info.plist"
 ICONSET="$(mktemp -d)/icon.iconset"
 mkdir -p "$ICONSET"

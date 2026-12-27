@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/cba7775e-f61e-4625-aefd-76417e72ca33
   <a href="CHANGELOG.md"><strong>Changelog</strong></a>
 </p>
 
-**Current version: 2.11.0.** DecisionsAI is a free, open-source, local-first command center for your AI tools, coding agents, and desktop work. Drive it by voice at your desk or live from your phone. See the [changelog](CHANGELOG.md) for full release notes.
+**Current version: 2.12.1.** DecisionsAI is a free, open-source, local-first command center for your AI tools, coding agents, and desktop work. Drive it by voice at your desk or live from your phone. See the [changelog](CHANGELOG.md) for full release notes.
 
 ## Why DecisionsAI exists
 
@@ -51,9 +51,9 @@ The Oracle is a small floating desktop avatar that stays above your windows. It 
 - Hold **Option + Command** on macOS to speak to the agent or start a task.
 - Hold **Control + Command** to dictate cleanly into any app in front of you.
 - Right-click the Oracle to toggle **Basejump Live**, switch listening modes, or open **Agents**, **Development**, **Settings**, **Mermaid History**, and **About DecisionsAI**.
-- Customize avatars, Winamp-style skins, voices, shortcuts, and audio devices in **Settings**.
+- Customize 12 commercially viable avatars and Oracle skins, voices, shortcuts, and audio devices in **Settings**, or create your own custom avatars using **OpenAI's Astra**, **Kie.ai**, and **Kling**.
 
-![The DecisionsAI Skins picker showing Oracle, Hayley, Llama, and other avatars](assets/readme/avatar.webp)
+![The DecisionsAI Skins picker showing Oracle, Hayley, Zuck, Frankie, and the refreshed commercial avatar lineup](assets/readme/avatar.webp)
 
 ## Basejump Live
 

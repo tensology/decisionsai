@@ -1304,6 +1304,21 @@ async def run_project_task(
         )
     except Exception:
         pass
+    runner_checkpoint = None
+    if not result.success:
+        try:
+            from distr.core.work_kernel.checkpoints import build_incomplete_checkpoint
+
+            touched = list(workspace_state_delta.get("added") or []) + list(workspace_state_delta.get("modified") or [])
+            runner_checkpoint = build_incomplete_checkpoint(
+                status=_normalized_output_packet(result)["status"],
+                error=str(result.error or ""),
+                output_text=str(result.output or ""),
+                files_changed=touched,
+                stop_report=getattr(result, "stop_report", None),
+            )
+        except Exception:
+            runner_checkpoint = None
     complete_execution_session(
         execution_session_id,
         success=result.success,
@@ -1323,6 +1338,7 @@ async def run_project_task(
             read_only_violation=bool(read_only_expected and workspace_state_delta.get("changed")),
             workspace_state_delta=workspace_state_delta,
             runtime_snapshot=runtime_snapshot,
+            **({"handoff_checkpoint": runner_checkpoint} if runner_checkpoint else {}),
             **({"proactive_result_pending_review": True} if pending_review else {}),
         ),
         error=result.error,

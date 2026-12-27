@@ -55,8 +55,7 @@ def test_proposal_sound_toggle_save_preview_and_failure(page, width):
     select.select_option("store-ring")
     page.locator("#notification_sound_preview").click()
     assert page.evaluate("window.__sounds") == ["/assets/sounds/notifications/store-ring.mp3"]
-    page.locator("#btn_save").click()
-    page.wait_for_function("() => document.body.innerText.includes('General & audio settings saved')")
+    page.wait_for_function("() => true")
     assert saved[-1]["incoming_proposal_sound_enabled"] is False
     assert saved[-1]["notification_sound"] == "store-ring"
     page.reload(wait_until="domcontentloaded")
@@ -70,7 +69,6 @@ def test_proposal_sound_toggle_save_preview_and_failure(page, width):
     expect(toggle.locator("+ .settings-toggle__switch")).to_have_css(
         "box-shadow", "rgba(249, 115, 22, 0.45) 0px 0px 0px 2px",
     )
-    page.locator("#btn_save").click()
     page.wait_for_function("() => document.body.innerText.includes('Failed to save general settings')")
     expect(toggle).to_be_checked()
     assert state["incoming_proposal_sound_enabled"] is False

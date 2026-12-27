@@ -70,8 +70,15 @@ class TestMigrateSelectedOracle:
 
     """Requirement 13.2: Folder names pass through unchanged."""
 
-    def test_clippy_passes_through(self):
-        assert migrate_selected_oracle("clippy") == "clippy"
+    @pytest.mark.parametrize(("retired", "replacement"), [
+        ("clippy", "superhero"), ("madame-patate", "rusty"),
+        ("masko", "rusty"), ("nugget", "rusty"),
+    ])
+    def test_retired_skin_resolves_to_installed_replacement(self, retired, replacement):
+        from distr.core.skin_discovery import BUILTIN_SKIN_IDS
+
+        assert migrate_selected_oracle(retired) == replacement
+        assert replacement in BUILTIN_SKIN_IDS
 
     def test_cupidon_passes_through(self):
         assert migrate_selected_oracle("cupidon") == "cupidon"

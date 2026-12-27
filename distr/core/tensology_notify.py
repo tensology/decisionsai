@@ -1,34 +1,53 @@
-"""User-facing alert when a Tensology ticket arrives for execution.
+"""Hardened, congruent desktop and Telegram notifications for DecisionsAI.
 
-A Tensology ticket can land while the user is looking at another part of
-Decisions (or another window entirely), so arriving work needs a visible
-message rather than only a new row in a list. Automatic audio is reserved
-for new Incoming proposals, before any approved execution starts.
+Replaces raw ``osascript`` ("Script Editor") notifications with a native
+branded macOS helper bundle (``native/decisions_notifier/DecisionsNotifier.app``)
+that carries the DecisionsAI app icon and opens the exact Development thread
+when clicked, plus a Qt tray fallback and hardened Telegram forwarding.
 
 Everything here is best-effort: a missing sound file, an unsupported desktop
-platform, or a denied notification permission must never block the ticket from
-being claimed and executed.
+platform, an offline Telegram connection, or a denied notification permission
+must never block work execution.
 """
 
 from __future__ import annotations
 
+import collections
+import json
 import logging
 import os
+import re
+import socket
 import subprocess
 import sys
 import threading
-import collections
 import time
+import webbrowser
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
 SOUND_FILENAME = "blip.mp3"
 TITLE = "DecisionsAI"
-_proposal_seen = collections.OrderedDict()
+_proposal_seen: collections.OrderedDict[str, bool] = collections.OrderedDict()
 _proposal_lock = threading.Lock()
 _proposal_last_sound = 0.0
+
+_desktop_seen: collections.OrderedDict[str, float] = collections.OrderedDict()
+_desktop_lock = threading.Lock()
+_DESKTOP_DEDUPE_WINDOW_S = 15.0
+
+_telegram_seen: collections.OrderedDict[str, float] = collections.OrderedDict()
+_telegram_lock = threading.Lock()
+_TELEGRAM_DEDUPE_WINDOW_S = 30.0
+
+_tray_last_url_lock = threading.Lock()
+_tray_last_url = ""
+_tray_signal_connected = False
+
+_MD_RE = re.compile(r"[`*_#]+")
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def _notifications_disabled() -> bool:
@@ -48,6 +67,89 @@ def _project_root() -> Path:
 
 def _sound_path() -> Path:
     return _project_root() / "assets" / "sounds" / SOUND_FILENAME
+
+
+def _notifier_app_bundle() -> Path:
+    return _project_root() / "native" / "decisions_notifier" / "DecisionsNotifier.app"
+
+
+def _notifier_socket_path() -> Path:
+    env_path = os.environ.get("DECISIONS_NOTIFIER_SOCK", "").strip()
+    if env_path:
+        return Path(env_path)
+    return Path.home() / ".decisions" / "run" / "notifier.sock"
+
+
+def _web_port() -> int:
+    try:
+        from distr.gui.web.server import get_unified_server
+
+        server = get_unified_server()
+        port = getattr(server, "port", None)
+        if port:
+            return int(port)
+    except Exception:
+        pass
+    try:
+        return int(os.environ.get("DECISIONS_WEB_PORT", "8765"))
+    except ValueError:
+        return 8765
+
+
+def build_thread_url(chat_id: int | None = None, *, project_id: int | None = None) -> str:
+    """Build a direct local URL that opens the exact Development thread."""
+    base = f"http://127.0.0.1:{_web_port()}/development"
+    params: list[str] = []
+    if chat_id is not None:
+        try:
+            params.append(f"chat_id={int(chat_id)}")
+        except (TypeError, ValueError):
+            pass
+    if project_id is not None:
+        try:
+            params.append(f"project_id={int(project_id)}")
+        except (TypeError, ValueError):
+            pass
+    return f"{base}?{'&'.join(params)}" if params else base
+
+
+def clean_notification_text(value: Any, max_len: int = 180) -> str:
+    """Sanitize and trim text so system banners stay crisp and congruent."""
+    text = str(value or "")
+    text = _CTRL_RE.sub(" ", text)
+    text = _MD_RE.sub("", text)
+    text = " ".join(text.split()).strip()
+    if len(text) > max_len:
+        return text[: max(1, max_len - 3)].rstrip() + "..."
+    return text
+
+
+def _dedupe_allow(
+    cache: collections.OrderedDict[str, float],
+    lock: threading.Lock,
+    key: str,
+    window_s: float,
+) -> bool:
+    if not key or window_s <= 0:
+        return True
+    now = time.monotonic()
+    with lock:
+        prev = cache.get(key)
+        if prev is not None and (now - prev) < window_s:
+            return False
+        cache[key] = now
+        cache.move_to_end(key)
+        while len(cache) > 512:
+            cache.popitem(last=False)
+    return True
+
+
+def clear_notification_dedupe_caches() -> None:
+    """Clear in-memory notification dedupe caches (primarily for tests)."""
+    with _desktop_lock:
+        _desktop_seen.clear()
+    with _telegram_lock:
+        _telegram_seen.clear()
 
 
 def play_incoming_sound(*, sound_path=None) -> None:
@@ -120,25 +222,248 @@ def notify_proposal_created(event: dict[str, Any]) -> None:
         play_incoming_sound(sound_path=sounds_dir() / chosen["file"])
 
 
-def _osascript_escape(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"')
+def _send_via_notifier_socket(payload_bytes: bytes, sock_path: Path) -> bool:
+    if not sock_path.exists():
+        return False
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(0.5)
+        sock.connect(str(sock_path))
+        sock.sendall(payload_bytes)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
 
 
-def show_desktop_notification(title: str, message: str) -> None:
-    """Show a native desktop notification. Never raises."""
-    if sys.platform != "darwin" or _notifications_disabled():
-        return
-    safe_title = _osascript_escape(str(title or TITLE))
-    safe_message = _osascript_escape(str(message or "Incoming work"))
+def _deliver_macos_native(payload: dict[str, Any]) -> bool:
+    """Deliver via the branded DecisionsNotifier.app (never Script Editor / osascript)."""
+    payload_json = json.dumps(payload, ensure_ascii=False)
+    sock_path = _notifier_socket_path()
+    if _send_via_notifier_socket(payload_json.encode("utf-8"), sock_path):
+        return True
+
+    app_bundle = _notifier_app_bundle()
+    if not app_bundle.is_dir():
+        logger.debug("DecisionsNotifier.app not built at %s", app_bundle)
+        return False
+
     try:
         subprocess.Popen(
-            ["osascript", "-e", f'display notification "{safe_message}" with title "{safe_title}"'],
+            ["open", "-g", "-a", str(app_bundle), "--args", "--payload-json", payload_json],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
         )
+        return True
     except Exception:
-        logger.debug("Desktop notification could not be shown", exc_info=True)
+        logger.debug("Failed to launch DecisionsNotifier.app", exc_info=True)
+        return False
+
+
+def _deliver_qt_tray(title: str, message: str, *, subtitle: str = "", url: str = "") -> bool:
+    """Fallback to the live DecisionsAI QSystemTrayIcon with click-to-open URL."""
+    global _tray_last_url, _tray_signal_connected
+    try:
+        from PySide6 import QtWidgets
+
+        app = QtWidgets.QApplication.instance()
+        if app is None:
+            return False
+        oracle = getattr(app, "oracle_window", None)
+        tray = getattr(oracle, "tray_icon", None) if oracle is not None else None
+        if tray is None or not tray.isVisible():
+            return False
+
+        with _tray_last_url_lock:
+            _tray_last_url = url
+            if not _tray_signal_connected:
+                def _on_tray_message_clicked() -> None:
+                    with _tray_last_url_lock:
+                        target = _tray_last_url
+                    if target:
+                        try:
+                            webbrowser.open(target)
+                        except Exception:
+                            pass
+
+                tray.messageClicked.connect(_on_tray_message_clicked)
+                _tray_signal_connected = True
+
+        body = f"{subtitle} - {message}" if subtitle else message
+        tray.showMessage(
+            title,
+            body,
+            QtWidgets.QSystemTrayIcon.MessageIcon.Information,
+            7000,
+        )
+        return True
+    except Exception:
+        logger.debug("Qt tray notification fallback unavailable", exc_info=True)
+        return False
+
+
+def show_desktop_notification(
+    title: str,
+    message: str,
+    *,
+    subtitle: str = "",
+    url: str = "",
+    thread_id: str | None = None,
+    group_id: str | None = None,
+    sound: bool = False,
+    dedupe_key: str | None = None,
+) -> bool:
+    """Show a native, branded DecisionsAI desktop notification. Never raises.
+
+    On macOS, routes through ``DecisionsNotifier.app`` (DecisionsAI icon +
+    click opens ``url``) with a Qt tray fallback. Never invokes ``osascript`` /
+    Script Editor.
+    """
+    if _notifications_disabled():
+        return False
+
+    clean_title = clean_notification_text(title or TITLE, max_len=80) or TITLE
+    clean_subtitle = clean_notification_text(subtitle, max_len=80)
+    clean_body = clean_notification_text(message or "Update from DecisionsAI", max_len=220)
+    target_url = str(url or "").strip() or build_thread_url()
+
+    key = dedupe_key if dedupe_key is not None else f"{clean_title}|{clean_subtitle}|{clean_body}|{thread_id or ''}"
+    if key and not _dedupe_allow(_desktop_seen, _desktop_lock, key, _DESKTOP_DEDUPE_WINDOW_S):
+        return False
+
+    if sys.platform == "darwin":
+        payload = {
+            "title": clean_title,
+            "subtitle": clean_subtitle,
+            "body": clean_body,
+            "url": target_url,
+            "thread_id": str(thread_id) if thread_id is not None else "",
+            "group_id": str(group_id) if group_id is not None else "",
+            "sound": bool(sound),
+        }
+        if _deliver_macos_native(payload):
+            return True
+        return _deliver_qt_tray(clean_title, clean_body, subtitle=clean_subtitle, url=target_url)
+
+    if sys.platform.startswith("linux"):
+        try:
+            body_text = f"{clean_subtitle}: {clean_body}" if clean_subtitle else clean_body
+            subprocess.Popen(
+                ["notify-send", "--app-name=DecisionsAI", clean_title, body_text],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
+            return True
+        except Exception:
+            logger.debug("Linux notify-send failed", exc_info=True)
+            return _deliver_qt_tray(clean_title, clean_body, subtitle=clean_subtitle, url=target_url)
+
+    return _deliver_qt_tray(clean_title, clean_body, subtitle=clean_subtitle, url=target_url)
+
+
+def _invoke_desktop_fn(fn: Callable[..., Any], title: str, message: str, **kwargs: Any) -> Any:
+    """Call a desktop notifier while staying compatible with 2-arg test mocks."""
+    try:
+        return fn(title, message, **kwargs)
+    except TypeError:
+        return fn(title, message)
+
+
+def send_telegram_notification(
+    heading: str,
+    body: str,
+    *,
+    project_name: str = "",
+    chat_id: int | None = None,
+    url: str = "",
+    dedupe_key: str | None = None,
+    async_send: bool = True,
+) -> bool:
+    """Forward a system notification to Telegram when enabled and connected.
+
+    Respects ``initiative_allow_telegram`` in settings and checks the active
+    ``TelegramWebSocketManager`` connection. Never raises.
+    """
+    if _notifications_disabled():
+        return False
+
+    try:
+        from distr.core.settings import load_settings_from_db
+
+        settings = load_settings_from_db() or {}
+    except Exception:
+        logger.debug("Telegram notification skipped: could not load settings", exc_info=True)
+        return False
+
+    if not settings.get("initiative_allow_telegram", False):
+        logger.debug("Telegram notification skipped: initiative_allow_telegram is disabled")
+        return False
+
+    try:
+        from distr.core.kanban.ticket_workflow_engagement import _telegram_manager_from_app
+
+        manager = _telegram_manager_from_app()
+    except Exception:
+        manager = None
+
+    if manager is None:
+        logger.info("Telegram notification skipped: Telegram manager unavailable")
+        return False
+
+    uid = getattr(manager, "telegram_user_id", None)
+    try:
+        has_user = bool(uid and int(uid) > 0)
+    except (TypeError, ValueError):
+        has_user = False
+
+    if not has_user:
+        logger.info("Telegram notification skipped: no linked Telegram user_id")
+        return False
+
+    is_connected = False
+    try:
+        is_connected = bool(manager.is_connected())
+    except Exception:
+        is_connected = False
+
+    if not is_connected:
+        logger.warning("Telegram notification skipped: Telegram WebSocket is not connected")
+        return False
+
+    clean_heading = clean_notification_text(heading or TITLE, max_len=100)
+    clean_project = clean_notification_text(project_name, max_len=80)
+    clean_body = clean_notification_text(body, max_len=400)
+
+    key = dedupe_key if dedupe_key is not None else f"tg|{clean_heading}|{clean_project}|{clean_body}|{chat_id or ''}"
+    if key and not _dedupe_allow(_telegram_seen, _telegram_lock, key, _TELEGRAM_DEDUPE_WINDOW_S):
+        return False
+
+    header = f"{clean_heading} ({clean_project})" if clean_project else clean_heading
+    lines = [header]
+    if clean_body:
+        lines.append(clean_body)
+    if chat_id is not None:
+        lines.append(f"Thread #{chat_id}")
+    message_text = "\n".join(lines)
+
+    def _dispatch() -> None:
+        try:
+            manager.send_to_telegram(text=message_text)
+            logger.info("Sent Telegram system notification: %s", header)
+        except Exception:
+            logger.warning("Failed to send Telegram system notification: %s", header, exc_info=True)
+
+    if async_send:
+        threading.Thread(target=_dispatch, name="TelegramSystemNotify", daemon=True).start()
+    else:
+        _dispatch()
+    return True
 
 
 def notify_thread_needs_attention(
@@ -148,21 +473,51 @@ def notify_thread_needs_attention(
     status: str = "waiting",
     summary: str = "",
     chat_id: int | None = None,
+    project_id: int | None = None,
+    notify_telegram: bool = True,
 ) -> None:
-    """Show a native macOS desktop notification when a Development thread needs input or stops."""
+    """Show a native branded desktop notification (and optional Telegram alert) for a thread."""
+    normalized_status = str(status or "").strip().lower()
     label_map = {
+        "completed": "Work completed",
         "waiting": "Waiting for input",
         "blocked": "Thread blocked",
         "failed": "Thread failed",
     }
-    heading = label_map.get(str(status or "").strip().lower(), "Thread needs attention")
-    prefix = f"{project_name}: " if project_name else ""
-    title_part = str(thread_title or (f"Thread #{chat_id}" if chat_id else "Development thread")).strip()
-    detail = " ".join(str(summary or "").split())[:140]
+    heading = label_map.get(normalized_status, "Thread needs attention")
+    clean_project = clean_notification_text(project_name, max_len=80)
+    title_part = clean_notification_text(
+        thread_title or (f"Thread #{chat_id}" if chat_id else "Development thread"),
+        max_len=100,
+    )
+    detail = clean_notification_text(summary, max_len=140)
+    prefix = f"{clean_project}: " if clean_project else ""
     body = f"{prefix}{title_part}"
     if detail:
         body = f"{body} - {detail}"
-    show_desktop_notification(heading, body)
+
+    target_url = build_thread_url(chat_id, project_id=project_id)
+    group_id = f"thread-{chat_id}-{normalized_status}" if chat_id is not None else None
+    _invoke_desktop_fn(
+        show_desktop_notification,
+        heading,
+        body,
+        subtitle=clean_project,
+        url=target_url,
+        thread_id=str(chat_id) if chat_id is not None else None,
+        group_id=group_id,
+        sound=normalized_status in {"waiting", "blocked", "failed"},
+    )
+    if notify_telegram:
+        tg_body = f"{title_part} - {detail}" if detail else title_part
+        send_telegram_notification(
+            heading,
+            tg_body,
+            project_name=clean_project,
+            chat_id=chat_id,
+            url=target_url,
+            dedupe_key=f"tg-thread-{chat_id}-{normalized_status}-{title_part}",
+        )
 
 
 def notify_tensology_ticket_incoming(
@@ -170,32 +525,55 @@ def notify_tensology_ticket_incoming(
     ticket: dict[str, Any] | None = None,
     project: dict[str, Any] | None = None,
     chat_id: int | None = None,
+    notify_telegram: bool = True,
 ) -> None:
     """Alert the user that a Tensology ticket has arrived and is being worked.
 
-    Shows a desktop notification naming the project and ticket. Starting
-    execution stays silent; automatic sound belongs to new Incoming proposals.
+    Shows a branded desktop notification naming the project and ticket (clicking
+    opens the thread) and forwards to Telegram when enabled.
     """
     ticket = ticket or {}
     project = project or {}
     reference = str(ticket.get("reference") or ticket.get("id") or "").strip()
-    title = str(ticket.get("title") or "Incoming ticket").strip()
-    project_name = str(project.get("name") or ticket.get("project_name") or "").strip()
+    title = clean_notification_text(ticket.get("title") or "Incoming ticket", max_len=120)
+    project_name = clean_notification_text(
+        project.get("name") or ticket.get("project_name") or "",
+        max_len=80,
+    )
+    project_id = project.get("id") if isinstance(project.get("id"), int) else None
 
     heading = f"Incoming ticket {reference}".strip() if reference else "Incoming ticket"
     body = f"{project_name}: {title}" if project_name else title
     if chat_id:
         body = f"{body} (thread {chat_id})"
 
-    show_desktop_notification(heading, body)
+    target_url = build_thread_url(chat_id, project_id=project_id)
+    _invoke_desktop_fn(
+        show_desktop_notification,
+        heading,
+        body,
+        subtitle=project_name,
+        url=target_url,
+        thread_id=str(chat_id) if chat_id is not None else None,
+        group_id=f"ticket-{reference or chat_id or 'incoming'}",
+    )
+    if notify_telegram:
+        send_telegram_notification(
+            heading,
+            title,
+            project_name=project_name,
+            chat_id=chat_id,
+            url=target_url,
+            dedupe_key=f"tg-ticket-{reference or title}-{chat_id or ''}",
+        )
     try:
         from distr.core.orchestration_events import emit_user_notification
 
         emit_user_notification(
             channel="desktop",
-            text=f"{heading} — {body}",
+            text=f"{heading} - {body}",
             ticket_id=ticket.get("id") if isinstance(ticket.get("id"), int) else None,
-            project_id=project.get("id") if isinstance(project.get("id"), int) else None,
+            project_id=project_id,
             payload={"source": "tensology", "reference": reference, "thread_id": str(chat_id or "")},
         )
     except Exception:

@@ -2,6 +2,7 @@
 
 # Cross-platform setup and run script for DecisionsAI
 # Works on Unix, Linux, and macOS
+export LC_NUMERIC=C
 
 # Don't use set -e here as we want to handle errors gracefully
 
@@ -11,6 +12,10 @@ cd "$SCRIPT_DIR" || exit 1
 
 DECISIONS_FOREGROUND=0
 CONFIGURE_PROVIDERS=0
+INSTANT_TRIAL=0
+FORCE_SETUP=0
+CHECK_UPDATES=0
+CLEAN_PYCACHE=0
 for _arg in "$@"; do
     case "$_arg" in
         --foreground|--fg)
@@ -18,6 +23,21 @@ for _arg in "$@"; do
             ;;
         --setup-providers)
             CONFIGURE_PROVIDERS=1
+            FORCE_SETUP=1
+            ;;
+        --instant)
+            INSTANT_TRIAL=1
+            FORCE_SETUP=1
+            ;;
+        --force-setup|--check-setup)
+            FORCE_SETUP=1
+            ;;
+        --update)
+            CHECK_UPDATES=1
+            FORCE_SETUP=1
+            ;;
+        --clean-cache)
+            CLEAN_PYCACHE=1
             ;;
         --run-app-only)
             exec "$SCRIPT_DIR/bin/decisions-run.sh"
@@ -56,6 +76,53 @@ if [ -z "${DECISIONSAI_WA_WS_URL:-}" ]; then
 fi
 if [ -z "${DECISIONSAI_WS_URL:-}" ]; then
     export DECISIONSAI_WS_URL="wss://decisions.tensology.com/ws/telegram"
+fi
+
+# ── Instant-boot fast path ────────────────────────────────────────────────────
+# Skip heavy git/pip/torch/dylib/CLI setup probes when the venv and dependency
+# manifests match the last verified boot stamp. Use --force-setup or --update
+# (or DECISIONS_FORCE_SETUP=1) to run the full setup pipeline on demand.
+VENV_DIR="${VENV_DIR:-$HOME/.virtualenvs/decisions}"
+FASTPATH_STAMP_FILE="$SCRIPT_DIR/installer/.boot_fastpath_stamp"
+_compute_boot_fingerprint() {
+    local _hash_cmd=""
+    if command -v shasum >/dev/null 2>&1; then
+        _hash_cmd="shasum -a 256"
+    elif command -v sha256sum >/dev/null 2>&1; then
+        _hash_cmd="sha256sum"
+    fi
+    if [ -n "$_hash_cmd" ]; then
+        {
+            printf 'venv=%s\n' "$VENV_DIR"
+            [ -f "$SCRIPT_DIR/requirements.txt" ] && $_hash_cmd "$SCRIPT_DIR/requirements.txt"
+            [ -f "$SCRIPT_DIR/bin/check_deps.py" ] && $_hash_cmd "$SCRIPT_DIR/bin/check_deps.py"
+            [ -f "$SCRIPT_DIR/bin/first_run.py" ] && $_hash_cmd "$SCRIPT_DIR/bin/first_run.py"
+            [ -f "$SCRIPT_DIR/installer/.requirements_installed_external" ] && echo "req=1"
+            [ -f "$SCRIPT_DIR/installer/.requirements_installed_profile" ] && echo "profile=1"
+            [ -f "$SCRIPT_DIR/installer/.extensions_signed_v2" ] && echo "signed=2"
+        } | $_hash_cmd | awk '{print $1}'
+    else
+        echo ""
+    fi
+}
+
+_BOOT_FINGERPRINT="$(_compute_boot_fingerprint)"
+if [ "$FORCE_SETUP" = "0" ] \
+    && [ "${DECISIONS_FORCE_SETUP:-0}" != "1" ] \
+    && [ "${DECISIONS_INSTANT_TRIAL:-0}" != "1" ] \
+    && [ "$CLEAN_PYCACHE" = "0" ] \
+    && [ -x "$VENV_DIR/bin/python" ] \
+    && [ -n "$_BOOT_FINGERPRINT" ] \
+    && [ -f "$FASTPATH_STAMP_FILE" ] \
+    && [ "$(cat "$FASTPATH_STAMP_FILE" 2>/dev/null)" = "$_BOOT_FINGERPRINT" ]; then
+    export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+    if [ "$DECISIONS_FOREGROUND" = "1" ]; then
+        exec "$SCRIPT_DIR/bin/decisions-run.sh"
+    fi
+    if bash "$SCRIPT_DIR/bin/decisions-detach.sh"; then
+        exit 0
+    fi
+    exit 1
 fi
 
 echo -e "${GREEN}DecisionsAI Setup & Run${NC}"
@@ -105,7 +172,8 @@ except OSError:
 PY
 }
 
-# Check for repository updates
+# Check for repository updates only when explicitly requested (--update or DECISIONS_AUTO_UPDATE=1)
+if [ "$CHECK_UPDATES" = "1" ] || [ "${DECISIONS_AUTO_UPDATE:-0}" = "1" ]; then
 echo -e "${YELLOW}Checking for updates...${NC}"
 if [ -d ".git" ]; then
     # Fetch latest changes from remote
@@ -138,6 +206,7 @@ if [ -d ".git" ]; then
     fi
 else
     echo -e "${YELLOW}Not a git repository. Skipping update check.${NC}"
+fi
 fi
 
 # Show version
@@ -436,11 +505,14 @@ fi
 REQUIREMENTS_MARKER="installer/.requirements_installed_external"
 PROFILE_MARKER="installer/.requirements_installed_profile"
 LEAN_SETUP=0
-if [ "$CONFIGURE_PROVIDERS" = 1 ] || [ -f "$PROFILE_MARKER" ] || [ ! -f "$REQUIREMENTS_MARKER" ]; then
+if [ "$CONFIGURE_PROVIDERS" = 1 ] || [ "$INSTANT_TRIAL" = 1 ] || [ "${DECISIONS_INSTANT_TRIAL:-0}" = 1 ] || [ -f "$PROFILE_MARKER" ] || [ ! -f "$REQUIREMENTS_MARKER" ]; then
     LEAN_SETUP=1
     PROFILE_ARGS=()
     if [ "$CONFIGURE_PROVIDERS" = 1 ]; then
         PROFILE_ARGS+=(--configure)
+    fi
+    if [ "$INSTANT_TRIAL" = 1 ] || [ "${DECISIONS_INSTANT_TRIAL:-0}" = 1 ]; then
+        PROFILE_ARGS+=(--instant)
     fi
     "$VENV_DIR/bin/python" "$SCRIPT_DIR/bin/first_run.py" "${PROFILE_ARGS[@]}" || exit 1
     if [[ "$OSTYPE" == darwin* ]]; then
@@ -662,26 +734,33 @@ if [[ "$OSTYPE" == "darwin"* ]] && [ ! -f "$RESIGN_MARKER" ]; then
     THIN_COUNT=0
     RESIGN_COUNT=0
 
-    # Step 1: Thin universal/fat binaries to native arch only
+    # Step 1: Thin universal/fat binaries to native arch only (parallelized)
+    SIGN_JOBS=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
     if [ "$ARCH" = "arm64" ]; then
-        while IFS= read -r fat_file; do
-            if file "$fat_file" 2>/dev/null | grep -q "universal binary"; then
-                if lipo -thin arm64 -output "${fat_file}.arm64" "$fat_file" 2>/dev/null; then
-                    mv "${fat_file}.arm64" "$fat_file"
-                    THIN_COUNT=$((THIN_COUNT + 1))
-                else
-                    rm -f "${fat_file}.arm64" 2>/dev/null
+        THIN_COUNT=$(
+            find "$VENV_DIR/lib" \( -name "*.so" -o -name "*.dylib" \) -type f -print0 2>/dev/null \
+            | xargs -0 -P "$SIGN_JOBS" -n 1 sh -c '
+                if file "$1" 2>/dev/null | grep -q "universal binary"; then
+                    if lipo -thin arm64 -output "${1}.arm64" "$1" 2>/dev/null; then
+                        mv "${1}.arm64" "$1"
+                        echo 1
+                    else
+                        rm -f "${1}.arm64" 2>/dev/null
+                    fi
                 fi
-            fi
-        done < <(find "$VENV_DIR/lib" \( -name "*.so" -o -name "*.dylib" \) -type f 2>/dev/null)
+            ' _ | wc -l | tr -d " "
+        )
     fi
 
-    # Step 2: Ad-hoc re-sign all native extensions
-    while IFS= read -r lib_file; do
-        if codesign --force --sign - "$lib_file" 2>/dev/null; then
-            RESIGN_COUNT=$((RESIGN_COUNT + 1))
-        fi
-    done < <(find "$VENV_DIR/lib" \( -name "*.so" -o -name "*.dylib" \) -type f 2>/dev/null)
+    # Step 2: Ad-hoc re-sign all native extensions (parallelized)
+    RESIGN_COUNT=$(
+        find "$VENV_DIR/lib" \( -name "*.so" -o -name "*.dylib" \) -type f -print0 2>/dev/null \
+        | xargs -0 -P "$SIGN_JOBS" -n 1 sh -c '
+            if codesign --force --sign - "$1" 2>/dev/null; then
+                echo 1
+            fi
+        ' _ | wc -l | tr -d " "
+    )
 
     mkdir -p installer
     touch "$RESIGN_MARKER"
@@ -797,11 +876,15 @@ case "$TORCH_OK" in
 esac
 fi
 
-# Clean up Python cache files to avoid stale bytecode issues
-echo -e "${YELLOW}Cleaning Python cache...${NC}"
-find "$SCRIPT_DIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null
-find "$SCRIPT_DIR" -type f -name "*.pyc" -delete 2>/dev/null
-echo -e "${GREEN}✓${NC} Cache cleaned"
+# Preserve warm Python bytecode by default for instant startup.
+# Only wipe __pycache__ when explicitly requested (--clean-cache or DECISIONS_CLEAN_PYCACHE=1).
+if [ "$CLEAN_PYCACHE" = "1" ] || [ "${DECISIONS_CLEAN_PYCACHE:-0}" = "1" ]; then
+    echo -e "${YELLOW}Cleaning Python cache...${NC}"
+    find "$SCRIPT_DIR" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null
+    find "$SCRIPT_DIR" -type f -name "*.pyc" -delete 2>/dev/null
+    echo -e "${GREEN}✓${NC} Cache cleaned"
+fi
+"$VENV_DIR/bin/python" -m compileall -q -j 0 "$SCRIPT_DIR/distr" "$SCRIPT_DIR/bin" >/dev/null 2>&1 || true
 
 # Setup PATH and create symlink for 'decisions' command (silently if already set up)
 # Check if decisions command already exists and works
@@ -1011,6 +1094,13 @@ check_project_cli_presence() {
 }
 
 check_project_cli_presence
+
+# Persist fast-path boot fingerprint so subsequent launches skip setup probes.
+_FINAL_BOOT_FINGERPRINT="$(_compute_boot_fingerprint)"
+if [ -n "$_FINAL_BOOT_FINGERPRINT" ]; then
+    mkdir -p "$SCRIPT_DIR/installer"
+    printf '%s\n' "$_FINAL_BOOT_FINGERPRINT" > "$FASTPATH_STAMP_FILE" 2>/dev/null || true
+fi
 
 # The desktop app displays its license dialog before initializing the agent.
 # Keep piped installation non-interactive; acceptance stays in that dialog.

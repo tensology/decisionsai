@@ -20,11 +20,15 @@ BUILTIN_SKIN_IDS = (
     "oracle",
     "hayley",
     "headphone-llama",
-    "clippy",
-    "nugget",
     "rusty",
-    "masko",
-    "madame-patate",
+    "eric",
+    "anime-heroine",
+    "kung-fu-fighter",
+    "ninja",
+    "superhero",
+    "tarzan",
+    "layla",
+    "potato",
 )
 
 

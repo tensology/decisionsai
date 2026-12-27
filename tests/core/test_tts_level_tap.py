@@ -67,7 +67,7 @@ def test_flush_emits_partial_window_and_batch():
     emitted: list[dict] = []
     tap = TtsLevelTap(lambda event, payload: emitted.append(payload))
     # Shorter than one batch: nothing yet, then a flush pushes it out.
-    tap.feed(_sine(0.05, 0.2), SR)
+    tap.feed(_sine(BATCH_SEC * 0.75, 0.2), SR)
     assert not emitted
     tap.flush()
     assert emitted and emitted[0]["levels"]

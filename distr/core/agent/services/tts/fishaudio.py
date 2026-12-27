@@ -1,4 +1,4 @@
-"""Fish Audio cloud TTS — live PCM stream, OpenAI pipeline framing."""
+"""Fish Audio cloud TTS — live PCM stream, shared cloud TTS pipeline framing."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from distr.core.agent.libs import (
     sf,
 )
 from distr.core.agent.services.tts.fishaudio_config import resolve_fishaudio_tts_model
-from distr.core.agent.services.tts.openai import OpenAITTSService
+from distr.core.agent.services.tts.cloud_tts_base import CloudTTSService
 from distr.core.agent.services.tts.sentence_split import spoken_word_count
 from distr.core.orchestrator_user_text import should_speak_sentence
 
@@ -105,7 +105,7 @@ class _ReplyText:
             yield chunk
 
 
-class FishAudioTTSService(OpenAITTSService):
+class FishAudioTTSService(CloudTTSService):
     """Fish Audio S2 TTS with one synthesis stream per conversational reply."""
 
     # Fish Audio synthesises at the requested speed (speed= is sent with the

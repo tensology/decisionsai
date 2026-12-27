@@ -10,7 +10,11 @@ import logging
 import os
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QPainter, QColor, QFont, QCursor, QGuiApplication
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+try:
+    from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+except ImportError:
+    QMediaPlayer = None  # type: ignore[assignment]
+    QAudioOutput = None  # type: ignore[assignment]
 from PySide6.QtWidgets import QWidget
 
 logger = logging.getLogger(__name__)
@@ -137,6 +141,17 @@ class CountdownOverlay(QWidget):
         self._hint.raise_()
         self._play_blip()
         self._timer.start(STEP_DURATION_MS)
+
+    def cancel(self):
+        """Cancel an in-progress countdown without invoking on_complete."""
+        self.on_complete = None
+        if self._timer.isActive():
+            self._timer.stop()
+        self.hide()
+        if self._hint:
+            self._hint.hide()
+            self._hint.deleteLater()
+        self.deleteLater()
 
     def _advance(self):
         self._step_index += 1

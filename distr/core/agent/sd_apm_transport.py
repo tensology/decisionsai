@@ -580,6 +580,7 @@ class SdApmOutputTransport(FrameProcessor):
             if t._ref_buf is not None:
                 t._ref_buf.set_active(True)
             self._emit("tts_started", {"source": "transport", "backend": "sdapm", "playback_id": t._playback_id})
+        self._level_tap.schedule(frame, self._play_watermark - secs, t._playback_id)
         self._level_tap.feed(data, dst_rate)
 
     def _schedule_finish(self, idle_timeout: float = 0.0):

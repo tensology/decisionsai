@@ -161,13 +161,61 @@ const PROVIDERS = [
         id: 'kie',
         name: 'Kie.ai',
         keyField: 'key',
-        blurb: 'Nano Banana Pro, Veo, Kling, and Cutroom storyboard image/video generation.',
+        blurb: 'Best-value aggregator: Suno music, Kling, Veo, Wan, Nano Banana Pro, and ElevenLabs SFX.',
         docsLabel: 'Kie.ai API Keys',
         docsUrl: 'https://kie.ai/api-key',
-        helper: 'Connect Kie.ai to regenerate storyboard keyframes (Nano Banana Pro) and Cutroom video clips directly from DecisionsAI.',
-        infoHtml: 'Get your API key at <a href="https://kie.ai/api-key" target="_blank" rel="noopener">kie.ai/api-key</a>. Enable the switch, paste the key, click Validate, then Save.',
+        helper: 'Connect Kie.ai to generate storyboard keyframes, Cutroom video clips, Suno music, and SFX at aggregator pricing.',
+        infoHtml: 'Get your API key at <a href="https://kie.ai/api-key" target="_blank" rel="noopener">kie.ai/api-key</a>. Recommended best-value aggregator for image, video, music, and SFX.',
         color: 'from-sky-400/25 to-orange-400/10',
         iconPath: '/assets/img/providers/kie.svg'
+    },
+    {
+        id: 'fal',
+        name: 'fal.ai',
+        keyField: 'key',
+        blurb: 'Fast media aggregator for Veo, Flux, Stable Audio, and video/SFX generation.',
+        docsLabel: 'fal.ai Keys',
+        docsUrl: 'https://fal.ai/dashboard/keys',
+        helper: 'Use fal.ai as a fast media provider for images, video, and Stable Audio SFX/beds.',
+        infoHtml: 'Get your API key at <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noopener">fal.ai/dashboard/keys</a>.',
+        color: 'from-violet-400/25 to-indigo-500/10',
+        iconPath: '/assets/img/providers/pixazo.png'
+    },
+    {
+        id: 'kling',
+        name: 'Kling AI (Direct)',
+        keyField: 'key',
+        blurb: 'Direct Kling video, motion control, and custom avatar animation.',
+        docsLabel: 'Kling AI Developer',
+        docsUrl: 'https://klingai.com',
+        helper: 'Connect a direct Kling AI key for video generation and custom avatar animation (or use Kling via Kie.ai for aggregator pricing).',
+        infoHtml: 'Get your API key from <a href="https://klingai.com" target="_blank" rel="noopener">klingai.com</a>.',
+        color: 'from-emerald-400/25 to-cyan-500/10',
+        iconPath: '/assets/img/providers/kie.svg'
+    },
+    {
+        id: 'suno',
+        name: 'Suno (Direct · Premium)',
+        keyField: 'key',
+        blurb: 'Direct Suno music generation (higher cost than Kie.ai aggregator).',
+        docsLabel: 'Suno',
+        docsUrl: 'https://suno.com',
+        helper: 'BYOK direct Suno key for full-track music generation. Tip: Kie.ai also hosts Suno models at lower aggregator cost.',
+        infoHtml: 'Direct Suno API key. Note: direct Suno plans are expensive compared to running Suno via Kie.ai.',
+        color: 'from-amber-400/25 to-rose-500/10',
+        iconPath: '/assets/img/providers/elevenlabs.svg'
+    },
+    {
+        id: 'higgsfield',
+        name: 'Higgsfield (Direct · Premium)',
+        keyField: 'key',
+        blurb: 'Direct Higgsfield cinematic video generation (high-cost premium provider).',
+        docsLabel: 'Higgsfield AI',
+        docsUrl: 'https://higgsfield.ai',
+        helper: 'BYOK Higgsfield key for cinematic video clips. Expensive per render; DecisionsAI shows cost warnings before running.',
+        infoHtml: 'Get your API key from <a href="https://higgsfield.ai" target="_blank" rel="noopener">higgsfield.ai</a>. Note: Higgsfield is a premium high-cost provider.',
+        color: 'from-fuchsia-400/25 to-purple-500/10',
+        iconPath: '/assets/img/providers/pixazo.png'
     },
     {
         id: 'masko',
@@ -459,14 +507,37 @@ function updateThirdPartyHeader() {
     let active = null;
     if (activeThirdPartySubtab === 'api_keys' && thirdPartyDetailOpen && provider) active = provider;
     else if (activeThirdPartySubtab === 'connect' && thirdPartyConnectDetailOpen && connectProvider) active = connectProvider;
+    const enabledWrap = document.getElementById('thirdparty_header_enabled');
+    const enabledSwitch = document.getElementById('thirdparty_header_enabled_switch');
+    const enabledLabel = document.getElementById('thirdparty_header_enabled_label');
     if (active) {
         if (titleEl) titleEl.textContent = active.name;
         if (iconEl) iconEl.innerHTML = thirdPartyIconSvg(active, 'h-10 w-10');
         headerEl.classList.remove('hidden');
         headerEl.classList.add('flex');
+        const showEnable = activeThirdPartySubtab === 'api_keys' && provider;
+        if (enabledWrap) {
+            enabledWrap.classList.toggle('hidden', !showEnable);
+            enabledWrap.classList.toggle('inline-flex', !!showEnable);
+        }
+        if (showEnable && enabledSwitch) {
+            const draft = thirdPartyProviderDraft(provider.id);
+            const label = draft.enabled ? 'Enabled' : 'Disabled';
+            enabledSwitch.classList.toggle('is-on', !!draft.enabled);
+            enabledSwitch.setAttribute('aria-checked', draft.enabled ? 'true' : 'false');
+            enabledSwitch.setAttribute('aria-label', label);
+            if (enabledLabel) {
+                enabledLabel.textContent = label;
+                enabledLabel.className = draft.enabled ? 'text-emerald-300' : 'text-[#9ca3af]';
+            }
+        }
     } else {
         if (titleEl) titleEl.textContent = '';
         if (iconEl) iconEl.innerHTML = '';
+        if (enabledWrap) {
+            enabledWrap.classList.add('hidden');
+            enabledWrap.classList.remove('inline-flex');
+        }
         headerEl.classList.add('hidden');
         headerEl.classList.remove('flex');
     }
@@ -508,55 +579,42 @@ function renderThirdPartyProviderDetail() {
     const provider = currentThirdPartyProvider();
     if (!detailEl || !provider) return;
     const draft = thirdPartyProviderDraft(provider.id);
-    const checked = draft.enabled ? 'checked' : '';
     const inputDisabled = draft.enabled ? '' : 'disabled';
     const isValidating = validationStates[provider.id] === 'validating';
     const validateDisabled = (!draft.enabled || isValidating) ? 'disabled' : '';
     const placeholder = draft.hasStoredKey ? 'Saved key - paste a new key to replace' : ('Enter ' + provider.name + ' API key');
-    const switchClass = draft.enabled ? 'thirdparty-status-switch is-on' : 'thirdparty-status-switch';
-    const switchState = draft.enabled ? 'true' : 'false';
-    const switchLabel = draft.enabled ? 'Enabled' : 'Disabled';
     const infoHtml = thirdPartyInfoHtml(provider);
-    const indicatorMeta = thirdPartyIndicatorMeta(provider.id);
-    const indicatorTooltip = validationStates[provider.id + ':tooltip'] || '';
-    const showStatusRow = !!validationStates[provider.id] || !draft.enabled;
+    const st = validationStates[provider.id];
+    const hasTypedKey = !!(draft.key || '').trim();
+    const isValid = st === 'valid' || (!st && !hasTypedKey && !!draft.hasStoredKey);
+    const isInvalid = st === 'invalid';
+    const validateIconTitle = isValidating ? 'Validating...' : (isValid ? 'Validated' : 'Validate');
+    const validateButtonClass = 'thirdparty-key-icon-btn thirdparty-key-validate' + (isValid ? ' is-valid' : '') + (isInvalid ? ' is-invalid' : '');
+    const validateIcon = isValidating
+        ? '<span class="thirdparty-key-spinner" aria-hidden="true"></span>'
+        : (isValid
+            ? '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 2.6 2.6L16 9"></path></svg>'
+            : (isInvalid
+                ? '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="m9 9 6 6m0-6-6 6"></path></svg>'
+                : '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 2.6 2.6L16 9"></path></svg>'));
 
     detailEl.innerHTML = '' +
         '<div class="space-y-5 px-1">' +
             '<div class="api-key-info" style="margin-top:0">' + infoHtml + '</div>' +
-            '<div class="space-y-2">' +
-                '<div class="flex items-center justify-between gap-3">' +
-                    '<label for="' + escapeThirdPartyHtml(provider.id) + '_key" class="text-sm font-medium text-[#ececf1]">' + escapeThirdPartyHtml(provider.name) + ' API key</label>' +
-                    '<span class="inline-flex items-center gap-2 text-xs ' + (draft.enabled ? 'text-emerald-300' : 'text-[#9ca3af]') + '">' +
-                        '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_enabled_switch" class="' + switchClass + '" role="switch" aria-checked="' + switchState + '" aria-label="' + switchLabel + '">' +
-                            '<span class="thirdparty-status-switch-track" aria-hidden="true"><span class="thirdparty-status-switch-knob"></span></span>' +
+            '<div class="flex items-center gap-3">' +
+                '<label for="' + escapeThirdPartyHtml(provider.id) + '_key" class="shrink-0 text-sm font-medium text-[#ececf1]">API key</label>' +
+                '<div class="relative flex-1 min-w-0">' +
+                    '<input type="password" id="' + escapeThirdPartyHtml(provider.id) + '_key" value="' + escapeThirdPartyHtml(draft.key || '') + '" placeholder="' + escapeThirdPartyHtml(placeholder) + '" ' + inputDisabled + ' autocomplete="off" class="thirdparty-key-input w-full bg-[#1a1f3a] border border-[#565869] rounded-md pl-4 pr-20 py-2 text-white focus:outline-none focus:border-[#f97316] transition-colors hover:border-[#7a7c8c] disabled:opacity-50' + (isInvalid ? ' border-red-400/60' : '') + '">' +
+                    '<div class="thirdparty-key-actions">' +
+                        '<button type="button" class="thirdparty-key-icon-btn" onclick="togglePasswordVisibility(\'' + escapeThirdPartyHtml(provider.id) + '_key\')" aria-label="Show or hide API key" title="Show or hide API key">' +
+                            '<svg class="eye-icon eye-closed" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>' +
+                            '<svg class="eye-icon eye-open hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>' +
                         '</button>' +
-                        '<span>' + switchLabel + '</span>' +
-                    '</span>' +
-                    '<input type="checkbox" id="' + escapeThirdPartyHtml(provider.id) + '_enabled" class="hidden" ' + checked + '>' +
-                '</div>' +
-                '<div class="flex flex-col sm:flex-row sm:items-center gap-3">' +
-                    '<div class="relative w-full sm:flex-1">' +
-                        '<input type="password" id="' + escapeThirdPartyHtml(provider.id) + '_key" value="' + escapeThirdPartyHtml(draft.key || '') + '" placeholder="' + escapeThirdPartyHtml(placeholder) + '" ' + inputDisabled + ' autocomplete="off" class="w-full bg-[#1a1f3a] border border-[#565869] rounded-md px-4 py-2 pr-10 text-white focus:outline-none focus:border-[#f97316] transition-colors hover:border-[#7a7c8c] disabled:opacity-50">' +
-                        '<button type="button" class="toggle-password-btn" onclick="togglePasswordVisibility(\'' + escapeThirdPartyHtml(provider.id) + '_key\')" aria-label="Show or hide API key" title="Show or hide API key">' +
-                            '<svg class="eye-icon eye-closed" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>' +
-                            '<svg class="eye-icon eye-open hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>' +
-                        '</button>' +
+                        '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_validate" class="' + validateButtonClass + '" title="' + escapeThirdPartyHtml(validateIconTitle) + '" aria-label="' + escapeThirdPartyHtml(validateIconTitle) + '" aria-live="polite" ' + validateDisabled + '>' + validateIcon + '</button>' +
                     '</div>' +
-                    '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_validate" class="w-full sm:w-auto px-4 py-2 rounded-md border border-white/15 bg-[#10183f] text-[#ececf1] hover:bg-white/10 transition-colors disabled:opacity-50 whitespace-nowrap" ' + validateDisabled + '>' + (isValidating ? 'Validating...' : 'Validate') + '</button>' +
                 '</div>' +
-                (showStatusRow
-                    ? '<div id="' + escapeThirdPartyHtml(provider.id) + '_validation_status" class="flex items-center gap-2 flex-wrap pt-1" role="status" aria-live="polite">' +
-                        (validationStates[provider.id]
-                            ? '<span class="inline-flex items-center px-2 py-0.5 rounded border text-xs font-medium ' + indicatorMeta.classes + '">' + escapeThirdPartyHtml(indicatorMeta.text) + '</span>' +
-                              (indicatorTooltip ? '<span class="text-xs ' + (validationStates[provider.id] === 'invalid' ? 'text-red-300' : 'text-[#9ca3af]') + '">' + escapeThirdPartyHtml(indicatorTooltip) + '</span>' : '')
-                            : '<span class="text-xs text-[#9ca3af]">' + (draft.hasStoredKey ? 'Saved API key on file. Enable the switch above to activate it without re-entering the key.' : 'Enable the switch above to enter or update this API key.') + '</span>') +
-                      '</div>'
-                    : '') +
             '</div>' +
-            '<div class="text-center pt-2">' +
-                '<button type="button" id="' + escapeThirdPartyHtml(provider.id) + '_save" class="inline-flex items-center justify-center px-5 py-2 rounded-md bg-[#f97316] hover:bg-[#ea580c] text-white font-medium transition-colors disabled:opacity-50">Save</button>' +
-            '</div>' +
+            '<div id="' + escapeThirdPartyHtml(provider.id) + '_validation_status" class="sr-only" role="status" aria-live="polite">' + escapeThirdPartyHtml(st === 'validating' ? 'Validating' : (isValid ? 'Validated and stored' : (isInvalid ? 'Not validated' : ''))) + '</div>' +
         '</div>';
 
     bindThirdPartyProviderDetail(provider);
@@ -564,27 +622,9 @@ function renderThirdPartyProviderDetail() {
 
 function bindThirdPartyProviderDetail(provider) {
     const draft = thirdPartyProviderDraft(provider.id);
-    const enabledEl = document.getElementById(provider.id + '_enabled');
-    const enabledSwitchEl = document.getElementById(provider.id + '_enabled_switch');
     const keyEl = document.getElementById(provider.id + '_key');
     const validateBtn = document.getElementById(provider.id + '_validate');
     const saveBtn = document.getElementById(provider.id + '_save');
-    if (enabledSwitchEl && enabledEl) {
-        enabledSwitchEl.addEventListener('click', function () {
-            enabledEl.checked = !enabledEl.checked;
-            enabledEl.dispatchEvent(new Event('change'));
-        });
-    }
-    if (enabledEl) {
-        enabledEl.addEventListener('change', function () {
-            draft.enabled = !!enabledEl.checked;
-            if (!draft.enabled) {
-                clearValidationIndicator(provider.id);
-            }
-            renderThirdPartyProviderList();
-            renderThirdPartyProviderDetail();
-        });
-    }
     if (keyEl) {
         keyEl.addEventListener('input', function () {
             draft.key = keyEl.value || '';
@@ -592,14 +632,26 @@ function bindThirdPartyProviderDetail(provider) {
                 delete validationStates[provider.id];
             }
             renderThirdPartyProviderList();
+            const btn = document.getElementById(provider.id + '_validate');
+            if (btn) {
+                const hasTyped = !!(draft.key || '').trim();
+                const restored = !hasTyped && !!draft.hasStoredKey;
+                btn.classList.toggle('is-valid', restored);
+                btn.classList.remove('is-invalid');
+                btn.title = restored ? 'Validated' : 'Validate';
+                btn.setAttribute('aria-label', restored ? 'Validated' : 'Validate');
+                btn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 2.6 2.6L16 9"></path></svg>';
+            }
         });
     }
     if (validateBtn) {
         validateBtn.addEventListener('click', function () {
             if (provider.skipValidate) {
-                setValidationIndicator(provider.id, 'valid', 'Ready to save');
-                renderThirdPartyProviderList();
-                renderThirdPartyProviderDetail();
+                setValidationIndicator(provider.id, 'valid', 'Validated');
+                saveThirdPartySettings({ silent: true }).then(function () {
+                    setValidationIndicator(provider.id, 'valid', 'Validated & stored');
+                    renderThirdPartyScreen();
+                });
                 return;
             }
             validateProvider(provider.id);
@@ -616,9 +668,7 @@ function syncSelectedThirdPartyProviderDraft() {
     const provider = currentThirdPartyProvider();
     if (!provider) return;
     const draft = thirdPartyProviderDraft(provider.id);
-    const enabledEl = document.getElementById(provider.id + '_enabled');
     const keyEl = document.getElementById(provider.id + '_key');
-    if (enabledEl) draft.enabled = !!enabledEl.checked;
     if (keyEl) draft.key = keyEl.value || '';
 }
 
@@ -1999,8 +2049,14 @@ async function validateProvider(providerId) {
         });
         const result = await response.json();
         if (result.valid) {
-            setValidationIndicator(providerId, 'valid', 'Validated. Click Save to store.');
-            showNotification(provider.name + ' key validated', 'success');
+            setValidationIndicator(providerId, 'valid', 'Validated');
+            const saved = await saveThirdPartySettings({ silent: true });
+            setValidationIndicator(providerId, 'valid', saved ? 'Validated & stored' : 'Validated');
+            if (saved) {
+                showNotification('Saved', 'success');
+            } else {
+                showNotification(provider.name + ' key validated, but saving failed', 'error');
+            }
         } else {
             const errMsg = result.error || 'Invalid key';
             setValidationIndicator(providerId, 'invalid', errMsg);
@@ -2105,7 +2161,19 @@ function renderThirdPartyScreen() {
 
 function initThirdPartySettingsUi() {
     const backBtn = document.getElementById('thirdparty_section_back');
+    const headerEnabledSwitch = document.getElementById('thirdparty_header_enabled_switch');
     const subtabButtons = Array.from(document.querySelectorAll('[data-thirdparty-subtab]'));
+    if (headerEnabledSwitch && headerEnabledSwitch.dataset.bound !== '1') {
+        headerEnabledSwitch.dataset.bound = '1';
+        headerEnabledSwitch.addEventListener('click', function () {
+            const provider = currentThirdPartyProvider();
+            if (!provider) return;
+            const draft = thirdPartyProviderDraft(provider.id);
+            draft.enabled = !draft.enabled;
+            if (!draft.enabled) clearValidationIndicator(provider.id);
+            renderThirdPartyScreen();
+        });
+    }
     if (backBtn && backBtn.dataset.bound !== '1') {
         backBtn.dataset.bound = '1';
         backBtn.addEventListener('click', function () {

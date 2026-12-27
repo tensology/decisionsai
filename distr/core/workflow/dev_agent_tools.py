@@ -54,8 +54,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "video_generate": {
         "description": (
-            "Generate a short video with the configured Pixazo video model. Text-to-video by default; "
-            "pass start_image and end_image for first/last-frame interpolation."
+            "Generate a short video with the configured video provider (Kie.ai, Pixazo, fal.ai, Kling, or Higgsfield). "
+            "Text-to-video by default; pass start_image and end_image for first/last-frame interpolation."
         ),
         "parameters": {
             "type": "object",
@@ -68,6 +68,48 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "filename": {"type": "string"},
             },
             "required": ["prompt"],
+        },
+    },
+    "sound_generate": {
+        "description": (
+            "Generate music tracks or sound effects (SFX/foley/UI audio) for a project or Cutroom clip "
+            "(supports Kie.ai Suno/ElevenLabs SFX, Pixazo Music, Google Lyria, ElevenLabs SFX, fal.ai, Suno Direct, and free local FFmpeg fallback)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Description of the music track or sound effect"},
+                "kind": {"type": "string", "enum": ["sfx", "music"], "default": "sfx"},
+                "duration_sec": {"type": "number", "minimum": 0.5, "maximum": 120, "default": 8},
+                "instrumental": {"type": "boolean", "default": True},
+                "style": {"type": "string"},
+                "provider": {"type": "string", "description": "Optional provider override: kie | pixazo | gemini | elevenlabs | fal | suno | local"},
+                "model": {"type": "string"},
+                "filename": {"type": "string"},
+                "output_dir": {"type": "string", "description": "Optional relative folder inside project (defaults to .decisions/dev-artifacts/)"},
+                "allow_fallback": {"type": "boolean", "default": True},
+            },
+            "required": ["prompt"],
+        },
+    },
+    "voiceover_generate": {
+        "description": (
+            "Generate spoken voiceover audio for a project, demo video, or Cutroom timeline "
+            "(supports AssemblyAI TTS-1.1, ElevenLabs, Pixazo, and free local Kokoro TTS fallback)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Spoken script to synthesize"},
+                "voice": {"type": "string"},
+                "language": {"type": "string", "default": "en"},
+                "provider": {"type": "string", "description": "Optional provider override: assemblyai | elevenlabs | pixazo | local"},
+                "model": {"type": "string"},
+                "filename": {"type": "string"},
+                "output_dir": {"type": "string", "description": "Optional relative folder inside project (defaults to .decisions/dev-artifacts/)"},
+                "allow_fallback": {"type": "boolean", "default": True},
+            },
+            "required": ["text"],
         },
     },
     "computer_use": {
@@ -145,6 +187,12 @@ def tools_status(settings: Optional[dict[str, Any]] = None) -> dict[str, Any]:
                            "configured": bool((s.get("video_llm_model") or "").strip()) and vid_key_ok,
                            "pixazo_key_present": pixazo,
                            "kie_key_present": kie},
+        "sound_generate": {"provider": s.get("music_llm_provider") or s.get("sfx_llm_provider") or "auto",
+                           "model": s.get("music_llm_model") or s.get("sfx_llm_model") or "",
+                           "configured": True},
+        "voiceover_generate": {"provider": s.get("voice_provider") or "local",
+                               "model": s.get("voice_model") or "",
+                               "configured": True},
         "computer_use": {
             "provider": s.get("computer_use_provider") or "",
             "model": s.get("computer_use_model") or "",
@@ -247,10 +295,126 @@ def computer_use(goal: str, approval_id: str | None = None, **_: Any) -> dict[st
                    disabled=True, goal=goal[:500])
 
 
+def _resolve_target_dir(project_folder: Optional[str], output_dir: Optional[str]) -> Path:
+    root = Path(project_folder or os.getcwd()).expanduser().resolve()
+    if output_dir and str(output_dir).strip():
+        cand = (root / str(output_dir).strip()).resolve()
+        if not _inside(cand, root):
+            raise ValueError("output_dir must stay inside the project folder")
+        cand.mkdir(parents=True, exist_ok=True)
+        return cand
+    return artifacts_dir(project_folder)
+
+
+def sound_generate(
+    prompt: str,
+    kind: str = "sfx",
+    duration_sec: float = 8.0,
+    instrumental: bool = True,
+    style: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    filename: str | None = None,
+    output_dir: str | None = None,
+    allow_fallback: bool = True,
+    *,
+    project_folder: str | None = None,
+) -> dict[str, Any]:
+    if not (prompt or "").strip():
+        return _result("sound_generate", False, "prompt is required")
+    try:
+        target_dir = _resolve_target_dir(project_folder, output_dir)
+    except ValueError as exc:
+        return _result("sound_generate", False, str(exc))
+    from distr.core.media.sound_providers import SoundGenerationRequest, generate_sound
+
+    out = target_dir / _safe_name(prompt, "mp3", filename)
+    res = generate_sound(
+        SoundGenerationRequest(
+            prompt=prompt.strip(),
+            kind=(kind or "sfx").strip().lower(),
+            duration_sec=float(duration_sec or 8.0),
+            instrumental=bool(instrumental),
+            style=str(style or ""),
+            provider=str(provider or ""),
+            model=str(model or ""),
+            output_path=out,
+            allow_fallback=bool(allow_fallback),
+        )
+    )
+    if not res.ok or not res.path:
+        return _result("sound_generate", False, res.summary or "sound generation failed", warnings=res.warnings)
+    return _result(
+        "sound_generate",
+        True,
+        res.summary,
+        [_artifact(Path(res.path), "audio")],
+        provider=res.provider,
+        model=res.model,
+        duration_s=res.duration_s,
+        cost_usd=res.cost_usd,
+        cost_tier=res.cost_tier,
+        fallback_used=res.fallback_used,
+        warnings=res.warnings,
+    )
+
+
+def voiceover_generate(
+    text: str,
+    voice: str | None = None,
+    language: str = "en",
+    provider: str | None = None,
+    model: str | None = None,
+    filename: str | None = None,
+    output_dir: str | None = None,
+    allow_fallback: bool = True,
+    *,
+    project_folder: str | None = None,
+) -> dict[str, Any]:
+    if not (text or "").strip():
+        return _result("voiceover_generate", False, "text is required")
+    try:
+        target_dir = _resolve_target_dir(project_folder, output_dir)
+    except ValueError as exc:
+        return _result("voiceover_generate", False, str(exc))
+    from distr.core.media.sound_providers import SoundGenerationRequest, generate_sound
+
+    out = target_dir / _safe_name(text, "mp3", filename)
+    res = generate_sound(
+        SoundGenerationRequest(
+            prompt=text.strip(),
+            kind="voiceover",
+            voice=str(voice or ""),
+            language=str(language or "en"),
+            provider=str(provider or ""),
+            model=str(model or ""),
+            output_path=out,
+            allow_fallback=bool(allow_fallback),
+        )
+    )
+    if not res.ok or not res.path:
+        return _result("voiceover_generate", False, res.summary or "voiceover generation failed", warnings=res.warnings)
+    return _result(
+        "voiceover_generate",
+        True,
+        res.summary,
+        [_artifact(Path(res.path), "audio")],
+        provider=res.provider,
+        model=res.model,
+        duration_s=res.duration_s,
+        cost_usd=res.cost_usd,
+        cost_tier=res.cost_tier,
+        fallback_used=res.fallback_used,
+        warnings=res.warnings,
+    )
+
+
 DISPATCH: dict[str, Callable[..., dict[str, Any]]] = {
     "image_generate": image_generate,
     "vision_analyze": vision_analyze,
     "video_generate": video_generate,
+    "sound_generate": sound_generate,
+    "voiceover_generate": voiceover_generate,
     "computer_use": computer_use,
 }
 

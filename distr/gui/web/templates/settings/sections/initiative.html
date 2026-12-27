@@ -1,6 +1,6 @@
 <div class="space-y-4">
-    <!-- Proactivity Level Card -->
-    <div class="settings-card space-y-4">
+    <!-- Agent Posture Card -->
+    <div class="settings-card space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <h4 class="settings-card-title">Agent Posture</h4>
             <div id="initiative-health" class="shrink-0" role="status">
@@ -10,8 +10,8 @@
                 </div>
             </div>
         </div>
-        <div id="initiative-level" class="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            <button type="button" class="initiative-btn p-4 text-left transition-all" data-level="observe">
+        <div id="initiative-level" class="grid grid-cols-1 lg:grid-cols-3 gap-3" role="group" aria-label="Agent posture">
+            <button type="button" class="initiative-btn p-4 text-left transition-all" data-level="observe" aria-pressed="false">
                 <div class="flex items-start gap-3">
                     <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 text-[#f8fafc] shrink-0">
                         <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V4a2 2 0 10-4 0v1.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0a3 3 0 11-6 0m6 0H9"/></svg>
@@ -22,7 +22,7 @@
                     </div>
                 </div>
             </button>
-            <button type="button" class="initiative-btn p-4 text-left transition-all" data-level="operate">
+            <button type="button" class="initiative-btn p-4 text-left transition-all" data-level="operate" aria-pressed="false">
                 <div class="flex items-start gap-3">
                     <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 text-[#f97316] shrink-0">
                         <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 17v-2a4 4 0 014-4h8m0 0l-3-3m3 3l-3 3M5 7h8a4 4 0 014 4v2"/></svg>
@@ -33,7 +33,7 @@
                     </div>
                 </div>
             </button>
-            <button type="button" class="initiative-btn p-4 text-left transition-all" data-level="own">
+            <button type="button" class="initiative-btn p-4 text-left transition-all" data-level="own" aria-pressed="false">
                 <div class="flex items-start gap-3">
                     <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 text-[#4ade80] shrink-0">
                         <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 13l4 4L19 7"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 19h14"/></svg>
@@ -48,180 +48,201 @@
         <input type="hidden" id="initiative_level" value="operate">
     </div>
 
-    <!-- Advanced Source & Safety Controls Card -->
-    <div class="settings-card space-y-5">
+    <!-- What I Watch For You -->
+    <div class="settings-card space-y-3">
+        <h4 class="settings-card-title">What I Watch For You</h4>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Notify on incoming email</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Check Gmail and Mailshot for client requests that need you.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_email" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Notify on incoming WhatsApp messages</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Spot work requests in linked WhatsApp chats.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_whatsapp" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Notify on incoming Telegram messages</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Spot work requests sent to the Telegram bot.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_telegram" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Watch local project boards</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Notice stuck or waiting tickets on your boards.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_boards" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Watch Jira and Trello boards</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Read linked Jira and Trello cards for new or stuck work.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_external_boards" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Suggest promoting backlog items</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Point out backlog tickets that look ready to start.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_suggest_backlog_promotion" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+        </div>
+    </div>
+
+    <!-- What I May Run -->
+    <div class="settings-card space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="settings-card-title">What I May Run</h4>
+            <span class="text-xs text-[#a5acc5]">Asks first in Standard; runs automatically in Own outcomes.</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Run routines automatically</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Carry out routine tasks you've already approved.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_allow_routine_tasks" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Move tickets between lanes</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Advance tickets on a board when the work moves on.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_allow_ticket_lane_moves" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Start workflows on tickets</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Kick off a ticket's workflow run when it's ready.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_allow_workflow_start" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Run project coding agents</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Launch a project's coding agent on a task.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_allow_project_cli" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+        </div>
+    </div>
+
+    <!-- How I Keep You Posted (including Own Outcomes channel when active) -->
+    <div class="settings-card space-y-4">
         <div class="space-y-3">
-            <h4 class="settings-card-title">What I Watch For You</h4>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Notify on incoming email</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Check Gmail and Mailshot for client requests that need you.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_email" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Notify on incoming WhatsApp messages</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Spot work requests in linked WhatsApp chats.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_whatsapp" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Notify on incoming Telegram messages</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Spot work requests sent to the Telegram bot.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_telegram" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Watch local project boards</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Notice stuck or waiting tickets on your boards.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_boards" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Watch Jira and Trello boards</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Read linked Jira and Trello cards for new or stuck work.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_scan_external_boards" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Suggest promoting backlog items</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Point out backlog tickets that look ready to start.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_suggest_backlog_promotion" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-            </div>
-        </div>
-
-        <div class="space-y-3 pt-4 border-t border-white/10">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <h4 class="settings-card-title">What I May Run</h4>
-                <span class="text-xs text-[#a5acc5]">Asks first in Standard; runs automatically in Own outcomes.</span>
-            </div>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Run routines automatically</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Carry out routine tasks you've already approved.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_allow_routine_tasks" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Move tickets between lanes</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Advance tickets on a board when the work moves on.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_allow_ticket_lane_moves" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Start workflows on tickets</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Kick off a ticket's workflow run when it's ready.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_allow_workflow_start" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Run project coding agents</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Launch a project's coding agent on a task.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_allow_project_cli" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
-                </label>
-            </div>
-        </div>
-
-        <div class="space-y-3 pt-4 border-t border-white/10">
             <h4 class="settings-card-title">How I Keep You Posted</h4>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <label class="settings-toggle-card">
-                    <div>
+                    <div class="min-w-0">
                         <div class="text-sm font-semibold text-white">Allow Telegram conversations</div>
                         <div class="text-xs text-[#a5acc5] mt-0.5">Message you in Telegram and act on your replies there.</div>
                     </div>
                     <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_allow_telegram" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
                 </label>
                 <label class="settings-toggle-card">
-                    <div>
+                    <div class="min-w-0">
                         <div class="text-sm font-semibold text-white">Send triage updates to Telegram</div>
                         <div class="text-xs text-[#a5acc5] mt-0.5">A short note in Telegram when new work has been sorted.</div>
                     </div>
                     <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_telegram_notify_suggestions" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
                 </label>
-                <label class="settings-toggle-card md:col-span-2">
-                    <div>
+                <label class="settings-toggle-card settings-toggle-card--full">
+                    <div class="min-w-0">
                         <div class="text-sm font-semibold text-white">Be my assistant</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Quietly researches topics from your work and memory in the background, logs fresh thoughts below, and speaks up only at natural pauses or when you return. Standard and Own outcomes only.</div>
+                        <div class="text-xs text-[#a5acc5] mt-0.5">Quietly researches topics from your work and memory in the background and speaks up only at natural pauses or when you return. Standard and Own outcomes only.</div>
                     </div>
                     <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_recommendations" class="settings-toggle__input"><span class="settings-toggle__switch" aria-hidden="true"></span></span>
                 </label>
             </div>
         </div>
 
-        <div class="space-y-3 pt-4 border-t border-white/10">
-            <h4 class="settings-card-title">Safety Checks</h4>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Ask before messaging clients or others</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Check with you before anything is sent outside.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_ask_external_comms" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+        <div id="initiative-own-updates" class="space-y-3 pt-4 border-t border-white/10 hidden">
+            <div>
+                <h4 class="settings-card-title">How Own Outcomes Keeps You Posted</h4>
+                <div class="text-xs text-[#a5acc5] mt-1">When I take work on by myself, I tell you what I'm starting, how it's going, and when it's finished or stuck.</div>
+            </div>
+            <div class="settings-radio-grid settings-radio-grid--2" role="radiogroup" aria-label="Own outcomes update channel">
+                <label class="settings-radio-card settings-radio-card--rich">
+                    <input type="radio" name="initiative_own_channel" value="telegram" class="settings-radio-card__input">
+                    <span class="settings-radio-card__indicator" aria-hidden="true"></span>
+                    <span class="settings-radio-card__content">
+                        <span class="settings-radio-card__title">Telegram message</span>
+                        <span class="settings-radio-card__desc">Uses Telegram conversations; falls back to the log if that's off.</span>
+                    </span>
                 </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Ask before sensitive actions</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Check with you before risky or hard-to-undo actions.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_ask_sensitive" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+                <label class="settings-radio-card settings-radio-card--rich">
+                    <input type="radio" name="initiative_own_channel" value="whatsapp" class="settings-radio-card__input">
+                    <span class="settings-radio-card__indicator" aria-hidden="true"></span>
+                    <span class="settings-radio-card__content">
+                        <span class="settings-radio-card__title">WhatsApp to my own number</span>
+                        <span class="settings-radio-card__desc">Lands in your "Message yourself" chat.</span>
+                    </span>
                 </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Ask before WhatsApp requests become tickets</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Shows a Yes / No / Add card before WhatsApp work starts. Turn off to start routine requests straight away.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="whatsapp_intake_approval_enabled" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+                <label class="settings-radio-card settings-radio-card--rich">
+                    <input type="radio" name="initiative_own_channel" value="voice" class="settings-radio-card__input">
+                    <span class="settings-radio-card__indicator" aria-hidden="true"></span>
+                    <span class="settings-radio-card__content">
+                        <span class="settings-radio-card__title">Say it out loud</span>
+                        <span class="settings-radio-card__desc">Speaks a short update on this computer.</span>
+                    </span>
                 </label>
-                <label class="settings-toggle-card">
-                    <div>
-                        <div class="text-sm font-semibold text-white">Skip checkpoints on routine workflows</div>
-                        <div class="text-xs text-[#a5acc5] mt-0.5">Routine low-risk workflows start and move between steps without pausing. Heavy, critical or "ask me" work still pauses for you.</div>
-                    </div>
-                    <span class="settings-toggle shrink-0"><input type="checkbox" id="workflow_routine_skip_checkpoints" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+                <label class="settings-radio-card settings-radio-card--rich">
+                    <input type="radio" name="initiative_own_channel" value="log" class="settings-radio-card__input">
+                    <span class="settings-radio-card__indicator" aria-hidden="true"></span>
+                    <span class="settings-radio-card__content">
+                        <span class="settings-radio-card__title">Log silently</span>
+                        <span class="settings-radio-card__desc">No messages; everything goes to the activity log.</span>
+                    </span>
                 </label>
+            </div>
+            <div id="initiative-owner-whatsapp-row" class="pt-1 hidden">
+                <label for="initiative_owner_whatsapp" class="block text-sm font-medium text-[#ececf1] mb-1">Your WhatsApp number</label>
+                <input type="tel" id="initiative_owner_whatsapp" placeholder="+27 82 123 4567" autocomplete="tel" class="w-full md:w-80 border px-3 py-2 text-sm">
+                <div class="mt-1 text-xs text-[#a5acc5]">With country code. Without it, updates go to Telegram (if it's on) or the log.</div>
             </div>
         </div>
     </div>
 
-    <div id="initiative-own-updates" class="settings-card space-y-3 hidden">
-        <div>
-            <h4 class="settings-card-title">How Own Outcomes Keeps You Posted</h4>
-            <div class="text-xs text-[#a5acc5] mt-1">When I take work on by myself, I tell you what I'm starting, how it's going, and when it's finished or stuck.</div>
+    <!-- Safety Checks -->
+    <div class="settings-card space-y-3">
+        <h4 class="settings-card-title">Safety Checks</h4>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Ask before messaging clients or others</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Check with you before anything is sent outside.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_ask_external_comms" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Ask before sensitive actions</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Check with you before risky or hard-to-undo actions.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="initiative_ask_sensitive" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Ask before WhatsApp requests become tickets</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Shows a Yes / No / Add card before WhatsApp work starts. Turn off to start routine requests straight away.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="whatsapp_intake_approval_enabled" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
+            <label class="settings-toggle-card">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-white">Skip checkpoints on routine workflows</div>
+                    <div class="text-xs text-[#a5acc5] mt-0.5">Routine low-risk workflows start and move between steps without pausing. Heavy, critical or "ask me" work still pauses for you.</div>
+                </div>
+                <span class="settings-toggle shrink-0"><input type="checkbox" id="workflow_routine_skip_checkpoints" class="settings-toggle__input" checked><span class="settings-toggle__switch" aria-hidden="true"></span></span>
+            </label>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-[#ececf1]" role="radiogroup" aria-label="Own outcomes update channel">
-            <label class="settings-toggle-card items-start justify-start gap-3"><input type="radio" name="initiative_own_channel" value="telegram" class="mt-1"><span><strong class="font-semibold text-white">Telegram message</strong><span class="block text-xs leading-snug text-[#a5acc5]">Uses Telegram conversations; falls back to the log if that's off.</span></span></label>
-            <label class="settings-toggle-card items-start justify-start gap-3"><input type="radio" name="initiative_own_channel" value="whatsapp" class="mt-1"><span><strong class="font-semibold text-white">WhatsApp to my own number</strong><span class="block text-xs leading-snug text-[#a5acc5]">Lands in your "Message yourself" chat.</span></span></label>
-            <label class="settings-toggle-card items-start justify-start gap-3"><input type="radio" name="initiative_own_channel" value="voice" class="mt-1"><span><strong class="font-semibold text-white">Say it out loud</strong><span class="block text-xs leading-snug text-[#a5acc5]">Speaks a short update on this computer.</span></span></label>
-            <label class="settings-toggle-card items-start justify-start gap-3"><input type="radio" name="initiative_own_channel" value="log" class="mt-1"><span><strong class="font-semibold text-white">Log silently</strong><span class="block text-xs leading-snug text-[#a5acc5]">No messages; everything goes to the activity log.</span></span></label>
-        </div>
-        <div id="initiative-owner-whatsapp-row" class="mt-3 hidden">
-            <label for="initiative_owner_whatsapp" class="block text-sm font-medium text-[#ececf1] mb-1">Your WhatsApp number</label>
-            <input type="tel" id="initiative_owner_whatsapp" placeholder="+27 82 123 4567" autocomplete="tel" class="w-full md:w-80 border px-3 py-2 text-sm">
-            <div class="mt-1 text-xs text-[#a5acc5]">With country code. Without it, updates go to Telegram (if it's on) or the log.</div>
-        </div>
-    </div>
-
-    <div class="flex justify-center pt-1">
-        <button type="button" id="initiative-inline-save" class="px-5 py-2 rounded-lg bg-[#f97316] hover:bg-[#fb923c] text-[#0d1642] text-sm font-semibold transition-colors">Save</button>
-    </div>
-
-    <div id="initiative-assistant-nudges" class="settings-card hidden" aria-live="polite">
-        <h4 class="settings-card-title mb-2">From Your Assistant</h4>
-        <ul id="initiative-assistant-nudges-list" class="space-y-2 text-sm text-[#ececf1]"></ul>
-        <div class="mt-2 text-xs text-[#a5acc5]">Act on any of these by asking in chat, or let them go. They fade on their own.</div>
     </div>
 </div>

@@ -178,6 +178,33 @@ def prune_automation_context(
         }
 
 
+def prune_stale_runtime_events(*, retention_days: int = 14, now: datetime | None = None) -> dict[str, int]:
+    """Prune historical execution/orchestrator/turn event logs older than retention_days."""
+    days = normalize_retention_days(retention_days) or 14
+    ref = (now.replace(tzinfo=None) if now is not None else datetime.utcnow())
+    cutoff = ref - timedelta(days=days)
+    cutoff_iso = cutoff.strftime("%Y-%m-%d %H:%M:%S")
+    deleted = {"project_execution_events": 0, "orchestrator_events": 0, "chat_turn_events": 0}
+    from sqlalchemy import text
+
+    with get_session() as session:
+        for table, col in (
+            ("project_execution_events", "created_at"),
+            ("orchestrator_events", "created_at"),
+            ("chat_turn_events", "created_date"),
+        ):
+            try:
+                res = session.execute(
+                    text(f"DELETE FROM {table} WHERE {col} < :cutoff"),
+                    {"cutoff": cutoff_iso},
+                )
+                deleted[table] = int(res.rowcount or 0)
+            except Exception:
+                logger.debug("Could not prune %s", table, exc_info=True)
+        session.commit()
+    return deleted
+
+
 def prune_all_automations(*, now: datetime | None = None) -> dict[str, int]:
     """Prune context for every automation with context_retention_days enabled."""
     totals = {"automations_pruned": 0, "messages_deleted": 0, "turn_events_deleted": 0, "runs_deleted": 0}
@@ -200,4 +227,6 @@ def prune_all_automations(*, now: datetime | None = None) -> dict[str, int]:
             totals["messages_deleted"] += res["messages_deleted"]
             totals["turn_events_deleted"] += res["turn_events_deleted"]
             totals["runs_deleted"] += res["runs_deleted"]
+    event_totals = prune_stale_runtime_events(now=now)
+    totals.update(event_totals)
     return totals

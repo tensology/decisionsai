@@ -166,33 +166,6 @@ async function loadGeneralSettings() {
         const elevenlabsOpts = document.getElementById('elevenlabs_voice_options');
         if (elevenlabsOpts) elevenlabsOpts.classList.toggle('hidden', voiceProvider !== 'elevenlabs');
 
-        const openaiModelEl = document.getElementById('openai_tts_model');
-        if (openaiModelEl) {
-            openaiModelEl.value = settings.openai_tts_model || 'tts-1';
-        }
-        const openaiInstrEl = document.getElementById('openai_tts_instructions');
-        if (openaiInstrEl) {
-            openaiInstrEl.value = settings.openai_tts_instructions || '';
-        }
-        const openaiDep = settings.openai_tts_deprecation || null;
-        if (openaiDep) {
-            const banner = document.getElementById('openai_tts_deprecation_banner');
-            const titleEl = document.getElementById('openai_tts_deprecation_title');
-            const textEl = document.getElementById('openai_tts_deprecation_text');
-            if (textEl && openaiDep.message) textEl.textContent = openaiDep.message;
-            if (openaiDep.retired) {
-                if (titleEl) titleEl.textContent = 'OpenAI TTS retired (January 6, 2027):';
-                if (banner) {
-                    banner.classList.remove('border-amber-500/40', 'bg-amber-500/10', 'text-amber-200');
-                    banner.classList.add('border-rose-500/50', 'bg-rose-500/15', 'text-rose-200');
-                }
-                if (openaiModelEl) openaiModelEl.disabled = true;
-                if (openaiInstrEl) openaiInstrEl.disabled = true;
-            }
-        }
-        const openaiOpts = document.getElementById('openai_voice_options');
-        if (openaiOpts) openaiOpts.classList.toggle('hidden', voiceProvider !== 'openai');
-
         const pixazoOpts = document.getElementById('pixazo_voice_options');
         const pixazoSteps = document.getElementById('pixazo_dit_steps');
         if (pixazoOpts) pixazoOpts.classList.toggle('hidden', voiceProvider !== 'pixazo');
@@ -215,15 +188,33 @@ async function loadGeneralSettings() {
             await window.refreshS2sLocksUi();
         }
 
+        _generalSettingsLoaded = true;
         console.log('General settings loaded successfully:', settings);
     } catch (error) {
+        _generalSettingsLoaded = true;
         console.error('Error loading general settings:', error);
         showNotification('Failed to load general settings: ' + error.message, 'error');
     }
 }
 
+let _generalSettingsLoaded = false;
+let _generalAutosaveTimer = null;
+function scheduleGeneralAutosave(delayMs) {
+    if (!_generalSettingsLoaded) return;
+    if (_generalAutosaveTimer) clearTimeout(_generalAutosaveTimer);
+    if (!delayMs) {
+        saveGeneralSettings({ silent: true });
+        return;
+    }
+    _generalAutosaveTimer = setTimeout(() => {
+        _generalAutosaveTimer = null;
+        saveGeneralSettings({ silent: true });
+    }, delayMs);
+}
+
 // Save general settings to backend
-async function saveGeneralSettings() {
+async function saveGeneralSettings(opts) {
+    opts = opts || {};
     try {
         // Get listening state
         let listeningState = 'remember';
@@ -258,8 +249,6 @@ async function saveGeneralSettings() {
             elevenlabs_style: parseInt(document.getElementById('elevenlabs_style').value, 10) / 100,
             elevenlabs_use_speaker_boost: document.getElementById('elevenlabs_speaker_boost').checked,
             elevenlabs_tts_model: (document.getElementById('elevenlabs_tts_model') || {}).value || 'eleven_flash_v2_5',
-            openai_tts_model: (document.getElementById('openai_tts_model') || {}).value || 'tts-1',
-            openai_tts_instructions: ((document.getElementById('openai_tts_instructions') || {}).value || '').trim(),
             pixazo_dit_steps: parseInt(document.getElementById('pixazo_dit_steps')?.value || '6', 10),
             fishaudio_tts_model: (document.getElementById('fishaudio_tts_model') || {}).value || 's2.1-pro-free',
             restore_position: document.getElementById('restore_position').checked,
@@ -305,7 +294,9 @@ async function saveGeneralSettings() {
         if (typeof window.saveAudioSettings === 'function') {
             await window.saveAudioSettings({ silent: true });
         }
-        showNotification('General & audio settings saved and oracle updated', 'success');
+        if (!opts.silent) {
+            showNotification('General & audio settings saved and oracle updated', 'success');
+        }
         console.log('General settings saved:', result);
     } catch (error) {
         console.error('Error saving general settings:', error);
@@ -331,34 +322,6 @@ async function updateVoiceOptions(provider) {
     });
 
     _updateDeleteButton();
-}
-
-async function updateOpenAIVoicesForModel(model) {
-    const voiceSelect = document.getElementById('tts_voice');
-    if (!voiceSelect) return;
-    const previous = voiceSelect.value;
-    try {
-        const resp = await fetch('/api/voices/openai?model=' + encodeURIComponent(model || 'tts-1'));
-        if (!resp.ok) return;
-        const voices = await resp.json();
-        voiceSelect.innerHTML = '';
-        (voices || []).forEach(voice => {
-            const option = document.createElement('option');
-            option.value = voice.id;
-            option.textContent = voice.name;
-            setVoiceOptionMetadata(option, voice);
-            voiceSelect.appendChild(option);
-        });
-        const ids = new Set((voices || []).map(v => v.id));
-        if (ids.has(previous)) {
-            voiceSelect.value = previous;
-        }
-        const providerInfo = _ttsProviders.find(p => p.id === 'openai');
-        if (providerInfo) providerInfo.voices = voices;
-        _updateDeleteButton();
-    } catch (e) {
-        console.error('Failed to refresh OpenAI voices for model:', e);
-    }
 }
 
 // Update playback speed label
@@ -859,21 +822,11 @@ function _initGeneral() {
             updateVoiceOptions(p);
             const el = document.getElementById('elevenlabs_voice_options');
             if (el) el.classList.toggle('hidden', p !== 'elevenlabs');
-            const openaiEl = document.getElementById('openai_voice_options');
-            if (openaiEl) openaiEl.classList.toggle('hidden', p !== 'openai');
             const pixazoEl = document.getElementById('pixazo_voice_options');
             if (pixazoEl) pixazoEl.classList.toggle('hidden', p !== 'pixazo');
             const fishaudioEl = document.getElementById('fishaudio_voice_options');
             if (fishaudioEl) fishaudioEl.classList.toggle('hidden', p !== 'fishaudio');
             _updateCustomVoiceButton(p);
-        });
-    }
-    const openaiModelSelect = document.getElementById('openai_tts_model');
-    if (openaiModelSelect) {
-        openaiModelSelect.addEventListener('change', async function() {
-            if (document.getElementById('tts_provider').value === 'openai') {
-                await updateOpenAIVoicesForModel(this.value);
-            }
         });
     }
     const elevenlabsModelSelect = document.getElementById('elevenlabs_tts_model');
@@ -1552,12 +1505,36 @@ function retakeCvRecording() {
 // settings all honour the same setting.
 document.addEventListener('DOMContentLoaded', () => {
     const preview = document.getElementById('notification_sound_preview');
-    if (!preview) return;
-    preview.addEventListener('click', () => {
-        const select = document.getElementById('notification_sound');
-        const player = window.DecisionsNotificationSound;
-        if (player) player.play(select ? select.value : 'bell');
-    });
+    if (preview) {
+        preview.addEventListener('click', () => {
+            const select = document.getElementById('notification_sound');
+            const player = window.DecisionsNotificationSound;
+            if (player) player.play(select ? select.value : 'bell');
+        });
+    }
+
+    const tabGeneral = document.getElementById('tab-general');
+    if (tabGeneral && tabGeneral.dataset.autosaveBound !== '1') {
+        tabGeneral.dataset.autosaveBound = '1';
+        const skipIds = new Set(['input_device', 'output_device', 'remember_audio_settings']);
+        tabGeneral.addEventListener('change', (ev) => {
+            const el = ev.target;
+            if (!el || !el.matches('input, select, textarea')) return;
+            if (el.closest('.dui-modal, [role="dialog"]')) return;
+            if (el.id && skipIds.has(el.id)) return;
+            if (el.id === 'tts_provider') {
+                scheduleGeneralAutosave(150);
+                return;
+            }
+            scheduleGeneralAutosave(0);
+        });
+        tabGeneral.addEventListener('input', (ev) => {
+            const el = ev.target;
+            if (!el || !el.matches('input[type="text"], textarea')) return;
+            if (el.closest('.dui-modal, [role="dialog"]')) return;
+            scheduleGeneralAutosave(450);
+        });
+    }
 });
 
 let _instantUiPrefsBound = false;

@@ -470,13 +470,33 @@ def _load_mailshot_inbox(*, max_results: int) -> tuple[list[dict[str, Any]], dic
     return [], {"connected": False, "error": error, "error_code": error_code}
 
 
-def list_development_incoming(*, limit: int = 100, network: bool = True) -> dict[str, Any]:
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+_INCOMING_CACHE_LOCK = threading.Lock()
+_INCOMING_CACHE: dict[tuple[int, bool], tuple[float, dict[str, Any]]] = {}
+_INCOMING_CACHE_TTL_S = 30.0
+
+
+def invalidate_development_incoming_cache() -> None:
+    with _INCOMING_CACHE_LOCK:
+        _INCOMING_CACHE.clear()
+
+
+def list_development_incoming(*, limit: int = 100, network: bool = True, force: bool = False) -> dict[str, Any]:
     """Return incoming channel messages, board links, and channel health.
 
     ``network=False`` skips the slow remote channels (Gmail, Mailshot) and returns
     only the locally-stored channels. Proposals use this so the list is fast.
     """
     requested = max(1, min(int(limit or 100), 250))
+    cache_key = (requested, bool(network))
+    if not force:
+        with _INCOMING_CACHE_LOCK:
+            cached = _INCOMING_CACHE.get(cache_key)
+            if cached and (time.monotonic() - cached[0]) < _INCOMING_CACHE_TTL_S:
+                return cached[1]
     items: list[dict[str, Any]] = []
     links: list[dict[str, Any]] = []
     # Project canonical changes before serializing board pills. A single refresh
@@ -486,6 +506,17 @@ def list_development_incoming(*, limit: int = 100, network: bool = True) -> dict
     from distr.core.settings import load_settings_from_db
 
     gmail_authority = proposal_authority(load_settings_from_db())
+    remote_pool = ThreadPoolExecutor(max_workers=2) if network else None
+    gmail_future = (
+        remote_pool.submit(_load_canonical_gmail_inbox, requested)
+        if (remote_pool and gmail_authority)
+        else (remote_pool.submit(_load_gmail_inbox, max_results=requested) if remote_pool else None)
+    )
+    mailshot_future = (
+        remote_pool.submit(_load_mailshot_inbox, max_results=requested)
+        if remote_pool
+        else None
+    )
     project_links(refresh=network)
 
     with get_session() as session:
@@ -559,6 +590,11 @@ def list_development_incoming(*, limit: int = 100, network: bool = True) -> dict
     gmail_items_by_id: dict[str, dict[str, Any]] = {}
     if not network:
         gmail_rows, gmail_status = [], {"connected": False, "error": "skipped"}
+    elif gmail_future is not None:
+        try:
+            gmail_rows, gmail_status = gmail_future.result()
+        except Exception as exc:
+            gmail_rows, gmail_status = [], {"connected": False, "error": str(exc) or "Gmail unavailable."}
     elif gmail_authority:
         gmail_rows, gmail_status = _load_canonical_gmail_inbox(requested)
     else:
@@ -600,7 +636,17 @@ def list_development_incoming(*, limit: int = 100, network: bool = True) -> dict
         if message_id:
             gmail_items_by_id[message_id] = gmail_item
 
-    mailshot_rows, mailshot_status = _load_mailshot_inbox(max_results=requested) if network else ([], {"connected": False, "error": "skipped"})
+    if not network:
+        mailshot_rows, mailshot_status = [], {"connected": False, "error": "skipped"}
+    elif mailshot_future is not None:
+        try:
+            mailshot_rows, mailshot_status = mailshot_future.result()
+        except Exception as exc:
+            mailshot_rows, mailshot_status = [], {"connected": False, "error": str(exc) or "Mailshot unavailable."}
+    else:
+        mailshot_rows, mailshot_status = _load_mailshot_inbox(max_results=requested)
+    if remote_pool is not None:
+        remote_pool.shutdown(wait=False)
     for row in mailshot_rows:
         message_id = str(row.get("id") or "").strip()
         thread_id = str(row.get("thread_id") or message_id).strip()
@@ -733,7 +779,7 @@ def list_development_incoming(*, limit: int = 100, network: bool = True) -> dict
     for row in items:
         source = str(row.get("source") or "unknown")
         counts[source] = counts.get(source, 0) + 1
-    return {
+    payload = {
         "items": items,
         "links": links,
         "counts": counts,
@@ -743,3 +789,6 @@ def list_development_incoming(*, limit: int = 100, network: bool = True) -> dict
             "telegram": telegram_status,
         },
     }
+    with _INCOMING_CACHE_LOCK:
+        _INCOMING_CACHE[cache_key] = (time.monotonic(), payload)
+    return payload

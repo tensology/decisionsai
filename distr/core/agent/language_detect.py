@@ -117,6 +117,9 @@ def detect_turn_language(
 
     cjk_count = len(_CJK_RE.findall(raw))
     if cjk_count >= 2:
+        # Kanji-only Japanese has no Kana; use STT hint or active UI/fallback locale as tie-breaker.
+        if (stt_hint and normalize_language(stt_hint) == "ja") or normalize_language(fallback) == "ja":
+            return "ja", 0.90
         return "zh", 0.95
 
     # 2. Latin-script stopword + diacritic scoring

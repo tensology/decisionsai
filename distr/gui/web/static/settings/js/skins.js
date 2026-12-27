@@ -480,7 +480,7 @@ function renderSkinsGrid() {
         titleRow.className = 'flex w-full items-center justify-between gap-2';
 
         var nameEl = document.createElement('span');
-        nameEl.className = 'min-w-0 flex-1 text-sm font-medium text-white';
+        nameEl.className = 'min-w-0 flex-1 break-words text-sm font-medium text-white';
         nameEl.textContent = skin.name;
         titleRow.appendChild(nameEl);
 
@@ -502,7 +502,7 @@ function renderSkinsGrid() {
 
         var loadButton = document.createElement('button');
         loadButton.type = 'button';
-        loadButton.className = 'flex h-8 w-8 items-center justify-center rounded-full bg-[#f97316] text-white shadow-md shadow-[#f97316]/20 transition-colors hover:bg-[#ea580c]';
+        loadButton.className = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f97316] text-white shadow-md shadow-[#f97316]/20 transition-colors hover:bg-[#ea580c]';
         loadButton.setAttribute('aria-label', 'Load ' + skin.name);
         loadButton.innerHTML = '' +
             '<svg viewBox="0 0 16 16" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -530,25 +530,9 @@ function renderSkinsGrid() {
         grid.appendChild(card);
     });
 
-    // Append the Create Skin card as the last grid item
-    var createCard = document.createElement('div');
-    createCard.id = 'create_skin_card';
-    createCard.className = 'flex flex-col items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-[#565869] cursor-pointer transition-all hover:border-[#10a37f] hover:bg-[#10a37f]/5 min-h-0';
-
-    var createButton = document.createElement('button');
-    createButton.type = 'button';
-    createButton.className = 'flex w-full flex-col items-center gap-2 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#10a37f]';
-    var plusIcon = document.createElement('div');
-    plusIcon.className = 'w-full aspect-square rounded-lg bg-[#0d1117] flex items-center justify-center text-3xl text-[#ececf1]';
-    plusIcon.textContent = '+';
-    plusIcon.setAttribute('aria-hidden', 'true');
-    createButton.appendChild(plusIcon);
-
-    var createName = document.createElement('span');
-    createName.className = 'text-sm font-medium text-[#ececf1] text-center';
-    createName.textContent = 'Create Skin';
-    createButton.appendChild(createName);
-    createCard.appendChild(createButton);
+    var importCard = document.createElement('div');
+    importCard.id = 'import_skin_card';
+    importCard.className = 'flex flex-col items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-[#565869] transition-all hover:border-[#10a37f] hover:bg-[#10a37f]/5 min-h-0';
 
     var picker = document.createElement('input');
     picker.type = 'file';
@@ -558,48 +542,42 @@ function renderSkinsGrid() {
         importSkinArchive(picker.files);
         picker.value = '';
     });
-    createCard.appendChild(picker);
+    importCard.appendChild(picker);
+
     var importButton = document.createElement('button');
     importButton.type = 'button';
-    importButton.className = 'rounded-md border border-[#565869] px-2 py-1 text-xs font-medium text-[#ececf1] hover:border-[#10a37f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#10a37f]';
-    importButton.textContent = 'Import ZIP';
-    importButton.title = 'Choose a skin ZIP or drop it on this card';
-    importButton.addEventListener('click', function(event) {
-        event.stopPropagation();
-        picker.click();
-    });
-    picker.addEventListener('click', function(event) { event.stopPropagation(); });
-    createCard.appendChild(importButton);
+    importButton.className = 'flex w-full flex-col items-center gap-2 rounded-lg text-sm font-medium text-[#ececf1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#10a37f]';
+    var plusIcon = document.createElement('span');
+    plusIcon.className = 'w-full aspect-square rounded-lg bg-[#0d1117] flex items-center justify-center text-3xl';
+    plusIcon.textContent = '+';
+    plusIcon.setAttribute('aria-hidden', 'true');
+    importButton.appendChild(plusIcon);
+    importButton.append('Import Skin ZIP');
+    importButton.addEventListener('click', function() { picker.click(); });
+    importCard.appendChild(importButton);
+
     var dropHint = document.createElement('span');
     dropHint.className = 'text-center text-xs text-[#ececf1]';
     dropHint.textContent = 'Or drop a skin ZIP here';
-    createCard.appendChild(dropHint);
+    importCard.appendChild(dropHint);
 
-    createCard.addEventListener('dragover', function(event) {
+    importCard.addEventListener('dragover', function(event) {
         if (!Array.from(event.dataTransfer.types).includes('Files')) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'copy';
-        createCard.style.outline = '2px solid #10a37f';
+        importCard.style.outline = '2px solid #10a37f';
     });
-    createCard.addEventListener('dragleave', function(event) {
-        if (!createCard.contains(event.relatedTarget)) createCard.style.outline = '';
+    importCard.addEventListener('dragleave', function(event) {
+        if (!importCard.contains(event.relatedTarget)) importCard.style.outline = '';
     });
-    createCard.addEventListener('drop', function(event) {
+    importCard.addEventListener('drop', function(event) {
         event.preventDefault();
         event.stopPropagation();
-        createCard.style.outline = '';
+        importCard.style.outline = '';
         importSkinArchive(event.dataTransfer.files);
     });
 
-    createCard.addEventListener('click', function() {
-        if (_maskoConfigured) {
-            openCreateSkinModal();
-        } else {
-            _navigateToMaskoKey();
-        }
-    });
-
-    grid.appendChild(createCard);
+    grid.appendChild(importCard);
 }
 
 function escapeHtml(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
@@ -1256,6 +1234,104 @@ function setupSkinsSliders() {
 }
 
 // ---------------------------------------------------------------------------
+// Avatar Pack Hub (on-demand downloadable skins)
+// ---------------------------------------------------------------------------
+
+function _formatPackSize(bytes) {
+    if (!bytes || bytes <= 0) return '';
+    return (bytes / 1000000).toFixed(1) + ' MB';
+}
+
+function loadAvatarHub() {
+    var section = document.getElementById('avatar_hub_section');
+    var grid = document.getElementById('avatar_hub_grid');
+    var statusEl = document.getElementById('avatar_hub_status');
+    if (!section || !grid) return;
+
+    fetch('/api/skins/hub')
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(data) {
+            if (!data || !data.available || !Array.isArray(data.packs) || data.packs.length === 0) {
+                section.classList.add('hidden');
+                return;
+            }
+            var downloadable = data.packs.filter(function(p) { return !p.builtin; });
+            if (downloadable.length === 0) {
+                section.classList.add('hidden');
+                return;
+            }
+            section.classList.remove('hidden');
+            grid.innerHTML = '';
+            downloadable.forEach(function(pack) {
+                var card = document.createElement('div');
+                card.className = 'flex items-center justify-between gap-3 rounded-lg border border-[#565869] bg-[#0d1117] px-3 py-2.5';
+
+                var meta = document.createElement('div');
+                meta.className = 'min-w-0';
+                var title = document.createElement('div');
+                title.className = 'text-sm font-medium text-white truncate';
+                title.textContent = pack.name || pack.slug;
+                var sub = document.createElement('div');
+                sub.className = 'text-xs text-[#a5acc5]';
+                sub.textContent = _formatPackSize(pack.bytes);
+                meta.appendChild(title);
+                if (sub.textContent) meta.appendChild(sub);
+
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.dataset.hubSlug = pack.slug;
+                if (pack.installed) {
+                    btn.className = 'flex-shrink-0 px-2.5 py-1 rounded-md text-xs font-medium border border-[#565869] text-[#ececf1] hover:border-red-400 hover:text-red-300 transition-colors';
+                    btn.textContent = 'Remove';
+                    btn.addEventListener('click', function() {
+                        btn.disabled = true;
+                        btn.textContent = 'Removing...';
+                        fetch('/api/skins/hub/' + encodeURIComponent(pack.slug), { method: 'DELETE' })
+                            .then(function(resp) {
+                                if (!resp.ok) throw new Error('Remove failed');
+                                if (statusEl) statusEl.textContent = 'Removed ' + (pack.name || pack.slug);
+                                loadSkinsSettings();
+                                loadAvatarHub();
+                            })
+                            .catch(function() {
+                                btn.disabled = false;
+                                btn.textContent = 'Remove';
+                                if (statusEl) statusEl.textContent = 'Could not remove pack.';
+                            });
+                    });
+                } else {
+                    btn.className = 'flex-shrink-0 px-2.5 py-1 rounded-md text-xs font-medium bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors';
+                    btn.textContent = 'Install';
+                    btn.addEventListener('click', function() {
+                        btn.disabled = true;
+                        btn.textContent = 'Installing...';
+                        if (statusEl) statusEl.textContent = 'Downloading ' + (pack.name || pack.slug) + '...';
+                        fetch('/api/skins/hub/' + encodeURIComponent(pack.slug) + '/install', { method: 'POST' })
+                            .then(function(resp) {
+                                if (!resp.ok) throw new Error('Install failed');
+                                if (statusEl) statusEl.textContent = 'Installed ' + (pack.name || pack.slug);
+                                loadSkinsSettings();
+                                loadAvatarHub();
+                            })
+                            .catch(function() {
+                                btn.disabled = false;
+                                btn.textContent = 'Install';
+                                if (statusEl) statusEl.textContent = 'Download failed.';
+                            });
+                    });
+                }
+
+                card.appendChild(meta);
+                card.appendChild(btn);
+                grid.appendChild(card);
+            });
+        })
+        .catch(function() {
+            section.classList.add('hidden');
+        });
+}
+
+// ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
 
@@ -1263,7 +1339,7 @@ function _initSkins() {
     var grid = document.getElementById('skins_grid');
     if (!grid || grid.dataset.initialized === '1') return;
     grid.dataset.initialized = '1';
-    loadSkinsSettings(); setupSkinsSliders(); bindSkinVoicePlayerSwitch();
+    loadSkinsSettings(); loadAvatarHub(); setupSkinsSliders(); bindSkinVoicePlayerSwitch();
     bindVoicePlayerSizeControls(); loadVoicePlayerPrefs();
     var saveBtn = document.getElementById('skin_detail_save');
     if (saveBtn) saveBtn.addEventListener('click', function() { _saveSkinEditorState(true); });
@@ -1275,8 +1351,6 @@ function _initSkins() {
     if (backBtn) backBtn.addEventListener('click', closeSkinEditor);
     var sectionBackBtn = document.getElementById('skins_section_back');
     if (sectionBackBtn) sectionBackBtn.addEventListener('click', closeSkinEditor);
-    _initCreateSkinCard();
-    _setupCreateSkinModalClose();
     _syncSkinsSectionHeader(false);
 }
 
@@ -1285,430 +1359,3 @@ else _initSkins();
 
 window.loadSkinsSettings = loadSkinsSettings;
 window.saveSkinsSettings = saveSkinsSettings;
-
-// ===========================================================================
-// Create Skin Modal — Masko AI skin generation
-// ===========================================================================
-
-var _csCurrentStep = 1;
-var _csSelectedStyle = '';
-var _csMode = 'static';
-var _csStyles = [];
-var _csGenerationId = null;
-var _csPollInterval = null;
-var _csCreditsBalance = null;
-
-var CS_STEP_NAMES = ['', 'name', 'description', 'style', 'mode', 'confirm', 'progress'];
-var EVENT_HOOKS_DISPLAY = {
-    idle: 'Idle', hands_free_listening: 'Listening', ptt_active: 'PTT Active',
-    dictation: 'Dictation', ticket_dictation: 'Ticket Dictation', recording_action: 'Recording', file_drop_success: 'File Drop',
-    tts_response: 'TTS Response', talking: 'Talking', running_action: 'Running Action', running_step_runner: 'Workflow',
-    snippet_copied: 'Snippet Copied', thinking: 'Thinking', needs_attention: 'Needs Attention'
-};
-
-var _maskoConfigured = false;
-
-function _checkMaskoConfigured() {
-    return fetch('/api/masko/credits')
-        .then(function(r) { return r.ok ? r.json() : null; })
-        .then(function(data) { return Boolean(data && data.configured !== false); })
-        .catch(function() { return false; });
-}
-
-function _navigateToMaskoKey() {
-    // Switch to the Third Party tab and highlight the masko key field
-    if (typeof switchTab === 'function') {
-        switchTab('thirdparty');
-    } else {
-        var thirdpartyTab = document.querySelector('[data-tab="thirdparty"]');
-        if (thirdpartyTab) thirdpartyTab.click();
-    }
-    // After a short delay for the tab to render, highlight the masko key field
-    setTimeout(function() {
-        var maskoCheckbox = document.getElementById('masko_enabled');
-        var maskoKeyEl = document.getElementById('masko_key');
-        if (maskoCheckbox && !maskoCheckbox.checked) {
-            maskoCheckbox.checked = true;
-            // Trigger the enable toggle
-            if (typeof toggleProviderInput === 'function') toggleProviderInput('masko', true);
-        }
-        if (maskoKeyEl) {
-            maskoKeyEl.scrollIntoView({behavior: 'smooth', block: 'center'});
-            // Add a glow effect
-            maskoKeyEl.classList.add('masko-glow');
-            // Remove glow after a few seconds
-            setTimeout(function() { maskoKeyEl.classList.remove('masko-glow'); }, 4000);
-            maskoKeyEl.focus();
-        }
-    }, 300);
-}
-
-function _initCreateSkinCard() {
-    // The card is now rendered inside renderSkinsGrid as the last grid item
-    // We just need to check masko config for click behavior
-    _checkMaskoConfigured().then(function(ok) {
-        _maskoConfigured = ok;
-    });
-}
-
-function openCreateSkinModal() {
-    _csCurrentStep = 1;
-    _csSelectedStyle = '';
-    _csMode = 'static';
-    _csGenerationId = null;
-    if (_csPollInterval) { clearInterval(_csPollInterval); _csPollInterval = null; }
-
-    // Clear inputs
-    var nameEl = document.getElementById('cs_skin_name'); if (nameEl) nameEl.value = '';
-    var descEl = document.getElementById('cs_description'); if (descEl) descEl.value = '';
-    _hideCsErrors();
-
-    var modal = document.getElementById('create_skin_modal');
-    if (modal) { modal.style.display = 'flex'; modal.classList.remove('hidden'); }
-    _updateCsStep();
-}
-
-function closeCreateSkinModal() {
-    var modal = document.getElementById('create_skin_modal');
-    if (modal) { modal.style.display = 'none'; modal.classList.add('hidden'); }
-    if (_csPollInterval) { clearInterval(_csPollInterval); _csPollInterval = null; }
-}
-
-function _hideCsErrors() {
-    ['cs_name_error','cs_desc_error','cs_style_error'].forEach(function(id) {
-        var el = document.getElementById(id); if (el) { el.classList.add('hidden'); el.textContent = ''; }
-    });
-}
-
-function _updateCsStep() {
-    for (var i = 1; i <= 6; i++) {
-        var el = document.getElementById('cs_step_' + i);
-        if (el) el.classList.toggle('hidden', i !== _csCurrentStep);
-    }
-    var backBtn = document.getElementById('cs_back_btn');
-    var nextBtn = document.getElementById('cs_next_btn');
-
-    if (backBtn) backBtn.classList.toggle('hidden', _csCurrentStep <= 1 || _csCurrentStep === 6);
-    if (nextBtn) {
-        if (_csCurrentStep === 5) {
-            nextBtn.textContent = 'Generate';
-            nextBtn.classList.remove('hidden');
-        } else if (_csCurrentStep === 6) {
-            nextBtn.classList.add('hidden');
-        } else {
-            nextBtn.textContent = 'Next';
-            nextBtn.classList.remove('hidden');
-        }
-        // Disable next if insufficient credits on step 4
-        if (_csCurrentStep === 4 && _csCreditsBalance !== null) {
-            var est = _csMode === 'animated' ? 372 : 12;
-            if (_csCreditsBalance < est) {
-                nextBtn.disabled = true;
-                nextBtn.classList.add('opacity-50','cursor-not-allowed');
-            } else {
-                nextBtn.disabled = false;
-                nextBtn.classList.remove('opacity-50','cursor-not-allowed');
-            }
-        } else {
-            nextBtn.disabled = false;
-            nextBtn.classList.remove('opacity-50','cursor-not-allowed');
-        }
-    }
-
-    // Fetch styles when entering step 3
-    if (_csCurrentStep === 3) _fetchStyles();
-    // Fetch credits when entering step 4
-    if (_csCurrentStep === 4) _fetchCredits();
-}
-
-function csStepBack() {
-    if (_csCurrentStep > 1 && _csCurrentStep < 6) {
-        _csCurrentStep--;
-        _updateCsStep();
-    }
-}
-
-function csStepNext() {
-    if (_csCurrentStep === 6) return;
-
-    // Validate current step
-    if (_csCurrentStep === 1) {
-        var name = (document.getElementById('cs_skin_name').value || '').trim();
-        if (!name) {
-            var err = document.getElementById('cs_name_error');
-            err.textContent = 'Please enter a skin name.'; err.classList.remove('hidden');
-            return;
-        }
-    } else if (_csCurrentStep === 2) {
-        var desc = (document.getElementById('cs_description').value || '').trim();
-        if (!desc) {
-            var err = document.getElementById('cs_desc_error');
-            err.textContent = 'Please describe your character.'; err.classList.remove('hidden');
-            return;
-        }
-    } else if (_csCurrentStep === 3) {
-        if (!_csSelectedStyle) {
-            var err = document.getElementById('cs_style_error');
-            err.textContent = 'Please select a style.'; err.classList.remove('hidden');
-            return;
-        }
-    } else if (_csCurrentStep === 5) {
-        _startGeneration();
-        return;
-    }
-
-    _csCurrentStep++;
-    _updateCsStep();
-}
-
-function selectMode(mode) {
-    _csMode = mode;
-    var staticBtn = document.getElementById('cs_mode_static');
-    var animBtn = document.getElementById('cs_mode_animated');
-    if (mode === 'static') {
-        staticBtn.className = 'flex-1 px-4 py-3 rounded-lg border-2 text-sm font-medium transition-all border-[#10a37f] bg-[#10a37f]/10 text-[#10a37f]';
-        animBtn.className = 'flex-1 px-4 py-3 rounded-lg border-2 text-sm font-medium transition-all border-[#565869] bg-[#0d1117] text-gray-400';
-    } else {
-        animBtn.className = 'flex-1 px-4 py-3 rounded-lg border-2 text-sm font-medium transition-all border-[#10a37f] bg-[#10a37f]/10 text-[#10a37f]';
-        staticBtn.className = 'flex-1 px-4 py-3 rounded-lg border-2 text-sm font-medium transition-all border-[#565869] bg-[#0d1117] text-gray-400';
-    }
-    _updateCostDisplay();
-}
-
-function _updateCostDisplay() {
-    var poseCredits = _csMode === 'animated' ? 252 : 12;
-    var transCredits = _csMode === 'animated' ? 120 : 0;
-    var total = poseCredits + transCredits;
-
-    var poseEl = document.getElementById('cs_pose_credits'); if (poseEl) poseEl.textContent = poseCredits + ' credits';
-    var transEl = document.getElementById('cs_transition_credits'); if (transEl) transEl.textContent = '~' + transCredits + ' credits';
-    var totalEl = document.getElementById('cs_total_credits'); if (totalEl) totalEl.textContent = total + ' credits';
-    var transRow = document.getElementById('cs_transition_row'); if (transRow) transRow.classList.toggle('hidden', _csMode !== 'animated');
-    var noteEl = document.getElementById('cs_cost_note'); if (noteEl) noteEl.classList.toggle('hidden', _csMode !== 'animated');
-
-    // Insufficient credits warning
-    var warnEl = document.getElementById('cs_insufficient_warning');
-    if (_csCreditsBalance !== null && warnEl) {
-        warnEl.classList.toggle('hidden', _csCreditsBalance >= total);
-    }
-}
-
-async function _fetchCredits() {
-    var balEl = document.getElementById('cs_credit_balance');
-    if (balEl) balEl.textContent = 'Loading...';
-    try {
-        var resp = await fetch('/api/masko/credits');
-        if (resp.ok) {
-            var data = await resp.json();
-            if (data.configured === false || data.credits == null) {
-                _csCreditsBalance = null;
-                if (balEl) balEl.textContent = 'Not configured';
-            } else {
-                _csCreditsBalance = data.credits;
-                if (balEl) balEl.textContent = data.credits + ' credits';
-            }
-        } else {
-            _csCreditsBalance = null;
-            if (balEl) balEl.textContent = 'Could not fetch balance';
-        }
-    } catch (e) {
-        _csCreditsBalance = null;
-        if (balEl) balEl.textContent = 'Could not fetch balance';
-    }
-    _updateCostDisplay();
-}
-
-async function _fetchStyles() {
-    var grid = document.getElementById('cs_styles_grid'); if (!grid) return;
-    var loading = document.getElementById('cs_style_loading');
-    if (loading) loading.classList.remove('hidden');
-    grid.innerHTML = '<div class="text-xs text-gray-400 col-span-3">Loading styles...</div>';
-    try {
-        var resp = await fetch('/api/masko/styles');
-        if (resp.ok) {
-            var data = await resp.json();
-            _csStyles = data.styles || [];
-            grid.innerHTML = '';
-            _csStyles.forEach(function(s) {
-                var card = document.createElement('div');
-                card.className = 'border-2 rounded-lg p-3 cursor-pointer transition-all text-center hover:border-[#10a37f] ' +
-                    (_csSelectedStyle === s.id ? 'border-[#10a37f] bg-[#10a37f]/10' : 'border-[#565869] bg-[#0d1117]');
-                card.dataset.styleId = s.id;
-                if (s.preview_url) {
-                    card.innerHTML = '<img src="' + escapeHtml(s.preview_url) + '" class="w-full aspect-square object-contain rounded mb-1" alt="' + escapeHtml(s.name) + '" onerror="this.style.display=\'none\'" /><div class="text-xs text-[#ececf1]">' + escapeHtml(s.name) + '</div>';
-                } else {
-                    card.innerHTML = '<div class="text-sm text-[#ececf1] py-4">' + escapeHtml(s.name) + '</div>';
-                }
-                card.addEventListener('click', function() {
-                    _csSelectedStyle = s.id;
-                    grid.querySelectorAll('div[data-style-id]').forEach(function(el) {
-                        el.className = 'border-2 rounded-lg p-3 cursor-pointer transition-all text-center hover:border-[#10a37f] ' +
-                            (el.dataset.styleId === _csSelectedStyle ? 'border-[#10a37f] bg-[#10a37f]/10' : 'border-[#565869] bg-[#0d1117]');
-                    });
-                });
-                grid.appendChild(card);
-            });
-        } else {
-            grid.innerHTML = '<div class="text-xs text-red-400 col-span-3">Failed to load styles. <button onclick="_fetchStyles()" class="text-[#10a37f] underline">Retry</button></div>';
-        }
-    } catch (e) {
-        grid.innerHTML = '<div class="text-xs text-red-400 col-span-3">Network error. <button onclick="_fetchStyles()" class="text-[#10a37f] underline">Retry</button></div>';
-    }
-    if (loading) loading.classList.add('hidden');
-}
-
-async function _startGeneration() {
-    var name = (document.getElementById('cs_skin_name').value || '').trim();
-    var description = (document.getElementById('cs_description').value || '').trim();
-    var style = _csSelectedStyle;
-    var mode = _csMode;
-
-    // Populate confirm step
-    var cn = document.getElementById('cs_confirm_name'); if (cn) cn.textContent = name;
-    var cd = document.getElementById('cs_confirm_desc'); if (cd) cd.textContent = description.substring(0, 50) + (description.length > 50 ? '...' : '');
-    var cs = document.getElementById('cs_confirm_style'); if (cs) cs.textContent = style;
-    var cm = document.getElementById('cs_confirm_mode'); if (cm) cm.textContent = mode === 'animated' ? 'Animated' : 'Static';
-    var cc = document.getElementById('cs_confirm_credits'); if (cc) cc.textContent = (mode === 'animated' ? '~372' : '12') + ' credits';
-
-    _csCurrentStep = 6; // Jump to progress
-    _updateCsStep();
-
-    try {
-        var resp = await fetch('/api/skins/generate', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({skin_name: name, description: description, style: style, mode: mode})
-        });
-        if (!resp.ok) {
-            var err = await resp.json();
-            _showGenerationError(err.detail || 'Generation failed to start');
-            return;
-        }
-        var data = await resp.json();
-        _csGenerationId = data.generation_id;
-        // Start polling
-        _csPollInterval = setInterval(pollGenerationStatus, 2000);
-        pollGenerationStatus();
-    } catch (e) {
-        _showGenerationError('Network error: ' + e.message);
-    }
-}
-
-async function pollGenerationStatus() {
-    if (!_csGenerationId) return;
-    try {
-        var resp = await fetch('/api/skins/generate/status?id=' + encodeURIComponent(_csGenerationId));
-        if (!resp.ok) return;
-        var data = await resp.json();
-
-        // Update progress UI
-        var completed = data.completed_jobs || 0;
-        var total = data.total_jobs || 12;
-        var pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-        var bar = document.getElementById('cs_progress_bar'); if (bar) bar.style.width = pct + '%';
-        var countEl = document.getElementById('cs_progress_count'); if (countEl) countEl.textContent = completed + ' / ' + total;
-        var hookEl = document.getElementById('cs_progress_hook'); if (hookEl) hookEl.textContent = data.current_hook ? (EVENT_HOOKS_DISPLAY[data.current_hook] || data.current_hook) : (completed === total ? 'Finalizing...' : 'Processing...');
-
-        if (data.status === 'complete') {
-            if (_csPollInterval) { clearInterval(_csPollInterval); _csPollInterval = null; }
-            var hookEl2 = document.getElementById('cs_progress_hook'); if (hookEl2) hookEl2.textContent = 'Complete!';
-            setTimeout(function() {
-                closeCreateSkinModal();
-                loadSkinsSettings(); // Refresh the skin grid
-            }, 1500);
-        } else if (data.status === 'failed') {
-            if (_csPollInterval) { clearInterval(_csPollInterval); _csPollInterval = null; }
-            _handleFailedGeneration(data);
-        } else if (data.status === 'cancelled') {
-            if (_csPollInterval) { clearInterval(_csPollInterval); _csPollInterval = null; }
-            closeCreateSkinModal();
-        }
-    } catch (e) {
-        // Continue polling
-    }
-}
-
-function _handleFailedGeneration(data) {
-    var hookStatuses = data.hook_statuses || {};
-    var failedHooks = [];
-    var completedHooks = [];
-    for (var h in hookStatuses) {
-        if (hookStatuses[h] === 'failed') failedHooks.push(h);
-        else if (hookStatuses[h] === 'completed') completedHooks.push(h);
-    }
-
-    var hookEl = document.getElementById('cs_progress_hook'); if (hookEl) hookEl.textContent = 'Generation failed';
-
-    document.getElementById('cs_cancel_btn').classList.add('hidden');
-
-    if (completedHooks.length === 0) {
-        // All hooks failed
-        document.getElementById('cs_all_failed').classList.remove('hidden');
-        document.getElementById('cs_failed_hooks').classList.add('hidden');
-    } else {
-        // Partial failure — show retry UI
-        var list = document.getElementById('cs_failed_list');
-        list.innerHTML = '';
-        failedHooks.forEach(function(h) {
-            var li = document.createElement('li');
-            li.textContent = EVENT_HOOKS_DISPLAY[h] || h;
-            list.appendChild(li);
-        });
-        document.getElementById('cs_failed_hooks').classList.remove('hidden');
-        document.getElementById('cs_all_failed').classList.add('hidden');
-    }
-}
-
-function _showGenerationError(msg) {
-    var hookEl = document.getElementById('cs_progress_hook'); if (hookEl) hookEl.textContent = 'Error: ' + msg;
-    var countEl = document.getElementById('cs_progress_count'); if (countEl) countEl.textContent = '';
-    document.getElementById('cs_cancel_btn').classList.remove('hidden');
-}
-
-async function retryFailedHooks() {
-    if (!_csGenerationId) return;
-    document.getElementById('cs_failed_hooks').classList.add('hidden');
-    document.getElementById('cs_all_failed').classList.add('hidden');
-    document.getElementById('cs_cancel_btn').classList.remove('hidden');
-    var hookEl = document.getElementById('cs_progress_hook'); if (hookEl) hookEl.textContent = 'Retrying...';
-
-    try {
-        await fetch('/api/skins/generate/retry', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({generation_id: _csGenerationId})
-        });
-        _csPollInterval = setInterval(pollGenerationStatus, 2000);
-        pollGenerationStatus();
-    } catch (e) {
-        _showGenerationError('Retry failed: ' + e.message);
-    }
-}
-
-async function retryAllHooks() {
-    // Same as retryFailedHooks — sends empty hooks list to retry all
-    await retryFailedHooks();
-}
-
-async function cancelGeneration() {
-    if (!_csGenerationId) { closeCreateSkinModal(); return; }
-    try {
-        await fetch('/api/skins/generate/cancel', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({id: _csGenerationId})
-        });
-    } catch (e) {}
-    if (_csPollInterval) { clearInterval(_csPollInterval); _csPollInterval = null; }
-    closeCreateSkinModal();
-}
-
-// Click outside modal to close
-function _setupCreateSkinModalClose() {
-    var modal = document.getElementById('create_skin_modal');
-    if (modal) {
-        modal.addEventListener('click', function(e) {
-            if (e.target === modal) closeCreateSkinModal();
-        });
-    }
-}

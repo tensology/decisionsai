@@ -187,7 +187,9 @@ def _extract_frames_imageio(path: str, prepare_frame=None) -> Tuple[List[QImage]
             fmt = QImage.Format.Format_Grayscale8
 
         qimg = QImage(frame_np.data, w, h, frame_np.strides[0], fmt).copy()
-        frames.append(prepare_frame(qimg) if prepare_frame else qimg)
+        prepared = prepare_frame(qimg) if prepare_frame else qimg
+        if prepared is not None:
+            frames.append(prepared)
 
     return frames, fps
 
@@ -214,7 +216,9 @@ def _extract_frames_cv2(path: str, prepare_frame=None) -> Tuple[List[QImage], fl
             qimg = QImage(
                 frame_rgb.data, w, h, frame_rgb.strides[0], QImage.Format.Format_RGB888
             ).copy()
-            frames.append(prepare_frame(qimg) if prepare_frame else qimg)
+            prepared = prepare_frame(qimg) if prepare_frame else qimg
+            if prepared is not None:
+                frames.append(prepared)
     finally:
         cap.release()
     return frames, fps
@@ -279,7 +283,9 @@ class _DecodeTask(QRunnable):
                 _safe_emit(self.signals.next_frame, self.generation, image)
             if self.cancelled.is_set():
                 raise _DecodeCancelled()
-            return image
+            # Already handed off to Qt. Retaining each QImage until the
+            # completion event duplicates the entire Retina clip in memory.
+            return None
 
         try:
             if self.cancelled.is_set():
@@ -329,6 +335,11 @@ class WebMPlayer(QObject):
         self._decode_generation = 0
         self._decode_task = None
         self._play_requested = False
+        self._frame_stepper = None
+
+    def set_frame_stepper(self, stepper) -> None:
+        """Install an optional ``(current_index, num_frames, steps) -> next_index`` callback."""
+        self._frame_stepper = stepper
 
     # ------------------------------------------------------------------
     # Public API
@@ -510,6 +521,10 @@ class WebMPlayer(QObject):
             # The end of the available buffer is not the end of the clip.
             # Wait there for more frames instead of reversing or looping early.
             self._current_index = min(self._current_index + steps, len(self._frames) - 1)
+        elif self._frame_stepper is not None:
+            self._current_index = int(
+                self._frame_stepper(self._current_index, len(self._frames), steps)
+            ) % len(self._frames)
         elif self._pingpong:
             steps %= max(1, 2 * (len(self._frames) - 1))
             for _ in range(steps):

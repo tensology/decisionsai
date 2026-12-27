@@ -1,0 +1,31 @@
+{
+  "tracks": {
+    "ah": [
+      "closed.png",
+      "ah_1.png",
+      "ah_2.png",
+      "ah_3.png",
+      "ah_4.png",
+      "ah_5.png",
+      "ah_6.png"
+    ],
+    "oh": [
+      "closed.png",
+      "oh_1.png",
+      "oh_2.png",
+      "oh_3.png",
+      "oh_4.png",
+      "oh_5.png",
+      "oh_6.png"
+    ],
+    "ee": [
+      "closed.png",
+      "ee_1.png",
+      "ee_2.png",
+      "ee_3.png",
+      "ee_4.png",
+      "ee_5.png",
+      "ee_6.png"
+    ]
+  }
+}

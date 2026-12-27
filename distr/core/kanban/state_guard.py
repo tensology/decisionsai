@@ -11,12 +11,11 @@ from __future__ import annotations
 
 from typing import Any
 
-PROTECTED_FORWARD_LANES = {"qa", "review", "done", "complete", "completed", "shipped"}
-NON_COMPLETE_RUN_STATUSES = {"cancelled", "canceled", "failed", "interrupted", "queued", "running", "blocked", "none", ""}
-
-
-def _norm_lane(name: str) -> str:
-    return " ".join(str(name or "").strip().lower().split())
+from distr.core.work_kernel.policy import (
+    NON_COMPLETE_RUN_STATUSES,
+    PROTECTED_FORWARD_LANES,
+    normalize_lane as _norm_lane,
+)
 
 
 def validate_lane_transition(

@@ -148,6 +148,8 @@ def _invoke_astra(
     video_items: list[tuple[str, Path]] | None = None,
     audio_items: list[tuple[str, Path]] | None = None,
     settings: dict[str, Any] | None = None,
+    max_output_tokens: int | None = None,
+    usage_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     import httpx
 
@@ -180,6 +182,9 @@ def _invoke_astra(
             }
             if has_video:
                 payload["tools"] = [{"type": "video_read", "execution": "server"}]
+            if max_output_tokens is not None:
+                payload["max_output_tokens"] = max_output_tokens
+                payload["reasoning"] = {"effort": "low"}
 
             resp = client.post(
                 f"{OPENAI_BASE}/responses",
@@ -190,6 +195,13 @@ def _invoke_astra(
             if resp.status_code >= 400:
                 raise RuntimeError(f"OpenAI Astra request failed ({resp.status_code}): {resp.text[:300]}")
             body = resp.json()
+            if usage_receipt is not None:
+                usage_receipt.update(
+                    status=body.get("status"),
+                    model=body.get("model"),
+                    usage=body.get("usage") or {},
+                    video_reads=sum(item.get("type") == "video_read_call" for item in body.get("output") or []),
+                )
             text = _extract_response_text(body)
             return _extract_json(text)
         finally:

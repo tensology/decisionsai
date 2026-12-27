@@ -115,23 +115,38 @@
                         </div>
                     <!-- Record tab -->
                     <div id="tab-record" class="action-tab-pane space-y-4">
-                        <div class="flex flex-col items-center justify-center py-8 text-center">
-                            <p class="text-base text-gray-400 mb-2">Press Record to capture keyboard input and mouse movements.</p>
-                            <p class="text-base text-gray-400">Play from here or say: <span class="font-semibold text-[#f97316]">"run action [trigger_words]"</span> to execute.</p>
-                            <div class="flex gap-4 mt-4">
-                                <button type="button" id="detail-record-btn" class="px-6 py-3 rounded-full bg-red-600/80 text-white hover:bg-red-600 font-medium text-sm flex items-center gap-2">
+                        <div class="flex flex-col items-center justify-center py-4 text-center">
+                            <p class="text-sm text-gray-400 mb-1">Press Record to capture keyboard input and mouse movements.</p>
+                            <p class="text-sm text-gray-400">Play from here or say: <span class="font-semibold text-[#f97316]">"run action [trigger_words]"</span> to execute.</p>
+                            <div class="flex flex-wrap items-center justify-center gap-3 mt-4">
+                                <button type="button" id="detail-record-btn" class="px-5 py-2.5 rounded-full bg-red-600/80 text-white hover:bg-red-600 font-medium text-sm flex items-center gap-2">
                                     <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></svg>
                                     <span>Record</span>
                                 </button>
-                                <button type="button" id="detail-stop-btn" class="px-6 py-3 rounded-full bg-gray-600 text-white hover:bg-gray-500 font-medium text-sm hidden flex items-center gap-2">
+                                <button type="button" id="detail-stop-btn" class="px-5 py-2.5 rounded-full bg-gray-600 text-white hover:bg-gray-500 font-medium text-sm hidden flex items-center gap-2">
                                     <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
                                     <span>Stop</span>
                                 </button>
-                                <button type="button" id="detail-play-btn" class="px-6 py-3 rounded-full bg-green-600/80 text-white hover:bg-green-600 font-medium text-sm hidden flex items-center gap-2">
+                                <button type="button" id="detail-play-btn" class="px-5 py-2.5 rounded-full bg-green-600/80 text-white hover:bg-green-600 font-medium text-sm hidden flex items-center gap-2">
                                     <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
                                     <span>Play</span>
                                 </button>
+                                <button type="button" id="detail-basejump-btn" class="px-5 py-2.5 rounded-full bg-[#152054] border border-[#f97316]/60 text-white hover:bg-[#f97316]/20 font-medium text-sm hidden flex items-center gap-2">
+                                    <span>Run via Basejump</span>
+                                </button>
                             </div>
+                        </div>
+
+                        <!-- Compiled Semantic Step Timeline -->
+                        <div id="action-steps-panel" class="hidden border border-white/15 rounded-lg bg-[#152054]/70 p-3 space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <div class="min-w-0">
+                                    <span id="action-steps-meta" class="text-xs text-gray-300 font-medium">Compiled Steps</span>
+                                    <span id="action-steps-apps" class="text-xs text-gray-400 ml-2"></span>
+                                </div>
+                                <button type="button" id="action-steps-save" class="hidden px-3 py-1 rounded bg-[#f97316] text-white hover:bg-[#ea580c] text-xs font-medium">Save Steps</button>
+                            </div>
+                            <div id="action-steps-list" class="space-y-1.5 max-h-64 overflow-y-auto"></div>
                         </div>
                     </div>
                     <!-- Instruction tab -->

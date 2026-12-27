@@ -64,19 +64,28 @@ gc.set_threshold(5_000, 50, 1_000)
 from PySide6.QtCore import QSocketNotifier, QThreadPool, QTimer, Qt, QRunnable, Slot, QObject, Signal, QThread
 from PySide6 import QtWidgets, QtGui  # Added QtGui import
 from PySide6.QtWidgets import QDialog, QApplication
-import sounddevice as sd
 import platform
 
 from distr.core.rubicon_arm64_fix import apply_rubicon_arm64_fix
 
 apply_rubicon_arm64_fix()
 
-# PyAutoGUI - import at module level and disable FAILSAFE
-try:
-    import pyautogui
-    pyautogui.FAILSAFE = False
-except ImportError:
-    pyautogui = None
+# Lazy-loaded on first use to avoid pulling Quartz/pyscreeze/cv2 (~290 ms) at boot.
+_pyautogui_mod = None
+_pyautogui_loaded = False
+
+
+def _get_pyautogui():
+    global _pyautogui_mod, _pyautogui_loaded
+    if not _pyautogui_loaded:
+        _pyautogui_loaded = True
+        try:
+            import pyautogui as _pg
+            _pg.FAILSAFE = False
+            _pyautogui_mod = _pg
+        except ImportError:
+            _pyautogui_mod = None
+    return _pyautogui_mod
 
 # Platform-specific imports
 if platform.system() == 'Darwin':  # macOS
@@ -97,7 +106,6 @@ from distr.core.signals import signal_manager
 from distr.core.chat import ChatService
 from distr.core.chat_manager import ChatManagerCore
 from distr.core.chat_qt_adapter import ChatManagerQt
-from distr.core.integrations.telegram import TelegramWebSocketManager
 from distr.core.db import get_session, Chat, Action
 from distr.core.log_retention import is_review_log, rotate_oversize_file
 from distr.core.paths import DB_DIR, CORE_DIR
@@ -107,15 +115,7 @@ from distr.gui.player import PlayerWindow
 from distr.gui.oracle import OracleWindow
 from distr.gui.dialogs.about import AboutWindow
 from distr.gui.dialogs.eula import EulaWindow
-from distr.gui.dialogs.audio import DeviceSelectionDialog
 from distr.gui.development_hot_corner import DevelopmentHotCornerPanel
-from distr.core.audio.utils import (
-    get_current_device_list_hash,
-    get_system_default_device_fingerprints,
-    is_system_default_device_name,
-    restore_locked_devices,
-    detect_devices,
-)
 
 class DeviceCheckWorkerSignals(QObject):
     """Signals for DeviceCheckWorker"""
@@ -150,6 +150,10 @@ class DeviceCheckWorker(QRunnable):
     @Slot()
     def run(self):
         try:
+            from distr.core.audio.utils import (
+                get_current_device_list_hash,
+                get_system_default_device_fingerprints,
+            )
             default_fingerprint, default_output_fingerprint = (
                 get_system_default_device_fingerprints()
             )
@@ -364,6 +368,7 @@ def setup_logging(clear_logs=True):
 # ===========================================
 def get_device_choices():
     """Return lists of input and output device names using sounddevice."""
+    import sounddevice as sd
     devices = sd.query_devices()
     input_devices = ['System Default'] + [d['name'] for d in devices if d['max_input_channels'] > 0]
     output_devices = ['System Default'] + [d['name'] for d in devices if d['max_output_channels'] > 0]
@@ -448,30 +453,18 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         self._splash_sound_lock = threading.Lock()
         self._splash_sound_process = None
 
-        # Create shared manager for cross-process screen info cache
-        self.screen_info_manager = self.mp_context.Manager()
-        self.screen_info_cache = self.screen_info_manager.dict()
-        # Track the manager's server process PID
-        try:
-            from distr.core.process_tracker import register_child_pid as _reg_pid
-            if hasattr(self.screen_info_manager, '_process') and self.screen_info_manager._process:
-                _reg_pid(self.screen_info_manager._process.pid)
-        except Exception:
-            pass
+        # Zero-process cross-process shared dicts (replaces two mp.Manager() Python spawns)
+        from distr.core.ipc_shared_dict import SharedFileDict
+
+        self.screen_info_cache = SharedFileDict(name="screen_info")
+        self.screen_info_manager = self.screen_info_cache
         # Initialize screen cache in utils module
         from distr.core.screen_utils import init_screen_cache_manager
         init_screen_cache_manager(self.screen_info_cache)
 
-        # Create shared manager for confirmation results (cross-process communication)
-        self.confirmation_manager = self.mp_context.Manager()
-        self.confirmation_results_dict = self.confirmation_manager.dict()
-        # Track the confirmation manager's server process PID
-        try:
-            from distr.core.process_tracker import register_child_pid as _reg_pid
-            if hasattr(self.confirmation_manager, '_process') and self.confirmation_manager._process:
-                _reg_pid(self.confirmation_manager._process.pid)
-        except Exception:
-            pass
+        # Shared confirmation results store (cross-process communication)
+        self.confirmation_results_dict = SharedFileDict(name="confirmations")
+        self.confirmation_manager = self.confirmation_results_dict
         # Prevent agent->app current_chat_changed events from being relayed back to agent.
         self._suppress_current_chat_relay = False
         
@@ -487,14 +480,15 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         # Note: hide_player_window debounce is handled by SignalManager.emit_hide_player_window()
         # which uses timestamp-based debouncing (simpler and race-condition free)
         
-        # Fetch and cache models at startup (synchronous)
-        logger.info("Fetching model caches at startup...")
-        try:
-            from distr.core.fetch_all_models import fetch_all_models
-            fetch_all_models()
-        except Exception as e:
-            logger.error(f"Error fetching models at startup: {e}", exc_info=True)
-            # Don't block startup if model fetching fails
+        # Fetch and refresh model caches asynchronously so network I/O never blocks window paint
+        def _bg_fetch_all_models():
+            try:
+                from distr.core.fetch_all_models import fetch_all_models
+                fetch_all_models()
+            except Exception as e:
+                logger.error(f"Error fetching models at startup: {e}", exc_info=True)
+
+        threading.Thread(target=_bg_fetch_all_models, name="StartupModelFetch", daemon=True).start()
         
         # Device selection will happen after EULA is accepted (in initialize_app)
         # This ensures EULA can be accepted before any device selection dialog
@@ -503,6 +497,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         self.chat_manager = ChatManagerQt(self._chat_core)
         
         # Initialize Telegram WebSocket manager
+        from distr.core.integrations.telegram import TelegramWebSocketManager
         self.telegram_manager = TelegramWebSocketManager()
         
         # Initialize WhatsApp WebSocket manager
@@ -675,35 +670,48 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         else:
             logger.warning("StepRunner migration failed — running in degraded mode. Will retry on next startup.")
 
-        # Cancel any workflow runs that were left in "running" or "waiting" state from a
-        # previous session (crash, force-quit, etc.).  Without this, those zombie runs block
-        # every subsequent "Send to Workflow" for the same ticket forever.
-        try:
-            from distr.core.workflow.dispatcher import _cleanup_orphaned_runs_on_startup
-            _cleanup_orphaned_runs_on_startup()
-        except Exception as _cleanup_err:
-            logger.warning("Orphaned workflow run cleanup failed: %s", _cleanup_err)
+        # Run post-boot database reconciliation and compaction off the GUI thread
+        # so startup painting and agent launch are never blocked on SQLite sweeps.
+        def _run_startup_housekeeping():
+            try:
+                from distr.core.workflow.dispatcher import _cleanup_orphaned_runs_on_startup
+                _cleanup_orphaned_runs_on_startup()
+            except Exception as _cleanup_err:
+                logger.warning("Orphaned workflow run cleanup failed: %s", _cleanup_err)
 
-        try:
-            from distr.core.automation.scheduler import reconcile_automation_startup_state
+            try:
+                from distr.core.automation.scheduler import reconcile_automation_startup_state
 
-            automation_state = reconcile_automation_startup_state()
-            if automation_state.get("recovered_runs"):
-                logger.info(
-                    "Recovered %d orphaned automation run(s) from the prior process.",
-                    automation_state["recovered_runs"],
-                )
-        except Exception as _automation_cleanup_err:
-            logger.warning("Automation startup reconciliation failed: %s", _automation_cleanup_err)
+                automation_state = reconcile_automation_startup_state()
+                if automation_state.get("recovered_runs"):
+                    logger.info(
+                        "Recovered %d orphaned automation run(s) from the prior process.",
+                        automation_state["recovered_runs"],
+                    )
+            except Exception as _automation_cleanup_err:
+                logger.warning("Automation startup reconciliation failed: %s", _automation_cleanup_err)
 
-        try:
-            from distr.core.workflow.development_control import sweep_idle_thread_timers
+            try:
+                from distr.core.workflow.development_control import sweep_idle_thread_timers
 
-            _swept_timers = sweep_idle_thread_timers()
-            if _swept_timers:
-                logger.info("Auto-paused %d idle thread timer(s) on startup: %s", len(_swept_timers), _swept_timers)
-        except Exception as _timer_sweep_err:
-            logger.warning("Thread timer startup sweep failed: %s", _timer_sweep_err)
+                _swept_timers = sweep_idle_thread_timers()
+                if _swept_timers:
+                    logger.info("Auto-paused %d idle thread timer(s) on startup: %s", len(_swept_timers), _swept_timers)
+            except Exception as _timer_sweep_err:
+                logger.warning("Thread timer startup sweep failed: %s", _timer_sweep_err)
+
+            try:
+                from distr.core.orchestrator_memory import run_weekly_machine_activity_compaction
+
+                run_weekly_machine_activity_compaction()
+            except Exception as _memory_compaction_err:
+                logger.debug("Hermes memory compaction skipped: %s", _memory_compaction_err)
+
+        threading.Thread(
+            target=_run_startup_housekeeping,
+            name="StartupHousekeeping",
+            daemon=True,
+        ).start()
 
         try:
             from distr.core.initiative.job_progress import install as install_job_progress
@@ -711,13 +719,6 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             install_job_progress()
         except Exception as _job_progress_err:
             logger.debug("Job progress narration not installed: %s", _job_progress_err)
-
-        try:
-            from distr.core.orchestrator_memory import run_weekly_machine_activity_compaction
-
-            run_weekly_machine_activity_compaction()
-        except Exception as _memory_compaction_err:
-            logger.debug("Hermes memory compaction skipped: %s", _memory_compaction_err)
 
         # Workflow scheduler: adaptive poll interval (idle when nothing scheduled, faster only for sub-minute schedules)
         from distr.core.workflow.scheduler import apply_workflow_scheduler_timer_interval
@@ -994,6 +995,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
                 return
 
             if list_changed:
+                from distr.core.audio.utils import detect_devices
                 logger.debug(
                     "Device hash changed: %s -> %s",
                     self._last_device_hash,
@@ -1029,6 +1031,10 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
                 )
                 self._last_default_output_fingerprint = default_output_fingerprint
 
+            from distr.core.audio.utils import (
+                is_system_default_device_name,
+                restore_locked_devices,
+            )
             restore_result = restore_locked_devices(settings)
             should_reload_for_macos_default_output = (
                 sys.platform == 'darwin'
@@ -1287,10 +1293,10 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             # DO NOT initialize app or show oracle until EULA is accepted
             logger.info("Waiting for EULA acceptance before initializing application")
         else:
-            # EULA already accepted - follow normal startup flow
+            # EULA already accepted - follow normal startup flow immediately on event loop start
             logger.info("EULA already accepted, proceeding with normal startup")
             # Start initialization sequence: device selection first, then everything else
-            QTimer.singleShot(100, self._start_post_eula_initialization)
+            QTimer.singleShot(0, self._start_post_eula_initialization)
     
     def _start_post_eula_initialization(self):
         """Start the initialization sequence after EULA acceptance: devices first, then everything else."""
@@ -1309,7 +1315,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         # Step 2: Now that devices are selected, continue with the rest
         self._continue_startup_after_eula()
         # Step 3: Initialize the app (load models, start agent session, etc.)
-        QTimer.singleShot(100, self.initialize_app)
+        QTimer.singleShot(0, self.initialize_app)
     
     def _continue_startup_after_eula(self):
         """Continue with normal startup flow after EULA and device selection."""
@@ -1608,7 +1614,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         thread_pool.waitForDone()
         # Bridge signals to agent command queue
         self._bridge_signals_to_agent()
-        QTimer.singleShot(500, self.start_agent_session)
+        QTimer.singleShot(0, self.start_agent_session)
         if is_dock_app():
             # Wait for sidecar/agent boot before permission probes (not an installer step).
             QTimer.singleShot(4000, self._offer_macos_permissions_setup)
@@ -1634,6 +1640,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
         
         if input_is_empty or output_is_empty:
             logger.info(f"No devices saved (input={saved_input_device}, output={saved_output_device}), showing device selection dialog")
+            from distr.gui.dialogs.audio import DeviceSelectionDialog
             oracle_window = getattr(self, 'oracle_window', None)
             dialog = DeviceSelectionDialog(oracle_window=oracle_window)
             dialog.position_at_oracle()
@@ -1837,7 +1844,8 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
             from PySide6.QtWidgets import QApplication
             from PySide6.QtGui import QCursor, QScreen
             from PySide6.QtCore import QPoint
-            if not pyautogui:
+            pg = _get_pyautogui()
+            if not pg:
                 return None
             
             app = QApplication.instance()
@@ -1846,7 +1854,7 @@ class Application(EventHandlerMixin, AgentLifecycleMixin, WorkflowOrchestrationM
                 return None
             
             # Get mouse position
-            current_x, current_y = pyautogui.position()
+            current_x, current_y = pg.position()
             
             # Get screens
             screens = []

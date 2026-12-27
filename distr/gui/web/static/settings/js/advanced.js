@@ -463,6 +463,7 @@ function renderTreeNode(container, path, name, depth) {
         setPathChecked(path, checked);
         checkDescendants(row, checked);
         refreshIndeterminateState();
+        scheduleAdvancedAutosave(0);
     });
 
     cb.addEventListener('click', function (e) {
@@ -608,8 +609,22 @@ async function loadAdvancedSettings() {
     }
 }
 
+var _advancedAutosaveTimer = null;
+function scheduleAdvancedAutosave(delayMs) {
+    if (_advancedAutosaveTimer) clearTimeout(_advancedAutosaveTimer);
+    if (!delayMs) {
+        saveAdvancedSettings({ silent: true });
+        return;
+    }
+    _advancedAutosaveTimer = setTimeout(function () {
+        _advancedAutosaveTimer = null;
+        saveAdvancedSettings({ silent: true });
+    }, delayMs);
+}
+
 // Save advanced settings (indexed_folders = checked paths in tree, exclude_types -> excluded_files)
-async function saveAdvancedSettings() {
+async function saveAdvancedSettings(opts) {
+    opts = opts || {};
     try {
         var settings = {
             indexed_folders: getCheckedPaths(),
@@ -629,7 +644,7 @@ async function saveAdvancedSettings() {
         }
 
         var result = await response.json();
-        if (typeof window.showNotification === 'function') window.showNotification('Advanced settings saved', 'success');
+        if (!opts.silent && typeof window.showNotification === 'function') window.showNotification('Advanced settings saved', 'success');
         console.log('Advanced settings saved:', result);
     } catch (error) {
         console.error('Error saving advanced settings:', error);
@@ -1582,8 +1597,11 @@ if (document.readyState === 'loading') {
             });
             var reindexBtn = document.getElementById('reindex_button');
             if (reindexBtn) reindexBtn.addEventListener('click', reindexModels);
-            var advancedSaveBtn = document.getElementById('advanced_save_btn');
-            if (advancedSaveBtn) advancedSaveBtn.addEventListener('click', saveAdvancedSettings);
+            var excludeTypesInput = document.getElementById('exclude_types');
+            if (excludeTypesInput) {
+                excludeTypesInput.addEventListener('input', function () { scheduleAdvancedAutosave(450); });
+                excludeTypesInput.addEventListener('change', function () { scheduleAdvancedAutosave(0); });
+            }
         }
     });
 } else {
@@ -1642,8 +1660,11 @@ if (document.readyState === 'loading') {
         });
         var reindexBtn = document.getElementById('reindex_button');
         if (reindexBtn) reindexBtn.addEventListener('click', reindexModels);
-        var advancedSaveBtn = document.getElementById('advanced_save_btn');
-        if (advancedSaveBtn) advancedSaveBtn.addEventListener('click', saveAdvancedSettings);
+        var excludeTypesInput = document.getElementById('exclude_types');
+        if (excludeTypesInput) {
+            excludeTypesInput.addEventListener('input', function () { scheduleAdvancedAutosave(450); });
+            excludeTypesInput.addEventListener('change', function () { scheduleAdvancedAutosave(0); });
+        }
     }
 }
 

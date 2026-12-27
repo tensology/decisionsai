@@ -24,10 +24,9 @@ def test_monk_mode_ui_has_crud_toggle_and_schedule_controls() -> None:
         "monk-schedule-days",
         "monk-schedule-start",
         "monk-schedule-end",
-        "monk-schedule-actions",
-        "monk-save-schedule",
     ):
         assert f'id="{control_id}"' in section
+    assert 'id="monk-save-schedule"' not in section
 
 
 def test_monk_mode_schedule_precedes_tabular_website_list_without_label_field() -> None:

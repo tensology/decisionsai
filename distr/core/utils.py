@@ -1,8 +1,12 @@
 from distr.core.paths import MODELS_DIR
 from distr.core.db import Session, Settings, ScreenPosition
 from distr.core.db import get_session
-from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import QPoint
+try:
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QPoint
+except Exception:
+    QApplication = None  # type: ignore[assignment]
+    QPoint = None  # type: ignore[assignment]
 from types import MappingProxyType
 from typing import Dict, Any, Mapping
 import base64

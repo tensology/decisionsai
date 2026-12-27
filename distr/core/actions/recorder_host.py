@@ -15,6 +15,7 @@ import string
 
 from PySide6.QtCore import QObject, QTimer
 
+from distr.core.actions.naming import generate_trigger_words, get_next_title, slugify
 from distr.core.db import get_session, Action
 from distr.core.signals import signal_manager, speak_text_directly_event_queue
 from distr.core.paths import RECORDINGS_DIR
@@ -61,18 +62,6 @@ def _is_stt_artifact(text: str) -> bool:
     return False
 
 
-def _word_to_number(w):
-    """Convert word to number for 1-20."""
-    mapping = {
-        'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
-        'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
-        'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14,
-        'fifteen': 15, 'sixteen': 16, 'seventeen': 17, 'eighteen': 18,
-        'nineteen': 19, 'twenty': 20
-    }
-    return mapping.get(w.lower()) if w else None
-
-
 def _is_trigger_word_taken(trigger_word: str, exclude_action_id: int = None) -> bool:
     """Check if trigger word is already used by another action."""
     try:
@@ -113,6 +102,11 @@ class ActionRecorderHost(QObject):
         self.current_action_id = None
         self.current_recording_filename = None
         self._stopping_recording = False
+        self._recording_starting = False
+        self._explicit_title_provided = False
+        self._created_action_id_for_countdown = None
+        self._prev_listening_state = None
+        self._listening_forced_for_recording = False
         self.pending_action_id_for_recording = None
         self.waiting_for_action_name_id = None
         self._countdown_overlay = None
@@ -123,10 +117,31 @@ class ActionRecorderHost(QObject):
 
         signal_manager.start_action_recording.connect(self._on_start_recording)
         signal_manager.start_action_recording_with_id.connect(self._on_start_recording_with_id)
+        if hasattr(signal_manager, "start_action_recording_with_title"):
+            signal_manager.start_action_recording_with_title.connect(self._on_start_recording_with_title)
         signal_manager.stop_action_recording.connect(self._on_stop_recording)
         signal_manager.set_action_name.connect(self._on_set_action_name)
         signal_manager.start_step_recording.connect(self._on_start_step_recording)
         signal_manager.stop_step_recording.connect(self._on_stop_step_recording)
+
+    def is_recording_active(self) -> bool:
+        """Return True if a recording is currently running or in its countdown."""
+        return bool(
+            self._recording_starting
+            or (self.recorder_process is not None and self.recorder_process.is_alive())
+        )
+
+    def get_recording_state(self) -> dict:
+        """Return a JSON-serializable snapshot of recorder state."""
+        active_proc = bool(self.recorder_process is not None and self.recorder_process.is_alive())
+        return {
+            "recording": active_proc,
+            "recording_starting": bool(self._recording_starting),
+            "paused": bool(self._is_paused) if active_proc else False,
+            "action_id": self.current_action_id if (active_proc or self._recording_starting) else None,
+            "step_id": self._recording_for_step_id if (active_proc or self._recording_starting) else None,
+            "waiting_for_name_id": self.waiting_for_action_name_id,
+        }
 
     def _on_start_recording(self):
         """Handle start recording.
@@ -154,28 +169,36 @@ class ActionRecorderHost(QObject):
         self.pending_action_id_for_recording = action_id
         self._on_start_recording()
 
+    def _on_start_recording_with_title(self, title: str):
+        """Handle start recording with an explicit inline title (skips post-stop naming modal)."""
+        cleaned = (title or "").strip()
+        if not cleaned or _is_stt_artifact(cleaned):
+            self._start_recording_silently()
+            return
+        self._start_recording_silently(explicit_title=cleaned)
+
     def _on_stop_recording(self):
         """Handle stop recording signal."""
         self._stop_recording()
 
-    def _start_recording_silently(self):
-        """Create a new action with auto-incremented name and start recording."""
-        if self.recorder_process and self.recorder_process.is_alive():
-            logger.warning("Cannot start recording: already recording")
+    def _start_recording_silently(self, explicit_title: str = None):
+        """Create a new action (with explicit or auto-incremented name) and start recording."""
+        if self.is_recording_active():
+            logger.warning("Cannot start recording: already recording or starting")
             speak_text_directly_event_queue("Already recording. Stop the current recording first.")
             return
         try:
-            from distr.core.agent.tools.actions.create_action import get_next_title, generate_trigger_words
-            title = None
-            with get_session() as session:
-                recent = session.query(Action).order_by(Action.id.desc()).limit(50).all()
-                for action in recent:
-                    next_title = get_next_title(action.title)
-                    if next_title:
-                        title = next_title
-                        break
-                if not title:
-                    title = "one"
+            title = (explicit_title or "").strip() or None
+            if not title:
+                with get_session() as session:
+                    recent = session.query(Action).order_by(Action.id.desc()).limit(50).all()
+                    for action in recent:
+                        next_title = get_next_title(action.title)
+                        if next_title:
+                            title = next_title
+                            break
+                    if not title:
+                        title = "one"
             with get_session() as session:
                 trigger_words_json = generate_trigger_words(title)
                 new_action = Action(
@@ -193,36 +216,64 @@ class ActionRecorderHost(QObject):
                 session.commit()
                 action_id = new_action.id
             self.current_action_id = action_id
+            self._explicit_title_provided = bool(explicit_title)
+            self._created_action_id_for_countdown = action_id
             self._start_recording_for_action(action_id, title)
         except Exception as e:
             logger.error(f"Error starting recording silently: {e}", exc_info=True)
             speak_text_directly_event_queue(f"Failed to start recording: {str(e)}")
 
     def _start_recording_for_action(self, action_id: int, action_title: str):
-        """Start recording for a specific action — shows countdown first."""
-        if self.recorder_process and self.recorder_process.is_alive():
-            logger.warning("Already recording, ignoring start")
+        """Start recording for a specific action - shows countdown first."""
+        if self.is_recording_active():
+            logger.warning("Already recording or starting, ignoring start")
             return
         # Clear any stale "waiting for name" state from a previous recording
         self.waiting_for_action_name_id = None
         self._recording_for_step_id = None
+        self._recording_starting = True
 
         def _after_countdown():
+            if not self._recording_starting:
+                return
+            self._recording_starting = False
+            self._created_action_id_for_countdown = None
             self._do_start_recording(action_id, action_title)
 
         self._show_countdown(_after_countdown)
 
-    def _request_listening(self, enabled: bool) -> None:
-        """Ask the app to turn the microphone on/off for the duration of a recording.
-
-        Recording used to leave the mic wherever the user had it, so in
-        push-to-talk mode nothing was transcribed and a spoken "stop recording"
-        could never be heard - the recording appeared to ignore you. The previous
-        state is restored when the recording ends.
-        """
+    def _get_current_listening_state(self):
+        """Best-effort read of the current microphone listening state before recording."""
         try:
-            from distr.core.signals import signal_manager
+            from PySide6.QtWidgets import QApplication
+            app = QApplication.instance()
+            oracle = getattr(app, "oracle_window", None) if app else None
+            if oracle is not None and hasattr(oracle, "is_listening"):
+                return bool(oracle.is_listening)
+        except Exception:
+            pass
+        return None
 
+    def _begin_recording_listening(self) -> None:
+        """Enable listening for the duration of recording while preserving prior state."""
+        self._prev_listening_state = self._get_current_listening_state()
+        if self._prev_listening_state is True:
+            self._listening_forced_for_recording = False
+            return
+        self._listening_forced_for_recording = True
+        self._request_listening(True)
+
+    def _end_recording_listening(self) -> None:
+        """Restore microphone listening state if recording turned it on."""
+        if self._listening_forced_for_recording:
+            self._listening_forced_for_recording = False
+            if self._prev_listening_state is not True:
+                self._request_listening(False)
+        self._prev_listening_state = None
+
+    def _request_listening(self, enabled: bool) -> None:
+        """Ask the app to turn the microphone on/off for the duration of a recording."""
+        try:
             signal_manager.voice_set_is_listening.emit(bool(enabled))
         except Exception:
             logger.debug("Could not request listening state for recording", exc_info=True)
@@ -244,17 +295,18 @@ class ActionRecorderHost(QObject):
                 logger.info(f"[RECORDER_HOST] Recording started, filename={result}")
                 signal_manager.action_recording_started.emit(action_id)
                 # Listen while recording so "stop recording" is actually heard.
-                self._listening_forced_for_recording = True
-                self._request_listening(True)
+                self._begin_recording_listening()
                 speak_text_directly_event_queue(
                     "Recording started. Say 'stop recording' or press Escape to finish."
                 )
                 self._start_recording_key_listener()
             else:
                 logger.error(f"[RECORDER_HOST] Failed to start recording: {result}")
+                self.recorder_process = None
                 speak_text_directly_event_queue(f"Failed to start recording: {result}")
         except Exception as e:
             logger.error(f"Error starting recording: {e}", exc_info=True)
+            self.recorder_process = None
             speak_text_directly_event_queue(f"Failed to start recording: {str(e)}")
 
     def _show_countdown(self, on_complete):
@@ -267,18 +319,22 @@ class ActionRecorderHost(QObject):
             logger.error(f"Countdown overlay failed, starting immediately: {e}", exc_info=True)
             on_complete()
 
-    # ── Step recording (shared infrastructure) ──
+    # -- Step recording (shared infrastructure) --
 
     def _on_start_step_recording(self, step_id: int):
-        """Start recording for a workflow step — uses same recorder, saves to step."""
-        if self.recorder_process and self.recorder_process.is_alive():
+        """Start recording for a workflow step - uses same recorder, saves to step."""
+        if self.is_recording_active():
             logger.warning("Cannot start step recording: already recording")
             speak_text_directly_event_queue("Already recording. Stop the current recording first.")
             return
         self._recording_for_step_id = step_id
         self.waiting_for_action_name_id = None
+        self._recording_starting = True
 
         def _after_countdown():
+            if not self._recording_starting:
+                return
+            self._recording_starting = False
             self._do_start_step_recording(step_id)
 
         self._show_countdown(_after_countdown)
@@ -299,8 +355,7 @@ class ActionRecorderHost(QObject):
                 logger.info(f"[RECORDER_HOST] Step recording started, filename={result}")
                 signal_manager.step_recording_started.emit(step_id)
                 # Same as a normal recording: listen so "stop recording" is heard.
-                self._listening_forced_for_recording = True
-                self._request_listening(True)
+                self._begin_recording_listening()
                 self._start_recording_key_listener()
             else:
                 logger.error(f"[RECORDER_HOST] Failed to start step recording: {result}")
@@ -316,9 +371,12 @@ class ActionRecorderHost(QObject):
     def _on_stop_step_recording(self):
         """Stop recording for a step, create a linked Action entity, and save to step DB."""
         self._stop_recording_key_listener()
-        if getattr(self, "_listening_forced_for_recording", False):
-            self._listening_forced_for_recording = False
-            self._request_listening(False)
+        self._end_recording_listening()
+        if self._recording_starting:
+            self._cancel_countdown()
+            self._recording_for_step_id = None
+            speak_text_directly_event_queue("Step recording cancelled.")
+            return
         step_id = self._recording_for_step_id
         if not step_id:
             logger.warning("No step recording in progress")
@@ -350,7 +408,6 @@ class ActionRecorderHost(QObject):
                 logger.warning(f"Could not resolve workflow/step name: {e}")
 
             # Create a real Action entity linked to this step
-            from distr.core.agent.tools.actions.create_action import generate_trigger_words
             from distr.core.workflow.service import update_step
             with get_session() as session:
                 trigger_words_json = generate_trigger_words(action_title)
@@ -382,13 +439,40 @@ class ActionRecorderHost(QObject):
             self.current_recording_filename = None
             self._recording_for_step_id = None
 
+    def _cancel_countdown(self):
+        """Abort an in-progress countdown cleanly."""
+        self._recording_starting = False
+        if self._countdown_overlay is not None:
+            try:
+                if hasattr(self._countdown_overlay, "cancel"):
+                    self._countdown_overlay.cancel()
+            except Exception:
+                pass
+            self._countdown_overlay = None
+        placeholder_id = self._created_action_id_for_countdown
+        self._created_action_id_for_countdown = None
+        self._explicit_title_provided = False
+        if placeholder_id is not None:
+            try:
+                with get_session() as session:
+                    action = session.query(Action).get(placeholder_id)
+                    if action and not action.recording_filename:
+                        session.delete(action)
+                        session.commit()
+            except Exception as exc:
+                logger.debug("Could not remove cancelled placeholder action %s: %s", placeholder_id, exc)
+            signal_manager.action_recording_cancelled.emit(placeholder_id)
+
     def _stop_recording(self):
         """Stop recording and save to DB (no UI)."""
         self._stop_recording_key_listener()
         # Restore the microphone to whatever it was before the recording started.
-        if getattr(self, "_listening_forced_for_recording", False):
-            self._listening_forced_for_recording = False
-            self._request_listening(False)
+        self._end_recording_listening()
+        if self._recording_starting and not self.recorder_process:
+            logger.info("Stop requested during countdown - cancelling countdown")
+            self._cancel_countdown()
+            speak_text_directly_event_queue("Recording cancelled.")
+            return
         if self._stopping_recording:
             logger.debug("Stop recording already in progress, ignoring duplicate call")
             return
@@ -398,8 +482,9 @@ class ActionRecorderHost(QObject):
         self._stopping_recording = True
         recording_filename = self.current_recording_filename
         action_id = self.current_action_id
+        explicit_title_provided = self._explicit_title_provided
+        self._explicit_title_provided = False
         try:
-            from distr.core.actions.recorder import slugify
             if not recording_filename and action_id:
                 with get_session() as session:
                     action = session.query(Action).get(action_id)
@@ -434,21 +519,58 @@ class ActionRecorderHost(QObject):
                         action.modified_date = datetime.utcnow()
                         session.commit()
                         logger.info(f"Saved recording '{recording_filename}' to action {action_id}")
+
+            # Auto-compile semantic .steps.json sidecar and infer a descriptive title when unnamed
+            auto_named_title = None
+            if recording_path.exists():
+                try:
+                    from distr.core.actions.compiler import compile_recording_file
+                    from distr.core.actions.naming import word_to_number
+                    compiled = compile_recording_file(recording_path, title="", action_id=action_id)
+                    sidecar = recording_path.with_suffix(".steps.json")
+                    sidecar.write_text(json.dumps(compiled.to_dict(), indent=2), encoding="utf-8")
+                    if not explicit_title_provided and compiled.apps_used and action_id:
+                        with get_session() as session:
+                            action = session.query(Action).get(action_id)
+                            cur = (action.title or "").strip() if action else ""
+                            is_placeholder = bool(
+                                not cur
+                                or word_to_number(cur) is not None
+                                or re.match(r"^(?:action|new action)\s*\d*$", cur, re.IGNORECASE)
+                            )
+                            if action and is_placeholder and compiled.inferred_title:
+                                candidate = compiled.inferred_title
+                                if _is_trigger_word_taken(candidate, exclude_action_id=action_id):
+                                    candidate = f"{candidate} {action_id}"
+                                action.title = candidate
+                                action.additional_trigger_words = generate_trigger_words(candidate)
+                                action.modified_date = datetime.utcnow()
+                                session.commit()
+                                auto_named_title = candidate
+                except Exception as comp_exc:
+                    logger.debug("Post-stop semantic compilation skipped: %s", comp_exc)
+
             signal_manager.action_recording_stopped.emit(action_id)
             try:
                 with get_session() as session:
                     action = session.query(Action).get(action_id)
                     if action:
                         title = (action.title or "").strip()
-                        # Always prompt for confirmation/name on stop recording so the
-                        # user can keep or update the action name immediately.
-                        self.waiting_for_action_name_id = action_id
-                        # Naming TTS runs only after the user confirms a name
-                        # (_on_set_action_name) or cancels (cancel_recorded_action).
-                        # Do not speak here: emit() is synchronous and the confirmation
-                        # dialog blocks until the user chooses, so any TTS after emit
-                        # would play after cancel as well.
-                        signal_manager.waiting_for_action_name.emit(action_id)
+                        if (explicit_title_provided or auto_named_title) and title:
+                            self.waiting_for_action_name_id = None
+                            speak_text_directly_event_queue(
+                                f"Recording saved as '{title}'. You can run this action by saying 'run action {title}'."
+                            )
+                        else:
+                            # Always prompt for confirmation/name on stop recording so the
+                            # user can keep or update the action name immediately.
+                            self.waiting_for_action_name_id = action_id
+                            # Naming TTS runs only after the user confirms a name
+                            # (_on_set_action_name) or cancels (cancel_recorded_action).
+                            # Do not speak here: emit() is synchronous and the confirmation
+                            # dialog blocks until the user chooses, so any TTS after emit
+                            # would play after cancel as well.
+                            signal_manager.waiting_for_action_name.emit(action_id)
             except Exception as e:
                 logger.error(f"Error after stop recording: {e}", exc_info=True)
                 self.waiting_for_action_name_id = None
@@ -544,10 +666,10 @@ class ActionRecorderHost(QObject):
         self._is_paused = False
 
     def _escape_stop_recording(self):
-        """Handle Escape press during recording — stop and route to correct handler."""
+        """Handle Escape press during recording - stop and route to correct handler."""
         if self._recording_for_step_id:
             self._on_stop_step_recording()
-        elif self.recorder_process:
+        elif self.recorder_process or self._recording_starting:
             self._stop_recording()
 
     def _toggle_pause_recording(self):

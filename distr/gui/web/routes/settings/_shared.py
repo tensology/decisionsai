@@ -123,6 +123,14 @@ class ThirdPartySettings(BaseModel):
     pixazo_key: str = ""
     kie_enabled: bool = False
     kie_key: str = ""
+    fal_enabled: bool = False
+    fal_key: str = ""
+    suno_enabled: bool = False
+    suno_key: str = ""
+    higgsfield_enabled: bool = False
+    higgsfield_key: str = ""
+    kling_enabled: bool = False
+    kling_key: str = ""
     fishaudio_enabled: bool = False
     fishaudio_key: str = ""
     masko_enabled: bool = False

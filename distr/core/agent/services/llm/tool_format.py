@@ -965,6 +965,40 @@ def _extract_parameters_from_args_schema(tool) -> dict:
         }
 
 
+_OPENAI_TOOL_SCHEMA_CACHE: dict[tuple, dict] = {}
+
+
+def compact_json_schema(schema):
+    """Strip redundant Pydantic metadata ('title' on properties) to save prompt tokens.
+
+    Preserves all JSON Schema semantics (type, description, enum, required, items,
+    anyOf/oneOf, default) while staying deterministic and byte-identical for KV cache.
+    """
+    if isinstance(schema, list):
+        return [compact_json_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {}
+    for key, value in schema.items():
+        if key == "title" and isinstance(value, str):
+            continue
+        if key == "properties" and isinstance(value, dict):
+            out[key] = {
+                pname: compact_json_schema(pdef)
+                for pname, pdef in value.items()
+            }
+        elif key == "description" and isinstance(value, str):
+            out[key] = " ".join(value.split())
+        else:
+            out[key] = compact_json_schema(value)
+    return out
+
+
+def clear_tool_schema_cache() -> None:
+    """Clear memoized OpenAI tool schemas (primarily for tests)."""
+    _OPENAI_TOOL_SCHEMA_CACHE.clear()
+
+
 def convert_tools_to_openai_format(tools_list):
     """Convert LangChain tools to OpenAI/Ollama function calling format.
     
@@ -974,18 +1008,10 @@ def convert_tools_to_openai_format(tools_list):
     Returns:
         List of dictionaries in OpenAI function calling format
     """
+    import copy
+
     result_tools = []
     for tool in tools_list:
-        # Try to get tool-specific parameters from hardcoded list first
-        parameters = get_tool_parameters(tool.name)
-        
-        # If not found in hardcoded list, try to extract from tool's args_schema (for LangChain tools)
-        if not parameters or parameters == {}:
-            if hasattr(tool, 'args_schema') and tool.args_schema:
-                parameters = _extract_parameters_from_args_schema(tool)
-            else:
-                parameters = _infer_parameters_from_run_signature(tool)
-        
         # Sanitize description — must be a string (not a tuple, list, etc.)
         description = tool.description
         if not isinstance(description, str):
@@ -994,16 +1020,43 @@ def convert_tools_to_openai_format(tools_list):
             else:
                 description = str(description)
             logger.warning(f"Tool '{tool.name}' description was {type(description).__name__}, converted to string")
+        clean_description = " ".join(description.split())
 
-        # Create Ollama function format
+        args_schema = getattr(tool, "args_schema", None)
+        cache_key = (
+            type(tool),
+            str(tool.name),
+            clean_description,
+            args_schema if isinstance(args_schema, type) else id(args_schema),
+        )
+        cached = _OPENAI_TOOL_SCHEMA_CACHE.get(cache_key)
+        if cached is not None:
+            result_tools.append(copy.deepcopy(cached))
+            continue
+
+        # Try to get tool-specific parameters from hardcoded list first
+        parameters = get_tool_parameters(tool.name)
+        
+        # If not found in hardcoded list, try to extract from tool's args_schema (for LangChain tools)
+        if not parameters or parameters == {}:
+            if args_schema:
+                parameters = _extract_parameters_from_args_schema(tool)
+            else:
+                parameters = _infer_parameters_from_run_signature(tool)
+
+        compacted_params = compact_json_schema(parameters)
+
+        # Create OpenAI/Ollama function format
         ollama_tool = {
             "type": "function",
             "function": {
                 "name": tool.name,
-                "description": description,
-                "parameters": parameters
+                "description": clean_description,
+                "parameters": compacted_params,
             }
         }
-        result_tools.append(ollama_tool)
+        if len(_OPENAI_TOOL_SCHEMA_CACHE) < 1024:
+            _OPENAI_TOOL_SCHEMA_CACHE[cache_key] = ollama_tool
+        result_tools.append(copy.deepcopy(ollama_tool))
     
     return result_tools

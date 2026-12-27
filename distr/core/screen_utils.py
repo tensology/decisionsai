@@ -9,11 +9,14 @@ We use a Manager dict for cross-process communication.
 """
 
 import logging
-import pyautogui
-# Disable pyautogui FAILSAFE to prevent mouse operations from being blocked
-pyautogui.FAILSAFE = False
 
 logger = logging.getLogger(__name__)
+
+
+def _get_pyautogui():
+    import pyautogui as _pg
+    _pg.FAILSAFE = False
+    return _pg
 
 class CachedScreenWrapper:
     """Wrapper for cached screen info that mimics QScreen interface."""
@@ -85,6 +88,7 @@ def get_current_mouse_screen_simple():
         or None if detection fails
     """
     try:
+        pyautogui = _get_pyautogui()
         current_x, current_y = pyautogui.position()
         logger.info(f"get_current_mouse_screen_simple: Mouse at ({current_x}, {current_y})")
         

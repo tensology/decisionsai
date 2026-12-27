@@ -4,10 +4,10 @@ The desktop player's waveform has to react to the voice that is actually being
 played, but the audio never touches the GUI process: TTS PCM is written into the
 agent's sounddevice/CoreAudio output buffer. This tap sits in that write path,
 measures short-window RMS, and hands a small batch of levels to the agent's
-event queue about ten times a second.
+event queue about 25 times a second.
 
 Why batch instead of one event per sample: the GUI drains the agent event queue
-on a 50 ms timer, so a sample-rate stream of events would swamp it. A 100 ms
+on a 50 ms timer, so a sample-rate stream of events would swamp it. A 40 ms
 batch of 20 ms windows costs one event per batch. The player samples the
 buffered levels at their audio cadence and interpolates between windows.
 
@@ -32,7 +32,7 @@ DEFAULT_GAIN = 3.6
 # One level per 20 ms window is the visualiser's own sampling rate.
 WINDOW_SEC = 0.020
 # Emit one event per this much audio.
-BATCH_SEC = 0.100
+BATCH_SEC = 0.040
 
 
 @lru_cache(maxsize=12)
@@ -66,6 +66,20 @@ class TtsLevelTap:
         self._square_sum = 0.0
         self._hop_ms = int(round(window_sec * 1000))
         self._announced = False
+        self._play_at = None
+        self._playback_id = None
+
+    def schedule(self, frame, start, playback_id):
+        """Timestamp the first unreported window in the transport's monotonic clock."""
+        if not self._pending and not self._samples_in_window:
+            self._play_at = start
+        self._playback_id = playback_id
+        phones = getattr(frame, "avatar_phones", None)
+        if phones:
+            try:
+                self._emit("tts_phones", dict(phones=phones, play_at=start, playback_id=playback_id))
+            except Exception:
+                logger.debug("Could not publish speech timing", exc_info=True)
 
     # -- public ------------------------------------------------------------
     def feed(self, data: Any, sample_rate: int) -> None:
@@ -146,10 +160,14 @@ class TtsLevelTap:
                 self._hop_ms,
                 max(1, int(round(self._batch_sec / self._window_sec))),
             )
+        timing = {}
+        if self._play_at is not None:
+            timing = dict(play_at=self._play_at, playback_id=self._playback_id)
+            self._play_at += len(levels) * self._window_sec
         try:
             self._emit(
                 "tts_level",
-                {"levels": levels, "bands": bands, "hop_ms": self._hop_ms, "at": time.time()},
+                {"levels": levels, "bands": bands, "hop_ms": self._hop_ms, "at": time.time(), **timing},
             )
         except Exception as error:
             logger.debug("TTS level tap: emit failed (%s)", error)

@@ -1,0 +1,116 @@
+{
+  "frames": [
+    {
+      "file": "bank_00_closed.png",
+      "label": "closed",
+      "open": 0.0,
+      "width": -0.4327,
+      "source": "idle:0"
+    },
+    {
+      "file": "bank_01_oh_1.png",
+      "label": "oh_1",
+      "open": 0.5214,
+      "width": -0.4202,
+      "source": "09_tts_response:92"
+    },
+    {
+      "file": "bank_02_ah_1.png",
+      "label": "ah_1",
+      "open": 0.4122,
+      "width": 0.0616,
+      "source": "08_talking:66"
+    },
+    {
+      "file": "bank_03_ee_1.png",
+      "label": "ee_1",
+      "open": 0.2729,
+      "width": 1.0,
+      "source": "08_talking:64"
+    },
+    {
+      "file": "bank_04_oh_2.png",
+      "label": "oh_2",
+      "open": 0.606,
+      "width": -0.5821,
+      "source": "08_talking:71"
+    },
+    {
+      "file": "bank_05_ah_2.png",
+      "label": "ah_2",
+      "open": 0.4325,
+      "width": 0.0501,
+      "source": "08_talking:51"
+    },
+    {
+      "file": "bank_06_ee_2.png",
+      "label": "ee_2",
+      "open": 0.3563,
+      "width": 0.727,
+      "source": "09_tts_response:14"
+    },
+    {
+      "file": "bank_07_oh_3.png",
+      "label": "oh_3",
+      "open": 0.6637,
+      "width": -0.7076,
+      "source": "08_talking:70"
+    },
+    {
+      "file": "bank_08_ah_3.png",
+      "label": "ah_3",
+      "open": 0.5737,
+      "width": -0.0724,
+      "source": "08_talking:111"
+    },
+    {
+      "file": "bank_09_ee_3.png",
+      "label": "ee_3",
+      "open": 0.3925,
+      "width": 0.583,
+      "source": "09_tts_response:29"
+    },
+    {
+      "file": "bank_10_oh_4.png",
+      "label": "oh_4",
+      "open": 0.8277,
+      "width": -0.7808,
+      "source": "08_talking:42"
+    },
+    {
+      "file": "bank_11_ah_4.png",
+      "label": "ah_4",
+      "open": 0.671,
+      "width": -0.3132,
+      "source": "08_talking:75"
+    },
+    {
+      "file": "bank_12_ee_4.png",
+      "label": "ee_4",
+      "open": 0.3883,
+      "width": 0.5662,
+      "source": "09_tts_response:112"
+    },
+    {
+      "file": "bank_13_oh_5.png",
+      "label": "oh_5",
+      "open": 0.9431,
+      "width": -0.7138,
+      "source": "08_talking:56"
+    },
+    {
+      "file": "bank_14_ah_5.png",
+      "label": "ah_5",
+      "open": 0.8218,
+      "width": -0.4802,
+      "source": "08_talking:59"
+    },
+    {
+      "file": "bank_15_ee_5.png",
+      "label": "ee_5",
+      "open": 0.5737,
+      "width": -0.0724,
+      "source": "08_talking:111"
+    }
+  ]
+}

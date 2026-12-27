@@ -101,7 +101,7 @@ class EventHandlerMixin(
                     continue
                 if event == "chat_stream_token":
                     logger.debug("[EVENT QUEUE] Received stream token (%d chars)", len(data.get("token", "")))
-                elif event == "tts_level":
+                elif event in ("tts_level", "tts_phones"):
                     logger.debug("[EVENT QUEUE] Received %d tts levels", len(data.get("levels") or []))
                 else:
                     logger.info("[EVENT QUEUE] Received event: %s with data: %s", event, data)
@@ -197,6 +197,11 @@ class EventHandlerMixin(
             self._evt_stt_dictation(event, data)
 
         # --- TTS / player ---
+        elif event == 'tts_phones':
+            lip = getattr(getattr(self, 'oracle_window', None), '_lip_sync', None)
+            if (lip and getattr(self, '_tts_active_sessions', 0) > 0
+                    and data.get('playback_id') == self._tts_current_playback_id):
+                lip.schedule_phones(data['play_at'], data['phones'])
         elif event == 'tts_level':
             self._evt_tts_level(data)
         elif event in ('tts_started', 'playback_finished', 'tts_stopped', 'tts_error'):
@@ -232,7 +237,7 @@ class EventHandlerMixin(
 
         # --- Actions ---
         elif event in ('action_created', 'start_action_recording',
-                        'stop_action_recording', 'play_action_by_name',
+                        'stop_action_recording', 'play_action_by_id', 'play_action_by_name',
                         'stop_action', 'send_text_input', 'speak_text_directly',
                         'speak_on_desktop',
                         'transcription_for_action_name', 'set_action_name'):

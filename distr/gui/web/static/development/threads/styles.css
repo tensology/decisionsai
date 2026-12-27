@@ -2095,6 +2095,13 @@ button.thread-source-file { border: 0; background: transparent; padding: 0; curs
     margin-left: auto;
     margin-right: auto;
 }
+/* Phase 4: native browser layout/paint virtualization for long thread transcripts */
+#conversation .message,
+#conversation .chat-message,
+#conversation .turn-group {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 120px;
+}
 #development-composer-layer .studio-composer,
 .studio-main > .composer-layer .studio-composer {
     width: min(820px, calc(100% - 42px));

@@ -101,6 +101,7 @@ class ActionType(Enum):
     SKILL_PUSH = "skill_push"               # Push a skill to a project
     ACTION_CREATE = "action_create"           # Create new action
     ACTION_PLAY = "action_play"               # Play/execute an action
+    ACTION_STOP = "action_stop"               # Stop a currently playing action
     ACTION_START_RECORDING = "action_start_recording"  # Start recording action
     ACTION_STOP_RECORDING = "action_stop_recording"    # Stop recording action
     TYPE_TEXT = "type_text"                   # Type/dictate text as keyboard input
@@ -325,14 +326,18 @@ class FastActionDetector:
             # Negative lookahead prevents matching conversational phrases like "how to run this action in Python"
             (re.compile(r'\b(run|play|execute)\s+action\b(?!\s+in\b|\s+with\b|\s+from\b|\s+using\b|\s+on\b)', re.IGNORECASE), 
              ActionType.ACTION_PLAY, "play_action", {"text": "__ORIGINAL_TEXT__"}, False, "action_playback"),
+            (re.compile(r'\b(stop|cancel|abort)\s+(?:the\s+|this\s+|that\s+|current\s+)?action\b', re.IGNORECASE),
+             ActionType.ACTION_STOP, "stop_action", {"text": "__ORIGINAL_TEXT__"}, False, "action_playback"),
             (re.compile(r'\b(create|make|save|new)\b.*\baction\b', re.IGNORECASE), 
              ActionType.ACTION_CREATE, "create_action", {}, False, "done"),
             (re.compile(r'\baction\b.*\b(create|make|save)\b', re.IGNORECASE), 
              ActionType.ACTION_CREATE, "create_action", {}, False, "done"),
             (re.compile(r'\b(start|begin)\b.*\brecording\b', re.IGNORECASE), 
-             ActionType.ACTION_START_RECORDING, "start_recording", {}, False, "done"),
+             ActionType.ACTION_START_RECORDING, "start_recording", {"text": "__ORIGINAL_TEXT__"}, False, "action_playback"),
+            (re.compile(r'\brecord\s+(?:an?\s+|new\s+)?action\b', re.IGNORECASE),
+             ActionType.ACTION_START_RECORDING, "start_recording", {"text": "__ORIGINAL_TEXT__"}, False, "action_playback"),
             (re.compile(r'\b(stop|end|finish)\b.*\brecording\b', re.IGNORECASE), 
-             ActionType.ACTION_STOP_RECORDING, "stop_recording", {}, False, "done"),
+             ActionType.ACTION_STOP_RECORDING, "stop_recording", {"text": "__ORIGINAL_TEXT__"}, False, "action_playback"),
 
             # === SUMMARIZE (before generic READ patterns — "summarize and read this") ===
             # IMPORTANT: More specific patterns must come FIRST within this section
@@ -2079,9 +2084,11 @@ class FastActionDetector:
         # Exclude action commands from being marked as conversational
         action_command_patterns = [
             r'\b(run|play|execute)\b.*\baction\b',
+            r'\b(stop|cancel|abort)\s+(?:the\s+|this\s+|that\s+|current\s+)?action\b',
             r'\baction\b.*\b(run|play|execute)\b',
             r'\b(create|make|save|new)\b.*\baction\b',
             r'\b(start|begin|stop|end|finish)\b.*\brecording\b',
+            r'\brecord\s+(?:an?\s+|new\s+)?action\b',
             # Screenshot commands
             r'\b(can\s+you\s+)?(see|look\s+at|analyze|check|examine)\b.*?(my\s+)?(screen|display|monitor|screens)\b',
             r'\b(what\s+do\s+you\s+see|what\'?s?\s+on\s+(the\s+)?screen|describe\s+(the\s+)?screen|what\'?s?\s+on\s+my\s+screen)\b',

@@ -16,7 +16,8 @@
     ],
     "chroma_threshold": 35,
     "unfocused_opacity_enabled": false,
-    "unfocused_opacity": 0.5
+    "unfocused_opacity": 0.5,
+    "default_size_px": 180
   },
   "events": {
     "idle": {
@@ -124,7 +125,7 @@
       "tray_icon": "default",
       "playback": "loop"
     },
-    "talking": {
+    "tts_response": {
       "animation": "talking.webm",
       "show_player": false,
       "show_chat_bubble": false,
@@ -139,7 +140,7 @@
       "tray_icon": "default",
       "playback": "loop"
     },
-    "tts_response": {
+    "talking": {
       "animation": "tts-response.webm",
       "show_player": false,
       "show_chat_bubble": false,
@@ -230,5 +231,26 @@
       "playback": "loop"
     }
   },
-  "transitions": {}
+  "transitions": {},
+  "lip_sync": {
+    "enabled": true,
+    "anchor_x": 0.502,
+    "anchor_y": 0.354,
+    "width": 0.14,
+    "height": 0.098,
+    "base_animation": "idle.webm",
+    "hooks": [
+      "talking",
+      "tts_response"
+    ],
+    "sprites": {
+      "closed": "mouths/closed.png",
+      "small": "mouths/small.png",
+      "ah": "mouths/ah.png",
+      "oh": "mouths/oh.png",
+      "ee": "mouths/ee.png",
+      "fv": "mouths/fv.png"
+    },
+    "track_face": true
+  }
 }

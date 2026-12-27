@@ -546,7 +546,19 @@ def _deliver_live_pcm(
                     stream.sample_rate,
                 )
                 audio_started = True
-            if manager._send_websocket_message(message) is False:
+            sent_via_p2p = False
+            if message.get("type") == "remote_agent_audio_chunk":
+                peer = getattr(manager, "_webrtc_data_peer_instance", None)
+                if peer is not None and peer.is_events_open():
+                    try:
+                        import base64 as _b64
+
+                        raw_pcm = _b64.b64decode(str((message.get("data") or {}).get("data") or ""))
+                        frame = b"AUDP" + str(request_id).encode("utf-8") + b"\x00" + raw_pcm
+                        sent_via_p2p = bool(peer.send_binary(frame))
+                    except Exception:
+                        sent_via_p2p = False
+            if not sent_via_p2p and manager._send_websocket_message(message) is False:
                 raise ConnectionError("relay dropped a live audio chunk")
             if message.get("type") == "remote_agent_audio_chunk":
                 sent_chunks += 1

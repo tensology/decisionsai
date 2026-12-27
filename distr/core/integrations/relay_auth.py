@@ -148,3 +148,37 @@ def relay_token_refresh_delay_ms(
         RELAY_TOKEN_REFRESH_MIN_DELAY_MS,
         int((float(exp) - now_ts - lead_s) * 1000),
     )
+
+
+def device_identity_signature_headers(
+    payload_bytes: bytes,
+    *,
+    timestamp: int | None = None,
+) -> dict[str, str]:
+    """Return silent Ed25519 device-identity auth headers for relay requests.
+
+    Reuses ``~/.decisions/device_identity.json`` (created by the WhatsApp relay
+    client) so Telegram/Remote and WhatsApp share one cryptographic machine
+    identity with zero user interaction.
+    """
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from distr.core.integrations.whatsapp.relay_client import load_or_create_device_identity
+
+        ident = load_or_create_device_identity()
+        device_id = str(ident.get("device_id") or "").strip()
+        raw_key = base64.b64decode(str(ident.get("private_key") or ""))
+        if not device_id or len(raw_key) != 32:
+            return {}
+        ts = int(time.time() if timestamp is None else timestamp)
+        priv = Ed25519PrivateKey.from_private_bytes(raw_key)
+        message = f"{ts}.".encode("utf-8") + bytes(payload_bytes or b"")
+        signature = base64.b64encode(priv.sign(message)).decode("ascii")
+        return {
+            "X-Device-Id": device_id,
+            "X-Device-Timestamp": str(ts),
+            "X-Device-Signature": signature,
+        }
+    except Exception as exc:
+        logger.debug("Could not sign relay payload with device identity: %s", exc)
+        return {}

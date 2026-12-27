@@ -239,9 +239,8 @@ function createChatItem(chat) {
             <span class="chat-item-title"></span>
             <span class="chat-item-preview"></span>
         </span>
-        <span class="agent-orchestrator-badge" ${chat.is_orchestrator || chat.is_primary ? '' : 'hidden'}>Orchestrator</span>
         <span class="chat-unread-dot" ${chat.unread ? '' : 'hidden'} aria-label="Unread replies"></span>
-        ${chat.agent_id != null ? `<button type="button" class="agent-star${chat.is_primary ? ' is-primary' : ''}" aria-pressed="${chat.is_primary ? 'true' : 'false'}" aria-label="${chat.is_primary ? 'Active agent' : 'Make this the active agent'}" title="${chat.is_primary ? 'Active agent' : 'Make this the active agent'}">${chat.is_primary ? '★' : '☆'}</button>` : ''}
+        ${chat.agent_id != null ? `<button type="button" class="agent-star${chat.is_primary || chat.is_orchestrator ? ' is-primary' : ''}" aria-pressed="${chat.is_primary || chat.is_orchestrator ? 'true' : 'false'}" aria-label="${chat.is_primary || chat.is_orchestrator ? 'Orchestrator' : 'Set as orchestrator'}" title="${chat.is_primary || chat.is_orchestrator ? 'Orchestrator' : 'Set as orchestrator'}">${chat.is_primary || chat.is_orchestrator ? '★' : '☆'}</button>` : ''}
     `;
     if (chat.agent_id != null) {
         div.dataset.agentId = String(chat.agent_id);
@@ -294,8 +293,15 @@ function updateChatItem(row, chat) {
     if (title.textContent !== name) title.textContent = name;
     if (preview.textContent !== message) preview.textContent = message;
     row.querySelector('.chat-unread-dot').toggleAttribute('hidden', !chat.unread);
-    const orchBadge = row.querySelector('.agent-orchestrator-badge');
-    if (orchBadge) orchBadge.toggleAttribute('hidden', !(chat.is_orchestrator || chat.is_primary));
+    const starBtn = row.querySelector('.agent-star');
+    if (starBtn) {
+        const isOrch = Boolean(chat.is_primary || chat.is_orchestrator);
+        starBtn.classList.toggle('is-primary', isOrch);
+        starBtn.setAttribute('aria-pressed', isOrch ? 'true' : 'false');
+        starBtn.setAttribute('aria-label', isOrch ? 'Orchestrator' : 'Set as orchestrator');
+        starBtn.setAttribute('title', isOrch ? 'Orchestrator' : 'Set as orchestrator');
+        starBtn.textContent = isOrch ? '★' : '☆';
+    }
     const avatar = row.querySelector('.chat-thread-avatar');
     const skin = (sidebarSkins || []).find(item => item.folder_name === chat.skin_name);
     const key = JSON.stringify([skin, chat.oracle_background, name[0]]);
@@ -370,11 +376,49 @@ function showChatContextMenu(e, chatId) {
     contextMenuChatId = chatId;
     if (!chatContextMenu) return;
     chatContextMenu.setAttribute('data-chat-id', String(chatId));
+    const row = chatList && chatList.querySelector(`.chat-item[data-chat-id="${chatId}"]`);
+    const agentId = agentIdForChat(chatId);
+    const isOrchestrator = Boolean(row && (row.classList.contains('is-primary-agent') || row.querySelector('.agent-star.is-primary')));
+    const isViewing = Number(currentChatId) === Number(chatId);
+    const isLoaded = Number(loadedChatId) === Number(chatId);
+
+    const setHidden = (action, hide) => {
+        const item = chatContextMenu.querySelector(`[data-action="${action}"]`);
+        if (item) {
+            item.hidden = Boolean(hide);
+            item.style.display = hide ? 'none' : '';
+        }
+    };
+    setHidden('view', isViewing);
+    setHidden('load', isLoaded);
+    setHidden('set_orchestrator', agentId == null || isOrchestrator);
+    setHidden('delete', isOrchestrator);
+
     const deleteItem = chatContextMenu.querySelector('[data-action="delete"]');
     if (deleteItem) {
         const label = Array.from(deleteItem.childNodes).find(node => node.nodeType === Node.TEXT_NODE);
-        if (label) label.textContent = agentIdForChat(chatId) != null ? 'Delete agent' : 'Delete';
+        if (label) label.textContent = agentId != null ? 'Delete agent' : 'Delete';
     }
+
+    // Hide any leading, trailing, or consecutive separators after conditional hiding.
+    const children = Array.from(chatContextMenu.children);
+    let sawVisibleItem = false;
+    let lastVisibleSep = null;
+    for (const child of children) {
+        if (child.tagName === 'HR') {
+            if (!sawVisibleItem || lastVisibleSep) {
+                child.hidden = true;
+            } else {
+                child.hidden = false;
+                lastVisibleSep = child;
+            }
+        } else if (!child.hidden) {
+            sawVisibleItem = true;
+            lastVisibleSep = null;
+        }
+    }
+    if (lastVisibleSep) lastVisibleSep.hidden = true;
+
     chatContextMenu.style.display = 'block';
     const rect = chatContextMenu.getBoundingClientRect();
     chatContextMenu.style.left = Math.max(8, Math.min(e.clientX, window.innerWidth - rect.width - 8)) + 'px';

@@ -55,9 +55,12 @@ if [ -f "$OUTPUT_APP/Contents/Resources/icon.icns" ]; then
 fi
 
 rm -rf "$OUTPUT_APP"
-mkdir -p "$OUTPUT_APP/Contents/MacOS" "$OUTPUT_APP/Contents/Resources"
+mkdir -p "$OUTPUT_APP/Contents/MacOS" "$OUTPUT_APP/Contents/Resources/en.lproj"
 
 cp "$TEMPLATE_DIR/Contents/Info.plist" "$OUTPUT_APP/Contents/Info.plist"
+if [ -f "$TEMPLATE_DIR/Contents/Resources/en.lproj/InfoPlist.strings" ]; then
+    cp "$TEMPLATE_DIR/Contents/Resources/en.lproj/InfoPlist.strings" "$OUTPUT_APP/Contents/Resources/en.lproj/InfoPlist.strings"
+fi
 cp "$TEMPLATE_DIR/Contents/MacOS/decisions" "$OUTPUT_APP/Contents/MacOS/decisions"
 chmod +x "$OUTPUT_APP/Contents/MacOS/decisions"
 

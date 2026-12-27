@@ -73,7 +73,37 @@ class WhisperSTTService(BaseSTTService):
             logger.error(f"Failed to initialize Whisper model: {e}")
             raise RuntimeError(f"Could not initialize Whisper model: {e}") from e
 
+        self._reaper_key = f"whisper_stt:{id(self)}"
+        try:
+            from distr.core.ml_lifecycle import get_idle_model_reaper
+
+            get_idle_model_reaper().register(self._reaper_key, self._unload_idle_model)
+        except Exception:
+            pass
+
         logger.info(f"WhisperSTTService initialized with model: {model_path}, is_hands_free={is_hands_free}")
+
+    def _unload_idle_model(self) -> None:
+        """Unload Whisper weights after idle timeout; reloads lazily on next speech."""
+        with self._get_model_transcribe_lock():
+            if getattr(self, "model", None) is not None:
+                try:
+                    del self.model
+                except Exception as exc:
+                    logger.debug("Whisper idle unload warning: %s", exc)
+                finally:
+                    self.model = None
+
+    def _ensure_model_loaded(self) -> None:
+        if getattr(self, "model", None) is not None:
+            return
+        with suppress_stderr():
+            self.model = pwc.Model(
+                self.model_path,
+                print_progress=False,
+                redirect_whispercpp_logs_to=os.devnull,
+            )
+        logger.info("WhisperSTTService lazily reloaded model after idle unload: %s", self.model_path)
 
     def _get_transcribe_lock(self) -> asyncio.Lock:
         lock = getattr(self, "_transcribe_lock", None)
@@ -91,6 +121,15 @@ class WhisperSTTService(BaseSTTService):
 
     def _transcribe_audio_np(self, audio_np: np.ndarray):
         with self._get_model_transcribe_lock():
+            self._ensure_model_loaded()
+            try:
+                from distr.core.ml_lifecycle import get_idle_model_reaper
+
+                reaper_key = getattr(self, "_reaper_key", None)
+                if reaper_key:
+                    get_idle_model_reaper().touch(reaper_key)
+            except Exception:
+                pass
             lang = ""
             try:
                 from distr.core.agent.language_detect import should_auto_detect_stt
@@ -137,6 +176,14 @@ class WhisperSTTService(BaseSTTService):
 
     def cleanup(self):
         """Explicitly cleanup Whisper model resources"""
+        try:
+            reaper_key = getattr(self, "_reaper_key", None)
+            if reaper_key:
+                from distr.core.ml_lifecycle import get_idle_model_reaper
+
+                get_idle_model_reaper().unregister(reaper_key)
+        except Exception:
+            pass
         try:
             if hasattr(self, 'model') and self.model is not None:
                 logger.debug("Cleaning up Whisper model resources")

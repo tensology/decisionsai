@@ -30,6 +30,7 @@ _DOMAIN_LIKE_RE = re.compile(
     rf"|\b[A-Za-z0-9](?:[A-Za-z0-9-]{{0,61}}[A-Za-z0-9])?\.(?:{_DOMAIN_LIKE_COMMON_TLDS})\b"
 )
 _WORD_RE = re.compile(r"\b[\w']+\b")
+_CJK_UNIT_RE = re.compile(r"[\u3040-\u30FF\u4E00-\u9FFF]")
 # The lookahead requires a word character before the stop without the old
 # ambiguous "[^.!?]*\w[^.!?]*", which backtracked catastrophically on long text
 # with no full stop (200 words took 5.6 s; a 1,500-char reply froze the voice).
@@ -43,8 +44,15 @@ _HAS_STOP_RE = re.compile(r"[.!?؟。！？]")
 
 
 def spoken_word_count(text: str) -> int:
-    """Count spoken words for deciding whether a TTS chunk has enough weight."""
-    return len(_WORD_RE.findall(text or ""))
+    """Count spoken words for deciding whether a TTS chunk has enough weight.
+
+    Unspaced CJK scripts (Chinese/Japanese) do not separate words with whitespace,
+    so each Han/Kana character is counted as a spoken unit alongside Latin/Arabic words.
+    """
+    raw = text or ""
+    cjk_chars = len(_CJK_UNIT_RE.findall(raw))
+    non_cjk = _CJK_UNIT_RE.sub(" ", raw) if cjk_chars else raw
+    return len(_WORD_RE.findall(non_cjk)) + cjk_chars
 
 
 def tts_chunk_has_enough_weight(

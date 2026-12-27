@@ -28,6 +28,30 @@ from distr.core.agent.services.tts.sentence_split import (
     extract_complete_sentences,
     is_redundant_sentence,
 )
+
+_XTTS_LANG_MAP = {
+    "en": "en",
+    "es": "es",
+    "fr": "fr",
+    "de": "de",
+    "pt": "pt",
+    "ar": "ar",
+    "ja": "ja",
+    "zh": "zh-cn",
+}
+
+
+def _resolve_xtts_language(lang: str | None = None) -> str:
+    """Resolve active language to XTTS v2's expected language code."""
+    code = (lang or "").strip().lower()
+    if not code:
+        try:
+            from distr.core.agent.language_detect import get_active_turn_language
+
+            code = (get_active_turn_language() or "en").strip().lower()
+        except Exception:
+            code = "en"
+    return _XTTS_LANG_MAP.get(code, "en")
 from distr.core.agent.services.tts.tts_pipeline_mixin import TTSPipelineMixin
 from distr.core.agent.constants import SAMPLE_RATE_COQUI, DEFAULT_COQUI_VOICE
 
@@ -180,12 +204,13 @@ class CoquiTTSService(TTSPipelineMixin, TTSService):
                 )
             # speaker=None avoids idiap default speaker_name="" triggering clone cache writes.
             clamped_speed = max(0.5, min(2.0, float(self.playback_speed)))
+            xtts_lang = _resolve_xtts_language()
             try:
                 wav = self._xtts.tts(
                     text=text,
                     speaker=None,
                     speaker_wav=ref_path,
-                    language="en",
+                    language=xtts_lang,
                     split_sentences=False,
                     speed=clamped_speed,
                 )
@@ -194,7 +219,7 @@ class CoquiTTSService(TTSPipelineMixin, TTSService):
                     text=text,
                     speaker=None,
                     speaker_wav=ref_path,
-                    language="en",
+                    language=xtts_lang,
                     split_sentences=False,
                 )
             if hasattr(wav, "detach"):

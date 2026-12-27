@@ -20,6 +20,7 @@ from distr.core.agent.libs import (
 # Import text cleaning utility to remove markdown formatting
 from distr.core.agent.services.llm.utils import clean_text_for_tts
 from distr.core.agent.language_detect import KOKORO_DEFAULT_VOICES, get_active_turn_language, kokoro_lang_code
+from distr.core.agent.services.tts.kokoro_timing import load_kokoro, synthesize
 from distr.core.agent.services.tts.sentence_split import extract_complete_sentences
 from distr.core.agent.services.tts.tts_pipeline_mixin import TTSPipelineMixin
 
@@ -82,7 +83,7 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
         # Initialize TTSService (includes Pipecat 0.0.95+ __process_queue fix from libs.py)
         super().__init__(**kwargs)
             
-        self.kokoro = Kokoro(model_path, voices_path)
+        self.kokoro = load_kokoro(Kokoro, model_path, voices_path)
         self.voice_name = voice_name
         self.playback_speed = playback_speed
         self._text_buffer = ""
@@ -322,12 +323,13 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
                 if self._cancelled:
                     break
 
+                phones = []
                 try:
                     if default_voice:
-                        audio, sample_rate = await loop.run_in_executor(
+                        audio, sample_rate, phones = await loop.run_in_executor(
                             None,
-                            lambda: self.kokoro.create(
-                                text_chunk, voice=voice, speed=clamped_speed, lang=kokoro_lang_code(language)
+                            lambda: synthesize(
+                                self.kokoro, text_chunk, voice=voice, speed=clamped_speed, lang=kokoro_lang_code(language)
                             ),
                         )
                     else:
@@ -432,6 +434,8 @@ class KokoroTTSService(TTSPipelineMixin, TTSService):
                                 sample_rate=sample_rate,
                                 num_channels=1
                             )
+                            if i == 0 and phones and not self._voice_cloning_enabled:
+                                frame.avatar_phones = phones
                             # Compatibility attributes
                             if not hasattr(frame, 'id') or frame.id is None:
                                 frame.id = self._frame_id_counter

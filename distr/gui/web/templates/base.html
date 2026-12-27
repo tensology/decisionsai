@@ -86,8 +86,15 @@
                     </div>
                 </div>
 
-                <!-- Right: Website, Discord, Docs, Settings -->
+                <!-- Right: Trial pill (only when active), Website, Discord, Docs, Settings -->
                 <div class="app-nav-right flex items-center gap-1.5">
+                    <a href="/settings#llms" id="nav-trial-pill"
+                       class="hidden items-center gap-1.5 rounded-full text-xs font-medium text-[#fb923c] hover:text-white transition-colors whitespace-nowrap"
+                       style="width: auto; min-width: max-content; height: 26px; padding: 0 10px; flex-shrink: 0; background: rgba(249, 115, 22, 0.16); border: 1px solid rgba(249, 115, 22, 0.42);"
+                       title="Free instant trial active. Click to add your own API keys or local models.">
+                        <span class="rounded-full" style="width: 6px; height: 6px; background: #f97316; flex-shrink: 0;" aria-hidden="true"></span>
+                        <span id="nav-trial-pill-text">Free Trial</span>
+                    </a>
                     <a href="https://decisions.tensology.com" target="_blank" rel="noopener noreferrer"
                        class="p-2 rounded-md text-[#a5acc5] hover:text-white hover:bg-white/10 transition-colors"
                        title="{{ t('nav.website', 'Website') if t is defined else 'Website' }}"
@@ -133,6 +140,117 @@
     </nav>
 
     <div id="main-content">{% block content %}{% endblock %}</div>
+
+    <!-- Trial Expired Modal (shown only when 5-minute hosted trial expires) -->
+    <div id="trial-expired-modal" role="dialog" aria-modal="true" aria-labelledby="trial-expired-title"
+         class="hidden fixed inset-0 flex items-center justify-center p-4"
+         style="z-index: 9999; background: rgba(9, 13, 33, 0.78); backdrop-filter: blur(4px);">
+        <div class="w-full max-w-md rounded-xl p-6 shadow-2xl text-[#ececf1]"
+             style="background: #1b2140; border: 1px solid #565869;">
+            <div class="flex items-start justify-between gap-3 mb-3">
+                <h2 id="trial-expired-title" class="text-base font-semibold text-white">Free 5-minute trial ended</h2>
+                <button type="button" id="trial-expired-close" aria-label="Close"
+                        class="p-1 rounded-md text-[#a5acc5] hover:text-white hover:bg-white/10 transition-colors">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <p class="text-sm text-[#a5acc5] mb-5">
+                Add your own OpenRouter and Fish Audio API keys, or switch to free local Ollama models to keep going without losing this chat.
+            </p>
+            <div class="flex items-center justify-end gap-2">
+                <button type="button" id="trial-expired-dismiss"
+                        class="px-3 py-1.5 rounded-md text-sm font-medium border border-[#565869] text-[#ececf1] hover:border-[#7a7c8c] hover:text-white transition-colors">
+                    Dismiss
+                </button>
+                <a href="/settings#llms" id="trial-expired-cta"
+                   class="px-3.5 py-1.5 rounded-md text-sm font-medium bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors">
+                    Configure Keys or Local Models
+                </a>
+            </div>
+        </div>
+    </div>
+    <script>
+    (function() {
+      var pill = document.getElementById('nav-trial-pill');
+      var pillText = document.getElementById('nav-trial-pill-text');
+      var modal = document.getElementById('trial-expired-modal');
+      var closeBtn = document.getElementById('trial-expired-close');
+      var dismissBtn = document.getElementById('trial-expired-dismiss');
+      if (!pill || !pillText) return;
+
+      var remaining = 0;
+      var timerId = null;
+      var expiredShown = false;
+
+      function fmt(sec) {
+        var m = Math.floor(sec / 60);
+        var s = sec % 60;
+        return m + ':' + (s < 10 ? '0' : '') + s;
+      }
+
+      function closeModal() {
+        if (modal) modal.classList.add('hidden');
+      }
+
+      function setPillVisible(show) {
+        if (show) {
+          pill.classList.remove('hidden');
+          pill.style.display = 'inline-flex';
+        } else {
+          pill.classList.add('hidden');
+          pill.style.display = 'none';
+        }
+      }
+
+      function showExpired() {
+        pillText.textContent = window.innerWidth < 640 ? 'Ended' : 'Trial ended';
+        if (modal && !expiredShown && !window.location.pathname.startsWith('/settings')) {
+          expiredShown = true;
+          modal.classList.remove('hidden');
+        }
+      }
+
+      function tick() {
+        if (remaining <= 0) {
+          clearInterval(timerId);
+          timerId = null;
+          showExpired();
+          return;
+        }
+        var label = fmt(remaining);
+        pillText.textContent = window.innerWidth < 640 ? label : ('Free Trial · ' + label);
+        remaining -= 1;
+      }
+
+      if (closeBtn) closeBtn.addEventListener('click', closeModal);
+      if (dismissBtn) {
+        dismissBtn.addEventListener('click', function() {
+          closeModal();
+          setPillVisible(false);
+          fetch('/api/trial/dismiss', { method: 'POST' }).catch(function() {});
+        });
+      }
+      if (modal) {
+        modal.addEventListener('click', function(e) { if (e.target === modal) closeModal(); });
+        document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeModal(); });
+      }
+
+      fetch('/api/trial/status')
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(data) {
+          if (!data || !data.trial_mode) return;
+          setPillVisible(true);
+          if (data.expired || data.remaining_seconds <= 0) {
+            showExpired();
+          } else {
+            remaining = parseInt(data.remaining_seconds, 10) || 0;
+            tick();
+            timerId = setInterval(tick, 1000);
+          }
+        })
+        .catch(function() {});
+    })();
+    </script>
     <script>
     (function() {
       var meta = document.querySelector('meta[name="decisionsai-internal-api-token"]');

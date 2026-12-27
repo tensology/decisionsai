@@ -303,8 +303,19 @@ class ToolRetriever:
         except Exception as exc:
             logger.debug("Could not persist tool index disk cache: %s", exc)
 
+    def _unload_sbert_model(self) -> None:
+        """Unload SentenceTransformer weights when idle; precomputed matrix stays cached."""
+        with self._model_load_lock:
+            self._model = None
+
     def _ensure_sbert_model_loaded(self) -> bool:
         if self._model is not None:
+            try:
+                from distr.core.ml_lifecycle import get_idle_model_reaper
+
+                get_idle_model_reaper().touch(f"tool_retriever_sbert:{id(self)}")
+            except Exception:
+                pass
             return True
         with self._model_load_lock:
             if self._model is not None:
@@ -315,6 +326,15 @@ class ToolRetriever:
                 from sentence_transformers import SentenceTransformer
 
                 self._model = SentenceTransformer("all-MiniLM-L6-v2")
+                try:
+                    from distr.core.ml_lifecycle import get_idle_model_reaper
+
+                    get_idle_model_reaper().register(
+                        f"tool_retriever_sbert:{id(self)}",
+                        self._unload_sbert_model,
+                    )
+                except Exception:
+                    pass
                 return True
             except Exception as exc:
                 global _SBERT_FALLBACK_LOGGED

@@ -14,6 +14,33 @@
         video.load();
     }
 
+    function removeGreenFringe(pixels, width, height, keyGreenExcess) {
+        for (var y = 0; y < height; y++) {
+            for (var x = 0; x < width; x++) {
+                var i = (y * width + x) * 4;
+                var neutralGreen = Math.max(pixels[i], pixels[i + 2]);
+                var spill = pixels[i + 1] - neutralGreen;
+                if (!pixels[i + 3] || spill <= 8) continue;
+
+                // A downscaled video mixes the backdrop into silhouette pixels
+                // beyond the color-distance cutoff. Limit despill to the matte edge.
+                var byMatte = false;
+                for (var row = Math.max(0, y - 2); row <= Math.min(height - 1, y + 2) && !byMatte; row++) {
+                    for (var col = Math.max(0, x - 2); col <= Math.min(width - 1, x + 2); col++) {
+                        if (pixels[(row * width + col) * 4 + 3] === 0) {
+                            byMatte = true;
+                            break;
+                        }
+                    }
+                }
+                if (byMatte) {
+                    pixels[i + 1] = neutralGreen;
+                    pixels[i + 3] = Math.min(pixels[i + 3], Math.max(1, Math.round(255 * (1 - spill / keyGreenExcess))));
+                }
+            }
+        }
+    }
+
     function create(url, chromaKey, chromaThreshold, cssText, cap = 256) {
         var video = document.createElement('video');
         video.src = url;
@@ -97,6 +124,7 @@
                     keyB = Math.round((pixels[2] + pixels[topRight + 2] + pixels[bottomLeft + 2] + pixels[lastPixel + 2]) / 4);
                     sampledDecodedKey = true;
                 }
+                var keyGreenExcess = keyG - Math.max(keyR, keyB);
                 for (var i = 0; i < pixels.length; i += 4) {
                     var dr = pixels[i] - keyR;
                     var dg = pixels[i + 1] - keyG;
@@ -107,10 +135,13 @@
                     } else if (distanceSquared <= softLimitSquared) {
                         var distance = Math.sqrt(distanceSquared);
                         pixels[i + 3] = Math.round(255 * (distance - threshold) / softEdge);
-                        if (keyG - Math.max(keyR, keyB) >= 40) {
+                        if (keyGreenExcess >= 40) {
                             pixels[i + 1] = Math.min(pixels[i + 1], Math.max(pixels[i], pixels[i + 2]));
                         }
                     }
+                }
+                if (keyGreenExcess >= 40) {
+                    removeGreenFringe(pixels, canvas.width, canvas.height, keyGreenExcess);
                 }
                 context.putImageData(frame, 0, 0);
             }

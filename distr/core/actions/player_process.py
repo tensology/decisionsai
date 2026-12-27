@@ -11,6 +11,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -19,12 +20,29 @@ logger = logging.getLogger(__name__)
 _WORKER_SCRIPT = str(Path(__file__).with_name("player_worker.py"))
 
 
+def _drain_stderr(pipe, label: str) -> None:
+    """Drain child stderr in a daemon thread so the OS pipe buffer can never deadlock."""
+    try:
+        for raw in iter(pipe.readline, b""):
+            line = raw.decode("utf-8", errors="replace").rstrip()
+            if line:
+                logger.debug("[%s stderr] %s", label, line)
+    except Exception:
+        pass
+    finally:
+        try:
+            pipe.close()
+        except Exception:
+            pass
+
+
 class ActionPlayerProcess:
     """Subprocess wrapper for action playback — drop-in replacement."""
 
-    def __init__(self, file_path, play_sticky=False):
+    def __init__(self, file_path, play_sticky=False, speed=1.0):
         self.file_path = file_path
         self.play_sticky = play_sticky
+        self.speed = speed
         self._proc: subprocess.Popen | None = None
         self._buf = ""
 
@@ -102,20 +120,13 @@ class ActionPlayerProcess:
     def start(self):
         """Start the playback subprocess. Returns (success, error_or_None)."""
         try:
-            self._proc = subprocess.Popen(
-                [sys.executable, _WORKER_SCRIPT],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=False,
-                bufsize=0,
-            )
-            import io
-            self._proc.stdin = io.TextIOWrapper(self._proc.stdin, encoding="utf-8", line_buffering=True)
+            from distr.core.actions.warm_worker import warm_worker_pool
+            self._proc = warm_worker_pool.acquire(_WORKER_SCRIPT, label="player_worker")
 
             self._send({
                 "file_path": str(self.file_path),
                 "play_sticky": self.play_sticky,
+                "speed": self.speed,
             })
 
             result = self._recv(timeout=5)
@@ -176,17 +187,31 @@ class ActionPlayerProcess:
         return self._proc is not None and self._proc.poll() is None
 
     def pause(self):
-        """Send pause command to the playback subprocess."""
+        """Send pause command to the playback subprocess and drain ack."""
         if self.is_alive():
             try:
                 self._send({"command": "pause"})
+                deadline = time.monotonic() + 0.5
+                while time.monotonic() < deadline:
+                    msg = self._recv_nowait()
+                    if msg and msg.get("command") == "pause_state":
+                        return msg.get("paused", True)
+                    time.sleep(0.02)
             except Exception as e:
                 logger.error(f"Error sending pause: {e}")
+        return None
 
     def resume(self):
-        """Send resume command to the playback subprocess."""
+        """Send resume command to the playback subprocess and drain ack."""
         if self.is_alive():
             try:
                 self._send({"command": "resume"})
+                deadline = time.monotonic() + 0.5
+                while time.monotonic() < deadline:
+                    msg = self._recv_nowait()
+                    if msg and msg.get("command") == "pause_state":
+                        return msg.get("paused", False)
+                    time.sleep(0.02)
             except Exception as e:
                 logger.error(f"Error sending resume: {e}")
+        return None

@@ -13,7 +13,6 @@ import pytest
 from distr.core.agent.services.tts import remote_stream
 from distr.core.agent.services.tts.remote_stream import (
     PcmStream,
-    _openai_units,
     _sentence_stream,
     split_for_streaming,
 )
@@ -89,15 +88,6 @@ def test_split_merges_short_sentences_and_caps_long_ones():
 def test_split_never_loses_text():
     text = "First sentence here is long enough. Second one follows it closely. And a third without a stop"
     assert " ".join(split_for_streaming(text)) == text
-
-
-def test_openai_units_first_sentence_alone_then_batches():
-    text = " ".join(f"This is sentence number {i} of the reply." for i in range(30))
-    units = _openai_units(text)
-    assert units[0].startswith("This is sentence number 0")
-    assert len(units[0]) < 80
-    assert all(len(u) <= 650 for u in units[1:])
-    assert " ".join(units) == text
 
 
 # --- framing --------------------------------------------------------------
@@ -408,33 +398,3 @@ class _FakeOpenAI:
             speech = _Speech()
 
         self.audio = _Audio()
-
-
-def test_openai_stream_requests_pcm_first_sentence_alone_and_in_order(monkeypatch):
-    import openai
-
-    _FakeOpenAI.created = []
-    _FakeOpenAI.reject_voice = None
-    monkeypatch.setattr(openai, "OpenAI", _FakeOpenAI)
-    monkeypatch.setattr(remote_stream, "_settings", lambda: {"openai_key": "k", "openai_tts_model": "tts-1"})
-    text = " ".join(f"Sentence number {i} of the spoken reply." for i in range(25))
-    stream = remote_stream.open_pcm_stream("openai", text, "nova", 1.0)
-    assert stream.sample_rate == 24000 and stream.mode == "native"
-    pcm = b"".join(stream.chunks)
-    assert len(_FakeOpenAI.created) >= 2
-    assert all(c["response_format"] == "pcm" and c["voice"] == "nova" for c in _FakeOpenAI.created)
-    assert _FakeOpenAI.created[0]["input"].startswith("Sentence number 0")
-    assert len(_FakeOpenAI.created[0]["input"]) < 80
-    assert len(pcm) == len(_FakeOpenAI.created) * 3 * 480
-
-
-def test_openai_stream_retries_incompatible_voice_with_fallback(monkeypatch):
-    import openai
-
-    _FakeOpenAI.created = []
-    _FakeOpenAI.reject_voice = "marin"
-    monkeypatch.setattr(openai, "OpenAI", _FakeOpenAI)
-    monkeypatch.setattr(remote_stream, "_settings", lambda: {"openai_key": "k", "openai_tts_model": "tts-1"})
-    stream = remote_stream.open_pcm_stream("openai", "A short reply that is spoken aloud.", "marin")
-    assert b"".join(stream.chunks)
-    assert _FakeOpenAI.created[-1]["voice"] == "coral"

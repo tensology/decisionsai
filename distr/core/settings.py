@@ -16,7 +16,6 @@ import copy
 import logging
 import os
 import platform
-import re
 import threading
 import time
 from typing import Dict, Any
@@ -77,6 +76,7 @@ DEFAULT_SETTINGS = {
     'default_project_editor': 'codex',
     'owner_display_name': '',
     'ui_language': 'en',
+    'trial_mode': False,
     'assistant_language': '',
     'artifact_language': '',
     'remote_controls_side': 'right',
@@ -270,14 +270,15 @@ _oracle_migration_run = False
 
 
 def _migrate_legacy_oracle_setting(settings: dict) -> dict:
+    from distr.core.skin_migration import migrate_selected_oracle
+
     global _oracle_migration_run
-    if _oracle_migration_run:
-        return settings
     selected = settings.get('selected_oracle')
-    if isinstance(selected, str) and re.match(r'^\d+\.gif$', selected):
-        from distr.core.skin_migration import migrate_selected_oracle
+    migrated = migrate_selected_oracle(selected) if isinstance(selected, str) and selected else selected
+    if migrated != selected:
+        settings['selected_oracle'] = migrated
+    if not _oracle_migration_run and migrated != selected:
         from distr.core.utils import save_settings_to_db as core_save_settings
-        settings['selected_oracle'] = migrate_selected_oracle(selected)
         try:
             core_save_settings(settings)
             logging.info("Migrated selected_oracle from '%s' to '%s'", selected, settings['selected_oracle'])
@@ -376,7 +377,7 @@ def load_settings_from_db() -> Dict[str, Any]:
         db_overlay = {k: v for k, v in settings.items() if v is not None}
         merged_settings = {**DEFAULT_SETTINGS, **db_overlay}
 
-        # Migrate legacy GIF filename values for selected_oracle (runs at most once per process)
+        # Resolve retired skins and persist the migration once per process.
         merged_settings = _migrate_legacy_oracle_setting(merged_settings)
 
         # Log EULA status for debugging

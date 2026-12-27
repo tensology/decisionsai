@@ -81,9 +81,7 @@ class OracleSkinMixin:
             saved_size = get_skin_size(self._skin_folder, self._skin_config.rendering.default_size_px)
             if saved_size != self.content_size:
                 self.content_size = saved_size
-                settings = load_settings_from_db()
-                settings['sphere_size'] = saved_size
-                save_settings_to_db(settings)
+                save_settings_to_db({'sphere_size': saved_size})
         except Exception:
             pass
 
@@ -92,6 +90,7 @@ class OracleSkinMixin:
 
         # Configure dispatcher with the loaded config
         self._event_dispatcher.set_skin_config(self._skin_config)
+        self._configure_lip_sync()
 
         # Load the idle animation
         idle_resp = self._skin_config.events.get("idle")
@@ -123,6 +122,9 @@ class OracleSkinMixin:
 
             def _preload(resp=response, expected_folder=skin_folder, hook_name=hook):
                 if self._skin_folder != expected_folder or self._skin_config is None:
+                    return
+                lip = getattr(self, "_lip_sync", None)
+                if lip and (lip.is_active or lip.effective_animation(hook_name, resp.animation) != resp.animation):
                     return
                 rendering = self._skin_config.rendering
                 extract_size = int(self.content_size * max(rendering.image_scale, 1.0))
@@ -186,6 +188,7 @@ class OracleSkinMixin:
         self._skin_config = config
         if getattr(self, "_event_dispatcher", None) is not None:
             self._event_dispatcher.set_skin_config(self._skin_config)
+        self._configure_lip_sync()
         logger.info("[ORACLE] Skin config reloaded for '%s'", self._skin_folder)
 
     def _on_direct_oracle_change(self, skin_name: str):
@@ -209,6 +212,11 @@ class OracleSkinMixin:
 
         _folder, config = result
         self._skin_folder = migrated
+        if isinstance(getattr(self, "settings", None), dict):
+            self.settings["selected_oracle"] = migrated
+        app_settings = getattr(QApplication.instance(), "settings", None)
+        if isinstance(app_settings, dict):
+            app_settings["selected_oracle"] = migrated
         self._apply_saved_oracle_background(config)
         if not skin_changed and config == self._skin_config:
             return
@@ -233,26 +241,27 @@ class OracleSkinMixin:
                 saved_size = get_skin_size(migrated, config.rendering.default_size_px)
                 if saved_size != self.content_size:
                     self.content_size = saved_size
-                    settings = load_settings_from_db()
-                    settings['sphere_size'] = saved_size
-                    save_settings_to_db(settings)
+                    save_settings_to_db({'sphere_size': saved_size})
             except Exception:
                 pass
 
         # Recreate renderer
         self._render_strategy = create_renderer(self._skin_config)
 
-        # Update dispatcher config
+        # Drop the previous image before a timer or a TTS stop can repaint it.
+        self._last_raw_skin_pixmap = None
+        self.gif_label.clear()
         self._event_dispatcher.set_skin_config(self._skin_config)
+        self._configure_lip_sync()
 
         # Stop current glow and animation
         self._glow_engine.stop()
         self._stop_all_animation()
 
-        # Load idle animation for the new skin
-        idle_resp = self._skin_config.events.get("idle")
-        if idle_resp:
-            self._play_animation(idle_resp)
+        hook = self._event_dispatcher.get_current_hook()
+        response = self._skin_config.events.get(hook) or self._skin_config.events.get("idle")
+        if response:
+            self._play_animation(response, self._lip_sync.effective_animation(hook, response.animation))
         self._schedule_hot_animation_preload()
 
         # No idle ring — GlowEngine + hooks own visible glow; non-zero alpha here caused a gray rim.
@@ -336,10 +345,20 @@ class OracleSkinMixin:
                 logger.debug("Playing transition: %s", transition_file)
 
         # 2. Switch main animation (skip if same file already playing)
-        anim_path = os.path.join(AVATARS_DIR, self._skin_folder, response.animation)
+        lip_sync = getattr(self, "_lip_sync", None)
+        if lip_sync is not None:
+            lip_sync.set_active_hook(new_hook)
+            effective_animation = lip_sync.effective_animation(new_hook, response.animation)
+        else:
+            effective_animation = response.animation
+        anim_path = os.path.join(AVATARS_DIR, self._skin_folder, effective_animation)
         current_anim = getattr(self, '_current_anim_path', None)
         if anim_path != current_anim:
-            self._play_animation(response)
+            self._play_animation(response, animation_override=effective_animation)
+        elif lip_sync is not None and getattr(self, "_last_raw_skin_pixmap", None) is not None:
+            # Same base animation stays playing (e.g. idle.webm -> talking); refresh
+            # the displayed frame immediately so lip-sync engages or clears cleanly.
+            self._render_skin_pixmap(self._last_raw_skin_pixmap, advance_lip_sync=False)
 
         # 3. Apply glow via GlowEngine. When hands-free is on and this hook has
         # no glow of its own (thinking / tts_response), keep the continuous-mode
@@ -371,12 +390,69 @@ class OracleSkinMixin:
         self._shadow_color = QtGui.QColor(r, g, b, int(255 * alpha))
         self.update()
 
+    def _configure_lip_sync(self):
+        """Sync the reusable AvatarLipSync controller with the loaded skin config."""
+        lip_sync = getattr(self, "_lip_sync", None)
+        if lip_sync is None:
+            return
+        ls_cfg = self._skin_config.lip_sync if self._skin_config is not None else None
+        lip_sync.configure(self._skin_folder, ls_cfg, AVATARS_DIR)
+        player = getattr(self, "_animation_player", None)
+        if player is not None:
+            if not getattr(self, "_lip_sync_clip_connected", False):
+                player.clip_loaded.connect(self._on_lip_sync_clip_loaded)
+                self._lip_sync_clip_connected = True
+            player.set_frame_stepper(lip_sync.step_frame if lip_sync.enabled else None)
+        dispatcher = getattr(self, "_event_dispatcher", None)
+        if dispatcher is not None:
+            lip_sync.set_active_hook(dispatcher.get_current_hook())
+
+    def _on_lip_sync_clip_loaded(self, clip_path: str, frames) -> None:
+        lip_sync = getattr(self, "_lip_sync", None)
+        if lip_sync is not None and lip_sync.enabled:
+            lip_sync.bind_clip_frames(clip_path, frames)
+
+    def push_tts_levels(self, levels, bands=None, hop_ms=20, play_at=None):
+        """Feed live 20 ms TTS loudness + 3-band spectrum into avatar lip-sync."""
+        lip_sync = getattr(self, "_lip_sync", None)
+        if lip_sync is not None:
+            lip_sync.push_levels(levels, bands=bands, hop_ms=hop_ms, play_at=play_at)
+
+    def reset_lip_sync(self):
+        """Snap mouth cleanly back to closed when TTS playback stops."""
+        lip_sync = getattr(self, "_lip_sync", None)
+        if lip_sync is not None:
+            lip_sync.reset()
+            raw = getattr(self, "_last_raw_skin_pixmap", None)
+            if raw is not None and not raw.isNull():
+                self._render_skin_pixmap(raw, advance_lip_sync=False)
+
+    def _on_lip_sync_viseme_changed(self):
+        """Re-composite the latest frame immediately when a viseme transitions."""
+        raw = getattr(self, "_last_raw_skin_pixmap", None)
+        if raw is not None and not raw.isNull():
+            self._render_skin_pixmap(raw, advance_lip_sync=False)
+
     def _on_skin_frame_ready(self, pixmap):
         """Receive a frame from the AnimationPlayer and display it."""
         if pixmap.isNull() or self.content_size <= 0:
             logger.warning("_on_skin_frame_ready: skipped — isNull=%s content_size=%s",
                            pixmap.isNull(), self.content_size)
             return
+        lip_sync = getattr(self, "_lip_sync", None)
+        if lip_sync is not None:
+            lip_sync.prime_tracking(pixmap)
+        self._last_raw_skin_pixmap = pixmap
+        self._render_skin_pixmap(pixmap, advance_lip_sync=False)
+
+    def _render_skin_pixmap(self, pixmap, *, advance_lip_sync: bool = False):
+        """Composite optional live lip-sync and paint the frame into gif_label."""
+        if pixmap.isNull() or self.content_size <= 0:
+            return
+
+        lip_sync = getattr(self, "_lip_sync", None)
+        if lip_sync is not None and lip_sync.is_active:
+            pixmap = lip_sync.composite_frame(pixmap, advance=advance_lip_sync)
 
         scale = 1.0
         offset_x = 0
@@ -445,21 +521,26 @@ class OracleSkinMixin:
             self._webm_view.hide()
         self._current_anim_path = None
 
-    def _play_animation(self, response):
+    def _play_animation(self, response, animation_override=None):
         """Play the animation from an EventResponse.
 
         Passes chroma_key from the skin rendering config to the AnimationPlayer
         so WebM frames get background removal at extraction time.
         """
-        anim_path = os.path.join(AVATARS_DIR, self._skin_folder, response.animation)
+        anim_name = animation_override or response.animation
+        anim_path = os.path.join(AVATARS_DIR, self._skin_folder, anim_name)
         if not os.path.isfile(anim_path):
             still = os.path.splitext(anim_path)[0] + ".webp"
             anim_path = still if os.path.isfile(still) else os.path.join(ORACLE_DIR, "6.webm")
             if not os.path.isfile(anim_path):
-                logger.warning("No Oracle artwork available for %s", response.animation)
+                logger.warning("No Oracle artwork available for %s", anim_name)
                 self._stop_all_animation()
                 self.gif_label.clear()
                 return
+
+        lip_sync = getattr(self, "_lip_sync", None)
+        if lip_sync is not None:
+            lip_sync.reset_tracking(anim_path)
 
         # Stop any WebMView if it was previously used
         if self._webm_view is not None:
@@ -587,9 +668,7 @@ class OracleSkinMixin:
     def save_listening_state(self):
         """Save the current listening state to settings"""
         try:
-            settings = load_settings_from_db()
-            settings['last_listening_state'] = self.is_listening
-            save_settings_to_db(settings)
+            save_settings_to_db({'last_listening_state': self.is_listening})
             logging.debug(f"Saved listening state: {self.is_listening}")
         except Exception as e:
             logging.error(f"Error saving listening state: {e}")

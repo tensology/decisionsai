@@ -8,6 +8,8 @@
     var actionsData = [];
     var isRecording = false;
     var actionSelectionSeq = 0;
+    var currentSemanticSteps = [];
+    var semanticStepsDirty = false;
     var workspace = document.getElementById("actions-workspace");
     var backButton = document.getElementById("action-back");
 
@@ -270,10 +272,18 @@
         var hasRecording = !isInstr && (action.recording_filename || "");
         var playDetail = document.getElementById("detail-play-btn");
         if (playDetail) playDetail.classList.toggle("hidden", !hasRecording);
+        var bjDetail = document.getElementById("detail-basejump-btn");
+        if (bjDetail) bjDetail.classList.toggle("hidden", !hasRecording);
         var recDetail = document.getElementById("detail-record-btn");
         var stopDetail = document.getElementById("detail-stop-btn");
         if (recDetail) recDetail.classList.remove("hidden");
         if (stopDetail) stopDetail.classList.add("hidden");
+
+        if (hasRecording) {
+            loadSemanticSteps(action.id);
+        } else {
+            clearSemanticSteps();
+        }
 
         renderList(actionsData);
         if (window.matchMedia("(max-width: 1023px)").matches) backButton.focus({ preventScroll: true });
@@ -345,6 +355,161 @@
                 }
             })
             .catch(function(e) { showSnackbar(e.message || "Failed to save action", "error"); });
+    }
+
+    function clearSemanticSteps() {
+        currentSemanticSteps = [];
+        semanticStepsDirty = false;
+        var panel = document.getElementById("action-steps-panel");
+        var list = document.getElementById("action-steps-list");
+        var saveBtn = document.getElementById("action-steps-save");
+        if (panel) panel.classList.add("hidden");
+        if (list) list.innerHTML = "";
+        if (saveBtn) saveBtn.classList.add("hidden");
+    }
+
+    function renderSemanticSteps(steps, appsUsed) {
+        var panel = document.getElementById("action-steps-panel");
+        var list = document.getElementById("action-steps-list");
+        var meta = document.getElementById("action-steps-meta");
+        var appsEl = document.getElementById("action-steps-apps");
+        var saveBtn = document.getElementById("action-steps-save");
+        if (!panel || !list) return;
+        currentSemanticSteps = Array.isArray(steps) ? steps.slice() : [];
+        if (!currentSemanticSteps.length) {
+            panel.classList.add("hidden");
+            return;
+        }
+        panel.classList.remove("hidden");
+        if (meta) meta.textContent = currentSemanticSteps.length + " compiled step" + (currentSemanticSteps.length === 1 ? "" : "s");
+        if (appsEl) appsEl.textContent = (appsUsed && appsUsed.length) ? ("Apps: " + appsUsed.join(", ")) : "";
+        if (saveBtn) saveBtn.classList.toggle("hidden", !semanticStepsDirty);
+
+        list.innerHTML = "";
+        currentSemanticSteps.forEach(function(step, idx) {
+            var row = document.createElement("div");
+            row.className = "flex items-center gap-2 px-2.5 py-1.5 rounded bg-[#1a1f3a] border border-white/10 text-xs text-gray-200";
+            var badge = "<span class=\"px-1.5 py-0.5 rounded bg-white/10 text-gray-300 font-mono text-[11px] flex-shrink-0\">" + escapeAttr(step.kind || "step") + "</span>";
+            var risk = step.risk_flag ? "<span class=\"px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px] flex-shrink-0\">review</span>" : "";
+            var bodyHtml = "";
+            if (step.kind === "type") {
+                var val = (step.params && typeof step.params.text === "string") ? step.params.text : "";
+                bodyHtml = "<input type=\"text\" class=\"step-type-input flex-1 min-w-0 px-2 py-1 rounded bg-[#152054] border border-white/15 text-white text-xs focus:border-[#f97316] focus:outline-none\" data-idx=\"" + idx + "\" value=\"" + escapeAttr(val) + "\" placeholder=\"Text or {{param}}\">";
+            } else {
+                bodyHtml = "<span class=\"flex-1 min-w-0 truncate\">" + escapeAttr(step.summary || "") + "</span>";
+            }
+            row.innerHTML = "<span class=\"text-gray-500 w-5 text-right flex-shrink-0\">" + (idx + 1) + ".</span>" + badge + bodyHtml + risk +
+                "<div class=\"flex items-center gap-0.5 flex-shrink-0\">" +
+                "<button type=\"button\" class=\"step-up-btn text-gray-400 hover:text-white px-1 disabled:opacity-30\" data-idx=\"" + idx + "\"" + (idx === 0 ? " disabled" : "") + " title=\"Move up\" aria-label=\"Move step up\">&uarr;</button>" +
+                "<button type=\"button\" class=\"step-down-btn text-gray-400 hover:text-white px-1 disabled:opacity-30\" data-idx=\"" + idx + "\"" + (idx === currentSemanticSteps.length - 1 ? " disabled" : "") + " title=\"Move down\" aria-label=\"Move step down\">&darr;</button>" +
+                "<button type=\"button\" class=\"step-test-btn text-green-400 hover:text-green-300 px-1\" data-idx=\"" + idx + "\" title=\"Test step\" aria-label=\"Test step\">&#9654;</button>" +
+                "<button type=\"button\" class=\"step-delete-btn text-gray-400 hover:text-red-400 px-1\" data-idx=\"" + idx + "\" title=\"Remove step\" aria-label=\"Remove step\">&times;</button>" +
+                "</div>";
+            list.appendChild(row);
+        });
+
+        list.querySelectorAll(".step-type-input").forEach(function(inp) {
+            inp.addEventListener("input", function() {
+                var i = parseInt(inp.getAttribute("data-idx"), 10);
+                if (currentSemanticSteps[i]) {
+                    currentSemanticSteps[i].params = currentSemanticSteps[i].params || {};
+                    currentSemanticSteps[i].params.text = inp.value;
+                    semanticStepsDirty = true;
+                    if (saveBtn) saveBtn.classList.remove("hidden");
+                }
+            });
+        });
+        list.querySelectorAll(".step-up-btn").forEach(function(btn) {
+            btn.addEventListener("click", function() {
+                var i = parseInt(btn.getAttribute("data-idx"), 10);
+                if (i > 0) {
+                    var tmp = currentSemanticSteps[i - 1];
+                    currentSemanticSteps[i - 1] = currentSemanticSteps[i];
+                    currentSemanticSteps[i] = tmp;
+                    semanticStepsDirty = true;
+                    renderSemanticSteps(currentSemanticSteps, appsUsed);
+                }
+            });
+        });
+        list.querySelectorAll(".step-down-btn").forEach(function(btn) {
+            btn.addEventListener("click", function() {
+                var i = parseInt(btn.getAttribute("data-idx"), 10);
+                if (i >= 0 && i < currentSemanticSteps.length - 1) {
+                    var tmp = currentSemanticSteps[i + 1];
+                    currentSemanticSteps[i + 1] = currentSemanticSteps[i];
+                    currentSemanticSteps[i] = tmp;
+                    semanticStepsDirty = true;
+                    renderSemanticSteps(currentSemanticSteps, appsUsed);
+                }
+            });
+        });
+        list.querySelectorAll(".step-test-btn").forEach(function(btn) {
+            btn.addEventListener("click", function() {
+                var i = parseInt(btn.getAttribute("data-idx"), 10);
+                if (!currentActionId) return;
+                fetch("/api/actions/" + currentActionId + "/steps/" + (i + 1) + "/test", { method: "POST" })
+                    .then(function(r) {
+                        if (!r.ok) return r.json().then(function(e) { throw new Error(e.detail || "Step test failed"); });
+                        return r.json();
+                    })
+                    .then(function(res) { showSnackbar("Step " + (i + 1) + ": " + (res.outcome || "ok"), "success"); })
+                    .catch(function(e) { showSnackbar(e.message || "Step test failed", "error"); });
+            });
+        });
+        list.querySelectorAll(".step-delete-btn").forEach(function(btn) {
+            btn.addEventListener("click", function() {
+                var i = parseInt(btn.getAttribute("data-idx"), 10);
+                currentSemanticSteps.splice(i, 1);
+                semanticStepsDirty = true;
+                renderSemanticSteps(currentSemanticSteps, appsUsed);
+            });
+        });
+    }
+
+    function loadSemanticSteps(actionId) {
+        semanticStepsDirty = false;
+        fetch("/api/actions/" + actionId + "/semantic")
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(data) {
+                if (data && currentActionId === actionId) {
+                    renderSemanticSteps(data.steps || [], data.apps_used || []);
+                }
+            })
+            .catch(function() { clearSemanticSteps(); });
+    }
+
+    function saveSemanticSteps() {
+        if (!currentActionId || !semanticStepsDirty) return;
+        fetch("/api/actions/" + currentActionId + "/steps", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ steps: currentSemanticSteps })
+        })
+            .then(function(r) {
+                if (!r.ok) return r.json().then(function(e) { throw new Error(e.detail || "Save failed"); });
+                return r.json();
+            })
+            .then(function(data) {
+                semanticStepsDirty = false;
+                renderSemanticSteps(data.steps || [], data.apps_used || []);
+                showSnackbar("Action steps saved", "success");
+            })
+            .catch(function(e) { showSnackbar(e.message || "Failed to save steps", "error"); });
+    }
+
+    function runViaBasejump() {
+        if (!currentActionId) return;
+        fetch("/api/actions/" + currentActionId + "/handoff-basejump", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ execute: true })
+        })
+            .then(function(r) {
+                if (!r.ok) return r.json().then(function(e) { throw new Error(e.detail || "Basejump handoff failed"); });
+                return r.json();
+            })
+            .then(function() { showSnackbar("Sent action context to Basejump", "success"); })
+            .catch(function(e) { showSnackbar(e.message || "Basejump handoff failed", "error"); });
     }
 
     function playAction() {
@@ -468,6 +633,8 @@
     document.getElementById("action-update") && document.getElementById("action-update").addEventListener("click", saveAction);
     document.getElementById("action-remove") && document.getElementById("action-remove").addEventListener("click", removeAction);
     document.getElementById("detail-play-btn") && document.getElementById("detail-play-btn").addEventListener("click", playAction);
+    document.getElementById("detail-basejump-btn") && document.getElementById("detail-basejump-btn").addEventListener("click", runViaBasejump);
+    document.getElementById("action-steps-save") && document.getElementById("action-steps-save").addEventListener("click", saveSemanticSteps);
     document.getElementById("detail-record-btn") && document.getElementById("detail-record-btn").addEventListener("click", startRecording);
     document.getElementById("detail-stop-btn") && document.getElementById("detail-stop-btn").addEventListener("click", stopRecording);
 
@@ -494,8 +661,51 @@
         });
     }
 
+    var actionStateSource = null;
+
+    function syncRecordingState() {
+        fetch("/api/actions/state")
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(st) {
+                if (st) setRecordingState(Boolean(st.recording || st.recording_starting));
+            })
+            .catch(function() {});
+    }
+
+    function connectActionStateStream() {
+        if (typeof window.EventSource !== "function") {
+            syncRecordingState();
+            return;
+        }
+        try {
+            actionStateSource = new EventSource("/api/actions/events");
+            actionStateSource.addEventListener("state", function(ev) {
+                try {
+                    var st = JSON.parse(ev.data || "{}");
+                    var nextRec = Boolean(st.recording || st.recording_starting);
+                    var wasRec = isRecording;
+                    setRecordingState(nextRec);
+                    if (wasRec && !nextRec) {
+                        loadActions(true).then(function() {
+                            if (currentActionId) selectAction(currentActionId, true);
+                        });
+                    }
+                } catch (e) {}
+            });
+            window.addEventListener("beforeunload", function() {
+                if (actionStateSource) {
+                    try { actionStateSource.close(); } catch (e) {}
+                    actionStateSource = null;
+                }
+            });
+        } catch (e) {
+            syncRecordingState();
+        }
+    }
+
     if (document.getElementById("actions-list")) {
         bindActionListKeyboard();
         loadActions();
+        connectActionStateStream();
     }
 })();

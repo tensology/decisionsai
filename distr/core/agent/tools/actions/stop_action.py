@@ -45,8 +45,15 @@ class StopActionTool(BaseTool):
             # Send event via queue (signals don't work across processes)
             if self.event_queue:
                 try:
-                    self.event_queue.put(('stop_action', {}))
+                    from distr.core.actions.ipc_ack import new_ack_id, wait_for_ack
+                    ack_id = new_ack_id()
+                    self.event_queue.put(('stop_action', {'ack_id': ack_id}))
                     logger.info("Emitted stop_action event via queue")
+                    ack = wait_for_ack(ack_id, timeout_s=0.35)
+                    if ack is not None:
+                        if not ack.get("ok"):
+                            return f"Error: {ack.get('message') or 'Could not stop action.'}"
+                        return str(ack.get("message") or "Stopped action.")
                     return "Stopped action."
                 except Exception as e:
                     logger.error(f"Failed to emit stop_action event: {e}")

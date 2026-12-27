@@ -1694,7 +1694,37 @@ class ScreenshotAnalyzerTool(BaseTool):
                         time.sleep(0.05)
                         text_to_type = act.get('text', '')
                         if text_to_type:
-                            pyautogui.typewrite(text_to_type, interval=0.02)
+                            if text_to_type.isascii():
+                                pyautogui.typewrite(text_to_type, interval=0.02)
+                            else:
+                                # pyautogui.typewrite drops non-ASCII characters and breaks on non-US layouts.
+                                import subprocess as _sp
+
+                                if platform.system() == 'Darwin':
+                                    prev_clip = None
+                                    try:
+                                        prev_clip = _sp.check_output(["pbpaste"])
+                                    except Exception:
+                                        pass
+                                    _sp.run(["pbcopy"], input=text_to_type.encode("utf-8"), check=True)
+                                    pyautogui.hotkey('command', 'v')
+                                    time.sleep(0.05)
+                                    if prev_clip is not None:
+                                        try:
+                                            _sp.run(["pbcopy"], input=prev_clip, check=False)
+                                        except Exception:
+                                            pass
+                                else:
+                                    try:
+                                        import pyperclip
+
+                                        prev_clip = pyperclip.paste()
+                                        pyperclip.copy(text_to_type)
+                                        pyautogui.hotkey('ctrl', 'v')
+                                        time.sleep(0.05)
+                                        pyperclip.copy(prev_clip)
+                                    except Exception:
+                                        pyautogui.typewrite(text_to_type, interval=0.02)
                         results.append(f"Typed '{text_to_type}' in {desc} at ({x},{y})")
                     elif action_type == 'clear':
                         pyautogui.click()

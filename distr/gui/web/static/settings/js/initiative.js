@@ -3,6 +3,8 @@
 (function() {
     var STATUS_POLL_MS = 12000;
     var _statusTimer = null;
+    var _loaded = false;
+    var _saveTimer = null;
     var FIELDS = {
         level: 'initiative_level',
         allowTelegram: 'initiative_allow_telegram',
@@ -83,6 +85,7 @@
         syncOwnPanel(level);
         document.querySelectorAll('.initiative-btn').forEach(function(btn) {
             var isActive = btn.dataset.level === level;
+            btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
             btn.classList.toggle('border-[#f97316]', isActive);
             btn.classList.toggle('bg-[#f97316]/10', isActive);
             btn.classList.toggle('shadow-[0_0_0_1px_rgba(249,115,22,0.15)]', isActive);
@@ -90,21 +93,43 @@
         });
     }
 
+    function scheduleAutoSave(delayMs) {
+        if (!_loaded) return;
+        if (_saveTimer) clearTimeout(_saveTimer);
+        if (!delayMs) {
+            window.saveInitiativeSettings({ silent: true });
+            return;
+        }
+        _saveTimer = setTimeout(function() {
+            _saveTimer = null;
+            window.saveInitiativeSettings({ silent: true });
+        }, delayMs);
+    }
+
     function init() {
         document.querySelectorAll('.initiative-btn').forEach(function(btn) {
             btn.addEventListener('click', function() {
                 setLevel(btn.dataset.level);
                 applyLevelDefaults(btn.dataset.level);
+                scheduleAutoSave(0);
             });
         });
         document.querySelectorAll('input[name="' + FIELDS.ownChannel + '"]').forEach(function(r) {
-            r.addEventListener('change', function() { syncOwnPanel(); });
-        });
-        var inlineSaveBtn = document.getElementById('initiative-inline-save');
-        if (inlineSaveBtn) {
-            inlineSaveBtn.addEventListener('click', function() {
-                window.saveInitiativeSettings();
+            r.addEventListener('change', function() {
+                syncOwnPanel();
+                scheduleAutoSave(0);
             });
+        });
+        var tabRoot = document.getElementById('tab-initiative');
+        if (tabRoot) {
+            tabRoot.querySelectorAll('input[type="checkbox"]').forEach(function(cb) {
+                cb.addEventListener('change', function() { scheduleAutoSave(0); });
+            });
+        }
+        var ownerWhatsapp = document.getElementById(FIELDS.ownerWhatsapp);
+        if (ownerWhatsapp) {
+            ownerWhatsapp.addEventListener('input', function() { scheduleAutoSave(500); });
+            ownerWhatsapp.addEventListener('change', function() { scheduleAutoSave(0); });
         }
         loadInitiativeSettings();
         startInitiativeStatusPoll();
@@ -285,13 +310,14 @@
             var qEnd = document.getElementById(FIELDS.quietEnd);
             if (qEnd && data.initiative_quiet_hours_end !== undefined) qEnd.value = String(data.initiative_quiet_hours_end);
             setOwnChannel(data.initiative_own_channel || '');
-        }).catch(function() {});
-        loadAssistantNudges();
+            _loaded = true;
+        }).catch(function() { _loaded = true; });
 
         updateDraftNavBadge(0);
     };
 
-    window.saveInitiativeSettings = function() {
+    window.saveInitiativeSettings = function(opts) {
+        opts = opts || {};
         var payload = {
             initiative_level: document.getElementById(FIELDS.level).value,
             initiative_allow_telegram: document.getElementById(FIELDS.allowTelegram).checked,
@@ -320,14 +346,14 @@
             initiative_quiet_hours_start: parseInt((document.getElementById(FIELDS.quietStart) || {}).value || '22', 10),
             initiative_quiet_hours_end: parseInt((document.getElementById(FIELDS.quietEnd) || {}).value || '7', 10),
         };
-        fetch('/api/initiative', {
+        return fetch('/api/initiative', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
         }).then(function(r) {
             return r.json().catch(function() { return {}; }).then(function(data) {
                 if (r.ok && data.success !== false) {
-                    showNotification('Initiative settings saved', 'success');
+                    if (!opts.silent) showNotification('Initiative settings saved', 'success');
                 } else {
                     showNotification((data && data.error) || 'Failed to save', 'error');
                 }

@@ -1,0 +1,37 @@
+{
+  "case_id": "ticket_518_mailshot_retry",
+  "description": "Anonymized replay of Mailshot client email ticket hitting 402 billing wall, then 40-round limit, then completing with passing tests and previously getting falsely blocked by G1.",
+  "ticket": {
+    "id": 518,
+    "title": "Client issue: Authentication Code Emails - Incorrect Timestamps",
+    "source_provider": "mailshot",
+    "source_turn_id": "email-ac44f37c3c6998f5640c21a5",
+    "source_request_quote": "Run this through the workflow: Client issue about authentication code email timestamps not matching actual send time."
+  },
+  "attempts": [
+    {
+      "attempt": 1,
+      "provider": "openrouter",
+      "error": "402: {\"message\":\"This request requires more credits, or fewer max_tokens. You requested up to 32768 tokens, but can only afford 4985.\"}",
+      "expected_billing_action": "failover"
+    },
+    {
+      "attempt": 2,
+      "max_rounds": 40,
+      "turns_executed": 41,
+      "files_touched": ["app/services/mailer.py", "snuza_admin/settings.py"],
+      "partial_summary": "Django admin timezone updated to Africa/Johannesburg; still tracing outbound mail Date header."
+    },
+    {
+      "attempt": 3,
+      "max_rounds": 40,
+      "turns_executed": 12,
+      "files_touched": ["app/services/mailer.py", "tests/test_mailer.py"],
+      "checks_passed": [
+        "python -m pytest tests/test_mailer.py -q",
+        "python -m ruff check app/services/mailer.py tests/test_mailer.py"
+      ],
+      "final_status": "completed"
+    }
+  ]
+}

@@ -64,7 +64,7 @@ class RetiredTTSProviderDescriptor(TTSProviderDescriptor):
         return RuntimeError(
             f"{self.display_name} has been removed from DecisionsAI "
             f"(too slow or unsupported on this platform). "
-            f"Choose Kokoro, OpenAI, ElevenLabs, Coqui, or Supertonic in Settings → General."
+            f"Choose Kokoro, Fish Audio, ElevenLabs, Coqui, or Supertonic in Settings → General."
         )
 
     def create_service(

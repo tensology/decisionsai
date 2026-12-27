@@ -163,12 +163,15 @@ class CoquiDescriptor(TTSProviderDescriptor):
                     # speaker=None: idiap Synthesizer defaults speaker_name to ""; empty string is
                     # not None and triggers CloningMixin voice-cache logic incorrectly for previews.
                     clamped_speed = max(0.5, min(2.0, float(speed)))
+                    from distr.core.agent.services.tts.coqui import _resolve_xtts_language
+
+                    xtts_lang = _resolve_xtts_language()
                     try:
                         wav = tts.tts(
                             text=text,
                             speaker=None,
                             speaker_wav=ref_path,
-                            language="en",
+                            language=xtts_lang,
                             split_sentences=False,
                             speed=clamped_speed,
                         )
@@ -177,7 +180,7 @@ class CoquiDescriptor(TTSProviderDescriptor):
                             text=text,
                             speaker=None,
                             speaker_wav=ref_path,
-                            language="en",
+                            language=xtts_lang,
                             split_sentences=False,
                         )
                     if hasattr(wav, "detach"):

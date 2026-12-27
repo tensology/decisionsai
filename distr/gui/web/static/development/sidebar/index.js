@@ -800,6 +800,7 @@ export function createSidebar({ context, actions, el }) {
         return board?.provider === 'decisions';
     }
     function boardTerminalActionHtml(board) {
+        if (actions.isVideoBoard?.(board)) return '';
         const { linked, running } = boardTerminalState(board);
         if (!linked) {
             if (!boardCanEditTerminalCommands(board)) return '';
@@ -877,10 +878,14 @@ export function createSidebar({ context, actions, el }) {
         const selectTitle = isJira
             ? `${boardName} (Jira${board.project_key ? ` · ${board.project_key}` : ''})`
             : boardName;
+        const isVideo = Boolean(actions.isVideoBoard?.(board));
+        const newThreadButton = isVideo
+            ? ''
+            : `<button class="board-row-action board-new-chat" type="button" data-board-new-chat="${actions.escapeHtml(board.key)}" aria-label="New thread in ${actions.escapeHtml(board.name || 'board')}" title="New thread in board"><span aria-hidden="true">+</span></button>`;
         const projectRow = `<div class="project-row${selected ? ' active' : ''}">
             ${hasTasks ? `<button class="project-toggle project-folder${collapsed ? '' : ' expanded'}" type="button" data-board-toggle="${actions.escapeHtml(board.key)}" aria-expanded="${String(!collapsed)}" aria-label="${collapsed ? 'Expand' : 'Collapse'} ${actions.escapeHtml(board.name || 'board')} threads"><span class="folder-icon">${boardFolderIconHtml(true)}${busyIcon}</span></button>` : `<span class="project-toggle project-folder empty" aria-hidden="true"><span class="folder-icon">${boardFolderIconHtml(false)}</span></span>`}
             <button class="project-select" type="button" data-board-select="${actions.escapeHtml(board.key)}" title="${actions.escapeHtml(selectTitle)}"${selected ? ' aria-current="true"' : ''}><span class="project-select-name">${actions.escapeHtml(displayName)}</span>${isJira ? '<small class="project-jira-badge">Jira</small>' : ''}</button>
-            <div class="board-row-tail${hasTasks ? ' has-threads' : ''}">${kanbanButton}${boardTerminalActionHtml(board)}<button class="board-row-action board-new-chat" type="button" data-board-new-chat="${actions.escapeHtml(board.key)}" aria-label="New thread in ${actions.escapeHtml(board.name || 'board')}" title="New thread in board"><span aria-hidden="true">+</span></button></div>
+            <div class="board-row-tail${hasTasks ? ' has-threads' : ''}">${kanbanButton}${boardTerminalActionHtml(board)}${newThreadButton}</div>
         </div>`;
         return `<section class="project-group${running ? ' has-running-thread' : ''}${ready ? ' has-ready-thread' : ''}" data-board-group="${actions.escapeHtml(board.key)}">
             ${projectRow}

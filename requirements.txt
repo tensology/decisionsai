@@ -74,6 +74,7 @@ pydub
 tqdm
 # kokoro-onnx 0.4.x+ works with v1.0 model files
 kokoro-onnx>=0.4.0
+onnx>=1.16  # Expose bundled Kokoro phoneme durations for avatar playback
 # Supertonic: lightweight on-device ONNX TTS with importable Voice Builder JSON styles
 supertonic>=1.3.0
 # Chatterbox: local TTS with zero-shot voice cloning from reference audio.

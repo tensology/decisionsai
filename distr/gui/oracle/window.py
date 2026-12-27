@@ -18,6 +18,7 @@ from distr.core.hotkeys import (
     DEFAULTS as HOTKEY_DEFAULTS,
 )
 from distr.gui.oracle.animation_player import AnimationPlayer
+from distr.gui.oracle.lip_sync import AvatarLipSync
 from distr.gui.oracle.chat_bubble import ChatBubbleWidget
 from distr.gui.oracle.event_dispatcher import EventHookDispatcher
 from distr.gui.oracle.file_drop import FileDropMixin
@@ -431,6 +432,9 @@ class OracleWindow(
 
         self._animation_player = AnimationPlayer(self)
         self._animation_player.frame_ready.connect(self._on_skin_frame_ready)
+
+        self._last_raw_skin_pixmap = None
+        self._lip_sync = AvatarLipSync(on_viseme_changed=self._on_lip_sync_viseme_changed)
 
         # WebM view for avatar skins (uses QWebEngineView for VP9 alpha transparency)
         self._webm_view = None  # Created lazily when an avatar skin is loaded

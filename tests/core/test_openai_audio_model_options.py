@@ -14,13 +14,6 @@ from distr.core.agent.constants import (
 )
 from distr.core.agent.config_loader import resolve_stt_config
 from distr.core.agent.services.stt.openai import OpenAIWhisperSTTService
-from distr.core.agent.services.tts.openai_tts_config import (
-    DEFAULT_OPENAI_TTS_MODEL,
-    openai_tts_supports_instructions,
-    resolve_openai_tts_model,
-    resolve_openai_tts_model_for_voice,
-    voices_for_openai_tts_model,
-)
 from distr.core.agent.services.tts.elevenlabs_config import (
     DEFAULT_ELEVENLABS_TTS_MODEL,
     ELEVENLABS_TTS_MODEL_OPTIONS,
@@ -28,61 +21,18 @@ from distr.core.agent.services.tts.elevenlabs_config import (
 )
 
 
-def test_openai_tts_default_remains_tts_1():
-    assert DEFAULT_OPENAI_TTS_MODEL == "tts-1"
-    assert resolve_openai_tts_model(None) == "tts-1"
-    assert resolve_openai_tts_model("bogus") == "tts-1"
-    assert resolve_openai_tts_model("gpt-4o-mini-tts") == "gpt-4o-mini-tts"
-    assert resolve_openai_tts_model("tts-1-hd") == "tts-1-hd"
+def test_openai_tts_descriptor_is_retired_stub():
+    from distr.core.agent.services.tts.openai_descriptor import OpenAIDescriptor
+    from distr.core.agent.services.tts.retired_tts_descriptor import RetiredTTSProviderDescriptor
 
-
-def test_openai_tts_instructions_only_on_gpt4o_mini():
-    assert openai_tts_supports_instructions("gpt-4o-mini-tts")
-    assert not openai_tts_supports_instructions("tts-1")
-    assert not openai_tts_supports_instructions("tts-1-hd")
-
-
-def test_openai_tts_voice_sets_gate_by_model():
-    legacy = voices_for_openai_tts_model("tts-1")
-    steerable = voices_for_openai_tts_model("gpt-4o-mini-tts")
-    assert "alloy" in legacy
-    assert "marin" not in legacy
-    assert "marin" in steerable
-    assert "cedar" in steerable
-
-
-def test_openai_tts_deprecation_warning_before_and_auto_retirement_on_jan_6_2027(monkeypatch):
-    from datetime import date
-    from distr.core.agent.services.tts import openai_descriptor
-    from distr.core.agent.services.tts.openai_tts_config import (
-        OPENAI_TTS_RETIREMENT_DATE,
-        is_openai_tts_retired,
-        openai_tts_deprecation_notice,
-    )
-
-    assert OPENAI_TTS_RETIREMENT_DATE == date(2027, 1, 6)
-    assert is_openai_tts_retired(date(2027, 1, 5)) is False
-    assert is_openai_tts_retired(date(2027, 1, 6)) is True
-    assert is_openai_tts_retired(date(2027, 1, 7)) is True
-
-    before_notice = openai_tts_deprecation_notice(date(2027, 1, 5))
-    assert before_notice["deprecated"] is True
-    assert before_notice["retired"] is False
-    assert before_notice["retirement_date"] == "2027-01-06"
-    assert "January 6, 2027" in before_notice["message"]
-
-    after_notice = openai_tts_deprecation_notice(date(2027, 1, 6))
-    assert after_notice["deprecated"] is True
-    assert after_notice["retired"] is True
-    assert "retired" in after_notice["message"].lower()
-
-    desc = openai_descriptor.OpenAIDescriptor()
-    monkeypatch.setattr(openai_descriptor, "is_openai_tts_retired", lambda: False)
-    assert desc.enabled is True
-
-    monkeypatch.setattr(openai_descriptor, "is_openai_tts_retired", lambda: True)
+    desc = OpenAIDescriptor()
+    assert isinstance(desc, RetiredTTSProviderDescriptor)
+    assert desc.id == "openai"
     assert desc.enabled is False
-    with pytest.raises(RuntimeError, match="January 6, 2027"):
+    assert desc.normalize_provider_name("OpenAI (Online)") == "openai"
+    assert desc.get_voices() == []
+
+    with pytest.raises(RuntimeError, match="retired"):
         desc.create_service(
             {"api_key": "sk-test", "voice_id": "alloy"},
             settings={},
@@ -90,39 +40,8 @@ def test_openai_tts_deprecation_warning_before_and_auto_retirement_on_jan_6_2027
             is_hands_free=False,
             models_dir="",
         )
-    with pytest.raises(RuntimeError, match="January 6, 2027"):
+    with pytest.raises(RuntimeError, match="retired"):
         desc.generate_audio("Hello", "alloy", 1.0, "/tmp/unused.wav")
-
-
-def test_openai_tts_upgrades_model_when_realtime_voice_needs_it():
-    assert resolve_openai_tts_model_for_voice("tts-1", "marin") == "gpt-4o-mini-tts"
-    assert resolve_openai_tts_model_for_voice("tts-1", "coral") == "tts-1"
-    assert (
-        resolve_openai_tts_model_for_voice("gpt-4o-mini-tts", "marin")
-        == "gpt-4o-mini-tts"
-    )
-
-
-def test_openai_tts_service_passes_selected_model_and_instructions():
-    pytest.importorskip("openai")
-    from distr.core.agent.services.tts.openai import OpenAITTSService
-
-    service = OpenAITTSService.__new__(OpenAITTSService)
-    service.model = resolve_openai_tts_model("gpt-4o-mini-tts")
-    service.voice_id = "coral"
-    service.instructions = "Speak warmly and calmly."
-
-    kwargs = OpenAITTSService._speech_create_kwargs(service, "Hello there.")
-    assert kwargs["model"] == "gpt-4o-mini-tts"
-    assert kwargs["voice"] == "coral"
-    assert kwargs["input"] == "Hello there."
-    assert kwargs["instructions"] == "Speak warmly and calmly."
-    assert kwargs["speed"] == 1.0
-
-    service.model = "tts-1"
-    kwargs_legacy = OpenAITTSService._speech_create_kwargs(service, "Hello there.")
-    assert kwargs_legacy["model"] == "tts-1"
-    assert "instructions" not in kwargs_legacy
 
 
 def test_openai_stt_batch_models_selectable_via_resolve_stt_config():
@@ -265,136 +184,6 @@ def test_agent_openai_stt_wires_prompt_and_noise_from_settings(monkeypatch):
     assert captured["model"] == "gpt-4o-mini-transcribe"
     assert captured["prompt"] == "keyword hints"
     assert captured["noise_reduction"] == "near_field"
-
-
-def test_openai_descriptor_create_service_passes_model_and_instructions(monkeypatch):
-    from distr.core.agent.services.tts.openai_descriptor import OpenAIDescriptor
-    import distr.core.agent.services as services_mod
-
-    captured = {}
-
-    class FakeTTS:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        def set_hands_free(self, enabled):
-            captured["hands_free"] = enabled
-
-    monkeypatch.setattr(services_mod, "OpenAITTSService", FakeTTS)
-
-    desc = OpenAIDescriptor()
-    svc = desc.create_service(
-        {"api_key": "k", "voice_id": "marin"},
-        settings={
-            "playback_speed": 1.0,
-            "openai_tts_model": "gpt-4o-mini-tts",
-            "openai_tts_instructions": "Warm and clear",
-            "_event_queue": None,
-        },
-        stt_service=None,
-        is_hands_free=True,
-        models_dir="/tmp",
-    )
-    assert svc is not None
-    assert captured["model"] == "gpt-4o-mini-tts"
-    assert captured["instructions"] == "Warm and clear"
-    assert captured["voice_id"] == "marin"
-    assert captured["hands_free"] is True
-
-
-def test_openai_descriptor_sample_generation_upgrades_model_for_marin(
-    monkeypatch, tmp_path
-):
-    from distr.core.agent.services.tts.openai_descriptor import OpenAIDescriptor
-
-    captured = []
-
-    class _Response:
-        def stream_to_file(self, path):
-            Path(path).write_bytes(b"fake-mp3")
-
-    class _Speech:
-        def create(self, **kwargs):
-            captured.append(kwargs)
-            return _Response()
-
-    fake_openai = SimpleNamespace(
-        OpenAI=lambda **_kwargs: SimpleNamespace(
-            audio=SimpleNamespace(speech=_Speech())
-        )
-    )
-    fake_soundfile = SimpleNamespace(
-        read=lambda *_args, **_kwargs: ([0.0], 24000),
-        write=lambda *_args, **_kwargs: None,
-    )
-    monkeypatch.setitem(sys.modules, "openai", fake_openai)
-    monkeypatch.setitem(sys.modules, "soundfile", fake_soundfile)
-    monkeypatch.setattr(
-        "distr.core.utils.load_settings_from_db",
-        lambda: {"openai_key": "key", "openai_tts_model": "tts-1"},
-    )
-    monkeypatch.setattr(
-        "distr.core.audio.tts_handler._resample_audio",
-        lambda audio, sample_rate, _target: (audio, sample_rate),
-    )
-
-    OpenAIDescriptor().generate_audio(
-        "Hello", "marin", 1.0, str(tmp_path / "reply.wav")
-    )
-
-    assert captured[0]["voice"] == "marin"
-    assert captured[0]["model"] == "gpt-4o-mini-tts"
-
-
-def test_openai_descriptor_retries_voice_enum_rejection_with_stable_fallback(
-    monkeypatch, tmp_path
-):
-    from distr.core.agent.services.tts.openai_descriptor import OpenAIDescriptor
-
-    captured = []
-
-    class _Response:
-        def stream_to_file(self, path):
-            Path(path).write_bytes(b"fake-mp3")
-
-    class _Speech:
-        def create(self, **kwargs):
-            captured.append(kwargs)
-            if len(captured) == 1:
-                raise RuntimeError("400 enum body voice input should be alloy or coral")
-            return _Response()
-
-    monkeypatch.setitem(
-        sys.modules,
-        "openai",
-        SimpleNamespace(
-            OpenAI=lambda **_kwargs: SimpleNamespace(
-                audio=SimpleNamespace(speech=_Speech())
-            )
-        ),
-    )
-    monkeypatch.setitem(
-        sys.modules,
-        "soundfile",
-        SimpleNamespace(
-            read=lambda *_args, **_kwargs: ([0.0], 24000),
-            write=lambda *_args, **_kwargs: None,
-        ),
-    )
-    monkeypatch.setattr(
-        "distr.core.utils.load_settings_from_db",
-        lambda: {"openai_key": "key", "openai_tts_model": "tts-1"},
-    )
-    monkeypatch.setattr(
-        "distr.core.audio.tts_handler._resample_audio",
-        lambda audio, sample_rate, _target: (audio, sample_rate),
-    )
-
-    OpenAIDescriptor().generate_audio(
-        "Hello", "marin", 1.0, str(tmp_path / "reply.wav")
-    )
-
-    assert [request["voice"] for request in captured] == ["marin", "coral"]
 
 
 def test_elevenlabs_descriptor_create_service_uses_settings_model(monkeypatch):

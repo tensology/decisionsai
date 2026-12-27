@@ -88,9 +88,18 @@ def deliver(
                 logger.debug("in-app thread notice failed", exc_info=True)
     if "macos" in policy["channels"]:
         try:
-            if desktop is None:
-                from distr.core.tensology_notify import show_desktop_notification as desktop  # type: ignore
-            desktop(name, headline)
+            from distr.core.tensology_notify import build_thread_url, _invoke_desktop_fn, show_desktop_notification
+
+            fn = desktop if desktop is not None else show_desktop_notification
+            chat_id = automation.get("thread_chat_id")
+            _invoke_desktop_fn(
+                fn,
+                name,
+                headline,
+                subtitle="Automation",
+                url=build_thread_url(int(chat_id)) if chat_id else build_thread_url(),
+                thread_id=str(chat_id) if chat_id else None,
+            )
             delivered.append("macos")
         except Exception:
             logger.debug("macOS notification failed", exc_info=True)

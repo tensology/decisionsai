@@ -38,7 +38,7 @@ async function call(pi: ExtensionAPI, tool: string, params: unknown, signal?: Ab
 
 // Tools registered explicitly below; any other tool exposed by
 // dev_agent_tools.exposed_tools() (e.g. calendar) is registered generically.
-const STATIC_TOOLS = new Set(["image_generate", "vision_analyze", "video_generate"]);
+const STATIC_TOOLS = new Set(["image_generate", "vision_analyze", "video_generate", "sound_generate", "voiceover_generate"]);
 
 function extraSchemas(): Record<string, any> {
 	try {
@@ -89,7 +89,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "video_generate",
 		label: "Generate video",
-		description: "Generate a short Pixazo video. Text-to-video, or pass start_image + end_image for first/last-frame interpolation (duration seconds).",
+		description: "Generate a short video clip using the configured video provider (Kie.ai, Pixazo, fal.ai, Kling, or Higgsfield). Text-to-video, or pass start_image + end_image for first/last-frame interpolation.",
 		promptSnippet: "Generate a short video clip (optionally from start and end frames)",
 		parameters: Type.Object({
 			prompt: Type.String(),
@@ -100,5 +100,41 @@ export default function (pi: ExtensionAPI) {
 			filename: Type.Optional(Type.String()),
 		}),
 		async execute(_id, params, signal) { return call(pi, "video_generate", params, signal); },
+	});
+	pi.registerTool({
+		name: "sound_generate",
+		label: "Generate sound or music",
+		description: "Generate music tracks or sound effects (SFX/foley/UI audio) via Kie.ai Suno/ElevenLabs SFX, Pixazo Music, Google Lyria, ElevenLabs, fal.ai, Suno Direct, or free local FFmpeg fallback.",
+		promptSnippet: "Generate a music track or sound effect asset",
+		parameters: Type.Object({
+			prompt: Type.String(),
+			kind: Type.Optional(Type.Union([Type.Literal("sfx"), Type.Literal("music")])),
+			duration_sec: Type.Optional(Type.Number({ minimum: 0.5, maximum: 120 })),
+			instrumental: Type.Optional(Type.Boolean()),
+			style: Type.Optional(Type.String()),
+			provider: Type.Optional(Type.String()),
+			model: Type.Optional(Type.String()),
+			filename: Type.Optional(Type.String()),
+			output_dir: Type.Optional(Type.String()),
+			allow_fallback: Type.Optional(Type.Boolean()),
+		}),
+		async execute(_id, params, signal) { return call(pi, "sound_generate", params, signal); },
+	});
+	pi.registerTool({
+		name: "voiceover_generate",
+		label: "Generate voiceover",
+		description: "Generate spoken voiceover audio via AssemblyAI TTS-1.1, ElevenLabs, Pixazo, or free local Kokoro TTS fallback.",
+		promptSnippet: "Generate a spoken voiceover audio clip",
+		parameters: Type.Object({
+			text: Type.String(),
+			voice: Type.Optional(Type.String()),
+			language: Type.Optional(Type.String()),
+			provider: Type.Optional(Type.String()),
+			model: Type.Optional(Type.String()),
+			filename: Type.Optional(Type.String()),
+			output_dir: Type.Optional(Type.String()),
+			allow_fallback: Type.Optional(Type.Boolean()),
+		}),
+		async execute(_id, params, signal) { return call(pi, "voiceover_generate", params, signal); },
 	});
 }

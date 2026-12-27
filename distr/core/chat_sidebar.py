@@ -47,7 +47,7 @@ def chat_appearance(session, chat, default="oracle"):
     owner = agent_for_conversation(session, chat.id)
     context = _chat_additional_context(chat.additional_context)
     return {
-        "skin_name": (owner.skin_name if owner and owner.skin_name else chat_skin(chat, default)),
+        "skin_name": migrate_selected_oracle(owner.skin_name) if owner and owner.skin_name else chat_skin(chat, default),
         "oracle_background": owner.oracle_background if owner else context.get("oracle_background"),
     }
 

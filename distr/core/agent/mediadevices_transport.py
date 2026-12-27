@@ -327,6 +327,7 @@ class MediaDevicesOutputTransport(FrameProcessor):
             if md._ref_buf is not None:
                 md._ref_buf.set_active(True)
             self._emit("tts_started", {"source": "transport", "backend": "mediadevices", "playback_id": md._playback_id})
+        self._level_tap.schedule(frame, self._play_watermark - secs, md._playback_id)
         self._level_tap.feed(
             np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0,
             md._output_sample_rate,

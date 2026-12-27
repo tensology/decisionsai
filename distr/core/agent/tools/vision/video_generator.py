@@ -51,8 +51,11 @@ class VideoGeneratorTool(BaseTool):
         if not provider or not model:
             return "Error: Video generation not configured. Set Provider and Model under Settings → LLMs → Video generation."
 
-        if provider not in {"pixazo", "kie"}:
-            return f"Error: Unsupported video provider '{provider}'. Configure Kie.ai or Pixazo under Settings → LLMs → Video generation."
+        if provider not in {"pixazo", "kie", "fal", "kling", "higgsfield"}:
+            return (
+                f"Error: Unsupported video provider '{provider}'. "
+                "Configure Kie.ai, Pixazo, fal.ai, Kling, or Higgsfield under Settings -> LLMs -> Video."
+            )
 
         try:
             from distr.core.settings import resolve_folder_path
@@ -95,6 +98,80 @@ class VideoGeneratorTool(BaseTool):
                 Path(final_path).parent.mkdir(parents=True, exist_ok=True)
                 with open(final_path, "wb") as fh:
                     fh.write(vresp.content)
+                return f"Video saved to: {final_path}\n\nPrompt: {prompt.strip()}"
+
+            if provider == "fal":
+                import requests as _req
+                from distr.core.third_party_keys import fal_api_key
+
+                api_key = fal_api_key()
+                if not api_key:
+                    return "Error: fal.ai API key not configured. Add it in Settings -> Third Party Vendors."
+                endpoint = f"https://fal.run/{model or 'fal-ai/veo3/fast'}"
+                resp = _req.post(
+                    endpoint,
+                    headers={"Authorization": f"Key {api_key}", "Content-Type": "application/json"},
+                    json={"prompt": prompt.strip(), **({"duration": f"{int(duration_sec)}s"} if duration_sec else {})},
+                    timeout=300,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                vid = body.get("video") or {}
+                vurl = vid.get("url") if isinstance(vid, dict) else str(vid or "")
+                if not vurl:
+                    return "Error: fal.ai returned no video URL."
+                vresp = _req.get(vurl, timeout=300)
+                vresp.raise_for_status()
+                Path(final_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(final_path).write_bytes(vresp.content)
+                return f"Video saved to: {final_path}\n\nPrompt: {prompt.strip()}"
+
+            if provider == "higgsfield":
+                import requests as _req
+                from distr.core.third_party_keys import higgsfield_api_key
+
+                api_key = higgsfield_api_key()
+                if not api_key:
+                    return "Error: Higgsfield API key not configured. Add it in Settings -> Third Party Vendors."
+                resp = _req.post(
+                    "https://platform.higgsfield.ai/v1/generations/video",
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={"model": model or "dop-turbo", "prompt": prompt.strip(), "duration": int(duration_sec or 5)},
+                    timeout=300,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                vurl = str(body.get("video_url") or (body.get("output") or {}).get("url") or "")
+                if not vurl:
+                    return "Error: Higgsfield returned no video URL."
+                vresp = _req.get(vurl, timeout=300)
+                vresp.raise_for_status()
+                Path(final_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(final_path).write_bytes(vresp.content)
+                return f"Video saved to: {final_path} (Higgsfield premium)\n\nPrompt: {prompt.strip()}"
+
+            if provider == "kling":
+                import requests as _req
+                from distr.core.third_party_keys import kling_api_key
+
+                api_key = kling_api_key()
+                if not api_key:
+                    return "Error: Kling AI API key not configured. Add it in Settings -> Third Party Vendors."
+                resp = _req.post(
+                    "https://api.klingai.com/v1/videos/text2video",
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={"model_name": model or "kling-v2-6", "prompt": prompt.strip(), "duration": str(int(duration_sec or 5))},
+                    timeout=300,
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                vurl = str(((body.get("data") or {}).get("video_url")) or "")
+                if not vurl:
+                    return "Error: Kling AI returned no immediate video URL (task queued)."
+                vresp = _req.get(vurl, timeout=300)
+                vresp.raise_for_status()
+                Path(final_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(final_path).write_bytes(vresp.content)
                 return f"Video saved to: {final_path}\n\nPrompt: {prompt.strip()}"
 
             from distr.core.third_party_keys import pixazo_api_key

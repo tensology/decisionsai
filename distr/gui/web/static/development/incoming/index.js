@@ -2696,7 +2696,7 @@ export function createIncoming({ context, actions, el, shared: { fileDropZoneHtm
             proposalsList.classList.toggle('proposal-cards-status', !hasProposals || !!state.incomingProposalsError);
             proposalsList.setAttribute('aria-busy', loading ? 'true' : 'false');
             proposalsList.innerHTML = loading && !hasProposals
-                ? '<div class="proposal-list-status" role="status"><span class="proposal-loading-spinner" aria-hidden="true"></span><span>Loading proposals...</span></div>'
+                ? (window.DecisionsUI?.loaderHtml ? window.DecisionsUI.loaderHtml('Loading proposals...') : '<div class="dui-loader" role="status"><span class="dui-spinner dui-spinner--lg" aria-hidden="true"></span><span class="dui-loader__label">Loading proposals...</span></div>')
                 : state.incomingProposalsError
                   ? `<div class="proposal-list-status" role="status">${actions.escapeHtml(state.incomingProposalsError)}</div>`
                   : hasProposals

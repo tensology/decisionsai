@@ -126,7 +126,9 @@ export function createPlanning(host, root = document.getElementById('plan-root')
         state.workspace = null;
         host.setPlanCrumbs?.();
         state.item = null;
-        root.innerHTML = '<div class="plan-loading" role="status" aria-label="Loading plans"><span></span><span></span><span></span></div>';
+        root.innerHTML = window.DecisionsUI?.loaderHtml
+            ? window.DecisionsUI.loaderHtml('Loading plans...')
+            : '<div class="dui-loader" role="status"><span class="dui-spinner dui-spinner--lg" aria-hidden="true"></span><span class="dui-loader__label">Loading plans...</span></div>';
         try {
             await loadWorkspaces();
         } catch (error) {
@@ -164,7 +166,9 @@ export function createPlanning(host, root = document.getElementById('plan-root')
         const previous = state.details.get(board.key);
         const cached = !startNewPlan && Number(previous?.project_id) === Number(project.id) ? previous : null;
         if (cached) conversation.open(cached, openOpts);
-        else root.innerHTML = '<div class="plan-loading" role="status" aria-label="Loading plan"><span></span><span></span><span></span></div>';
+        else root.innerHTML = window.DecisionsUI?.loaderHtml
+            ? window.DecisionsUI.loaderHtml('Loading plan...')
+            : '<div class="dui-loader" role="status"><span class="dui-spinner dui-spinner--lg" aria-hidden="true"></span><span class="dui-loader__label">Loading plan...</span></div>';
         try {
             const detail = await api('/workflows/studio/plan-workspaces', {
                 method: 'POST',

@@ -297,7 +297,8 @@ def test_channel_columns_and_panel_wired():
         mig = "\n".join(p.read_text() for p in sorted((REPO / "distr/core/db/migrations").glob("*.py")))
     assert '("initiative_own_channel", "VARCHAR DEFAULT \'\'")' in mig
     html = TEMPLATE.read_text()
-    assert 'id="initiative-own-updates" class="mb-6 rounded-lg border border-white/10 bg-black/10 p-4 hidden"' in html
+    assert 'id="initiative-own-updates"' in html
+    assert 'settings-radio-card' in html
     assert sorted(re.findall(r'name="initiative_own_channel" value="(\w+)"', html)) == ["log", "telegram", "voice", "whatsapp"]
 
 

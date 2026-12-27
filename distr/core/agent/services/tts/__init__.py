@@ -6,7 +6,6 @@ import importlib
 
 
 _EXPORTS = {
-    "OpenAITTSService": ".openai",
     "KokoroTTSService": ".kokoro",
     "ElevenLabsTTSService": ".elevenlabs",
     "SupertonicTTSService": ".supertonic",

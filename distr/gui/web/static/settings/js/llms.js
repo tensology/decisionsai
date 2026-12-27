@@ -277,6 +277,15 @@ function llmsExecUpdateDirty() {
     return changed;
 }
 
+let _llmsExecAutosaveTimer = null;
+function scheduleLlmsExecAutoSave() {
+    if (_llmsExecAutosaveTimer) clearTimeout(_llmsExecAutosaveTimer);
+    _llmsExecAutosaveTimer = setTimeout(() => {
+        _llmsExecAutosaveTimer = null;
+        llmsExecSave({ silent: true });
+    }, 200);
+}
+
 async function llmsExecLoad(force) {
     const st = llmsExecRouting;
     const root = document.getElementById('llms_exec_routing');
@@ -289,9 +298,9 @@ async function llmsExecLoad(force) {
         st.root = root;
         routesEl.innerHTML = st.kit.workflowExecRouteHtml('wf-global-exec');
         st.kit.bindWorkflowExecRoutingControls(root);
-        root.addEventListener('change', () => setTimeout(llmsExecUpdateDirty, 0));
-        const saveBtn = document.getElementById('llms_exec_routing_save');
-        if (saveBtn) saveBtn.addEventListener('click', llmsExecSave);
+        root.addEventListener('change', () => setTimeout(() => {
+            if (llmsExecUpdateDirty().length) scheduleLlmsExecAutoSave();
+        }, 0));
     }
     const [setup, llm, backends] = await Promise.all([
         llmsExecApi('GET', '/workflows/orchestrator-setup'),
@@ -307,7 +316,8 @@ async function llmsExecLoad(force) {
     llmsExecUpdateDirty();
 }
 
-async function llmsExecSave() {
+async function llmsExecSave(opts) {
+    opts = opts || {};
     const st = llmsExecRouting;
     const status = document.getElementById('llms_exec_routing_status');
     const changed = llmsExecUpdateDirty();
@@ -326,8 +336,8 @@ async function llmsExecSave() {
         await llmsExecApi('POST', '/workflows/orchestrator-setup', { enabled: st.setup.enabled !== false, routing });
         st.saving = false;
         await llmsExecLoad(true);
-        if (status) status.textContent = 'Routing saved';
-        if (typeof window.showNotification === 'function') window.showNotification('Complexity routing saved', 'success');
+        if (status) status.textContent = 'Saved';
+        if (!opts.silent && typeof window.showNotification === 'function') window.showNotification('Complexity routing saved', 'success');
     } catch (e) {
         st.saving = false;
         llmsExecUpdateDirty();
@@ -516,7 +526,23 @@ async function loadLLMsSettings(opts) {
             const { reloadBtn } = _getLLMActionButtons();
             _setActionBusy(reloadBtn, false, '', 'Reload');
         }
+        _llmsSettingsLoaded = true;
     }
+}
+
+let _llmsSettingsLoaded = false;
+let _llmsAutosaveTimer = null;
+function scheduleLLMsAutosave(delayMs) {
+    if (!_llmsSettingsLoaded) return;
+    if (_llmsAutosaveTimer) clearTimeout(_llmsAutosaveTimer);
+    if (!delayMs) {
+        saveLLMsSettings({ silent: true });
+        return;
+    }
+    _llmsAutosaveTimer = setTimeout(() => {
+        _llmsAutosaveTimer = null;
+        saveLLMsSettings({ silent: true });
+    }, delayMs);
 }
 
 async function refreshS2sLocksUi(explicitModel) {
@@ -556,11 +582,12 @@ async function refreshS2sLocksUi(explicitModel) {
 }
 
 // Save LLMs settings to backend
-async function saveLLMsSettings() {
+async function saveLLMsSettings(opts) {
+    opts = opts || {};
     const { saveBtn } = _getLLMActionButtons();
     try {
         _setActionBusy(saveBtn, true, 'Saving...', 'Save');
-        if (typeof window.showNotification === 'function') {
+        if (!opts.silent && typeof window.showNotification === 'function') {
             window.showNotification('Saving LLM settings...', 'info');
         }
         const settings = {
@@ -600,7 +627,7 @@ async function saveLLMsSettings() {
         }
 
         const result = await response.json();
-        if (typeof window.showNotification === 'function') {
+        if (!opts.silent && typeof window.showNotification === 'function') {
             window.showNotification('LLMs settings saved', 'success');
         }
         console.log('LLMs settings saved:', result);
@@ -1607,9 +1634,9 @@ if (document.readyState === 'loading') {
         llmTypes.forEach(type => {
             const providerSelect = document.getElementById(`${type}_provider`);
             if (providerSelect) {
-                providerSelect.addEventListener('change', function() {
+                providerSelect.addEventListener('change', async function() {
                     if (this.value) {
-                        loadLLMModels(type, this.value, { notifyOnMissingProviderKey: true });
+                        await loadLLMModels(type, this.value, { notifyOnMissingProviderKey: true });
                     } else {
                         const modelSelect = document.getElementById(`${type}_model`);
                         if (modelSelect) {
@@ -1619,13 +1646,17 @@ if (document.readyState === 'loading') {
                         }
                     }
                     updateDownloadButtonVisibility();
+                    scheduleLLMsAutosave(0);
                 });
             }
 
             const modelSelect = document.getElementById(`${type}_model`);
-            if (modelSelect && type === 'conversational') {
+            if (modelSelect) {
                 modelSelect.addEventListener('change', function() {
-                    refreshS2sLocksUi(this.value);
+                    if (type === 'conversational') {
+                        refreshS2sLocksUi(this.value);
+                    }
+                    scheduleLLMsAutosave(0);
                 });
             }
 
@@ -1635,6 +1666,10 @@ if (document.readyState === 'loading') {
                     openOllamaModelBrowser(type);
                 });
             }
+        });
+        ['stt_model', 'instant_dictation', 'live_provider', 'live_model', 'live_tts_enabled'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.addEventListener('change', () => scheduleLLMsAutosave(0));
         });
         bindProjectCliRouteControls();
     }
@@ -1769,15 +1804,22 @@ async function loadAutomationCliDefault() {
         await loadAutomationCliModels(backendSel.value, current.model || '', current.model_provider || '');
         if (backendSel.dataset.bound !== '1') {
             backendSel.dataset.bound = '1';
-            backendSel.addEventListener('change', () => loadAutomationCliModels(backendSel.value, 'auto', ''));
-            document.getElementById('automation_cli_save')?.addEventListener('click', saveAutomationCliDefault);
+            backendSel.addEventListener('change', async () => {
+                await loadAutomationCliModels(backendSel.value, 'auto', '');
+                await saveAutomationCliDefault({ silent: true });
+            });
+            const modelSel = document.getElementById('automation_cli_model');
+            if (modelSel) {
+                modelSel.addEventListener('change', () => saveAutomationCliDefault({ silent: true }));
+            }
         }
     } catch (e) {
         console.error('Error loading automation CLI default:', e);
     }
 }
 
-async function saveAutomationCliDefault() {
+async function saveAutomationCliDefault(opts) {
+    opts = opts || {};
     const backend = document.getElementById('automation_cli_backend')?.value || '';
     const modelSel = document.getElementById('automation_cli_model');
     const opt = modelSel && modelSel.selectedOptions ? modelSel.selectedOptions[0] : null;
@@ -1790,7 +1832,7 @@ async function saveAutomationCliDefault() {
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         if (status) status.textContent = backend ? 'Saved. Automations without an override use this.' : 'Saved. Automations use Complexity routing.';
-        if (typeof window.showNotification === 'function') window.showNotification('Automation default saved', 'success');
+        if (!opts.silent && typeof window.showNotification === 'function') window.showNotification('Automation default saved', 'success');
     } catch (e) {
         if (status) status.textContent = `Could not save: ${e.message}`;
     }

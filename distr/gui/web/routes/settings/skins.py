@@ -195,8 +195,10 @@ def register_routes(router, templates):
         """Persist skin selection and emit direct_oracle_change signal."""
         from distr.core.paths import AVATARS_DIR
         from distr.core.skin_discovery import get_skin_by_name
+        from distr.core.skin_migration import migrate_selected_oracle
 
-        result = get_skin_by_name(AVATARS_DIR, data.skin_name)
+        selected = migrate_selected_oracle(data.skin_name) if data.skin_name else data.skin_name
+        result = get_skin_by_name(AVATARS_DIR, selected)
         if result is None:
             raise HTTPException(
                 status_code=400,
@@ -204,8 +206,8 @@ def register_routes(router, templates):
             )
 
         from distr.core.services.settings_service import update_oracle_skin
-        update_oracle_skin(data.skin_name)
-        return JSONResponse({"success": True, "selected_skin": data.skin_name})
+        update_oracle_skin(selected)
+        return JSONResponse({"success": True, "selected_skin": selected})
 
     @router.post("/skins/import", status_code=201)
     async def import_skin_archive(request: Request):
@@ -428,6 +430,49 @@ def register_routes(router, templates):
             if f.is_file() and f.suffix.lower() in (".webm", ".gif", ".webp", ".png", ".jpg", ".jpeg")
         )
         return JSONResponse({"files": files})
+
+    @router.get("/skins/hub")
+    @route_handler("list avatar hub packs")
+    async def list_avatar_hub_packs():
+        """List downloadable avatar packs from the central DecisionsAI Avatar Pack Hub."""
+        from distr.core.packaged_avatars import list_avatar_packs
+        from distr.core.paths import AVATARS_DIR
+
+        try:
+            packs = await run_in_threadpool(list_avatar_packs, avatars_dir=AVATARS_DIR)
+        except Exception as exc:
+            return JSONResponse({"packs": [], "available": False, "error": str(exc)})
+        return JSONResponse({"packs": packs, "available": True})
+
+    @router.post("/skins/hub/{slug}/install")
+    @route_handler("install avatar hub pack")
+    async def install_avatar_hub_pack(slug: str):
+        """Download, verify SHA-256, and install an avatar pack from the central hub."""
+        from distr.core.packaged_avatars import download_avatar_pack
+        from distr.core.paths import AVATARS_DIR
+
+        try:
+            installed_path = await run_in_threadpool(
+                download_avatar_pack, slug, avatars_dir=AVATARS_DIR
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return JSONResponse({"ok": True, "slug": slug, "path": str(installed_path)})
+
+    @router.delete("/skins/hub/{slug}")
+    @route_handler("remove avatar hub pack")
+    async def delete_avatar_hub_pack(slug: str):
+        """Uninstall a downloaded non-Oracle avatar pack."""
+        from distr.core.packaged_avatars import remove_avatar_pack
+        from distr.core.paths import AVATARS_DIR
+
+        try:
+            removed = await run_in_threadpool(remove_avatar_pack, slug, avatars_dir=AVATARS_DIR)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return JSONResponse({"ok": True, "slug": slug, "removed": removed})
 
     @router.get("/skins/{name}/preview/{filename}")
     @route_handler("serve skin preview file")

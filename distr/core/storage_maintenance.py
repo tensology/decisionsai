@@ -19,8 +19,10 @@ logger = logging.getLogger(__name__)
 MAINTENANCE_STATE_FILE = ".storage-maintenance.json"
 DEFAULT_INTERVAL_SECONDS = 24 * 60 * 60
 DEFAULT_COMPACT_AFTER_DAYS = 7
+DEFAULT_SESSION_COMPACT_AFTER_DAYS = 14
 DEFAULT_PRUNE_AFTER_DAYS = 30
 DEFAULT_ORPHAN_MEDIA_AFTER_DAYS = 30
+DEFAULT_LARGE_PAYLOAD_BYTES = 2048
 
 _PROJECT_PROGRESS_TYPES = ("message_update", "tool_execution_update", "heartbeat")
 _ORCHESTRATOR_PROGRESS_TYPES = ("worker_progress",)
@@ -44,11 +46,17 @@ def storage_policy() -> dict[str, int]:
         "compact_after_days": _positive_env_int(
             "DECISIONSAI_PROGRESS_COMPACT_AFTER_DAYS", DEFAULT_COMPACT_AFTER_DAYS
         ),
+        "session_compact_after_days": _positive_env_int(
+            "DECISIONSAI_SESSION_COMPACT_AFTER_DAYS", DEFAULT_SESSION_COMPACT_AFTER_DAYS
+        ),
         "prune_after_days": _positive_env_int(
             "DECISIONSAI_PROGRESS_PRUNE_AFTER_DAYS", DEFAULT_PRUNE_AFTER_DAYS
         ),
         "orphan_media_after_days": _positive_env_int(
             "DECISIONSAI_ORPHAN_MEDIA_AFTER_DAYS", DEFAULT_ORPHAN_MEDIA_AFTER_DAYS
+        ),
+        "large_payload_bytes": _positive_env_int(
+            "DECISIONSAI_LARGE_PAYLOAD_COMPACT_BYTES", DEFAULT_LARGE_PAYLOAD_BYTES
         ),
     }
 
@@ -83,18 +91,31 @@ def _placeholders(values: tuple[str, ...]) -> str:
     return ",".join("?" for _ in values)
 
 
+def _table_columns(connection: sqlite3.Connection, name: str) -> set[str]:
+    if not _table_exists(connection, name):
+        return set()
+    return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({name})").fetchall()}
+
+
 def _compact_event_storage(
     connection: sqlite3.Connection,
     *,
     compact_cutoff: str,
     prune_cutoff: str,
+    session_compact_cutoff: str | None = None,
+    large_payload_bytes: int = DEFAULT_LARGE_PAYLOAD_BYTES,
 ) -> dict[str, int]:
     report = {
         "project_events_compacted": 0,
+        "project_events_large_payloads_compacted": 0,
         "project_events_pruned": 0,
         "orchestrator_events_compacted": 0,
+        "orchestrator_events_large_payloads_compacted": 0,
+        "orchestrator_events_pruned": 0,
+        "execution_sessions_compacted": 0,
     }
     compact_marker = json.dumps({"compacted": True, "reason": "retention"}, separators=(",", ":"))
+    session_cutoff = session_compact_cutoff or compact_cutoff
 
     if _table_exists(connection, "project_execution_events"):
         types = _PROJECT_PROGRESS_TYPES
@@ -126,6 +147,23 @@ def _compact_event_storage(
             )
             report["project_events_pruned"] = max(0, cursor.rowcount)
 
+            # Compact oversized payloads (> large_payload_bytes) on old terminal-session events
+            # while preserving event_type, status, message, and small terminal proofs.
+            cursor = connection.execute(
+                f"""
+                UPDATE project_execution_events
+                SET payload = ?
+                WHERE created_at < ?
+                  AND length(coalesce(payload, '')) > ?
+                  AND session_id IN (
+                      SELECT id FROM project_execution_sessions
+                      WHERE lower(coalesce(status, '')) IN ({_placeholders(_TERMINAL_STATUSES)})
+                  )
+                """,
+                (compact_marker, compact_cutoff, int(large_payload_bytes), *_TERMINAL_STATUSES),
+            )
+            report["project_events_large_payloads_compacted"] = max(0, cursor.rowcount)
+
     if _table_exists(connection, "orchestrator_events"):
         types = _ORCHESTRATOR_PROGRESS_TYPES
         cursor = connection.execute(
@@ -144,7 +182,178 @@ def _compact_event_storage(
         )
         report["orchestrator_events_compacted"] = max(0, cursor.rowcount)
 
+        # Compact oversized JSON payloads on older orchestrator events while preserving
+        # summary, status, ticket/project links, and small terminal evidence.
+        cursor = connection.execute(
+            """
+            UPDATE orchestrator_events
+            SET payload = ?
+            WHERE created_at < ?
+              AND length(coalesce(payload, '')) > ?
+            """,
+            (compact_marker, compact_cutoff, int(large_payload_bytes)),
+        )
+        report["orchestrator_events_large_payloads_compacted"] = max(0, cursor.rowcount)
+
+        # Prune old low-value worker_progress rows beyond prune_cutoff.
+        cursor = connection.execute(
+            f"""
+            DELETE FROM orchestrator_events
+            WHERE created_at < ?
+              AND event_type IN ({_placeholders(types)})
+            """,
+            (prune_cutoff, *types),
+        )
+        report["orchestrator_events_pruned"] = max(0, cursor.rowcount)
+
+    session_cols = _table_columns(connection, "project_execution_sessions")
+    if {"status", "input_packet", "output_packet"}.issubset(session_cols):
+        ts_col = (
+            "coalesce(completed_at, updated_at, started_at)"
+            if {"completed_at", "updated_at", "started_at"}.issubset(session_cols)
+            else ("completed_at" if "completed_at" in session_cols else "updated_at" if "updated_at" in session_cols else None)
+        )
+        if ts_col is not None:
+            cursor = connection.execute(
+                f"""
+                UPDATE project_execution_sessions
+                SET input_packet = CASE WHEN length(coalesce(input_packet, '')) > ? THEN ? ELSE input_packet END,
+                    output_packet = CASE WHEN length(coalesce(output_packet, '')) > ? THEN ? ELSE output_packet END
+                WHERE lower(coalesce(status, '')) IN ({_placeholders(_TERMINAL_STATUSES)})
+                  AND {ts_col} IS NOT NULL
+                  AND {ts_col} < ?
+                  AND (
+                      length(coalesce(input_packet, '')) > ?
+                      OR length(coalesce(output_packet, '')) > ?
+                  )
+                """,
+                (
+                    int(large_payload_bytes),
+                    compact_marker,
+                    int(large_payload_bytes),
+                    compact_marker,
+                    *_TERMINAL_STATUSES,
+                    session_cutoff,
+                    int(large_payload_bytes),
+                    int(large_payload_bytes),
+                ),
+            )
+            report["execution_sessions_compacted"] = max(0, cursor.rowcount)
+
     return report
+
+
+def storage_audit_report(
+    *,
+    db_root: str | Path = DB_DIR,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Strictly read-only audit of settings.db size and reclaimable telemetry bloat."""
+    root = Path(db_root).expanduser().resolve()
+    db_path = root / "settings.db"
+    policy = storage_policy()
+    current = now or datetime.now(timezone.utc)
+    if not db_path.is_file():
+        return {"status": "missing", "db_path": str(db_path), "policy": policy}
+
+    compact_cutoff = (current - timedelta(days=policy["compact_after_days"])).strftime("%Y-%m-%d %H:%M:%S")
+    session_cutoff = (current - timedelta(days=policy["session_compact_after_days"])).strftime("%Y-%m-%d %H:%M:%S")
+    prune_cutoff = (current - timedelta(days=policy["prune_after_days"])).strftime("%Y-%m-%d %H:%M:%S")
+    threshold = int(policy["large_payload_bytes"])
+
+    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+    try:
+        db_bytes = db_path.stat().st_size
+        top_tables: list[dict[str, Any]] = []
+        try:
+            rows = connection.execute(
+                "SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC LIMIT 10"
+            ).fetchall()
+            top_tables = [
+                {"table": str(name), "mb": round(float(b or 0) / 1048576.0, 2)}
+                for name, b in rows
+            ]
+        except sqlite3.DatabaseError:
+            pass
+
+        reclaimable: dict[str, Any] = {}
+        total_reclaimable_bytes = 0
+
+        session_cols = _table_columns(connection, "project_execution_sessions")
+        if {"status", "input_packet", "output_packet"}.issubset(session_cols):
+            ts_col = (
+                "coalesce(completed_at, updated_at, started_at)"
+                if {"completed_at", "updated_at", "started_at"}.issubset(session_cols)
+                else ("completed_at" if "completed_at" in session_cols else None)
+            )
+            if ts_col is not None:
+                row = connection.execute(
+                    f"""
+                    SELECT COUNT(*),
+                           COALESCE(SUM(
+                               CASE WHEN length(coalesce(input_packet, '')) > ? THEN length(input_packet) ELSE 0 END +
+                               CASE WHEN length(coalesce(output_packet, '')) > ? THEN length(output_packet) ELSE 0 END
+                           ), 0)
+                    FROM project_execution_sessions
+                    WHERE lower(coalesce(status, '')) IN ({_placeholders(_TERMINAL_STATUSES)})
+                      AND {ts_col} IS NOT NULL AND {ts_col} < ?
+                      AND (length(coalesce(input_packet, '')) > ? OR length(coalesce(output_packet, '')) > ?)
+                    """,
+                    (threshold, threshold, *_TERMINAL_STATUSES, session_cutoff, threshold, threshold),
+                ).fetchone() or (0, 0)
+                reclaimable["execution_sessions"] = {"rows": int(row[0] or 0), "mb": round(float(row[1] or 0) / 1048576.0, 2)}
+                total_reclaimable_bytes += int(row[1] or 0)
+
+        if _table_exists(connection, "orchestrator_events"):
+            row = connection.execute(
+                """
+                SELECT COUNT(*), COALESCE(SUM(length(coalesce(payload, ''))), 0)
+                FROM orchestrator_events
+                WHERE created_at < ? AND length(coalesce(payload, '')) > ?
+                """,
+                (compact_cutoff, threshold),
+            ).fetchone() or (0, 0)
+            reclaimable["orchestrator_events_large_payloads"] = {"rows": int(row[0] or 0), "mb": round(float(row[1] or 0) / 1048576.0, 2)}
+            total_reclaimable_bytes += int(row[1] or 0)
+
+            prune_row = connection.execute(
+                f"""
+                SELECT COUNT(*), COALESCE(SUM(length(coalesce(payload, '')) + length(coalesce(summary, ''))), 0)
+                FROM orchestrator_events
+                WHERE created_at < ? AND event_type IN ({_placeholders(_ORCHESTRATOR_PROGRESS_TYPES)})
+                """,
+                (prune_cutoff, *_ORCHESTRATOR_PROGRESS_TYPES),
+            ).fetchone() or (0, 0)
+            reclaimable["orchestrator_worker_progress_prune"] = {"rows": int(prune_row[0] or 0), "mb": round(float(prune_row[1] or 0) / 1048576.0, 2)}
+
+        if _table_exists(connection, "project_execution_events") and _table_exists(connection, "project_execution_sessions"):
+            row = connection.execute(
+                f"""
+                SELECT COUNT(*), COALESCE(SUM(length(coalesce(payload, ''))), 0)
+                FROM project_execution_events
+                WHERE created_at < ? AND length(coalesce(payload, '')) > ?
+                  AND session_id IN (
+                      SELECT id FROM project_execution_sessions
+                      WHERE lower(coalesce(status, '')) IN ({_placeholders(_TERMINAL_STATUSES)})
+                  )
+                """,
+                (compact_cutoff, threshold, *_TERMINAL_STATUSES),
+            ).fetchone() or (0, 0)
+            reclaimable["project_execution_events_large_payloads"] = {"rows": int(row[0] or 0), "mb": round(float(row[1] or 0) / 1048576.0, 2)}
+            total_reclaimable_bytes += int(row[1] or 0)
+
+        return {
+            "status": "ok",
+            "dry_run": True,
+            "db_path": str(db_path),
+            "db_mb": round(db_bytes / 1048576.0, 2),
+            "estimated_reclaimable_mb": round(total_reclaimable_bytes / 1048576.0, 2),
+            "reclaimable": reclaimable,
+            "top_tables": top_tables,
+            "policy": policy,
+        }
+    finally:
+        connection.close()
 
 
 _MEDIA_PATH_FIELDS = frozenset({
@@ -292,8 +501,13 @@ def run_storage_maintenance(
     db_root: str | Path = DB_DIR,
     now: datetime | None = None,
     force: bool = False,
+    dry_run: bool = False,
+    vacuum: bool = False,
 ) -> dict[str, Any]:
-    """Run bounded maintenance once per configured interval."""
+    """Run bounded maintenance once per configured interval (or read-only dry_run audit)."""
+    if dry_run:
+        return storage_audit_report(db_root=db_root, now=now)
+
     root = Path(db_root).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     policy = storage_policy()
@@ -310,6 +524,7 @@ def run_storage_maintenance(
         return report
 
     compact_cutoff = (current - timedelta(days=policy["compact_after_days"])).strftime("%Y-%m-%d %H:%M:%S")
+    session_compact_cutoff = (current - timedelta(days=policy["session_compact_after_days"])).strftime("%Y-%m-%d %H:%M:%S")
     prune_cutoff = (current - timedelta(days=policy["prune_after_days"])).strftime("%Y-%m-%d %H:%M:%S")
     media_cutoff = current.timestamp() - (policy["orphan_media_after_days"] * 86400)
     connection = sqlite3.connect(str(db_path), timeout=5.0)
@@ -321,6 +536,8 @@ def run_storage_maintenance(
                 connection,
                 compact_cutoff=compact_cutoff,
                 prune_cutoff=prune_cutoff,
+                session_compact_cutoff=session_compact_cutoff,
+                large_payload_bytes=policy["large_payload_bytes"],
             )
         )
         report.update(
@@ -337,7 +554,27 @@ def run_storage_maintenance(
     finally:
         connection.close()
 
-    report["checkpoint"] = checkpoint_database(db_path)
+    total_compacted = sum(
+        int(report.get(k) or 0)
+        for k in (
+            "project_events_compacted",
+            "project_events_large_payloads_compacted",
+            "project_events_pruned",
+            "orchestrator_events_compacted",
+            "orchestrator_events_large_payloads_compacted",
+            "orchestrator_events_pruned",
+            "execution_sessions_compacted",
+        )
+    )
+    report["checkpoint"] = checkpoint_database(db_path, truncate=(total_compacted > 0 or vacuum))
+    if vacuum:
+        vconn = sqlite3.connect(str(db_path), timeout=10.0)
+        try:
+            vconn.execute("PRAGMA busy_timeout=10000")
+            vconn.execute("VACUUM")
+            report["vacuumed"] = True
+        finally:
+            vconn.close()
     report["completed_at"] = current.isoformat()
     report["completed_at_epoch"] = current.timestamp()
     _write_state(root, report)

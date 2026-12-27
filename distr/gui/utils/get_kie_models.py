@@ -63,6 +63,14 @@ def get_kie_models(api_key: str, media_type: str | None = None) -> list[dict[str
             continue
         if media_type == "video" and "text to video" not in tasks_lower:
             continue
+        if media_type in ("audio", "music", "sfx"):
+            audio_match = any(
+                k in t or k in mid.lower()
+                for t in tasks_lower
+                for k in ("audio", "music", "sound", "speech", "sfx", "suno")
+            ) or any(k in mid.lower() for k in ("suno", "sound-effect", "music", "audio", "sfx"))
+            if not audio_match:
+                continue
         seen.add(mid)
         provider_brand = str(row.get("provider") or "").strip()
         title = str(row.get("title") or mid).strip()
@@ -76,6 +84,10 @@ def get_kie_models(api_key: str, media_type: str | None = None) -> list[dict[str
             output_mods.append("image")
         if "text to video" in tasks_lower or "image to video" in tasks_lower:
             output_mods.append("video")
+        if any(k in t for t in tasks_lower for k in ("audio", "music", "sound", "sfx", "speech")) or any(
+            k in mid.lower() for k in ("suno", "sound-effect", "music", "sfx")
+        ):
+            output_mods.append("audio")
         if "chat" in tasks_lower:
             output_mods.append("text")
 

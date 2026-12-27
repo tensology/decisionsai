@@ -357,7 +357,9 @@ export function createProactiveSuggestions({ actions, el, onChange }) {
         listEl.classList.toggle('proposal-cards-status', !hasItems);
         listEl.setAttribute('aria-busy', String(state.loading || state.scanning));
         if (state.loading && !hasItems) {
-            listEl.innerHTML = '<div class="proposal-list-status" role="status"><span class="proposal-loading-spinner" aria-hidden="true"></span><span>Loading proactive suggestions...</span></div>';
+            listEl.innerHTML = window.DecisionsUI?.loaderHtml
+                ? window.DecisionsUI.loaderHtml('Loading proactive suggestions...')
+                : '<div class="dui-loader" role="status"><span class="dui-spinner dui-spinner--lg" aria-hidden="true"></span><span class="dui-loader__label">Loading proactive suggestions...</span></div>';
             return;
         }
         if (!hasItems) {

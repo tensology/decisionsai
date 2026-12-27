@@ -19,7 +19,6 @@ _SERVICE_EXPORTS = {
     "AssemblyAISTTService": (".stt.assemblyai", False),
     "KokoroTTSService": (".tts.kokoro", True),
     "ElevenLabsTTSService": (".tts.elevenlabs", True),
-    "OpenAITTSService": (".tts.openai", False),
     "CoquiTTSService": (".tts.coqui", False),
     "SupertonicTTSService": (".tts.supertonic", False),
     "OllamaLLMService": (".llm.providers.ollama", True),

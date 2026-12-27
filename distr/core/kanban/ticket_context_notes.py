@@ -49,9 +49,28 @@ def structured_ticket_notes(text: str | None) -> dict | None:
 
 
 def path_is_in_ticket_scope(path: str, allowed_paths: list[str]) -> bool:
-    """Match a repository-relative path against file, directory or glob rules."""
-    return any(fnmatchcase(path, rule) or path.startswith(rule.rstrip("/") + "/")
-               for rule in allowed_paths)
+    """Match a repository-relative path against file, directory or glob rules.
+
+    Rejects NUL bytes, absolute paths, home-relative paths, and any ``..``
+    traversal that could escape the authorized scope.
+    """
+    import posixpath
+
+    raw = str(path or "").replace("\\", "/")
+    if not raw or "\x00" in raw or raw.startswith(("/", "~")):
+        return False
+    parts = [p for p in raw.split("/") if p not in ("", ".")]
+    if any(p == ".." for p in parts):
+        return False
+    normalized = posixpath.normpath(raw)
+    if normalized in (".", "..") or normalized.startswith(("/", "../")):
+        return False
+    return any(
+        fnmatchcase(normalized, rule.strip("/"))
+        or normalized.startswith(rule.strip("/") + "/")
+        for rule in allowed_paths
+        if isinstance(rule, str) and rule.strip()
+    )
 
 
 def append_ticket_context_note(

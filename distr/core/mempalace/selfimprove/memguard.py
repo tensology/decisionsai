@@ -144,16 +144,15 @@ def _gui_session() -> bool:
 
 
 def notify(message: str) -> bool:
-    """One macOS notification; never raises. False when disabled/unsupported/failed."""
+    """One macOS notification via the branded DecisionsAI notifier; never raises."""
     if (os.environ.get("DECISIONS_CAPTURE_NOTIFY") or "1").strip().lower() in {"0", "false", "no", "off"}:
         return False
     if sys.platform != "darwin" or not _gui_session():
         return False
-    safe = message.replace("\\", "\\\\").replace('"', '\\"')
     try:
-        r = subprocess.run(["osascript", "-e", f'display notification "{safe}" with title "{TITLE}"'],
-                           capture_output=True, text=True, timeout=5)
-        return r.returncode == 0
+        from distr.core.tensology_notify import show_desktop_notification
+
+        return bool(show_desktop_notification(TITLE, str(message or "")))
     except Exception:
         return False
 

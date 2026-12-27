@@ -22,6 +22,7 @@ _EXTENSIONS: dict[str, frozenset[str]] = {
     "whisper:turbo": frozenset({"onnx-asr"}),
     "assemblyai": frozenset({"assemblyai"}),
     "elevenlabs": frozenset({"elevenlabs"}),
+    "fishaudio": frozenset(),
     "kokoro": frozenset({"kokoro-onnx"}),
     "supertonic": frozenset({"supertonic"}),
 }
@@ -93,6 +94,39 @@ CAPABILITY_PACKS: dict[str, frozenset[str]] = {
             "setuptools-rust",
         }
     ),
+    "audio-dsp-heavy": frozenset(
+        {
+            "scipy",
+            "scikit-learn",
+            "resampy",
+            "pyaudiodsptools",
+        }
+    ),
+    "google-workspace": frozenset(
+        {
+            "google-api-core",
+            "googleapis-common-protos",
+            "grpcio-status",
+        }
+    ),
+    "calendar-sync": frozenset(
+        {
+            "caldav",
+            "icalendar",
+        }
+    ),
+    "code-graph": frozenset(
+        {
+            "tree-sitter",
+            "tree-sitter-typescript",
+            "tree-sitter-javascript",
+        }
+    ),
+    "langchain-legacy": frozenset(
+        {
+            "langchain-community",
+        }
+    ),
 }
 
 _DEFERRED: frozenset[str] = (
@@ -150,6 +184,10 @@ def selected_requirements(
             if package == "pywhispercpp":
                 # Official CPython 3.12 wheels avoid native toolchain installs.
                 requirements.extend(("--only-binary=pywhispercpp", "pywhispercpp==1.5.1"))
+            elif package == "pyside6":
+                # PySide6 metapackage pulls pyside6-webengine (239 MiB) + addons (86 MiB) + pdf.
+                # Core Oracle/desktop UI only requires PySide6-Essentials (QtCore/QtGui/QtWidgets).
+                requirements.append("PySide6-Essentials")
             else:
                 requirements.append(requirement)
     return requirements

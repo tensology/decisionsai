@@ -1,0 +1,87 @@
+{
+  "type": "avatar",
+  "name": "Tarzan",
+  "rendering": {
+    "shape": "square",
+    "border": false,
+    "shadow": false,
+    "glow_on_hold": false,
+    "chroma_key": [
+      0,
+      255,
+      0
+    ],
+    "chroma_threshold": 35
+  },
+  "events": {
+    "idle": {
+      "animation": "idle.webm",
+      "playback": "loop"
+    },
+    "hands_free_listening": {
+      "animation": "hands-free-listening.webm",
+      "playback": "loop"
+    },
+    "ptt_active": {
+      "animation": "ptt-active.webm",
+      "playback": "loop"
+    },
+    "dictation": {
+      "animation": "dictation.webm",
+      "playback": "loop"
+    },
+    "ticket_dictation": {
+      "animation": "ticket-dictation.webm",
+      "playback": "loop"
+    },
+    "recording_action": {
+      "animation": "recording-action.webm",
+      "playback": "loop"
+    },
+    "file_drop_success": {
+      "animation": "file-drop-success.webm",
+      "playback": "loop"
+    },
+    "tts_response": {
+      "animation": "tts-response.webm",
+      "playback": "loop"
+    },
+    "talking": {
+      "animation": "talking.webm",
+      "playback": "loop"
+    },
+    "running_action": {
+      "animation": "running-action.webm",
+      "playback": "loop"
+    },
+    "running_step_runner": {
+      "animation": "running-step-runner.webm",
+      "playback": "loop"
+    },
+    "snippet_copied": {
+      "animation": "snippet-copied.webm",
+      "playback": "loop"
+    },
+    "thinking": {
+      "animation": "thinking.webm",
+      "playback": "loop"
+    },
+    "needs_attention": {
+      "animation": "needs-attention.webm",
+      "playback": "loop"
+    }
+  },
+  "lip_sync": {
+    "enabled": true,
+    "anchor_x": 0.48046875,
+    "anchor_y": 0.439453125,
+    "width": 0.171875,
+    "height": 0.1015625,
+    "base_animation": "idle.webm",
+    "hooks": [
+      "talking",
+      "tts_response"
+    ],
+    "track_face": true
+  }
+}

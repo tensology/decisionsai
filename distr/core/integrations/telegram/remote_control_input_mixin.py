@@ -25,7 +25,7 @@ try:
     import pyautogui
     pyautogui.FAILSAFE = False
     pyautogui.PAUSE = 0
-except ImportError:
+except Exception:
     pyautogui = None
 
 try:

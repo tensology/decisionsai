@@ -330,9 +330,9 @@ def test_play_queued_sentence_preserves_output_audio_frame_for_transport_write()
 
 
 def test_llm_end_flushes_partial_batch_when_text_buffer_empty():
-    from distr.core.agent.services.tts.openai import OpenAITTSService
+    from distr.core.agent.services.tts.cloud_tts_base import CloudTTSService
 
-    service = object.__new__(OpenAITTSService)
+    service = object.__new__(CloudTTSService)
     service._cancelled = False
     service._text_buffer = ""
     service._processed_sentences = set()

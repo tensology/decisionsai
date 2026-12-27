@@ -1,6 +1,6 @@
 {
   "type": "avatar",
-  "name": "Llama",
+  "name": "Zuck",
   "rendering": {
     "shape": "square",
     "border": false,
@@ -123,11 +123,11 @@
       "glow_speed": 1000,
       "glow_style": "breathing",
       "tray_icon": "default",
-      "playback": "pingpong"
+      "playback": "loop"
     },
     "tts_response": {
       "animation": "tts-response.webm",
-      "show_player": false,
+      "show_player": true,
       "show_chat_bubble": false,
       "glow": false,
       "glow_color": [
@@ -231,5 +231,18 @@
       "playback": "pingpong"
     }
   },
-  "transitions": {}
+  "transitions": {},
+  "lip_sync": {
+    "enabled": true,
+    "anchor_x": 0.5078125,
+    "anchor_y": 0.51953125,
+    "width": 0.1640625,
+    "height": 0.1015625,
+    "base_animation": "idle.webm",
+    "hooks": [
+      "talking",
+      "tts_response"
+    ],
+    "track_face": true
+  }
 }

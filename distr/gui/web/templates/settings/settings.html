@@ -41,7 +41,7 @@
     <div class="settings-shell flex gap-6">
         <!-- Tab Navigation -->
         <div id="settings-sidebar" class="settings-sidebar w-64 flex-shrink-0" role="navigation" aria-label="Settings sections">
-            <nav id="settings-nav" class="space-y-1 sticky top-20">
+            <nav id="settings-nav" class="space-y-1 sticky">
                 <a href="#general" class="tab-button w-full text-left px-4 py-3 rounded-lg transition-colors block" data-tab="general">
                     <span class="font-medium" data-i18n="settings.tab.general">General &amp; Audio</span>
                 </a>
@@ -147,10 +147,6 @@
                     {% include "settings/sections/mermaid_history.html" %}
                 </div>
                 {% include "settings/sections/modals.html" %}
-            </div>
-            <div class="settings-actions-float">
-                <button type="button" id="btn_cancel" class="px-4 py-2 rounded-md text-sm font-medium bg-[#565869] text-[#ececf1] hover:bg-[#7a7c8c] transition-colors">Reload</button>
-                <button type="button" id="btn_save" class="px-5 py-2 rounded-md text-sm font-medium bg-[#f97316] text-white hover:bg-[#ea580c] transition-colors">Save</button>
             </div>
         </div>
     </div>

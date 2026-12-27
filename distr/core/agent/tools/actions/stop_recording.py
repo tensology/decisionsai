@@ -76,8 +76,15 @@ class StopRecordingTool(BaseTool):
                 # Fall through and let recorder_host handle the no-op gracefully.
                 logger.debug(f"StopRecordingTool: could not check recording state cross-process: {e}")
 
-            self.event_queue.put(('stop_action_recording', {}))
+            from distr.core.actions.ipc_ack import new_ack_id, wait_for_ack
+            ack_id = new_ack_id()
+            self.event_queue.put(('stop_action_recording', {'ack_id': ack_id}))
             logger.info("Emitted stop_action_recording event via queue")
+            ack = wait_for_ack(ack_id, timeout_s=0.35)
+            if ack is not None:
+                if not ack.get("ok"):
+                    return str(ack.get("message") or "No recording is currently active.")
+                return str(ack.get("message") or "Stopped recording.")
             return "Stopped recording."
         except Exception as e:
             logger.error(f"Error stopping recording: {e}", exc_info=True)

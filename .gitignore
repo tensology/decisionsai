@@ -112,6 +112,7 @@ scripts/*
 !scripts/enforce_4_live_deploy.py
 !scripts/enforce_5_claims.py
 !scripts/harness_live_proof.py
+!scripts/cutroom_director_proof.py
 !scripts/benchmark_complex_models.py
 !scripts/benchmark_glimmer_ui.py
 !scripts/bench_speed.py
@@ -187,6 +188,8 @@ installer/dist/
 installer/*.app
 installer/*.dmg
 installer/.requirements_installed*
+installer/.boot_fastpath_stamp
+installer/.extensions_signed*
 installer/release/
 *.spec
 *.app
@@ -230,12 +233,8 @@ installer/build-audit/
 **/kokoro-*.onnx
 **/voices*.bin
 assets/**/*.webm
-!/assets/avatars/clippy/*.webm
 !/assets/avatars/hayley/*.webm
 !/assets/avatars/headphone-llama/*.webm
-!/assets/avatars/madame-patate/*.webm
-!/assets/avatars/masko/*.webm
-!/assets/avatars/nugget/*.webm
 !/assets/avatars/oracle/*.webm
 !/assets/avatars/rusty/*.webm
 /assets/avatars/hayley/headphones-listening.webm

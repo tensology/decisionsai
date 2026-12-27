@@ -55,6 +55,10 @@ def _raise_for_status(resp: httpx.Response, action: str) -> None:
     if resp.status_code in (401, 403):
         raise ValueError("Fish Audio rejected the request. Check the API key.")
     if resp.status_code == 402:
+        if "trial_expired" in detail.lower():
+            from distr.core.trial_proxy import TRIAL_EXPIRED_MESSAGE, TrialExpiredError
+
+            raise TrialExpiredError(TRIAL_EXPIRED_MESSAGE)
         raise ValueError("Fish Audio requires a paid plan for this request.")
     if resp.status_code == 429:
         raise ValueError("Fish Audio is rate limiting requests. Wait a moment and try again.")
@@ -91,9 +95,16 @@ def _tts_request(
     voice = (reference_id or "").strip()
     if voice and voice.lower() not in {"default", "fish", "fish audio"}:
         body["reference_id"] = voice
+    from distr.core.trial_proxy import resolve_fishaudio_endpoints
+
+    http_base, _, resolved_key = resolve_fishaudio_endpoints(
+        key,
+        default_http_url=FISHAUDIO_API,
+        default_ws_url=FISHAUDIO_TTS_LIVE,
+    )
     return (
-        f"{FISHAUDIO_API}/v1/tts",
-        _headers(key, model=resolve_fishaudio_tts_model(model)),
+        f"{http_base}/v1/tts",
+        _headers(resolved_key, model=resolve_fishaudio_tts_model(model)),
         body,
     )
 
@@ -129,10 +140,17 @@ def synthesize_audio(
 
 
 def _connect_pcm_socket(api_key: str, model: str | None, *, live_reply: bool):
+    from distr.core.trial_proxy import resolve_fishaudio_endpoints
+
+    _, ws_url, resolved_key = resolve_fishaudio_endpoints(
+        api_key,
+        default_http_url=FISHAUDIO_API,
+        default_ws_url=FISHAUDIO_TTS_LIVE,
+    )
     return websockets.connect(
-        FISHAUDIO_TTS_LIVE,
+        ws_url,
         additional_headers={
-            **_auth_headers(api_key),
+            **_auth_headers(resolved_key),
             "model": resolve_fishaudio_tts_model(model),
         },
         max_size=None,
@@ -385,17 +403,32 @@ def _extend_unique(out: list[dict], seen: set[str], entries: list[dict], *, cust
         out.append(row)
 
 
-def list_voices(api_key: str) -> list[dict]:
-    """Owned clones, then English/public library, then licensed packs."""
+def list_voices(api_key: str, *, language: str | None = None) -> list[dict]:
+    """Owned clones, then active-language/English public library, then licensed packs."""
     key = (api_key or "").strip()
     if not key:
         return []
-    queries = (
+    preferred_lang = (language or "").strip().lower()
+    if not preferred_lang:
+        try:
+            from distr.core.i18n import get_ui_language
+
+            preferred_lang = (get_ui_language() or "en").strip().lower()
+        except Exception:
+            preferred_lang = "en"
+    queries_list: list[tuple[str, dict[str, Any]]] = [
         ("owned", {"self": "true", "page_size": "50"}),
-        ("english", {"language": "en", "page_size": "40", "sort_by": "score"}),
-        ("popular", {"page_size": "30", "sort_by": "score"}),
-        ("licensed", {"licensed": "true", "page_size": "50", "sort_by": "task_count"}),
+    ]
+    if preferred_lang and preferred_lang != "en":
+        queries_list.append(("localized", {"language": preferred_lang, "page_size": "40", "sort_by": "score"}))
+    queries_list.extend(
+        [
+            ("english", {"language": "en", "page_size": "40", "sort_by": "score"}),
+            ("popular", {"page_size": "30", "sort_by": "score"}),
+            ("licensed", {"licensed": "true", "page_size": "50", "sort_by": "task_count"}),
+        ]
     )
+    queries = tuple(queries_list)
     buckets: dict[str, list[dict]] = {name: [] for name, _ in queries}
 
     def _fetch(name: str, params: dict[str, Any]) -> tuple[str, list[dict]]:
@@ -405,8 +438,8 @@ def list_voices(api_key: str) -> list[dict]:
             logger.warning("Fish Audio %s-voice list failed: %s", name, exc)
             return name, []
 
-    # ponytail: four independent GETs; ThreadPoolExecutor, asyncio if this is ever called from a running loop
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    # ponytail: independent GETs; ThreadPoolExecutor, asyncio if this is ever called from a running loop
+    with ThreadPoolExecutor(max_workers=len(queries)) as pool:
         futures = [pool.submit(_fetch, name, params) for name, params in queries]
         for fut in as_completed(futures):
             name, rows = fut.result()
@@ -414,6 +447,8 @@ def list_voices(api_key: str) -> list[dict]:
     seen: set[str] = set()
     out: list[dict] = []
     _extend_unique(out, seen, buckets["owned"], custom=True)
+    if "localized" in buckets:
+        _extend_unique(out, seen, buckets["localized"])
     _extend_unique(out, seen, buckets["english"])
     _extend_unique(out, seen, buckets["popular"])
     _extend_unique(out, seen, buckets["licensed"])

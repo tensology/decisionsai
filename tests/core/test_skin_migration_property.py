@@ -7,7 +7,7 @@ unchanged, and defaults empty/None to ``"oracle"``."""
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from distr.core.skin_migration import migrate_selected_oracle
+from distr.core.skin_migration import RETIRED_SKIN_REPLACEMENTS, migrate_selected_oracle
 
 
 # ---------------------------------------------------------------------------
@@ -61,7 +61,7 @@ def test_gif_filenames_migrate_to_oracle(gif_name: str) -> None:
 
 
 @settings(max_examples=100)
-@given(folder=folder_name_strategy())
+@given(folder=folder_name_strategy().filter(lambda name: name not in RETIRED_SKIN_REPLACEMENTS))
 def test_folder_names_pass_through_unchanged(folder: str) -> None:
     """**Validates: Requirements 13.2**
 

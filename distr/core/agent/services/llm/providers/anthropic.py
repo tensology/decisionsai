@@ -39,32 +39,55 @@ except ImportError:
 
 
 
+_ANTHROPIC_TOOL_SCHEMA_CACHE: Dict[tuple, Dict[str, Any]] = {}
+
+
 def convert_tools_to_anthropic_format(tools: List) -> List[Dict[str, Any]]:
-    """Convert LangChain tools to Anthropic tool format."""
+    """Convert LangChain tools to compact, memoized Anthropic tool format."""
+    import copy
+    from distr.core.agent.services.llm.tool_format import compact_json_schema
+
     anthropic_tools = []
     for tool in tools:
         try:
-            if hasattr(tool, 'args_schema') and tool.args_schema:
+            raw_desc = tool.description or f"Tool: {tool.name}"
+            clean_desc = " ".join(str(raw_desc).split())
+            args_schema = getattr(tool, "args_schema", None)
+            cache_key = (
+                type(tool),
+                str(tool.name),
+                clean_desc,
+                args_schema if isinstance(args_schema, type) else id(args_schema),
+            )
+            cached = _ANTHROPIC_TOOL_SCHEMA_CACHE.get(cache_key)
+            if cached is not None:
+                anthropic_tools.append(copy.deepcopy(cached))
+                continue
+
+            if args_schema:
                 schema = (
-                    tool.args_schema.model_json_schema()
-                    if hasattr(tool.args_schema, 'model_json_schema')
-                    else tool.args_schema.schema()
+                    args_schema.model_json_schema()
+                    if hasattr(args_schema, 'model_json_schema')
+                    else args_schema.schema()
                 )
-                properties = schema.get('properties', {})
-                required = schema.get('required', [])
+                properties = compact_json_schema(schema.get('properties', {}))
+                required = list(schema.get('required', []))
             else:
                 properties = {}
                 required = []
 
-            anthropic_tools.append({
+            entry: Dict[str, Any] = {
                 "name": tool.name,
-                "description": tool.description or f"Tool: {tool.name}",
+                "description": clean_desc,
                 "input_schema": {
                     "type": "object",
                     "properties": properties,
                     "required": required,
                 },
-            })
+            }
+            if len(_ANTHROPIC_TOOL_SCHEMA_CACHE) < 1024:
+                _ANTHROPIC_TOOL_SCHEMA_CACHE[cache_key] = entry
+            anthropic_tools.append(copy.deepcopy(entry))
         except Exception as e:
             logger.warning("Error converting tool %s to Anthropic format: %s", tool.name, e)
     return anthropic_tools

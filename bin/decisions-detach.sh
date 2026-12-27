@@ -42,7 +42,7 @@ if ! launch_detached; then
 fi
 
 waited=0
-while [ "$waited" -lt 90 ]; do
+while [ "$waited" -lt 1800 ]; do
     if pgrep -f "[b]in/start.py" > /dev/null 2>&1; then
         app_pid=$(pgrep -f "[b]in/start.py" | head -n 1)
         echo "$app_pid" > "$RUN_DIR/decisions.pid"
@@ -51,7 +51,7 @@ while [ "$waited" -lt 90 ]; do
         echo "You can close this terminal window."
         exit 0
     fi
-    sleep 1
+    sleep 0.05
     waited=$((waited + 1))
 done
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Dict, List, Literal, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -37,6 +37,7 @@ EVENT_HOOKS: List[str] = [
 GLOW_STYLES: List[str] = ["breathing", "pulse", "fade", "flash"]
 
 PLAYBACK_MODES: List[str] = ["loop", "pingpong"]
+VISEME_NAMES: Tuple[str, ...] = ("closed", "small", "ah", "oh", "ee", "fv")
 MIN_SKIN_SIZE_SCALE = 4
 MAX_SKIN_SIZE_SCALE = 16
 DEFAULT_SKIN_SIZE_PX = 180
@@ -80,6 +81,23 @@ class RenderingConfig:
 
 
 @dataclass
+class LipSyncConfig:
+    """Reusable per-avatar lip-sync mouth configuration."""
+
+    enabled: bool = False
+    anchor_x: float = 0.5
+    anchor_y: float = 0.28
+    width: float = 0.14
+    height: float = 0.10
+    base_animation: Optional[str] = "idle.webm"
+    hooks: Tuple[str, ...] = ("talking", "tts_response")
+    sprites: Dict[str, str] = field(default_factory=dict)
+    track_face: bool = True
+    lip_color: Tuple[int, int, int] = (176, 108, 108)
+    skin_color: Tuple[int, int, int] = (234, 206, 192)
+
+
+@dataclass
 class SkinConfig:
     """Complete behavioral specification for a skin."""
 
@@ -88,6 +106,7 @@ class SkinConfig:
     rendering: RenderingConfig
     events: Dict[str, EventResponse]
     transitions: Dict[str, str] = field(default_factory=dict)
+    lip_sync: Optional[LipSyncConfig] = None
 
 
 # ---------------------------------------------------------------------------
@@ -195,12 +214,45 @@ def parse(json_str: str) -> SkinConfig:
     if not isinstance(transitions, dict):
         raise ValueError("'transitions' must be a JSON object")
 
+    # --- lip_sync (optional) ---
+    lip_sync: Optional[LipSyncConfig] = None
+    if "lip_sync" in data and data["lip_sync"] is not None:
+        ls_data = data["lip_sync"]
+        if not isinstance(ls_data, dict):
+            raise ValueError("'lip_sync' must be a JSON object")
+        hooks_raw = ls_data.get("hooks", ["talking", "tts_response"])
+        if not isinstance(hooks_raw, (list, tuple)):
+            raise ValueError("'lip_sync.hooks' must be a list of strings")
+        sprites_raw = ls_data.get("sprites", {})
+        if not isinstance(sprites_raw, dict):
+            raise ValueError("'lip_sync.sprites' must be a JSON object")
+        lip_color_raw = ls_data.get("lip_color", [176, 108, 108])
+        skin_color_raw = ls_data.get("skin_color", [234, 206, 192])
+        if not isinstance(lip_color_raw, (list, tuple)) or len(lip_color_raw) != 3:
+            raise ValueError("'lip_sync.lip_color' must be a 3-element list of ints")
+        if not isinstance(skin_color_raw, (list, tuple)) or len(skin_color_raw) != 3:
+            raise ValueError("'lip_sync.skin_color' must be a 3-element list of ints")
+        lip_sync = LipSyncConfig(
+            enabled=bool(ls_data.get("enabled", False)),
+            anchor_x=float(ls_data.get("anchor_x", 0.5)),
+            anchor_y=float(ls_data.get("anchor_y", 0.28)),
+            width=float(ls_data.get("width", 0.14)),
+            height=float(ls_data.get("height", 0.10)),
+            base_animation=ls_data.get("base_animation", "idle.webm"),
+            hooks=tuple(str(h) for h in hooks_raw),
+            sprites={str(k): str(v) for k, v in sprites_raw.items()},
+            track_face=bool(ls_data.get("track_face", True)),
+            lip_color=tuple(int(v) for v in lip_color_raw),
+            skin_color=tuple(int(v) for v in skin_color_raw),
+        )
+
     return SkinConfig(
         type=data["type"],
         name=data["name"],
         rendering=rendering,
         events=events,
         transitions=transitions,
+        lip_sync=lip_sync,
     )
 
 
@@ -251,6 +303,21 @@ def to_json(config: SkinConfig) -> str:
         },
         "transitions": config.transitions,
     }
+    if config.lip_sync is not None:
+        ls = config.lip_sync
+        obj["lip_sync"] = {
+            "enabled": ls.enabled,
+            "anchor_x": ls.anchor_x,
+            "anchor_y": ls.anchor_y,
+            "width": ls.width,
+            "height": ls.height,
+            "base_animation": ls.base_animation,
+            "hooks": list(ls.hooks),
+            "sprites": dict(ls.sprites),
+            "track_face": ls.track_face,
+            "lip_color": list(ls.lip_color),
+            "skin_color": list(ls.skin_color),
+        }
     return json.dumps(obj, indent=2)
 
 
@@ -347,5 +414,38 @@ def validate(config: SkinConfig) -> List[str]:
             errors.append("avatar skin rendering.shadow must be false")
         if r.glow_on_hold is not False:
             errors.append("avatar skin rendering.glow_on_hold must be false")
+
+    if config.lip_sync is not None:
+        ls = config.lip_sync
+        if not isinstance(ls.enabled, bool):
+            errors.append("lip_sync.enabled must be a bool")
+        if not (0.0 < ls.anchor_x < 1.0):
+            errors.append("lip_sync.anchor_x must be between 0 and 1")
+        if not (0.0 < ls.anchor_y < 1.0):
+            errors.append("lip_sync.anchor_y must be between 0 and 1")
+        if not (0.0 < ls.width <= 1.0):
+            errors.append("lip_sync.width must be in (0, 1]")
+        if not (0.0 < ls.height <= 1.0):
+            errors.append("lip_sync.height must be in (0, 1]")
+        if ls.base_animation is not None and (
+            not isinstance(ls.base_animation, str) or not ls.base_animation
+        ):
+            errors.append("lip_sync.base_animation must be a non-empty string or null")
+        if not ls.hooks or not all(isinstance(h, str) and h for h in ls.hooks):
+            errors.append("lip_sync.hooks must be a non-empty list of strings")
+        for viseme, sprite_path in ls.sprites.items():
+            if viseme not in VISEME_NAMES:
+                errors.append(
+                    f"lip_sync.sprites key '{viseme}' must be one of {list(VISEME_NAMES)}"
+                )
+            if not isinstance(sprite_path, str) or not sprite_path:
+                errors.append(f"lip_sync.sprites.{viseme} must be a non-empty string")
+        for color_name, color_val in (("lip_color", ls.lip_color), ("skin_color", ls.skin_color)):
+            if (
+                not isinstance(color_val, (tuple, list))
+                or len(color_val) != 3
+                or not all(isinstance(v, int) and 0 <= v <= 255 for v in color_val)
+            ):
+                errors.append(f"lip_sync.{color_name} must be a 3-element tuple of ints 0-255")
 
     return errors

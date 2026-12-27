@@ -17,10 +17,18 @@
 /* Smooth scroll behavior */
 html {
     scroll-behavior: smooth;
+    /* Reserve scrollbar gutter so switching between short and tall tabs never shifts layout horizontally. */
+    scrollbar-gutter: stable;
     /* Native widgets (select popups, scrollbars, date pickers) are drawn by the
        OS and default to light. Without this the "Barge-in while speaking"
        dropdown opened as a white list on the dark page. */
     color-scheme: dark;
+}
+
+/* Match Settings page outer gutter to the top navbar's px-5 (1.25rem) so the left
+   sidebar stays flush with the Decisions brand edge across every viewport width. */
+.page-container:has(.settings-shell) {
+    padding: 1.25rem;
 }
 
 /* Belt and braces for browsers that ignore color-scheme on popup lists. */
@@ -128,6 +136,7 @@ select option {
 }
 #settings-nav {
     overflow: visible;
+    top: 4.5rem;
 }
 #settings-nav .tab-button {
     display: block !important;
@@ -544,6 +553,10 @@ input[type="checkbox"]:checked {
     border-color: rgba(255, 255, 255, 0.22);
 }
 
+.settings-toggle-card--full {
+    grid-column: 1 / -1;
+}
+
 /* Unify outer panels across General & Audio, LLMs, Third Party, Shortcuts, Monk, Advanced */
 .tab-content .llm-config-panel > div,
 .tab-content .settings-collapsible {
@@ -656,26 +669,37 @@ input[type="checkbox"]:checked {
 .settings-radio-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1rem;
+    gap: 0.75rem;
+}
+
+.settings-radio-grid--2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .settings-radio-card {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 0.85rem;
+    gap: 0.75rem;
     min-width: 0;
-    padding: 1rem 1rem 1rem 0.95rem;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 0.95rem;
-    background: rgba(13, 17, 23, 0.24);
+    padding: 11px 13px;
+    border: 1px solid var(--settings-border-soft);
+    border-radius: 10px;
+    background: var(--settings-control-bg);
     cursor: pointer;
     transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
+.settings-radio-card--rich {
+    align-items: flex-start;
+}
+
+.settings-radio-card--rich .settings-radio-card__indicator {
+    margin-top: 2px;
+}
+
 .settings-radio-card:hover {
-    border-color: rgba(249, 115, 22, 0.32);
-    background: rgba(249, 115, 22, 0.08);
+    border-color: rgba(255, 255, 255, 0.22);
 }
 
 .settings-radio-card__input {
@@ -692,8 +716,8 @@ input[type="checkbox"]:checked {
 
 .settings-radio-card__indicator {
     position: relative;
-    width: 1.2rem;
-    height: 1.2rem;
+    width: 1.15rem;
+    height: 1.15rem;
     border-radius: 9999px;
     border: 1px solid rgba(255, 255, 255, 0.24);
     background: rgba(255, 255, 255, 0.06);
@@ -713,7 +737,28 @@ input[type="checkbox"]:checked {
 .settings-radio-card__label {
     color: #ececf1;
     font-size: 0.875rem;
+    font-weight: 500;
     line-height: 1.35;
+}
+
+.settings-radio-card__content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.settings-radio-card__title {
+    color: #ffffff;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.settings-radio-card__desc {
+    color: var(--settings-muted);
+    font-size: 0.75rem;
+    line-height: 1.4;
 }
 
 .settings-radio-card__input:checked + .settings-radio-card__indicator {
@@ -735,6 +780,11 @@ input[type="checkbox"]:checked {
     box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.45);
 }
 
+.settings-radio-card:has(.settings-radio-card__input:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 @media (max-width: 900px) {
     .settings-radio-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -742,7 +792,8 @@ input[type="checkbox"]:checked {
 }
 
 @media (max-width: 640px) {
-    .settings-radio-grid {
+    .settings-radio-grid,
+    .settings-radio-grid--2 {
         grid-template-columns: 1fr;
     }
 }
@@ -1244,6 +1295,75 @@ textarea:focus-visible {
     display: none;
 }
 
+.thirdparty-key-actions {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.thirdparty-key-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #cbd5e1;
+    opacity: 0.65;
+    cursor: pointer;
+    transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.thirdparty-key-icon-btn:hover {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.thirdparty-key-icon-btn:focus-visible {
+    outline: 2px solid rgba(249, 115, 22, 0.6);
+    outline-offset: 1px;
+}
+
+.thirdparty-key-icon-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.35;
+}
+
+.thirdparty-key-validate.is-valid {
+    color: #34d399;
+    opacity: 1;
+}
+
+.thirdparty-key-validate.is-invalid {
+    color: #f87171;
+    opacity: 1;
+}
+
+.thirdparty-key-spinner {
+    width: 18px;
+    height: 18px;
+    border: 2px solid rgba(249, 115, 22, 0.25);
+    border-top-color: #f97316;
+    border-right-color: #f97316;
+    border-radius: 9999px;
+    animation: thirdparty-key-spin 0.75s linear infinite;
+}
+
+@keyframes thirdparty-key-spin {
+    to { transform: rotate(360deg); }
+}
+
+.thirdparty-key-icon-btn .eye-icon.hidden {
+    display: none;
+}
+
 .thirdparty-status-switch {
     display: inline-flex;
     align-items: center;
@@ -1517,14 +1637,10 @@ textarea:focus-visible {
     border-color: #565869 !important;
 }
 
-/* Masko API key glow — used when navigating from Create Skin card */
-.masko-glow {
-    animation: masko-glow-pulse 1s ease-in-out 3;
-    outline: none;
-}
-@keyframes masko-glow-pulse {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(16, 163, 127, 0); border-color: #565869; }
-    50% { box-shadow: 0 0 12px 4px rgba(16, 163, 127, 0.5); border-color: #10a37f; }
+@media (min-width: 1024px) {
+    #skins_grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
 }
 
 .mermaid-action-btn {

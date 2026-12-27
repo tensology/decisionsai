@@ -235,128 +235,6 @@ def _fish_stream(text: str, voice: str, speed: float) -> PcmStream:
     return PcmStream("fishaudio", rate, chunks(), NATIVE, cancel.set)
 
 
-def _openai_stream(text: str, voice: str, speed: float) -> PcmStream:
-    from openai import OpenAI
-
-    from distr.core.agent.services.tts.openai_descriptor import (
-        OPENAI_TTS_FALLBACK_VOICE,
-        _is_voice_compatibility_error,
-    )
-    from distr.core.agent.services.tts.openai_tts_config import (
-        openai_tts_supports_instructions,
-        resolve_openai_tts_model_for_voice,
-    )
-
-    settings = _settings()
-    api_key = settings.get("openai_key", "")
-    if not api_key:
-        raise ValueError("OpenAI API key not configured")
-    client = OpenAI(api_key=api_key)
-    model = resolve_openai_tts_model_for_voice(settings.get("openai_tts_model"), voice)
-
-    def open_response(selected_voice: str, unit_text: str):
-        kwargs = {
-            "model": model, "voice": selected_voice, "input": unit_text,
-            "speed": speed, "response_format": "pcm",
-        }
-        instructions = (settings.get("openai_tts_instructions") or "").strip()
-        if instructions and openai_tts_supports_instructions(model):
-            kwargs["instructions"] = instructions
-        cm = client.audio.speech.with_streaming_response.create(**kwargs)
-        return cm, cm.__enter__()
-
-    # OpenAI only starts sending a response once a good part of it is rendered, so
-    # one request for the whole reply delays the first audio. Ask for the first
-    # sentence on its own (fast), and request the remaining text in parallel
-    # batches while the first plays.
-    units = _openai_units(text)
-    active_voice = voice
-    try:
-        first_cm, first_response = open_response(active_voice, units[0])
-    except Exception as exc:  # noqa: BLE001
-        if (voice or "").lower() == OPENAI_TTS_FALLBACK_VOICE or not _is_voice_compatibility_error(exc):
-            raise
-        logger.warning("OpenAI rejected TTS voice %s; streaming with %s", voice, OPENAI_TTS_FALLBACK_VOICE)
-        active_voice = OPENAI_TTS_FALLBACK_VOICE
-        first_cm, first_response = open_response(active_voice, units[0])
-
-    cancel = threading.Event()
-    later: list[queue.Queue] = []
-
-    def read_unit(response: Any, sink: Callable[[Any], None]) -> None:
-        carry = bytearray()
-        for piece in response.iter_bytes(chunk_size=4800):
-            if cancel.is_set():
-                return
-            pcm = _align_pcm(carry, piece)
-            if pcm:
-                sink(pcm)
-
-    def worker(unit_text: str, sink_queue: queue.Queue) -> None:
-        cm = None
-        try:
-            cm, response = open_response(active_voice, unit_text)
-            read_unit(response, sink_queue.put)
-        except Exception as exc:  # noqa: BLE001 - surfaced to the consumer
-            sink_queue.put(exc)
-        finally:
-            sink_queue.put(None)
-            if cm is not None:
-                try:
-                    cm.__exit__(None, None, None)
-                except Exception:
-                    pass
-
-    for unit_text in units[1:]:
-        q: queue.Queue = queue.Queue()
-        later.append(q)
-        threading.Thread(target=worker, args=(unit_text, q), name="openai-tts-unit", daemon=True).start()
-
-    def chunks() -> Iterator[bytes]:
-        try:
-            carry = bytearray()
-            try:
-                for piece in first_response.iter_bytes(chunk_size=4800):
-                    pcm = _align_pcm(carry, piece)
-                    if pcm:
-                        yield pcm
-            finally:
-                try:
-                    first_cm.__exit__(None, None, None)
-                except Exception:
-                    pass
-            for q in later:
-                while True:
-                    item = q.get()
-                    if item is None:
-                        break
-                    if isinstance(item, Exception):
-                        raise item
-                    yield item
-        finally:
-            cancel.set()
-
-    return PcmStream("openai", 24000, chunks(), NATIVE, cancel.set)
-
-
-def _openai_units(text: str, *, batch_chars: int = 600) -> list[str]:
-    """First sentence alone, then the rest grouped into a few larger requests."""
-    units = split_for_streaming(text)
-    if len(units) <= 1:
-        return units or [text]
-    batches: list[str] = []
-    current = ""
-    for unit in units[1:]:
-        if current and len(current) + 1 + len(unit) > batch_chars:
-            batches.append(current)
-            current = unit
-        else:
-            current = f"{current} {unit}".strip()
-    if current:
-        batches.append(current)
-    return [units[0], *batches]
-
-
 def _elevenlabs_stream(text: str, voice: str, speed: float) -> PcmStream | None:
     from distr.core.agent.services.tts.elevenlabs_config import (
         ELEVENLABS_DIALOGUE_MODELS,
@@ -521,7 +399,6 @@ def _sentence_stream(provider_id: str, descriptor: Any, text: str, voice: str, s
 
 _NATIVE_OPENERS: dict[str, Callable[[str, str, float], PcmStream | None]] = {
     "fishaudio": _fish_stream,
-    "openai": _openai_stream,
     "elevenlabs": _elevenlabs_stream,
     "kokoro": _kokoro_stream,
 }
