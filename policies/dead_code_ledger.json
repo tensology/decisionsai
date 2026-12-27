@@ -1,7 +1,7 @@
 {
   "schema": "decisionsai-dead-code-ledger-v1",
-  "candidate_count": 219,
-  "candidate_total_lines": 6495,
+  "candidate_count": 212,
+  "candidate_total_lines": 6218,
   "top_candidates": [
     {
       "path": "distr/core/agent/tools/input/mouse_movement.py",
@@ -207,24 +207,10 @@
       "lines": 53
     },
     {
-      "path": "distr/core/utils.py",
-      "name": "save_oracle_position",
-      "kind": "FunctionDef",
-      "line": 640,
-      "lines": 53
-    },
-    {
       "path": "distr/core/agent/tools/actions/stop_action.py",
       "name": "StopActionTool",
       "kind": "ClassDef",
       "line": 19,
-      "lines": 51
-    },
-    {
-      "path": "distr/core/orchestrator.py",
-      "name": "mark_correction_dispatched",
-      "kind": "FunctionDef",
-      "line": 546,
       "lines": 51
     },
     {
@@ -263,46 +249,11 @@
       "lines": 38
     },
     {
-      "path": "distr/gui/dialogs/rename_preview.py",
-      "name": "extract_renames_from_code",
-      "kind": "FunctionDef",
-      "line": 297,
-      "lines": 38
-    },
-    {
       "path": "distr/core/agent/tools/step_runner/workflow_tools.py",
       "name": "GetWorkflowTool",
       "kind": "ClassDef",
       "line": 312,
       "lines": 37
-    },
-    {
-      "path": "distr/core/planning/final_render.py",
-      "name": "_compile_segment_prompt",
-      "kind": "FunctionDef",
-      "line": 461,
-      "lines": 37
-    },
-    {
-      "path": "distr/gui/oracle/menu.py",
-      "name": "get_project_linked_boards_for_menu",
-      "kind": "FunctionDef",
-      "line": 473,
-      "lines": 34
-    },
-    {
-      "path": "distr/core/audio/utils.py",
-      "name": "reset_devices",
-      "kind": "FunctionDef",
-      "line": 216,
-      "lines": 32
-    },
-    {
-      "path": "distr/gui/web/routes/settings/projects.py",
-      "name": "_project_terminal_publish",
-      "kind": "FunctionDef",
-      "line": 115,
-      "lines": 32
     },
     {
       "path": "distr/core/agent/tools/step_runner/workflow_tools.py",
@@ -352,6 +303,55 @@
       "kind": "FunctionDef",
       "line": 41,
       "lines": 27
+    },
+    {
+      "path": "distr/core/agent/tools/input/navigation.py",
+      "name": "OpenFileMenuTool",
+      "kind": "ClassDef",
+      "line": 397,
+      "lines": 26
+    },
+    {
+      "path": "distr/core/agent/tools/step_runner/workflow_tools.py",
+      "name": "ClearWorkflowHistoryTool",
+      "kind": "ClassDef",
+      "line": 1745,
+      "lines": 26
+    },
+    {
+      "path": "distr/core/automation/context_retention.py",
+      "name": "prune_all_automations",
+      "kind": "FunctionDef",
+      "line": 208,
+      "lines": 25
+    },
+    {
+      "path": "distr/gui/web/routes/settings/_shared.py",
+      "name": "InitiativeSettings",
+      "kind": "ClassDef",
+      "line": 348,
+      "lines": 25
+    },
+    {
+      "path": "distr/core/agent/services/rag/integration.py",
+      "name": "clear_chat_index_cache",
+      "kind": "FunctionDef",
+      "line": 414,
+      "lines": 24
+    },
+    {
+      "path": "distr/core/agent/tool_audit.py",
+      "name": "_latest_thread_row_id",
+      "kind": "FunctionDef",
+      "line": 118,
+      "lines": 24
+    },
+    {
+      "path": "distr/core/agent/services/llm/providers/nvidia.py",
+      "name": "NvidiaLLMService",
+      "kind": "ClassDef",
+      "line": 24,
+      "lines": 22
     }
   ]
 }

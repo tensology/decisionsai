@@ -470,40 +470,6 @@ def organize_board_menu_sections(
     return sections
 
 
-def get_project_linked_boards_for_menu(
-    limit: int = KANBAN_BOARDS_MENU_LIMIT,
-) -> list[tuple[str, str, str, str]]:
-    """Return project-linked boards as ``(source, board_key, label, external_url)``."""
-    with get_session() as session:
-        boards = (
-            session.query(KanbanBoard)
-            .filter(
-                KanbanBoard.archived.is_(False),
-                KanbanBoard.default_project_id.isnot(None),
-            )
-            .order_by(KanbanBoard.name.asc(), KanbanBoard.id.asc())
-            .limit(limit)
-            .all()
-        )
-        rows: list[tuple[str, str, str, str]] = []
-        for board in boards:
-            src = (board.source or "database").strip().lower()
-            if src in ("jira", "trello"):
-                board_key = (board.external_board_id or "").strip()
-                if not board_key:
-                    continue
-            else:
-                src = "database"
-                board_key = str(int(board.id))
-            rows.append(
-                (
-                    src,
-                    board_key,
-                    format_board_menu_label(board.name or "Untitled board", src),
-                    (board.external_url or "").strip(),
-                )
-            )
-        return rows
 
 
 class MenuTrayMixin:

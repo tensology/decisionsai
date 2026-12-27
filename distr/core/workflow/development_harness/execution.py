@@ -117,6 +117,15 @@ from .routing_and_context import (
     _ticket_lane_scope_line,
     _write_response,
 )
+from .followups import (
+    _accept_next_followup,
+    _accept_proactive_followup,
+    _completed_followup_matches,
+    _queue_head,
+    _require_saved_followup_scope,
+    _settle_followup_start,
+    _start_next_queued_instruction,
+)
 
 async def _run_execution(
     *,
@@ -1040,6 +1049,10 @@ async def _run_execution(
         terminal_turn(chat_id, "turn_failed", turn_id=turn_id, summary=message)
 
 
+from .automation_control import (
+    _handle_owned_automation_control,
+    _owned_automation_schedule_from_prompt,
+)
 
 def dispatch_development_prompt(
     chat_id: int,

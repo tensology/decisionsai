@@ -901,11 +901,11 @@ def _kill_all_on_exit():
             if sess.pid:
                 for cpid in sess._collect_descendants(sess.pid):
                     try: os.kill(cpid, signal.SIGKILL)
-                    except: pass
+                    except OSError: pass
                 try: os.kill(sess.pid, signal.SIGKILL)
-                except: pass
+                except OSError: pass
                 try: os.waitpid(sess.pid, os.WNOHANG)
-                except: pass
+                except OSError: pass
                 killed += 1
         except Exception:
             pass

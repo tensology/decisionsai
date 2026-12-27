@@ -213,38 +213,6 @@ def detect_devices():
     return newly_added_outputs, newly_added_inputs, merged_outputs, merged_inputs
 
 
-def reset_devices():
-    """
-    Reset device lists - clear all and repopulate with current system devices.
-    Returns (output_devices, input_devices)
-    """
-    logger.info("Resetting device lists...")
-    
-    settings = load_settings_from_db()
-    
-    # Clear the remembered device selections
-    settings['locked_output'] = None
-    settings['locked_input'] = None
-    
-    # Clear the lists in database
-    settings['locked_output_list'] = None
-    settings['locked_input_list'] = None
-    save_settings_to_db(settings)
-    
-    # Force a flush by committing the session
-    with get_session() as session:
-        session.commit()
-    
-    # Query current system devices
-    output_devices, input_devices = refresh_device_lists()
-    
-    # Save the new lists
-    save_output_list_to_db(output_devices)
-    save_input_list_to_db(input_devices)
-    
-    logger.info(f"Reset complete: {len(output_devices)} outputs, {len(input_devices)} inputs")
-    
-    return output_devices, input_devices
 
 
 def save_output_list_to_db(output_devices):

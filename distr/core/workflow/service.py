@@ -1418,6 +1418,43 @@ def get_active_run(workflow_id: int) -> Optional[Dict[str, Any]]:
 
 
 from distr.core.workflow_engine.agent_bridge import WorkflowAgentBridge  # noqa: F401, E402
+from distr.core.workflow.migration import (  # noqa: F401, E402
+    MIGRATION_MARKER_KEY,
+    is_migration_degraded,
+    _migration_degraded_mode,
+    _SESSION_STATUS_MAP,
+    _SESSION_TYPE_MAP,
+    _RUN_STATUS_MAP,
+    _check_migration_marker,
+    _write_migration_marker,
+    _parse_dt,
+    _resequence_positions,
+    migrate_step_runner_data,
+)
+from distr.core.workflow.planning import (  # noqa: F401, E402
+    PLAN_PROMPT,
+    _is_simple_instruction,
+    _litellm_model,
+    _call_llm_for_plan,
+    plan_workflow,
+    build_step_context_prompt,
+    generate_steps,
+    generate_step_code,
+    test_step_code,
+)
+from distr.core.workflow.audit import (  # noqa: F401, E402
+    get_or_create_audit_workflow,
+    append_audit_step,
+)
+from distr.core.workflow.run_route_controls import (  # noqa: F401, E402
+    apply_run_provider_model_selection,
+    apply_run_route_approval,
+)
+from distr.core.workflow.run_steer_and_active import (  # noqa: F401, E402
+    apply_run_harness_steer,
+    get_active_runs,
+    get_run_history,
+)
 
 
 

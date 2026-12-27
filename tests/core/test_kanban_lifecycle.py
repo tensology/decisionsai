@@ -155,7 +155,7 @@ def test_automation_cannot_skip_in_progress_or_move_back_to_backlog():
         session.add(ticket)
         session.flush()
 
-        with pytest.raises(ValueError, match="Backlog → In Progress → QA"):
+        with pytest.raises(ValueError, match=r"Backlog (?:->|→) In Progress (?:->|→) QA"):
             move_ticket_to_delivery_lane(session, ticket.id, "QA")
         assert ticket.lane_id == lanes["Backlog"].id
 

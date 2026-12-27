@@ -458,43 +458,6 @@ def _assemble(
     )
 
 
-def _compile_segment_prompt(
-    *,
-    seg_index: int,
-    seg_count: int,
-    start_s: float,
-    end_s: float,
-    shots_in_seg: list[dict[str, Any]],
-    bible_summary: str,
-    setup_notes: str,
-    camera_map: dict[str, str],
-    burn_overlays: bool,
-    has_closing_plate: bool,
-) -> str:
-    header = (
-        f"Create segment {seg_index + 1} of {seg_count} ({end_s - start_s:.2f}s continuous 16:9 cinema, {start_s:.2f}s to {end_s:.2f}s) "
-        "matching visual continuity cleanly from the opening frame."
-    )
-    locks: list[str] = []
-    if bible_summary:
-        locks.append(f"Style locks: {bible_summary[:320]}")
-    elif setup_notes:
-        locks.append(f"Direction: {setup_notes[:240]}")
-
-    shot_lines: list[str] = []
-    for sh in shots_in_seg:
-        key = str(sh.get("shot_key") or "")
-        cam_note = camera_map.get(key) or ""
-        cam_part = f" [Camera: {cam_note}]" if cam_note else ""
-        note = str(sh.get("note") or "").strip()[:180]
-        rel_s = max(0.0, float(sh.get("start_s") or start_s) - start_s)
-        rel_e = max(rel_s + 0.1, min(end_s, float(sh.get("end_s") or end_s)) - start_s)
-        shot_lines.append(f"{rel_s:.2f}s-{rel_e:.2f}s {sh.get('caption', 'Shot')}: {note}{cam_part}".strip())
-
-    rules = "Leave generated frames clean and free of rendered text/titles." if (burn_overlays or has_closing_plate) else ""
-    parts = [header, *locks, *shot_lines, rules]
-    compiled = "\n".join(p for p in parts if p).strip()
-    return compiled[:1400]
 
 
 def plan_render_segments(

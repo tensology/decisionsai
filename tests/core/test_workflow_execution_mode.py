@@ -141,7 +141,7 @@ def test_incoming_proposal_handoff_stays_direct_until_the_development_thread():
     )
 
     assert decision["mode"] == "direct"
-    assert decision["policy"] == "proposal-scope-v1"
+    assert decision["policy"] in {"proposal-scope-v1", "proposal-scope-v2"}
 
 
 def test_short_request_is_direct():

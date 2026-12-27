@@ -543,57 +543,6 @@ def count_correction_attempts(
         return int(query.count())
 
 
-def mark_correction_dispatched(
-    attempt_id: int,
-    *,
-    dispatch_result: dict[str, Any] | None = None,
-) -> None:
-    """Mark a correction attempt dispatched (reserved for future correction E2E)."""
-    ensure_orchestrator_tables()
-    now = utc_now_naive()
-    with get_session() as session:
-        row = (
-            session.query(OrchestratorCorrectionAttempt)
-            .filter(OrchestratorCorrectionAttempt.id == int(attempt_id))
-            .first()
-        )
-        if not row:
-            return
-        row.status = "dispatched"
-        row.dispatched_at = now
-        if dispatch_result is not None:
-            row.dispatch_result = _json_dumps(dispatch_result)
-        session.add(row)
-        session.commit()
-        attempt = row
-
-    try:
-        emit_event(
-            source="correction",
-            event_type="correction_dispatched",
-            status="dispatched",
-            workflow_id=attempt.workflow_id,
-            run_id=attempt.run_id,
-            step_id=attempt.step_id,
-            ticket_id=attempt.ticket_id,
-            board_id=attempt.board_id,
-            project_id=attempt.project_id,
-            execution_session_id=attempt.execution_session_id,
-            summary=f"Correction attempt #{attempt_id} dispatched for step #{attempt.step_id}.",
-            payload={
-                "correction_attempt_id": attempt_id,
-                "validation_record_id": attempt.validation_record_id,
-                "attempt_number": attempt.attempt_number,
-                "target_backend": attempt.target_backend or "",
-                "target_model": attempt.target_model or "",
-            },
-            evidence={
-                "correction_packet": _json_loads(attempt.correction_packet) or {},
-                "dispatch_result": dispatch_result or {},
-            },
-        )
-    except Exception:
-        pass
 
 
 def format_correction_instruction(packet: dict[str, Any] | None) -> str:

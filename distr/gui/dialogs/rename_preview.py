@@ -294,42 +294,4 @@ def show_rename_preview(renames: List[Dict[str, str]], parent=None, title: str =
     return result
 
 
-def extract_renames_from_code(code: str) -> List[Dict[str, str]]:
-    """
-    Extract rename operations from Python code.
-    
-    Looks for patterns like:
-    - os.rename(source, dest)
-    - shutil.move(source, dest)
-    - Path.rename(dest)
-    
-    Args:
-        code: Python code to analyze
-    
-    Returns:
-        List of rename operations that could be detected
-    """
-    import re
-    
-    renames = []
-    
-    # Pattern for os.rename(source, dest)
-    os_rename_pattern = r'os\.rename\s*\(\s*["\']([^"\']+)["\']\s*,\s*["\']([^"\']+)["\']\s*\)'
-    for match in re.finditer(os_rename_pattern, code):
-        renames.append({
-            'source': match.group(1),
-            'destination': match.group(2),
-            'type': 'folder' if os.path.isdir(match.group(1)) else 'file'
-        })
-    
-    # Pattern for shutil.move(source, dest)
-    shutil_move_pattern = r'shutil\.move\s*\(\s*["\']([^"\']+)["\']\s*,\s*["\']([^"\']+)["\']\s*\)'
-    for match in re.finditer(shutil_move_pattern, code):
-        renames.append({
-            'source': match.group(1),
-            'destination': match.group(2),
-            'type': 'folder' if os.path.isdir(match.group(1)) else 'file'
-        })
-    
-    return renames
 

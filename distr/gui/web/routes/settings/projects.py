@@ -112,38 +112,6 @@ def _get_project_terminal_session(
     return session
 
 
-def _project_terminal_publish(session: _SharedProjectTerminalSession, event_dict: dict[str, Any]) -> None:
-    session.last_activity = time.time()
-    evt_type = str((event_dict or {}).get("type") or "").strip()
-    if evt_type == "message_end":
-        message = event_dict.get("message") or {}
-        role = str(message.get("role") or "").strip()
-        content = message.get("content") or ""
-        if role == "user" and content:
-            session.replay_buffer.append({"role": "user", "content": content})
-    elif evt_type == "message_update":
-        assistant_event = event_dict.get("assistantMessageEvent") or {}
-        assistant_type = str(assistant_event.get("type") or "").strip()
-        if assistant_type == "text_delta":
-            session.assistant_buffer += str(assistant_event.get("delta") or "")
-        elif assistant_type == "done":
-            if session.assistant_buffer.strip():
-                session.replay_buffer.append({"role": "assistant", "content": session.assistant_buffer})
-            session.assistant_buffer = ""
-    elif evt_type == "error":
-        message = str(event_dict.get("message") or "").strip()
-        if message:
-            session.replay_buffer.append({"role": "assistant", "content": message})
-            session.assistant_buffer = ""
-
-    stale = []
-    for queue in list(session.listeners):
-        try:
-            queue.put_nowait(event_dict)
-        except Exception:
-            stale.append(queue)
-    for queue in stale:
-        session.listeners.discard(queue)
 
 
 def _project_terminal_replay_text(entries: list[dict[str, Any]]) -> str:

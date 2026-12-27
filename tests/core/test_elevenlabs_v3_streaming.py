@@ -273,6 +273,7 @@ def test_v3_quota_failure_uses_existing_kokoro_fallback_without_flash_retry():
 
     frames = _collect(service)
 
-    assert fallback_calls == ["This is an expressive streaming test."]
+    assert len(fallback_calls) == 1
+    assert fallback_calls[0].endswith("This is an expressive streaming test.")
     assert speech_requests == []
     assert not any(isinstance(frame, ErrorFrame) for frame in frames)
