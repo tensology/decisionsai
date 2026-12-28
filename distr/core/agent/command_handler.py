@@ -1908,22 +1908,27 @@ def _cmd_speak_text_directly(session, params):
                     except Exception:
                         direction = getattr(getattr(session, 'llm_service', None), '_pipeline_direction', None)
 
+                    from .speech_gate_processor import speech_gate_for, _session_capture_active
+
+                    gate = speech_gate_for(session)
                     tts = session.tts_service
-                    _reset_stop_state_for_direct_tts(session, direct_tts_id)
-                    await tts.process_frame(LLMFullResponseStartFrame(), direction)
+                    target_proc = gate if (gate is not None and _session_capture_active(session)) else tts
+                    if target_proc is tts:
+                        _reset_stop_state_for_direct_tts(session, direct_tts_id)
+                    await target_proc.process_frame(LLMFullResponseStartFrame(), direction)
                     chunks = _split_text_for_direct_tts(text)
                     for i, chunk in enumerate(chunks):
                         if not chunk:
                             continue
-                        if getattr(tts, '_cancelled', False):
+                        if target_proc is tts and getattr(tts, '_cancelled', False):
                             session.logger.info(
                                 "_cmd_speak_text_directly id=%s cancelled mid-stream", direct_tts_id
                             )
                             break
-                        await tts.process_frame(TextFrame(text=chunk), direction)
-                        if i < len(chunks) - 1:
+                        await target_proc.process_frame(TextFrame(text=chunk), direction)
+                        if target_proc is tts and i < len(chunks) - 1:
                             await asyncio.sleep(0.04)
-                    await tts.process_frame(LLMFullResponseEndFrame(), direction)
+                    await target_proc.process_frame(LLMFullResponseEndFrame(), direction)
                     session.logger.info(
                         "_cmd_speak_text_directly id=%s routed %d text chunk(s) to TTS",
                         direct_tts_id,

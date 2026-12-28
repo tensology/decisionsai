@@ -184,10 +184,24 @@ class TurnActivationMixin:
                 pass
 
         from distr.core.telegram_operational_context import refresh_operational_context
+        from distr.core.channel_context import refresh_channel_context
+
+        active_chat_id = requested_chat_id or getattr(self, "current_chat_id", None)
+        if not active_chat_id and getattr(self, "chat_manager", None):
+            try:
+                active_chat_id = self.chat_manager.get_current_chat()
+            except Exception:
+                active_chat_id = None
 
         self._telegram_operational_briefing = refresh_operational_context(
             self._messages, original_text, is_telegram=telegram_turn,
-            chat_id=requested_chat_id or getattr(self, "current_chat_id", None),
+            chat_id=active_chat_id,
+        )
+        turn_channel = self._external_surface or ("telegram" if is_telegram else "desktop")
+        refresh_channel_context(
+            self._messages,
+            current_channel=turn_channel,
+            chat_id=active_chat_id,
         )
         last = self._messages[-1] if self._messages else {}
         replaying = bool(getattr(self, "_failover_replay", False)) or bool(getattr(self, "_failover_tried", None))
@@ -686,7 +700,17 @@ class TurnActivationMixin:
                 return
 
             # Normal LLM generation
-            self._ensure_user_message_persisted(text)
+            voice_chat_id = self._ensure_user_message_persisted(text)
+            try:
+                from distr.core.channel_context import refresh_channel_context
+
+                refresh_channel_context(
+                    self._messages,
+                    current_channel="desktop",
+                    chat_id=voice_chat_id or getattr(self, "current_chat_id", None),
+                )
+            except Exception:
+                pass
             # Inject clipboard content if the user is asking about it
             from distr.core.human_engagement import desktop_conversation_reference
 

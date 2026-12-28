@@ -910,7 +910,7 @@ class OrchestratorIntakeService:
             except Exception:
                 pass
             if re.search(
-                r"\b(?:image|photo|picture|render|re-render|rerender|regenerate|redesign|illustration|artwork|poster)\b",
+                r"\b(?:image|photo|picture|render|re-render|rerender|illustration|artwork|poster)\b",
                 value,
                 re.I,
             ) and not _ENGINEERING_WORK_RE.search(value):

@@ -254,7 +254,21 @@ class SendFileToTelegramTool(BaseTool):
 
             import threading
 
-            intent_text = text or str(kwargs.get("last_user_message") or "")
+            last_user_msg = str(kwargs.get("last_user_message") or "").strip()
+            if not last_user_msg and self._chat_manager and getattr(self._chat_manager, "llm_service", None):
+                try:
+                    msgs = getattr(self._chat_manager.llm_service, "_messages", None) or []
+                    for msg in reversed(msgs):
+                        if msg.get("role") == "user":
+                            c = msg.get("content")
+                            if isinstance(c, str) and c.strip():
+                                last_user_msg = c.strip()
+                                break
+                except Exception:
+                    pass
+            # Always check BOTH the tool's text/caption AND the user's actual message so
+            # passing a caption via `text` never hides "send it to me on telegram".
+            intent_text = " ".join(part for part in (text or "", last_user_msg) if part).strip()
             telegram_keywords = [
                 'telegram', 'tell the gram', 'send to telegram',
                 'send by telegram', 'send via telegram', 'send through telegram',

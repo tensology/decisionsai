@@ -913,7 +913,6 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         for label, icon_kind, badge_key, badge_bg, path in (
             ("Incoming", "incoming", "incoming", "#2563eb", "/development/incoming/"),
             ("Automations", "automations", "automations", "#d97706", "/development/automations/"),
-            ("Workflows", "workflows", "workflows", "#d97706", "/development/workflows/"),
             ("Terminals", "terminals", "terminals", "#059669", "/development/terminals/"),
             ("Reports", "reports", "", "", "/development/reports/"),
         ):
@@ -988,45 +987,42 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
         self.approvals_box.hide()
         layout.addWidget(self.approvals_box)
 
-        # Filter & quick-capture bar.
-        search_row = QtWidgets.QHBoxLayout()
-        search_row.setContentsMargins(0, 2, 0, 0)
-        search_row.setSpacing(4)
-        self.search_input = QtWidgets.QLineEdit()
-        self.search_input.setObjectName("developmentDrawerSearch")
-        self.search_input.setFixedHeight(28)
-        self.search_input.setPlaceholderText("Filter boards & threads, or > prompt...")
-        self.search_input.setAccessibleName("Filter boards and threads or quick capture")
-        self.search_input.setClearButtonEnabled(True)
-        self.search_input.installEventFilter(self)
-        self.search_input.textChanged.connect(self._on_filter_changed)
-        self.search_input.returnPressed.connect(self._on_search_return)
-        search_row.addWidget(self.search_input, 1)
-        self.quick_send_btn = QtWidgets.QToolButton()
-        self.quick_send_btn.setObjectName("developmentDrawerQuickSend")
-        self.quick_send_btn.setText("↵")
-        self.quick_send_btn.setToolTip("Quick-create thread in active or pinned project")
-        self.quick_send_btn.setAccessibleName("Quick-create thread")
-        self.quick_send_btn.clicked.connect(self._dispatch_quick_capture)
-        self.quick_send_btn.hide()
-        search_row.addWidget(self.quick_send_btn, 0)
-        layout.addLayout(search_row)
+        # Agent background job queue (shown whenever jobs are queued, running, or recently finished).
+        self.agent_queue_box = QtWidgets.QFrame()
+        self.agent_queue_box.setObjectName("developmentDrawerAgentQueueBox")
+        self.agent_queue_box.setStyleSheet(
+            "#developmentDrawerAgentQueueBox {"
+            "  background: rgba(19, 28, 66, 0.72);"
+            "  border: 1px solid rgba(124, 142, 188, 0.24);"
+            "  border-radius: 8px;"
+            "}"
+        )
+        queue_outer = QtWidgets.QVBoxLayout(self.agent_queue_box)
+        queue_outer.setContentsMargins(8, 6, 8, 6)
+        queue_outer.setSpacing(4)
+        self._agent_queue_header = QtWidgets.QLabel("Queued Jobs")
+        self._agent_queue_header.setStyleSheet(
+            "color: #9aa7cc; font-size: 11px; font-weight: 700; letter-spacing: 0.4px;"
+        )
+        queue_outer.addWidget(self._agent_queue_header)
+        self._agent_queue_list = QtWidgets.QVBoxLayout()
+        self._agent_queue_list.setContentsMargins(0, 0, 0, 0)
+        self._agent_queue_list.setSpacing(3)
+        queue_outer.addLayout(self._agent_queue_list)
+        self.agent_queue_box.hide()
+        layout.addWidget(self.agent_queue_box)
 
-        # Compact scope switcher: All | Active | Pinned.
-        scope_row = QtWidgets.QHBoxLayout()
-        scope_row.setContentsMargins(0, 0, 0, 2)
-        scope_row.setSpacing(4)
+        self._agent_queue_timer = QtCore.QTimer(self)
+        self._agent_queue_timer.setInterval(1500)
+        self._agent_queue_timer.timeout.connect(self._render_agent_queue)
+        self._agent_queue_timer.start()
+
+        # Keep hidden stub attributes for legacy references without cluttering the sidebar.
+        self.search_input = QtWidgets.QLineEdit()
+        self.search_input.hide()
+        self.quick_send_btn = QtWidgets.QToolButton()
+        self.quick_send_btn.hide()
         self.scope_buttons: dict[str, QtWidgets.QPushButton] = {}
-        for scope_key, scope_label in (("all", "All"), ("active", "Active"), ("pinned", "Pinned")):
-            tab = QtWidgets.QPushButton(scope_label)
-            tab.setObjectName("developmentDrawerScopeTab")
-            tab.setFixedHeight(24)
-            tab.setProperty("active", scope_key == "all")
-            tab.setAccessibleName(f"Show {scope_label.lower()} items")
-            tab.clicked.connect(lambda _checked=False, mode=scope_key: self._set_scope_mode(mode))
-            scope_row.addWidget(tab, 1)
-            self.scope_buttons[scope_key] = tab
-        layout.addLayout(scope_row)
 
         self.tree = DevelopmentProjectTree()
         self.tree.setItemDelegate(SidebarTitleDelegate(self.tree))
@@ -1454,6 +1450,83 @@ class DevelopmentHotCornerPanel(QtWidgets.QWidget):
             callback(result, error)
         if not self._proposal_tasks:
             self._proposal_task_timer.stop()
+
+    def _render_agent_queue(self):
+        """Render active and recent background agent jobs in the left desktop side panel."""
+        if not hasattr(self, "agent_queue_box") or not hasattr(self, "_agent_queue_list"):
+            return
+        try:
+            from distr.core.agent.job_queue import get_agent_job_queue
+
+            jobs = get_agent_job_queue().snapshot(limit=6)
+        except Exception:
+            jobs = []
+
+        # Clear previous rows
+        while self._agent_queue_list.count():
+            child = self._agent_queue_list.takeAt(0)
+            widget = child.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+
+        if not jobs:
+            self.agent_queue_box.hide()
+            return
+
+        active_count = sum(1 for j in jobs if j.get("status") in ("queued", "running"))
+        self._agent_queue_header.setText(
+            f"Queued Jobs ({active_count} active)" if active_count else f"Queued Jobs ({len(jobs)})"
+        )
+        dot_colors = {
+            "running": "#60a5fa",
+            "queued": "#fbbf24",
+            "done": "#34d399",
+            "failed": "#f87171",
+        }
+        status_labels = {
+            "running": "Running",
+            "queued": "Queued",
+            "done": "Done",
+            "failed": "Failed",
+        }
+        for job in jobs:
+            status = str(job.get("status") or "queued")
+            title = str(job.get("title") or "Background task")
+            output_path = str(job.get("output_path") or "")
+            row = QtWidgets.QPushButton()
+            row.setFlat(True)
+            row.setCursor(
+                QtCore.Qt.CursorShape.PointingHandCursor
+                if output_path
+                else QtCore.Qt.CursorShape.ArrowCursor
+            )
+            row.setStyleSheet(
+                "QPushButton { text-align: left; padding: 3px 4px; border: 0; border-radius: 5px; background: transparent; }"
+                "QPushButton:hover { background: rgba(255, 255, 255, 0.06); }"
+            )
+            row_layout = QtWidgets.QHBoxLayout(row)
+            row_layout.setContentsMargins(2, 1, 2, 1)
+            row_layout.setSpacing(6)
+            dot = QtWidgets.QLabel("●")
+            dot.setStyleSheet(f"color: {dot_colors.get(status, '#9aa7cc')}; font-size: 9px;")
+            row_layout.addWidget(dot, 0)
+            lbl = QtWidgets.QLabel(title)
+            lbl.setStyleSheet("color: #e5e9f5; font-size: 11px;")
+            lbl.setToolTip(str(job.get("result_summary") or title))
+            row_layout.addWidget(lbl, 1)
+            st_lbl = QtWidgets.QLabel(status_labels.get(status, status))
+            st_lbl.setStyleSheet(f"color: {dot_colors.get(status, '#9aa7cc')}; font-size: 10px; font-weight: 600;")
+            row_layout.addWidget(st_lbl, 0)
+            if output_path and os.path.exists(output_path):
+                row.clicked.connect(
+                    lambda _checked=False, p=output_path: QtGui.QDesktopServices.openUrl(
+                        QtCore.QUrl.fromLocalFile(p)
+                    )
+                )
+            self._agent_queue_list.addWidget(row)
+
+        self.agent_queue_box.show()
 
     def _refresh_proposals(self):
         if self._proposal_loading:

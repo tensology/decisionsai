@@ -714,10 +714,67 @@ class ImageGeneratorTool(BaseTool):
             output_path: Where to save the image (defaults to desktop)
             reference_images: Comma-separated list of image paths, or None to use dropped images
             style: Optional style for the image
-            **kwargs: Additional arguments (ignored)
+            **kwargs: Additional arguments
         """
         if not prompt:
             return "Error: No prompt provided. Please describe what image you want to generate."
+
+        # During interactive live agent turns (when event_queue is wired and not already
+        # executing inside a background worker), enqueue heavy image generation so the
+        # agent responds immediately and never stalls in 'thinking'.
+        if self._event_queue is not None and not kwargs.get("_sync_execution"):
+            import threading
+            from distr.core.agent.job_queue import get_agent_job_queue
+
+            last_user = str(kwargs.get("last_user_message") or "")
+            is_tg = bool(
+                getattr(threading.current_thread(), "telegram_request", False)
+                or (self._llm_service and getattr(self._llm_service, "_is_telegram_request", False))
+            )
+            deliver_tg = is_tg or ("telegram" in last_user.lower())
+            chat_id = None
+            if self._llm_service and getattr(self._llm_service, "chat_manager", None):
+                try:
+                    chat_id = self._llm_service.chat_manager.get_current_chat()
+                except Exception:
+                    chat_id = None
+
+            short_title = f"Image: {prompt.strip()[:56]}"
+            if len(prompt.strip()) > 56:
+                short_title += "…"
+
+            def _do_generate() -> dict:
+                res_text = self._run(
+                    prompt=prompt,
+                    output_path=output_path,
+                    reference_images=reference_images,
+                    style=style,
+                    _sync_execution=True,
+                )
+                if res_text.startswith("Error:"):
+                    return {"success": False, "error": res_text}
+                saved_path = ImageGeneratorTool._last_generated_image or ""
+                if not saved_path and "saved to:" in res_text:
+                    saved_path = res_text.split("saved to:", 1)[1].splitlines()[0].strip()
+                return {
+                    "success": True,
+                    "output_path": saved_path,
+                    "summary": res_text.splitlines()[0],
+                }
+
+            job = get_agent_job_queue().enqueue(
+                short_title,
+                _do_generate,
+                kind="image",
+                chat_id=chat_id,
+                deliver_to_telegram=deliver_tg,
+                event_queue=self._event_queue,
+            )
+            dest_note = " and will send it to Telegram automatically" if deliver_tg else ""
+            return (
+                f"Queued image generation job (#{job.job_id}) in the background{dest_note}. "
+                "Let the user know it is queued and keep the conversation open — they will be notified as soon as it finishes."
+            )
         
         # Get Image LLM configuration (primary + configured fallbacks)
         candidates = self._resolve_image_provider_candidates()
