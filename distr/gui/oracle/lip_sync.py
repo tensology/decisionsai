@@ -269,7 +269,7 @@ class MouthMotionGraph:
         if not self._phones or self._phones[0][0] > t + .070:
             return None
 
-        jaw = spread = strength = 0.
+        jaw = spread = strength = jaw_weight = 0.
         seal = 1.
         accent = ""
         self.current_phone = ""
@@ -288,13 +288,18 @@ class MouthMotionGraph:
             if self._quiet_since is not None and end - start > .16 and phone in "szfvʃʒ":
                 weight *= 1. - _ease((t - self._quiet_since - .055) / .060)
             jaw += weight * opening
+            jaw_weight += max(0.0, weight)
             spread += width * stretch
             if detail and weight > strength:
                 accent, strength = detail, weight
             if phone in "pbm":
                 # Reach contact by onset even for a single 25 ms encoder tick.
                 seal = min(seal, .76 * _ease(max(start - t, t - end) / .078))
-        jaw = min(jaw, seal)
+        # Normalize overlapping vowel anticipation windows so diphthongs / adjacent
+        # open vowels blend smoothly instead of summing past 1.0 and over-dropping the jaw.
+        if jaw_weight > 1.0:
+            jaw /= jaw_weight
+        jaw = max(0.0, min(0.72, jaw, seal))
         spread = min(1., max(-1., spread))
 
         # Non-verbal prosody (chuckles, laughter, sighs, gasps) produces no
@@ -533,7 +538,8 @@ class FaceAnchorTracker:
             import cv2
             res = cv2.matchTemplate(search, self._ref_patch, cv2.TM_CCOEFF_NORMED)
             _min_v, max_v, _min_l, max_l = cv2.minMaxLoc(res)
-            if max_v < 0.72:
+            min_conf = 0.78 if self.nose_only else 0.72
+            if max_v < min_conf:
                 offset = (0.0, 0.0)
             else:
                 # Fit the correlation peak between pixel centres. Integer
@@ -549,7 +555,8 @@ class FaceAnchorTracker:
                 x, y = max_l
                 dx = (sx0 + peak(res[y], x) - ox) / w
                 dy = (sy0 + peak(res[:, x], y) - oy) / h
-                offset = (max(-0.03, min(0.03, dx)), max(-0.03, min(0.03, dy)))
+                max_dy = 0.016 if self.nose_only else 0.03
+                offset = (max(-0.03, min(0.03, dx)), max(-max_dy, min(max_dy, dy)))
         except Exception:
             offset = (0.0, 0.0)
 
@@ -808,6 +815,7 @@ class AvatarLipSync:
 
     def _mouth_pixmap(self, state):
         track, quarter, spread, accent, strength = key = self._pose(state)
+        quarter = max(0, min(28, int(quarter)))
         if not self._accents:
             frames = self._tracks.get(track) or next(iter(self._tracks.values()))
             return frames[min(state.step_index, len(frames) - 1)]

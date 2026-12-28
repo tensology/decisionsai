@@ -310,3 +310,18 @@ def test_hayley_prosody_laughter_animates_mouth_during_non_phoneme_gap():
     assert max(s.openness for s in laugh_states) > 0.15
     assert max(s.step_index for s in laugh_states) > 0
 
+
+def test_hayley_overlapping_open_vowels_do_not_overdrop_jaw():
+    """Consecutive open vowels / diphthongs overlap in the 100ms anticipation window;
+    jaw openness must blend smoothly and never sum past the natural speaking ceiling."""
+    graph = MouthMotionGraph()
+    graph.soft_speech = True
+    graph.schedule_phones(
+        5.0,
+        [(0.0, 0.08, "a"), (0.08, 0.16, "ɑ"), (0.16, 0.24, "o"), (0.24, 0.32, "æ")],
+    )
+    samples = [graph.advance(5.0 + i * 0.01) for i in range(36)]
+    assert max(s.openness for s in samples) <= 0.72
+    assert max(s.openness for s in samples) >= 0.50
+
+
