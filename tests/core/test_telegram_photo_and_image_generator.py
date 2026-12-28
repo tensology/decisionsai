@@ -42,18 +42,20 @@ def test_image_context_persists_uploaded_and_generated_images(tmp_path, monkeypa
     assert ig.has_recent_image_context() is True
 
 
-def test_work_intake_does_not_hijack_conversational_do_it():
+def test_work_intake_does_not_hijack_conversational_do_it_or_image_edits():
     from distr.core.work_intake import OrchestratorIntakeService, WorkIntake, WorkIntakeAction, WorkIntakeSource
 
     svc = OrchestratorIntakeService()
-    decision = svc.classify(
-        WorkIntake(
-            source=WorkIntakeSource.TELEGRAM,
-            user_text="Do it",
-            metadata={},
+    for text in ("Do it", "Please fix my image", "re-render that photo with a different roof"):
+        decision = svc.classify(
+            WorkIntake(
+                source=WorkIntakeSource.TELEGRAM,
+                user_text=text,
+                metadata={},
+            )
         )
-    )
-    assert decision.action == WorkIntakeAction.ANSWER_DIRECTLY
+        assert decision.action == WorkIntakeAction.ANSWER_DIRECTLY, f"Failed for {text!r}: {decision}"
+    assert "image_generator" in forced_tool_names_for_text("Please fix my image")
 
 
 def test_image_generator_resolves_configured_providers_with_fallbacks(monkeypatch):

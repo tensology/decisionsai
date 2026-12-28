@@ -887,17 +887,37 @@ class OrchestratorIntakeService:
             or (intake.metadata or {}).get("project_name")
         )
         # Short conversational confirmations ("do it", "go ahead", "send it", "yes")
-        # with no project scope belong to the active conversational agent (e.g. confirming
-        # an image re-render or reply), never to the project work-readiness gate.
-        if not project_scope and re.fullmatch(
-            r"(?:do\s+it|go\s+ahead|go\s+for\s+it|send\s+it|render\s+it|make\s+it|proceed|yes(?:\s+please)?|yep|yeah|sure|ok(?:ay)?|sounds?\s+good|looks?\s+good)[.!?]*",
-            value.strip(),
-            re.I,
-        ):
-            return WorkIntakeDecision(
-                WorkIntakeAction.ANSWER_DIRECTLY,
-                "Short conversational confirmation with no project scope; leave to the conversational agent",
-            )
+        # or image generation/editing requests ("Please fix my image", "re-render that")
+        # with no project scope belong to the active conversational agent, never to
+        # the software-project work-intake / ticket router.
+        if not project_scope:
+            if re.fullmatch(
+                r"(?:do\s+it|go\s+ahead|go\s+for\s+it|send\s+it|render\s+it|make\s+it|proceed|yes(?:\s+please)?|yep|yeah|sure|ok(?:ay)?|sounds?\s+good|looks?\s+good)[.!?]*",
+                value.strip(),
+                re.I,
+            ):
+                return WorkIntakeDecision(
+                    WorkIntakeAction.ANSWER_DIRECTLY,
+                    "Short conversational confirmation with no project scope; leave to the conversational agent",
+                )
+            try:
+                from distr.core.agent.tool_intents import forced_tool_names_for_text
+                if "image_generator" in forced_tool_names_for_text(value):
+                    return WorkIntakeDecision(
+                        WorkIntakeAction.ANSWER_DIRECTLY,
+                        "Image generation/editing request with no project scope; route to conversational agent",
+                    )
+            except Exception:
+                pass
+            if re.search(
+                r"\b(?:image|photo|picture|render|re-render|rerender|regenerate|redesign|illustration|artwork|poster)\b",
+                value,
+                re.I,
+            ) and not _ENGINEERING_WORK_RE.search(value):
+                return WorkIntakeDecision(
+                    WorkIntakeAction.ANSWER_DIRECTLY,
+                    "Visual/image request with no project scope; route to conversational agent",
+                )
         casual = bool(_CASUAL_CHAT_RE.search(value))
         work_intent = _has_work_intent(value)
         # "Run the <desktop action>" is a saved desktop action, not project work.
